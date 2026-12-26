@@ -86,7 +86,7 @@ describe('FileProcessingApiKeyList', () => {
       expect(screen.queryByPlaceholderText('settings.provider.api.key.new_key.placeholder')).not.toBeInTheDocument()
     })
     expect(screen.queryByText('error.no_api_key')).not.toBeInTheDocument()
-    expect(screen.getByText('key-1')).toBeInTheDocument()
+    expect(screen.getByText('••••••••')).toBeInTheDocument()
   })
 
   it('rejects duplicate API keys', async () => {
@@ -104,6 +104,18 @@ describe('FileProcessingApiKeyList', () => {
     })
   })
 
+  it('deletes the selected masked slot without dropping the last credential', async () => {
+    vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({ ok: true, data: { value: 'last-key' } })
+    render(
+      <FileProcessingApiKeyList
+        processorId="mistral"
+        apiKeys={['••••••••', '••••••••', '••••••••']}
+        onSetApiKeys={setApiKeysMock}
+      />
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: 'common.delete' })[0])
+    await waitFor(() => expect(setApiKeysMock).toHaveBeenCalledWith('mistral', ['last-key', '••••••••']))
+  })
   it('removes the last API key', async () => {
     render(<FileProcessingApiKeyList processorId="mistral" apiKeys={['key-1']} onSetApiKeys={setApiKeysMock} />)
 
@@ -147,7 +159,7 @@ describe('FileProcessingApiKeyList', () => {
       expect(toast.error).toHaveBeenCalledWith('settings.tool.file_processing.errors.save_failed')
     })
     expect(loggerErrorSpy).toHaveBeenCalledWith('Failed to remove file processing API key', error)
-    expect(screen.getByText('key-1')).toBeInTheDocument()
+    expect(screen.getByText('••••••••')).toBeInTheDocument()
   })
 
   it('uses the latest apiKeys snapshot when remounted', () => {
@@ -155,12 +167,12 @@ describe('FileProcessingApiKeyList', () => {
       <FileProcessingApiKeyList processorId="mistral" apiKeys={['key-1']} onSetApiKeys={setApiKeysMock} />
     )
 
-    expect(screen.getByText('key-1')).toBeInTheDocument()
+    expect(screen.getByText('••••••••')).toBeInTheDocument()
 
     unmount()
-    render(<FileProcessingApiKeyList processorId="mistral" apiKeys={['key-2']} onSetApiKeys={setApiKeysMock} />)
+    render(<FileProcessingApiKeyList processorId="mistral" apiKeys={['••••••••abcd']} onSetApiKeys={setApiKeysMock} />)
 
     expect(screen.queryByText('key-1')).not.toBeInTheDocument()
-    expect(screen.getByText('key-2')).toBeInTheDocument()
+    expect(screen.getByText('••••••••abcd')).toBeInTheDocument()
   })
 })

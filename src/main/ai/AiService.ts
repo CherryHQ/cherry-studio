@@ -2136,11 +2136,18 @@ export class AiService extends BaseService {
 
   /** Dispatches rerank first, then prefers text for chat-primary models over embedding. */
   async checkModel(
-    request: AsInProcess<AiRequest> & { timeout?: number },
+    request: AsInProcess<AiRequest> & { timeout?: number; keyId?: string },
     options?: { chatOnly: boolean }
   ): Promise<{ latency: number }> {
     request.requestOptions?.signal?.throwIfAborted()
     const { provider, model } = this.getProviderAndModel(request)
+    if (request.keyId) {
+      const entry = providerService
+        .getApiKeysForRuntime(provider.id, { enabled: true })
+        .find((item) => item.id === request.keyId)
+      if (!entry) throw new Error('Selected API key is unavailable')
+      request = { ...request, apiKeyOverride: entry.key }
+    }
     const start = performance.now()
     const timeout = request.timeout ?? 15000
 

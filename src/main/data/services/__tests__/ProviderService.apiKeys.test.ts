@@ -10,6 +10,8 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
+import { getProviderExportPayload } from '@main/features/apiGateway/providerExport'
+import { ProviderAuthConfigOAuthTokenStore } from '@main/services/oauth/runtime/OAuthTokenStore'
 import { ErrorCode } from '@shared/data/api/errors'
 import { AddProviderApiKeySchema, ReplaceProviderApiKeysSchema } from '@shared/data/api/schemas/providers'
 import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
@@ -28,7 +30,7 @@ function captureError(fn: () => unknown): unknown {
 }
 
 describe('ProviderService API keys', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   beforeEach(() => {
     providerRegistryService.clearCache()
@@ -55,9 +57,8 @@ describe('ProviderService API keys', () => {
     })
   }
 
-  async function readApiKeys() {
-    const [row] = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'openai'))
-    return row?.apiKeys ?? []
+  function readApiKeys() {
+    return Promise.resolve(providerService.getApiKeysForRuntime('openai'))
   }
 
   async function seedManagedCherryAiProvider() {
@@ -77,6 +78,56 @@ describe('ProviderService API keys', () => {
       .where(eq(userProviderTable.providerId, CHERRYAI_PROVIDER_ID))
     return row?.apiKeys ?? []
   }
+
+  it('keeps OAuth refresh and authorized device export on the runtime credential path', async () => {
+    await seedProvider()
+    providerService.update('openai', { isEnabled: true })
+    providerService.addApiKey('openai', 'device-export-key')
+    const store = new ProviderAuthConfigOAuthTokenStore()
+    await store.set('openai', { accessToken: 'original-credential', refreshToken: 'original-refresh' }, 'client')
+    await store.set('openai', { accessToken: 'stale-credential' }, 'client', { expectedRefreshToken: 'stale-refresh' })
+    expect(await store.get('openai')).toMatchObject({ accessToken: 'original-credential' })
+    await store.set('openai', { accessToken: 'updated-credential', refreshToken: 'updated-refresh' }, 'client', {
+      expectedRefreshToken: 'original-refresh'
+    })
+
+    const publicProvider = providerService.getByProviderId('openai')
+    expect(JSON.stringify(publicProvider)).not.toMatch(/updated-credential|updated-refresh|device-export-key/)
+    const row = dbh.sqlite.prepare("SELECT auth_config, api_keys FROM user_provider WHERE provider_id = 'openai'").get()
+    expect(JSON.stringify(row)).toContain('__cherry_vault_v1__:')
+    expect(JSON.stringify(row)).not.toMatch(/updated-credential|updated-refresh|device-export-key/)
+    const exported = getProviderExportPayload().providers.find(({ id }) => id === 'openai')
+    expect(exported?.authConfig).toMatchObject({ accessToken: 'updated-credential', refreshToken: 'updated-refresh' })
+    expect(exported?.apiKeys).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'device-export-key' })]))
+    await expect(store.clear('openai', { expectedRefreshToken: 'original-refresh' })).resolves.toBe(false)
+    await expect(store.clear('openai', { expectedRefreshToken: 'updated-refresh' })).resolves.toBe(true)
+    await expect(store.get('openai')).resolves.toBeNull()
+  })
+
+  it('preserves the GCP credentials object contract in SQLite and hides credentials from public reads', async () => {
+    await seedProvider()
+    const authConfig = {
+      type: 'iam-gcp' as const,
+      project: 'project',
+      location: 'global',
+      credentials: { client_email: 'fixture@example.com', private_key: 'fixture-vertex-private-key' }
+    }
+    const updated = providerService.update('openai', { authConfig })
+    expect(JSON.stringify(updated)).not.toContain('fixture-vertex-private-key')
+    expect(providerService.getAuthConfigMetadata('openai')).toEqual({
+      type: 'iam-gcp',
+      project: 'project',
+      location: 'global',
+      hasSecret: true
+    })
+    const row = dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'openai')).get()
+    expect(row?.authConfig).toMatchObject({
+      type: 'iam-gcp',
+      credentials: { __cherryVaultRef: expect.stringMatching(/^__cherry_vault_v1__:/) }
+    })
+    expect(JSON.stringify(row?.authConfig)).not.toContain('fixture-vertex-private-key')
+    expect(providerService.getAuthConfigForRuntime('openai')).toEqual(authConfig)
+  })
 
   it('adds a new API key as enabled and skips duplicate values', async () => {
     await seedProvider()
@@ -101,7 +152,7 @@ describe('ProviderService API keys', () => {
     expect(keys.map((entry) => entry.key)).toEqual(['sk-a', 'sk-b', 'sk-c', 'sk-oauth-a', 'sk-oauth-b', 'sk-oauth-c'])
   })
 
-  it('updates API key fields and rejects empty or duplicate key values', async () => {
+  it('updates API key fields retains an empty key patch and rejects duplicate values', async () => {
     await seedProvider()
 
     const updated = providerService.updateApiKey('openai', 'key-a', {
@@ -119,9 +170,8 @@ describe('ProviderService API keys', () => {
     })
     expect(storedKey?.label).toBeUndefined()
 
-    expect(captureError(() => providerService.updateApiKey('openai', 'key-a', { key: '   ' }))).toMatchObject({
-      code: ErrorCode.VALIDATION_ERROR
-    })
+    providerService.updateApiKey('openai', 'key-a', { key: '   ', label: 'Retained' })
+    expect((await readApiKeys())[0]).toMatchObject({ key: 'sk-updated', label: 'Retained' })
     expect(captureError(() => providerService.updateApiKey('openai', 'key-a', { key: 'sk-b' }))).toMatchObject({
       code: ErrorCode.CONFLICT
     })
@@ -230,10 +280,6 @@ describe('ProviderService API keys', () => {
   })
 
   it('addApiKey and replaceApiKeys normalize whitespace-wrapped keys to the same stored shape', async () => {
-    // Pins the C1 fix: AddProviderApiKeySchema + ReplaceProviderApiKeysSchema
-    // both run inputs through trim().min(1) so whitespace-only keys are
-    // rejected and surrounding whitespace is stripped. A future change that
-    // reintroduces the raw-key field on either schema should fail this test.
     await dbh.db.insert(userProviderTable).values({
       providerId: 'parity-add',
       name: 'Parity Add',
@@ -260,8 +306,10 @@ describe('ProviderService API keys', () => {
       return row?.apiKeys ?? []
     }
 
-    const [addedKey] = await readApiKeysFor('parity-add')
-    const [replacedKey] = await readApiKeysFor('parity-replace')
+    const [storedKey] = await readApiKeysFor('parity-add')
+    expect(storedKey.key).toMatch(/^__cherry_vault_v1__:/)
+    const [addedKey] = providerService.getApiKeysForRuntime('parity-add')
+    const [replacedKey] = providerService.getApiKeysForRuntime('parity-replace')
 
     expect(addedKey).toMatchObject({ key: 'sk-shared', label: 'shared', isEnabled: true })
     expect(replacedKey).toMatchObject({ key: 'sk-shared', label: 'shared', isEnabled: true })
@@ -270,7 +318,12 @@ describe('ProviderService API keys', () => {
     expect(addedKey.isEnabled).toBe(replacedKey.isEnabled)
 
     expect(() => AddProviderApiKeySchema.parse({ key: '   ' })).toThrow()
-    expect(() => ReplaceProviderApiKeysSchema.parse({ keys: [{ id: 'k', key: '   ', isEnabled: true }] })).toThrow()
+    const preserve = ReplaceProviderApiKeysSchema.parse({
+      keys: [{ id: 'replace-key-id', key: '   ', isEnabled: true }]
+    })
+    providerService.replaceApiKeys('parity-replace', preserve.keys)
+    expect(providerService.getApiKeysForRuntime('parity-replace')[0].key).toBe('sk-shared')
+    expect(() => providerService.replaceApiKeys('parity-replace', [{ id: 'new', key: '', isEnabled: true }])).toThrow()
   })
 
   it('returns authConfig for an existing provider, null when absent, and NOT_FOUND when missing', async () => {
@@ -287,14 +340,14 @@ describe('ProviderService API keys', () => {
       authConfig: null
     })
 
-    expect(providerService.getAuthConfig('azure')).toEqual({
+    expect(providerService.getAuthConfigForRuntime('azure')).toEqual({
       type: 'iam-azure',
       apiVersion: '2024-02-01'
     })
-    expect(providerService.getAuthConfig('custom-no-auth')).toBeNull()
+    expect(providerService.getAuthConfigForRuntime('custom-no-auth')).toBeNull()
     let err: unknown
     try {
-      providerService.getAuthConfig('missing-provider')
+      providerService.getAuthConfigForRuntime('missing-provider')
     } catch (e) {
       err = e
     }

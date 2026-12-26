@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +10,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
+import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import {
@@ -19,7 +21,7 @@ import {
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('McpServerService', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   async function seedServer(overrides: Partial<typeof mcpServerTable.$inferInsert> = {}) {
     const values: typeof mcpServerTable.$inferInsert = {
@@ -36,6 +38,67 @@ describe('McpServerService', () => {
     await dbh.db.insert(mcpServerTable).values(values)
     return values
   }
+
+  it('rejects moving a masked password into the former token slot', () => {
+    const server = mcpServerService.create({ name: 'args', command: 'npx', args: ['--token', 'A', '--password', 'B'] })
+    const args = mcpServerService.getById(server.id).args!
+    mcpServerService.update(server.id, { args })
+    expect(() => mcpServerService.update(server.id, { args: args.slice(2) })).toThrow('Re-enter')
+    expect(() => mcpServerService.update(server.id, { args: ['--password', args[1]] })).toThrow('Re-enter')
+    expect(() => mcpServerService.update(server.id, { args: ['--password', ''] })).toThrow('Re-enter')
+    expect(mcpServerService.getByIdWithSecrets(server.id).args).toEqual(['--token', 'A', '--password', 'B'])
+    mcpServerService.update(server.id, { args: ['--password', 'replacement'] })
+    expect(mcpServerService.getByIdWithSecrets(server.id).args).toEqual(['--password', 'replacement'])
+  })
+  it('uses the encrypted connection fields to detect a changed credential', async () => {
+    const endpoint = mcpServerHandlers['/mcp-servers']
+    const result = await endpoint.POST({
+      body: { name: 'vault-backed', command: 'npx', isActive: true, env: { TOKEN: 'initial-mcp-credential' } },
+      query: undefined,
+      params: {} as never
+    })
+    const server = 'data' in result ? result.data : result
+    const other = mcpServerService.create({ name: 'other', command: 'npx' })
+    const runtime = new McpRuntimeService()
+    MockApplicationUtils.setService('McpCatalogService', { clearSharedToolsCache: vi.fn(), refreshTools: vi.fn() })
+    await runtime._doInit()
+    const firstIdentity = runtime.getTaskServerIdentity(server.id)
+    expect(firstIdentity?.serverKey).toBeTruthy()
+
+    const firstRow = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, server.id)).get()
+    expect(firstRow?.env?.TOKEN).toMatch(/^__cherry_vault_v1__:/)
+    expect(JSON.stringify(server)).not.toContain('initial-mcp-credential')
+    expect(() => mcpServerService.update(other.id, { env: { TOKEN: firstRow!.env!.TOKEN } })).toThrow()
+    expect(mcpServerService.update(server.id, { env: { TOKEN: '' } }).env).toEqual(server.env)
+    expect(runtime.getTaskServerIdentity(server.id)).toEqual(firstIdentity)
+
+    const initialConnection = { close: vi.fn(async () => {}) }
+    const internals = runtime as unknown as {
+      connections: Map<string, typeof initialConnection>
+      createConnection: (...args: unknown[]) => Promise<typeof initialConnection & { era: string }>
+    }
+    internals.connections.set(firstIdentity!.serverKey, initialConnection)
+    const createConnection = vi.spyOn(internals, 'createConnection').mockResolvedValue({
+      era: 'modern',
+      close: vi.fn(async () => {})
+    })
+    try {
+      const updated = mcpServerService.update(server.id, { env: { TOKEN: 'replacement-mcp-credential' } })
+      expect(JSON.stringify(updated)).not.toContain('replacement-mcp-credential')
+      expect(runtime.getTaskServerIdentity(server.id)?.serverKey).not.toBe(firstIdentity?.serverKey)
+      await vi.waitFor(() => {
+        expect(initialConnection.close).toHaveBeenCalledOnce()
+        expect(createConnection).toHaveBeenCalledWith(
+          expect.objectContaining({ env: { TOKEN: 'replacement-mcp-credential' } }),
+          null,
+          expect.any(AbortSignal)
+        )
+      })
+    } finally {
+      await runtime._doStop()
+      MockApplicationUtils.clearService('McpCatalogService')
+    }
+  })
 
   it('patches one tool without replacing existing server choices or sibling rules', async () => {
     const wireId = buildMcpToolWireId({ serverId: 'srv-1', serverName: 'test-server', toolName: 'write' })
@@ -138,7 +201,9 @@ describe('McpServerService', () => {
           query: undefined,
           params: {} as never
         })
-      await expect(submit(100)).resolves.toMatchObject([server])
+      const submitted = await submit(100)
+      expect(submitted).toHaveLength(1)
+      expect(mcpServerService.getByIdWithSecrets(submitted[0].id)).toMatchObject(server)
       const [created] = mcpServerService.list({}).items
       const active = mcpServerService.update(created.id, { isActive: true })
       await expect(submit(200)).rejects.toMatchObject({
@@ -167,7 +232,7 @@ describe('McpServerService', () => {
     })
 
     it('replays a committed submission without acquiring another write lock', () => {
-      const write = vi.spyOn(application.get('DbService'), 'withWriteTx')
+      const write = vi.spyOn(application.get('DbService'), 'withWriteTx').mockClear()
       try {
         const submit = () => mcpServerService.importMany([server], { idempotencyKey: 'lock' })
         const created = submit()
@@ -198,7 +263,7 @@ describe('McpServerService', () => {
       mcpServerService.delete(created.id)
       const [replacement] = submit()
       expect(replacement.id).not.toBe(created.id)
-      expect(mcpServerService.getById(replacement.id)).toMatchObject(server)
+      expect(mcpServerService.getByIdWithSecrets(replacement.id)).toMatchObject(server)
     })
 
     it('does not replay a different payload or cache a failed import', () => {
@@ -241,7 +306,9 @@ describe('McpServerService', () => {
         headers: reversed,
         configSample: { env: reversed, args: [], command: 'node' }
       }
-      expect(mcpServerService.importMany([...batch, duplicate])).toMatchObject(batch)
+      expect(
+        mcpServerService.importMany([...batch, duplicate]).map((item) => mcpServerService.getByIdWithSecrets(item.id))
+      ).toMatchObject(batch)
       expect(() => mcpServerService.importMany([duplicate])).toThrow(
         expect.objectContaining({ code: ErrorCode.CONFLICT })
       )
@@ -256,7 +323,9 @@ describe('McpServerService', () => {
           { ...server, env: { Path: 'one', PATH: 'two' } },
           { ...server, env: { PATH: 'two', Path: 'one' } }
         ]
-        expect(mcpServerService.importMany(batch)).toMatchObject(batch)
+        expect(
+          mcpServerService.importMany(batch).map((item) => mcpServerService.getByIdWithSecrets(item.id))
+        ).toMatchObject(batch)
       } finally {
         Object.defineProperty(process, 'platform', descriptor)
       }
@@ -275,7 +344,7 @@ describe('McpServerService', () => {
         { ...base, description: 'Local' }
       ]
       const restored = mcpServerService.importMany(backup)
-      expect(restored).toMatchObject(backup)
+      expect(restored.map((item) => mcpServerService.getByIdWithSecrets(item.id))).toMatchObject(backup)
       expect(mcpServerService.list({}).items).toEqual(expect.arrayContaining(restored))
       expect(() => mcpServerService.importMany(backup)).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
       expect(mcpServerService.list({}).total).toBe(backup.length)
@@ -315,7 +384,9 @@ describe('McpServerService', () => {
         { ...remote, env: { MODE: 'prod' } },
         { ...remote, headers: { Accept: 'text/plain' } }
       ]
-      expect(mcpServerService.importMany(variants)).toMatchObject(variants)
+      expect(
+        mcpServerService.importMany(variants).map((item) => mcpServerService.getByIdWithSecrets(item.id))
+      ).toMatchObject(variants)
       expect(mcpServerService.list({}).total).toBe(variants.length + 2)
     })
 

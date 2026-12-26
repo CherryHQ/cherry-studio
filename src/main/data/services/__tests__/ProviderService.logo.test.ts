@@ -14,7 +14,7 @@ const rowFor = (dbh: ReturnType<typeof setupTestDatabase>, providerId: string) =
   dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId))
 
 describe('ProviderService logo (key/file columns)', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   it('round-trips a preset-key logo set on create', async () => {
     const created = providerService.create({

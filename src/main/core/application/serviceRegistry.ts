@@ -2,6 +2,7 @@ import { CacheService } from '@data/CacheService'
 import { DataApiService } from '@data/DataApiService'
 import { DbService } from '@data/db/DbService'
 import { PreferenceService } from '@data/PreferenceService'
+import { VaultService } from '@data/vault/VaultService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
@@ -264,7 +265,8 @@ export const services = {
   CherryInModelSyncService,
   SchedulerService,
   JobManager,
-  TrashService
+  TrashService,
+  VaultService
 } as const
 
 /** Auto-derived service name to instance type mapping */

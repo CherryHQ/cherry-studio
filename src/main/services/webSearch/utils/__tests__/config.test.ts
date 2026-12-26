@@ -8,11 +8,11 @@ import { getProviderById, getProviderForCapability, getResolvedConfig, getRuntim
 
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
-    getApiKeys: vi.fn(() => [] as ApiKeyEntry[])
+    getApiKeysForRuntime: vi.fn(() => [] as ApiKeyEntry[])
   }
 }))
 
-const getLlmProviderApiKeys = vi.mocked(providerService.getApiKeys)
+const getLlmProviderApiKeys = vi.mocked(providerService.getApiKeysForRuntime)
 
 const preferenceValues: Record<string, unknown> = {
   'chat.web_search.max_results': 5,

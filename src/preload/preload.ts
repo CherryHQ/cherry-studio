@@ -27,15 +27,18 @@ const api = {
     // Direct backup methods (copy IndexedDB/LocalStorage directories directly)
     backup: (fileName: string, destinationPath: string, skipBackupFile?: boolean) =>
       ipcRenderer.invoke(IpcChannel.Backup_Backup, fileName, destinationPath, skipBackupFile),
-    backupToWebdav: (webdavConfig: WebDavConfig): Promise<BackupResult<boolean>> =>
+    backupToWebdav: (webdavConfig: Pick<WebDavConfig, 'webdavHost' | 'fileName'>): Promise<BackupResult<boolean>> =>
       ipcRenderer.invoke(IpcChannel.Backup_BackupToWebdav, webdavConfig),
-    restoreFromWebdav: (webdavConfig: WebDavConfig) =>
+    restoreFromWebdav: (webdavConfig: Pick<WebDavConfig, 'webdavHost' | 'fileName'>) =>
       ipcRenderer.invoke(IpcChannel.Backup_RestoreFromWebdav, webdavConfig),
-    listWebdavFiles: (webdavConfig: WebDavConfig) =>
+    listWebdavFiles: (webdavConfig: Pick<WebDavConfig, 'webdavHost' | 'fileName'>) =>
       ipcRenderer.invoke(IpcChannel.Backup_ListWebdavFiles, webdavConfig),
-    createDirectory: (webdavConfig: WebDavConfig, path: string, options?: CreateDirectoryOptions) =>
-      ipcRenderer.invoke(IpcChannel.Backup_CreateDirectory, webdavConfig, path, options),
-    deleteWebdavFile: (fileName: string, webdavConfig: WebDavConfig) =>
+    createDirectory: (
+      webdavConfig: Pick<WebDavConfig, 'webdavHost' | 'fileName'>,
+      path: string,
+      options?: CreateDirectoryOptions
+    ) => ipcRenderer.invoke(IpcChannel.Backup_CreateDirectory, webdavConfig, path, options),
+    deleteWebdavFile: (fileName: string, webdavConfig: Pick<WebDavConfig, 'webdavHost' | 'fileName'>) =>
       ipcRenderer.invoke(IpcChannel.Backup_DeleteWebdavFile, fileName, webdavConfig),
     backupToLocalDir: (fileName: string | undefined, localConfig: LocalBackupConfig): Promise<BackupResult<string>> =>
       ipcRenderer.invoke(IpcChannel.Backup_BackupToLocalDir, fileName, localConfig),
@@ -47,12 +50,12 @@ const api = {
       ipcRenderer.invoke(IpcChannel.Backup_DeleteLocalBackupFile, fileName, localBackupDir),
     checkWebdavConnection: (webdavConfig: WebDavConfig) =>
       ipcRenderer.invoke(IpcChannel.Backup_CheckConnection, webdavConfig),
-    backupToS3: (s3Config: S3Config): Promise<BackupResult<unknown>> =>
+    backupToS3: (s3Config: Pick<S3Config, 'fileName'>): Promise<BackupResult<unknown>> =>
       ipcRenderer.invoke(IpcChannel.Backup_BackupToS3, s3Config),
-    restoreFromS3: (s3Config: S3Config) => ipcRenderer.invoke(IpcChannel.Backup_RestoreFromS3, s3Config),
-    listS3Files: (s3Config: S3Config) => ipcRenderer.invoke(IpcChannel.Backup_ListS3Files, s3Config),
-    deleteS3File: (fileName: string, s3Config: S3Config) =>
-      ipcRenderer.invoke(IpcChannel.Backup_DeleteS3File, fileName, s3Config)
+    restoreFromS3: (s3Config: Pick<S3Config, 'fileName'>) =>
+      ipcRenderer.invoke(IpcChannel.Backup_RestoreFromS3, s3Config),
+    listS3Files: () => ipcRenderer.invoke(IpcChannel.Backup_ListS3Files),
+    deleteS3File: (fileName: string) => ipcRenderer.invoke(IpcChannel.Backup_DeleteS3File, fileName)
   },
   file: {
     select: (options?: OpenDialogOptions): Promise<FileMetadata[] | null> =>
@@ -144,11 +147,13 @@ const api = {
   preference: {
     get: <K extends UnifiedPreferenceKeyType>(key: K): Promise<UnifiedPreferenceType[K]> =>
       ipcRenderer.invoke(IpcChannel.Preference_Get, key),
-    set: <K extends UnifiedPreferenceKeyType>(key: K, value: UnifiedPreferenceType[K]): Promise<void> =>
-      ipcRenderer.invoke(IpcChannel.Preference_Set, key, value),
+    set: <K extends UnifiedPreferenceKeyType>(
+      key: K,
+      value: UnifiedPreferenceType[K]
+    ): Promise<UnifiedPreferenceType[K]> => ipcRenderer.invoke(IpcChannel.Preference_Set, key, value),
     getMultipleRaw: <K extends UnifiedPreferenceKeyType>(keys: K[]): Promise<UnifiedPreferenceMultipleResultType<K>> =>
       ipcRenderer.invoke(IpcChannel.Preference_GetMultipleRaw, keys),
-    setMultiple: (updates: Partial<UnifiedPreferenceType>) =>
+    setMultiple: (updates: Partial<UnifiedPreferenceType>): Promise<Partial<UnifiedPreferenceType>> =>
       ipcRenderer.invoke(IpcChannel.Preference_SetMultiple, updates),
     getAll: (): Promise<UnifiedPreferenceType> => ipcRenderer.invoke(IpcChannel.Preference_GetAll),
     subscribe: (keys: UnifiedPreferenceKeyType[]) => ipcRenderer.invoke(IpcChannel.Preference_Subscribe, keys),

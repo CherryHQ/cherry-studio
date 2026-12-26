@@ -469,6 +469,13 @@
       "when": 1798105414017,
       "tag": "0066_agent_session_message_pos_index",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1798161929192,
+      "tag": "0067_sloppy_warstar",
+      "breakpoints": true
     }
   ],
   "version": "7"

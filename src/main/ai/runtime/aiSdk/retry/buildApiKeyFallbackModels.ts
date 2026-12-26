@@ -27,7 +27,7 @@ export interface BuildApiKeyFallbackModelsArgs {
 export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): FallbackResolver[] {
   if (args.request.apiKeyOverride !== undefined || !('id' in args.primaryCredentialReceipt)) return []
   const keys = resolveApiKeyFallbacks(
-    providerService.getApiKeys(args.provider.id, { enabled: true }),
+    providerService.getApiKeysForRuntime(args.provider.id, { enabled: true }),
     args.primaryCredentialReceipt
   )
   return keys.map((key) => async () => {

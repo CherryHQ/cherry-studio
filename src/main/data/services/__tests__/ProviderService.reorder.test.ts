@@ -11,7 +11,7 @@ import { ErrorCode } from '@shared/data/api/errors'
 import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 
 describe('ProviderService reorder', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   async function seedProviders() {
     const [openaiKey, anthropicKey, geminiKey] = generateOrderKeySequence(3)

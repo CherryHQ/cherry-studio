@@ -103,7 +103,7 @@ function createSamplePackage(
 }
 
 describe('PluginManagerService (SQLite integration)', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
   let tempRoot: string
   let manager: PluginManagerService
   let registry: PluginRegistryService
@@ -1399,8 +1399,8 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(stdioServer.sourcePluginId).toBe('acme-tools')
     expect(stdioServer.isActive).toBe(true)
     expect(stdioServer.cwd).toBe(path.join(expectedPkgDir, 'bin'))
-    expect(stdioServer.env?.PLUGIN_ROOT).toBe(expectedPkgDir)
-    expect(stdioServer.env?.PLUGIN_DATA).toBe(expectedDataDir)
+    expect(mcpServerService.getByIdWithSecrets(stdioServer.id).env?.PLUGIN_ROOT).toBe(expectedPkgDir)
+    expect(mcpServerService.getByIdWithSecrets(stdioServer.id).env?.PLUGIN_DATA).toBe(expectedDataDir)
     expect(stdioServer.args).toEqual(['--data', expectedDataDir])
 
     // 3. Disable cascades to projected skills and MCP servers
@@ -1755,7 +1755,9 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     const serversV1 = mcpServerService.listBySourcePluginId('acme-tools')
     const remoteBefore = serversV1.find((s) => s.baseUrl === 'https://mcp.example.com/v1')
-    expect(remoteBefore?.headers).toEqual({ Authorization: 'Bearer secret-v1-token' })
+    expect(mcpServerService.getByIdWithSecrets(remoteBefore!.id).headers).toEqual({
+      Authorization: 'Bearer secret-v1-token'
+    })
     const pluginDataDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
     const workDataDir = path.join(pluginDataDir, 'work')
     expect(fs.existsSync(pluginDataDir)).toBe(true)

@@ -1,15 +1,16 @@
-import { Check, Copy, Minus, Plus, X } from 'lucide-react'
+import { Check, Minus, Plus, X } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ScrollArea, HelpTooltip } from '@cherrystudio/ui'
-import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, Tooltip } from '@cherrystudio/ui'
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from '@cherrystudio/ui'
 import EditIcon from '@renderer/components/icons/EditIcon'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { maskApiKey } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { WebSearchProviderId } from '@shared/data/preference/preferenceTypes'
 
 import { useWebSearchApiKeyList, type WebSearchApiKeyListItem as ApiKeyListItem } from '../hooks/useWebSearchApiKeyList'
@@ -21,18 +22,19 @@ interface WebSearchApiKeyListProps {
 }
 
 interface WebSearchApiKeyItemProps {
+  providerId: string
   item: ApiKeyListItem
   onUpdate: (newKey: string) => Promise<ApiKeyValidity>
   onRemove: () => Promise<void>
 }
 
-const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ item, onUpdate, onRemove }) => {
+const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ providerId, item, onUpdate, onRemove }) => {
   const { t } = useTranslation()
   const [isEditing, setIsEditing] = useState(item.isNew || !item.key.trim())
-  const [editValue, setEditValue] = useState(item.key)
+  const [editValue, setEditValue] = useState(isCredentialPlaceholder(item.key) ? '' : item.key)
   const inputRef = useRef<HTMLInputElement>(null)
   const persist = useWebSearchPersist()
-  const hasUnsavedChanges = editValue.trim() !== item.key.trim()
+  const hasUnsavedChanges = !!editValue.trim() && editValue.trim() !== item.key.trim()
 
   useEffect(() => {
     if (isEditing) {
@@ -41,7 +43,7 @@ const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ item, onUpdate, onR
   }, [isEditing])
 
   useEffect(() => {
-    setEditValue(item.key)
+    setEditValue(isCredentialPlaceholder(item.key) ? '' : item.key)
     setIsEditing(item.isNew || !item.key.trim())
   }, [item.isNew, item.key])
 
@@ -65,15 +67,8 @@ const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ item, onUpdate, onR
       return
     }
 
-    setEditValue(item.key)
+    setEditValue(isCredentialPlaceholder(item.key) ? '' : item.key)
     setIsEditing(false)
-  }
-
-  const handleCopy = () => {
-    navigator.clipboard
-      .writeText(item.key)
-      .then(() => toast.success(t('message.copy.success')))
-      .catch(() => toast.error(t('message.copy.failed')))
   }
 
   const handleRemove = async () => {
@@ -128,24 +123,16 @@ const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ item, onUpdate, onR
         </>
       ) : (
         <>
-          <Tooltip content={t('common.copy')} delay={500}>
-            <button
-              type="button"
-              className="min-w-0 cursor-help truncate text-left text-xs leading-tight text-muted-foreground"
-              onClick={handleCopy}>
-              {maskApiKey(item.key)}
-            </button>
-          </Tooltip>
+          <span className="min-w-0 truncate">{isCredentialPlaceholder(item.key) ? item.key : '••••••••'}</span>
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.copy')}
-              onClick={handleCopy}
-              className="text-muted-foreground">
-              <Copy className="size-3.5" />
-            </Button>
+            <VaultSecretActions
+              address={preferenceAddress(
+                'chat.web_search.provider_overrides',
+                providerId,
+                'apiKeys',
+                String(item.index)
+              )}
+            />
             <Button
               type="button"
               variant="ghost"
@@ -191,6 +178,7 @@ export const WebSearchApiKeyList: FC<WebSearchApiKeyListProps> = ({ providerId }
               {displayItems.map((item) => (
                 <WebSearchApiKeyItem
                   key={item.id}
+                  providerId={providerId}
                   item={item}
                   onUpdate={(key) => updateListItem(item, key)}
                   onRemove={() => removeListItem(item)}

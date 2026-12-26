@@ -74,6 +74,7 @@ const onServerChangedMock = vi.fn<(listener: (change: McpServerChange) => void) 
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     getById: (id: string) => getByIdMock(id),
+    getByIdWithSecrets: (id: string) => getByIdMock(id),
     delete: (id: string) => deleteServerMock(id),
     findByIdOrName: (id: string) => getByIdMock(id),
     onChanged: (listener: (change: McpServerChange) => void) => onServerChangedMock(listener),
@@ -2530,7 +2531,7 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
         command: 'bun',
         args: [path.join(pkgDir, 'win.js')],
-        env: { USER_ONLY: '1', PLATFORM: 'win' }
+        env: { USER_ONLY: '••••••••', PLATFORM: '••••••••' }
       })
     } finally {
       resolveSpy.mockRestore()

@@ -190,13 +190,13 @@ export type AddProviderApiKeyDto = z.infer<typeof AddProviderApiKeySchema>
 
 /** PUT /providers/:providerId/api-keys body */
 export const ReplaceProviderApiKeysSchema = z.strictObject({
-  keys: z.array(ApiKeyEntrySchema)
+  keys: z.array(ApiKeyEntrySchema.extend({ key: z.string().trim() }))
 })
 export type ReplaceProviderApiKeysDto = z.infer<typeof ReplaceProviderApiKeysSchema>
 
 /** PATCH /providers/:providerId/api-keys/:keyId body */
 export const UpdateApiKeySchema = z.strictObject({
-  key: z.string().trim().min(1).optional(),
+  key: z.string().trim().optional(),
   label: z.string().optional(),
   isEnabled: z.boolean().optional()
 })
@@ -265,7 +265,7 @@ export type ProviderSchemas = {
     GET: {
       params: { providerId: string }
       query: ListProviderApiKeysQuery
-      response: { keys: ApiKeyEntry[] }
+      response: { keys: Array<Omit<ApiKeyEntry, 'key'> & { maskedKey: string; hasKey: true }> }
     }
     /**
      * Add an API key to a provider.
@@ -298,7 +298,7 @@ export type ProviderSchemas = {
   '/providers/:providerId/auth-config': {
     GET: {
       params: { providerId: string }
-      response: AuthConfig | null
+      response: (AuthConfig & { hasSecret: boolean }) | null
     }
   }
 

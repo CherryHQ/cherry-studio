@@ -5,6 +5,7 @@ import type { CliConfigFileDraft } from '@shared/cliConfig'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 import type { ConfigDraft } from '../types'
 
@@ -109,7 +110,7 @@ describe('loadInitialConfigDraft (cherry gateway)', () => {
     expect(draft.error).toBe('')
     const settings = draft.files.find((file) => file.target === 'claude-settings')
     const env = JSON.parse(settings!.content).env
-    expect(env.ANTHROPIC_AUTH_TOKEN).toBe('cs-sk-gateway')
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(MASKED_VAULT_SECRET)
     expect(env.ANTHROPIC_MODEL).toBe('deepseek:deepseek-chat')
     expect(settings!.content).not.toContain('sk-REAL')
   })
@@ -145,7 +146,7 @@ describe('loadInitialConfigDraft (cherry gateway)', () => {
     const env = JSON.parse(settings!.content).env
     expect(env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('deepseek:deepseek-chat')
     expect(env.ANTHROPIC_MODEL).toBeUndefined()
-    expect(env.ANTHROPIC_AUTH_TOKEN).toBe('cs-sk-gateway')
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(MASKED_VAULT_SECRET)
   })
 })
 

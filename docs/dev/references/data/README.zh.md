@@ -60,6 +60,7 @@ Cherry Studio 将持久化与运行时状态划分到四个核心数据系统—
 | [Cache 总览](./cache-overview.md) / [用法](./cache-usage.md) / [Schema 指南](./cache-schema-guide.md) | 三层缓存架构、Hook/服务 API 以及固定与模板缓存键 |
 | [Preference 总览](./preference-overview.md) / [用法](./preference-usage.md) / [Schema 指南](./preference-schema-guide.md) | 用户偏好架构、`usePreference`/`PreferenceService` 与新增偏好键 |
 | [DataApi 总览](./data-api-overview.md) / [渲染进程用法](./data-api-in-renderer.md) / [主进程用法](./data-api-in-main.md) | REST 风格 IPC 架构、`useQuery`/`useMutation`、处理器、服务与数据变更通知 |
+| [凭据保险库](../security/credential-vault.md) | 凭据的存储、迁移和恢复 |
 | [App State 总览](./app-state-overview.md) | 归属方私有连续性标记（`app_state`）规则与键注册表 |
 
 ### 数据库、API 规范与测试

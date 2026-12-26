@@ -20,7 +20,6 @@ import type { OutputFor } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { ApiGatewayConfig, ApiGatewayStopOutcome } from '@shared/types/apiGateway'
 import { gatewayClientOrigin, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
-import { REDACTED } from '@shared/utils/redaction'
 
 import { isGatewayBindPermissionError, mapGatewayBindError } from './bindError'
 import { isValidToken } from './middleware/auth'
@@ -55,7 +54,7 @@ function presentedToken(headers: Headers): string | undefined {
 
 @Injectable('ApiGatewayService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['RemoteAccessService'])
+@DependsOn(['RemoteAccessService', 'VaultService'])
 export class ApiGatewayService extends BaseService implements Activatable {
   private apiGateway: ApiGateway | null = null
   private readonly lanMutex = new Mutex()
@@ -122,17 +121,14 @@ export class ApiGatewayService extends BaseService implements Activatable {
     // subscription and IPC handlers below are cleaned up, so nothing calls `request()` anyway.
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.api_gateway.enabled', (enabled) => {
-        this.desiredEnabled = enabled
+        this.desiredEnabled = enabled && !application.getExisting('VaultService')?.isLocked
         this.reconciler.request()
       })
     )
   }
 
   protected async onReady(): Promise<void> {
-    const config = this.getCurrentConfig()
-    // Never log the raw API key — redact before emitting.
-    logger.info('API gateway config:', { ...config, apiKey: config.apiKey ? REDACTED : null })
-    this.desiredEnabled = config.enabled
+    this.desiredEnabled = !application.getExisting('VaultService')?.isLocked && this.getCurrentConfig().enabled
     this.reconciler.request()
     await this.reconciler.flush()
   }
@@ -584,18 +580,19 @@ export class ApiGatewayService extends BaseService implements Activatable {
     return token ? this.scopedCredentials.get(token) : undefined
   }
 
-  getCurrentConfig(): ApiGatewayConfig {
+  getCurrentConfig(): Omit<ApiGatewayConfig, 'apiKey'> {
     const config = application.get('PreferenceService').getMultiple({
       enabled: 'feature.api_gateway.enabled',
       host: 'feature.api_gateway.host',
-      port: 'feature.api_gateway.port',
-      apiKey: 'feature.api_gateway.api_key'
+      port: 'feature.api_gateway.port'
     })
 
     return config
   }
 
   async ensureValidApiKey(): Promise<string> {
+    const vault = application.getExisting('VaultService')
+    if (vault?.isLocked) vault.assertWritable()
     const preferenceService = application.get('PreferenceService')
     let apiKey = preferenceService.get('feature.api_gateway.api_key')
     if (typeof apiKey !== 'string' || apiKey.trim() === '') {

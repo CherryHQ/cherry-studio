@@ -1,12 +1,9 @@
 import { useMemo } from 'react'
 
 import { useProvider, useProviderApiKeys, useProviderPreset } from '@renderer/hooks/useProvider'
+import { vaultAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 
-import {
-  createPaintingProviderRuntime,
-  type PaintingProviderRuntime,
-  pickFirstEnabledApiKey
-} from '../model/types/paintingProviderRuntime'
+import { createPaintingProviderRuntime, type PaintingProviderRuntime } from '../model/types/paintingProviderRuntime'
 
 const ENDPOINT_CONFIG_PRESET_FIELDS = ['endpointConfigs'] as const
 
@@ -23,10 +20,16 @@ export function usePaintingProviderRuntime(providerId: string): {
     error: presetError
   } = useProviderPreset(providerId, ENDPOINT_CONFIG_PRESET_FIELDS)
 
-  const apiKey = useMemo(() => pickFirstEnabledApiKey(apiKeysData?.keys), [apiKeysData])
+  const apiKey = apiKeysData?.keys.find((item) => item.hasKey && item.isEnabled)
 
   const runtimeProvider = useMemo(
-    () => createPaintingProviderRuntime(provider, providerId, apiKey, preset?.endpointConfigs),
+    () =>
+      createPaintingProviderRuntime(
+        provider,
+        providerId,
+        async () => (apiKey ? revealCredential(vaultAddress('providers', providerId, 'api-keys', apiKey.id)) : ''),
+        preset?.endpointConfigs
+      ),
     [provider, providerId, apiKey, preset?.endpointConfigs]
   )
 

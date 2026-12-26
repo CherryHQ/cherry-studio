@@ -165,3 +165,9 @@ describe('showsEnvEditor', () => {
     expect(showsEnvEditor('sse')).toBe(false)
   })
 })
+
+it('requires re-entry after moving a masked argument', () => {
+  const schema = buildMcpSchema((k) => k)
+  expect(schema.safeParse(stdioFormValues({ args: '--password\n••••••••[3]' })).success).toBe(false)
+  expect(schema.safeParse(stdioFormValues({ args: '--password\nreplacement' })).success).toBe(true)
+})

@@ -103,6 +103,7 @@ const PopupContainer: React.FC<Props> = ({ forceFullBackup = false, open, resolv
             <div>{getProgressText()}</div>
           </div>
         )}
+        {!isDisabled && <p className="text-sm text-muted-foreground">{t('settings.vault.backupWarning')}</p>}
         <DialogFooter>
           <Button variant="outline" disabled={isDisabled} onClick={onCancel}>
             {t('common.cancel')}

@@ -20,6 +20,21 @@ const autoBackupEventSchema = z.discriminatedUnion('status', [
 ])
 
 export const backupRequestSchemas = {
+  'backup.nutstore.check_connection': defineRoute({ input: z.void(), output: z.boolean() }),
+  'backup.s3.check_connection': defineRoute({
+    input: z.strictObject({
+      endpoint: z.string(),
+      region: z.string(),
+      bucket: z.string(),
+      accessKeyId: z.string(),
+      secretAccessKey: z.string(),
+      root: z.string().optional(),
+      autoSync: z.boolean(),
+      syncInterval: z.number(),
+      maxBackups: z.number()
+    }),
+    output: z.boolean()
+  }),
   'backup.get_auto_sync_state': defineRoute({
     input: z.void(),
     output: z.object({ pendingNotifications: z.array(autoBackupEventSchema) })

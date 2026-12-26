@@ -24,6 +24,7 @@ import {
   useMcpRegistryState
 } from '@renderer/components/mcp/McpServerFields'
 import { SettingContainer, SettingDivider, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServer, useMcpServerMutations } from '@renderer/hooks/useMcpServer'
@@ -33,6 +34,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatMcpError } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
+import { isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
@@ -558,6 +560,19 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   <McpEndpointField {...fieldsProps} />
                   <McpTransportFields {...fieldsProps} />
                 </McpFormGrid>
+                {[
+                  ...Object.entries(server.env ?? {}).map(([key, value]) => ({ path: ['env', key], value })),
+                  ...Object.entries(server.headers ?? {}).map(([key, value]) => ({ path: ['headers', key], value })),
+                  { path: ['base-url'], value: server.baseUrl },
+                  ...(server.args ?? []).map((value, index) => ({ path: ['args', String(index)], value }))
+                ].map(({ path, value }) =>
+                  value && isCredentialPlaceholder(value) ? (
+                    <div key={path.join('/')} className="flex items-center justify-between gap-2">
+                      <span>{path.join(' / ')}</span>
+                      <VaultSecretActions address={vaultAddress('mcp', server.id, ...path)} />
+                    </div>
+                  ) : null
+                )}
               </McpFormSection>
             </fieldset>
 

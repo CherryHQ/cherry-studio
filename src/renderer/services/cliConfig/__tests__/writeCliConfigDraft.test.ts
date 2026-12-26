@@ -5,10 +5,11 @@ import { parse as parseYaml } from 'yaml'
 import { dataApiService } from '@data/DataApiService'
 import type { CliConfigTarget, CliConfigWriteFile } from '@shared/cliConfig'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
-import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
+import type { Provider } from '@shared/data/types/provider'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 
 import {
+  readCliConfigDraft,
   clearCliConfig,
   extractConnectionFromCliConfigDraft,
   updateCliConfigDraftConfig,
@@ -92,7 +93,7 @@ const codexProvider = {
   endpointConfigs: { 'openai-responses': { baseUrl: 'https://api.deepseek.com/v1' } }
 } as unknown as Provider
 
-const enabledKey: ApiKeyEntry = { id: 'k1', key: 'sk-secret', isEnabled: true }
+const enabledKey = { id: 'k1', hasKey: true, maskedKey: '••••••••', isEnabled: true }
 
 describe('writeCliConfigDraft', () => {
   let written: { path: string; content: string } | null
@@ -109,6 +110,7 @@ describe('writeCliConfigDraft', () => {
     // (`code_cli.read_config`); the mock maps declarative spec paths to
     // deterministic `/resolved…` entries for the `existing` fixture.
     mocks.request.mockImplementation(async (route: string, input: Record<string, unknown>) => {
+      if (route === 'vault.secret.reveal') return { value: 'sk-secret' }
       if (route === 'code_cli.read_config') {
         return {
           files: (input.targets as CliConfigTarget[]).map((target) => {
@@ -160,7 +162,15 @@ describe('writeCliConfigDraft', () => {
       '/models/': () => null
     })
 
-    await writeCliConfigDraft({ cliTool: CodeCli.HERMES, modelId: 'deepseek::hermes-3' })
+    const options = { cliTool: CodeCli.HERMES, modelId: 'deepseek::hermes-3' } as const
+    const preview = await readCliConfigDraft(options)
+    expect(preview.some((file) => file.content.includes('••••••••'))).toBe(true)
+    expect(mocks.request.mock.calls.some(([route]) => route === 'vault.secret.reveal')).toBe(false)
+    await writeCliConfigDraft({ ...options, files: preview })
+    expect(mocks.request).toHaveBeenCalledWith('vault.secret.reveal', {
+      partition: 'providers',
+      secretKey: 'deepseek/api-keys/k1'
+    })
 
     expect(mocks.request).toHaveBeenCalledWith('code_cli.write_config', {
       cliTool: CodeCli.HERMES,
@@ -1915,6 +1925,8 @@ describe('writeCliConfigDraft', () => {
       }
       mockGet({ '/models/': () => ({ id: 'deepseek-chat' }) })
       mocks.request.mockImplementation(async (route: string, input: Record<string, unknown>) => {
+        if (route === 'vault.secret.reveal') return { value: 'sk-secret' }
+
         if (route === 'code_cli.read_config') throw new Error('EACCES: permission denied')
         for (const file of input.files as CliConfigWriteFile[]) {
           // This path asserts writes only; delete entries never reach it (the suite pins that).
@@ -2119,6 +2131,7 @@ describe('writeCliConfigDraft', () => {
       // yet", which would silently wipe every unmanaged key from the real file.
       existing['/resolved~/.claude/settings.json'] = JSON.stringify({ hooks: { foo: 'bar' } })
       mocks.request.mockImplementation(async (route: string) => {
+        if (route === 'vault.secret.reveal') return { value: 'sk-secret' }
         if (route === 'code_cli.read_config') throw new Error('EACCES: permission denied')
         return { success: true }
       })

@@ -22,6 +22,9 @@
  * ```
  */
 
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { VaultErrorCode } from '@shared/ipc/errors/vault'
+
 import { hasReportingOwner } from '../../utils/errorReporting'
 import type { HttpMethod } from './types'
 
@@ -34,6 +37,8 @@ import type { HttpMethod } from './types'
  * Maps to HTTP status codes via ERROR_STATUS_MAP.
  */
 export enum ErrorCode {
+  VAULT_LOCKED = 'VAULT_LOCKED',
+  VAULT_UNAVAILABLE = 'VAULT_UNAVAILABLE',
   // ─────────────────────────────────────────────────────────────────
   // Client errors (4xx) - Issues with the request itself
   // ─────────────────────────────────────────────────────────────────
@@ -127,6 +132,8 @@ export enum ErrorCode {
  */
 export const ERROR_STATUS_MAP: Record<ErrorCode, number> = {
   // Client errors (4xx)
+  [ErrorCode.VAULT_LOCKED]: 423,
+  [ErrorCode.VAULT_UNAVAILABLE]: 503,
   [ErrorCode.BAD_REQUEST]: 400,
   [ErrorCode.INVALID_OPERATION]: 400,
   [ErrorCode.UNAUTHORIZED]: 401,
@@ -155,6 +162,8 @@ export const ERROR_STATUS_MAP: Record<ErrorCode, number> = {
  * Used when no custom message is provided.
  */
 export const ERROR_MESSAGES: Record<ErrorCode, string> = {
+  [ErrorCode.VAULT_LOCKED]: 'Vault locked',
+  [ErrorCode.VAULT_UNAVAILABLE]: 'Vault unavailable',
   [ErrorCode.BAD_REQUEST]: 'Bad request: Invalid request format or parameters',
   [ErrorCode.UNAUTHORIZED]: 'Unauthorized: Authentication required',
   [ErrorCode.NOT_FOUND]: 'Not found: Requested resource does not exist',
@@ -881,6 +890,12 @@ export function toDataApiError(error: unknown, context?: string): DataApiError {
     return DataApiError.fromJSON(error)
   }
 
+  if (error instanceof IpcError) {
+    if (error.code === VaultErrorCode.VAULT_LOCKED)
+      return DataApiErrorFactory.create(ErrorCode.VAULT_LOCKED, error.message)
+    if (error.code === VaultErrorCode.VAULT_UNAVAILABLE)
+      return DataApiErrorFactory.create(ErrorCode.VAULT_UNAVAILABLE, error.message)
+  }
   // Convert ZodError to 422 VALIDATION_ERROR
   if (isZodError(error)) {
     const fieldErrors: Record<string, string[]> = {}

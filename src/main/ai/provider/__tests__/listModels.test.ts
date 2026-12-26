@@ -49,7 +49,7 @@ const {
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     getRotatedApiKey: getRotatedApiKeyMock,
-    getAuthConfig: getAuthConfigMock
+    getAuthConfigForRuntime: getAuthConfigMock
   }
 }))
 

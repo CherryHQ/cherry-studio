@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { preferenceService } from '@data/PreferenceService'
+
 import S3Settings from '../S3Settings'
 import WebDavSettings from '../WebDavSettings'
 
@@ -42,6 +44,27 @@ describe('S3Settings', () => {
     })
   })
 
+  it('submits the endpoint and replacement secret together only on Save', async () => {
+    const save = vi.spyOn(preferenceService, 'setMultiple').mockResolvedValue(undefined)
+    try {
+      const user = userEvent.setup()
+      render(<S3Settings />)
+      const endpoint = screen.getByLabelText(t('settings.data.s3.endpoint.label'))
+      await user.clear(endpoint)
+      await user.type(endpoint, 'https://new.example.test')
+      expect(MockUsePreferenceUtils.getPreferenceValue('data.backup.s3.endpoint')).toBe('https://s3.example.test')
+      expect(screen.getByRole('button', { name: t('settings.data.s3.backup.manager.button') })).toBeDisabled()
+      await user.type(screen.getByLabelText(t('settings.data.s3.secretAccessKey.label')), 'replacement')
+      expect(save).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: t('common.save') }))
+      expect(save).toHaveBeenCalledExactlyOnceWith(
+        { 'data.backup.s3.endpoint': 'https://new.example.test', 'data.backup.s3.secret_access_key': 'replacement' },
+        { optimistic: false }
+      )
+    } finally {
+      save.mockRestore()
+    }
+  })
   it.each(['region', 'bucket'] as const)('keeps the saved interval disabled while %s is missing', (field) => {
     const preference = `data.backup.s3.${field}` as const
     MockUsePreferenceUtils.setPreferenceValue(preference, '')

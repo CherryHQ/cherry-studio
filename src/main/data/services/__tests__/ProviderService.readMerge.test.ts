@@ -77,7 +77,7 @@ vi.mock('@cherrystudio/provider-registry/node', async () => {
 })
 
 describe('ProviderService read-time registry merge (#17096)', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
   const grokImageOverride = ProviderModelOverrideSchema.parse(
     providerModels.overrides.find(
       ({ providerId, modelId }) => providerId === 'grok' && modelId === 'grok-imagine-image-2-0'
@@ -325,8 +325,8 @@ describe('ProviderService read-time registry merge (#17096)', () => {
           () => providerService.assertAvailable(providerId),
           () => providerService.update(providerId, { name: 'Still retired' }),
           () => providerService.resolveApiKey(providerId),
-          () => providerService.getApiKeys(providerId),
-          () => providerService.getAuthConfig(providerId),
+          () => providerService.getApiKeysForRuntime(providerId),
+          () => providerService.getAuthConfigForRuntime(providerId),
           () => providerService.addApiKey(providerId, 'new-secret'),
           () =>
             providerService.replaceApiKeys(providerId, [

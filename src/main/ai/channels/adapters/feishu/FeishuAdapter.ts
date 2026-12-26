@@ -452,7 +452,7 @@ class FeishuAdapter extends ChannelAdapter {
         this.appId = result.appId
         this.appSecret = result.appSecret
         this.emit('credentials', { appId: result.appId, appSecret: result.appSecret })
-        this.emitQrLogin('', 'confirmed', result.appId, result.appSecret)
+        this.emitQrLogin('', 'confirmed', result.appId)
         this.log.info('Feishu app registration completed')
       })
       .catch((error) => {
@@ -463,10 +463,10 @@ class FeishuAdapter extends ChannelAdapter {
       })
   }
 
-  private emitQrLogin(url: string, status: ChannelQrStatus, appId?: string, appSecret?: string): void {
+  private emitQrLogin(url: string, status: ChannelQrStatus, appId?: string): void {
     this.emit('qrLogin', {
       type: 'feishu',
-      data: { channelId: this.channelId, url, status, appId, appSecret }
+      data: { channelId: this.channelId, url, status, appId }
     } satisfies ChannelQrLoginEvent)
   }
 

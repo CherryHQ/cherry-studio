@@ -1,5 +1,7 @@
+const request = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on: vi.fn() } }))
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -76,6 +78,24 @@ describe('ApiKey', () => {
     })
   })
 
+  it('shows a saved omlx key without writing to the draft', async () => {
+    const user = userEvent.setup()
+    const setInputApiKey = vi.fn(),
+      commitInputApiKeyNow = vi.fn()
+    useProviderMock.mockReturnValue({ provider: { id: 'omlx', authOptional: true } })
+    useAuthenticationApiKeyMock.mockReturnValue({ inputApiKey: '', setInputApiKey, commitInputApiKeyNow })
+    useProviderApiKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'one', maskedKey: '••••••••', hasKey: true, isEnabled: true }] }
+    })
+    request.mockResolvedValueOnce({ value: 'saved-omlx' })
+    render(<ApiKey providerId="omlx" />)
+    await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
+    const field = await screen.findByDisplayValue('saved-omlx')
+    await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.hide_key' }))
+    expect(field).toHaveValue('')
+    expect(setInputApiKey).not.toHaveBeenCalled()
+    expect(commitInputApiKeyNow).not.toHaveBeenCalled()
+  })
   it('shows setup and key-management actions when a required key is missing', async () => {
     const user = userEvent.setup()
     const onOpenApiSetup = vi.fn()
@@ -98,12 +118,12 @@ describe('ApiKey', () => {
   it('keeps a separate key-management action beside the masked saved-key area', async () => {
     const user = userEvent.setup()
     useProviderApiKeysMock.mockReturnValue({
-      data: { keys: [{ id: 'key-1', key: '123456789012345678901234', isEnabled: true }] }
+      data: { keys: [{ id: 'key-1', maskedKey: '••••••••1234', hasKey: true, isEnabled: true }] }
     })
 
     render(<ApiKey providerId="openai" />)
 
-    const maskedKey = screen.getByText('12****1234')
+    const maskedKey = screen.getByText('••••••••1234')
     expect(maskedKey).toBeInTheDocument()
     expect(screen.queryByText('123456789012345678901234')).not.toBeInTheDocument()
     const keyListButtons = screen.getAllByRole('button', { name: 'settings.provider.api.key.list.title' })
@@ -112,12 +132,13 @@ describe('ApiKey', () => {
     expect(keyManagementButton).toHaveAttribute('aria-haspopup', 'dialog')
     expect(keyManagementButton).toHaveAttribute('aria-expanded', 'false')
 
-    await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
+    request.mockResolvedValueOnce({ value: '123456789012345678901234' })
+    await user.click(screen.getByRole('button', { name: 'settings.vault.reveal' }))
     expect(screen.getByText('123456789012345678901234')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'settings.provider.api.key.list.title' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.hide_key' }))
-    expect(screen.getByText('12****1234')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'settings.vault.hide' }))
+    expect(screen.getByText('••••••••1234')).toBeInTheDocument()
 
     await user.click(keyManagementButton)
 
@@ -129,15 +150,19 @@ describe('ApiKey', () => {
     const user = userEvent.setup()
     const onOpenApiSetup = vi.fn()
     useProviderApiKeysMock.mockReturnValue({
-      data: { keys: [{ id: 'key-1', key: 'sk-visible-action', isEnabled: true }] }
+      data: { keys: [{ id: 'key-1', maskedKey: '••••••••', hasKey: true, isEnabled: true }] }
     })
 
     render(<ApiKey providerId="openai" onOpenApiSetup={onOpenApiSetup} />)
 
-    const copyButton = screen.getByRole('button', { name: 'settings.provider.api_key.copy' })
+    request.mockResolvedValueOnce({ value: 'sk-visible-action' })
+    const copyButton = screen.getByRole('button', { name: 'settings.vault.copy' })
     await user.click(copyButton)
     expect(await navigator.clipboard.readText()).toBe('sk-visible-action')
-    await waitFor(() => expect(copyButton.querySelector('.lucide-check')).toBeInTheDocument())
+    expect(request).toHaveBeenCalledWith('vault.secret.reveal', {
+      partition: 'providers',
+      secretKey: 'openai/api-keys/key-1'
+    })
 
     await user.click(screen.getByRole('button', { name: 'common.edit' }))
     expect(onOpenApiSetup).toHaveBeenCalledTimes(1)
@@ -165,7 +190,7 @@ describe('ApiKey', () => {
 
   it('never exposes a short saved key that the shared formatter cannot partially mask', () => {
     useProviderApiKeysMock.mockReturnValue({
-      data: { keys: [{ id: 'key-1', key: 'short', isEnabled: true }] }
+      data: { keys: [{ id: 'key-1', maskedKey: '••••••••', hasKey: true, isEnabled: true }] }
     })
 
     render(<ApiKey providerId="openai" />)

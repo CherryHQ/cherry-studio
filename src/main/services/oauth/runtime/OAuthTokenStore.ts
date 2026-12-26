@@ -5,7 +5,7 @@ import type { OAuthTokenStore, OAuthTokenStoreData } from './types'
 
 export class ProviderAuthConfigOAuthTokenStore implements OAuthTokenStore {
   async get(providerId: string): Promise<OAuthTokenStoreData | null> {
-    const authConfig = providerService.getAuthConfig(providerId)
+    const authConfig = providerService.getAuthConfigForRuntime(providerId)
     if (authConfig?.type !== 'oauth') return null
 
     return {
@@ -22,7 +22,7 @@ export class ProviderAuthConfigOAuthTokenStore implements OAuthTokenStore {
     clientId: string,
     options?: { expectedRefreshToken?: string }
   ): Promise<void> {
-    const current = providerService.getAuthConfig(providerId)
+    const current = providerService.getAuthConfigForRuntime(providerId)
     const currentOAuth = current?.type === 'oauth' ? current : null
     // Refresh path: commit only if the stored session is the same one we
     // refreshed from — still OAuth and still holding that refresh token. This
@@ -57,7 +57,7 @@ export class ProviderAuthConfigOAuthTokenStore implements OAuthTokenStore {
     // the session that failed — a re-login during the failed refresh must
     // survive. Same synchronous read-then-write atomicity as `set`.
     if (options?.expectedRefreshToken !== undefined) {
-      const current = providerService.getAuthConfig(providerId)
+      const current = providerService.getAuthConfigForRuntime(providerId)
       if (current?.type !== 'oauth' || current.refreshToken !== options.expectedRefreshToken) return false
     }
     // Reset auth back to api-key mode (drops the OAuth tokens). Only flip

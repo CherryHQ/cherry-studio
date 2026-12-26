@@ -16,8 +16,10 @@ import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { DbOrTx } from '@data/db/types'
+import { type TransformVaultCredentials } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType'
+import { encodeVaultSecretKey } from '@shared/utils/vault'
 
 const logger = loggerService.withContext('DataApi:PluginStorageService')
 
@@ -232,7 +234,19 @@ function prefixUpperBound(prefix: string): string | null {
  * Owning entity services must call `purgeForEntityTx` or `purgeForEntitiesTx` in
  * their permanent-delete transactions (mirroring `pinService` and `tagService`).
  */
+function pluginSecret(id: string, key: string) {
+  return { partition: 'plugins', secretKey: encodeVaultSecretKey([id, key]), schemaType: 'plugin.secret' } as const
+}
 export class PluginStorageService {
+  transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(pluginSecretTable).all()) {
+      const secretValue = transform('plugins', [row.pluginId])([row.key], 'plugin.secret', row.secretValue)
+      if (secretValue === row.secretValue) continue
+      const match = and(eq(pluginSecretTable.pluginId, row.pluginId), eq(pluginSecretTable.key, row.key))
+      tx.update(pluginSecretTable).set({ secretValue }).where(match).run()
+    }
+  }
+
   private get dbService() {
     return application.get('DbService')
   }
@@ -915,6 +929,7 @@ export class PluginStorageService {
     tx.delete(pluginKvTable).where(eq(pluginKvTable.pluginId, pluginId)).run()
     tx.delete(pluginEntityStateTable).where(eq(pluginEntityStateTable.pluginId, pluginId)).run()
     if (options?.includeSecrets === true) {
+      application.get('VaultService').deleteSecretScopeTx(tx, 'plugins', [pluginId])
       tx.delete(pluginSecretTable).where(eq(pluginSecretTable.pluginId, pluginId)).run()
     }
     logger.info('Purged plugin storage', { pluginId, includeSecrets: options?.includeSecrets === true })
@@ -935,7 +950,10 @@ export class PluginStorageService {
       .from(pluginSecretTable)
       .where(and(eq(pluginSecretTable.pluginId, pluginId), eq(pluginSecretTable.key, key)))
       .get()
-    return row?.secretValue
+    const vault = application.get('VaultService')
+    if (row) return vault.getSecretTx(this.db, pluginSecret(pluginId, key), row.secretValue)
+    if (vault.isLocked) vault.assertWritable()
+    return undefined
   }
 
   setSecret(pluginId: string, key: string, value: string): void {
@@ -944,18 +962,19 @@ export class PluginStorageService {
     assertSecretValue(value)
     const now = Date.now()
     this.dbService.withWriteTx((tx) => {
+      const secretValue = application.get('VaultService').setSecretTx(tx, pluginSecret(pluginId, key), value)!
       tx.insert(pluginSecretTable)
         .values({
           pluginId,
           key,
-          secretValue: value,
+          secretValue,
           createdAt: now,
           updatedAt: now
         })
         .onConflictDoUpdate({
           target: [pluginSecretTable.pluginId, pluginSecretTable.key],
           set: {
-            secretValue: value,
+            secretValue,
             updatedAt: now
           }
         })
@@ -967,6 +986,7 @@ export class PluginStorageService {
     assertBoundedIdentifier('pluginId', pluginId)
     assertBoundedIdentifier('key', key)
     this.dbService.withWriteTx((tx) => {
+      application.get('VaultService').deleteSecretTx(tx, pluginSecret(pluginId, key))
       tx.delete(pluginSecretTable)
         .where(and(eq(pluginSecretTable.pluginId, pluginId), eq(pluginSecretTable.key, key)))
         .run()

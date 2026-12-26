@@ -674,15 +674,14 @@ describe('processing settings pages', () => {
     await user.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
     // The real popup mounts under PopupHost: it carries the mistral-scoped title and lists the
-    // two keys parsed from the API key field (short keys render unmasked).
+    // two keys parsed from the API key field (including short keys).
     expect(
       await screen.findByText(
         'settings.tool.file_processing.processors.mistral.name settings.provider.api.key.list.title'
       )
     ).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText('key-1')).toBeInTheDocument()
-    expect(screen.getByText('key-2')).toBeInTheDocument()
+    expect(screen.getAllByText('••••••••')).toHaveLength(2)
   })
 
   it('reopens the file processing API key list with keys saved from the popup', async () => {
@@ -720,9 +719,9 @@ describe('processing settings pages', () => {
       fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
     })
 
-    // The API key field now reflects the saved keys with the comma escaped.
+    // The inline editor must not retain the saved plaintext.
     await waitFor(() => {
-      expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('key\\,1, key2')
+      expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('')
     })
 
     // Close the popup so single-flight resets, then let the exit phase remove the entry.
@@ -738,8 +737,7 @@ describe('processing settings pages', () => {
     // Reopening reads the current field value, so the popup now lists the saved keys.
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
-    expect(await screen.findByText('key,1')).toBeInTheDocument()
-    expect(screen.getByText('key2')).toBeInTheDocument()
+    expect(await screen.findAllByText('••••••••')).toHaveLength(2)
   })
 
   it('stores System OCR language options on Windows', async () => {

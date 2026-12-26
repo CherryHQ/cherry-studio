@@ -281,6 +281,7 @@ export class McpCatalogService extends BaseService {
   }
 
   private async prewarmActiveServerTools(): Promise<void> {
+    if (application.getExisting('VaultService')?.isLocked) return
     try {
       const { items: servers } = mcpServerService.list({ isActive: true })
       for (let index = 0; index < servers.length; index += PREWARM_CONCURRENCY) {

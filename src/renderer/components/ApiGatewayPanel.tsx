@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronDown, Eye, EyeOff, Play, RotateCcw, Search, Square } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Play, RotateCcw, Search, Square } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -48,6 +48,7 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -55,6 +56,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress } from '@renderer/utils/vaultCredentials'
 import type { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
 
@@ -210,9 +212,9 @@ function GatewayCredential({
   description?: string
 }) {
   const { t } = useTranslation()
-  const [visible, setVisible] = useState(false)
+
   const descriptionId = useId()
-  const visibilityLabel = t(visible ? 'settings.provider.api_key.hide_key' : 'settings.provider.api_key.show_key')
+
   return (
     <SettingRow>
       <div className="min-w-0">
@@ -228,7 +230,7 @@ function GatewayCredential({
           className="h-full text-left font-mono text-sm"
           aria-label={t('apiGateway.fields.apiKey.label')}
           aria-describedby={description ? descriptionId : undefined}
-          type={visible ? 'text' : 'password'}
+          type="text"
           value={apiKey}
           placeholder={t('apiGateway.fields.apiKey.placeholder')}
           readOnly
@@ -244,23 +246,7 @@ function GatewayCredential({
               <RotateCcw />
             </InputGroupButton>
           )}
-          <InputGroupButton
-            size="icon-xs"
-            className="text-muted-foreground"
-            aria-label={visibilityLabel}
-            title={visibilityLabel}
-            onClick={() => setVisible(!visible)}
-            disabled={!apiKey}>
-            {visible ? <EyeOff /> : <Eye />}
-          </InputGroupButton>
-          <InputGroupButton size="icon-xs" className="text-muted-foreground" asChild>
-            <CopyButton
-              textToCopy={apiKey}
-              aria-label={t('apiGateway.fields.apiKey.copyTooltip')}
-              successFeedback="icon"
-              disabled={!apiKey}
-            />
-          </InputGroupButton>
+          <VaultSecretActions address={preferenceAddress('feature.api_gateway.api_key')} disabled={!apiKey} />
         </InputGroupAddon>
       </InputGroup>
     </SettingRow>

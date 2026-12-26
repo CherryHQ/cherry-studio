@@ -165,7 +165,7 @@ export async function resolveGatewayModelAddress(
     throw gatewayModelError(`Model "${modelAddress}" is not available through the API gateway`, 400)
   }
   if (isLoginBasedProvider(provider) && provider.authMethods?.includes('oauth')) {
-    const authConfig = providerService.getAuthConfig(providerId)
+    const authConfig = providerService.getAuthConfigForRuntime(providerId)
     if (authConfig?.type !== 'oauth' || !authConfig.accessToken) {
       throw new OAuthAuthenticationRequiredError(providerId)
     }

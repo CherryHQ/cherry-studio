@@ -288,9 +288,12 @@ vi.mock('fs-extra', () => ({
   }
 }))
 
+const prepareBackupDatabase = vi.hoisted(() => vi.fn())
+const assertWritable = vi.hoisted(() => vi.fn())
 vi.mock('@application', () => ({
   application: {
     get: vi.fn((name: string) => {
+      if (name === 'VaultService') return { assertWritable, prepareBackupDatabase }
       if (name === 'MainWindowService') {
         return { getMainWindow: vi.fn() }
       }
@@ -625,6 +628,10 @@ describe('BackupManager direct v2 data compatibility', () => {
       '/mock/userData/Data/cherrystudio.sqlite',
       '/mock/temp/backup/create-operation-id/cherrystudio.sqlite'
     )
+    expect(prepareBackupDatabase).toHaveBeenCalledWith(
+      '/mock/temp/backup/create-operation-id/Data/cherrystudio.sqlite',
+      'export'
+    )
     expect(archive.directory).toHaveBeenCalledWith('/mock/temp/backup/create-operation-id', false)
     expect(mockAgentIngressHold.dispose).toHaveBeenCalledOnce()
     expect(mockAiStreamHold.dispose).toHaveBeenCalledOnce()
@@ -846,6 +853,18 @@ describe('BackupManager direct v2 data compatibility', () => {
     vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue(chain)
     vi.spyOn(backupManager as any, 'fsyncTree').mockResolvedValue(undefined)
   }
+
+  it('does not stage a replacement if the destination key store fails', async () => {
+    arrangeDirectRestore()
+    prepareBackupDatabase.mockRejectedValueOnce(new Error('key store offline'))
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow('key store offline')
+    expect(prepareBackupDatabase).toHaveBeenCalledWith(
+      '/mock/userData/restore-staging/operation-id/work.sqlite',
+      'restore'
+    )
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
+  })
 
   it('keeps restore progress monotonic after copying Data', async () => {
     arrangeDirectRestore(completeDataMetadata)
@@ -1129,6 +1148,26 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(events).toEqual(['remove:/mock/temp/backup/s3-download-operation-id', 'relaunch'])
   })
 
+  it('blocks manual remote backups before archive creation when the vault is unavailable', async () => {
+    const archive = vi.spyOn(backupManager as any, 'backupDirect')
+    assertWritable.mockImplementationOnce(() => {
+      throw new Error('VAULT_UNAVAILABLE')
+    })
+    await expect(
+      backupManager.backupToS3({} as Electron.IpcMainInvokeEvent, {
+        endpoint: 'https://s3.example.com',
+        region: 'test',
+        bucket: 'backups',
+        accessKeyId: 'access-key',
+        secretAccessKey: 'secret-key',
+        fileName: 'backup.zip',
+        autoSync: false,
+        syncInterval: 0,
+        maxBackups: 1
+      })
+    ).rejects.toThrow('VAULT_UNAVAILABLE')
+    expect(archive).not.toHaveBeenCalled()
+  })
   it('streams S3 backups with a known content length', async () => {
     const backupPath = '/mock/temp/backup/backup.zip'
     const uploadStream = Readable.from(Buffer.from('backup'))

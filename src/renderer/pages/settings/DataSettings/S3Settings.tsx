@@ -17,11 +17,13 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretInput } from '@renderer/components/vault/VaultSecretInput'
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress } from '@renderer/utils/vaultCredentials'
 
 import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
@@ -29,22 +31,24 @@ import {
   dataSettingsFirstGroupClassName,
   dataSettingsInputClassName
 } from './dataSettingsStyles'
+import { useBackupDraft } from './useBackupDraft'
 
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
 
 const S3Settings: FC = () => {
   const [s3AutoSync, setS3AutoSync] = usePreference('data.backup.s3.auto_sync')
-  const [s3Endpoint, setS3Endpoint] = usePreference('data.backup.s3.endpoint')
-  const [s3Region, setS3Region] = usePreference('data.backup.s3.region')
-  const [s3Bucket, setS3Bucket] = usePreference('data.backup.s3.bucket')
-  const [s3AccessKeyId, setS3AccessKeyId] = usePreference('data.backup.s3.access_key_id')
-  const [s3SecretAccessKey, setS3SecretAccessKey] = usePreference('data.backup.s3.secret_access_key')
+  const [s3Endpoint] = usePreference('data.backup.s3.endpoint')
+  const [s3Region] = usePreference('data.backup.s3.region')
+  const [s3Bucket] = usePreference('data.backup.s3.bucket')
+  const [s3AccessKeyId] = usePreference('data.backup.s3.access_key_id')
+  const [s3SecretAccessKey] = usePreference('data.backup.s3.secret_access_key')
   const [s3Root, setS3Root] = usePreference('data.backup.s3.root')
   const [s3SkipBackupFile, setS3SkipBackupFile] = usePreference('data.backup.s3.skip_backup_file')
   const [s3SyncInterval, setS3SyncInterval] = usePreference('data.backup.s3.sync_interval')
   const [s3SyncStart, setS3SyncStart] = usePreference('data.backup.s3.sync_start')
   const [s3MaxBackups, setS3MaxBackups] = usePreference('data.backup.s3.max_backups')
 
+  const { draft, change, save, saving, dirty } = useBackupDraft()
   const [backupManagerVisible, setBackupManagerVisible] = useState(false)
 
   const { theme } = useTheme()
@@ -54,7 +58,7 @@ const S3Settings: FC = () => {
 
   const s3Sync = useBackupSyncState('s3')
   const retentionSettingsDisabled = !s3Endpoint || !s3AccessKeyId || !s3SecretAccessKey
-  const backupConfigMissing = retentionSettingsDisabled || !s3Region || !s3Bucket
+  const backupConfigMissing = dirty || retentionSettingsDisabled || !s3Region || !s3Bucket
   const autoSyncDisabled = backupConfigMissing && !s3AutoSync
 
   const onSyncIntervalChange = async (value: number) => {
@@ -145,11 +149,11 @@ const S3Settings: FC = () => {
           <Input
             aria-label={t('settings.data.s3.endpoint.label')}
             placeholder={t('settings.data.s3.endpoint.placeholder')}
-            value={s3Endpoint}
-            onChange={(e) => setS3Endpoint(e.target.value)}
+            disabled={saving}
+            value={draft['data.backup.s3.endpoint'] ?? s3Endpoint}
+            onChange={(e) => change('data.backup.s3.endpoint', e.target.value)}
             className={dataSettingsInputClassName}
             type="url"
-            onBlur={(e) => setS3Endpoint(e.target.value)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
@@ -158,10 +162,10 @@ const S3Settings: FC = () => {
           <Input
             aria-label={t('settings.data.s3.region.label')}
             placeholder={t('settings.data.s3.region.placeholder')}
-            value={s3Region}
-            onChange={(e) => setS3Region(e.target.value)}
+            disabled={saving}
+            value={draft['data.backup.s3.region'] ?? s3Region}
+            onChange={(e) => change('data.backup.s3.region', e.target.value)}
             className={dataSettingsInputClassName}
-            onBlur={(e) => setS3Region(e.target.value)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
@@ -170,37 +174,45 @@ const S3Settings: FC = () => {
           <Input
             aria-label={t('settings.data.s3.bucket.label')}
             placeholder={t('settings.data.s3.bucket.placeholder')}
-            value={s3Bucket}
-            onChange={(e) => setS3Bucket(e.target.value)}
+            disabled={saving}
+            value={draft['data.backup.s3.bucket'] ?? s3Bucket}
+            onChange={(e) => change('data.backup.s3.bucket', e.target.value)}
             className={dataSettingsInputClassName}
-            onBlur={(e) => setS3Bucket(e.target.value)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-access-key" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.s3.accessKeyId.label')}</SettingRowTitle>
-          <Input
-            aria-label={t('settings.data.s3.accessKeyId.label')}
-            placeholder={t('settings.data.s3.accessKeyId.placeholder')}
-            value={s3AccessKeyId}
-            onChange={(e) => setS3AccessKeyId(e.target.value)}
+          <VaultSecretInput
+            disabled={saving}
+            address={preferenceAddress('data.backup.s3.access_key_id')}
+            saved={draft['data.backup.s3.access_key_id'] === null ? false : s3AccessKeyId}
+            draftValue={draft['data.backup.s3.access_key_id'] ?? ''}
+            onDraftChange={(value) => change('data.backup.s3.access_key_id', value)}
+            onCommit={() => change('data.backup.s3.access_key_id', null)}
+            label={t('settings.data.s3.accessKeyId.label')}
             className={dataSettingsInputClassName}
-            onBlur={(e) => setS3AccessKeyId(e.target.value)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle>{t('settings.data.s3.secretAccessKey.label')}</SettingRowTitle>
-          <Input
-            aria-label={t('settings.data.s3.secretAccessKey.label')}
-            type="password"
-            placeholder={t('settings.data.s3.secretAccessKey.placeholder')}
-            value={s3SecretAccessKey}
-            onChange={(e) => setS3SecretAccessKey(e.target.value)}
+          <VaultSecretInput
+            disabled={saving}
+            address={preferenceAddress('data.backup.s3.secret_access_key')}
+            saved={draft['data.backup.s3.secret_access_key'] === null ? false : s3SecretAccessKey}
+            draftValue={draft['data.backup.s3.secret_access_key'] ?? ''}
+            onDraftChange={(value) => change('data.backup.s3.secret_access_key', value)}
+            onCommit={() => change('data.backup.s3.secret_access_key', null)}
+            label={t('settings.data.s3.secretAccessKey.label')}
             className={dataSettingsInputClassName}
-            onBlur={(e) => setS3SecretAccessKey(e.target.value)}
           />
         </SettingRow>
+        <div className="flex justify-end">
+          <Button className="h-8" disabled={!dirty || saving} onClick={() => void save()}>
+            {t('common.save')}
+          </Button>
+        </div>
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>

@@ -64,7 +64,7 @@ export async function ensureServerTrusted(
       isTrusted: true,
       trustedAt: Date.now()
     }
-    updateServer(trustFields)
+    updateServer(trustFields satisfies UpdateMcpServerDto)
 
     return { ...currentServer, ...trustFields }
   }
@@ -77,7 +77,7 @@ export async function ensureServerTrusted(
   }
 
   // Update server with trust information, preserving its installSource
-  const trustFields: UpdateMcpServerDto = {
+  const trustFields = {
     ...(currentServer.installSource ? { installSource: currentServer.installSource } : {}),
     isTrusted: true,
     trustedAt: Date.now()

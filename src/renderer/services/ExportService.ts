@@ -41,6 +41,7 @@ import {
   getToolCitationExport
 } from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
@@ -1012,11 +1013,13 @@ const executeNotionExport = async (title: string, buildBlocks: () => Promise<any
   setExportingState(true)
   try {
     const allBlocks = await buildBlocks()
-    const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
+    const { notionDatabaseID, notionPageNameKey } = await preferenceService.getMultiple({
       notionDatabaseID: 'data.integration.notion.database_id',
-      notionPageNameKey: 'data.integration.notion.page_name_key',
-      notionApiKey: 'data.integration.notion.api_key'
+      notionPageNameKey: 'data.integration.notion.page_name_key'
     })
+    const notionApiKey = await revealCredential(preferenceAddress('data.integration.notion.api_key')).catch(
+      () => undefined
+    )
     if (!notionApiKey || !notionDatabaseID) {
       toast.error(i18n.t('message.error.notion.no_api_key'))
       return false
@@ -1146,8 +1149,7 @@ export const exportTopicToNotion = async (topic: Topic): Promise<boolean> => {
 }
 
 export const exportMarkdownToYuque = async (title: string, content: string): Promise<any | null> => {
-  const { yuqueToken, yuqueRepoId } = await preferenceService.getMultiple({
-    yuqueToken: 'data.integration.yuque.token',
+  const { yuqueRepoId } = await preferenceService.getMultiple({
     yuqueRepoId: 'data.integration.yuque.repo_id'
   })
 
@@ -1156,6 +1158,7 @@ export const exportMarkdownToYuque = async (title: string, content: string): Pro
     return
   }
 
+  const yuqueToken = await revealCredential(preferenceAddress('data.integration.yuque.token')).catch(() => undefined)
   if (!yuqueToken || !yuqueRepoId) {
     toast.error(i18n.t('message.error.yuque.no_config'))
     return
@@ -1319,19 +1322,18 @@ export const exportMarkdownToJoplin = async (
   title: string,
   contentOrMessages: string | ExportableMessage | ExportableMessage[]
 ): Promise<any | null> => {
-  const { joplinUrl, joplinToken, joplinExportReasoning, excludeCitationsInExport } =
-    await preferenceService.getMultiple({
-      joplinUrl: 'data.integration.joplin.url',
-      joplinToken: 'data.integration.joplin.token',
-      joplinExportReasoning: 'data.integration.joplin.export_reasoning',
-      excludeCitationsInExport: 'data.export.markdown.exclude_citations'
-    })
+  const { joplinUrl, joplinExportReasoning, excludeCitationsInExport } = await preferenceService.getMultiple({
+    joplinUrl: 'data.integration.joplin.url',
+    joplinExportReasoning: 'data.integration.joplin.export_reasoning',
+    excludeCitationsInExport: 'data.export.markdown.exclude_citations'
+  })
 
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
     return
   }
 
+  const joplinToken = await revealCredential(preferenceAddress('data.integration.joplin.token')).catch(() => undefined)
   if (!joplinUrl || !joplinToken) {
     toast.error(i18n.t('message.error.joplin.no_config'))
     return
@@ -1390,9 +1392,8 @@ export const exportMarkdownToJoplin = async (
  * @param content 笔记内容
  */
 export const exportMarkdownToSiyuan = async (title: string, content: string): Promise<boolean> => {
-  const { siyuanApiUrl, siyuanToken, siyuanBoxId, siyuanRootPath } = await preferenceService.getMultiple({
+  const { siyuanApiUrl, siyuanBoxId, siyuanRootPath } = await preferenceService.getMultiple({
     siyuanApiUrl: 'data.integration.siyuan.api_url',
-    siyuanToken: 'data.integration.siyuan.token',
     siyuanBoxId: 'data.integration.siyuan.box_id',
     siyuanRootPath: 'data.integration.siyuan.root_path'
   })
@@ -1402,6 +1403,7 @@ export const exportMarkdownToSiyuan = async (title: string, content: string): Pr
     return false
   }
 
+  const siyuanToken = await revealCredential(preferenceAddress('data.integration.siyuan.token')).catch(() => undefined)
   if (!siyuanApiUrl || !siyuanToken || !siyuanBoxId) {
     toast.error(i18n.t('message.error.siyuan.no_config'))
     return false

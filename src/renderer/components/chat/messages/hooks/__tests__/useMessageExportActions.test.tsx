@@ -48,7 +48,10 @@ beforeEach(async () => {
   vi.clearAllMocks()
   save.mockResolvedValue('/tmp/export.md')
   showObsidian.mockResolvedValue(true)
-  ipcRequest.mockResolvedValue({ ok: true, data: true })
+  ipcRequest.mockImplementation(async (channel) => ({
+    ok: true,
+    data: channel === 'vault.secret.reveal' ? { value: 'test-token' } : true
+  }))
   createPage.mockResolvedValue({ id: 'page' })
   appendBlocks.mockResolvedValue({ apiResponses: [] })
   Object.defineProperty(window, 'api', {
@@ -174,7 +177,6 @@ describe('message export actions', () => {
   })
 
   it('preserves the extra Notion topic heading only for selected-message exports', async () => {
-    await preferenceService.set('data.integration.notion.api_key', 'test-key')
     await preferenceService.set('data.integration.notion.database_id', 'test-database')
     const result = renderExports('Topic name')
     await act(async () => {
@@ -197,12 +199,9 @@ describe('message export actions', () => {
   it.each(['yuque', 'joplin', 'siyuan'] as const)(
     'reports %s HTTP failures and exports real combined content on retry',
     async (target) => {
-      await preferenceService.set('data.integration.yuque.token', 'test-token')
       await preferenceService.set('data.integration.yuque.repo_id', 'repo')
       await preferenceService.set('data.integration.joplin.url', 'http://joplin.test')
-      await preferenceService.set('data.integration.joplin.token', 'test-token')
       await preferenceService.set('data.integration.siyuan.api_url', 'http://siyuan.test')
-      await preferenceService.set('data.integration.siyuan.token', 'test-token')
       await preferenceService.set('data.integration.siyuan.box_id', 'box')
       const result = renderExports('Topic')
       fetchMock.mockResolvedValueOnce({ ok: false, status: 500 })

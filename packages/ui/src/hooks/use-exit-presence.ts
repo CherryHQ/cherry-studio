@@ -7,10 +7,11 @@ export function useExitPresence<T>(value: T | null, durationMs = DIALOG_UNMOUNT_
   const retainedValue = useRef(value)
   const [isPresent, setIsPresent] = useState(value !== null)
 
+  if (value !== null && !isPresent) setIsPresent(true)
+
   useLayoutEffect(() => {
     if (value !== null) {
       retainedValue.current = value
-      setIsPresent(true)
       return
     }
     if (retainedValue.current === null) return

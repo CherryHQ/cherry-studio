@@ -45,10 +45,10 @@ vi.mock('@data/services/ProviderService', () => ({
     getByProviderId: getByProviderIdMock,
     update: updateMock,
     delete: deleteMock,
-    getApiKeys: getApiKeysMock,
+    listApiKeyMetadata: getApiKeysMock,
     addApiKey: addApiKeyMock,
     replaceApiKeys: replaceApiKeysMock,
-    getAuthConfig: getAuthConfigMock,
+    getAuthConfigMetadata: getAuthConfigMock,
     updateApiKey: updateApiKeyMock,
     deleteApiKey: deleteApiKeyMock,
     move: moveMock,
@@ -147,8 +147,8 @@ describe('providerHandlers', () => {
   describe('/providers/:providerId/api-keys', () => {
     it('returns all api keys so settings edits preserve disabled entries', async () => {
       const keys = [
-        { id: 'enabled-key', key: 'sk-enabled', isEnabled: true },
-        { id: 'disabled-key', key: 'sk-disabled', isEnabled: false, label: 'Backup' }
+        { id: 'enabled-key', maskedKey: '••••••••', hasKey: true, isEnabled: true },
+        { id: 'disabled-key', maskedKey: '••••••••', hasKey: true, isEnabled: false, label: 'Backup' }
       ]
       getApiKeysMock.mockReturnValueOnce(keys)
 
@@ -161,7 +161,7 @@ describe('providerHandlers', () => {
     })
 
     it('forwards ?enabled=true to the service so callers can request enabled keys only', async () => {
-      const enabledKeys = [{ id: 'enabled-key', key: 'sk-enabled', isEnabled: true }]
+      const enabledKeys = [{ id: 'enabled-key', maskedKey: '••••••••', hasKey: true, isEnabled: true }]
       getApiKeysMock.mockReturnValueOnce(enabledKeys)
 
       const result = await providerHandlers['/providers/:providerId/api-keys'].GET({
@@ -222,8 +222,8 @@ describe('providerHandlers', () => {
   })
 
   describe('/providers/:providerId/auth-config', () => {
-    it('delegates GET to providerService.getAuthConfig', async () => {
-      const authConfig = { type: 'bearer', token: 'token' }
+    it('returns the provider auth metadata', async () => {
+      const authConfig = { type: 'iam-gcp', project: 'project', location: 'us-central1', hasSecret: true }
       getAuthConfigMock.mockReturnValueOnce(authConfig)
 
       const result = await providerHandlers['/providers/:providerId/auth-config'].GET({
@@ -234,13 +234,12 @@ describe('providerHandlers', () => {
       expect(result).toBe(authConfig)
     })
 
-    it('strips oauth access/refresh tokens but keeps non-secret metadata', async () => {
+    it('returns non-secret OAuth metadata', async () => {
       getAuthConfigMock.mockReturnValueOnce({
         type: 'oauth',
         clientId: 'client-1',
         accountId: 'acc-1',
-        accessToken: 'secret-access',
-        refreshToken: 'secret-refresh',
+        hasSecret: true,
         expiresAt: 123
       })
 
@@ -248,7 +247,13 @@ describe('providerHandlers', () => {
         params: { providerId: 'cherryin' }
       })
 
-      expect(result).toEqual({ type: 'oauth', clientId: 'client-1', accountId: 'acc-1', expiresAt: 123 })
+      expect(result).toEqual({
+        type: 'oauth',
+        clientId: 'client-1',
+        accountId: 'acc-1',
+        expiresAt: 123,
+        hasSecret: true
+      })
       expect(result).not.toHaveProperty('accessToken')
       expect(result).not.toHaveProperty('refreshToken')
     })
@@ -322,7 +327,7 @@ describe('providerHandlers', () => {
       await expect(
         providerHandlers['/providers/:providerId/api-keys/:keyId'].PATCH({
           params: { providerId: 'openai', keyId: 'key-a' },
-          body: { key: '' }
+          body: { key: 12 } as never
         })
       ).rejects.toThrow()
 

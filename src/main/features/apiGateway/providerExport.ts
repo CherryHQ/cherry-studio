@@ -112,27 +112,30 @@ function projectModel(model: Model): ProviderExportModel {
 
 /** Build the versioned credential-bearing payload a paired mobile device can import. */
 export function getProviderExportPayload(): ProviderExportPayload {
-  const providers = providerService.list({ enabled: true }).map<ProviderExportEntry>((provider) => ({
-    id: provider.id,
-    presetProviderId: provider.presetProviderId,
-    name: provider.name,
-    logo: provider.logo,
-    description: provider.description,
-    endpointConfigs: provider.endpointConfigs,
-    defaultChatEndpoint: provider.defaultChatEndpoint,
-    modelListSource: provider.modelListSource,
-    authMethods: provider.authMethods,
-    authOptional: provider.authOptional,
-    reportedCostCurrency: provider.reportedCostCurrency,
-    reportsActualCost: provider.reportsActualCost,
-    fastMode: provider.fastMode,
-    apiKeys: providerService.getApiKeys(provider.id, { enabled: true }),
-    authConfig: providerService.getAuthConfig(provider.id),
-    authType: provider.authType,
-    settings: projectSettings(provider.settings),
-    isEnabled: provider.isEnabled,
-    models: modelService.list({ providerId: provider.id, enabled: true }).map(projectModel)
-  }))
+  const providers = providerService.list({ enabled: true }).map<ProviderExportEntry>(({ id }) => {
+    const provider = providerService.getByProviderIdForRuntime(id)
+    return {
+      id: provider.id,
+      presetProviderId: provider.presetProviderId,
+      name: provider.name,
+      logo: provider.logo,
+      description: provider.description,
+      endpointConfigs: provider.endpointConfigs,
+      defaultChatEndpoint: provider.defaultChatEndpoint,
+      modelListSource: provider.modelListSource,
+      authMethods: provider.authMethods,
+      authOptional: provider.authOptional,
+      reportedCostCurrency: provider.reportedCostCurrency,
+      reportsActualCost: provider.reportsActualCost,
+      fastMode: provider.fastMode,
+      apiKeys: providerService.getApiKeysForRuntime(provider.id, { enabled: true }),
+      authConfig: providerService.getAuthConfigForRuntime(provider.id),
+      authType: provider.authType,
+      settings: projectSettings(provider.settings),
+      isEnabled: provider.isEnabled,
+      models: modelService.list({ providerId: provider.id, enabled: true }).map(projectModel)
+    }
+  })
 
   return { version: 1, providers }
 }

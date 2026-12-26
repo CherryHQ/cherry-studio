@@ -1,6 +1,7 @@
 ---
 description: app_state SQLite table for durable owner-private completion and reconciliation markers
 sources:
+  - src/main/data/vault/VaultService.ts
   - src/main/data/db/schemas/appState.ts
   - src/main/data/services/importedSessionHistory.ts
   - src/main/data/db/seeding/SeedRunner.ts
@@ -19,13 +20,15 @@ The `conversation-import` namespace is a bounded exception: it holds necessary i
 
 ## When to Use
 
-Write to `app_state` only when **all three** hold:
+For ordinary markers, write to `app_state` only when **all three** hold:
 
 | Question                                                      | Required answer |
 | ------------------------------------------------------------- | --------------- |
 | Is this internal app/module state, not a user-facing setting? | Yes             |
 | Must it survive restarts?                                     | Yes             |
 | Would losing it repeat completed setup or reconciliation work? | Yes           |
+
+The vault requires a durable identity check. Keep `vault:meta` with the local encrypted rows. A portable backup omits the device identity.
 
 Otherwise use another system:
 
@@ -70,7 +73,9 @@ cross-domain API.
 
 ### Disposability
 
-- Except for the import namespace below, keys are disposable: an owner may drop a key or switch to a new one at will. Orphaned rows in old installs are harmless — no reader means dead data.
+- Only the private backup copy drops `vault:meta` after it resolves the references. If it is missing while slots, secrets or references remain, keep the vault locked.
+
+- Except for the import namespace and vault metadata, keys are disposable: an owner may drop a key or switch to a new one at will. Orphaned rows in old installs are harmless — no reader means dead data.
 - **Exception:** a key recording an irreversible "done" event (e.g. a completed migration) must not be silently renamed once shipped. Existing installs would lose the "done" fact and re-run the flow. Keep the key, or read the old key as a fallback during the rename.
 
 - **Import exception:** `importedSessionHistory.ts` owns `conversation-import:session:<sessionId>` and `conversation-import:message:<sessionId>:<messageId>`. Services use its typed methods and SQL projections. Archive/restore retains these records. Message deletion and tail replacement remove matching records in the data transaction; session purge removes all owned records. Forks copy message provenance without inheriting the source identity. Full and simplified database backups retain these records.
@@ -81,6 +86,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 
 | Key                   | Owner            | Value shape             | Notes                                                                                                                                                                                                       |
 | --------------------- | ---------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vault:meta` | `VaultService` | `{ version: 1, vmkFingerprint: string, migrationV1CompletedAt: number or null }` | Verify the local key and track migration. Restore creates a new local identity. |
 | `seed:<name>`         | `SeedRunner`     | `{ version: string }`   | Seeding journal, one row per seeder. See [Database Seeding Guide](./database-seeding-guide.md).                                                                                                              |
 | `seedRunner:bootstrapCompleted` | `SeedRunner` | `{ completedAt: number }` | Bootstrap-window marker — set after the first fully-successful seeding pass; `bootstrap-only` seeders never run once present. Done-event key (see Disposability exception): never rename once shipped. |
 | `fileManager:contentMetadataGeneration` | `FileManager` | `{ version: number }` | Trust generation for internal-file `size` / `contentHash`; a version change atomically invalidates old hashes before background reconciliation. |
@@ -94,6 +100,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 
 | File                                                  | Purpose                       |
 | ----------------------------------------------------- | ----------------------------- |
+| `src/main/data/vault/VaultService.ts` | Owner of `vault:meta` |
 | `src/main/data/db/schemas/appState.ts`                | Table schema                  |
 | `src/main/data/db/seeding/SeedRunner.ts`              | `seed:*` owner                |
 | `src/main/data/migration/migrationStatus.ts`  | `migration_v2_status` owner   |

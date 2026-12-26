@@ -122,7 +122,7 @@ export async function capturePiConnectionSnapshot(
   const mcpTools = mcpServers.flatMap((server) =>
     'id' in server ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false }) }] : []
   )
-  const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
+  const apiKeys = providerService.getApiKeysForRuntime(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = globalCompactionPercent()

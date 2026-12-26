@@ -18,10 +18,12 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { validateApiHost } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
+import { isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig } from '@shared/data/types/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
@@ -547,16 +549,23 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                         <InputGroupInput
                           id={`provider-hdr-val-${row.id}`}
                           className={fieldClasses.input}
-                          value={row.value}
+                          value={isCredentialPlaceholder(row.value) ? '' : row.value}
                           onChange={(e) => {
                             const v = e.target.value
                             setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, value: v } : r)))
                           }}
-                          placeholder={t('settings.provider.copilot.header_value_placeholder')}
+                          placeholder={
+                            isCredentialPlaceholder(sourceHeaders[row.key] ?? '')
+                              ? sourceHeaders[row.key]
+                              : t('settings.provider.copilot.header_value_placeholder')
+                          }
                           aria-label={t('settings.provider.copilot.header_field_value')}
                           autoComplete="off"
                         />
                       </InputGroup>
+                      {isCredentialPlaceholder(sourceHeaders[row.key] ?? '') && (
+                        <VaultSecretActions address={vaultAddress('providers', providerId, 'headers', row.key)} />
+                      )}
                       <Button
                         type="button"
                         variant="ghost"

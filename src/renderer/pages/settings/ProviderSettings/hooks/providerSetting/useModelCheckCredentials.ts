@@ -9,9 +9,9 @@ import {
   getModelCheckCredentialPolicy,
   resolveModelCheckCredentials
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { type MaskedApiKey, asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
-import type { ApiKeysData } from './types'
 import { useAuthenticationApiKey } from './useAuthenticationApiKey'
 import { useProviderMeta } from './useProviderMeta'
 
@@ -20,7 +20,7 @@ function getRefetchedApiKeyEntries(value: unknown, fallback: readonly ApiKeyEntr
     return fallback
   }
 
-  return (value as ApiKeysData).keys
+  return (value as { keys: MaskedApiKey[] }).keys.map(asMaskedEntry)
 }
 
 function createCredentialFingerprint(entries: readonly ApiKeyEntry[]) {
@@ -51,7 +51,7 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
   const { data: apiKeysData, refetch: refetchApiKeys } = useProviderApiKeys(providerId)
   const { commitInputApiKeyNow, hasPendingSync, inputApiKey } = useAuthenticationApiKey()
   const { isApiKeyFieldVisible } = useProviderMeta(providerId)
-  const apiKeyEntries = useMemo(() => apiKeysData?.keys ?? [], [apiKeysData?.keys])
+  const apiKeyEntries = useMemo(() => apiKeysData?.keys.map(asMaskedEntry) ?? [], [apiKeysData?.keys])
   const { canSelectApiKey, requiresApiKey } = getModelCheckCredentialPolicy(provider, isApiKeyFieldVisible)
   const credentialFingerprint = useMemo(() => createCredentialFingerprint(apiKeyEntries), [apiKeyEntries])
   const [credentialChangeVersion, setCredentialChangeVersion] = useState(0)

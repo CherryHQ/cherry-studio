@@ -53,7 +53,7 @@ afterAll(() => {
 })
 
 const gatewayState = () => ({
-  apiGatewayConfig: { host: '127.0.0.1', port: 23333, apiKey: 'cs-sk-test-key', enabled: false },
+  apiGatewayConfig: { host: '127.0.0.1', port: 23333, apiKey: '••••••••', enabled: false },
   apiGatewayRunning: false,
   apiGatewayLoading: false,
   startApiGateway: vi.fn(),
@@ -174,21 +174,22 @@ describe('ApiGatewayPanel', () => {
     const state = gatewayState()
     const { rerender } = render(<ApiGatewayPanel />)
     const lan = within(screen.getByRole('region', { name: en['apiGateway.connections.lan_title'] }))
-    expect(screen.getByLabelText(en['apiGateway.fields.apiKey.label'])).toHaveAttribute('type', 'password')
+    expect(screen.getByLabelText(en['apiGateway.fields.apiKey.label'])).toHaveValue('••••••••')
     expect(lan.queryByLabelText(en['apiGateway.fields.apiKey.label'])).not.toBeInTheDocument()
     MockUsePreferenceUtils.setPreferenceValue('feature.api_gateway.lan_http_enabled', true)
     rerender(<ApiGatewayPanel />)
 
     const keyField = () => lan.getByLabelText(en['apiGateway.fields.apiKey.label'])
-    expect(keyField()).toHaveAttribute('type', 'password')
-    await user.click(screen.getByRole('button', { name: en['settings.provider.api_key.show_key'] }))
-    expect(keyField()).toHaveAttribute('type', 'text')
+    vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({ ok: true, data: { value: 'cs-sk-test-key' } })
+    await user.click(lan.getByRole('button', { name: en['settings.vault.reveal'] }))
+    expect(await lan.findByDisplayValue('cs-sk-test-key')).toBeVisible()
     useApiGatewayMock.mockReturnValue({
       ...state,
-      apiGatewayConfig: { ...state.apiGatewayConfig, apiKey: 'cs-sk-new-key' }
+      apiGatewayConfig: { ...state.apiGatewayConfig, apiKey: '••••••••abcd' }
     })
     rerender(<ApiGatewayPanel />)
-    expect(keyField()).toHaveAttribute('type', 'password')
+    expect(keyField()).toHaveValue('••••••••abcd')
+    expect(lan.queryByDisplayValue('cs-sk-test-key')).toBeNull()
   })
 
   it('provides LAN help and describes the key transport when sharing is enabled in settings', () => {

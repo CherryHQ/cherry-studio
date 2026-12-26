@@ -51,6 +51,10 @@ const WATCHED_PREFERENCES: Record<AutoBackupType, UnifiedPreferenceKeyType[]> = 
   s3: [
     'data.backup.s3.auto_sync',
     'data.backup.s3.endpoint',
+    'data.backup.s3.region',
+    'data.backup.s3.bucket',
+    'data.backup.s3.access_key_id',
+    'data.backup.s3.secret_access_key',
     'data.backup.s3.sync_interval',
     'data.backup.s3.sync_start'
   ],
@@ -186,6 +190,7 @@ const createScheduleState = (): ScheduleState => ({
 @Injectable('AutoBackupService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn([
+  'VaultService',
   'SchedulerService',
   'WindowManager',
   'ChannelManager',
@@ -304,7 +309,7 @@ export class AutoBackupService extends BaseService {
   }
 
   private scheduleNext(type: AutoBackupType, mode: ScheduleMode, generation: number, delayOverride?: number): void {
-    if (!this.isCurrent(type, generation)) return
+    if (!this.isCurrent(type, generation) || this.isRemoteVaultLocked(type)) return
 
     this.unregisterSchedule(type)
     const settings = this.getScheduleSettings(type)
@@ -618,7 +623,13 @@ export class AutoBackupService extends BaseService {
       return {
         enabled:
           preferenceService.get('data.backup.s3.auto_sync') &&
-          Boolean(preferenceService.get('data.backup.s3.endpoint')),
+          Boolean(
+            preferenceService.get('data.backup.s3.endpoint') &&
+            preferenceService.get('data.backup.s3.region') &&
+            preferenceService.get('data.backup.s3.bucket') &&
+            preferenceService.get('data.backup.s3.access_key_id') &&
+            preferenceService.get('data.backup.s3.secret_access_key')
+          ),
         intervalMinutes,
         intervalMs: intervalMinutes * 60_000,
         startMinute: normalizeStartMinute(preferenceService.get('data.backup.s3.sync_start'))
@@ -646,7 +657,12 @@ export class AutoBackupService extends BaseService {
     }
   }
 
+  private isRemoteVaultLocked(type: AutoBackupType): boolean {
+    return type !== 'local' && application.getExisting('VaultService')?.canBackUpRemotely === false
+  }
+
   private isEnabled(type: AutoBackupType, generation: number): boolean {
+    if (this.isRemoteVaultLocked(type)) return false
     const settings = this.getScheduleSettings(type)
     return this.isCurrent(type, generation) && settings.enabled && settings.intervalMs > 0
   }

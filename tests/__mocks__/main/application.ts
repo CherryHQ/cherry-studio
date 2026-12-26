@@ -115,6 +115,9 @@ export const MockApplicationUtils = {
   setService(name: string, service: unknown): void {
     serviceOverrides.set(name, service)
   },
+  clearService(name: string): void {
+    serviceOverrides.delete(name)
+  },
   resetServices(): void {
     serviceOverrides.clear()
   }
@@ -122,6 +125,16 @@ export const MockApplicationUtils = {
 
 /** Default service instances from existing mock files */
 export const defaultServiceInstances = {
+  // Tests that need encrypted storage use setupTestDatabase({ vault: true }).
+  VaultService: {
+    isLocked: false,
+    assertWritable: vi.fn(),
+    getSecretTx: vi.fn((_tx, _target, value: string) => value),
+    setSecretTx: vi.fn((_tx, _target, value, previous) => (value === undefined ? previous : (value ?? undefined))),
+    getMaskedHintTx: vi.fn(() => null),
+    deleteSecretTx: vi.fn(),
+    deleteSecretScopeTx: vi.fn()
+  },
   PreferenceService: MockMainPreferenceServiceExport.preferenceService,
   CacheService: MockMainCacheServiceExport.cacheService,
   DataApiService: MockMainDataApiServiceExport.dataApiService,

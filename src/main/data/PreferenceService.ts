@@ -3,6 +3,15 @@ import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import {
+  isNewCredential,
+  isSensitivePreference,
+  mapPreferenceSecrets,
+  projectPreferenceForRenderer,
+  transformPreferenceForStorage
+} from '@data/vault/sensitivePreferences'
+import { type TransformVaultCredentials } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, ServicePhase } from '@main/core/lifecycle'
 import { Phase } from '@main/core/lifecycle'
@@ -26,6 +35,7 @@ import {
   toBootConfigKey
 } from '@shared/data/preference/preferenceUtils'
 import { IpcChannel } from '@shared/IpcChannel'
+import { preferenceSecret } from '@shared/utils/vault'
 
 import { preferenceTable } from './db/schemas/preference'
 import { translateLanguageTable } from './db/schemas/translateLanguage'
@@ -202,6 +212,20 @@ type ResolvedPreferenceKey =
 @ServicePhase(Phase.BeforeReady)
 @DependsOn(['DbService'])
 export class PreferenceService extends BaseService {
+  static transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(preferenceTable).all()) {
+      const field = transform('preferences', [])
+      const value = mapPreferenceSecrets(row.key, row.value, (secret, path) => {
+        if (typeof secret !== 'string') return secret
+        return field([row.scope, row.key, ...path], 'preference.secret', secret)
+      })
+      if (JSON.stringify(value) !== JSON.stringify(row.value)) {
+        const match = and(eq(preferenceTable.scope, row.scope), eq(preferenceTable.key, row.key))
+        tx.update(preferenceTable).set({ value }).where(match).run()
+      }
+    }
+  }
+
   private windowSubscriptions = new Map<number, Set<string>>() // windowId -> Set<keys>
   private cache: PreferenceDefaultScopeType = { ...DefaultPreferences.default }
 
@@ -217,24 +241,65 @@ export class PreferenceService extends BaseService {
    */
   protected async onInit(): Promise<void> {
     try {
-      const db = application.get('DbService').getDb()
-      const results = await db.select().from(preferenceTable).where(eq(preferenceTable.scope, DefaultScope))
-
-      // Update cache with database values, keeping defaults for missing keys
-      for (const result of results) {
-        const key = result.key
-        if (key in this.cache) {
-          this.cache[key] = result.value
-        }
-      }
-
+      this.loadStorageCache()
       await this.repairTranslateLanguagePreferences()
       this.setupWindowCleanup()
-      logger.info(`Preference cache initialized with ${results.length} values`)
     } catch (error) {
       logger.error('Failed to initialize preference cache:', error as Error)
       throw error
     }
+  }
+
+  private loadStorageCache(): void {
+    const db = application.get('DbService').getDb()
+    const rows = db.select().from(preferenceTable).where(eq(preferenceTable.scope, DefaultScope)).all()
+    this.cache = { ...DefaultPreferences.default }
+    for (const { key, value } of rows) {
+      if (Object.hasOwn(this.cache, key)) this.cache[key] = value
+    }
+  }
+
+  public async refreshVaultPreferences(): Promise<void> {
+    const previous = this.cache
+    this.loadStorageCache()
+    const keys = Object.keys(this.cache).filter(
+      (key) =>
+        isSensitivePreference(key) &&
+        (!isEqual(previous[key], this.cache[key]) || !isEqual(DefaultPreferences.default[key], this.cache[key]))
+    )
+    for (const key of keys) await this.notifyChange(key, this.cache[key])
+  }
+
+  private readStored(key: string, value: unknown, tx?: DbOrTx): unknown {
+    if (!isSensitivePreference(key)) return value
+    const vault = application.getExisting('VaultService')
+    if (vault?.isLocked) vault.assertWritable()
+    return mapPreferenceSecrets(key, value, (leaf, path) => {
+      if (typeof leaf !== 'string' || !leaf) return leaf
+      return application
+        .get('VaultService')
+        .getSecretTx(tx ?? application.get('DbService').getDb(), preferenceSecret(DefaultScope, key, ...path), leaf)
+    })
+  }
+
+  private project<K extends UnifiedPreferenceKeyType>(key: K): UnifiedPreferenceType[K] {
+    const route = this.resolveKey(key)
+    if (route.store === 'bootConfig') return this.get(key)
+    const value = this.isReady ? this.cache[route.key] : DefaultPreferences.default[route.key]
+    return this.projectStored(key, value) as UnifiedPreferenceType[K]
+  }
+
+  private projectStored(key: string, value: unknown): unknown {
+    if (!isSensitivePreference(key)) return value
+    return projectPreferenceForRenderer(key, value)
+  }
+
+  private projectMultiple<K extends UnifiedPreferenceKeyType>(
+    keys: readonly K[]
+  ): UnifiedPreferenceMultipleResultType<K> {
+    const output = {} as UnifiedPreferenceMultipleResultType<K>
+    for (const key of keys) output[key] = this.project(key)
+    return output
   }
 
   /**
@@ -275,7 +340,7 @@ export class PreferenceService extends BaseService {
   private registerIpcHandlers(): void {
     this.ipcHandle(IpcChannel.Preference_Get, (event, key: UnifiedPreferenceKeyType) => {
       this.assertTrustedSender(event, IpcChannel.Preference_Get)
-      return this.get(key)
+      return this.project(key)
     })
 
     this.ipcHandle(
@@ -283,17 +348,19 @@ export class PreferenceService extends BaseService {
       async (event, key: UnifiedPreferenceKeyType, value: UnifiedPreferenceType[UnifiedPreferenceKeyType]) => {
         this.assertTrustedSender(event, IpcChannel.Preference_Set)
         await this.set(key, value)
+        return this.project(key)
       }
     )
 
     this.ipcHandle(IpcChannel.Preference_GetMultipleRaw, (event, keys: UnifiedPreferenceKeyType[]) => {
       this.assertTrustedSender(event, IpcChannel.Preference_GetMultipleRaw)
-      return this.getMultipleRaw(keys)
+      return this.projectMultiple(keys)
     })
 
     this.ipcHandle(IpcChannel.Preference_SetMultiple, async (event, updates: Partial<UnifiedPreferenceType>) => {
       this.assertTrustedSender(event, IpcChannel.Preference_SetMultiple)
       await this.setMultiple(updates)
+      return this.projectMultiple(Object.keys(updates) as UnifiedPreferenceKeyType[])
     })
 
     this.ipcHandle(IpcChannel.Preference_GetAll, (event) => {
@@ -368,7 +435,10 @@ export class PreferenceService extends BaseService {
       return DefaultPreferences.default[route.key] as UnifiedPreferenceType[K]
     }
 
-    return (this.cache[route.key] ?? DefaultPreferences.default[route.key]) as UnifiedPreferenceType[K]
+    return this.readStored(
+      route.key,
+      this.cache[route.key] ?? DefaultPreferences.default[route.key]
+    ) as UnifiedPreferenceType[K]
   }
 
   /**
@@ -380,59 +450,7 @@ export class PreferenceService extends BaseService {
    * @returns Promise that resolves when update completes
    */
   public async set<K extends UnifiedPreferenceKeyType>(key: K, value: UnifiedPreferenceType[K]): Promise<void> {
-    const route = this.resolveKey(key)
-
-    if (route.store === 'bootConfig') {
-      const oldValue = bootConfigService.get(route.key)
-      if (isEqual(oldValue, value)) {
-        bootConfigService.persist()
-        return
-      }
-      // TS cannot correlate UnifiedPreferenceType[K] with BootConfigSchema via prefix stripping
-      bootConfigService.set(route.key, value as any)
-      try {
-        bootConfigService.persist()
-      } catch (error) {
-        // Restore rejected changes so a later background save cannot commit them.
-        bootConfigService.set(route.key, oldValue)
-        throw error
-      }
-      await this.notifyChange(key, value, oldValue)
-      return
-    }
-
-    try {
-      const cacheKey = route.key
-      if (!(cacheKey in this.cache)) {
-        throw new Error(`Preference ${cacheKey} not found in cache`)
-      }
-
-      const oldValue = this.cache[cacheKey]
-
-      // Performance optimization: skip update if value hasn't changed
-      if (isEqual(oldValue, value)) {
-        return
-      }
-
-      application
-        .get('DbService')
-        .getDb()
-        .update(preferenceTable)
-        .set({
-          value: value
-        })
-        .where(and(eq(preferenceTable.scope, DefaultScope), eq(preferenceTable.key, cacheKey)))
-        .run()
-
-      // Update memory cache immediately — safe after resolveKey + cache key check
-      ;(this.cache as Record<string, unknown>)[cacheKey] = value
-
-      // Unified notification to both main and renderer processes
-      await this.notifyChange(key, value, oldValue)
-    } catch (error) {
-      logger.error(`Failed to set preference ${key}:`, error as Error)
-      throw error
-    }
+    await this.setMultiple({ [key]: value })
   }
 
   /**
@@ -492,7 +510,25 @@ export class PreferenceService extends BaseService {
     try {
       // Reject inaccessible keys before any write. BootConfig and SQLite
       // commits are separate, not a single atomic transaction.
-      const items = Object.entries(updates).map(([key, value]) => ({ key, value, route: this.resolveKey(key) }))
+      const writes: Record<string, unknown> = { ...updates }
+      const changed = (key: keyof PreferenceDefaultScopeType) =>
+        Object.hasOwn(writes, key) && writes[key] !== this.cache[key]
+      if (
+        (changed('data.backup.webdav.host') || changed('data.backup.webdav.user')) &&
+        !isNewCredential(writes['data.backup.webdav.pass'])
+      )
+        writes['data.backup.webdav.pass'] = null
+      const accessId = writes['data.backup.s3.access_key_id']
+      if (
+        (changed('data.backup.s3.endpoint') ||
+          changed('data.backup.s3.region') ||
+          changed('data.backup.s3.bucket') ||
+          accessId === null ||
+          (isNewCredential(accessId) && accessId !== this.get('data.backup.s3.access_key_id'))) &&
+        !isNewCredential(writes['data.backup.s3.secret_access_key'])
+      )
+        writes['data.backup.s3.secret_access_key'] = null
+      const items = Object.entries(writes).map(([key, value]) => ({ key, value, route: this.resolveKey(key) }))
 
       // Collect all changes for unified notification at the end
       const allChanges: Array<[string, unknown, unknown]> = []
@@ -520,66 +556,52 @@ export class PreferenceService extends BaseService {
         throw error
       }
 
-      // Performance optimization: filter out unchanged preference values
-      const actualUpdates: Record<string, any> = {}
-      const oldValues: Record<string, any> = {}
-      let skippedCount = 0
-
-      for (const { value, route } of items) {
-        if (route.store !== 'preference') continue
-        const cacheKey = route.key
-        if (!(cacheKey in this.cache) || value === undefined) {
-          throw new Error(`Preference ${cacheKey} not found in cache or value is undefined`)
-        }
-
-        const oldValue = this.cache[cacheKey]
-
-        // Only include keys that actually changed
-        if (!isEqual(oldValue, value)) {
-          actualUpdates[cacheKey] = value
-          oldValues[cacheKey] = oldValue
-        } else {
-          skippedCount++
-        }
-      }
-
-      // Write changed preference values to DB
-      if (Object.keys(actualUpdates).length > 0) {
-        application.get('DbService').withWriteTx((tx) => {
-          for (const [key, value] of Object.entries(actualUpdates)) {
-            tx.update(preferenceTable)
-              .set({
-                value
-              })
-              .where(and(eq(preferenceTable.scope, DefaultScope), eq(preferenceTable.key, key)))
+      const pending = items.filter(
+        ({ value, route }) =>
+          route.store === 'preference' && (!isEqual(this.cache[route.key], value) || isSensitivePreference(route.key))
+      )
+      if (pending.length) {
+        const storedChanges = application.get('DbService').withWriteTx((tx) => {
+          const changes: Array<[string, unknown, unknown]> = []
+          for (const { value, route } of pending) {
+            if (route.store !== 'preference') continue
+            const key = route.key
+            if (!Object.hasOwn(this.cache, key) || value === undefined) {
+              throw new Error(`Preference ${key} not found in cache or value is undefined`)
+            }
+            const previous = this.cache[key]
+            let stored: unknown = value
+            let oldRuntime: unknown = previous
+            if (isSensitivePreference(key)) {
+              if (isEqual(previous, value)) continue
+              const vault = application.get('VaultService')
+              oldRuntime = this.readStored(key, previous, tx)
+              stored = transformPreferenceForStorage(DefaultScope, key, value, previous, (secretKey, next, prior) =>
+                vault.setSecretTx(
+                  tx,
+                  { partition: 'preferences', secretKey, schemaType: 'preference.secret' },
+                  next,
+                  prior
+                )
+              )
+            }
+            tx.insert(preferenceTable)
+              .values({ scope: DefaultScope, key, value: stored })
+              .onConflictDoUpdate({ target: [preferenceTable.scope, preferenceTable.key], set: { value: stored } })
               .run()
+            changes.push([key, stored, oldRuntime])
           }
+          return changes
         })
-
-        // Update memory cache for changed keys only
-        for (const [key, value] of Object.entries(actualUpdates)) {
-          if (key in this.cache) {
-            ;(this.cache as Record<string, unknown>)[key] = value
-          }
-        }
-
-        // Collect preference changes for notification
-        for (const [key, value] of Object.entries(actualUpdates)) {
-          allChanges.push([key, value, oldValues[key]])
+        for (const [key, value, oldValue] of storedChanges) {
+          this.cache[key] = value
+          allChanges.push([key, value, oldValue])
         }
       }
 
       // Unified notification for all changes (BootConfig + Preference)
       if (allChanges.length > 0) {
         await Promise.all(allChanges.map(([key, value, oldValue]) => this.notifyChange(key, value, oldValue)))
-      }
-
-      if (Object.keys(actualUpdates).length === 0 && bootConfigKeyCount === 0) {
-        logger.debug(`All ${Object.keys(updates).length} preference values unchanged, skipping batch update`)
-      } else {
-        logger.debug(
-          `Updated ${allChanges.length}/${Object.keys(updates).length} preferences successfully (${skippedCount} unchanged)`
-        )
       }
     } catch (error) {
       logger.error('Failed to set multiple preferences:', error as Error)
@@ -804,7 +826,10 @@ export class PreferenceService extends BaseService {
    */
   private async notifyChange(key: string, value: any, oldValue?: any): Promise<void> {
     // 1. Notify main process listeners
-    this.notifier.notify(key, value, oldValue)
+    const vault = application.getExisting('VaultService')
+    if (!isSensitivePreference(key) || !vault?.isLocked) {
+      this.notifier.notify(key, this.readStored(key, value), oldValue)
+    }
 
     // 2. Notify renderer process windows
     const affectedWindows: number[] = []
@@ -828,7 +853,7 @@ export class PreferenceService extends BaseService {
       try {
         const window = BrowserWindow.fromId(windowId)
         if (window && !window.isDestroyed()) {
-          window.webContents.send(IpcChannel.Preference_Changed, key, value, DefaultScope)
+          window.webContents.send(IpcChannel.Preference_Changed, key, this.projectStored(key, value), DefaultScope)
         } else {
           this.windowSubscriptions.delete(windowId)
         }
@@ -882,7 +907,10 @@ export class PreferenceService extends BaseService {
       .map(([k, v]) => [`${BOOT_CONFIG_PREFIX}${k}`, v] as const)
       .filter(([prefixedKey]) => isPublicBootConfigKey(prefixedKey))
 
-    return { ...cachedValues, ...Object.fromEntries(bootConfigEntries) } as UnifiedPreferenceType
+    const projected = Object.fromEntries(
+      Object.entries(cachedValues).map(([key, value]) => [key, this.projectStored(key, value)])
+    )
+    return { ...projected, ...Object.fromEntries(bootConfigEntries) } as UnifiedPreferenceType
   }
 
   /**

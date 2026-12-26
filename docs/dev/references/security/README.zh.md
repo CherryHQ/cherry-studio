@@ -1,6 +1,9 @@
 ---
-description: 安全参考文档入口，涵盖主进程安全处理不可信网络输入的规范
+description: 安全参考文档入口，涵盖主进程安全处理不可信网络输入和存储本地凭据的规范
 sources:
+  - src/shared/utils/vault.ts
+  - src/renderer/hooks/useVaultSecretReveal.ts
+  - src/main/data/vault
   - src/main/utils/remoteFetch.ts
   - src/main/utils/remoteUrlSafety.ts
 ---
@@ -9,7 +12,7 @@ sources:
 
 [English](README.md) | 中文
 
-Cherry Studio 主进程处理来自渲染进程、助手与提供商可控输入时的安全不变量。当前涵盖抓取不可信 URL 的规则。
+Cherry Studio 主进程处理来自渲染进程、助手与提供商可控输入时的安全不变量。
 
 ## 所有权与防腐层（Ownership & ACL）
 
@@ -35,3 +38,4 @@ Cherry Studio 主进程处理来自渲染进程、助手与提供商可控输入
 | 文档 | 用途 |
 | --- | --- |
 | [远端抓取安全](./remote-fetch.md) | 主进程抓取不可信 URL 的防 SSRF 规则 — DNS 固定、私网地址与重定向拦截 |
+| [凭据保险库](./credential-vault.md) | 已存凭据的加密、锁定状态、恢复方式和保护范围 |

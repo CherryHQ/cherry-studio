@@ -16,11 +16,15 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-// Web-search handlers ignore IpcContext (they act on shared service state, not the
-// caller's window), so the senderId value is irrelevant — pass a stable stub.
 const ctx = { senderId: 'w1' }
 
 describe('webSearchHandlers', () => {
+  it('requires a window to sync saved DeepSeek keys', async () => {
+    await expect(
+      webSearchHandlers['web_search.sync_deepseek_keys'](undefined, { senderId: null })
+    ).rejects.toMatchObject({ code: 'VAULT_WINDOW_REQUIRED' })
+  })
+
   it('search_keywords forwards the request and resolves void (the response is not surfaced over IPC)', async () => {
     const request = { providerId: 'tavily' as const, keywords: ['hello'] }
     webSearchService.searchKeywords.mockResolvedValue({

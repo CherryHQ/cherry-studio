@@ -91,7 +91,9 @@ export type InstallMcpServerPresetDto = z.infer<typeof InstallMcpServerPresetSch
 /**
  * DTO for updating an existing MCP server. All fields optional, chain-derived from Create.
  */
-export const UpdateMcpServerSchema = CreateMcpServerSchema.partial()
+export const UpdateMcpServerSchema = CreateMcpServerSchema.partial().extend({
+  baseUrl: CreateMcpServerSchema.shape.baseUrl.nullable()
+})
 export type UpdateMcpServerDto = z.infer<typeof UpdateMcpServerSchema>
 
 /**

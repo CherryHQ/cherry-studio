@@ -768,18 +768,19 @@ describe('EnvironmentDependencies', () => {
     )
   })
 
-  it('masks the token again when the settings dialog is reopened', async () => {
+  it('keeps the saved token out of the editor and clears only on request', async () => {
+    installSettingsRef.value.githubToken = '••••••••'
     render(<EnvironmentDependencies />)
     fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
-    const token = screen.getByPlaceholderText('settings.dependencies.installSettings.githubToken.placeholder')
-    fireEvent.click(screen.getByLabelText('settings.dependencies.installSettings.githubToken.show'))
-    expect(token).toHaveAttribute('type', 'text')
-
-    fireEvent.click(screen.getByTestId('dialog-close'))
-    fireEvent.click(screen.getByLabelText('settings.dependencies.installSettings.title'))
-    expect(
-      screen.getByPlaceholderText('settings.dependencies.installSettings.githubToken.placeholder')
-    ).toHaveAttribute('type', 'password')
+    const token = screen.getByLabelText('settings.dependencies.installSettings.githubToken.label')
+    expect(token).toHaveValue('')
+    expect(token).toHaveAttribute('type', 'password')
+    fireEvent.blur(token)
+    expect(setInstallSettingsMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /settings\.vault\.clear/ }))
+    await waitFor(() =>
+      expect(setInstallSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ githubToken: null }))
+    )
   })
 
   it('drops an in-flight registry search on close so stale results cannot reappear on reopen', async () => {

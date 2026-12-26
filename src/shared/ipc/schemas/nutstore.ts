@@ -4,8 +4,7 @@ import { defineRoute } from '../define'
 
 const nutstoreAccountSchema = z.object({
   username: z.string(),
-  userid: z.string(),
-  access_token: z.string()
+  userid: z.string()
 })
 
 const nutstoreFileStatSchema = z.object({
@@ -23,13 +22,13 @@ const nutstoreFileStatSchema = z.object({
  *
  * `decrypt_token` answers `null` when the stored SSO token cannot be decrypted, so callers
  * treat a bad token as "not signed in" instead of handling an error.
- * `get_directory_contents` takes the WebDAV Basic credential (`base64(username:access_token)`).
+ * `get_directory_contents` uses the saved Nutstore credentials in main.
  */
 export const nutstoreRequestSchemas = {
   'nutstore.get_sso_url': defineRoute({ input: z.void(), output: z.string() }),
-  'nutstore.decrypt_token': defineRoute({ input: z.string(), output: nutstoreAccountSchema.nullable() }),
+  'nutstore.decrypt_token': defineRoute({ input: z.string().optional(), output: nutstoreAccountSchema.nullable() }),
   'nutstore.get_directory_contents': defineRoute({
-    input: z.strictObject({ token: z.string().min(1), path: z.string() }),
+    input: z.strictObject({ token: z.string().optional(), path: z.string() }),
     output: z.array(nutstoreFileStatSchema)
   })
 }

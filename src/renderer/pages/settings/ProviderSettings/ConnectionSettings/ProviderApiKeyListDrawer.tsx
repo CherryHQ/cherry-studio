@@ -1,4 +1,4 @@
-import { Check, Copy, Edit3, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react'
+import { Check, Edit3, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
@@ -14,12 +14,13 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { VaultSecretButtons } from '@renderer/components/vault/VaultSecretInput'
 import { useProviderApiKeys, useProviderMutations } from '@renderer/hooks/useProvider'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { toast } from '@renderer/services/toast'
-import { maskApiKey } from '@renderer/utils/api'
-import type { ApiKeyEntry } from '@shared/data/types/provider'
+import type { MaskedApiKey as ApiKeyEntry } from '@renderer/utils/vaultCredentials'
+import { providerApiKey } from '@shared/utils/vault'
 
-import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
 import { apiKeyListClasses, fieldClasses } from '../primitives/ProviderSettingsPrimitives'
 
@@ -32,6 +33,7 @@ interface ProviderApiKeyListDrawerProps {
 interface DraftState {
   id: string
   key: string
+  maskedKey?: string
   label: string
   isNew: boolean
 }
@@ -52,7 +54,8 @@ function normalizeApiKeyValue(value: string) {
 function toDraft(entry: ApiKeyEntry): DraftState {
   return {
     id: entry.id,
-    key: entry.key,
+    maskedKey: entry.maskedKey,
+    key: '',
     label: entry.label ?? '',
     isNew: false
   }
@@ -103,20 +106,14 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
   const validateDraft = useCallback(
     (nextDraft: DraftState) => {
       const key = normalizeApiKeyValue(nextDraft.key)
-      if (!key) {
+      if (!key && nextDraft.isNew) {
         toast.warning(t('settings.provider.api.key.error.empty'))
-        return null
-      }
-
-      const isDuplicate = apiKeys.some((item) => item.id !== nextDraft.id && item.key.trim() === key)
-      if (isDuplicate) {
-        toast.warning(t('settings.provider.api.key.error.duplicate'))
         return null
       }
 
       return key
     },
-    [apiKeys, t]
+    [t]
   )
 
   const startAdd = useCallback(() => {
@@ -142,13 +139,13 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
     }
 
     const key = validateDraft(draft)
-    if (!key) {
+    if (key === null) {
       return
     }
 
     const label = draft.label.trim()
     const saved = await persist(() =>
-      draft.isNew ? addApiKey(key, label || undefined) : updateApiKey(draft.id, { key, label })
+      draft.isNew ? addApiKey(key, label || undefined) : updateApiKey(draft.id, { ...(key ? { key } : {}), label })
     )
     if (saved) {
       cancelEdit()
@@ -192,6 +189,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
               <div key={entry.id} className={apiKeyListClasses.keyRow}>
                 {editingId === entry.id && draft ? (
                   <ApiKeyDraftRow
+                    providerId={providerId}
                     draft={draft}
                     saving={saving}
                     onChange={setDraft}
@@ -200,6 +198,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
                   />
                 ) : (
                   <ApiKeyDisplayRow
+                    providerId={providerId}
                     entry={entry}
                     saving={saving}
                     onEdit={() => startEdit(entry)}
@@ -212,6 +211,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
             {draft?.isNew ? (
               <div className={apiKeyListClasses.keyRow}>
                 <ApiKeyDraftRow
+                  providerId={providerId}
                   draft={draft}
                   saving={saving}
                   onChange={setDraft}
@@ -233,6 +233,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
 }
 
 interface ApiKeyDraftRowProps {
+  providerId: string
   draft: DraftState
   saving: boolean
   onChange: (draft: DraftState) => void
@@ -240,9 +241,10 @@ interface ApiKeyDraftRowProps {
   onCancel: () => void
 }
 
-function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDraftRowProps) {
+function ApiKeyDraftRow({ providerId, draft, saving, onChange, onSave, onCancel }: ApiKeyDraftRowProps) {
   const { t } = useTranslation()
-  const [showKey, setShowKey] = useState(false)
+  const reveal = useVaultSecretReveal(draft.isNew ? undefined : providerApiKey(providerId, draft.id), draft.key)
+  const showKey = reveal.visible
   const visibilityLabel = showKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
 
   return (
@@ -260,8 +262,9 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
             type={showKey ? 'text' : 'password'}
             aria-label={t('settings.provider.api_key.label')}
             autoComplete="off"
-            value={draft.key}
-            placeholder={t('settings.provider.api.key.new_key.placeholder')}
+            readOnly={reveal.plaintext !== undefined}
+            value={reveal.plaintext ?? draft.key}
+            placeholder={draft.maskedKey ?? t('settings.provider.api.key.new_key.placeholder')}
             className={fieldClasses.input}
             disabled={saving}
             spellCheck={false}
@@ -285,7 +288,8 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
                 className={fieldClasses.apiKeyVisibilityToggle}
                 aria-label={visibilityLabel}
                 disabled={saving}
-                onClick={() => setShowKey((visible) => !visible)}>
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={reveal.toggle}>
                 {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
               </button>
             </Tooltip>
@@ -319,6 +323,7 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
 }
 
 interface ApiKeyDisplayRowProps {
+  providerId: string
   entry: ApiKeyEntry
   saving: boolean
   onEdit: () => void
@@ -326,35 +331,19 @@ interface ApiKeyDisplayRowProps {
   onToggleEnabled: (enabled: boolean) => void
 }
 
-function ApiKeyDisplayRow({ entry, saving, onEdit, onRemove, onToggleEnabled }: ApiKeyDisplayRowProps) {
+function ApiKeyDisplayRow({ providerId, entry, saving, onEdit, onRemove, onToggleEnabled }: ApiKeyDisplayRowProps) {
   const { t } = useTranslation()
-  const maskedKey = maskApiKey(entry.key)
-  const [copied, copy] = useCopyToClipboard()
-  const handleCopy = useCallback(() => {
-    void copy(entry.key)
-  }, [copy, entry.key])
 
+  const address = providerApiKey(providerId, entry.id)
+  const reveal = useVaultSecretReveal(address)
   return (
     <div className={apiKeyListClasses.keyDisplayRow}>
       <div className={apiKeyListClasses.keyTextBlock}>
         {entry.label ? <div className={apiKeyListClasses.keyLabel}>{entry.label}</div> : null}
-        <button
-          type="button"
-          title={t('settings.provider.api_key.copy')}
-          className={`${apiKeyListClasses.keyValue} block cursor-pointer text-left transition-colors hover:text-foreground`}
-          onClick={handleCopy}>
-          {maskedKey === entry.key ? '••••••••' : maskedKey}
-        </button>
+        <span className={apiKeyListClasses.keyValue}>{reveal.plaintext ?? entry.maskedKey}</span>
       </div>
       <div className={apiKeyListClasses.keyRowActions}>
-        <button
-          type="button"
-          className={apiKeyListClasses.keyIconButton}
-          aria-label={t('settings.provider.api_key.copy')}
-          disabled={saving}
-          onClick={handleCopy}>
-          {copied ? <Check className="text-success" /> : <Copy />}
-        </button>
+        <VaultSecretButtons address={address} reveal={reveal} disabled={saving} />
         <button
           type="button"
           className={apiKeyListClasses.keyIconButton}

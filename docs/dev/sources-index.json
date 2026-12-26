@@ -259,7 +259,7 @@
     },
     {
       "path": "docs/dev/references/data/app-state-overview.md",
-      "sources": ["src/main/data/db/schemas/appState.ts","src/main/data/db/seeding/SeedRunner.ts","src/main/data/migration/migrationStatus.ts","src/main/data/services/importedSessionHistory.ts","src/main/services/file/tasks/contentMetadataGeneration.ts"]
+      "sources": ["src/main/data/db/schemas/appState.ts","src/main/data/db/seeding/SeedRunner.ts","src/main/data/migration/migrationStatus.ts","src/main/data/services/importedSessionHistory.ts","src/main/data/vault/VaultService.ts","src/main/services/file/tasks/contentMetadataGeneration.ts"]
     },
     {
       "path": "docs/dev/references/data/best-practice-default-values-and-nullability.md",
@@ -554,8 +554,12 @@
       "sources": ["packages/provider-registry","src/main/data/services/ProviderRegistryService.ts"]
     },
     {
+      "path": "docs/dev/references/security/credential-vault.md",
+      "sources": ["src/main/data/vault","src/renderer/hooks/useVaultSecretReveal.ts","src/shared/utils/vault.ts"]
+    },
+    {
       "path": "docs/dev/references/security/README.md",
-      "sources": ["src/main/utils/remoteFetch.ts","src/main/utils/remoteUrlSafety.ts"]
+      "sources": ["src/main/data/vault","src/main/utils/remoteFetch.ts","src/main/utils/remoteUrlSafety.ts","src/renderer/hooks/useVaultSecretReveal.ts","src/shared/utils/vault.ts"]
     },
     {
       "path": "docs/dev/references/security/remote-fetch.md",
