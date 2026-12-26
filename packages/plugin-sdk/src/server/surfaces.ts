@@ -51,11 +51,23 @@ export interface SurfacePageRequest {
   readonly query?: string
 }
 
+/** Only the trusted server can prepare an operation. Its callback never leaves main. */
+export type SurfacePageAction =
+  | { readonly kind: 'quote'; readonly preview: string }
+  | { readonly kind: 'command'; readonly preview: string; run(signal: AbortSignal): Promise<void> }
+
 export interface SurfaceProvider {
+  /** Validate untrusted intent against the issued model without performing the write. */
+  preparePageAction?(
+    request: SurfacePageRequest,
+    model: unknown,
+    intent: unknown,
+    signal: AbortSignal
+  ): Promise<SurfacePageAction>
   /** Read a page model without issuing a write. Reopening a page repeats this call. */
   readPage?(request: SurfacePageRequest, signal: AbortSignal): Promise<unknown>
   readonly declaration: SurfaceDeclaration
   /** Stable for one account lifetime, including a new login under the same name. */
-  identity(signal: AbortSignal): Promise<string>
+  identity(signal: AbortSignal, refresh?: boolean): Promise<string>
   read(scope: SurfaceScope, signal: AbortSignal): Promise<SurfaceSnapshot>
 }

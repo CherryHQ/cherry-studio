@@ -74,6 +74,10 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     withSendingWindow(senderId, (windowId, signal) =>
       application.get('PluginPageService').open(windowId, input, signal)
     ),
+  'plugin.page.decide': (input, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) =>
+      application.get('PluginPageService').decide(windowId, input, signal)
+    ),
   'plugin.page.close': async ({ id }, { senderId }) => {
     if (senderId) application.get('PluginPageService').close(senderId, id)
   },

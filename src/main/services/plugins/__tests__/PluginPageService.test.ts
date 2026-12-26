@@ -32,6 +32,9 @@ afterEach(async () => {
 })
 
 async function fixture() {
+  const run = vi.fn(async (_signal: AbortSignal) => {})
+  const preparePageAction = vi.fn(async () => ({ kind: 'command' as const, preview: 'Create example', run }))
+  const identity = vi.fn(async () => 'a')
   const primary = owner()
   const secondary = owner()
   const release = new Emitter<{ id: string }>()
@@ -42,7 +45,8 @@ async function fixture() {
   const publication = new SurfacePublication(
     {
       declaration: { routes: [{ id: 'list', label: 'List', launchpad: true }] },
-      identity: async () => 'a',
+      identity,
+      preparePageAction,
       read: async () => ({ actions: [] }),
       readPage
     },
@@ -87,6 +91,9 @@ async function fixture() {
   }
   const serve = vi.mocked(scope.protocol.handle).mock.calls.at(-1)![1]
   return {
+    preparePageAction,
+    run,
+    identity,
     page,
     primary,
     secondary,
@@ -131,7 +138,13 @@ it('grants one sandboxed attachment to the issuing window and serves only the pa
   expect((await serve(new Request(page.src + 'model', { method: 'POST' }))).status).toBe(403)
   expect(readPage).not.toHaveBeenCalled()
   const model = await serve(new Request(page.src + 'model'))
-  expect(await model.json()).toEqual({ locale: 'en-us', dark: true, route: 'list', data: { count: 42 } })
+  expect(await model.json()).toEqual({
+    modelId: expect.any(String),
+    locale: 'en-us',
+    dark: true,
+    route: 'list',
+    data: { count: 42 }
+  })
   await expect(pluginHandlers['plugin.page.open']({ ...input, generation: 3 }, caller)).rejects.toThrow()
 })
 it('forwards a bounded launchpad search without letting the guest select a different route or target', async () => {
@@ -252,3 +265,61 @@ it('revokes grants while stopped and issues a working page after the same servic
   expect(attach().blocked).toBe(true)
   expect(attach(primary, fresh).blocked).toBe(false)
 })
+
+async function pageActions() {
+  const f = await fixture()
+  f.attach()
+  const read = async () => (await (await f.serve(new Request(f.page.src + 'model'))).json()).modelId
+  const modelId = await read()
+  const propose = (id = modelId, intent: unknown = { title: 'example' }) =>
+    f.serve(
+      new Request(f.page.src + 'intent', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ modelId: id, intent })
+      })
+    )
+  return { ...f, read, propose }
+}
+
+it('requires a separate one-shot decision from the owner for the exact model shown to the guest', async () => {
+  const { page, propose, send, preparePageAction, run, read } = await pageActions()
+  expect((await propose('stale')).status).toBe(403)
+  expect((await propose(undefined, 'x'.repeat(35000))).status).toBe(403)
+  expect(preparePageAction).not.toHaveBeenCalled()
+  expect((await propose()).status).toBe(202)
+  expect(preparePageAction).toHaveBeenCalledWith(
+    expect.objectContaining({ route: 'list' }),
+    { count: 42 },
+    { title: 'example' },
+    expect.any(AbortSignal)
+  )
+  expect(send).toHaveBeenCalledWith('one', 'plugin.page.pending', {
+    id: page.id,
+    action: { token: expect.any(String), kind: 'command', preview: 'Create example' }
+  })
+  const decide = { id: page.id, token: send.mock.calls.at(-1)![2].action.token, accept: true }
+  await expect(pluginHandlers['plugin.page.decide'](decide, { senderId: 'two' })).rejects.toThrow()
+  expect(run).not.toHaveBeenCalled()
+  await expect(pluginHandlers['plugin.page.decide'](decide, caller)).resolves.toEqual({ kind: 'done' })
+  await expect(pluginHandlers['plugin.page.decide'](decide, caller)).rejects.toThrow()
+  expect(run).toHaveBeenCalledOnce()
+  await read()
+  expect((await propose()).status).toBe(403)
+})
+
+it.each(['account', 'crash', 'refresh', 'cancel', 'retire'])(
+  'forgets an unaccepted operation on %s',
+  async (reason) => {
+    const { page, propose, send, run, guest, identity, read, publication } = await pageActions()
+    expect((await propose()).status).toBe(202)
+    const decide = { id: page.id, token: send.mock.calls.at(-1)![2].action.token, accept: true }
+    if (reason === 'account') identity.mockResolvedValue('b')
+    if (reason === 'crash') guest.emit('render-process-gone')
+    if (reason === 'refresh') await read()
+    if (reason === 'cancel') await pluginHandlers['plugin.page.decide']({ ...decide, accept: false }, caller)
+    if (reason === 'retire') publication.dispose()
+    await expect(pluginHandlers['plugin.page.decide'](decide, caller)).rejects.toThrow()
+    expect(run).not.toHaveBeenCalled()
+  }
+)

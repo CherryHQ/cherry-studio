@@ -46,10 +46,10 @@ export class SurfacePublication {
     for (const { id } of this.declaration.routes) if (!pages.get(id)) throw new Error('Missing packaged page: ' + id)
   }
 
-  private async identify(signal: AbortSignal, starting?: View) {
+  private async identify(signal: AbortSignal, starting?: View, refresh = false) {
     signal.throwIfAborted()
     const ticket = ++this.sequence
-    const identity = await this.provider.identity(signal)
+    const identity = await this.provider.identity(signal, refresh)
     signal.throwIfAborted()
     if (!identity || (ticket < this.observed && identity !== this.account)) throw new Error('Stale account')
     this.observed = Math.max(ticket, this.observed)
@@ -173,7 +173,20 @@ export class SurfacePublication {
       signal.throwIfAborted()
       return data
     }
-    return { request, lifetime, html, read }
+    const revalidate = async (operation: AbortSignal) => {
+      const signal = AbortSignal.any([operation, lifetime])
+      await this.identify(signal, undefined, true)
+      signal.throwIfAborted()
+    }
+    const prepare = async (model: unknown, intent: unknown, signal: AbortSignal) => {
+      if (!this.provider.preparePageAction) throw new Error('Read-only page')
+      signal = AbortSignal.any([signal, lifetime])
+      signal.throwIfAborted()
+      const action = await this.provider.preparePageAction(request, model, intent, signal)
+      signal.throwIfAborted()
+      return action
+    }
+    return { request, lifetime, html, read, prepare, revalidate }
   }
 
   release(owner: Owner) {

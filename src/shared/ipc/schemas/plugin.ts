@@ -209,6 +209,17 @@ export const pluginRequestSchemas = {
     input: surfaceOwner.omit({ instance: true }).extend({ route: pageRoute, dark: z.boolean() }),
     output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
   }),
+  'plugin.page.decide': defineRoute({
+    input: z.strictObject({ id: z.uuid(), token: z.uuid(), accept: z.boolean() }),
+    output: z.discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('quote'),
+        sessionId: z.string().min(1),
+        selectedText: z.string().min(1).max(8192)
+      }),
+      z.strictObject({ kind: z.literal('done') })
+    ])
+  }),
   'plugin.page.close': defineRoute({ input: z.strictObject({ id: z.uuid() }), output: z.void() }),
   'plugin.surface.release': defineRoute({
     input: surfaceOwner,
@@ -328,6 +339,7 @@ export type PluginEventSchemas = {
     readonly scope?: Readonly<Record<string, string>>
   } & PluginEventMeta
   'plugin.access_changed': { readonly pluginId?: string }
+  'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
   'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
