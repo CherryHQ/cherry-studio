@@ -170,6 +170,7 @@ describe('PRESET_MCP_SERVERS', () => {
       'reaction_add',
       'emoji_delete',
       'group_add',
+      'meeting_prompt_reply',
       'meeting_share_link',
       'meeting_link_update',
       'calendar_event_create',

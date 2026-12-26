@@ -112,7 +112,8 @@ const klingManualApprovalTools = [
 ] as const
 
 // Require confirmation before Roam sends, changes or deletes anything for the user.
-// Reads stay automatic, and so does chat_draft, which posts nothing.
+// Reads stay automatic, and so does chat_draft, which posts nothing. A tool's scope is not enough to tell:
+// meeting_prompt_reply posts to a live meeting under meetings:read.
 const roamManualApprovalTools = [
   'user_activity_set',
   'user_activity_clear',
@@ -133,6 +134,7 @@ const roamManualApprovalTools = [
   'emoji_delete',
   'group_join',
   'group_add',
+  'meeting_prompt_reply',
   'meeting_share_link',
   'meeting_link_create',
   'meeting_link_update',
