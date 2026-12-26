@@ -210,6 +210,7 @@
   "common.agent_context": "Bağlam",
   "common.agent_context_usage": "Kullanılan {{used}} / {{window}} ({{percent}}) · Çıktı için ayrılan {{output}} · Sıkıştırma tamponu {{buffer}} · Boş {{free}}",
   "common.agent_session_cleared": "Boş bağlamla yeni bir konuşma başlatıldı.",
+  "common.channel_attachment_dropped": "⚠️ Bazı ekler iletilemedi. Lütfen tekrar gönderin.",
   "common.channel_available_commands": "Kullanılabilir komutlar:",
   "common.channel_command_processing_error": "⚠️ Komut işlenirken bir hata oluştu. Lütfen daha sonra tekrar deneyin.",
   "common.channel_error": "Hata: {{error}}",

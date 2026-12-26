@@ -210,6 +210,7 @@
   "common.agent_context": "컨텍스트",
   "common.agent_context_usage": "사용량 {{used}} / {{window}} ({{percent}}) · 출력 예약 {{output}} · 압축 버퍼 {{buffer}} · 남은 공간 {{free}}",
   "common.agent_session_cleared": "빈 컨텍스트로 새 대화를 시작했습니다.",
+  "common.channel_attachment_dropped": "⚠️ 일부 첨부 파일을 전달하지 못했습니다. 다시 보내 주세요.",
   "common.channel_available_commands": "사용 가능한 명령:",
   "common.channel_command_processing_error": "⚠️ 명령을 처리하는 중 오류가 발생했습니다. 나중에 다시 시도하세요.",
   "common.channel_error": "오류: {{error}}",

@@ -210,6 +210,7 @@
   "common.agent_context": "コンテキスト",
   "common.agent_context_usage": "使用済み {{used}} / {{window}} ({{percent}}) · 出力予約分 {{output}} · 圧縮バッファー {{buffer}} · 空き {{free}}",
   "common.agent_session_cleared": "コンテキストを空にして新しい会話を開始しました。",
+  "common.channel_attachment_dropped": "⚠️ 一部の添付ファイルを配信できませんでした。もう一度送信してください。",
   "common.channel_available_commands": "利用可能なコマンド：",
   "common.channel_command_processing_error": "⚠️ コマンドの処理中にエラーが発生しました。しばらくしてからもう一度お試しください。",
   "common.channel_error": "エラー: {{error}}",
