@@ -308,6 +308,7 @@ export default defineConfig({
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
         ['cherry-avatar', 'src'],
+        ['voice-runtime', 'src'],
         ['remote-protocol', 'tests'],
         ['remote-transport', 'tests'],
         ['gen-ui-protocol', 'tests'],
