@@ -97,7 +97,7 @@ describe('CherryInOauth', () => {
     expect(screen.getByText(/open\.cherryin\.ai/)).toBeInTheDocument()
   })
 
-  it('keeps balance fetch failures quiet and shows the empty balance state', async () => {
+  it('keeps balance fetch failures quiet and shows a retryable error state', async () => {
     ipcApiRequestMock.mockImplementation((route: string) => {
       if (route === 'cherryin.get_balance') {
         return Promise.reject(new Error('Failed to get balance: HTTP 401 Unauthorized'))
@@ -123,7 +123,10 @@ describe('CherryInOauth', () => {
       expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_balance', { apiHost: 'https://open.cherryin.ai' })
     })
     expect(toast.error).not.toHaveBeenCalled()
-    expect(screen.getByText('-')).toBeInTheDocument()
+    // Renderer tests run with the shared PreferenceService mock, which pins zh-CN.
+    expect(await screen.findByText('加载失败')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByText('-')).not.toBeInTheDocument()
   })
 
   it('offers key setup when authorization succeeds with no API keys', async () => {
