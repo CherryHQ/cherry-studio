@@ -210,6 +210,7 @@
   "common.agent_context": "Contexto",
   "common.agent_context_usage": "En uso {{used}} / {{window}} ({{percent}}) · Reservado para la salida {{output}} · Margen de compresión {{buffer}} · Libre {{free}}",
   "common.agent_session_cleared": "Se inició una nueva conversación con contexto vacío.",
+  "common.channel_attachment_dropped": "⚠️ No se pudieron entregar algunos archivos adjuntos. Vuelve a enviarlos.",
   "common.channel_available_commands": "Comandos disponibles:",
   "common.channel_command_processing_error": "⚠️ Se produjo un error al procesar el comando. Inténtalo de nuevo más tarde.",
   "common.channel_error": "Error: {{error}}",
