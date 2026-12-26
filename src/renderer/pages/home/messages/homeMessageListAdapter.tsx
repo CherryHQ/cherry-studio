@@ -177,6 +177,7 @@ export function useHomeMessageListProviderValue({
   const partsByMessageIdRef = useRef(partsByMessageId)
   const listRuntimeRef = useRef<MessageListRuntime | null>(null)
   const translationAbortControllersRef = useRef(new Map<string, AbortController>())
+  const translationWritesRef = useRef(new Map<AbortController, Promise<void>>())
   const [translatingMessageIds, setTranslatingMessageIds] = useState<ReadonlySet<string>>(() => new Set())
 
   const setMessageTranslating = useCallback((messageId: string, isTranslating: boolean) => {
@@ -556,7 +557,11 @@ export function useHomeMessageListProviderValue({
           ...(sourceLanguage && { sourceLanguage })
         }
       }
-      await write.editMessage(messageId, [...baseParts, loadingPart])
+      if (baseParts.length === currentParts.length) {
+        const loadingWrite = write.editMessage(messageId, [...baseParts, loadingPart])
+        translationWritesRef.current.set(controller, loadingWrite)
+        await loadingWrite
+      }
       if (!isCurrentTranslation()) return null
 
       let pendingUpdate = Promise.resolve()
@@ -583,6 +588,7 @@ export function useHomeMessageListProviderValue({
           .catch((error) => {
             logger.error('Failed to update message translation:', error as Error, { messageId })
           })
+        translationWritesRef.current.set(controller, pendingUpdate)
       }
 
       return {
@@ -598,6 +604,8 @@ export function useHomeMessageListProviderValue({
     async (messageId, language, sourceText) => {
       if (!sourceText.trim()) return
 
+      const previousTranslations =
+        messagePartsAt(partsByMessageIdRef.current, messageId)?.filter((part) => part.type === 'data-translation') ?? []
       const controller = new AbortController()
       let translationUpdater: Awaited<ReturnType<typeof createTranslationUpdater>> = null
       try {
@@ -637,7 +645,15 @@ export function useHomeMessageListProviderValue({
             const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
             if (translationUpdater || baseParts.length !== currentParts.length) {
               try {
-                await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
+                const cleanupWrite = requireChatWrite('removeMessageTranslation').editMessage(messageId, [
+                  ...baseParts,
+                  ...previousTranslations
+                ])
+                translationWritesRef.current.set(
+                  controller,
+                  cleanupWrite.catch(() => {})
+                )
+                await cleanupWrite
               } catch (cleanupError) {
                 logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
               }
@@ -645,6 +661,7 @@ export function useHomeMessageListProviderValue({
           }
         }
       } finally {
+        translationWritesRef.current.delete(controller)
         if (translationAbortControllersRef.current.get(messageId) === controller) {
           translationAbortControllersRef.current.delete(messageId)
           setMessageTranslating(messageId, false)
@@ -666,10 +683,18 @@ export function useHomeMessageListProviderValue({
       const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
       if (!currentParts) return
       const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-      if (baseParts.length === currentParts.length) return
+      const controller = translationAbortControllersRef.current.get(messageId)
+      translationAbortControllersRef.current.delete(messageId)
+      controller?.abort()
+      if (controller) {
+        await translationWritesRef.current.get(controller)
+        translationWritesRef.current.delete(controller)
+      }
+      setMessageTranslating(messageId, false)
+      if (baseParts.length === currentParts.length && !controller) return
       await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
     },
-    [requireChatWrite]
+    [requireChatWrite, setMessageTranslating]
   )
 
   const getMessageSiblings = useCallback(

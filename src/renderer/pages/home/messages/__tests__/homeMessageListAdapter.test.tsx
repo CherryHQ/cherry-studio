@@ -726,10 +726,227 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     await waitFor(() => expect(value?.state.isMessageTranslating?.('message-1')).toBe(false))
   })
 
-  it.each(['', 'Partial translation'])(
-    'stops inline translation with output %j before the query refreshes',
+  it.each(['', 'Incomplete replacement'])(
+    'restores the previous translation when retranslation fails after output %j',
     async (partial) => {
       const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+      const previousParts: CherryMessagePart[] = [
+        sourcePart,
+        { type: 'data-translation', data: { content: '已有译文', targetLanguage: 'zh-cn' } }
+      ]
+      let value: MessageListProviderValue | undefined
+      vi.mocked(isAbortError).mockReturnValueOnce(false)
+      vi.mocked(translateText).mockImplementationOnce(async (_text, _language, onResponse) => {
+        if (partial) onResponse?.(partial, false)
+        throw new Error('Model is disabled')
+      })
+      render(
+        <MessageListAdapterHarness
+          topic={createTopic('topic-a')}
+          partsByMessageId={{ 'message-1': previousParts }}
+          onValue={(nextValue) => (value = nextValue)}
+        />
+      )
+
+      await act(async () => {
+        await value?.actions.translateMessage?.(
+          'message-1',
+          { langCode: 'en-us' } as TranslateLanguage,
+          'Original reply'
+        )
+      })
+
+      expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', previousParts)
+      expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+    }
+  )
+
+  it('keeps a deleted translation removed when its pending retry later fails', async () => {
+    const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+    const parts: CherryMessagePart[] = [
+      sourcePart,
+      { type: 'data-translation', data: { content: 'Previous translation', targetLanguage: 'zh-cn' } }
+    ]
+    const pending = Promise.withResolvers<string>()
+    let respond: ((text: string, isComplete: boolean) => void) | undefined
+    vi.mocked(translateText).mockImplementationOnce((_text, _language, onResponse) => {
+      respond = onResponse
+      return pending.promise
+    })
+    let value: MessageListProviderValue | undefined
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{ 'message-1': parts }}
+        onValue={(next) => (value = next)}
+      />
+    )
+    let retry: void | Promise<void>
+    act(() => {
+      retry = value?.actions.translateMessage?.(
+        'message-1',
+        { langCode: 'en-us' } as TranslateLanguage,
+        'Original reply'
+      )
+    })
+    await waitFor(() => expect(translateText).toHaveBeenCalled())
+    await act(async () => {
+      await value?.actions.removeMessageTranslation?.('message-1')
+    })
+    await act(async () => {
+      respond?.('Late replacement', false)
+      pending.reject(new Error('Model is disabled'))
+      await retry
+    })
+    expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', [sourcePart])
+    expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+  })
+
+  it('waits for an in-flight translation write before deleting it', async () => {
+    const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+    const parts: CherryMessagePart[] = [
+      sourcePart,
+      { type: 'data-translation', data: { content: 'Old', targetLanguage: 'zh-cn' } }
+    ]
+    const write = Promise.withResolvers<void>()
+    const response = Promise.withResolvers<string>()
+    let respond: ((text: string, isComplete: boolean) => void) | undefined
+    vi.mocked(translateText).mockImplementationOnce((_text, _language, callback) => {
+      respond = callback
+      return response.promise
+    })
+    let value: MessageListProviderValue | undefined
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{ 'message-1': parts }}
+        onValue={(next) => (value = next)}
+      />
+    )
+    let retry: void | Promise<void>
+    act(() => {
+      retry = value?.actions.translateMessage?.(
+        'message-1',
+        { langCode: 'en-us' } as TranslateLanguage,
+        'Original reply'
+      )
+    })
+    await waitFor(() => expect(translateText).toHaveBeenCalled())
+    chatWriteMock.editMessage.mockReturnValueOnce(write.promise)
+    await act(async () => {
+      respond?.('Replacement', false)
+    })
+    expect(chatWriteMock.editMessage).toHaveBeenCalledTimes(1)
+    let removal: void | Promise<void>
+    act(() => {
+      removal = value?.actions.removeMessageTranslation?.('message-1')
+    })
+    expect(chatWriteMock.editMessage).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      write.resolve()
+      await removal
+      response.reject(new Error('Failed'))
+      await retry
+    })
+    expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', [sourcePart])
+  })
+
+  it('keeps deletion after an already-started failure cleanup write', async () => {
+    const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+    const parts: CherryMessagePart[] = [
+      sourcePart,
+      { type: 'data-translation', data: { content: 'Old', targetLanguage: 'zh-cn' } }
+    ]
+    const cleanup = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    let persisted = parts
+    chatWriteMock.editMessage
+      .mockImplementationOnce(async (_id, updatedParts) => {
+        started.resolve()
+        await cleanup.promise
+        persisted = updatedParts
+      })
+      .mockImplementationOnce(async (_id, updatedParts) => {
+        persisted = updatedParts
+      })
+    vi.mocked(translateText).mockRejectedValueOnce(new Error('Provider failed'))
+    let value: MessageListProviderValue | undefined
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{ 'message-1': parts }}
+        onValue={(next) => (value = next)}
+      />
+    )
+    let retry: void | Promise<void>
+    act(() => {
+      retry = value?.actions.translateMessage?.(
+        'message-1',
+        { langCode: 'en-us' } as TranslateLanguage,
+        'Original reply'
+      )
+    })
+    await act(async () => {
+      await started.promise
+    })
+    let removal: void | Promise<void>
+    act(() => {
+      removal = value?.actions.removeMessageTranslation?.('message-1')
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      cleanup.resolve()
+      await retry
+      await removal
+    })
+    expect(persisted).toEqual([sourcePart])
+    expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+  })
+
+  it('replaces the previous translation with the completed translation and target language', async () => {
+    const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+    let value: MessageListProviderValue | undefined
+    vi.mocked(translateText).mockImplementationOnce(async (_text, _language, onResponse) => {
+      onResponse?.('New translation', true)
+      return 'New translation'
+    })
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{
+          'message-1': [
+            sourcePart,
+            { type: 'data-translation', data: { content: '已有译文', targetLanguage: 'zh-cn' } }
+          ]
+        }}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => {
+      await value?.actions.translateMessage?.('message-1', { langCode: 'en-us' } as TranslateLanguage, 'Original reply')
+    })
+
+    expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', [
+      sourcePart,
+      { type: 'data-translation', data: { content: 'New translation', targetLanguage: 'en-us' } }
+    ])
+    expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+  })
+
+  it.each([
+    { partial: '', hasPreviousTranslation: false },
+    { partial: 'Partial translation', hasPreviousTranslation: false },
+    { partial: '', hasPreviousTranslation: true }
+  ])(
+    'stops inline translation with $partial and previous translation $hasPreviousTranslation before the query refreshes',
+    async ({ partial, hasPreviousTranslation }) => {
+      const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+      const previousParts: CherryMessagePart[] = hasPreviousTranslation
+        ? [sourcePart, { type: 'data-translation', data: { content: '已有译文', targetLanguage: 'zh-cn' } }]
+        : [sourcePart]
       let value: MessageListProviderValue | undefined
       vi.mocked(isAbortError).mockReturnValueOnce(true)
       vi.mocked(translateText).mockImplementationOnce(
@@ -743,7 +960,7 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
       render(
         <MessageListAdapterHarness
           topic={createTopic('topic-a')}
-          partsByMessageId={{ 'message-1': [sourcePart] }}
+          partsByMessageId={{ 'message-1': previousParts }}
           onValue={(nextValue) => (value = nextValue)}
         />
       )
@@ -765,7 +982,7 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
 
       const expected = partial
         ? [sourcePart, { type: 'data-translation', data: { content: partial, targetLanguage: 'en-us' } }]
-        : [sourcePart]
+        : previousParts
       expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', expected)
       expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
     }
