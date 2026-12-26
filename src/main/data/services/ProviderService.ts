@@ -306,14 +306,23 @@ function projectEndpointConfigOverrides(
     const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
     // Runtime sibling before this PATCH: a stored row value wins, else the
     // co-hosted inheritance from the previous primary's stored row, else the
-    // preset. An echoed sibling equal to that value was not edited here.
-    const preEditSiblingBaseUrl = storedSiblingBaseUrl ?? storedPreviousPrimaryBaseUrl ?? presetConfig?.baseUrl
-    // Mirroring is judged against the *previous* primary row: a sibling-only
-    // preset pin (no primary row stored) mirrors nothing and is an explicit
-    // pin, not a frozen snapshot, and a promotion must not reclassify a
-    // frozen snapshot (mirroring the previous primary) as diverged merely
-    // because the new primary has no stored row.
+    // preset. Inheritance only applies when the sibling was co-hosted with
+    // the *previous* primary — an unrelated previous primary's host is not
+    // this sibling's runtime value, so an echo of the preset must not look
+    // like a change. An echoed sibling equal to that value was not edited here.
+    const inheritedFromPreviousPrimaryBaseUrl = previousCoHostedSiblings.has(ep)
+      ? storedPreviousPrimaryBaseUrl
+      : undefined
+    const preEditSiblingBaseUrl = storedSiblingBaseUrl ?? inheritedFromPreviousPrimaryBaseUrl ?? presetConfig?.baseUrl
+    // Mirroring is judged against the *previous* primary row, and only when
+    // the sibling was co-hosted with that primary: equality with an unrelated
+    // primary's host is coincidence (e.g. a multiplexed proxy), not mirroring.
+    // A sibling-only preset pin (no primary row stored) mirrors nothing and
+    // is an explicit pin, not a frozen snapshot, and a promotion must not
+    // reclassify a frozen snapshot (mirroring the previous primary) as
+    // diverged merely because the new primary has no stored row.
     const storedSiblingMirrorsPreviousPrimary =
+      previousCoHostedSiblings.has(ep) &&
       storedSiblingBaseUrl !== undefined &&
       storedPreviousPrimaryBaseUrl !== undefined &&
       normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) ===
@@ -408,11 +417,14 @@ function projectEndpointConfigOverrides(
         delete override.baseUrl
       }
     }
-    // Leaving the co-hosted group by promotion: an unchanged frozen snapshot
-    // that mirrors the previous primary row is not an explicit pin, so drop
-    // it and let the sibling resolve to the current catalog host instead of
-    // leaking to the seed-time host. A diverged stored pin (kept above) and
-    // a sibling changed in this PATCH are unaffected.
+    // Leaving the co-hosted group by promotion: an unchanged echo of the
+    // previous primary's host is not an explicit pin, so drop it and let the
+    // sibling resolve to the current catalog host instead of leaking to the
+    // seed-time (frozen snapshot) or previous-primary (live inherited) host.
+    // The inherited case has no stored sibling row: the drawer seeded the
+    // read-time inherited value, and merely promoting another endpoint must
+    // not freeze it. A diverged stored pin (kept above) and a sibling
+    // changed in this PATCH are unaffected.
     if (
       !isCreation &&
       primary !== null &&
@@ -422,9 +434,9 @@ function projectEndpointConfigOverrides(
       ep !== previousPrimary &&
       previousCoHostedSiblings.has(ep) &&
       !coHostedSiblings.has(ep) &&
-      storedSiblingMirrorsPreviousPrimary &&
-      override.baseUrl !== undefined &&
-      normalizePresetBaseUrlForComparison(config.baseUrl) === normalizePresetBaseUrlForComparison(storedSiblingBaseUrl)
+      !siblingChangedInPatch &&
+      (storedSiblingMirrorsPreviousPrimary || storedSiblingBaseUrl === undefined) &&
+      override.baseUrl !== undefined
     ) {
       delete override.baseUrl
     }
