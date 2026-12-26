@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
+import { getI18n } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
@@ -12,17 +13,18 @@ import { useWebSearchProviderCheck } from '../hooks/useWebSearchProviderCheck'
 
 vi.mock('react-i18next', async () => {
   const { createInstance } = await import('i18next')
+  const { default: zh } = await import('@renderer/i18n/locales/zh-cn.json')
   const { default: en } = await import('@renderer/i18n/locales/en-us.json')
   const i18n = createInstance()
   await i18n.init({
     lng: 'en',
-    resources: { en: { translation: en } },
+    resources: { en: { translation: en }, zh: { translation: zh } },
     initImmediate: false,
     keySeparator: false,
     interpolation: { escapeValue: false }
   })
   translateMock.mockImplementation(i18n.t.bind(i18n))
-  return { useTranslation: () => ({ t: translateMock }) }
+  return { useTranslation: () => ({ t: translateMock }), getI18n: () => i18n }
 })
 
 const tavilyProvider: WebSearchProvider = {
@@ -99,6 +101,27 @@ describe('useWebSearchProviderCheck', () => {
     expect(ipcRequestMock).toHaveBeenCalledWith(route, request)
     expect(toast.success).toHaveBeenCalledWith('Verification successful')
     expect(result.current.checking).toBe(false)
+  })
+
+  it('shows a localized reason when Querit returns a malformed status', async () => {
+    const i18n = getI18n()
+    await i18n.changeLanguage('zh')
+    try {
+      ipcRequestMock.mockRejectedValueOnce(
+        new IpcError('WEB_SEARCH_QUERIT_INVALID_RESPONSE', 'querit response validation failed')
+      )
+      const { result } = renderHook(() =>
+        useWebSearchProviderCheck({ provider: { ...tavilyProvider, id: 'querit' }, capability: 'searchKeywords' })
+      )
+      await act(async () => {
+        await result.current.checkProvider()
+      })
+      expect(toast.error).toHaveBeenCalledWith({ title: '验证失败', description: 'Querit 返回的响应格式不正确。' })
+      expect(result.current.checking).toBe(false)
+      expect(toast.success).not.toHaveBeenCalled()
+    } finally {
+      await i18n.changeLanguage('en')
+    }
   })
 
   it('explains a page failure with the actual probe URL and restores the check action', async () => {
