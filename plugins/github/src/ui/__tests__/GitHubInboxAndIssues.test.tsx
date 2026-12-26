@@ -24,6 +24,7 @@ import type {
 } from '../../server/rpcContract'
 import { clearAllGitHubUiCaches, prDetailCache, prDetailCacheKey } from '../githubDataCache'
 import { GitHubIssuesPage } from '../GitHubIssuesPage'
+import { GitHubPrReviewPopover } from '../GitHubPrComposer'
 import { GitHubPrInboxPage } from '../GitHubPrInboxPage'
 import { reviewDraftStore } from '../prReviewDraftStore'
 import { findMarkdownTaskCheckboxOffset } from '../prReviewLogic'
@@ -725,6 +726,30 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await screen.findByRole('button', { name: '#3' })
   })
 
+  it('removes only the submitted review comments and keeps the next summary', async () => {
+    const pending = Promise.withResolvers<boolean>()
+    const line = { path: 'src/a.ts', line: 2, side: 'RIGHT' as const, commitOid: OID_1 }
+    reviewDraftStore.setSummary('pr', 'First summary')
+    reviewDraftStore.addComment('pr', { ...line, body: 'First comment' })
+    render(
+      <GitHubPrReviewPopover
+        prKey="pr"
+        headRefOid={OID_1}
+        open
+        onOpenChange={vi.fn()}
+        submitting={false}
+        onSubmitReview={() => pending.promise}
+        t={(key) => key}
+      />
+    )
+    fireEvent.click(screen.getByText('pr.review.comment'))
+    fireEvent.change(screen.getByPlaceholderText('pr.review.placeholder'), { target: { value: 'Follow-up' } })
+    act(() => reviewDraftStore.addComment('pr', { ...line, line: 3, body: 'Second comment' }))
+    await act(async () => pending.resolve(true))
+
+    expect(reviewDraftStore.get('pr')).toMatchObject({ summary: 'Follow-up', comments: [{ body: 'Second comment' }] })
+  })
+
   it('keeps separate per-tab PR drafts, clears only submitted tab draft, passes requestedReviewers, and renders partial failures even when empty', async () => {
     mockInboxList.mockResolvedValue({
       viewerLogin: 'alice',
@@ -778,11 +803,19 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     expect(composer2.value).toBe('')
     fireEvent.change(composer2, { target: { value: 'Draft on PR 2' } })
 
-    // Submit comment on PR #2 -> clears PR #2 draft, retains PR #1 draft
+    const pending = Promise.withResolvers<{ ok: boolean }>()
+    mockInboxComment.mockReturnValueOnce(pending.promise)
     fireEvent.click(screen.getByRole('button', { name: 'pr.overview.post_comment' }))
     await waitFor(() =>
       expect(mockInboxComment).toHaveBeenCalledWith(expect.objectContaining({ number: 2, body: 'Draft on PR 2' }))
     )
+    fireEvent.change(composer2, { target: { value: 'Follow-up on PR 2' } })
+    await act(async () => pending.resolve({ ok: true }))
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe(
+      'Follow-up on PR 2'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'pr.overview.post_comment' }))
     await waitFor(() =>
       expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe('')
     )
@@ -1413,11 +1446,19 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     expect(box2.value).toBe('')
     fireEvent.change(box2, { target: { value: 'Reply on issue 102' } })
 
+    const pending = Promise.withResolvers<{ ok: boolean }>()
+    mockIssuesComment.mockReturnValueOnce(pending.promise)
     fireEvent.click(screen.getByRole('button', { name: 'pr.overview.post_comment' }))
     await waitFor(() =>
       expect(mockIssuesComment).toHaveBeenCalledWith(
         expect.objectContaining({ number: 102, body: 'Reply on issue 102' })
       )
+    )
+
+    fireEvent.change(box2, { target: { value: 'Follow-up on issue 102' } })
+    await act(async () => pending.resolve({ ok: true }))
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>('issues.comment_placeholder').value).toBe(
+      'Follow-up on issue 102'
     )
 
     fireEvent.click(screen.getByText('Issue 101'))
