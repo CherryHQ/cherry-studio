@@ -1,6 +1,8 @@
 import { GripVertical, MoreVertical } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MouseEvent } from 'react'
+import { useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { ProviderAvatar } from '@renderer/pages/settings/ProviderSettings/components/ProviderAvatar'
 import { providerListClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
@@ -24,6 +26,8 @@ export default function ProviderListItem({
   onOpenMenu,
   renderMenuButton
 }: ProviderListItemProps) {
+  const { t } = useTranslation()
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
   const handleOpenMenu = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
     onOpenMenu?.()
@@ -31,7 +35,9 @@ export default function ProviderListItem({
   const hasTrailingSlot = provider.isEnabled || onOpenMenu
   const menuButton = onOpenMenu ? (
     <button
+      ref={menuButtonRef}
       type="button"
+      aria-label={t('settings.provider.more_actions', { name: provider.name })}
       data-testid={`provider-list-menu-${provider.id}`}
       onClick={handleOpenMenu}
       className={providerListClasses.itemMoreActions}>
@@ -45,6 +51,8 @@ export default function ProviderListItem({
       data-selected={selected ? 'true' : 'false'}
       data-dragging={dragging ? 'true' : 'false'}
       role="button"
+      aria-label={provider.name}
+      aria-keyshortcuts={onOpenMenu ? 'Shift+F10' : undefined}
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(event) => {
@@ -53,6 +61,13 @@ export default function ProviderListItem({
         // preventDefault here suppresses the button's native click action,
         // and the menu cannot be opened via keyboard.
         if (event.currentTarget !== event.target) return
+        const menuButton = menuButtonRef.current
+        if (menuButton && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+          event.preventDefault()
+          menuButton.focus()
+          menuButton.click()
+          return
+        }
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           onClick()
