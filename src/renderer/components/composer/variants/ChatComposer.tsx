@@ -144,6 +144,7 @@ import { useComposerPrefill } from './shared/useComposerPrefill'
 import { useComposerToolbarPinnedTools } from './shared/useComposerToolbarPinnedTools'
 import { useEntityReferenceMentionSource } from './shared/useEntityReferenceMentionSource'
 import { useScreenshotChat } from './shared/useScreenshotChat'
+import { useTemporaryDraft } from './shared/useTemporaryDraft'
 
 const logger = loggerService.withContext('ChatComposer')
 const CHAT_MANAGED_TOKEN_KINDS = ['file', 'knowledge'] as const satisfies readonly ComposerDraftToken['kind'][]
@@ -568,7 +569,6 @@ const ChatComposerInner = ({
   const inFlightDirectSendScopeKeysRef = useRef(new Set<string>())
   const draftCacheScopeKeyRef = useLatest(draftCacheScopeKey)
   const releaseFollowupEditRef = useRef<() => void>(() => {})
-  const [queuedEditId, setQueuedEditId] = useState<string | null>(null)
   const [startingNewContextScopeKeys, setStartingNewContextScopeKeys] = useState<string[]>([])
   const isSending = sendingScopeKeys.includes(draftCacheScopeKey)
   const isDirectSending = directSendingScopeKeys.includes(draftCacheScopeKey)
@@ -577,7 +577,16 @@ const ChatComposerInner = ({
   const draftCacheKey = getChatDraftCacheKey(draftCacheScopeKey)
   const revision = useComposerDraftSnapshot(draftCacheKey)
   const ordinaryDraft = useMemo(() => restoreChatDraft(revision), [revision])
-  const [temporaryDraft, setTemporaryDraft] = useState<ComposerSerializedDraft | null>(null)
+  const {
+    temporaryDraft,
+    setTemporaryDraft,
+    queuedEdit,
+    queuedEditRef,
+    setQueuedEdit,
+    shouldReleaseQueuedEdit,
+    beginTemporarySubmission
+  } = useTemporaryDraft()
+  const queuedEditId = queuedEdit?.itemId
   const { text, tokens: draftTokens } = temporaryDraft ?? ordinaryDraft
   const mentionedModelDraftRef = useRef({
     mentionedModelIds: [...ordinaryDraft.mentionedModelIds],
@@ -638,6 +647,7 @@ const ChatComposerInner = ({
       setSelectedKnowledgeBases(savedTools.selectedKnowledgeBases)
     },
     [
+      setTemporaryDraft,
       actionsRef,
       editingMessage,
       queuedEditId,
@@ -863,6 +873,7 @@ const ChatComposerInner = ({
       setTemporaryDraft(null)
     },
     [
+      setTemporaryDraft,
       actionsRef,
       editingMessage,
       queuedEditId,
@@ -904,6 +915,7 @@ const ChatComposerInner = ({
       draftBinding.acknowledge(writeChatDraftCache(draftCacheScopeKey, { ...selected, ...selection }))
     },
     [
+      setTemporaryDraft,
       actionsRef,
       draftBinding,
       draftCacheScopeKey,
@@ -1243,7 +1255,15 @@ const ChatComposerInner = ({
         publishDraft(draft)
       }
     },
-    [draftBinding, editingMessage, isInputHistoryActive, publishDraft, queuedEditId, resetHistoryIndex]
+    [
+      draftBinding,
+      editingMessage,
+      isInputHistoryActive,
+      publishDraft,
+      queuedEditId,
+      resetHistoryIndex,
+      setTemporaryDraft
+    ]
   )
 
   const hasTemporaryEdit = Boolean(
@@ -1357,7 +1377,7 @@ const ChatComposerInner = ({
       if (editingMessage || queuedEditId)
         setTemporaryDraft((current) => current && { ...current, tokens: [...nextDraftTokens] })
     },
-    [editingMessage, queuedEditId, reconcileTokens]
+    [editingMessage, queuedEditId, reconcileTokens, setTemporaryDraft]
   )
 
   const { getItems: getNoteReferenceItems, onExit: closeNoteReferences } = useNoteReferenceMentionItems({
@@ -1823,27 +1843,21 @@ const ChatComposerInner = ({
     setPaused: setFollowupPaused
   } = useFollowupQueue({ scopeKey: streamScopeKey, isScopeActive: isActiveQueueScope })
   releaseFollowupEditRef.current = () => {
-    setQueuedEditId(null)
+    setQueuedEdit(null)
     releaseEdit()
   }
-  const pendingQueueEdits = useRef(new Set<string>())
   useEffect(() => {
-    if (
-      !queuedEditId ||
-      pendingQueueEdits.current.has(queuedEditId) ||
-      queuedFollowups.some((item) => item.id === queuedEditId && item.editing)
-    )
-      return
-    setQueuedEditId(null)
+    if (!shouldReleaseQueuedEdit(queuedFollowups)) return
+    setQueuedEdit(null)
     projectDraft(readChatDraftCache(draftCacheScopeKey))
-  }, [draftCacheScopeKey, projectDraft, queuedEditId, queuedFollowups])
+  }, [draftCacheScopeKey, projectDraft, shouldReleaseQueuedEdit, queuedFollowups, setQueuedEdit])
 
   const settleFailedRetainedEdit = useCallback(
     (lease: FollowupEditLease | null) => {
       if (!lease) return
-      settleRetainedFollowupEdit(lease, isActiveQueueScope(lease.scopeKey) ? 'restore' : 'release')
+      settleRetainedFollowupEdit(lease, queuedEditRef.current?.itemId === lease.id ? 'restore' : 'release')
     },
-    [isActiveQueueScope, settleRetainedFollowupEdit]
+    [queuedEditRef, settleRetainedFollowupEdit]
   )
 
   const queuedFollowupModelsDataEnabled = queuedFollowups.some(
@@ -1859,7 +1873,7 @@ const ChatComposerInner = ({
   // even when the restored text is unchanged.
   const restoreFollowupDraft = useCallback(
     (item: FollowupQueueItem) => {
-      if (!editingMessageForCurrentTopic) setQueuedEditId(item.id)
+      if (!editingMessageForCurrentTopic) setQueuedEdit({ itemId: item.id, status: 'editing' })
       resetHistoryIndex()
       inputHistoryToolsRef.current = null
       actionsRef.current.replaceDraft(item.draft)
@@ -1882,6 +1896,8 @@ const ChatComposerInner = ({
       setFastMode(item.payload.fastMode === true)
     },
     [
+      setQueuedEdit,
+      setTemporaryDraft,
       editingMessageForCurrentTopic,
       actionsRef,
       allModels,
@@ -2081,14 +2097,15 @@ const ChatComposerInner = ({
       // While streaming, only block if we can't steer (e.g. paused for tool approval).
       if (loading && !canSteer) return
 
-      if (!queuedEditId && !isInputHistoryActive && !draftBinding.isCurrent()) return
+      const ordinary = !queuedEditId && !isInputHistoryActive
+      if (ordinary && !draftBinding.isCurrent()) return
       const payload = buildQueuedPayload(draft)
       if (!payload) return
 
+      const settleTemporary = ordinary ? undefined : beginTemporarySubmission()
+      if (!ordinary && !settleTemporary) return
       const retainedEdit = retainFollowupEdit()
-      if (retainedEdit) pendingQueueEdits.current.add(retainedEdit.id)
-      const settle =
-        !retainedEdit && !isInputHistoryActive ? composerDraftService.beginChatSubmission(draftCacheKey) : undefined
+      const settle = ordinary && !retainedEdit ? composerDraftService.beginChatSubmission(draftCacheKey) : undefined
       let sent = false
       try {
         if (canSteer) {
@@ -2102,13 +2119,16 @@ const ChatComposerInner = ({
         }
       } finally {
         settle?.(sent)
-        if (retainedEdit) pendingQueueEdits.current.delete(retainedEdit.id)
-        if (!sent) settleFailedRetainedEdit(retainedEdit)
-        if (sent && !settle && isActiveQueueScope(sendScopeKey) && !getActiveFollowupEditLease()) {
-          setQueuedEditId(null)
-          resetHistoryIndex()
-          inputHistoryToolsRef.current = null
-          projectDraft(readChatDraftCache(sendScopeKey))
+        if (!sent) {
+          settleTemporary?.(false)
+          settleFailedRetainedEdit(retainedEdit)
+        } else if (settleTemporary) {
+          composerDraftService.afterComposition(draftCacheKey, () => {
+            if (!isActiveQueueScope(sendScopeKey) || !settleTemporary(!getActiveFollowupEditLease())) return
+            setQueuedEdit(null)
+            exitInputHistoryPreview()
+            projectDraft(readChatDraftCache(sendScopeKey))
+          })
         }
         if (!canSteer) {
           inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
@@ -2117,6 +2137,7 @@ const ChatComposerInner = ({
       }
     },
     [
+      beginTemporarySubmission,
       buildQueuedPayload,
       canSteer,
       draftBinding,
@@ -2124,7 +2145,8 @@ const ChatComposerInner = ({
       draftCacheKey,
       isInputHistoryActive,
       projectDraft,
-      resetHistoryIndex,
+      exitInputHistoryPreview,
+      setQueuedEdit,
       commitEditedMessage,
       draftCacheScopeKey,
       editingMessageForCurrentTopic,
@@ -2342,6 +2364,7 @@ const ChatComposerInner = ({
     (loading && !canSteer) ||
     isSavingEdit ||
     isDirectSending ||
+    queuedEdit?.status === 'submitting' ||
     sendDisabled ||
     searching ||
     runtimeModelPending ||

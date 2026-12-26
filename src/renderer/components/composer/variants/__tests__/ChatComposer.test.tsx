@@ -7076,13 +7076,77 @@ describe('ChatComposer', () => {
       return { dock, originals, edit, view, component, send }
     }
 
-    it('keeps a confirmed prefill after releasing a queued edit', async () => {
+    it.each(['send', 'clear'])('keeps typing after a submitted queue edit until the next %s', async (action) => {
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      await edit(originals[0].id)
+      let pending!: Promise<void>
+      act(() => {
+        pending = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'queued', tokens: [] }))
+      })
+      act(() => mocks.surfaceProps?.onTextChange('new text'))
+      await act(async () => pending)
+      expect(mocks.surfaceProps?.text).toBe('new text')
+      expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('unsent')
+      if (action === 'send') {
+        await act(async () => mocks.surfaceProps?.onSendDraft({ text: 'new text', tokens: [] }))
+        expect(dock().items).toMatchObject([{ draft: { text: 'queued' } }, { draft: { text: 'new text' } }])
+      } else {
+        act(() => mocks.surfaceProps?.onTextChange(''))
+        expect(dock().items).toMatchObject([{ draft: { text: 'queued' } }])
+      }
+      expect(mocks.surfaceProps?.text).toBe('unsent')
+    })
+
+    it('submits a retained edit only once when Enter repeats before the enqueue resolves', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      await edit(originals[0].id)
+      const draft = { text: 'revised', tokens: [] }
+      await act(async () => {
+        await Promise.all([mocks.surfaceProps?.onSendDraft(draft), mocks.surfaceProps?.onSendDraft(draft)])
+      })
+      expect(mocks.surfaceProps?.text).toBe('unsent')
+      expect(dock().items).toMatchObject([{ draft: { text: 'revised' } }])
+    })
+
+    it('keeps a newer history preview when the previous preview finishes enqueueing', async () => {
+      seedInputHistory(['first', 'second'])
+      await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
+      expect(mocks.surfaceProps?.text).toBe('first')
+      let pending!: Promise<void>
+      act(() => {
+        pending = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'first', tokens: [] }))
+      })
+      act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
+      await act(async () => pending)
+      expect(mocks.surfaceProps?.text).toBe('second')
+      expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('unsent')
+    })
+
+    it.each(['idle', 'rejected'])('keeps a confirmed prefill after releasing a queued edit (%s)', async (mode) => {
       const { originals, edit, dock } = await setup(['queued'])
       await edit(originals[0].id)
       expect(mocks.surfaceProps?.text).toBe('queued')
+      const enqueue = Promise.withResolvers<never>()
+      let pending: Promise<void> | void
+      if (mode === 'rejected') {
+        ipcRequestMock.mockReturnValueOnce(enqueue.promise)
+        await act(async () => {
+          pending = mocks.surfaceProps?.onSendDraft({ text: 'revised', tokens: [] })
+        })
+      }
       await act(async () => {
         mocks.eventListeners.get('PREFILL_COMPOSER')?.({ topicId: topic.id, text: 'suggestion' })
       })
+      if (mode === 'rejected') {
+        await act(async () => {
+          enqueue.reject(new Error('enqueue rejected'))
+          await pending
+        })
+      }
       expect(mocks.surfaceProps?.text).toBe('suggestion')
       expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('suggestion')
       expect(dock().items).toEqual(originals)
