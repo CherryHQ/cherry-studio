@@ -238,7 +238,7 @@ patchedDependencies:
   '@ai-sdk/amazon-bedrock@4.0.96': 7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee
   '@ai-sdk/anthropic@3.0.150': f3baa67b9d883b40ed045154468918413cdd87d26c3ada62d07537fe9cbb732c
   '@ai-sdk/deepseek@2.0.84': 44155ba41b73a245be64580562de2850b178afa3c7d54511174e9f27d6ac94ed
-  '@ai-sdk/google@3.0.156': 83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b
+  '@ai-sdk/google@3.0.156': dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b
   '@ai-sdk/groq@3.0.86': bc060f72f0f1b780f2217963258e7201454a0fc0a1a1a5c7cd50b7b51a743f5a
   '@ai-sdk/mistral@3.0.86': b7ab9824488fb7593bc56927516f59a0f574b82ab37b9b6760c5533ab5aff424
   '@ai-sdk/open-responses@1.0.34': 89e27700a586ed9f6b633cb071911be318bc827e11a527806c60bee03d6ddc1f
@@ -476,7 +476,7 @@ importers:
         version: 3.0.116(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.156
-        version: 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+        version: 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/google-vertex':
         specifier: ^4.0.249
         version: 4.0.249(supports-color@8.1.1)(zod@4.6.6)
@@ -2594,7 +2594,7 @@ importers:
         version: 3.0.150(patch_hash=f3baa67b9d883b40ed045154468918413cdd87d26c3ada62d07537fe9cbb732c)(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.156
-        version: 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+        version: 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.150
         version: 3.0.150(patch_hash=a0bf2e5ca7e0fac6b85fffc20b35af3a7e7fcca9f9d6598c3c1c7ef895bf48df)(zod@4.6.6)
@@ -2631,7 +2631,7 @@ importers:
         version: 2.0.84(patch_hash=44155ba41b73a245be64580562de2850b178afa3c7d54511174e9f27d6ac94ed)(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.156
-        version: 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+        version: 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.150
         version: 3.0.150(patch_hash=a0bf2e5ca7e0fac6b85fffc20b35af3a7e7fcca9f9d6598c3c1c7ef895bf48df)(zod@4.6.6)
@@ -17971,7 +17971,7 @@ snapshots:
   '@ai-sdk/google-vertex@4.0.249(supports-color@8.1.1)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/anthropic': 3.0.150(patch_hash=f3baa67b9d883b40ed045154468918413cdd87d26c3ada62d07537fe9cbb732c)(zod@4.6.6)
-      '@ai-sdk/google': 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+      '@ai-sdk/google': 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/openai-compatible': 2.0.96(patch_hash=634eb3673046f2746a70be5c1c17f5372e110862ffc84237d67d48e18ba4b026)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)
@@ -17980,7 +17980,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@ai-sdk/google@3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)':
+  '@ai-sdk/google@3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)

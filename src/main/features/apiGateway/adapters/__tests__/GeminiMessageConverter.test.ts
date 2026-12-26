@@ -619,6 +619,79 @@ describe('GeminiMessageConverter.toUIMessages', () => {
     })
   })
 
+  it('round-trips inlineData thoughtSignature and thought flag into providerMetadata', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          {
+            role: 'model',
+            parts: [
+              { inlineData: { mimeType: 'image/png', data: 'AAAA' }, thought: true, thoughtSignature: 'sig-preview' },
+              { inlineData: { mimeType: 'image/png', data: 'BBBB' }, thoughtSignature: 'sig-final' },
+              { inlineData: { mimeType: 'image/png', data: 'CCCC' }, thought: true }
+            ]
+          }
+        ]
+      })
+    )
+    expect(msgs[0].parts).toEqual([
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,AAAA',
+        providerMetadata: { google: { thought: true, thoughtSignature: 'sig-preview' } }
+      },
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,BBBB',
+        providerMetadata: { google: { thoughtSignature: 'sig-final' } }
+      },
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,CCCC',
+        providerMetadata: { google: { thought: true } }
+      }
+    ])
+  })
+
+  it('round-trips fileData thoughtSignature and thought flag into providerMetadata', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          {
+            role: 'model',
+            parts: [
+              {
+                fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/generated.png' },
+                thoughtSignature: 'sig-file'
+              },
+              {
+                fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/thought.png' },
+                thought: true
+              }
+            ]
+          }
+        ]
+      })
+    )
+    expect(msgs[0].parts).toEqual([
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'gs://bucket/generated.png',
+        providerMetadata: { google: { thoughtSignature: 'sig-file' } }
+      },
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'gs://bucket/thought.png',
+        providerMetadata: { google: { thought: true } }
+      }
+    ])
+  })
+
   it('attaches no metadata to a signature-less functionCall (no empty callProviderMetadata)', () => {
     const msgs = converter.toUIMessages(
       request({ contents: [{ role: 'model', parts: [{ functionCall: { name: 'search', args: { q: 'x' } } }] }] })

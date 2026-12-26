@@ -1,8 +1,22 @@
 diff --git a/dist/index.js b/dist/index.js
-index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5f2b707da 100644
+index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..93f4144bf0fcea9780afbb1528ac4dc0a27b6a78 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1403,7 +1403,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -1378,6 +1378,13 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                 };
+               }
+               case "file": {
++                if (part.data instanceof URL && part.data.protocol === "gs:") {
++                  return {
++                    fileData: { mimeType: part.mediaType, fileUri: part.originalUrl ?? part.data.toString() },
++                    ...(providerOpts == null ? void 0 : providerOpts.thought) === true ? { thought: true } : {},
++                    thoughtSignature
++                  };
++                }
+                 if (part.data instanceof URL) {
+                   throw new import_provider4.UnsupportedFunctionalityError({
+                     functionality: "File data URLs in assistant messages are not supported"
+@@ -1403,7 +1410,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -12,7 +26,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1649,7 +1650,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1649,7 +1657,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {
@@ -21,7 +35,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
  }
  
  // src/google-generative-ai-options.ts
-@@ -3995,7 +3996,7 @@ var GoogleGenerativeAIImageModel = class {
+@@ -3995,7 +4003,7 @@ var GoogleGenerativeAIImageModel = class {
        parameters
      };
      const { responseHeaders, value: response } = await (0, import_provider_utils17.postJsonToApi)({
@@ -30,7 +44,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
        headers: (0, import_provider_utils17.combineHeaders)(await (0, import_provider_utils17.resolve)(this.config.headers), headers),
        body,
        failedResponseHandler: googleFailedResponseHandler,
-@@ -4045,11 +4046,20 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4045,11 +4053,20 @@ var GoogleGenerativeAIImageModel = class {
        mask
      } = options;
      const warnings = [];
@@ -52,7 +66,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
      if (n != null && n > 1) {
        throw new Error(
          "Gemini image models do not support generating a set number of images per call. Use n=1 or omit the n parameter."
-@@ -4063,25 +4073,32 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4063,25 +4080,32 @@ var GoogleGenerativeAIImageModel = class {
        });
      }
      const userContent = [];
@@ -101,7 +115,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
-@@ -4092,6 +4109,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4092,6 +4116,10 @@ var GoogleGenerativeAIImageModel = class {
        schema: googleImageModelOptionsSchema
      });
      const { googleSearch: _strippedGoogleSearch, ...passthroughGoogleOptions } = (_a2 = providerOptions == null ? void 0 : providerOptions.google) != null ? _a2 : {};
@@ -112,7 +126,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
      const languageModel = new GoogleGenerativeAILanguageModel(this.modelId, {
        provider: this.config.provider,
        baseURL: this.config.baseURL,
-@@ -4104,8 +4125,8 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4104,8 +4132,8 @@ var GoogleGenerativeAIImageModel = class {
        seed,
        providerOptions: {
          google: {
@@ -123,7 +137,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
              aspectRatio
            } : void 0,
            ...passthroughGoogleOptions
-@@ -4129,6 +4150,15 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4129,6 +4157,15 @@ var GoogleGenerativeAIImageModel = class {
          images.push((0, import_provider_utils17.convertToBase64)(part.data));
        }
      }
@@ -139,7 +153,7 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
      const languageModelGoogleMetadata = (_h = (_g = result.providerMetadata) == null ? void 0 : _g.google) != null ? _h : {};
      return {
        images,
-@@ -4154,7 +4184,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4154,7 +4191,10 @@ var GoogleGenerativeAIImageModel = class {
    }
  };
  function isGeminiModel(modelId) {
@@ -152,10 +166,24 @@ index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5
  var googleImageResponseSchema = (0, import_provider_utils17.lazySchema)(
    () => (0, import_provider_utils17.zodSchema)(
 diff --git a/dist/index.mjs b/dist/index.mjs
-index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf099181f60c 100644
+index a864289aea3edfd771752c89abbe31b296f41447..c05b8e319bfdfd8a5c714ff33a67182331c5ad34 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -1433,7 +1433,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -1408,6 +1408,13 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                 };
+               }
+               case "file": {
++                if (part.data instanceof URL && part.data.protocol === "gs:") {
++                  return {
++                    fileData: { mimeType: part.mediaType, fileUri: part.originalUrl ?? part.data.toString() },
++                    ...(providerOpts == null ? void 0 : providerOpts.thought) === true ? { thought: true } : {},
++                    thoughtSignature
++                  };
++                }
+                 if (part.data instanceof URL) {
+                   throw new UnsupportedFunctionalityError2({
+                     functionality: "File data URLs in assistant messages are not supported"
+@@ -1433,7 +1440,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -165,7 +193,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1686,7 +1687,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1686,7 +1694,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {
@@ -174,7 +202,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
  }
  
  // src/google-generative-ai-options.ts
-@@ -4067,7 +4068,7 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4067,7 +4075,7 @@ var GoogleGenerativeAIImageModel = class {
        parameters
      };
      const { responseHeaders, value: response } = await postJsonToApi4({
@@ -183,7 +211,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
        headers: combineHeaders4(await resolve4(this.config.headers), headers),
        body,
        failedResponseHandler: googleFailedResponseHandler,
-@@ -4117,11 +4118,20 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4117,11 +4125,20 @@ var GoogleGenerativeAIImageModel = class {
        mask
      } = options;
      const warnings = [];
@@ -205,7 +233,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
      if (n != null && n > 1) {
        throw new Error(
          "Gemini image models do not support generating a set number of images per call. Use n=1 or omit the n parameter."
-@@ -4135,25 +4145,32 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4135,25 +4152,32 @@ var GoogleGenerativeAIImageModel = class {
        });
      }
      const userContent = [];
@@ -254,7 +282,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
-@@ -4164,6 +4181,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4164,6 +4188,10 @@ var GoogleGenerativeAIImageModel = class {
        schema: googleImageModelOptionsSchema
      });
      const { googleSearch: _strippedGoogleSearch, ...passthroughGoogleOptions } = (_a2 = providerOptions == null ? void 0 : providerOptions.google) != null ? _a2 : {};
@@ -265,7 +293,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
      const languageModel = new GoogleGenerativeAILanguageModel(this.modelId, {
        provider: this.config.provider,
        baseURL: this.config.baseURL,
-@@ -4176,8 +4197,8 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4176,8 +4204,8 @@ var GoogleGenerativeAIImageModel = class {
        seed,
        providerOptions: {
          google: {
@@ -276,7 +304,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
              aspectRatio
            } : void 0,
            ...passthroughGoogleOptions
-@@ -4201,6 +4222,15 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4201,6 +4229,15 @@ var GoogleGenerativeAIImageModel = class {
          images.push(convertToBase643(part.data));
        }
      }
@@ -292,7 +320,7 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
      const languageModelGoogleMetadata = (_h = (_g = result.providerMetadata) == null ? void 0 : _g.google) != null ? _h : {};
      return {
        images,
-@@ -4226,7 +4256,10 @@ var GoogleGenerativeAIImageModel = class {
+@@ -4226,7 +4263,10 @@ var GoogleGenerativeAIImageModel = class {
    }
  };
  function isGeminiModel(modelId) {
@@ -305,10 +333,24 @@ index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf09
  var googleImageResponseSchema = lazySchema13(
    () => zodSchema13(
 diff --git a/dist/internal/index.js b/dist/internal/index.js
-index 4f07537748c1963caa7deb09c3938359de518c11..24bf97bad89d5e54ff0ae3fcac3f86f258929edb 100644
+index 4f07537748c1963caa7deb09c3938359de518c11..4c82158e50d935489b4f9c4d8ece78ec229c5350 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
-@@ -932,7 +932,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -907,6 +907,13 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                 };
+               }
+               case "file": {
++                if (part.data instanceof URL && part.data.protocol === "gs:") {
++                  return {
++                    fileData: { mimeType: part.mediaType, fileUri: part.originalUrl ?? part.data.toString() },
++                    ...(providerOpts == null ? void 0 : providerOpts.thought) === true ? { thought: true } : {},
++                    thoughtSignature
++                  };
++                }
+                 if (part.data instanceof URL) {
+                   throw new import_provider2.UnsupportedFunctionalityError({
+                     functionality: "File data URLs in assistant messages are not supported"
+@@ -932,7 +939,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -318,7 +360,7 @@ index 4f07537748c1963caa7deb09c3938359de518c11..24bf97bad89d5e54ff0ae3fcac3f86f2
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1178,7 +1179,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1178,7 +1186,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {
@@ -328,10 +370,24 @@ index 4f07537748c1963caa7deb09c3938359de518c11..24bf97bad89d5e54ff0ae3fcac3f86f2
  
  // src/google-error.ts
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
-index 449fa222274442ff5091dc8c1f44105b117c1082..0599400a1fe664badf661b64d634495f498b7a59 100644
+index 449fa222274442ff5091dc8c1f44105b117c1082..f84721be1771a57d688f7f8c227ec7186bc67bd2 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
-@@ -924,7 +924,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -899,6 +899,13 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                 };
+               }
+               case "file": {
++                if (part.data instanceof URL && part.data.protocol === "gs:") {
++                  return {
++                    fileData: { mimeType: part.mediaType, fileUri: part.originalUrl ?? part.data.toString() },
++                    ...(providerOpts == null ? void 0 : providerOpts.thought) === true ? { thought: true } : {},
++                    thoughtSignature
++                  };
++                }
+                 if (part.data instanceof URL) {
+                   throw new UnsupportedFunctionalityError2({
+                     functionality: "File data URLs in assistant messages are not supported"
+@@ -924,7 +931,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
                    // model response legitimately have no signature.
                    !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
                  );
@@ -341,7 +397,7 @@ index 449fa222274442ff5091dc8c1f44105b117c1082..0599400a1fe664badf661b64d634495f
                  if (!isServerToolCall && thoughtSignature != null) {
                    modelResponseHasSignedFunctionCall = true;
                  }
-@@ -1177,7 +1178,7 @@ async function downloadToolResultFiles(prompt, {
+@@ -1177,7 +1185,7 @@ async function downloadToolResultFiles(prompt, {
  
  // src/get-model-path.ts
  function getModelPath(modelId) {

@@ -1,6 +1,8 @@
 import type { LanguageModelV3StreamPart, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
+import { hasGeminiSignature, hasGeminiThought } from '@main/ai/messages/geminiTextSignature'
+
 import { isReplayUserMessage } from './routePolicy'
 import type { AssistantPart, ReplayBinding, ReplayContract } from './types'
 
@@ -171,7 +173,18 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
           return changed ? { ...message, content } : message
         }
         const content = message.content.flatMap((part) => {
-          const { foreign, unstored, responsesOptionsKey } = classifyPart(part)
+          const { foreign: foreignPart, unstored, responsesOptionsKey } = classifyPart(part)
+          // Older previews lack a route stamp. A signed image in the same turn identifies their source.
+          const foreign =
+            foreignPart ||
+            (part.type === 'file' &&
+              typeof part.providerOptions?.cherry?.replayRouteId !== 'string' &&
+              hasGeminiThought(part.providerOptions) &&
+              !hasGeminiSignature(part.providerOptions) &&
+              message.content.some(
+                (other) =>
+                  other.type === 'file' && hasGeminiSignature(other.providerOptions) && classifyPart(other).foreign
+              ))
           const unaddressable =
             unstored &&
             responsesOptionsKey !== undefined &&
