@@ -3719,6 +3719,33 @@ describe('MessagePartsRenderer', () => {
       stop()
     })
 
+    it('reveals intent-accompanied Thought after expanding a collapsed completed history', () => {
+      const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
+      const reasoning = { type: 'reasoning', text: 'Weighing the next step', state: 'done' }
+      renderParts(
+        [
+          reasoning,
+          withIntent('read'),
+          reasoning,
+          withIntent('grep'),
+          { type: 'text', text: 'done' }
+        ] as unknown as CherryMessagePart[],
+        msg(),
+        {},
+        { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
+      )
+
+      const historyTrigger = screen.getByTestId('completed-process-trigger')
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+
+      fireEvent.click(historyTrigger)
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
+      expect(screen.getAllByTestId('mock-thinking-block')[0]).toHaveTextContent('Weighing the next step')
+    })
+
     it('keeps a finished turn’s steps open when tool steps expand, until the user closes them', () => {
       renderParts(
         [toolPart('read'), toolPart('edit'), { type: 'text', text: 'done' }] as unknown as CherryMessagePart[],

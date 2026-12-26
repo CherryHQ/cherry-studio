@@ -273,6 +273,57 @@ it('promotes adjacent reads into a calm sub-fold, pins parent open when sub-fold
   expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
 })
 
+it('reopens the outer group on a reasoning-preference re-sync without reopening a manually closed tool sub-fold', () => {
+  const message = { id: 'thought-pref-child-fold', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
+  const reads = ['a.ts', 'b.ts'].map((file) => makeItem(file, { input: { file_path: file, intent: `check ${file}` } }))
+  // The renderer passes syncReasoning only for pure-reasoning groups; passing it
+  // directly here pins the disclosure contract that an outer re-sync must not
+  // reset a child sub-fold's own explicit choice.
+  const view = (syncReasoning: boolean) => (
+    <MessagePartsScopeProvider messageId={message.id} parts={[]}>
+      <MessageProcessGroup
+        message={message}
+        toolItems={reads}
+        phase="completed"
+        syncReasoning={syncReasoning}
+        defaultExpanded>
+        {() => (
+          <>
+            <div data-testid="thought-row">Weighing the next step</div>
+            <ToolBlockGroupContent items={reads} />
+          </>
+        )}
+      </MessageProcessGroup>
+    </MessagePartsScopeProvider>
+  )
+  const { rerender } = render(view(false))
+  const outer = screen.getByTestId('completed-process-trigger')
+  expect(outer).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('thought-row')).toBeInTheDocument()
+
+  const fold = screen.getByTestId('tool-subfold-trigger')
+  expect(fold).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryAllByTestId('mock-message-tools')).toHaveLength(0)
+  fireEvent.click(fold)
+  expect(fold).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+  fireEvent.click(fold)
+  expect(fold).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryAllByTestId('mock-message-tools')).toHaveLength(0)
+
+  fireEvent.click(outer)
+  expect(outer).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByTestId('thought-row')).toBeNull()
+
+  // The re-sync reopens the outer group, so the sibling Thought row is visible
+  // again; the manually closed tool sub-fold keeps its choice.
+  rerender(view(true))
+  expect(outer).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('thought-row')).toBeInTheDocument()
+  expect(screen.getByTestId('tool-subfold-trigger')).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryAllByTestId('mock-message-tools')).toHaveLength(0)
+})
+
 it('uses a stable status through concurrent calls and drops the suffix and shimmer on approval', () => {
   const message = { id: 'progress-group', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
   const shell = makeItem('a', {
