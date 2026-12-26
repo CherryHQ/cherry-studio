@@ -104,6 +104,15 @@ function withLoopbackBypass(bypassRules: string): string {
   return entries.join(',')
 }
 
+// Chromium's fixed proxy server parser decodes userinfo again, so mirror the Node normalization.
+function normalizeElectronProxyRules(url: string): string {
+  try {
+    return normalizeProxyEndpoint(url)?.url ?? url
+  } catch {
+    return url
+  }
+}
+
 /**
  * Map the user-facing proxy mode to an Electron {@link ProxyConfig}. `system` returns the bare
  * `system` mode; the concrete system proxy URL is resolved from the OS later. A `custom` mode
@@ -123,7 +132,11 @@ export function resolveProxyConfig({
       return { mode: 'direct' }
     case 'custom':
       return url
-        ? { mode: 'fixed_servers', proxyRules: url, proxyBypassRules: withLoopbackBypass(bypassRules) }
+        ? {
+            mode: 'fixed_servers',
+            proxyRules: normalizeElectronProxyRules(url),
+            proxyBypassRules: withLoopbackBypass(bypassRules)
+          }
         : { mode: 'direct' }
     case 'system':
     default:

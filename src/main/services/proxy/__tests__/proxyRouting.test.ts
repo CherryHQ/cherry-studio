@@ -32,8 +32,26 @@ describe('proxy endpoint normalization', () => {
   it('encodes literal percent signs in HTTP proxy credentials for downstream decoders', () => {
     expect(normalizeProxyEndpoint('http://us%er:p%ss@proxy.example:8080')).toEqual({
       kind: 'http',
-      url: 'http://us%25er:p%25ss@proxy.example:8080/',
+      url: 'http://us%25er:p%25ss@proxy.example:8080',
       displayOrigin: 'http://proxy.example:8080'
+    })
+  })
+
+  it('preserves literal percent signs alongside URL-normalized characters and default ports', () => {
+    expect(normalizeProxyEndpoint('socks5://user:p%ss:@proxy.example:1080')).toEqual({
+      kind: 'socks',
+      version: 5,
+      host: 'proxy.example',
+      port: 1080,
+      userId: 'user',
+      password: 'p%ss:',
+      url: 'socks5://user:p%25ss%3A@proxy.example:1080',
+      displayOrigin: 'socks5://proxy.example:1080'
+    })
+    expect(normalizeProxyEndpoint('http://proxy.example:80')).toEqual({
+      kind: 'http',
+      url: 'http://proxy.example:80',
+      displayOrigin: 'http://proxy.example'
     })
   })
 

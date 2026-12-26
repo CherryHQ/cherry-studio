@@ -457,7 +457,7 @@ describe('NodeProxyController', () => {
       expect(process.env.SOCKS_PROXY).toBe('socks5://us%25er:p%25ss@127.0.0.1:1080')
 
       await controller.configure({ proxyRules: 'http://us%er:p%ss@127.0.0.1:8080' })
-      expect(process.env.HTTP_PROXY).toBe('http://us%25er:p%25ss@127.0.0.1:8080/')
+      expect(process.env.HTTP_PROXY).toBe('http://us%25er:p%25ss@127.0.0.1:8080')
     } finally {
       await controller.configure({})
       for (const key of proxyEnvKeys) {
