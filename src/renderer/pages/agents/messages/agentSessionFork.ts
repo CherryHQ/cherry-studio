@@ -10,9 +10,13 @@ export function agentSessionForkAvailability(
   message: MessageListItem,
   actions?: AgentSessionHistoryActions
 ): ActionAvailabilityInput {
+  if (message.role === 'user') {
+    if (actions?.fork !== null) return false
+    return { visible: true, enabled: true }
+  }
   if (message.role !== 'assistant') return false
   const failure =
-    message.isRunBoundary === false || message.status !== 'success'
+    message.isRunBoundary === false || message.status === 'pending'
       ? 'not_turn_boundary'
       : actions
         ? actions.fork
