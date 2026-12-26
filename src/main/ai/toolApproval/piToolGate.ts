@@ -10,6 +10,7 @@ import type { CallRef, DurableThreadHost } from '@cherrystudio/agent-runtime-pi-
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { recordUnavailableWorkerApproval } from '@main/ai/agentSession/paAccess'
+import { getMcpServerKey } from '@main/ai/mcp/mcpServerKey'
 import { commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import {
   isAllowedInReadonlyEventTurn,
@@ -31,6 +32,7 @@ import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
+import type { McpServerSnapshotMap } from '../runtime/agentMcpServers'
 import type { CoordinatorWorkApproval } from '../runtime/piDurable/durableCoordinatorTools'
 import { PI_TRANSPORT } from '../runtime/piDurable/PiMessageMetadata'
 import type { AgentRuntimeEvent, AgentRuntimeConnectInput } from '../runtime/types'
@@ -72,7 +74,7 @@ export interface PiApprovalContext {
   isDisabled(toolName: string): boolean
   builtinRole?: string
   mcp?: ReadonlyMap<string, Target>
-  servers?: ReadonlyMap<string, { id: string } | undefined>
+  servers?: McpServerSnapshotMap
   mountedServers?: ReadonlySet<string>
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
@@ -306,27 +308,28 @@ export function createPiInteractionPorts(
     args: z.output<typeof recordSchema>,
     signal: AbortSignal,
     details?: JsonValue,
-    modeReevaluation?: {
+    toolRequest?: {
       worker: ReturnType<typeof bindWorkerApproval>
+      source: 'tool' | 'external-mcp'
       modeAtAsk: ReturnType<PiApprovalContext['getPermissionMode']>
       reevaluate: () => Promise<DispatchDecision | undefined>
     }
   ) {
     signal.throwIfAborted()
-    const route = modeReevaluation ? modeReevaluation.worker : bindWorkerApproval(options, signal)
+    const route = toolRequest ? toolRequest.worker : bindWorkerApproval(options, signal)
     if (route && !route.isCurrent()) return undefined
     const { toolCallId, parentToolCallId: origin } = await options.toolCallIdentity(call)
     const parentToolCallId = call.parentToolCallId ?? origin
     signal.throwIfAborted()
-    if (modeReevaluation && (ctx.getPermissionMode() ?? 'default') !== modeReevaluation.modeAtAsk) {
-      const immediate = await modeReevaluation.reevaluate()
+    if (toolRequest && (ctx.getPermissionMode() ?? 'default') !== toolRequest.modeAtAsk) {
+      const immediate = await toolRequest.reevaluate()
       if (route && !route.isCurrent()) return undefined
       if (immediate) return immediate
     }
     if (route && !route.isCurrent()) return undefined
     const presentation = route ? 'stream' : ctx.getInteractionState().userResponse
     if (presentation === 'unavailable') return undefined
-    const coordinator = preparePaApproval(options, route, call, name, args, signal, !modeReevaluation)
+    const coordinator = preparePaApproval(options, route, call, name, args, signal, toolRequest?.source ?? 'question')
     if (!coordinator && (route || options.coordinatorRoot)) return undefined
     if (coordinator && 'kind' in coordinator) return coordinator
     // Durable stores can reuse thread and task numbers, even after an edit in the same session.
@@ -342,7 +345,7 @@ export function createPiInteractionPorts(
         originalInput: args,
         coordinator,
         presentation,
-        ...(modeReevaluation ? { reevaluate: modeReevaluation.reevaluate } : {}),
+        ...(toolRequest ? { reevaluate: toolRequest.reevaluate } : {}),
         signal,
         resolve
       })
@@ -385,7 +388,9 @@ export function createPiInteractionPorts(
     const input = recordSchema.parse(call.args)
     const target = ctx.mcp?.get(call.tool)
     const builtin = target ? undefined : coordinatorBuiltin(ctx, call.tool)
-    const external = target && ctx.servers?.get(target.serverName)?.id === target.serverId
+    const server = target && ctx.servers?.get(target.serverName)
+    const external = target && server?.id === target.serverId
+    const serverKey = external ? getMcpServerKey(server) : undefined
     const fromSubagent = call.thread !== root()
     const modeNow = () => ctx.getPermissionMode() ?? 'default'
     function access(mode: AgentPermissionMode, interaction: ToolGuardInteractionState) {
@@ -407,7 +412,8 @@ export function createPiInteractionPorts(
           { name: target.name },
           interaction.currentTurn === 'headless'
             ? { mode, autoApproveHeadlessTools: interaction.autoApproveHeadlessTools }
-            : undefined
+            : undefined,
+          serverKey
         )
       return ctx.mountedServers?.has(target.serverId)
         ? (sessionToolAccess(target.serverId, target.name, input) ?? unavailableMcpTool)
@@ -516,6 +522,7 @@ export function createPiInteractionPorts(
               call.tool,
               target?.serverId,
               target?.name,
+              ...(serverKey ? [serverKey] : []),
               mode,
               initial.command,
               ...(worker ? [worker.deliveryId, worker.turnRef, worker.ownerSessionId] : []),
@@ -526,6 +533,7 @@ export function createPiInteractionPorts(
         const answer = await remember(async () => {
           const response = await ask(call, call.tool, recordSchema.parse(input), call.signal, decision.details, {
             worker,
+            source: external && !call.nested ? 'external-mcp' : 'tool',
             modeAtAsk: mode,
             reevaluate
           })

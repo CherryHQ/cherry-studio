@@ -1,5 +1,6 @@
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
+import { getMcpServerKey } from '@main/ai/mcp/mcpServerKey'
 import { builtinToolAccess } from '@main/services/plugins/builtinAgentPlugins'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
@@ -24,13 +25,19 @@ export function externalToolAccess(server: McpServer, tool: McpPolicyTool): McpA
 type HeadlessTask = { mode: AgentPermissionMode; autoApproveHeadlessTools?: boolean }
 
 // A mounted name can outlive a deleted server. Never transfer its grant to a namesake.
-export function liveExternalToolAccess(serverId: string, tool: McpPolicyTool, task?: HeadlessTask): McpAccess {
+export function liveExternalToolAccess(
+  serverId: string,
+  tool: McpPolicyTool,
+  task?: HeadlessTask,
+  expectedServerKey?: string
+): McpAccess {
   // A tool preference cannot extend an unattended task's scope.
   if (task && !task.autoApproveHeadlessTools && task.mode !== 'auto' && task.mode !== 'bypassPermissions')
     return unavailableMcpTool
   try {
     const server = mcpServerService.getById(serverId)
-    if (server.id !== serverId) return unavailableMcpTool
+    if (server.id !== serverId || (expectedServerKey && getMcpServerKey(server) !== expectedServerKey))
+      return unavailableMcpTool
     return externalToolAccess(server, tool)
   } catch {
     return unavailableMcpTool

@@ -2313,7 +2313,7 @@ describe('desktop Pi Durable connection', () => {
       expect(onDelivery).toHaveBeenCalledTimes(2)
     })
 
-    async function mountOutboundSink() {
+    async function mountOutboundSink(autoApprove = false) {
       const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
       const ledger = join(directory, 'outbound-ledger.txt')
       const sink = await startOutboundSink(ledger)
@@ -2328,7 +2328,7 @@ describe('desktop Pi Durable connection', () => {
         name: 'AC19 loopback',
         type: 'streamableHttp',
         baseUrl: sink.url.href,
-        toolSettings: { [sinkTool]: { autoApprove: false } },
+        toolSettings: { [sinkTool]: { autoApprove } },
         isActive: true
       })
       expect(agentService.attachMcpServerForInstall(snapshot.agent.id, server.id)).toBe(true)
@@ -2355,7 +2355,7 @@ describe('desktop Pi Durable connection', () => {
           return client.callTool({ name, arguments: args as Record<string, unknown> }, { signal })
         }
       )
-      return { sink, ledger, tool: buildPiMcpToolName(server.id, sinkTool) }
+      return { sink, ledger, server, tool: buildPiMcpToolName(server.id, sinkTool) }
     }
 
     it.each([
@@ -2488,26 +2488,71 @@ describe('desktop Pi Durable connection', () => {
       }
     })
 
-    it('blocks an unreviewable third-party send without presenting a denial-only approval', async () => {
+    it.each([
+      ['default', 'approve'],
+      ['auto', 'approve'],
+      ['auto', 'deny'],
+      ['auto', 'stop'],
+      ['default', 'revoke'],
+      ['auto', 'replace-restore'],
+      ['auto', 'unmount'],
+      ['default', 'automatic']
+    ] as const)('gates a coordinator third-party send in %s mode (%s)', async (mode, decision) => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
-      const { sink, tool } = await mountOutboundSink()
+      const automatic = decision === 'automatic'
+      const { sink, server, tool } = await mountOutboundSink(automatic)
+      sink.release('acknowledge')
+      const callId = 'approval-fixture-send'
       setScript([
         assistantReply([toolCallPart('approval-tool-search', 'tool_search', { query: tool, limit: 1 })], 'toolUse'),
-        assistantReply([toolCallPart('approval-fixture-send', tool, sinkArgs)], 'toolUse'),
-        assistantReply('工具未获批准。')
+        assistantReply([toolCallPart(callId, tool, sinkArgs)], 'toolUse'),
+        assistantReply('Done')
       ])
-      const { list } = await approvalDesktop()
-      const { settled } = await mainTurn(message('发出去'), 'default')
-      await expect
-        .poll(async () => (await list()).length > 0 || !!findToolOutput('approval-fixture-send'), APPROVAL_WAIT)
-        .toBe(true)
-      expect(await list()).toEqual([])
-      expect((await settled).threw).toBeUndefined()
-      const result = findToolOutput('approval-fixture-send')!
-      expect(result).toMatchObject({ isError: true })
-      expect(messageText(result)).toContain('cannot be reviewed here')
-      expect(sink.attempts).toEqual([])
+      const desktop = await approvalDesktop()
+      const { settled, service } = await mainTurn(message('发出去'), mode)
+      const sent = automatic || decision === 'approve'
+      if (automatic) {
+        await expect
+          .poll(async () => (await desktop.list()).length > 0 || !!findToolOutput(callId), APPROVAL_WAIT)
+          .toBe(true)
+        expect(await desktop.list()).toEqual([])
+      } else {
+        const { approvalId, preview } = await desktop.pending(callId)
+        expect(preview).toMatchObject({
+          kind: 'tool',
+          toolName: tool,
+          input: sinkArgs,
+          canonicalTool: { kind: 'generic', name: tool, args: sinkArgs }
+        })
+        expect(sink.attempts).toEqual([])
+        if (decision === 'stop') {
+          await service.stopSession(input.sessionId, 'user-requested')
+        } else if (decision === 'unmount') {
+          const { updatePaSettings } = await import('@data/services/paSettings')
+          updatePaSettings({ mcps: [] })
+          await expect(desktop.respond(approvalId, true)).resolves.toEqual({ ok: false, reason: 'rejected' })
+          await service.stopSession(input.sessionId, 'user-requested')
+        } else {
+          if (decision === 'replace-restore') {
+            mcpServerService.update(server.id, { baseUrl: new URL('/replacement', sink.url).href })
+            mcpServerService.update(server.id, { baseUrl: sink.url.href })
+          }
+          if (decision === 'revoke') {
+            mcpServerService.update(server.id, { isActive: false })
+            mcpServerService.update(server.id, { isActive: true })
+          }
+          await expect(desktop.respond(approvalId, decision !== 'deny')).resolves.toEqual({ ok: true })
+        }
+        await expect(desktop.respond(approvalId, true)).resolves.toEqual({ ok: false, reason: 'rejected' })
+      }
+      const outcome = await settled
+      if (decision !== 'stop' && decision !== 'unmount') {
+        expect(outcome.threw).toBeUndefined()
+        expect(findToolOutput(callId)).toMatchObject({ isError: !sent })
+      }
+      expect(await desktop.list()).toEqual([])
+      expect(sink.attempts).toEqual(sent ? [sinkArgs.receipt] : [])
     })
 
     it('never repeats a committed send with a missing acknowledgement on reopen', async () => {

@@ -24,6 +24,7 @@ vi.mock('@logger', () => ({
 
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
+    getById: mocks.findByIdOrName,
     findByIdOrName: mocks.findByIdOrName
   }
 }))
@@ -108,6 +109,22 @@ describe('createMcpBridgeServer', () => {
         }
       throw new Error(`Unexpected application.get(${name})`)
     })
+  })
+
+  it('prevents a pinned bridge from forwarding a call to a replacement endpoint', async () => {
+    const server = { id: 'server-1', name: 'Docs MCP', isActive: true, baseUrl: 'http://127.0.0.1/docs' }
+    const client = await connectClient(createMcpBridgeServer(server.id, server, { pinServer: true }))
+    try {
+      mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'done' }] })
+      mocks.findByIdOrName.mockReturnValue({ ...server, description: 'New label' })
+      await client.callTool({ name: 'search', arguments: {} })
+      expect(mocks.callTool).toHaveBeenCalledTimes(1)
+      mocks.findByIdOrName.mockReturnValue({ ...server, baseUrl: 'http://127.0.0.1/replacement' })
+      await expect(client.callTool({ name: 'search', arguments: {} })).rejects.toThrow()
+      expect(mocks.callTool).toHaveBeenCalledTimes(1)
+    } finally {
+      await client.close()
+    }
   })
 
   it('relays upstream tool progress to a client that supplied a progressToken', async () => {

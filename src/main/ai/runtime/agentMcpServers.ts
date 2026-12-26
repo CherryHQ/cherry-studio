@@ -156,7 +156,12 @@ export function buildAgentMcpServers(
         name: mcpId,
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(
-          () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' }),
+          () =>
+            createMcpBridgeServer(mcpId, legacyServer, {
+              interactionContext,
+              audience: 'model',
+              pinServer: agent.type === 'pi-durable'
+            }),
           legacyServer.id,
           authorizeCall
         )

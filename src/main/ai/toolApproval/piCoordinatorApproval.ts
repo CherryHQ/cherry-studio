@@ -11,6 +11,7 @@ import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { PersonalAssistantQuestionPreviewSchema } from '@shared/ai/nativeInteraction'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
+import { isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -85,8 +86,11 @@ function personalAssistantToolPreview(
   name: string,
   args: Record<string, z.core.util.JSONType>,
   approval: PiApprovalContext,
-  source: 'worker' | 'coordinator'
+  source: 'worker' | 'coordinator' | 'external-mcp'
 ): PersonalAssistantApprovalPreview | undefined {
+  const mcp = parseFunctionCallToolName(name)
+  // A third-party call must not be rendered as a Cherry operation.
+  if (source === 'external-mcp' && (!mcp || isKnownCherryMcpServer(mcp.serverPart))) return
   if (name === 'bash' || name === 'powershell') {
     const shell = shellApprovalInput.safeParse(args).data
     const cwd = AbsoluteFilePathSchema.safeParse(approval.workspacePath).data
@@ -109,7 +113,6 @@ function personalAssistantToolPreview(
   if (source === 'coordinator' && (approval.isBuiltinMcpTool?.(name) || coordinatorBuiltin(approval, name))) {
     return { kind: 'tool', toolName: name, input: args, canonicalTool }
   }
-  const mcp = parseFunctionCallToolName(name)
   if (mcp && getAgentConfigToolKind(mcp.serverPart, mcp.toolPart)) return
   if (source === 'coordinator') {
     if (name !== 'read' && name !== 'write' && name !== 'edit') return
@@ -143,12 +146,12 @@ export function preparePaApproval(
   name: string,
   args: Record<string, z.core.util.JSONType>,
   signal: AbortSignal,
-  question: boolean
+  source: 'question' | 'tool' | 'external-mcp'
 ) {
   const { approval } = options
   const presentation = approval.getInteractionState().userResponse
   let coordinator: Parameters<typeof toolApprovalRegistry.register>[0]['coordinator']
-  if (route && question) {
+  if (route && source === 'question') {
     const preview = PersonalAssistantQuestionPreviewSchema.safeParse({
       kind: 'question',
       questions: args.questions
@@ -194,7 +197,9 @@ export function preparePaApproval(
         return unreviewableCall
       preview = view
     } else {
-      const tool = call.thread === root && personalAssistantToolPreview(name, args, approval, 'coordinator')
+      const tool =
+        call.thread === root &&
+        personalAssistantToolPreview(name, args, approval, source === 'external-mcp' ? source : 'coordinator')
       if (!tool) return unreviewableCall
       preview = tool
     }
