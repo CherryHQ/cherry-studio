@@ -766,8 +766,13 @@ export class LocalAgentInstallService extends BaseService {
     const { detected, current } = installed
     if (!latest || !current || detected.source === 'bundled') return { current, canUpgrade: false }
     try {
-      const env = await getRawShellEnv(this.abort.signal)
+      const env = mergeInstallProxyEnv(await getRawShellEnv(this.abort.signal))
       const recipe = await this.recipe(target, undefined, getRegistry)
+      // Resolve ownership first so a sibling npm installation uses its own registry and credentials.
+      const plan = await this.resolveUpgradePlan(target, recipe, detected.path, undefined, env).catch((error) => {
+        logger.debug('Agent package ownership lookup unavailable', { presetId, error })
+        return undefined
+      })
       let available: string | undefined
       if (
         recipe?.manager === 'binary' &&
@@ -777,21 +782,23 @@ export class LocalAgentInstallService extends BaseService {
         available = recipe.version
       else if (recipe?.manager === 'npm' || recipe?.manager === 'uv') {
         const name = recipe.package.replace(recipe.manager === 'npm' ? /@[^@/]+$/ : /[=[].*$/, '')
-        const url =
-          recipe.manager === 'npm'
-            ? `${OFFICIAL_NPM_REGISTRY}/${encodeURIComponent(name)}/latest`
-            : `https://pypi.org/pypi/${encodeURIComponent(name)}/json`
-        const response = await fetch(url, { signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(10_000)]) })
-        if (!response.ok) throw new Error(`Version lookup failed: HTTP ${response.status}`)
-        const data = await response.json()
-        available = valid(recipe.manager === 'npm' ? data.version : data.info?.version) ?? undefined
+        if (plan?.kind === 'package' && plan.manager === 'npm') {
+          available = await this.latestNpmVersion(plan.command, name, env)
+        } else {
+          const url =
+            recipe.manager === 'npm'
+              ? `${OFFICIAL_NPM_REGISTRY}/${encodeURIComponent(name)}/latest`
+              : `https://pypi.org/pypi/${encodeURIComponent(name)}/json`
+          const response = await fetch(url, {
+            signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(10_000)])
+          })
+          if (!response.ok) throw new Error(`Version lookup failed: HTTP ${response.status}`)
+          const data = await response.json()
+          available = valid(recipe.manager === 'npm' ? data.version : data.info?.version) ?? undefined
+        }
       }
       const newer = !!available && !!valid(current) && gt(available, current)
       if (!newer) return { current, latest: available, canUpgrade: false }
-      const plan = await this.resolveUpgradePlan(target, recipe, detected.path, available, env).catch((error) => {
-        logger.debug('Agent package ownership lookup unavailable', { presetId, error })
-        return undefined
-      })
       if (plan) return { current, latest: available, canUpgrade: true }
       const upgradeHint = await detectHomebrewUpgradeCommand(detected.path).catch(() => undefined)
       return {
@@ -804,6 +811,33 @@ export class LocalAgentInstallService extends BaseService {
       logger.debug('Agent update lookup unavailable', { presetId, error })
       return { current, canUpgrade: false }
     }
+  }
+
+  private async npmVersion(command: string, spec: string, env: Record<string, string>) {
+    const output = await this.run(command, ['view', spec, 'version', '--json', '--global'], env, 10_000).catch(
+      (error) => {
+        // npm view can report a missing version without identifying the package.
+        if (error instanceof Error && classifyInstallFailureReason(error.message) === 'package_resolution') {
+          throw new Error(`${spec}\n${error.message}`, { cause: error })
+        }
+        throw error
+      }
+    )
+    const version = valid(JSON.parse(output))
+    if (!version) throw new Error(`Invalid npm version for ${spec}`)
+    return version
+  }
+
+  private async latestNpmVersion(command: string, name: string, env: Record<string, string>) {
+    for (const source of await this.installEnvironments('npm', command, env)) {
+      try {
+        return await this.npmVersion(command, `${name}@latest`, source)
+      } catch (error) {
+        this.abort.signal.throwIfAborted()
+        if (source === env) throw error
+      }
+    }
+    return undefined
   }
 
   private async recipe(target: InstallTarget, targetVersion?: string, getRegistry?: () => Promise<unknown>) {
@@ -1313,7 +1347,7 @@ export class LocalAgentInstallService extends BaseService {
         }
         return { ok: true, reused: false, path: installed.path }
       }
-      const failure = await this.installPackage(recipe, env)
+      const failure = await this.installPackage(recipe, env, targetVersion)
       if (failure) return failure
       await refreshShellEnv()
       const detected = await this.detect(preset, { systemOnly })
@@ -1382,7 +1416,8 @@ export class LocalAgentInstallService extends BaseService {
 
   private async installPackage(
     recipe: Extract<CliInstallPlan, { manager: 'npm' | 'uv' }>,
-    env: Record<string, string>
+    env: Record<string, string>,
+    targetVersion?: string
   ): Promise<LocalAgentInstallResult | undefined> {
     const command = await findExecutableInEnv(recipe.manager, { env })
     if (!command) return { ok: false, reason: 'missing_runtime', manager: recipe.manager }
@@ -1399,6 +1434,7 @@ export class LocalAgentInstallService extends BaseService {
     const environments = await this.installEnvironments(recipe.manager, command, env)
     for (const [index, installEnv] of environments.entries()) {
       try {
+        if (recipe.manager === 'npm' && targetVersion) await this.npmVersion(command, recipe.package, installEnv)
         await this.run(command, recipe.args, installEnv, installEnv === env ? 15 * 60_000 : 3 * 60_000)
         break
       } catch (error) {
@@ -1450,6 +1486,7 @@ export class LocalAgentInstallService extends BaseService {
         : await this.jsMirrorEnvironments(env)
     for (const [index, upgradeEnv] of environments.entries()) {
       try {
+        if (plan.manager === 'npm') await this.npmVersion(plan.command, plan.package, upgradeEnv)
         await this.run(plan.command, plan.args, upgradeEnv, upgradeEnv === env ? 15 * 60_000 : 3 * 60_000)
         break
       } catch (error) {
