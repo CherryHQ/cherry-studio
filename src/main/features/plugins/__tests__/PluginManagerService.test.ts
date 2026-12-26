@@ -32,6 +32,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
+import { prepareOfficialServer } from '../package/official/runtime'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -111,6 +112,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let cleanupRemovedServerSpy: MockInstance<McpRuntimeService['cleanupRemovedServer']>
   let restartServerSpy: MockInstance<McpRuntimeService['restartServer']>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
+  let pathsProvider: ReturnType<PluginRegistryService['registerProtectedDataPathsProvider']>
   let listToolsSpy: MockInstance<McpRuntimeService['listTools']>
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
@@ -132,6 +134,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([])
     registry = new PluginRegistryService()
+    pathsProvider = registry.registerProtectedDataPathsProvider(() => [])
     manager = new PluginManagerService()
 
     runtime = new McpRuntimeService()
@@ -232,6 +235,72 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, preview, confirm }
   }
 
+  it('loads the signed server only after enable and publishes the same generation on every retry', async () => {
+    const fixture = await officialFixture({
+      server: `
+      import { defineServerPlugin, defineProvider } from '@cherrystudio/plugin-sdk/server'
+      export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx){
+        ctx.registerProvider(defineProvider('fixture.paths'), {id:'repo', root:ctx.paths.userAssets})
+      } })
+    `
+    })
+    const { id } = fixture
+    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    const provider = () => registry.getProvider(defineProvider('fixture.paths'), 'repo', id)
+    expect(provider()).toBeUndefined()
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'active')
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(workspace, 'work.txt', 'keep')
+    for (const generation of [1, 2]) {
+      expect(await manager.setEnabled(id, true)).toMatchObject({ runtimeState: 'active', generation })
+      expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation })
+      expect(provider()).toEqual({ id: 'repo', root: application.getPath('feature.plugins.user_assets.repos') })
+      if (generation === 2) {
+        writeFile(data, 'workspaces/disposable.txt', 'discard')
+        await manager.clearData(id)
+        expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
+        expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
+        expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 3 })
+        vi.spyOn(registry, 'purgePluginDataDirectory').mockRejectedValueOnce(new Error('busy'))
+        await expect(manager.clearData(id)).rejects.toThrow('busy')
+        expect(provider()).toMatchObject({ id: 'repo' })
+        expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 4 })
+      }
+      await manager.setEnabled(id, false)
+      expect(provider()).toBeUndefined()
+    }
+    await manager.clearData(id)
+    expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
+  })
+
+  it.each([
+    {
+      reason: 'a different plugin ID',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({id:'cherry.other', version:'1.0.0'})`
+    },
+    {
+      reason: 'a copy without host SDK identity',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        const plugin = defineServerPlugin({id:'cherry.github', version:'1.0.0'})
+        export default { ...plugin }`
+    }
+  ])('rejects a signed entry with $reason before registration', async ({ server }) => {
+    const fixture = await officialFixture({ server })
+    const { id } = fixture
+    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('Unexpected server identity')
+    expect(registry.getRuntime('cherry.other').runtimeState).toBe('dormant')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
   it('binds official consent to one sender, access digest and commit, preserving repositories on uninstall', async () => {
     const { id, preview, confirm, assets: downloads, releases } = await officialInstall()
     expect(preview.hostAccess).toContain('agent.context.provide')
@@ -263,6 +332,171 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(pluginInstallationService.getById(id)).toBeNull()
     expect(fs.existsSync(root)).toBe(false)
     expect(fs.readFileSync(path.join(assets, 'repo/README'), 'utf8')).toBe('user work')
+  })
+
+  it('keeps the installation until abandoned server setup cleanup succeeds', async () => {
+    const fixture = await officialFixture()
+    const { id } = fixture
+    const release = vi.fn(async (): Promise<void> => {
+      throw new Error('busy')
+    })
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.onDispose(release)
+        throw new Error('setup failed')
+      }
+    })
+    manager.configureOfficialPlugins(fixture.client(), (_, signal, generation) =>
+      registry.preparePlugin(mod, generation, signal)
+    )
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.setEnabled(id, false)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.clearData(id)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.uninstall(id)).rejects.toThrow('Plugin cleanup failed')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    release.mockImplementation(async () => {})
+    await manager.uninstall(id)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    await registry.registerPlugin(defineServerPlugin({ id }))
+  })
+
+  it.each(['uninstall', 'clearData'] as const)('blocks %s until workspace paths are available', async (operation) => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    await manager.setEnabled(id, true)
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'active')
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'private.txt', 'discard')
+    pathsProvider.dispose()
+
+    await expect(manager[operation](id)).rejects.toThrow('Protected plugin paths unavailable')
+    expect(manager.listPlugins()).toContainEqual(
+      expect.objectContaining({ id, runtimeState: 'active', installState: 'installed-enabled' })
+    )
+    expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(true)
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    await manager[operation](id)
+    expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(false)
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+  })
+
+  it.each([false, true])('defers committed prunes until after boot (stop early: %s)', async (stopEarly) => {
+    pathsProvider.dispose()
+    const id = 'cherry.github'
+    const pending = application.getPath('feature.plugins.uninstalls', id)
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'retained')
+    writeFile(pending, 'prune-data', '')
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'private.txt', 'discard')
+
+    await manager._doInit()
+    try {
+      expect(fs.existsSync(pending)).toBe(true)
+      expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+      registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await manager._doAllReady()
+      expect(fs.existsSync(pending)).toBe(true)
+      if (stopEarly) await manager._doStop()
+      await vi.runOnlyPendingTimersAsync()
+      vi.useRealTimers()
+      if (stopEarly) {
+        expect(fs.existsSync(pending)).toBe(true)
+        expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(true)
+        return
+      }
+      await vi.waitFor(() => expect(fs.existsSync(pending)).toBe(false))
+      expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(false)
+      expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    } finally {
+      vi.useRealTimers()
+      if (manager.isReady) await manager._doStop()
+    }
+  })
+
+  it('allows reinstall after a released workspace no longer exists on disk', async () => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    writeFile(data, 'workspaces/released/notes.txt', 'released')
+    const workspace = fs.realpathSync(path.join(data, 'workspaces', 'released'))
+    fs.rmSync(workspace, { recursive: true })
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(data, 'workspaces/disposable.txt', 'discard')
+    await manager.uninstall(id)
+    expect(fs.existsSync(data)).toBe(false)
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
+  it.each([true, false])('allows only retained workspace paths on reinstall (leaf present: %s)', async (present) => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    writeFile(data, 'workspaces/retained/notes.txt', 'mine')
+    const workspace = fs.realpathSync(path.join(data, 'workspaces', 'retained'))
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    await manager.uninstall(id)
+    if (!present) fs.rmSync(workspace, { recursive: true })
+
+    const reinstall = async () => {
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    }
+    writeFile(data, 'workspaces/unknown.txt', 'other')
+    await expect(reinstall()).rejects.toThrow('occupied')
+    const unknown = path.join(data, 'workspaces', 'unknown.txt')
+    expect(fs.readFileSync(unknown, 'utf8')).toBe('other')
+    fs.unlinkSync(unknown)
+    if (!present) {
+      const outside = path.join(tempRoot, 'outside')
+      writeFile(outside, 'notes.txt', 'other')
+      fs.symlinkSync(outside, workspace, 'junction')
+      await expect(reinstall()).rejects.toThrow('occupied')
+      fs.unlinkSync(workspace)
+      expect(fs.readFileSync(path.join(outside, 'notes.txt'), 'utf8')).toBe('other')
+    }
+    await reinstall()
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    if (present) expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    else expect(fs.existsSync(workspace)).toBe(false)
+  })
+
+  it('keeps protected workspace files through uninstall rollback and cleanup retry', async () => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'retained')
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'workspaces/disposable.txt', 'discard')
+    vi.spyOn(pluginInstallationService, 'deleteByIdTx').mockImplementationOnce(() => {
+      throw new Error('rollback')
+    })
+    await expect(manager.uninstall(id)).rejects.toThrow('rollback')
+    expect(fs.readFileSync(path.join(data, 'workspaces/disposable.txt'), 'utf8')).toBe('discard')
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    const prune = vi.spyOn(registry, 'purgePluginDataDirectory').mockImplementationOnce(() => {
+      throw new Error('busy')
+    })
+    await expect(manager.uninstall(id)).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    prune.mockRestore()
+    const missing = vi.spyOn(registry, 'getProtectedDataPaths').mockReturnValue([])
+    await expect(manager.uninstall(id, { cleanupOnly: true })).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    missing.mockRestore()
+    await manager.uninstall(id, { cleanupOnly: true })
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
   })
 
   it('rejects canceled, expired and subsequently revoked previews before creating an installation', async () => {
@@ -507,7 +741,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   it('waits for all official registration drains before reporting a failed shutdown', async () => {
     const other = 'cherry.other'
-    const { client, id } = await officialFixture(other)
+    const { client, id } = await officialFixture(undefined, other)
     const draining = createDeferred<void>()
     const started = createDeferred<void>()
     manager.configureOfficialPlugins(client(), async (pkg) => ({
@@ -859,10 +1093,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
     writeFile(privateDir, 'private.txt', 'old')
     const pending = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls', 'acme-tools')
-    const remove = fs.rmSync
-    const blocked = vi.spyOn(fs, 'rmSync').mockImplementation((dir, options) => {
+    const remove = fs.promises.rm
+    const blocked = vi.spyOn(fs.promises, 'rm').mockImplementation(async (dir, options) => {
       if (dir === pending) throw Object.assign(new Error('cleanup denied'), { code: 'EPERM' })
-      remove(dir, options)
+      await remove(dir, options)
     })
     try {
       await expect(manager.uninstall('acme-tools')).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
@@ -1266,6 +1500,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       await registry._doDestroy()
       BaseService.resetInstances()
       registry = new PluginRegistryService()
+      pathsProvider = registry.registerProtectedDataPathsProvider(() => [])
       manager = new PluginManagerService()
       await manager._doInit()
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'dormant', installState: 'installed-disabled' }])
