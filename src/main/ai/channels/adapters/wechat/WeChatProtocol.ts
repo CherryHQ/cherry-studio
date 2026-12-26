@@ -192,6 +192,7 @@ const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const CDN_BASE_URL = 'https://novac2c.cdn.weixin.qq.com/c2c'
 const CHANNEL_VERSION = '1.0.0'
 const QR_POLL_INTERVAL_MS = 2_000
+const CDN_TRANSFER_TIMEOUT_MS = 60_000
 const MAX_CONTEXT_TOKENS = 1000
 
 // --------------- AES-128-ECB helpers ---------------
@@ -207,14 +208,18 @@ function aesEcbEncrypt(data: Buffer, key: Buffer): Buffer {
 }
 
 /**
- * Resolve the 16-byte AES key from an image_item.
- * Priority: image_item.aeskey (hex) > image_item.media.aes_key (base64)
+ * Resolve the 16-byte AES key from a media item.
+ * Priority: item.aeskey (32-char hex) > item.media.aes_key (base64, with hex re-decode for files)
  */
-function resolveImageAesKey(item: ImageItem): Buffer | null {
-  if (item.aeskey) {
-    return Buffer.from(item.aeskey, 'hex')
+function resolveAesKey(item: { aeskey?: string; media?: CDNMedia }): Buffer | null {
+  const hexKey = typeof item.aeskey === 'string' ? item.aeskey.trim() : ''
+  if (hexKey) {
+    if (/^[0-9a-fA-F]{32}$/.test(hexKey)) {
+      return Buffer.from(hexKey, 'hex')
+    }
+    logger.warn('Ignoring invalid hex aeskey', { length: hexKey.length })
   }
-  if (item.media?.aes_key) {
+  if (typeof item.media?.aes_key === 'string' && item.media.aes_key) {
     return parseAesKey(item.media.aes_key)
   }
   return null
@@ -222,18 +227,32 @@ function resolveImageAesKey(item: ImageItem): Buffer | null {
 
 // --------------- CDN download ---------------
 
-function resolveCdnDownloadUrl(media?: CDNMedia): string | null {
-  const fullUrl = media?.full_url?.trim()
-  if (fullUrl) {
-    try {
-      const url = new URL(fullUrl)
-      if (url.protocol === 'https:' && url.hostname.endsWith('.cdn.weixin.qq.com')) return url.toString()
-      logger.warn('Ignoring an untrusted WeChat CDN URL', { hostname: url.hostname })
-    } catch {
-      logger.warn('Ignoring an invalid WeChat CDN URL')
+function parseTrustedCdnUrl(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl)
+    const host = url.hostname.toLowerCase()
+    if (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      (host === 'cdn.weixin.qq.com' || host.endsWith('.cdn.weixin.qq.com'))
+    ) {
+      return url.toString()
     }
+    logger.warn('Ignoring an untrusted WeChat CDN URL', { hostname: url.hostname })
+  } catch {
+    logger.warn('Ignoring an invalid WeChat CDN URL')
   }
-  if (!media?.encrypt_query_param) return null
+  return null
+}
+
+function resolveCdnDownloadUrl(media?: CDNMedia): string | null {
+  const fullUrl = typeof media?.full_url === 'string' ? media.full_url.trim() : ''
+  if (fullUrl) {
+    const trustedUrl = parseTrustedCdnUrl(fullUrl)
+    if (trustedUrl) return trustedUrl
+  }
+  if (typeof media?.encrypt_query_param !== 'string' || !media.encrypt_query_param) return null
   return `${CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
 }
 
@@ -241,15 +260,20 @@ async function cdnDownloadImage(item: ImageItem): Promise<Buffer | null> {
   const url = resolveCdnDownloadUrl(item.media)
   if (!url) return null
 
-  const aesKey = resolveImageAesKey(item)
+  const aesKey = resolveAesKey(item)
   if (!aesKey) {
     logger.warn('Image item has CDN media but no AES key')
     return null
   }
 
-  const response = await net.fetch(url, { method: 'GET' })
+  const response = await net.fetch(url, {
+    method: 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
+  })
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
     return null
   }
 
@@ -281,33 +305,24 @@ function parseAesKey(aesKeyBase64: string): Buffer | null {
   return null
 }
 
-/**
- * Resolve the 16-byte AES key from a file_item.
- * Priority: file_item.aeskey (hex) > file_item.media.aes_key (base64, with hex re-decode for files)
- */
-function resolveFileAesKey(item: DownloadableFileItem): Buffer | null {
-  if (item.aeskey) {
-    return Buffer.from(item.aeskey, 'hex')
-  }
-  if (item.media?.aes_key) {
-    return parseAesKey(item.media.aes_key)
-  }
-  return null
-}
-
 async function cdnDownloadFile(item: DownloadableFileItem): Promise<Buffer | null> {
   const url = resolveCdnDownloadUrl(item.media)
   if (!url) return null
 
-  const aesKey = resolveFileAesKey(item)
+  const aesKey = resolveAesKey(item)
   if (!aesKey) {
     logger.warn('File item has CDN media but no AES key')
     return null
   }
 
-  const response = await net.fetch(url, { method: 'GET' })
+  const response = await net.fetch(url, {
+    method: 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
+  })
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
     return null
   }
 
@@ -368,34 +383,41 @@ async function cdnUploadMedia(
   )
   const resp = GetUploadUrlRespSchema.parse(raw)
   const uploadFullUrl = resp.upload_full_url?.trim()
-  const uploadParam = resp.upload_param
-  if (!uploadFullUrl && !uploadParam) {
-    logger.error('getuploadurl response missing both upload_full_url and upload_param')
+  const trustedUploadFullUrl = uploadFullUrl ? parseTrustedCdnUrl(uploadFullUrl) : null
+  const uploadParam = resp.upload_param?.trim()
+  if (!trustedUploadFullUrl && !uploadParam) {
+    logger.error('getuploadurl response missing a trusted upload_full_url and upload_param')
     return null
   }
 
   // Step 2: upload（官方优先直接 POST upload_full_url，否则回退用 upload_param 拼接）
-  const uploadUrl = uploadFullUrl
-    ? uploadFullUrl
+  const uploadUrl = trustedUploadFullUrl
+    ? trustedUploadFullUrl
     : `${CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(uploadParam!)}&filekey=${encodeURIComponent(filekey)}`
   const uploadResp = await net.fetch(uploadUrl, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/octet-stream' },
-    body: new Uint8Array(ciphertext)
+    body: new Uint8Array(ciphertext),
+    signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
   })
 
-  if (!uploadResp.ok) {
-    logger.error('CDN upload failed', { status: uploadResp.status })
-    return null
-  }
+  try {
+    if (!uploadResp.ok) {
+      logger.error('CDN upload failed', { status: uploadResp.status })
+      return null
+    }
 
-  const downloadEncryptedQueryParam = uploadResp.headers.get('x-encrypted-param')
-  if (!downloadEncryptedQueryParam) {
-    logger.error('CDN upload response missing x-encrypted-param header')
-    return null
-  }
+    const downloadEncryptedQueryParam = uploadResp.headers.get('x-encrypted-param')
+    if (!downloadEncryptedQueryParam) {
+      logger.error('CDN upload response missing x-encrypted-param header')
+      return null
+    }
 
-  return { downloadEncryptedQueryParam, aeskey, ciphertextSize: ciphertext.length }
+    return { downloadEncryptedQueryParam, aeskey, ciphertextSize: ciphertext.length }
+  } finally {
+    await uploadResp.body?.cancel().catch(() => {})
+  }
 }
 
 // --------------- API helpers ---------------
