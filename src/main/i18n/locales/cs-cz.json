@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Příkaz nelze spustit, dokud probíhá větvení relace.",
   "common.agent_compaction_background": "Počkejte na dokončení práce na pozadí a zkuste komprimovat znovu.",
   "common.agent_compaction_busy": "Počkejte na dokončení aktuálního běhu a zkuste komprimovat znovu.",
+  "common.agent_compaction_content_filtered": "Souhrn zhuštění kontextu byl zablokován filtrem obsahu poskytovatele. Zkuste přepnout model, zkrátit zprávu nebo to zkusit znovu.",
   "common.agent_compaction_empty": "V této relaci nejsou žádné zprávy ke zhuštění.",
   "common.agent_compaction_failed": "Komprimace se nezdařila.",
   "common.agent_compaction_reconnected": "Agent se znovu připojil. Spusťte /compact znovu.",

@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Dieser Befehl kann nicht ausgeführt werden, solange die Sitzung verzweigt wird.",
   "common.agent_compaction_background": "Warte, bis die Hintergrundarbeit beendet ist, und versuche es dann erneut.",
   "common.agent_compaction_busy": "Warte, bis der aktuelle Lauf beendet ist, und versuche es dann erneut.",
+  "common.agent_compaction_content_filtered": "Die Zusammenfassung der Kontextkomprimierung wurde vom Inhaltsfilter des Anbieters blockiert. Versuchen Sie, das Modell zu wechseln, Ihre Nachricht zu kürzen oder es erneut zu versuchen.",
   "common.agent_compaction_empty": "Diese Sitzung enthält keine Nachrichten zum Komprimieren.",
   "common.agent_compaction_failed": "Komprimierung fehlgeschlagen.",
   "common.agent_compaction_reconnected": "Der Agent hat die Verbindung wiederhergestellt. Führe /compact erneut aus.",
