@@ -113,6 +113,43 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(2)
   })
 
+  it('preserves entryUrl across a redirect after navigate() on a ready tab and clears it on later in-webview navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/start')!
+    runtime.update('one', { url: 'https://example.com/start', ready: true }, tab)
+
+    // Explicit navigation on an already-ready tab that redirects to a final URL.
+    runtime.navigate('one', tab, 'https://developer.mozilla.org/docs/Web/JavaScript')
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript' }, tab)
+
+    expect(runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')).toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(1)
+
+    // Subsequent in-webview navigation clears entryUrl so reopening the original URL opens a new tab.
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/HTML' }, tab)
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('does not leave pending entry navigation stuck on no-op navigate(sourceUrl) or clear it on late ready:true', () => {
+    const tab = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')!
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript', ready: true }, tab)
+
+    // Calling navigate() with the same sourceUrl and securityProfile is a no-op in update();
+    // it must not leave pendingEntryNavigations set and block clearing entryUrl on the next in-webview navigation.
+    runtime.navigate('one', tab, 'https://developer.mozilla.org/docs/Web/JavaScript')
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/HTML' }, tab)
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    // On an already-ready tab, a late ready:true before did-navigate must not clear pendingEntryNavigations.
+    runtime.navigate('one', tab, 'https://example.com/short')
+    runtime.update('one', { title: 'Previous Page', ready: true }, tab)
+    runtime.update('one', { url: 'https://example.com/final' }, tab)
+    expect(runtime.openPage('one', 'https://example.com/short')).toBe(tab)
+  })
+
   it('updates an identified preview without replacing or selecting the document', () => {
     const document = runtime.openPage('one', 'https://example.com/docs')
     const preview = runtime.openPage('one', 'http://localhost:5173/', WebviewSecurityProfile.AgentDevPreview, {
