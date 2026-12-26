@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-18-workspace-multiple-directories.md
+2026-12-18-workspace-multiple-directories.md: 23ef78e2ce7b0e0e29b679d6bce4c9ea99982b39
+2026-12-18-workspace-multiple-directories.zh.md: a20cec93a3c311eee190655206b5135f8444e242
