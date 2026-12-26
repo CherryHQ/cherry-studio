@@ -1,13 +1,15 @@
 ---
 icon: terminal
 ---
-# Environment Dependencies
+# Local Tools
 
-Environment Dependencies is used to **manage the binary tools and runtimes required for Cherry Studio to execute certain advanced features**. Some capabilities of [MCP services](../../advanced-basic/extensions/mcp/README.md), [Skills](../../advanced-basic/extensions/skills.md), and [Agents](../../advanced-basic/agent.md) rely on underlying command-line tools such as `uv` and `bun`. Cherry Studio centralizes these here, so you do not need to manually install and configure them via the command line.
+<a id="environment-dependencies"></a>
 
-Open `Settings → Dependencies` (under **System**):
+Use Local Tools to **manage the binary tools and runtimes required for Cherry Studio to execute certain advanced features**. Some capabilities of [MCP services](../../advanced-basic/extensions/mcp/README.md), [Skills](../../advanced-basic/extensions/skills.md), and [Agents](../../advanced-basic/agent.md) rely on underlying command-line tools such as `uv` and `bun`. Cherry Studio centralizes these here, so you do not need to manually install and configure them via the command line.
 
-<figure><img src="../../../../assets/97496eb509dd0e409606d494.webp" alt="The Dependencies page with tool cards for bundled and installable tools"><figcaption><p>Dependencies: bundled tools and tools you can install</p></figcaption></figure>
+Open `Settings → Tools → Local Tools`.
+
+<figure><img src="../../../../assets/97496eb509dd0e409606d494.webp" alt="The Local Tools page with tool cards for bundled and installable tools"><figcaption><p>Bundled and installable tools on the Local Tools page</p></figcaption></figure>
 
 ### Bundled and Installable
 

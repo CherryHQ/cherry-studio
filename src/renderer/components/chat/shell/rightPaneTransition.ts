@@ -36,13 +36,11 @@ export interface PersistentRightPaneReconnectPlan {
   settledState: PersistentRightPaneVisualState
 }
 
-/**
- * A restore has only the pane travelling — the composer drops behind it at the click and the
- * centre is already laid out — so it needs longer than a maximize to read as one motion.
- */
-const RIGHT_PANE_RESTORE_TRANSITION = { duration: 0.42, ease: CHAT_SHELL_TRANSITION.ease } as const
+// Move the divider promptly, then ease into its final position without overshoot.
+export const PANE_MAXIMIZE_TRANSITION = { duration: 0.38, ease: [0.22, 0.8, 0.24, 1] } as const
 
 export const RIGHT_PANE_CLIP_COLLAPSED = 'inset(0% 0% 0% 100%)'
+export const BOTTOM_PANE_CLIP_COLLAPSED = 'inset(100% 0% 0% 0%)'
 export const RIGHT_PANE_CLIP_REVEALED = 'inset(0% 0% 0% 0%)'
 /** Resolves against the main region, so spanning it never depends on a measurement. */
 export const RIGHT_PANE_WIDTH_FULL = '100%'
@@ -60,7 +58,7 @@ export function isFullWidthRightPanePhase(phase: PersistentRightPanePhase): bool
  * left edge and the centre's right edge travel the identical path, so they must travel it together.
  */
 export function getRightPanePhaseTransition(phase: PersistentRightPanePhase) {
-  return phase === 'minimizing' ? RIGHT_PANE_RESTORE_TRANSITION : CHAT_SHELL_TRANSITION
+  return phase === 'minimizing' || phase === 'maximizing' ? PANE_MAXIMIZE_TRANSITION : CHAT_SHELL_TRANSITION
 }
 
 export function getInitialPersistentRightPaneState(targetMode: RightPaneLayoutMode): PersistentRightPaneVisualState {
@@ -167,7 +165,12 @@ export function planPersistentRightPaneTransition(
   const revealFromClosed = isClosedRightPanePhase(currentPhase)
 
   return {
-    animateTo: { clipPath: RIGHT_PANE_CLIP_REVEALED, opacity: 1, width: RIGHT_PANE_WIDTH_FULL, transition },
+    animateTo: {
+      clipPath: RIGHT_PANE_CLIP_REVEALED,
+      opacity: 1,
+      width: RIGHT_PANE_WIDTH_FULL,
+      transition: reduceMotion ? transition : getRightPanePhaseTransition('maximizing')
+    },
     completedMode: 'maximized',
     deferUntilNextFrame: revealFromClosed,
     runningState: {
@@ -177,7 +180,11 @@ export function planPersistentRightPaneTransition(
       reservesDockedSpace: false
     },
     setBeforeStart: revealFromClosed
-      ? { clipPath: RIGHT_PANE_CLIP_COLLAPSED, opacity: 1, width: RIGHT_PANE_WIDTH_FULL }
+      ? {
+          clipPath: RIGHT_PANE_CLIP_COLLAPSED,
+          opacity: 1,
+          width: RIGHT_PANE_WIDTH_FULL
+        }
       : undefined,
     settledState: { phase: 'maximized', reservesDockedSpace: false }
   }

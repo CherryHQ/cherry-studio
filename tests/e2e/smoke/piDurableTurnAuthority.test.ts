@@ -387,7 +387,13 @@ test.describe('Pi Durable turn authority in Electron', () => {
 
       afterTool.fail('Insufficient Balance')
       await expect(uiLocator(chat.composer, 'chat.composer.action.pause')).toBeHidden()
-      await expect(chat.message('FIRST_PARTIAL').getByRole('button', { name: /^Error occurred/ })).toBeVisible()
+      const failedReply = chat.message('FIRST_PARTIAL')
+      const processHistory = failedReply.getByTestId('completed-process-trigger')
+      const processHeader = processHistory.getByTestId('process-header')
+      await expect(processHeader).toBeVisible()
+      await expect(processHeader.getByText('1 failed', { exact: true })).toBeVisible()
+      if ((await processHistory.getAttribute('aria-expanded')) === 'false') await processHistory.click()
+      await expect(failedReply.getByText(/Insufficient Balance/i)).toBeVisible()
       await expect(queuedPanel).toBeVisible()
       await expect(chat.message('QUEUED_QUESTION')).toHaveCount(0)
       await expect

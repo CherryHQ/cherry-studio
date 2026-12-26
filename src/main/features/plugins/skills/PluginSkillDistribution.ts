@@ -28,7 +28,11 @@ import {
   marketplaceSkillNamespace,
   marketplaceSkillSource
 } from '@shared/utils/cherrySkillMarketplace'
-import { hasSkillRemoteUpdateProvenance, parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
+import {
+  hasSkillRemoteUpdateProvenance,
+  parseGithubSkillUrl,
+  parseSkillSourceUrl
+} from '@shared/utils/skillMarketplace'
 import { skillInstallIdentity, subscriptionMemberSource } from '@shared/utils/skillSubscription'
 
 import {
@@ -39,7 +43,12 @@ import {
 } from '../package/containment'
 import type { PluginManagerService } from '../PluginManagerService'
 import type { PluginSkillProjectionOverride } from '../projection/skillProjector'
-import { downloadMarketplaceSkill, downloadSkillPackage, getMarketplaceSkill } from './cherrySkillMarketplace'
+import {
+  downloadMarketplaceSkill,
+  downloadSkillPackage,
+  getMarketplaceSkill,
+  type MarketplacePackagePreview
+} from './cherrySkillMarketplace'
 import {
   assertSkillDirectoryWithinLimits,
   createTempDir,
@@ -48,7 +57,7 @@ import {
   safeRemoveDirectory,
   validateZipFile
 } from './skillInstallArchive'
-import { fetchRemoteSkill } from './skillRemoteSource'
+import { type FetchedSkill, fetchRemoteSkill } from './skillRemoteSource'
 
 const logger = loggerService.withContext('PluginSkillDistribution')
 
@@ -78,6 +87,17 @@ export async function installRemoteSkill(
 ): Promise<InstalledSkill> {
   const [source, ...rest] = options.installSource.split(':')
   const fetched = await fetchRemoteSkill(source, rest.join(':'))
+  try {
+    return await installFetchedSkill(manager, fetched)
+  } finally {
+    await safeRemoveDirectory(fetched.tempDir)
+  }
+}
+
+export async function installFetchedSkill(
+  manager: PluginManagerService,
+  fetched: Omit<FetchedSkill, 'tempDir'>
+): Promise<InstalledSkill> {
   const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `remote-skill-${randomUUID()}`)
 
   try {
@@ -95,7 +115,8 @@ export async function installRemoteSkill(
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -104,7 +125,6 @@ export async function installRemoteSkill(
     fetched.onInstalled?.()
     return installed
   } finally {
-    await safeRemoveDirectory(fetched.tempDir)
     await safeRemoveDirectory(stagingRoot)
   }
 }
@@ -141,7 +161,8 @@ export async function installSkillFromZip(
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -186,7 +207,8 @@ export async function installSkillFromDirectory(
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -235,7 +257,8 @@ export async function importSystemSkill(
       displayNameOverride: candidate.name,
       skillOverrides: overrides,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -432,7 +455,8 @@ async function installCollectionPackage(params: {
       displayNameOverride: params.displayName,
       skillOverrides,
       parseMode: 'skills-only',
-      minProjectedSkills: membersToCommit.length
+      minProjectedSkills: membersToCommit.length,
+      allowUpgrade: true
     })
 
     const preservedIds = new Set(preservedExisting.map((m) => m.existing?.id).filter((id): id is string => Boolean(id)))
@@ -458,15 +482,26 @@ async function installCollectionPackage(params: {
 
 export async function installMarketplaceSkill(
   manager: PluginManagerService,
-  id: string
+  id: string,
+  memberPaths?: string[],
+  preview?: MarketplacePackagePreview
 ): Promise<MarketplaceInstallResult> {
   const skill = await getMarketplaceSkill(id)
   const namespace = marketplaceSkillNamespace(id)
-  const downloaded = await downloadMarketplaceSkill(skill)
+  const downloaded = await (preview?.take(skill) ?? downloadMarketplaceSkill(skill))
   const displayName = skill.name.en || id
   const pluginId = deriveDeterministicPluginId('cherryin', id, displayName)
 
   try {
+    const selection = memberPaths && new Set(memberPaths)
+    const manifest = downloaded.directories.map(({ path, name, description }) => ({ path, name, description }))
+    if (
+      selection &&
+      (!selection.size ||
+        selection.size !== memberPaths?.length ||
+        manifest.filter((m) => selection.has(m.path)).length !== selection.size)
+    )
+      throw new Error('Invalid marketplace member selection')
     const existing = await skillService.list()
     const members: CollectionInstallMember[] = downloaded.directories.map((dir) => {
       const sourceUrl = marketplaceSkillSource(id, dir.path)
@@ -486,13 +521,15 @@ export async function installMarketplaceSkill(
       }
     })
 
-    return await installCollectionPackage({
+    // A plugin upgrade replaces its package, so previously installed members must be staged too.
+    const result = await installCollectionPackage({
       manager,
       pluginId,
       displayName,
       packageSourceUrl: `${CHERRY_SKILL_MARKETPLACE_URL}/api/skills/${encodeURIComponent(id)}`,
-      members
+      members: selection ? members.filter((m) => m.existing || selection.has(m.path)) : members
     })
+    return { ...result, members: manifest }
   } finally {
     await safeRemoveDirectory(downloaded.tempDir)
   }
@@ -503,6 +540,23 @@ export async function installSubscriptionSkill(
   skill: MarketplaceSkillDetail
 ): Promise<MarketplaceInstallResult> {
   const source = skill.subscription!
+  // Claude Code Marketplace plugin entries point at a GitHub repo/subdir rather than a single SKILL.md blob.
+  if (source.kind === 'github' && !parseGithubSkillUrl(source.url)) {
+    const installedCatalog = await manager.installPackageDirect(
+      { kind: 'url', target: source.url },
+      { allowUpgrade: false, initialMcpEnabled: false }
+    )
+    const projected = (await skillService.list()).filter((entry) => entry.sourcePluginId === installedCatalog.id)
+    return {
+      members: projected.map((entry) => ({
+        path: entry.sourcePluginSkillPath ?? '',
+        name: entry.name
+      })),
+      installed: projected,
+      alreadyInstalled: [],
+      failed: []
+    }
+  }
   const namespace = 'subscription:' + createHash('sha256').update(skillInstallIdentity(source.url)).digest('hex')
   const fetched = source.kind === 'github' ? await fetchRemoteSkill('github', source.url) : null
   const downloaded = fetched ? null : await downloadSkillPackage(source.url)

@@ -1,3 +1,4 @@
+import { ContactRound } from 'lucide-react'
 import type { ComponentProps, FC } from 'react'
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,8 +9,16 @@ import {
 } from '@renderer/components/chat/editing/MessageEditingContext'
 import type { TopicMessageFlowLiveState } from '@renderer/components/chat/flow'
 import type { MessageListActions, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
+import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
+import { RightPanelShortcut } from '@renderer/components/chat/panes/Shell'
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
+import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
+import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
+import {
+  type ChatComposerState,
+  ChatComposerStateProvider
+} from '@renderer/components/composer/variants/chat/ChatComposerStateContext'
 import type {
   ChatComposerResolvedContext,
   ChatContextUsageSource,
@@ -298,17 +307,29 @@ const ChatContentInner: FC<InnerProps> = ({
     }
   })
 
+  const savedReply = useMemo(
+    () => (scopedActiveNodeId ? uiMessages.find((message) => message.id === scopedActiveNodeId) : undefined),
+    [scopedActiveNodeId, uiMessages]
+  )
+  // A live step can report usage before persistence. Only the model identity may come from its placeholder.
+  const activeReply = isHistoryStale ? undefined : (runtime.activeLiveReply ?? savedReply)
+  const contextTokens = activeReply?.metadata?.stats?.contextTokens
+  const usageModelId =
+    activeReply?.metadata?.modelId ??
+    (savedReply?.metadata?.status === 'pending' ? savedReply.metadata.modelId : undefined)
+  const awaitingUsage =
+    !isHistoryStale && !!scopedActiveNodeId && runtime.streamingLayers.liveMessageIds.includes(scopedActiveNodeId)
   const contextUsage = useMemo<ChatContextUsageSource | null>(() => {
-    if (isHistoryStale) return null
-
-    const activeMessage = uiMessages.find((message) => message.id === activeNodeId)
-    const contextTokens = activeMessage?.metadata?.stats?.contextTokens
-    const modelId = activeMessage?.metadata?.modelId
-    if (activeMessage?.role !== 'assistant' || typeof contextTokens !== 'number' || !isUniqueModelId(modelId)) {
-      return null
+    if (activeReply?.role !== 'assistant' || !isUniqueModelId(usageModelId)) return null
+    if (typeof contextTokens !== 'number' || !Number.isSafeInteger(contextTokens) || contextTokens <= 0) {
+      return awaitingUsage ? { contextTokens: 'pending', modelId: usageModelId } : null
     }
-    return { contextTokens, modelId }
-  }, [activeNodeId, isHistoryStale, uiMessages])
+    return { contextTokens, modelId: usageModelId }
+  }, [activeReply?.role, awaitingUsage, contextTokens, usageModelId])
+  const suggestSubscriptionModel = useMemo(
+    () => !isHistoryStale && shouldSuggestSubscriptionModel(runtime.messages, runtime.partsByMessageId),
+    [isHistoryStale, runtime.messages, runtime.partsByMessageId]
+  )
   const providerQuotaExhausted = useMemo(
     () => !isHistoryStale && endsWithProviderQuotaError(uiMessages, activeNodeId),
     [activeNodeId, isHistoryStale, uiMessages]
@@ -423,16 +444,27 @@ const ChatContentInner: FC<InnerProps> = ({
 
   const activeDisplayMessages = activeSlotSnapshot.chatMainProps.messages
   const isEmptyConversation = !activeSlotSnapshot.chatMainProps.isInitialLoading && activeDisplayMessages.length === 0
+  // Keep the profile reachable before a reply avatar is available.
+  const needsProfileShortcut =
+    isEmptyConversation ||
+    (activeDisplayMessages.length > 0 && !activeDisplayMessages.some((message) => message.role === 'assistant'))
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {isEmptyConversation && (
-        <div className="pointer-events-none absolute inset-0 z-10">
-          <ConversationGreeting
-            avatar={assistant?.avatarSrc ?? assistant?.emoji}
-            fallbackEmoji={assistant?.emoji}
-            title={t('chat.home.welcome_title')}
+      {needsProfileShortcut && assistant?.name && (
+        <ConversationTopBarPortal>
+          <RightPanelShortcut
+            tab={PROFILE_PANE_ID}
+            label={t('chat.profile_pane.open', { name: assistant.name })}
+            icon={<ContactRound />}
           />
-        </div>
+        </ConversationTopBarPortal>
+      )}
+      {isEmptyConversation && (
+        <ConversationGreeting
+          avatar={assistant?.avatarSrc ?? assistant?.emoji}
+          fallbackEmoji={assistant?.emoji}
+          title={t('chat.home.welcome_title')}
+        />
       )}
       {renderedTopicIds.map((slotTopicId) => {
         const isSlotActive = slotTopicId === topic.id
@@ -452,40 +484,55 @@ const ChatContentInner: FC<InnerProps> = ({
       })}
     </div>
   )
-  const composer = runtime.shouldRenderHomeComposer ? (
-    <ChatComposerSlot
-      placement="home"
-      topic={topic}
-      contextUsage={contextUsage}
-      lastUsedModelId={lastUsedModelId}
-      lastUsedModelPending={isHistoryLoading || isHistoryStale}
-      providerQuotaExhausted={providerQuotaExhausted}
-      onSend={runtime.sendMessage}
-      chatTarget={runtime.composerChatTarget}
-      onNewTopic={onNewTopic}
-      composerContext={runtime.composerContext}
-      assistantContext={assistantContext}
-      providers={providers}
-      onConversationControlsChange={handleConversationControlsChange}
-    />
-  ) : (
-    <ChatComposerSlot
-      placement="docked"
-      topic={topic}
-      contextUsage={contextUsage}
-      lastUsedModelId={lastUsedModelId}
-      lastUsedModelPending={isHistoryLoading || isHistoryStale}
-      providerQuotaExhausted={providerQuotaExhausted}
-      onSend={runtime.sendMessage}
-      chatTarget={runtime.composerChatTarget}
-      onNewTopic={onNewTopic}
-      onCreateEmptyTopic={onCreateEmptyTopic}
-      sendDisabled={isHistoryLoading && !hasWarmTopicHistory}
-      composerContext={runtime.composerContext}
-      assistantContext={assistantContext}
-      providers={providers}
-      onConversationControlsChange={handleConversationControlsChange}
-    />
+  const composerState = useMemo<ChatComposerState>(
+    () => ({
+      contextUsage,
+      lastUsedModelId,
+      lastUsedModelPending: isHistoryLoading || isHistoryStale,
+      providerQuotaExhausted,
+      suggestSubscriptionModel,
+      chatTarget: runtime.composerChatTarget,
+      assistantContext,
+      providers
+    }),
+    [
+      assistantContext,
+      contextUsage,
+      isHistoryLoading,
+      isHistoryStale,
+      lastUsedModelId,
+      providerQuotaExhausted,
+      providers,
+      runtime.composerChatTarget,
+      suggestSubscriptionModel
+    ]
+  )
+  const composer = (
+    <ChatComposerStateProvider value={composerState}>
+      {runtime.shouldRenderHomeComposer ? (
+        <ChatComposerSlot
+          placement="home"
+          topicId={topic.id}
+          assistantId={topic.assistantId}
+          onSend={runtime.sendMessage}
+          onNewTopic={onNewTopic}
+          composerContext={runtime.composerContext}
+          onConversationControlsChange={handleConversationControlsChange}
+        />
+      ) : (
+        <ChatComposerSlot
+          placement="docked"
+          topicId={topic.id}
+          assistantId={topic.assistantId}
+          onSend={runtime.sendMessage}
+          onNewTopic={onNewTopic}
+          onCreateEmptyTopic={onCreateEmptyTopic}
+          sendDisabled={isHistoryLoading && !hasWarmTopicHistory}
+          composerContext={runtime.composerContext}
+          onConversationControlsChange={handleConversationControlsChange}
+        />
+      )}
+    </ChatComposerStateProvider>
   )
   const placement = runtime.shouldRenderHomeComposer ? 'home' : 'docked'
 

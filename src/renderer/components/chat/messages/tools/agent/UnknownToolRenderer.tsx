@@ -1,8 +1,8 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { useTranslation } from 'react-i18next'
 
+import { parseCallToolResult } from '../model/normalizeToolOutput'
+import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ToolArgsTable } from '../shared/ArgsTable'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import ToolHeader from '../ToolHeader'
@@ -34,23 +34,25 @@ const getToolDisplayName = (name: string) => {
   return name
 }
 
+const normalizeArgs = (value: unknown): Record<string, unknown> | unknown[] | null => {
+  if (value === undefined || value === null) return null
+  if (typeof value === 'object') return value as Record<string, unknown> | unknown[]
+  return { value }
+}
+
 /**
- * Extract the text preview and any inline `image` content blocks from an MCP CallToolResult.
- * Returns null when the output is not a valid CallToolResult. Images ride along as base64 (the
- * standard MCP multimedia protocol) — the older path that surfaced them as separate IMAGE_COMPLETE
- * blocks was carved out with the v2 renderer, so they are rendered here alongside the text.
+ * Extract text preview and inline images from an MCP CallToolResult.
  */
 function extractMcpContent(
   output: unknown
 ): { text: string | null; images: Array<{ data: string; mimeType: string }>; links: ToolResultLinkData[] } | null {
-  if (!output || typeof output !== 'object' || !('content' in output)) return null
-  const result = CallToolResultSchema.safeParse(output)
-  if (!result.success) return null
+  const result = parseCallToolResult(output)
+  if (!result) return null
 
   const textParts: string[] = []
   const images: Array<{ data: string; mimeType: string }> = []
   const links: ToolResultLinkData[] = []
-  for (const item of result.data.content) {
+  for (const item of result.content) {
     if (item.type === 'text' && item.text) {
       const textLinks = getToolResultLinks(item)
       if (textLinks) {
@@ -67,33 +69,27 @@ function extractMcpContent(
   return { text: textParts.length > 0 ? textParts.join('\n\n') : null, images, links }
 }
 
-/**
- * Fallback renderer for unknown tool types
- * Uses shared ArgsTable for consistent styling with MCP tools
- */
-export function UnknownToolRenderer({ toolName, input, output }: UnknownToolProps): ToolDisclosureItem {
+function UnknownToolHeader({ toolName }: { toolName: string }) {
   const { t } = useTranslation()
   const isMcpTool = toolName.startsWith('mcp__')
   const displayName = getToolDisplayName(toolName)
+  const description = isMcpTool ? t('message.tools.labels.mcpServerTool') : t('message.tools.labels.tool')
+  const displayLabel = isMcpTool ? `${description} ${displayName}` : undefined
 
-  const getToolDescription = (name: string) => {
-    if (name.startsWith('mcp__')) {
-      return t('message.tools.labels.mcpServerTool')
-    }
-    return t('message.tools.labels.tool')
-  }
+  return (
+    <ToolHeader
+      label={displayLabel}
+      toolName={displayName}
+      params={isMcpTool ? undefined : description}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
 
-  // Normalize input/output for table display
-  const normalizeArgs = (value: unknown): Record<string, unknown> | unknown[] | null => {
-    if (value === undefined || value === null) return null
-    if (typeof value === 'object') return value as Record<string, unknown> | unknown[]
-    // Wrap primitive values
-    return { value }
-  }
-
+function UnknownToolBody({ input, output }: { input?: unknown; output?: unknown }) {
+  const { t } = useTranslation()
   const normalizedInput = normalizeArgs(input)
-
-  // Try MCP CallToolResult format first — text into the output table, image blocks rendered inline.
   const mcpContent = extractMcpContent(output)
   const mcpImages = mcpContent?.images ?? []
   const resultLinks =
@@ -109,36 +105,32 @@ export function UnknownToolRenderer({ toolName, input, output }: UnknownToolProp
     : resultLinks
       ? null
       : normalizeArgs(output)
-  const displayLabel = isMcpTool ? `${getToolDescription(toolName)} ${displayName}` : undefined
 
+  return (
+    <div className="space-y-1">
+      {normalizedInput && <ToolArgsTable args={normalizedInput} title={t('message.tools.sections.input')} />}
+      {normalizedOutput && <ToolArgsTable args={normalizedOutput} title={t('message.tools.sections.output')} />}
+      {links && <ToolResultLinkList links={links} />}
+      {mcpImages.map((img, idx) => (
+        <img
+          key={idx}
+          src={`data:${img.mimeType};base64,${img.data}`}
+          alt={t('message.tools.sections.output')}
+          className="mt-2 max-w-[300px] rounded"
+        />
+      ))}
+      {!normalizedInput && !normalizedOutput && mcpImages.length === 0 && !links?.length && (
+        <div className="text-foreground-500 p-3 text-xs">{t('message.tools.noData')}</div>
+      )}
+    </div>
+  )
+}
+
+/** Fallback presenter for unknown tool types using shared ArgsTable. */
+export function UnknownToolRenderer({ toolName, input, output }: UnknownToolProps): ResolvedAgentToolPresentation {
   return {
     key: 'unknown-tool',
-    label: (
-      <ToolHeader
-        label={displayLabel}
-        toolName={displayName}
-        params={isMcpTool ? undefined : getToolDescription(toolName)}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-    children: (
-      <div className="space-y-1">
-        {normalizedInput && <ToolArgsTable args={normalizedInput} title={t('message.tools.sections.input')} />}
-        {normalizedOutput && <ToolArgsTable args={normalizedOutput} title={t('message.tools.sections.output')} />}
-        {links && <ToolResultLinkList links={links} />}
-        {mcpImages.map((img, idx) => (
-          <img
-            key={idx}
-            src={`data:${img.mimeType};base64,${img.data}`}
-            alt={t('message.tools.sections.output')}
-            className="mt-2 max-w-[300px] rounded"
-          />
-        ))}
-        {!normalizedInput && !normalizedOutput && mcpImages.length === 0 && !links?.length && (
-          <div className="text-foreground-500 p-3 text-xs">{t('message.tools.noData')}</div>
-        )}
-      </div>
-    )
+    header: <UnknownToolHeader toolName={toolName} />,
+    renderBody: () => <UnknownToolBody input={input} output={output} />
   }
 }

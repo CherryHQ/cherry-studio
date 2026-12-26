@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-18-tool-timeline-and-composer.md
+2026-12-18-tool-timeline-and-composer.md: 0f51b1d1cc0c5266370a4f5c7c9c61b18f0e31c2
+2026-12-18-tool-timeline-and-composer.zh.md: fc402aa1d4ae63f933b34ccbbcd0233c0a9008d0

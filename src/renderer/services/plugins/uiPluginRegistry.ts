@@ -1,33 +1,256 @@
 import i18n, { type i18n as I18nInstance } from 'i18next'
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { Disposable } from '@cherrystudio/plugin-sdk'
+import {
+  type Disposable,
+  toDisposable,
+  assertValidPluginId,
+  PluginError,
+  PluginErrorCode
+} from '@cherrystudio/plugin-sdk'
 import {
   getPluginI18nNamespace,
   normalizePluginLocale,
   type PluginI18nBundle,
   type PluginI18nLoader,
-  UiPluginRegistry
+  type PluginIconDescriptor,
+  type UiPluginModule,
+  type ExtensionPoint,
+  isDefinedUiPlugin
 } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
+import { pluginCommandHost } from '@renderer/services/command'
 
-import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
+import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
+import { parseUiManifest } from './pluginManifest'
+import type { RendererWindowCommandOverrides } from './rendererPluginApi'
+import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
-const logger = loggerService.withContext('PluginI18nBridge')
+export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
+
+const logger = loggerService.withContext('UiPluginRegistry')
 const FALLBACK_LOCALE = 'en-US'
 
-export const uiPluginRegistry = new UiPluginRegistry()
+function notify(listener: () => void) {
+  try {
+    listener()
+  } catch (error) {
+    logger.error('Plugin subscriber failed', error as Error)
+  }
+}
 
-/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId`. */
-export function clearPluginUiPersistCache(pluginId: string): void {
+export class UiPluginRegistry {
+  private sequence = 0
+  private modules = new Map<string, UiRegistration>()
+  private snapshot = projectUi(this.modules, 0)
+  private readonly listeners = new Set<() => void>()
+  private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
+  private readonly revisions = new Map<string, { revision: number }>()
+
+  constructor(
+    private readonly commands?: typeof pluginCommandHost,
+    private windowOverrides?: RendererWindowCommandOverrides
+  ) {}
+
+  setWindowOverrides(windowOverrides?: RendererWindowCommandOverrides): void {
+    this.windowOverrides = windowOverrides
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  readonly getSnapshot = () => this.snapshot.summary
+
+  getExtensions<T>(point: ExtensionPoint<T>): readonly RegisteredExtension<T>[] {
+    const slot = this.snapshot.slots.get(point.id)
+    return slot?.point === point ? (slot.entries as RegisteredExtension<T>[]) : []
+  }
+  getApi(id: string) {
+    return this.modules.get(id)?.active?.api
+  }
+  getSettingsPage(id: string) {
+    return this.snapshot.settings.get(id)
+  }
+  getPluginIcon(id: string): PluginIconDescriptor | undefined {
+    const mod = this.modules.get(id)?.module
+    const settings = this.snapshot.settings.get(id)?.contribution
+    const icon = (mod && 'icon' in mod ? mod.icon : undefined) ?? settings?.icon
+    const svgIcon = (mod && 'svgIcon' in mod ? mod.svgIcon : undefined) ?? settings?.svgIcon
+    if (!icon && !svgIcon) return undefined
+    return {
+      ...(icon ? { icon } : {}),
+      ...(svgIcon ? { svgIcon } : {})
+    }
+  }
+  isRegistered(id: string) {
+    return this.modules.has(id)
+  }
+  isEnabled(id: string) {
+    return !!this.modules.get(id)?.active
+  }
+  notifyStorageCleared(id: string, scope: 'cache' | 'data' = 'cache'): void {
+    const listeners = this.modules.get(id)?.active?.cacheClearListeners
+    if (!listeners) return
+    for (const listener of [...listeners]) {
+      try {
+        listener(scope)
+      } catch {
+        // Isolate listener failures so one subscriber cannot block other cleanup handlers.
+      }
+    }
+  }
+
+  onI18nChange(listener: (event: PluginI18nChangeEvent) => void) {
+    this.i18nListeners.add(listener)
+    for (const event of this.snapshot.locales.values()) notify(() => listener(event))
+    return toDisposable(() => {
+      this.i18nListeners.delete(listener)
+    })
+  }
+
+  private publish(id: string, next?: UiRegistration) {
+    const previous = this.modules.get(id)
+    const candidate = new Map(this.modules)
+    if (next) candidate.set(id, next)
+    else candidate.delete(id)
+    const snapshot = projectUi(candidate, this.snapshot.summary.version + 1)
+    const hadLocale = this.snapshot.locales.has(id)
+    const updateCommands = this.snapshot.commandOwners.has(id) || snapshot.commandOwners.has(id)
+    this.modules = candidate
+    this.snapshot = snapshot
+    if (updateCommands) this.commands?.replace(snapshot.commands)
+    const event = snapshot.locales.get(id)
+    if (event || hadLocale)
+      for (const listener of this.i18nListeners) notify(() => listener(event ?? { type: 'dispose', pluginId: id }))
+    for (const listener of this.listeners) notify(listener)
+    if (previous?.active !== next?.active) previous?.active?.store.dispose()
+  }
+
+  private activate(module: UiModule, generation = 0) {
+    const record: UiRegistration = { module }
+    record.active = activateUiPlugin(
+      module,
+      () => ++this.sequence,
+      () => {
+        if (this.modules.get(module.id) === record) this.publish(module.id, record)
+      },
+      generation,
+      this.windowOverrides
+    )
+    try {
+      this.publish(module.id, record)
+    } catch (error) {
+      if (this.modules.get(module.id) !== record) record.active.store.dispose()
+      throw error
+    }
+  }
+
+  registerPlugin(module: UiPluginModule, { enabled = true } = {}): Disposable {
+    if (!isDefinedUiPlugin(module)) throw new Error('Unvalidated UI module')
+    assertValidPluginId(module.id)
+    return this.install(module, enabled)
+  }
+
+  registerManifest(source: unknown, activate?: Activate): Disposable {
+    const module = parseUiManifest(source)
+    if ((module.execution !== 'trusted-worker' && activate) || (module.actions?.commands.length && !activate))
+      throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Invalid manifest loader')
+    return this.install({ ...module, activate }, true)
+  }
+
+  private install(module: UiModule, enabled: boolean) {
+    const { id } = module
+    if (this.modules.has(id)) throw new Error(`UI plugin "${id}" is already registered`)
+    if (enabled) this.activate(module)
+    else this.publish(id, { module })
+    return toDisposable(() => {
+      if (this.modules.get(id)?.module === module) this.publish(id)
+    })
+  }
+
+  enablePlugin(id: string) {
+    const previous = this.modules.get(id)
+    if (previous && !previous.active) this.activate(previous.module)
+  }
+
+  disablePlugin(id: string) {
+    const previous = this.modules.get(id)
+    if (previous?.active) this.publish(id, { module: previous.module })
+  }
+
+  /** Retain removals until window teardown so an old list cannot resurrect a package. */
+  async sync(
+    {
+      id,
+      installState,
+      revision,
+      generation,
+      runtimeState
+    }: { id: string; installState: string; revision?: number; generation?: number; runtimeState?: string },
+    initial = false
+  ) {
+    const previous = this.revisions.get(id)
+    if (previous && (revision === undefined ? initial : revision <= previous.revision)) return
+    const current = { revision: revision ?? -1 }
+    this.revisions.set(id, current)
+    const enabled = installState === 'installed-enabled'
+    const existing = this.modules.get(id)
+    const builtin = existing && 'setup' in existing.module
+    try {
+      if (builtin) {
+        const active = enabled && runtimeState !== 'faulted' && runtimeState !== 'disposed'
+        if (!active) this.disablePlugin(id)
+        else if (!existing.active || (generation !== undefined && existing.active.generation !== generation)) {
+          this.activate(existing.module, generation)
+        }
+        return
+      }
+      const source = enabled ? await ipcApi.request('plugin.ui_manifest', { pluginId: id }) : null
+      if (this.revisions.get(id) !== current) return
+      const module = source ? parseUiManifest(source) : undefined
+      if (module?.id === id && module.execution !== 'trusted-worker') this.activate(module)
+      else if (existing) this.publish(id)
+    } catch (error) {
+      if (this.revisions.get(id) !== current) return
+      if (!builtin && this.modules.has(id)) this.publish(id)
+      logger.warn('Failed to register plugin UI', { pluginId: id, error })
+    }
+  }
+
+  releaseInstallations() {
+    for (const id of this.revisions.keys()) {
+      const entry = this.modules.get(id)
+      if (entry && !('setup' in entry.module)) this.publish(id)
+    }
+    this.revisions.clear()
+  }
+}
+
+export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
+  return useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot)
+}
+
+export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
+
+/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
+export function clearPluginUiPersistCache(
+  pluginId: string,
+  scope: 'cache' | 'data' = 'cache',
+  registry: UiPluginRegistry = uiPluginRegistry
+): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
     const next = { ...prev }
     delete next[pluginId]
     return next
   })
+  registry.notifyStorageCleared(pluginId, scope)
 }
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
@@ -144,59 +367,83 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
   }
 }
 
-let bootstrapped = false
-
-export function bootstrapBuiltinUiPlugins(): void {
-  if (bootstrapped) return
-  bootstrapped = true
-
-  attachPluginI18nBridge(uiPluginRegistry, i18n)
-
-  for (const mod of getBuiltinUiPlugins()) {
-    uiPluginRegistry.registerPlugin(mod, { enabled: false })
-  }
+/** Re-renders consumers when a plugin's bundle or the active language changes. */
+export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
+  return usePluginsI18nVersion([pluginId], i18nInstance)
 }
 
-/** Re-renders consumers when a plugin's lazy `plugin:<id>` bundle is added or removed. */
-export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
-  const targetNs = getPluginI18nNamespace(pluginId)
-  const storeRef = i18nInstance.store as
-    | {
-        on?: (event: string, listener: (...args: unknown[]) => void) => void
-        off?: (event: string, listener: (...args: unknown[]) => void) => void
+/** Translates a key within `[plugin:<id>, 'translation']` outside of React hook contexts. */
+export function translatePluginNamespaceKey(
+  pluginId: string,
+  key: string,
+  vars?: Record<string, unknown>,
+  i18nInstance: I18nInstance = i18n
+): string {
+  const pluginNs = getPluginI18nNamespace(pluginId)
+  if (typeof i18nInstance.t !== 'function') return key
+  const translated = i18nInstance.t(key, { ...vars, ns: [pluginNs, 'translation'] })
+  return typeof translated === 'string' && translated.length > 0 ? translated : key
+}
+
+/** Re-renders consumers when any listed plugin's `plugin:<id>` bundle or the active language changes. */
+export function usePluginsI18nVersion(
+  pluginIds: readonly (string | undefined)[],
+  i18nInstance: I18nInstance = i18n
+): number {
+  const namespaceKey = useMemo(
+    () => [...new Set(pluginIds.filter((id): id is string => Boolean(id)))].sort().join('\0'),
+    [pluginIds]
+  )
+  const store = i18nInstance.store
+  const { subscribe, getSnapshot } = useMemo(() => {
+    const namespaces = namespaceKey ? namespaceKey.split('\0').map(getPluginI18nNamespace) : []
+    // Hidden Activities unsubscribe but keep their memos. Compare values, not references:
+    // i18next can deep-merge a lazy bundle into an existing namespace in place.
+    const readSnapshot = () => {
+      if (!namespaces.length) return undefined
+      const bundles = Object.entries(store?.data ?? {}).flatMap(([locale, resources]) =>
+        namespaces.filter((ns) => resources[ns] !== undefined).map((ns) => [locale, ns, resources[ns]])
+      )
+      return JSON.stringify([i18nInstance.language, bundles])
+    }
+    let detachedSnapshot = readSnapshot()
+    let version = 0
+    const getSnapshot = () => {
+      if (detachedSnapshot !== undefined) {
+        const next = readSnapshot()
+        if (next !== detachedSnapshot) {
+          detachedSnapshot = next
+          version++
+        }
       }
-    | undefined
-
-  const versionRef = useMemo(() => ({ current: 0 }), [])
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!storeRef?.on || !storeRef?.off) return () => {}
-      const handleAdded = (_lng: unknown, ns: unknown) => {
-        if (ns !== targetNs) return
-        versionRef.current += 1
+      return version
+    }
+    const subscribe = (onStoreChange: () => void) => {
+      if (!namespaces.length) return () => {}
+      const handleChange = () => {
+        version++
         onStoreChange()
       }
-      const handleRemoved = (_lng: unknown, ns: unknown) => {
-        if (ns !== targetNs) return
-        versionRef.current += 1
-        onStoreChange()
+      const handleResourceChange = (_lng: string, ns: string) => {
+        if (namespaces.includes(ns)) handleChange()
       }
-      storeRef.on('added', handleAdded)
-      storeRef.on('removed', handleRemoved)
+      store?.on?.('added', handleResourceChange)
+      store?.on?.('removed', handleResourceChange)
+      i18nInstance.on?.('languageChanged', handleChange)
+      // Close the render-to-subscribe gap, then rely on events while connected.
+      getSnapshot()
+      detachedSnapshot = undefined
       return () => {
-        storeRef.off?.('added', handleAdded)
-        storeRef.off?.('removed', handleRemoved)
+        detachedSnapshot = readSnapshot()
+        store?.off?.('added', handleResourceChange)
+        store?.off?.('removed', handleResourceChange)
+        i18nInstance.off?.('languageChanged', handleChange)
       }
-    },
-    [storeRef, targetNs, versionRef]
-  )
+    }
+    return { subscribe, getSnapshot }
+  }, [i18nInstance, namespaceKey, store])
 
-  return useSyncExternalStore(
-    subscribe,
-    () => versionRef.current,
-    () => 0
-  )
+  return useSyncExternalStore(subscribe, getSnapshot, () => 0)
 }
 
 /**
@@ -213,7 +460,7 @@ export function usePluginNamespaceTranslation(pluginId: string): {
   const { t } = useTranslation(namespaces, { useSuspense: false })
 
   return useMemo(() => {
-    void bundleVersion
+    bundleVersion
     return {
       t: (key: string, vars?: Record<string, unknown>) => String(t(key, { ...vars, ns: namespaces }))
     }

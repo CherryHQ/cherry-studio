@@ -59,7 +59,8 @@ type LoadedIndexDocumentsInput = {
 type LoadedDocuments = Awaited<ReturnType<typeof loadKnowledgeItemDocuments>>
 
 export function createIndexDocumentsJobHandler(
-  knowledgeLockManager: KeyedMutex
+  knowledgeLockManager: KeyedMutex,
+  onIndexReady?: (payload: { baseId: string; itemId: string; name?: string }) => void
 ): JobHandler<KnowledgeIndexDocumentsPayload> {
   return {
     // Don't auto-resume on restart — a deliberate app quit must not re-spend the
@@ -141,7 +142,7 @@ export function createIndexDocumentsJobHandler(
         if (!written) return
 
         reportKnowledgeProgress(ctx, 100, { stage: 'done', currentFile: 1, totalFiles: 1 })
-        return { embedded: rebuildInput.usesEmbeddings }
+        return { embedded: rebuildInput.usesEmbeddings, written: true }
       } finally {
         lingerEmbeddingProgress(ctx.input.itemId)
       }
@@ -149,11 +150,19 @@ export function createIndexDocumentsJobHandler(
 
     async onSettled(event) {
       await markKnowledgeItemFailedOnSettled(event, logger, 'Failed to flip knowledge item to failed in onSettled')
-      if (event.status !== 'completed' || !(event.output as { embedded?: boolean } | undefined)?.embedded) return
+      if (event.status !== 'completed') return
+      const output = event.output as { embedded?: boolean; written?: boolean } | undefined
+      if (!output?.written && !output?.embedded) return
       try {
         const item = knowledgeItemService.getById(event.input.itemId)
         if (item.status === 'deleting') return
         const base = knowledgeBaseService.getById(event.input.baseId)
+        onIndexReady?.({
+          baseId: base.id,
+          itemId: item.id,
+          name: getKnowledgeItemDisplayTitle(item)
+        })
+        if (!output?.embedded) return
         await application.get('NotificationService').publish(
           {
             eventKey: `knowledge:${event.jobId}`,

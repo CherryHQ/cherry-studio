@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AgentConfigurationSchema, type AgentEntity } from '@shared/data/api/schemas/agents'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 import {
   type AgentFormState,
@@ -62,8 +62,6 @@ describe('buildInitialAgentFormState', () => {
       configuration: {
         avatar: '🚀',
         permission_mode: 'bypassPermissions',
-        heartbeat_enabled: true,
-        heartbeat_interval: 15,
         env_vars: {
           DEBUG: '1',
           NODE_ENV: 'production'
@@ -73,23 +71,7 @@ describe('buildInitialAgentFormState', () => {
     const state = buildInitialAgentFormState(agent)
     expect(state.avatar).toBe('🚀')
     expect(state.permissionMode).toBe('bypassPermissions')
-    expect(state.heartbeatEnabled).toBe(true)
-    expect(state.heartbeatInterval).toBe(15)
     expect(state.envVarsText).toBe('DEBUG=1\nNODE_ENV=production')
-  })
-
-  it('clamps an out-of-range stored heartbeat interval the same way the main process does', () => {
-    // A stored 5000 would otherwise render in the form while the main-side
-    // sync schedules 1440 — form and schedule must agree.
-    expect(
-      buildInitialAgentFormState(createAgent({ configuration: { heartbeat_interval: 5000 } })).heartbeatInterval
-    ).toBe(1440)
-    expect(
-      buildInitialAgentFormState(createAgent({ configuration: { heartbeat_interval: 0.4 } })).heartbeatInterval
-    ).toBe(1)
-    expect(
-      buildInitialAgentFormState(createAgent({ configuration: { heartbeat_interval: -3 } })).heartbeatInterval
-    ).toBe(30)
   })
 })
 
@@ -155,18 +137,6 @@ describe('diffAgentSaveIntent', () => {
 })
 
 describe('diffAgentUpdate', () => {
-  it('round-trips an edited heartbeat timeout without changing the interval or toggle', () => {
-    const baseline = buildInitialAgentFormState(createAgent({ configuration: { heartbeat_enabled: true } }))
-    expect(baseline.heartbeatTimeoutMinutes).toBe(2)
-    const next = applyAgentFormPatch(baseline, { heartbeatTimeoutMinutes: 10 })
-    const update = diffAgentUpdate(baseline, next)
-    expect(update?.dto).toEqual({ configuration: { heartbeat_timeout_minutes: 10 } })
-    const saved = buildInitialAgentFormState(
-      createAgent({ configuration: AgentConfigurationSchema.parse(update?.dto.configuration) })
-    )
-    expect(saved.heartbeatTimeoutMinutes).toBe(10)
-  })
-
   it('returns null when nothing changed', () => {
     const agent = createAgent()
     const baseline = buildInitialAgentFormState(agent)

@@ -6,7 +6,7 @@ Status: proposed
 
 ## 问题
 
-桌面 Pi 和 Pi Durable 经内部 Gateway 发出模型请求。Gateway 会在转发首个内容块之前重试临时错误。模型流在转发内容后失败时，由于桌面端关闭了原生模型重试，Pi Durable 会将生成任务记录为失败。进程退出后重新打开存储只能恢复尚未结束的任务，所以这条恢复路径无法接续应用运行时已经标为失败的生成任务。 [现有桌面重试策略](../../implemented/bug-fix/2026-11-19-subagent-retry-error-projection.md)
+桌面 Pi 和 Pi Durable 经内部 Gateway 发出模型请求。Gateway 会在转发首个内容块之前重试临时错误。模型流在转发内容后失败时，由于桌面端关闭了原生模型重试，Pi Durable 会将生成任务记录为失败。进程退出后重新打开存储只能恢复尚未结束的任务，所以这条恢复路径无法接续应用运行时已经标为失败的生成任务。 [现有桌面重试策略](../../archived/bug-fix/2026-11-19-subagent-retry-error-projection.md)
 
 ## 方案
 

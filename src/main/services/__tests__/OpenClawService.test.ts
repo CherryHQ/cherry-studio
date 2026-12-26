@@ -10,10 +10,12 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { attachOpenClawGateway } from '@cherrystudio/agent-runtime-openclaw-acp'
 import { ENDPOINT_TYPE, type Model as DataModel, MODEL_CAPABILITY, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider as DataProvider } from '@shared/data/types/provider'
 
 const binaryManagerMock = vi.hoisted(() => ({ getToolSnapshots: vi.fn() }))
+const launchLeaseMock = vi.hoisted(() => vi.fn(() => ({ dispose: vi.fn() })))
 const crossPlatformSpawnMock = vi.hoisted(() => vi.fn())
 const terminateProcessTreeMock = vi.hoisted(() => vi.fn())
 const execSyncMock = vi.hoisted(() => vi.fn())
@@ -119,6 +121,7 @@ vi.mock('@main/core/lifecycle', () => {
 vi.mock('@application', () => ({
   application: {
     get: vi.fn((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'MainWindowService') {
         return {
           getMainWindow: vi.fn(() => ({
@@ -132,6 +135,7 @@ vi.mock('@application', () => ({
       if (name === 'BinaryManager') return binaryManagerMock
       if (name === 'IpcApiService') return { broadcast: broadcastMock }
       if (name === 'CacheService') return { setShared: cacheSetSharedMock }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: launchLeaseMock }
       if (name === 'PreferenceService') return { get: preferenceGetMock }
       if (name === 'ApiGatewayService') return apiGatewayMock
       throw new Error(`[MockApplication] Unknown service: ${name}`)
@@ -239,6 +243,9 @@ function createModel(overrides: Partial<DataModel> = {}): DataModel {
   }
 }
 
+const { DEFAULT_KILL_TIMEOUT_MS, ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('OpenClawService gateway status state machine', () => {
   let service: Awaited<ReturnType<typeof createService>>
   let checkHealthSpy: ReturnType<typeof vi.spyOn>
@@ -250,6 +257,7 @@ describe('OpenClawService gateway status state machine', () => {
   let validateConfigSpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(async () => {
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     execSyncMock.mockReset().mockReturnValue('')
     execFileSyncMock.mockReset().mockReturnValue('')
@@ -1251,6 +1259,18 @@ describe('OpenClawService gateway status state machine', () => {
       expect(binaryManagerMock.getToolSnapshots).toHaveBeenCalledWith(['openclaw'])
     })
 
+    it('fails startup without spawning when the agent installation is being updated', async () => {
+      launchLeaseMock.mockImplementationOnce(() => {
+        throw new Error('Local agent is being updated')
+      })
+
+      await expect(service.startGateway()).resolves.toEqual({
+        success: false,
+        message: 'Local agent is being updated'
+      })
+      expect(startAndWaitSpy).not.toHaveBeenCalled()
+    })
+
     it('rejects concurrent startup calls', async () => {
       ;(service as any).gatewayStatus = 'starting'
 
@@ -1506,12 +1526,7 @@ describe('OpenClawService gateway status state machine', () => {
 
     it('launches a system OpenClaw .cmd through the process runner on Windows', async () => {
       platformMock.isWin = true
-      const child = {
-        stdout: { on: vi.fn() },
-        stderr: { on: vi.fn() },
-        on: vi.fn(),
-        unref: vi.fn()
-      }
+      const child = createSpawnChild()
       crossPlatformSpawnMock.mockReturnValue(child)
       vi.spyOn(service as any, 'checkGatewayHealthWithError').mockResolvedValue({
         status: 'healthy',
@@ -1668,7 +1683,7 @@ describe('OpenClawService gateway status state machine', () => {
 
       await expect(service.stopGateway()).resolves.toEqual({ success: true })
 
-      expect(terminateProcessTreeMock).toHaveBeenCalledWith(child, true, 'OpenClaw gateway')
+      expect(terminateProcessTreeMock).toHaveBeenCalledWith(child, true, 'OpenClaw gateway', DEFAULT_KILL_TIMEOUT_MS)
       expect(gatewayExitWarnings()).toEqual([])
     })
 
@@ -1822,6 +1837,9 @@ describe('OpenClawService gateway status state machine', () => {
       terminateProcessTreeMock.mockImplementation(async (owned) => {
         if (owned !== child) throw new Error('An unrelated process handle was selected')
         listeners.delete(owned.pid)
+        owned.signalCode = 'SIGKILL'
+        owned.emit('exit', null, 'SIGKILL')
+        owned.emit('close', null, 'SIGKILL')
       })
 
       const started = service.startGateway()
@@ -1838,7 +1856,7 @@ describe('OpenClawService gateway status state machine', () => {
 
       await expect(stopped).resolves.toMatchObject({ success: true })
       expect([...listeners]).toEqual(
-        state === 'active'
+        state !== 'exited'
           ? [[12342, 18790]]
           : [
               [12342, 18790],
@@ -2075,6 +2093,16 @@ describe('OpenClawService gateway status state machine', () => {
   })
 
   describe('gateway port preference sync', () => {
+    it('defers preference changes through preflight and adopts them after a failed start', async () => {
+      findBinarySpy.mockRejectedValueOnce(new Error('unavailable'))
+      const start = service.startGateway(19123)
+      preferenceGetMock.mockImplementation((key) => (key === 'feature.openclaw.gateway_port' ? 19234 : 'en-US'))
+      ;(service as any).onGatewayPortPreferenceChanged()
+      expect(service.gatewayUrl).toBe('ws://127.0.0.1:19123/ws')
+      await expect(start).resolves.toMatchObject({ success: false })
+      expect(service.gatewayUrl).toBe('ws://127.0.0.1:19234/ws')
+    })
+
     it('adopts the persisted custom gateway port at readiness', () => {
       preferenceGetMock.mockImplementation((key: string) =>
         key === 'feature.openclaw.gateway_port' ? 18888 : undefined
@@ -2510,6 +2538,45 @@ describe('OpenClawService gateway status state machine', () => {
       expect(result).toEqual({ success: false, message: 'Provider openai has no enabled API key configured' })
     })
 
+    it('does not treat inherited object members as placeholder providers for an API-key provider without a key', async () => {
+      const { modelService } = await import('@data/services/ModelService')
+      const { providerService } = await import('@data/services/ProviderService')
+      vi.mocked(providerService.getByProviderId).mockReturnValue(
+        createProvider({ id: 'constructor', name: 'Constructor' })
+      )
+      const model = createModel({ id: 'constructor::gpt-4o', providerId: 'constructor' })
+      vi.mocked(modelService.getByKey).mockReturnValue(model)
+      vi.mocked(modelService.list).mockReturnValue([model])
+      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
+
+      const result = await service.syncConfig('constructor::gpt-4o')
+
+      expect(result).toEqual({ success: false, message: 'Provider constructor has no enabled API key configured' })
+      expect(syncProviderConfigSpy).not.toHaveBeenCalled()
+    })
+
+    it('uses the generic placeholder instead of an inherited object member for a keyless provider', async () => {
+      const { modelService } = await import('@data/services/ModelService')
+      const { providerService } = await import('@data/services/ProviderService')
+      vi.mocked(providerService.getByProviderId).mockReturnValue(
+        createProvider({ id: 'toString', name: 'ToString', authOptional: true })
+      )
+      const model = createModel({ id: 'toString::gpt-4o', providerId: 'toString' })
+      vi.mocked(modelService.getByKey).mockReturnValue(model)
+      vi.mocked(modelService.list).mockReturnValue([model])
+      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
+
+      const result = await service.syncConfig('toString::gpt-4o')
+
+      expect(result).toEqual({ success: true })
+      expect(syncProviderConfigSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'toString', apiKey: 'no-key-required' }),
+        expect.objectContaining({ id: 'gpt-4o' })
+      )
+    })
+
     it('returns an error when the selected OpenClaw model is non-chat', async () => {
       const { modelService } = await import('@data/services/ModelService')
       const { providerService } = await import('@data/services/ProviderService')
@@ -2821,6 +2888,190 @@ describe('OpenClawService gateway status state machine', () => {
       // What OpenClaw's own config.patch does to the file it was started with.
       const editThroughOpenClaw = (index: number, edit: Record<string, unknown>) =>
         fs.writeFileSync(spawned[index].configPath, JSON.stringify({ ...privateConfigOf(index), ...edit }, null, 2))
+
+      describe('port changes with a managed gateway', () => {
+        const model = 'openai::gpt-4o'
+        const a = 19123
+        const b = 19234
+
+        function prefer(port: number, language = 'en-US') {
+          preferenceGetMock.mockImplementation((key) => (key === 'feature.openclaw.gateway_port' ? port : language))
+          ;(service as any).onGatewayPortPreferenceChanged()
+        }
+
+        async function start(port = a) {
+          prefer(port)
+          await expect(service.syncConfig(model, port, true)).resolves.toEqual({ success: true })
+          await expect(service.startGateway(port)).resolves.toEqual({ success: true })
+          return spawned.at(-1)!.child
+        }
+
+        it('keeps WebUI on the original gateway until Stop and reuses it after restoring the preference', async () => {
+          const child = await start()
+          const edited = readJson(formalPath())
+          edited.gateway.port = b
+          fs.writeFileSync(formalPath(), JSON.stringify(edited))
+          prefer(b)
+          checkHealthSpy.mockResolvedValue({ status: 'healthy', gatewayPort: a })
+          const spawn = vi.spyOn(processManager, 'spawn')
+          const result = await service.startGateway(b)
+          expect(result).toEqual({ success: false, message: expect.stringMatching(/stop.*19123.*19234/i) })
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'running')
+          await expect(service.getStatus()).resolves.toEqual({ status: 'running', port: a })
+          expect(child.exitCode).toBeNull()
+          expect(spawn).not.toHaveBeenCalled()
+          prefer(a)
+          await expect(service.startGateway(a)).resolves.toEqual({ success: true })
+          expect(spawned).toHaveLength(1)
+          await expect(service.stopGateway()).resolves.toEqual({ success: true })
+          expect(child.exitCode).toBe(0)
+        })
+
+        it('rejects conflicting sync without overwriting independent edits', async () => {
+          await start()
+          prefer(b, 'zh-CN')
+          const edit = JSON.stringify({ ...readJson(formalPath()), hooks: { enabled: true } })
+          fs.writeFileSync(formalPath(), edit)
+          await expect(service.syncConfig(model, b, true)).resolves.toEqual({
+            success: false,
+            message: expect.stringMatching(/停止.*19123.*19234/)
+          })
+          expect(fs.readFileSync(formalPath(), 'utf8')).toBe(edit)
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+        })
+
+        it.each([
+          [1, 65535],
+          [65535, 1]
+        ])('rejects switching from %i to %i and stops the original child', async (current, target) => {
+          const child = await start(current)
+          prefer(target)
+          const result = await service.startGateway(target)
+          const stopped = await service.stopGateway()
+          expect(result).toEqual({ success: false, message: expect.stringMatching(/stop/i) })
+          expect(stopped).toEqual({ success: true })
+          expect(child.exitCode).toBe(0)
+          expect(processManager.get('openclaw-gateway')).toBeUndefined()
+        })
+
+        it.each([false, true])(
+          'stops only A even with an external listener on B (requirePortFree: %s)',
+          async (requirePortFree) => {
+            const child = await start()
+            prefer(b)
+            checkPortOpenSpy
+              .mockClear()
+              .mockImplementation(async (port: number) => port === b || child.exitCode === null)
+            if (requirePortFree) {
+              await expect(service.startGateway(b)).resolves.toMatchObject({
+                success: false,
+                message: expect.stringMatching(/stop/i)
+              })
+            }
+            await expect(service.stopGateway({ requirePortFree })).resolves.toEqual({ success: true })
+            expect(child.exitCode).toBe(0)
+            expect(checkPortOpenSpy).toHaveBeenCalledWith(a)
+            expect(checkPortOpenSpy).not.toHaveBeenCalledWith(b)
+            expect(cacheSetSharedMock).toHaveBeenCalledWith('feature.openclaw.gateway_owned', false)
+            expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'stopped')
+            expect(readJson(formalPath()).gateway.port).toBe(a)
+            expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${b}/ws`)
+          }
+        )
+
+        it('defers the latest preference after a failed health probe until the child exits', async () => {
+          const child = await start()
+          prefer(b)
+          checkHealthSpy.mockResolvedValue({ status: 'unhealthy', gatewayPort: a })
+          await expect(service.getStatus()).resolves.toEqual({ status: 'stopped', port: a })
+          prefer(20001)
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+          child.exitCode = 0
+          child.emit('exit', 0, null)
+          expect(service.gatewayUrl).toBe('ws://127.0.0.1:20001/ws')
+        })
+
+        it.each(['timeout', 'throw', 'occupied'])(
+          'reports stop failure on %s and allows retry for a live child',
+          async (failure) => {
+            const child = await start()
+            prefer(b)
+            vi.useFakeTimers()
+            if (failure === 'timeout') terminateProcessTreeMock.mockResolvedValueOnce(undefined)
+            if (failure === 'throw') terminateProcessTreeMock.mockRejectedValueOnce(new Error('termination failed'))
+            if (failure === 'occupied') checkPortOpenSpy.mockImplementation(async (port: number) => port === a)
+            const stopped = service.stopGateway()
+            await vi.runAllTimersAsync()
+            await expect(stopped).resolves.toMatchObject({ success: false })
+            expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'error')
+            if (failure !== 'occupied') {
+              expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+              expect(processManager.get('openclaw-gateway')).toBeDefined()
+              await expect(service.stopGateway()).resolves.toEqual({ success: true })
+              expect(child.exitCode).toBe(0)
+            }
+          }
+        )
+
+        it('bounds Windows termination delivery when taskkill stalls and allows retry', async () => {
+          platformMock.isWin = true
+          const child = await start()
+          prefer(b)
+          await expect(service.startGateway(b)).resolves.toEqual({
+            success: false,
+            message: expect.stringMatching(/stop.*19123.*19234/i)
+          })
+
+          vi.useFakeTimers()
+          const { promise: delivery, reject: rejectLate } = Promise.withResolvers<void>()
+          terminateProcessTreeMock.mockImplementationOnce(() => delivery)
+          const settled = vi.fn()
+          const stopped = service.stopGateway()
+          void stopped.then(settled)
+          await vi.advanceTimersByTimeAsync(DEFAULT_KILL_TIMEOUT_MS - 1)
+          expect(settled).not.toHaveBeenCalled()
+          await vi.advanceTimersByTimeAsync(1)
+          expect(settled).toHaveBeenCalledOnce()
+          await expect(stopped).resolves.toEqual({ success: false, message: 'Failed to stop gateway' })
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'error')
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+          expect(child.exitCode).toBeNull()
+          expect(child.signalCode).toBeNull()
+          expect(processManager.get('openclaw-gateway')).toBeDefined()
+
+          await expect(service.stopGateway()).resolves.toEqual({ success: true })
+          expect(child.exitCode).toBe(0)
+          expect(processManager.get('openclaw-gateway')).toBeUndefined()
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'stopped')
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${b}/ws`)
+
+          rejectLate(new Error('late taskkill timeout'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'stopped')
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${b}/ws`)
+        })
+
+        it('waits for delayed exit after TCP closure before immediately starting on B', async () => {
+          prefer(a)
+          await expect(service.startGateway(a)).resolves.toEqual({ success: true })
+          const child = spawned[0].child
+          prefer(b)
+          vi.useFakeTimers()
+          terminateProcessTreeMock.mockResolvedValueOnce(undefined)
+          const done = vi.fn()
+          const stopped = service.stopGateway().then(done)
+          await vi.advanceTimersByTimeAsync(500)
+          expect(done).not.toHaveBeenCalled()
+          child.exitCode = 0
+          child.emit('exit', 0, null)
+          await stopped
+          expect(done).toHaveBeenCalledWith({ success: true })
+          expect(processManager.get('openclaw-gateway')).toBeUndefined()
+          vi.useRealTimers()
+          await start(b)
+          expect(privateConfigOf(1).gateway.port).toBe(b)
+        })
+      })
 
       it('keeps the gateway provider and credential out of the user config', async () => {
         fs.writeFileSync(
@@ -3370,6 +3621,338 @@ describe('OpenClawService gateway status state machine', () => {
       expect(tokenDuringValidation).toBe('')
       expect(written.gateway.auth.token).toBe(candidateToken)
       expect((service as any).gatewayAuthToken).toBe(candidateToken)
+    })
+
+    it('preserves an existing formal gateway auth token and sibling auth fields when in-memory token is empty', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ gateway: { auth: { mode: 'token', token: 'persisted-gateway-token' } } }),
+        'utf-8'
+      )
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({ mode: 'token', token: 'persisted-gateway-token' })
+      expect((service as any).gatewayAuthToken).toBe('persisted-gateway-token')
+    })
+
+    it('preserves the updated formal gateway auth token after writeConfigFiles clears the cached token', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      await service.syncProviderConfig(legacyProvider, legacyModel)
+
+      await service.writeConfigFiles(async () => {
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: 'user-edited-token' } } }), 'utf-8')
+      })
+      expect((service as any).gatewayAuthToken).toBe('')
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth.token).toBe('user-edited-token')
+      expect((service as any).gatewayAuthToken).toBe('user-edited-token')
+    })
+
+    it('generates a fresh auth token when the formal config token is whitespace-only', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: '   ' } } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth.token.trim().length).toBeGreaterThan(10)
+      expect((service as any).gatewayAuthToken).toBe(written.gateway.auth.token)
+    })
+
+    it('preserves an implicit password-only gateway auth config without injecting or publishing a token', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { password: 'gateway-password' } } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = 'stale-cached-token'
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({ password: 'gateway-password' })
+      expect('token' in written.gateway.auth).toBe(false)
+      expect((service as any).gatewayAuthToken).toBe('')
+      expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
+    })
+
+    it('writes explicit token mode when both token and password exist without an explicit mode', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ gateway: { auth: { token: 'persisted-token', password: 'gateway-password' } } }),
+        'utf-8'
+      )
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({
+        mode: 'token',
+        token: 'persisted-token',
+        password: 'gateway-password'
+      })
+      expect((service as any).gatewayAuthToken).toBe('persisted-token')
+    })
+
+    it.each([
+      { label: 'explicit password mode', auth: { mode: 'password', password: 'explicit-password' } },
+      { label: 'explicit none mode', auth: { mode: 'none' } },
+      {
+        label: 'implicit env SecretRef password',
+        auth: { password: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_PASSWORD' } }
+      },
+      {
+        label: 'implicit store SecretRef password',
+        auth: { password: { source: 'store', provider: 'default', id: 'GATEWAY_PASSWORD' } }
+      },
+      {
+        label: 'env SecretRef token',
+        auth: { token: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_TOKEN' } }
+      },
+      {
+        label: 'store SecretRef token',
+        auth: { token: { source: 'store', provider: 'default', id: 'GATEWAY_TOKEN' } }
+      },
+      { label: 'braced env-template token', auth: { token: '${OPENCLAW_GATEWAY_TOKEN}' } },
+      { label: 'custom braced env-template token', auth: { token: '${MY_TOKEN}' } },
+      { label: 'shorthand env-template token', auth: { token: '$MY_TOKEN' } },
+      { label: 'default-value env-template token', auth: { token: '${MY_TOKEN:-fallback}' } }
+    ])('preserves $label gateway auth without injecting a plaintext token', async ({ auth }) => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = 'stale-cached-token'
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual(auth)
+      expect((service as any).gatewayAuthToken).toBe('')
+      expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
+    })
+
+    it.each([
+      {
+        label: 'implicit password-only auth',
+        auth: { password: 'gateway-password' },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'store SecretRef password',
+        auth: { password: { source: 'store', provider: 'default', id: 'GATEWAY_PASSWORD' } },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'file SecretRef token',
+        auth: { token: { source: 'file', provider: 'default', id: '/gateway/token' } },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'env-template token',
+        auth: { token: '${OPENCLAW_GATEWAY_TOKEN}' },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'literal token auth',
+        auth: { token: 'persisted-gateway-token' },
+        expectedUrl: 'ws://127.0.0.1:18790/ws',
+        expectedToken: 'persisted-gateway-token'
+      },
+      {
+        label: 'explicit none mode',
+        auth: { mode: 'none' },
+        expectedUrl: 'ws://127.0.0.1:18790/ws',
+        expectedToken: undefined
+      }
+    ])(
+      'configures ACP bridge launch env from acquired lease for $label',
+      async ({ auth, expectedUrl, expectedToken }) => {
+        const configPath = path.join(configDir, 'openclaw.json')
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth } }), 'utf-8')
+        await expect(service.syncProviderConfig(legacyProvider, legacyModel)).resolves.toEqual({ success: true })
+
+        vi.spyOn(service, 'startGateway').mockResolvedValueOnce({ success: true })
+        vi.spyOn(service, 'stopGateway').mockResolvedValueOnce({ success: true })
+        const launch = {
+          args: [] as string[],
+          env: {
+            OPENCLAW_STATE_DIR: configDir,
+            OPENCLAW_CONFIG_PATH: configPath,
+            OPENCLAW_GATEWAY_URL: 'ws://192.0.2.1:9999/ws'
+          } as Record<string, string>
+        }
+
+        const lease = await attachOpenClawGateway({}, launch, () =>
+          service.acquireGateway(new AbortController().signal)
+        )
+        expect(lease).toBeDefined()
+        expect(launch.env.OPENCLAW_GATEWAY_URL).toBe(expectedUrl)
+        expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe(expectedToken)
+        await lease!.dispose()
+      }
+    )
+
+    it.each([
+      { raw: '$${TOKEN}', runtime: '${TOKEN}' },
+      { raw: 'prefix-$${TOKEN:-fallback}-end', runtime: 'prefix-${TOKEN:-fallback}-end' }
+    ])(
+      'preserves escaped env-template token $raw on disk while publishing unescaped runtime token',
+      async ({ raw, runtime }) => {
+        const configPath = path.join(configDir, 'openclaw.json')
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: raw } } }), 'utf-8')
+        ;(service as any).gatewayAuthToken = ''
+
+        const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+        const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+        expect(result).toEqual({ success: true })
+        expect(written.gateway.auth.token).toBe(raw)
+        expect((service as any).gatewayAuthToken).toBe(runtime)
+        expect(service.getDashboardUrl()).toBe(
+          `http://127.0.0.1:${(service as any).gatewayPort}#token=${encodeURIComponent(runtime)}`
+        )
+
+        vi.spyOn(service, 'startGateway').mockResolvedValueOnce({ success: true })
+        vi.spyOn(service, 'stopGateway').mockResolvedValueOnce({ success: true })
+        const launch = {
+          args: [] as string[],
+          env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: configPath } as Record<string, string>
+        }
+
+        const lease = await attachOpenClawGateway({}, launch, () =>
+          service.acquireGateway(new AbortController().signal)
+        )
+        expect(lease).toBeDefined()
+        expect(launch.env.OPENCLAW_GATEWAY_URL).toBe('ws://127.0.0.1:18790/ws')
+        expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe(runtime)
+        await lease!.dispose()
+      }
+    )
+
+    it('resolves lease and Dashboard auth from a retained private gateway config when formal auth changes', async () => {
+      const formalConfigPath = path.join(configDir, 'openclaw.json')
+      const privateConfigPath = path.join(configDir, 'private-openclaw.json')
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'oldtoken' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'new-password' } } }),
+        'utf-8'
+      )
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      ;(service as any).gatewayProcess = {
+        child,
+        port: 18790,
+        retained: true,
+        launch: {
+          configPath: privateConfigPath,
+          selection: 'openai:gpt-4o',
+          dispose: vi.fn().mockResolvedValue(undefined)
+        }
+      }
+      ;(service as any).gatewayAuthToken = ''
+
+      const launch = {
+        args: [] as string[],
+        env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: formalConfigPath } as Record<string, string>
+      }
+      const lease = await attachOpenClawGateway({}, launch, () => service.acquireGateway(new AbortController().signal))
+
+      expect(lease).toBeDefined()
+      expect(launch.env.OPENCLAW_GATEWAY_URL).toBe('ws://127.0.0.1:18790/ws')
+      expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe('oldtoken')
+      expect(launch.env.OPENCLAW_CONFIG_PATH).toBe(formalConfigPath)
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790#token=oldtoken')
+      await lease!.dispose()
+
+      // When the retained private gateway itself uses config-backed password auth, point ACP at that private file.
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'private-password' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'formal-token' } } }),
+        'utf-8'
+      )
+      const passwordLaunch = {
+        args: [] as string[],
+        env: {
+          OPENCLAW_STATE_DIR: configDir,
+          OPENCLAW_CONFIG_PATH: formalConfigPath,
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.1:9999/ws'
+        } as Record<string, string>
+      }
+      const passwordLease = await attachOpenClawGateway({}, passwordLaunch, () =>
+        service.acquireGateway(new AbortController().signal)
+      )
+
+      expect(passwordLease).toBeDefined()
+      expect(passwordLaunch.env.OPENCLAW_GATEWAY_URL).toBeUndefined()
+      expect(passwordLaunch.env.OPENCLAW_GATEWAY_TOKEN).toBeUndefined()
+      expect(passwordLaunch.env.OPENCLAW_CONFIG_PATH).toBe(privateConfigPath)
+      await passwordLease!.dispose()
+    })
+
+    it('uses the retained private gateway auth for getDashboardUrl directly after formal sync caches a new token', async () => {
+      const formalConfigPath = path.join(configDir, 'openclaw.json')
+      const privateConfigPath = path.join(configDir, 'private-openclaw.json')
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'oldtoken' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'newtoken' } } }),
+        'utf-8'
+      )
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      ;(service as any).gatewayProcess = {
+        child,
+        port: 18790,
+        retained: true,
+        launch: {
+          configPath: privateConfigPath,
+          selection: 'openai:gpt-4o',
+          dispose: vi.fn().mockResolvedValue(undefined)
+        }
+      }
+
+      await expect(service.syncProviderConfig(legacyProvider, legacyModel)).resolves.toEqual({ success: true })
+      expect((service as any).gatewayAuthToken).toBe('newtoken')
+
+      // Direct Dashboard open (without acquireGateway) must still use the running private gateway's token.
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790#token=oldtoken')
+      expect((service as any).gatewayAuthToken).toBe('newtoken')
+
+      // If the retained private gateway uses password auth, do not append the synced formal token.
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'private-password' } } }),
+        'utf-8'
+      )
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790')
     })
 
     it('redacts and limits external validation issues returned in the operation result', async () => {

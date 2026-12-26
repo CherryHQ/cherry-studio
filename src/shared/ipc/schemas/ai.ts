@@ -55,12 +55,14 @@ import {
 } from '@shared/data/api/schemas/agentSessions'
 import {
   AgentSessionWorkspaceSourceSchema,
+  AgentWorkspaceCreateDefaultsSchema,
   AgentWorkspaceEntitySchema,
-  AgentWorkspaceNameSchema
+  CreateEmptyAgentWorkspaceSchema,
+  RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
-import { JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schemas/jobs'
+import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
-import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
+import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
@@ -70,7 +72,7 @@ import {
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
-import { AbsoluteFilePathSchema, FileTypeSchema, FileVersionSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
 import {
   LOCAL_AGENT_WEB_UI_IDS,
   type ManagedToolStatusState,
@@ -102,15 +104,6 @@ import { ImageBytesSchema } from './entityImage'
  * `output`, and these are built by trusted main, so a field mirror buys nothing
  * (see ipc-migration-guide.md).
  */
-
-export const HeartbeatDocumentSchema = z.strictObject({
-  content: z.string(),
-  version: FileVersionSchema,
-  contentHash: ContentHashSchema
-})
-export type HeartbeatDocument = z.infer<typeof HeartbeatDocumentSchema>
-export const HeartbeatRunResultSchema = z.enum(['started', 'empty', 'disabled', 'busy', 'paused'])
-export type HeartbeatRunResult = z.infer<typeof HeartbeatRunResultSchema>
 
 const localAgentRequestConfigSchema = LocalAgentConfigurationSchema.extend({ agentId: z.string().min(1).optional() })
 
@@ -145,21 +138,24 @@ export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
 const agentTaskFormSchema = z.strictObject({
   name: JobScheduleNameAtomSchema,
   prompt: z.string().min(1),
-  trigger: TriggerSchema,
+  trigger: TimeTriggerSchema,
   workspace: AgentSessionWorkspaceSourceSchema,
   timeoutMinutes: TimeoutMinutesAtomSchema,
-  /**
-   * Continue one sticky session across fires instead of creating a fresh one.
-   * Defaults to off. To start a clean conversation, disable and save, then
-   * enable and save in a separate update.
-   */
+  /** Start every run from a fork of one bound conversation instead of empty context. Defaults to off. */
   reuseSession: z.boolean().optional(),
+  /**
+   * The Agent's conversation to bind when `reuseSession` is on. Omitted, the first run creates one; on
+   * update, `null` drops the binding so the next run creates one.
+   */
+  reuseSessionId: z.string().min(1).optional(),
   channelIds: z.array(z.string()).optional()
 })
 export type AgentTaskForm = z.infer<typeof agentTaskFormSchema>
 
 /** Edit-save patch: form fields only — pause/resume are separate commands, so no `enabled` here. */
-const agentTaskPatchSchema = agentTaskFormSchema.partial()
+const agentTaskPatchSchema = agentTaskFormSchema.partial().extend({
+  reuseSessionId: z.string().min(1).nullable().optional()
+})
 export type AgentTaskPatch = z.infer<typeof agentTaskPatchSchema>
 
 /** Task identity carried by every by-id command; `agentId` doubles as the ownership guard input. */
@@ -303,6 +299,7 @@ const composerFollowupPayloadSchema = z.strictObject({
   attachments: z.array(composerQueuedAttachmentSchema).optional(),
   mentionedModels: mentionedModelIdsSchema,
   reasoningEffort: ReasoningEffortOptionSchema.optional(),
+  reasoningEffortSelection: ReasoningEffortOptionSchema.optional(),
   serviceTier: ServiceTierSelectionSchema.optional(),
   fastMode: z.boolean().optional(),
   chatTarget: z
@@ -317,6 +314,18 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
   draft: composerFollowupDraftSchema,
   payload: composerFollowupPayloadSchema
 })
+
+const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('inherit') }),
+  z.strictObject({
+    kind: z.literal('provision'),
+    pluginId: z.string().trim().min(1),
+    provisionerId: z.string().trim().min(1),
+    options: z.json()
+  })
+])
+
+export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
 
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
@@ -638,8 +647,13 @@ export const aiRequestSchemas = {
     output: LocalAgentUninstallResultSchema
   }),
   'ai.local_agents.version': defineRoute({
-    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
-    output: z.object({ current: z.string().optional(), latest: z.string().optional(), canUpgrade: z.boolean() })
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean(), autoUpgrade: z.boolean().optional() }),
+    output: z.object({
+      current: z.string().optional(),
+      latest: z.string().optional(),
+      canUpgrade: z.boolean(),
+      upgradeHint: z.string().optional()
+    })
   }),
   'ai.local_agents.install': defineRoute({
     input: z.object({
@@ -803,9 +817,15 @@ export const aiRequestSchemas = {
   'ai.agent.session.fork': defineRoute({
     input: z.strictObject({
       sourceSessionId: z.uuid(),
-      messageId: z.uuid()
+      messageId: z.uuid(),
+      operationId: z.uuid().optional(),
+      targetEnvironment: AgentSessionForkTargetEnvironmentSchema.optional()
     }),
     output: z.strictObject({ sessionId: z.uuid() })
+  }),
+  'ai.agent.session.fork.cancel': defineRoute({
+    input: z.strictObject({ operationId: z.uuid() }),
+    output: z.boolean()
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
@@ -855,8 +875,16 @@ export const aiRequestSchemas = {
     }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
   }),
+  'ai.agent.session.workspace.set': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), workspace: AgentSessionWorkspaceSourceSchema }),
+    output: AgentSessionEntitySchema
+  }),
   'ai.agent.session.restore': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: AgentSessionEntitySchema
+  }),
+  'ai.agent.session.reassign': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), agentId: z.string().min(1) }),
     output: AgentSessionEntitySchema
   }),
   'ai.agent.session.delete_permanently': defineRoute({
@@ -868,10 +896,15 @@ export const aiRequestSchemas = {
     output: z.custom<ReusableAgentSessionPlaceholdersResponse>()
   }),
   'ai.agent.workspace.register': defineRoute({
-    input: z.strictObject({
-      path: z.string().trim().pipe(AbsoluteFilePathSchema),
-      name: AgentWorkspaceNameSchema.optional()
-    }),
+    input: RegisterAgentWorkspaceSchema,
+    output: AgentWorkspaceEntitySchema
+  }),
+  'ai.agent.workspace.get_create_defaults': defineRoute({
+    input: z.void(),
+    output: AgentWorkspaceCreateDefaultsSchema
+  }),
+  'ai.agent.workspace.create_empty': defineRoute({
+    input: CreateEmptyAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
   }),
   'ai.agent.workspace.delete': defineRoute({
@@ -938,18 +971,6 @@ export const aiRequestSchemas = {
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──
   // Mixed-effect mutations (schedule row + channel subscriptions + timer) belong on
   // IpcApi, not DataApi — the Job DataApi is GET-only (api-design-guidelines.md).
-  'ai.agent.heartbeat.read': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1) }),
-    output: HeartbeatDocumentSchema
-  }),
-  'ai.agent.heartbeat.write': defineRoute({
-    input: HeartbeatDocumentSchema.extend({ agentId: z.string().min(1) }),
-    output: HeartbeatDocumentSchema
-  }),
-  'ai.agent.heartbeat.run': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1) }),
-    output: HeartbeatRunResultSchema
-  }),
   'ai.agent.task.create': defineRoute({
     input: agentTaskFormSchema.extend({ agentId: z.string().min(1) }),
     // Commands return the authoritative committed read model so the caller
@@ -969,7 +990,8 @@ export const aiRequestSchemas = {
     output: ScheduledTaskEntitySchema
   }),
   'ai.agent.task.delete': defineRoute({
-    input: agentTaskRefSchema,
+    // deleteConversations also moves the task's related conversations to the Recycle Bin.
+    input: agentTaskRefSchema.extend({ deleteConversations: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.task.run': defineRoute({

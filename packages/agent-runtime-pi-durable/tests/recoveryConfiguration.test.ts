@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 
-import type { Key } from '@cherrystudio/agent-behavior'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
+import type { Key } from '../src/behavior/core/keys'
 import { openDurableHarness } from './behaviorHarness'
 
 it('applies a recovered child model binding before its next native request', async () => {

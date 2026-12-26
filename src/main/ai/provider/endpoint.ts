@@ -100,7 +100,7 @@ export function resolveProviderVariant(
 
 export function resolveAiSdkProviderId(provider: Provider, endpointType: EndpointType | undefined): AppProviderId {
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
-  if (adapterFamily && adapterFamily in appProviderIds) {
+  if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
   if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
@@ -161,7 +161,7 @@ export function resolveProviderOptionsKey(
       if (context?.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return 'anthropic'
       if (context?.endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return 'google'
       if (context?.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) return 'openai'
-      return providerId
+      return providerId === 'cherryin-chat' ? SystemProviderIds.cherryin : providerId
     default:
       return providerId
   }

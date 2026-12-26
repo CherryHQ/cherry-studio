@@ -218,6 +218,16 @@ describe('prepareChatMessages — routing', () => {
     expect(resolveMock).not.toHaveBeenCalled()
   })
 
+  it('keeps a surrogate pair intact when capping a long OCR failure reason', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    const prefix = 'x'.repeat(499)
+    ocrMock.mockRejectedValueOnce(new Error(`${prefix}😀tail`))
+
+    await expect(run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)).rejects.toMatchObject({
+      detailI18nValues: { reason: prefix }
+    })
+  })
+
   it('inlines extracted text for office docs', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'docx' })
     extractMock.mockResolvedValueOnce('word body')
@@ -469,4 +479,32 @@ describe('collectFileAttachments', () => {
       { fileEntryId: 'legacy', handle: 'legacy.png', displayName: 'legacy.png' }
     ])
   })
+})
+
+describe('Astra audio route restrictions', () => {
+  it.each(['audio/aac', 'audio/flac', 'audio/wav'])(
+    'omits unsupported or oversized historical %s files and keeps the next turn sendable',
+    async (mediaType) => {
+      const data = mediaType === 'audio/wav' ? Buffer.alloc(40 * 1024 * 1024) : Buffer.from('recording')
+      const part = {
+        type: 'file' as const,
+        filename: 'recording',
+        mediaType,
+        url: `data:${mediaType};base64,${data.toString('base64')}`
+      }
+      resolveMock.mockResolvedValue(part)
+      getByIdMock.mockResolvedValue({ ext: mediaType === 'audio/wav' ? 'wav' : mediaType.split('/')[1] })
+      for (const source of [part, fileWithEntry('audio-entry', 'recording', mediaType)]) {
+        const [out] = await run([source, { type: 'text', text: 'Continue' }], {
+          ...ALL,
+          audioInputPolicy: 'openai-responses'
+        })
+        expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+        expect(textOf(out.parts).join(' ')).toMatch(/audio.*omitted/)
+        expect(textOf(out.parts)).toContain('Continue')
+      }
+      const [gemini] = await run([part], ALL)
+      expect(gemini.parts[0].type).toBe('file')
+    }
+  )
 })

@@ -15,6 +15,8 @@ import {
 } from '@main/ai/streamManager'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
+import { SYNTHETIC_TASK_PLAN_DATA_ID } from '@main/utils/taskPlanProjection'
+import type { LocalAgentPlanEntry } from '@shared/ai/localAgent'
 import { updatedPartValue } from '@shared/ai/messageProjection'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
@@ -78,11 +80,12 @@ export type StoredPartFactRow = {
   state: string | null
   approvalId: string | null
   approved: 0 | 1 | null
+  approvalReason: string | null
   taskToolUseId: string | null
   taskStatus: string | null
 }
 export type ArchivedSourceRange = RootProjectionCheckpoint['root']['sources'][string]
-export type ToolApprovalDecision = { readonly id: string; readonly approved: boolean }
+export type ToolApprovalDecision = { readonly id: string; readonly approved: boolean; readonly reason?: string }
 export type TimelineClock = { lastPos: number }
 
 type PartOwner =
@@ -214,7 +217,11 @@ export class ReplyLedger {
           ledger.retiredApprovals.add(partId)
         }
         if (part.approvalId && part.approved !== null) {
-          ledger.approvals.set(partId, { id: part.approvalId, approved: part.approved === 1 })
+          ledger.approvals.set(partId, {
+            id: part.approvalId,
+            approved: part.approved === 1,
+            ...(part.approvalReason && { reason: part.approvalReason })
+          })
         }
         const deferred = deferredApprovals.get(toolCallId)
         if (deferred) {
@@ -991,6 +998,30 @@ export class ReplyLedger {
     return true
   }
 
+  syncTaskPlan(
+    entries: LocalAgentPlanEntry[] | undefined,
+    readSingleStored: (partId: MessagePartId) => Part | undefined
+  ): AcceptedRootPart | undefined {
+    const previous = this.extraOrder
+      .map((id) => this.slots.get(id)!)
+      .find((entry) => {
+        const { type, dataId } = sourcePartFacts(entry)
+        return type === 'data-agent-plan' && dataId === SYNTHETIC_TASK_PLAN_DATA_ID
+      })
+    if (entries === undefined && !previous) return undefined
+    const next: HostDataPart = {
+      type: 'data-agent-plan',
+      id: SYNTHETIC_TASK_PLAN_DATA_ID,
+      data: entries === undefined ? {} : { entries }
+    }
+    if (previous) {
+      const current = previous.value.kind === 'live' ? previous.value.payload : readSingleStored(previous.partId)
+      if (isDeepStrictEqual(current, next)) return undefined
+      return this.putDataPart(next)
+    }
+    return this.addDataPart(next)
+  }
+
   hasToolCall(toolCallId: ToolCallId): boolean {
     if (this.pendingTools.has(toolCallId)) return true
     for (const entry of this.pendingApprovals.values()) {
@@ -1028,10 +1059,9 @@ export class ReplyLedger {
     return this.pendingApprovals.get(approvalId)?.toolCallId === toolCallId
   }
 
-  resolveToolApproval(toolCallId: ToolCallId, approvalId: string, approved: boolean): boolean {
-    const decision: ToolApprovalDecision = { id: approvalId, approved }
-    const pendingApproval = this.pendingApprovals.get(approvalId)
-    this.pendingApprovals.delete(approvalId)
+  resolveToolApproval(toolCallId: ToolCallId, decision: ToolApprovalDecision): boolean {
+    const pendingApproval = this.pendingApprovals.get(decision.id)
+    this.pendingApprovals.delete(decision.id)
     const targetSlot = pendingApproval?.partId ? this.slots.get(pendingApproval.partId) : undefined
     if (targetSlot) {
       this.approvals.set(targetSlot.partId, decision)

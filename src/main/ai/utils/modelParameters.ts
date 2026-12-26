@@ -9,6 +9,7 @@ import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { loggerService } from '@logger'
 import type { SamplingSettings } from '@main/ai/types'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import type { AiSdkParam } from '@shared/types/aiSdk'
 import {
   getRawModelId,
@@ -22,6 +23,7 @@ import {
   isSupportTopPModel,
   isTemperatureTopPMutuallyExclusiveModel
 } from '@shared/utils/model'
+import { matchesPreset } from '@shared/utils/provider'
 
 import type { ResolvedReasoningInvocation } from './reasoningSerializers'
 
@@ -43,13 +45,19 @@ type SamplingParams = {
 }
 
 /** Sanitize model parameters after all request overrides have been merged. */
-export function stripUnsupportedModelParams(params: SamplingParams, model: Model): SamplingParams {
+export function stripUnsupportedModelParams(
+  params: SamplingParams,
+  model: Model,
+  provider?: Pick<Provider, 'id' | 'presetProviderId'>
+): SamplingParams {
   const acceptsTemperature = modelAcceptsSamplingParam(model, 'temperature')
   const acceptsTopP = modelAcceptsSamplingParam(model, 'topP')
   const gemini4 = isGemini4Model(model)
-  const normalizeTemperature = model.providerId === 'dashscope' && isQwenModel(model)
+  // Copied providers keep preset identity in presetProviderId rather than model.providerId.
+  const providerIdentity = provider ?? { id: model.providerId }
+  const normalizeTemperature = matchesPreset(providerIdentity, 'dashscope') && isQwenModel(model)
   // Older model records can lack the BigModel limit or carry a wider range.
-  const clampGlm51Temperature = model.providerId === 'zhipu' && getRawModelId(model) === 'glm-5.1'
+  const clampGlm51Temperature = matchesPreset(providerIdentity, 'zhipu') && getRawModelId(model) === 'glm-5.1'
   const support = model.parameterSupport
   const temperatureRange = support?.temperature?.range ?? support?.temperature
   const topPRange = support?.topP?.range ?? support?.topP

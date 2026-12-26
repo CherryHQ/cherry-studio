@@ -6,9 +6,9 @@ English | [中文](2026-10-23-independent-file-edit-lifecycle.zh.md)
 
 ## Problem
 
-The original Notes overwrite combined two defects: a selected document could expose another document's draft, and loading an editor snapshot could produce an edit callback. That callback then used the currently selected model as its write destination. The [bounded isolation repair](../../implemented/bug-fix/2026-10-22-notes-session-isolation.md) records the reproduction and the first repair.
+The original Notes overwrite combined two defects: a selected document could expose another document's draft, and loading an editor snapshot could produce an edit callback. That callback then used the currently selected model as its write destination. The [bounded isolation repair](../../archived/bug-fix/2026-10-22-notes-session-isolation.md) records the reproduction and the first repair.
 
-The [earlier lifecycle proposal](2026-10-22-file-edit-session-lifecycle.md) expanded into shared drafts across features, canonical resource identity, single-writer attachments, shared observation infrastructure and transparent session migration after moves. Those capabilities are not prerequisites for preventing the original loss. Their interactions expanded the review surface and introduced address normalization into the I/O path.
+The [earlier lifecycle proposal](../../rejected/architecture/2026-10-22-file-edit-session-lifecycle.md) expanded into shared drafts across features, canonical resource identity, single-writer attachments, shared observation infrastructure and transparent session migration after moves. Those capabilities are not prerequisites for preventing the original loss. Their interactions expanded the review surface and introduced address normalization into the I/O path.
 
 This proposal supersedes the earlier document's current-PR scope and acceptance gate. The earlier document retains the broader design alternatives and future lifecycle discussion; it is not an additional delivery checklist. This is a design revision, not evidence that the branch already implements it. Existing reference documentation continues to describe the current implementation until code changes land.
 
@@ -117,7 +117,7 @@ interface PreparedMutation {
 
 ### Main persistence and address contract
 
-Retain the existing `file.edit.open/read/write/settle_write/close` protocol and `EditWriteLedger` where they establish target ownership and terminal outcomes. Simplification removes `resourceKey` and `observationRoot` from the edit resource, not settlement, security checks or temporary-entry retention. Main owns the resolved write target; the renderer does not need it for instance identity. The original locator remains available for display. [A later decision](../../implemented/bug-fix/2026-10-25-file-edit-unblocked-writes.md) removed `settle_write`, write sequences and `EditWriteLedger`.
+Retain the existing `file.edit.open/read/write/settle_write/close` protocol and `EditWriteLedger` where they establish target ownership and terminal outcomes. Simplification removes `resourceKey` and `observationRoot` from the edit resource, not settlement, security checks or temporary-entry retention. Main owns the resolved write target; the renderer does not need it for instance identity. The original locator remains available for display. [A later decision](../../archived/bug-fix/2026-10-25-file-edit-unblocked-writes.md) removed `settle_write`, write sequences and `EditWriteLedger`.
 
 | Route | Required contract |
 |---|---|
@@ -145,7 +145,7 @@ For existing in-window rename/move/delete actions, use one conservative window p
 
 After successful preparation, the caller invokes the existing file operation and calls `finish()` in `finally`, including when the operation partially fails. `finish()` revalidates attached instances before resuming them; missing or retargeted handles become unavailable, unchanged documents retain history, and clean changed documents load as explicit replacements. A failed revalidation keeps that instance non-writable with recovery available but releases the window barrier for other instances. Old bindings remain retired. The caller opens a renamed destination through its returned handle as a new instance; the runtime never constructs a destination by replacing a path prefix. Clean detached instances can simply be released. Abandoned acquisitions and repeated finish calls must be safe.
 
-The accepted cost is that an unrelated unsaved conflict in the same window can block a file mutation, and preparation may flush unrelated drafts. This avoids a new filesystem identity/matching subsystem. It does not globally block other windows: their participating writes remain subject to Main target/baseline checks. If finer-grained preparation becomes a product requirement, design it separately rather than restoring heuristic path matching here. [A later decision](../../implemented/bug-fix/2026-10-25-file-edit-unblocked-writes.md) keeps the window barrier but stops sessions already in conflict or save failure from blocking it.
+The accepted cost is that an unrelated unsaved conflict in the same window can block a file mutation, and preparation may flush unrelated drafts. This avoids a new filesystem identity/matching subsystem. It does not globally block other windows: their participating writes remain subject to Main target/baseline checks. If finer-grained preparation becomes a product requirement, design it separately rather than restoring heuristic path matching here. [A later decision](../../archived/bug-fix/2026-10-25-file-edit-unblocked-writes.md) keeps the window barrier but stops sessions already in conflict or save failure from blocking it.
 
 ### Implementation sequence and verification
 

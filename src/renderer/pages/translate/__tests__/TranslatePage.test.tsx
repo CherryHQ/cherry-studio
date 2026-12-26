@@ -13,7 +13,9 @@ import type React from 'react'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as IconLibrary from '@cherrystudio/ui/icons'
 import type * as TranslateHooks from '@renderer/hooks/translate'
+import type * as SmoothStream from '@renderer/hooks/useSmoothStream'
 import { toast } from '@renderer/services/toast'
 import type * as TranslateUtils from '@renderer/utils/translate'
 import type { FileProcessingTask, FileProcessingTaskId } from '@shared/data/types/fileProcessing'
@@ -71,6 +73,7 @@ const translateCoreMock = vi.hoisted(() => ({
   formatErrorMessageWithPrefix: vi.fn((_: unknown, prefix: string) => prefix)
 }))
 const smoothStreamMock = vi.hoisted(() => ({
+  buffered: false,
   queued: null as string | null,
   onUpdate: null as ((text: string) => void) | null,
   /** The real hook keeps re-emitting queued text on later frames until `reset` clears it. */
@@ -116,8 +119,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('@cherrystudio/ui/icons', () => ({
-  resolveIconRef: () => undefined,
+vi.mock('@cherrystudio/ui/icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof IconLibrary>()),
   useIcon: () => undefined
 }))
 
@@ -180,11 +183,42 @@ const mockModel = {
   providerId: 'openai',
   name: 'GPT-4.1',
   capabilities: [],
+  isEnabled: true,
   isHidden: false
 }
 
+const mini = { ...mockModel, id: 'openai::gpt-4o-mini', name: 'GPT-4o mini' }
+const qwen = { ...mockModel, id: 'dashscope::qwen-mt-turbo', providerId: 'dashscope', name: 'Qwen MT Turbo' }
+const closedCloud = { ...mockModel, id: 'cherryai-subscription::closed', providerId: 'cherryai-subscription' }
+vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
+  useCherryCloudModelAvailability: () => ({
+    isModelGatewayAvailable: (model: { id: string }) => model.id !== closedCloud.id
+  })
+}))
+const enabledModels = [
+  closedCloud,
+  mockModel,
+  mini,
+  qwen,
+  { ...mockModel, id: 'openai::non-chat', supportsChat: false },
+  { ...mockModel, id: 'disabled::chat', providerId: 'disabled' },
+  { ...mockModel, id: 'cli::chat', providerId: 'cli' }
+]
+
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviders: () => ({
+    providers: [
+      { id: 'openai' },
+      { id: 'dashscope' },
+      { id: closedCloud.providerId },
+      { id: 'openrouter' },
+      { id: 'cli', authMethods: ['external-cli'] }
+    ]
+  })
+}))
+
 vi.mock('@renderer/hooks/useModel', () => ({
-  useModels: () => ({ models: [mockModel] }),
+  useModels: () => ({ models: enabledModels }),
   useModelById: (uniqueModelId: string | null | undefined) => ({
     model: uniqueModelId === mockModel.id ? mockModel : undefined
   })
@@ -194,8 +228,9 @@ vi.mock('@renderer/hooks/useTimer', () => ({
   useTimer: () => ({ setTimeoutTimer: translateCoreMock.setTimeoutTimer })
 }))
 
-vi.mock('@renderer/hooks/useSmoothStream', () => ({
-  useSmoothStream: (options: { onUpdate: (text: string) => void }) => {
+vi.mock('@renderer/hooks/useSmoothStream', async (importOriginal) => {
+  const actual = await importOriginal<typeof SmoothStream>()
+  const useImmediateStream = (options: { onUpdate: (text: string) => void }) => {
     smoothStreamMock.onUpdate = options.onUpdate
     return {
       reset: (text = '') => {
@@ -208,7 +243,12 @@ vi.mock('@renderer/hooks/useSmoothStream', () => ({
       }
     }
   }
-}))
+  return {
+    get useSmoothStream() {
+      return smoothStreamMock.buffered ? actual.useSmoothStream : useImmediateStream
+    }
+  }
+})
 
 vi.mock('@renderer/services/ExportService', () => ({
   exportContentToNotes: exportContentToNotesMock
@@ -267,8 +307,6 @@ vi.mock('@renderer/utils/translate', async (importOriginal) => ({
 vi.mock('@renderer/components/translate/IconButton', () => ({
   default: (props: React.ComponentProps<'button'> & { active?: boolean; size?: string }) => {
     const { active, children, size, ...buttonProps } = props
-    void active
-    void size
     return (
       <button type="button" {...buttonProps}>
         {children}
@@ -575,6 +613,7 @@ describe('TranslatePage', () => {
     translateCoreMock.historyHookOptions.mockClear()
     translateCoreMock.isAbortError.mockReset()
     translateCoreMock.isAbortError.mockReturnValue(false)
+    smoothStreamMock.buffered = false
     smoothStreamMock.queued = null
     translateCoreMock.formatErrorMessageWithPrefix.mockReset()
     translateCoreMock.formatErrorMessageWithPrefix.mockImplementation((_: unknown, prefix: string) => prefix)
@@ -627,6 +666,91 @@ describe('TranslatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
 
     await waitFor(() => expect(exportContentToNotesMock).toHaveBeenCalledWith(title, content, '/notes'))
+  })
+
+  describe('translation recovery during playback', () => {
+    const complete = 'First phrase.\nLast phrase'
+    beforeEach(() => {
+      vi.useFakeTimers()
+      smoothStreamMock.buffered = true
+      MockUsePreferenceUtils.setMultiplePreferenceValues({
+        'feature.translate.model_id': 'openai::gpt-4.1',
+        'feature.translate.page.source_language': 'zh-cn',
+        'feature.notes.path': '/notes'
+      })
+      MockUseCacheUtils.setCacheValue('translate.input', '你好')
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const start = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+      })
+    }
+
+    const startCompletedTranslation = async () => {
+      translateCoreMock.translateText.mockImplementationOnce(async (_text, _target, onResponse) => {
+        onResponse(complete, true)
+        return complete
+      })
+      const view = render(<TranslatePage />)
+      await start()
+      expect(translateCoreMock.addHistory).toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(192))
+      expect(screen.getByTestId('translate-output-content').textContent).toBe('First phrase.\n')
+      return view
+    }
+
+    it('saves the complete translation after reopening during the final playback frames', async () => {
+      const view = await startCompletedTranslation()
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).not.toHaveBeenCalled()
+      view.unmount()
+      render(<TranslatePage />)
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
+    })
+
+    it('restores a stopped phrase even when the tab closes before its first frame', async () => {
+      const phrase = 'The translation ends without punctuation'
+      translateCoreMock.translateText.mockImplementationOnce((_text, _target, onResponse, signal: AbortSignal) => {
+        onResponse(phrase, false)
+        return new Promise<string>((resolve) => signal.addEventListener('abort', () => resolve('')))
+      })
+      const view = render(<TranslatePage />)
+      await start()
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      fireEvent.click(screen.getByRole('button', { name: 'common.stop' }))
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(screen.getByTestId('translate-output-content')).toBeEmptyDOMElement()
+      view.unmount()
+      render(<TranslatePage />)
+      expect(screen.getByTestId('translate-output-content')).toHaveTextContent(phrase)
+      expect(translateCoreMock.addHistory).not.toHaveBeenCalled()
+    })
+
+    it('saves the full pre-PDF translation after dropping a PDF and closing text fallback', async () => {
+      binaryMock.snapshots = {}
+      fileMock.getFileExtension.mockReturnValue('.pdf')
+      fileMock.extractText.mockResolvedValue('PDF extracted text')
+      dropMock.getFilesFromDropEvent.mockResolvedValue([
+        { name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }
+      ])
+      await startCompletedTranslation()
+      await act(async () => {
+        fireEvent.drop(screen.getByTestId('translate-input-pane'))
+      })
+      expect(screen.getByTestId('babeldoc-availability')).toHaveTextContent('missing')
+      await start()
+      expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/input.pdf')
+      fireEvent.click(screen.getByRole('button', { name: 'translate.pdf.action.close' }))
+      await act(() => vi.advanceTimersByTimeAsync(400))
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
+    })
   })
 
   it('logs failures when exporting the current translation result to notes', async () => {
@@ -1078,6 +1202,81 @@ describe('TranslatePage', () => {
     expect(fileMock.extractText).toHaveBeenCalledTimes(2)
   })
 
+  it('blocks a disabled Decisions default until the user selects an available model', async () => {
+    const staleId = 'openrouter::typesafe/jev-1.13'
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': staleId,
+      'feature.translate.page.target_language': 'zh-cn'
+    })
+    const { rerender } = render(<TranslatePage />)
+    const input = screen.getByLabelText('translate.input.placeholder')
+    fireEvent.change(input, { target: { value: 'Hello' } })
+    rerender(<TranslatePage />)
+
+    const button = screen.getByRole('button', { name: 'translate.button.translate' })
+    expect(screen.getByRole('button', { name: 'translate.settings.model_placeholder' })).toBeInTheDocument()
+    expect(button).toBeDisabled()
+    await userEvent.hover(button)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('translate.settings.model_placeholder')
+    fireEvent.click(button)
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    expect(toast.warning).toHaveBeenCalledWith('translate.settings.model_placeholder')
+    expect(translateCoreMock.translateText).not.toHaveBeenCalled()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.translate.model_id')).toBe(staleId)
+
+    translateCoreMock.translateText.mockImplementationOnce(async (_text, _target, onResponse) => {
+      onResponse('你好', true)
+      return '你好'
+    })
+    await act(async () => modelSelectorMock.mock.calls.at(-1)?.[0].onSelect(mini.id))
+    rerender(<TranslatePage />)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.translate.model_id')).toBe(mini.id)
+    const ready = screen.getByRole('button', { name: 'translate.button.translate' })
+    expect(ready).toBeEnabled()
+    fireEvent.click(ready)
+    await waitFor(() => expect(screen.getByTestId('translate-output-content')).toHaveTextContent('你好'))
+    expect(translateCoreMock.translateText).toHaveBeenCalledWith(
+      'Hello',
+      'zh-cn',
+      expect.any(Function),
+      expect.any(AbortSignal)
+    )
+  })
+
+  it.each(['openai::non-chat', 'disabled::chat', 'cli::chat'])('blocks unavailable model %s', (id) => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', id)
+    MockUseCacheUtils.setCacheValue('translate.input', 'Hello')
+    render(<TranslatePage />)
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeDisabled()
+    fireEvent.keyDown(screen.getByLabelText('translate.input.placeholder'), { key: 'Enter', ctrlKey: true })
+    expect(translateCoreMock.translateText).not.toHaveBeenCalled()
+  })
+
+  it('allows translation with Qwen MT', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', qwen.id)
+    MockUseCacheUtils.setCacheValue('translate.input', 'Hello')
+    render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+    await waitFor(() => expect(translateCoreMock.translateText).toHaveBeenCalledTimes(1))
+  })
+
+  it('blocks PDF text extraction for a disabled default when BabelDOC is missing', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', 'openrouter::typesafe/jev-1.13')
+    binaryMock.snapshots = {}
+    fileMock.getFileExtension.mockReturnValue('.pdf')
+    fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
+
+    render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+    await waitFor(() => expect(screen.getByTestId('babeldoc-availability')).toHaveTextContent('missing'))
+    const button = screen.getByRole('button', { name: 'translate.button.translate' })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(fileMock.extractText).not.toHaveBeenCalled()
+    expect(translateCoreMock.translateText).not.toHaveBeenCalled()
+  })
+
   it('previews a selected PDF but keeps translation disabled until a model is selected', async () => {
     fileMock.getFileExtension.mockReturnValue('.pdf')
     fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
@@ -1110,6 +1309,20 @@ describe('TranslatePage', () => {
     expect(screen.getByRole('button', { name: 'translate.target_language' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeDisabled()
     expect(pdfHandleMock.start).not.toHaveBeenCalled()
+  })
+
+  it('keeps a saved Cloud model for text but blocks picking and starting it for a gateway PDF', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', closedCloud.id)
+    fileMock.getFileExtension.mockReturnValue('.pdf')
+    fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
+    render(<TranslatePage />)
+    const filter = () => modelSelectorMock.mock.calls.at(-1)?.[0].filter
+    expect(filter()(closedCloud)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+    await screen.findByTestId('pdf-translation-view')
+    expect(filter()(closedCloud)).toBe(false)
+    expect(filter()(mockModel)).toBe(true)
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeDisabled()
   })
 
   it('filters models that the API gateway cannot route while translating PDFs', async () => {

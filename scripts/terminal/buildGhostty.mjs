@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,16 +26,23 @@ if (run(zig, ['version']) !== manifest.zigVersion) throw new Error('Zig version 
 
 const buildDir = mkdtempSync(path.join(tmpdir(), 'cherry-ghostty-build-'))
 try {
-  run(zig, [
-    'build',
-    '-Demit-lib-vt',
-    '-Dtarget=wasm32-freestanding',
-    '-Doptimize=ReleaseSmall',
-    '-Dstrip=true',
-    `-Dlib-version-string=0.1.0-dev+${manifest.ghosttyRevision}`,
-    '-p',
-    buildDir
-  ])
+  const source = path.join(buildDir, 'source')
+  run('git', ['checkout-index', '--all', '--prefix=' + source + path.sep])
+  run('git', ['apply', path.join(scriptDir, 'ghosttySearch.patch')], source)
+  run(
+    zig,
+    [
+      'build',
+      '-Demit-lib-vt',
+      '-Dtarget=wasm32-freestanding',
+      '-Doptimize=ReleaseSmall',
+      '-Dstrip=true',
+      `-Dlib-version-string=0.1.0-dev+${manifest.ghosttyRevision}`,
+      '-p',
+      buildDir
+    ],
+    source
+  )
   const trampoline = path.join(buildDir, 'bin', 'ghostty-write-pty.wasm')
   run(zig, [
     'build-exe',
@@ -54,8 +61,11 @@ try {
       .digest('hex')
     if (actual !== expected) throw new Error(`${file} hash mismatch: expected ${expected}, got ${actual}`)
   }
-  for (const file of Object.keys(manifest.sha256))
-    copyFileSync(path.join(buildDir, 'bin', file), path.join(assetDir, file))
+  for (const file of Object.keys(manifest.sha256)) {
+    const target = path.join(assetDir, file)
+    copyFileSync(path.join(buildDir, 'bin', file), target)
+    chmodSync(target, 0o644)
+  }
 } finally {
   rmSync(buildDir, { recursive: true, force: true })
 }

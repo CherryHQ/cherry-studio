@@ -1,3 +1,6 @@
+import { readdir } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
+
 import { dialog } from 'electron'
 
 import { application } from '@application'
@@ -22,7 +25,7 @@ import {
 import { DirectoryTreeStoppedError, StaleVersionError, type TreeOwner } from '@main/services/file'
 import { fileStorage } from '@main/services/FileStorage'
 import { validateNotesDirectory } from '@main/services/notesDirectory'
-import { copyNew, PathStaleVersionError, probeReadable, read as readFile } from '@main/utils/file'
+import { copyNew, PathStaleVersionError, probeReadable, read as readFile, stat as fsStat } from '@main/utils/file'
 import { readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { FileHandle } from '@shared/data/types/file'
@@ -30,7 +33,7 @@ import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { fileRequestSchemas } from '@shared/ipc/schemas/file'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
-import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema, type FileStat } from '@shared/types/file'
 
 /**
  * The caller window's WebContents — the directory tree addresses its mutation
@@ -63,6 +66,19 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     application.get('FileEditService').write(requireManagedSender(senderId).windowId, input),
   'file.edit.close': async ({ editId }, { senderId }) =>
     application.get('FileEditService').close(requireManagedSender(senderId).windowId, editId),
+  'file.save_stream.open': async (options, { senderId }) =>
+    application.get('FileSaveStreamService').open(requireManagedSender(senderId).windowId, options),
+  'file.save_stream.write': async ({ streamId, chunk }, { senderId }) =>
+    application.get('FileSaveStreamService').write(requireManagedSender(senderId).windowId, streamId, chunk),
+  'file.save_stream.finish': async ({ streamId }, { senderId }) =>
+    application.get('FileSaveStreamService').finish(requireManagedSender(senderId).windowId, streamId),
+  'file.save_stream.abort': async ({ streamId }, { senderId }) =>
+    application.get('FileSaveStreamService').abort(requireManagedSender(senderId).windowId, streamId),
+  'file.save_text': async ({ name, content }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender) throw new Error('file.save_text requires a managed window sender')
+    return (await fileStorage.save({ sender }, name, content)) !== null
+  },
   'file.read': async ({ handle, options }) => {
     const fileManager = application.get('FileManager')
     if (options.mode === 'range') {
@@ -111,6 +127,35 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       }
       throw error
     }
+  },
+  'file.batch_stat': async ({ paths }) => {
+    const uniquePaths = Array.from(new Set(paths))
+    const results: Record<string, FileStat | null> = {}
+    const concurrency = 16
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < uniquePaths.length) {
+        const current = uniquePaths[cursor++]
+        try {
+          const s = await fsStat(current)
+          results[current] = {
+            kind: s.isDirectory ? 'directory' : 'file',
+            size: s.size,
+            createdAt: s.createdAt || s.modifiedAt,
+            modifiedAt: s.modifiedAt
+          }
+        } catch (error) {
+          // Missing/inaccessible paths are expected for speculative probes; log only genuine defects.
+          const failure = classifyFileFailure(error, true)
+          if (failure.kind === 'defect') {
+            logFailure(logger, 'File stat failed', error, 'file.batch_stat', failure, 'warn')
+          }
+          results[current] = null
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, uniquePaths.length) }, worker))
+    return results
   },
   'file.batch_get_metadata': async ({ items }) => {
     const fileManager = application.get('FileManager')
@@ -254,6 +299,7 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       getClipboardCopyStatus
     )
   },
+  'file.has_exact_entry': async (path) => (await readdir(dirname(path))).includes(basename(path)),
   'file.validate_notes_directory': async (path) => validateNotesDirectory(path),
   'file.tree.create': async ({ rootPath, options, refresh }, { senderId }) => {
     try {

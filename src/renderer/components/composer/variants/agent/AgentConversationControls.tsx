@@ -1,24 +1,18 @@
-import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X } from 'lucide-react'
+import { Bot, ChevronDown, CircleSlash, Sparkles, TriangleAlert, X } from 'lucide-react'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, EmojiIcon, NormalTooltip, Tooltip } from '@cherrystudio/ui'
-import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { Button, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
-import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
-import {
-  type ModelSelectorAlign,
-  type ModelSelectorFilter,
-  type ModelSelectorReasoningConfig
-} from '@renderer/components/ModelSelector'
+import { type ModelSelectorAlign, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { type ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
-import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { getProviderDisplayNameById } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
 import type { LocalAgentSessionView } from '@shared/ai/localAgent'
@@ -30,7 +24,6 @@ import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
   COMPOSER_ICON_ONLY_LABEL_CLASS,
   COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
-  COMPOSER_PROFILE_AVATAR_BUTTON_CLASS,
   COMPOSER_SELECTOR_BUTTON_CLASS,
   COMPOSER_TOP_BAR_SHRINK_CLASS
 } from '../shared/ComposerControlScaffolding'
@@ -45,10 +38,10 @@ const ResourceEditDialogHost = React.lazy(() =>
 )
 
 export type AgentConversationWorkspace = Pick<AgentWorkspaceEntity, 'type'> &
-  Partial<Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path'>>
+  Partial<Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path' | 'icon'>>
 
 const COMPOSER_COMPACT_MODEL_BUTTON_CLASS =
-  'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground'
+  'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground'
 
 export interface AgentConversationControlsProps {
   agent?: AgentEntity
@@ -66,17 +59,16 @@ export interface AgentConversationControlsProps {
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
+  agentNameRef?: React.Ref<HTMLSpanElement>
   showModelControl?: boolean
-  agentTriggerMode: 'selector' | 'edit'
+  agentTriggerMode: 'selector' | 'edit' | 'hidden'
   canChangeModel: boolean
   onAgentChange: (agentId: string | null) => void | Promise<void>
   onModelSelect: (model: Model | undefined) => void
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   modelFilter?: ModelSelectorFilter
   onAgentDialogCloseAutoFocus?: () => void
-  /** When given, the avatar becomes its own button (the profile pane toggle); the name keeps its action. */
-  onAvatarClick?: () => void
-  avatarActive?: boolean
+  hideWorkspace?: boolean
 }
 
 function AgentControl({
@@ -87,10 +79,9 @@ function AgentControl({
   side,
   iconOnly = false,
   agentTriggerMode,
+  agentNameRef,
   onAgentDialogCloseAutoFocus,
-  onAgentChange,
-  onAvatarClick,
-  avatarActive = false
+  onAgentChange
 }: Pick<
   AgentConversationControlsProps,
   | 'agent'
@@ -100,12 +91,10 @@ function AgentControl({
   | 'side'
   | 'iconOnly'
   | 'agentTriggerMode'
+  | 'agentNameRef'
   | 'onAgentDialogCloseAutoFocus'
   | 'onAgentChange'
-  | 'onAvatarClick'
-  | 'avatarActive'
 >) {
-  const { t } = useTranslation()
   const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   // `side` is where menus open: the top bar's open downward.
   const triggerClassName = cn(
@@ -114,28 +103,6 @@ function AgentControl({
   )
   const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
   const [agentEditDialogTarget, setAgentEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
-
-  const avatarButton =
-    onAvatarClick && agent ? (
-      <button
-        type="button"
-        aria-label={t('chat.profile_pane.open', { name: agent.name })}
-        aria-pressed={avatarActive}
-        onClick={onAvatarClick}
-        className={COMPOSER_PROFILE_AVATAR_BUTTON_CLASS}>
-        {agent.localRuntime ? (
-          <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} />
-        ) : (
-          <AssistantAvatarImage
-            src={agent.avatarSrc}
-            alt=""
-            size={20}
-            className="max-w-none rounded-full object-cover"
-            fallback={<EmojiIcon emoji={getAgentAvatarFromConfiguration(agent.configuration)} size={20} />}
-          />
-        )}
-      </button>
-    ) : null
 
   const agentTrigger = (
     <Button
@@ -152,9 +119,10 @@ function AgentControl({
         <AgentLabel
           agent={agent}
           avatarSize={20}
-          hideIcon={!!avatarButton}
+          iconOnly={iconOnly}
+          nameRef={agentNameRef}
           classNames={{
-            name: cn('max-w-40 text-xs', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS),
+            name: 'max-w-40 text-xs',
             container: 'gap-1.5'
           }}
         />
@@ -165,18 +133,15 @@ function AgentControl({
         </>
       )}
       {agentTriggerMode === 'selector' ? (
-        // Beside the avatar, the chevron alone is the icon-only switch control.
-        <ChevronDown size={14} className={cn('text-muted-foreground', iconOnly && !avatarButton && 'hidden')} />
+        <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
       ) : null}
     </Button>
   )
 
-  if (agentTriggerMode === 'edit') {
+  if (agentTriggerMode !== 'selector') {
     return (
       <>
-        {avatarButton}
-        {/* Icon-only, the avatar already stands for the Agent and its pane opens the editor. */}
-        {iconOnly && avatarButton ? null : agentTrigger}
+        {agentTriggerMode === 'edit' && agentTrigger}
         {agentEditDialogTarget ? (
           <React.Suspense fallback={null}>
             <ResourceEditDialogHost
@@ -195,19 +160,16 @@ function AgentControl({
   }
 
   return (
-    <>
-      {avatarButton}
-      <AgentSelector
-        value={agent?.id ?? null}
-        onChange={onAgentChange}
-        autoSelectOnCreate={shouldAutoSelectCreatedAgent}
-        side={side}
-        align="start"
-        mountStrategy="lazy-keep"
-        onDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
-        trigger={agentTrigger}
-      />
-    </>
+    <AgentSelector
+      value={agent?.id ?? null}
+      onChange={onAgentChange}
+      autoSelectOnCreate={shouldAutoSelectCreatedAgent}
+      side={side}
+      align="start"
+      mountStrategy="lazy-keep"
+      onDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
+      trigger={agentTrigger}
+    />
   )
 }
 
@@ -221,7 +183,6 @@ function ModelControl({
   iconOnly = false,
   onModelSelect,
   modelFilter,
-  reasoning,
   speedControl
 }: Pick<
   AgentConversationControlsProps,
@@ -229,7 +190,6 @@ function ModelControl({
 > & {
   align?: ModelSelectorAlign
   compact?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
 }) {
   const baseTriggerClassName = compact
@@ -244,23 +204,29 @@ function ModelControl({
       : !compact && side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
   )
   const labelClassName = cn(
-    compact ? 'max-w-40 truncate' : 'max-w-52 truncate',
+    compact ? 'max-w-40 truncate group-data-[composer-model-icon-only]/composer:sr-only' : 'max-w-52 truncate',
     iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS
   )
   const loadedProviderName = useProviderDisplayName(model?.providerId)
   const providerName = model ? loadedProviderName || getProviderDisplayNameById(model.providerId) : undefined
   const modelLabel = model ? `${model.name} | ${providerName}` : selectModelLabel
   const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
-  const avatarSize = compact ? 16 : 20
+  const avatarSize = 20
   const trigger = (
-    <Button variant="ghost" size="sm" className={triggerClassName} disabled={!canChangeModel}>
+    <Button
+      variant="ghost"
+      size="sm"
+      className={triggerClassName}
+      disabled={!canChangeModel}
+      data-composer-model-picker={compact || undefined}
+      title={compact ? modelLabel : undefined}>
       {model ? (
         <ModelAvatar model={model} size={avatarSize} className="shrink-0" />
       ) : (
         <Sparkles size={avatarSize} aria-hidden className="text-muted-foreground" />
       )}
       <span
-        title={modelLabel}
+        title={compact ? undefined : modelLabel}
         className={cn(
           'text-xs',
           !compact && (canChangeModel ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined),
@@ -268,11 +234,7 @@ function ModelControl({
         )}>
         {modelDisplayLabel}
       </span>
-      <ChevronDown
-        size={compact ? 13 : 14}
-        aria-hidden
-        className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
-      />
+      {!compact && !(iconOnly && model) && <ChevronDown size={14} aria-hidden className="text-muted-foreground" />}
     </Button>
   )
 
@@ -285,7 +247,6 @@ function ModelControl({
         value={model}
         onSelect={onModelSelect}
         filter={modelFilter}
-        reasoning={reasoning}
         shortcut={canChangeModel ? 'chat.model.select' : undefined}
         side={side}
         align={align}
@@ -314,7 +275,6 @@ export interface AgentModelControlProps extends Pick<
 > {
   align?: ModelSelectorAlign
   compact?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
   thoughtControl?: LocalAgentThoughtControlConfig
 }
@@ -332,7 +292,6 @@ export function AgentModelControl({
   iconOnly = false,
   onModelSelect,
   modelFilter,
-  reasoning,
   speedControl,
   thoughtControl
 }: AgentModelControlProps) {
@@ -367,13 +326,12 @@ export function AgentModelControl({
       iconOnly={iconOnly}
       onModelSelect={onModelSelect}
       modelFilter={modelFilter}
-      reasoning={reasoning}
       speedControl={speedControl}
     />
   )
 }
 
-function WorkspaceControl({
+export function WorkspaceControl({
   workspace,
   workspaceId,
   workspaceChanging,
@@ -381,6 +339,7 @@ function WorkspaceControl({
   selectWorkspaceLabel,
   side,
   iconOnly = false,
+  compact = false,
   onWorkspaceChange
 }: Pick<
   AgentConversationControlsProps,
@@ -392,12 +351,26 @@ function WorkspaceControl({
   | 'side'
   | 'iconOnly'
   | 'onWorkspaceChange'
->) {
+> & { compact?: boolean }) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
-  const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   const hasWarning = Boolean(workspaceWarning)
   const isSystemWorkspace = workspace?.type === 'system'
+  const hasActiveUserWorkspace = Boolean(workspace && !isSystemWorkspace)
+  const baseTriggerClassName = compact
+    ? cn(
+        'h-6.5 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-normal shadow-none hover:bg-background/70 active:bg-background/80',
+        hasActiveUserWorkspace
+          ? 'text-foreground [&_.lucide:not(.lucide-custom)]:text-muted-foreground hover:[&_.lucide:not(.lucide-custom)]:text-foreground focus-visible:[&_.lucide:not(.lucide-custom)]:text-foreground'
+          : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+      )
+    : side === 'bottom'
+      ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
+      : COMPOSER_SELECTOR_BUTTON_CLASS
+  const iconSize = compact ? 14 : 16
+  const chevronSize = compact ? 12 : 14
+  const iconWrapClass = 'size-4'
+  const labelMaxWidthClass = compact ? 'max-w-48' : 'max-w-40'
   const selectorValue = isSystemWorkspace ? null : workspaceId
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
@@ -407,13 +380,15 @@ function WorkspaceControl({
     const openButtonContent = (
       <>
         {hasWarning ? (
-          <TriangleAlert size={20} aria-hidden />
+          <TriangleAlert size={iconSize} style={{ width: iconSize, height: iconSize }} aria-hidden />
         ) : (
-          <span className="relative flex size-5 shrink-0 items-center justify-center">
-            <Folder size={20} aria-hidden className="shrink-0 text-muted-foreground" />
+          <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
+            <WorkspaceIcon icon={workspace.icon} size={iconSize} className="text-muted-foreground" />
           </span>
         )}
-        <span className={cn('max-w-40 truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>{workspaceLabel}</span>
+        <span className={cn('truncate', labelMaxWidthClass, iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+          {workspaceLabel}
+        </span>
       </>
     )
     return (
@@ -425,12 +400,14 @@ function WorkspaceControl({
           baseTriggerClassName,
           'relative',
           iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
-          hasWarning && 'text-warning hover:text-warning'
+          hasWarning &&
+            'text-warning hover:text-warning [&_.lucide:not(.lucide-custom)]:text-warning hover:[&_.lucide:not(.lucide-custom)]:text-warning'
         )}
         menuClassName={cn(
           baseTriggerClassName,
           'px-0 text-muted-foreground',
-          hasWarning && 'text-warning hover:text-warning'
+          hasWarning &&
+            'text-warning hover:text-warning [&_.lucide:not(.lucide-custom)]:text-warning hover:[&_.lucide:not(.lucide-custom)]:text-warning'
         )}
         tooltip={workspaceWarning}
       />
@@ -447,7 +424,8 @@ function WorkspaceControl({
         !menuOpen && 'group',
         'relative',
         iconOnly ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS,
-        hasWarning && 'text-warning hover:text-warning'
+        hasWarning &&
+          'text-warning hover:text-warning [&_.lucide:not(.lucide-custom)]:text-warning hover:[&_.lucide:not(.lucide-custom)]:text-warning'
       )}
       disabled={!onWorkspaceChange || workspaceChanging}
       aria-label={workspaceWarning}
@@ -462,16 +440,21 @@ function WorkspaceControl({
         if (!workspaceChanging) void onWorkspaceChange?.(null)
       }}>
       {hasWarning ? (
-        <TriangleAlert size={20} aria-hidden />
+        <TriangleAlert size={iconSize} style={{ width: iconSize, height: iconSize }} aria-hidden />
       ) : isSystemWorkspace ? (
-        <CircleSlash size={20} aria-hidden className="text-muted-foreground" />
+        <CircleSlash
+          size={iconSize}
+          style={{ width: iconSize, height: iconSize }}
+          aria-hidden
+          className="text-muted-foreground"
+        />
       ) : (
-        <span className="relative flex size-5 shrink-0 items-center justify-center">
-          <Folder
-            size={20}
-            aria-hidden
+        <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
+          <WorkspaceIcon
+            icon={workspace?.icon}
+            size={iconSize}
             className={cn(
-              'shrink-0 text-muted-foreground transition-all duration-200',
+              'text-muted-foreground transition-all duration-200',
               canQuickClearWorkspace && !menuOpen && 'group-hover:scale-75 group-hover:opacity-0'
             )}
           />
@@ -494,9 +477,11 @@ function WorkspaceControl({
           )}
         </span>
       )}
-      <span className={cn('max-w-40 truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>{workspaceLabel}</span>
+      <span className={cn('truncate', labelMaxWidthClass, iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+        {workspaceLabel}
+      </span>
       {onWorkspaceChange ? (
-        <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
+        <ChevronDown size={chevronSize} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
       ) : null}
     </Button>
   )
@@ -522,12 +507,16 @@ function WorkspaceControl({
   return <Tooltip content={workspaceWarning}>{selector}</Tooltip>
 }
 
-export function AgentConversationControls({ showModelControl = true, ...props }: AgentConversationControlsProps) {
+export function AgentConversationControls({
+  showModelControl = true,
+  hideWorkspace = false,
+  ...props
+}: AgentConversationControlsProps) {
   return (
     <>
       <AgentControl {...props} />
       {showModelControl ? <AgentModelControl {...props} /> : null}
-      <WorkspaceControl {...props} />
+      {!hideWorkspace && <WorkspaceControl {...props} />}
     </>
   )
 }

@@ -20,14 +20,23 @@ export default defineConfig({
   dts: true,
   tsconfig: 'tsconfig.json',
   deps: {
-    // Bundle eager ESM-only imports for CommonJS consumers on Node 18.
+    // Bundle eager ESM-only imports so CommonJS consumers can load the UI entries.
     alwaysBundle: [
+      '@ai-markdown/engine',
+      'color',
       'remark-mark-highlight',
       'remark-definition-list',
       'remark-github-blockquote-alert',
-      'streamdown',
-      '@streamdown/cjk',
-      '@streamdown/math',
+      'remark-gfm',
+      'remark-math',
+      /^remark-cjk-friendly(?:$|\/)/,
+      /^remark-cjk-friendly-gfm-strikethrough(?:$|\/)/,
+      'rehype-raw',
+      'rehype-sanitize',
+      'rehype-harden',
+      'rehype-katex',
+      'hast-util-to-jsx-runtime',
+      'html-url-attributes',
       '@pierre/highlights/themes/loader',
       'unified',
       'unist-util-visit'

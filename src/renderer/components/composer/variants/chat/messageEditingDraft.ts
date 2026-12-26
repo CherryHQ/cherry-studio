@@ -1,5 +1,8 @@
+import mime from 'mime'
+
 import { isHiddenPart } from '@renderer/components/chat/messages/blocks/messagePartLayouts'
 import i18n from '@renderer/i18n/resolver'
+import { getFileExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
   composerFileTokenIdFromSourceId,
@@ -219,13 +222,13 @@ function readFileTokenPayload(payload: unknown): ComposerMessageTokenPayload | u
   return typeof payload === 'object' && payload !== null ? payload : undefined
 }
 
-function getFileExtension(value: string | undefined, mediaType: string | undefined) {
-  const source = value ?? ''
-  const fileName = source.split(/[\\/]/).pop() ?? source
-  const extension = fileName.includes('.') ? `.${fileName.split('.').pop()}` : ''
-  if (extension !== '.') return extension.toLowerCase()
-  if (mediaType?.startsWith('image/')) return `.${mediaType.slice('image/'.length)}`
-  return ''
+function getAttachmentExtension(name: string, urlPath: string, mediaType: string | undefined) {
+  for (const source of [name, urlPath]) {
+    const extension = getFileExtension(source)
+    if (extension && extension !== '.') return extension
+  }
+  const extension = mediaType && mime.getExtension(mediaType)
+  return extension ? `.${extension}` : ''
 }
 
 function createEditableAttachment(
@@ -237,13 +240,14 @@ function createEditableAttachment(
   const url = part.url
   if (!url) return null
 
+  const urlPath = url.split(/[?#]/, 1)[0]
   const name =
     tokenPayload?.origin_name ||
     tokenPayload?.name ||
     part.filename ||
-    url.split(/[\\/]/).pop() ||
+    urlPath.split(/[\\/]/).pop() ||
     `attachment-${index + 1}`
-  const ext = tokenPayload?.ext || getFileExtension(name || url, part.mediaType)
+  const ext = tokenPayload?.ext || getAttachmentExtension(name, urlPath, part.mediaType)
   const type = part.mediaType?.startsWith('image/') ? FILE_TYPE.IMAGE : (tokenPayload?.type ?? getFileTypeByExt(ext))
 
   return {

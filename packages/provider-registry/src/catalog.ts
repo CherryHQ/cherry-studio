@@ -18,25 +18,36 @@ import * as z from 'zod'
  * raising {@link REGISTRY_MIN_APP_VERSION}, so older streams keep their existing
  * version floor and continue receiving compatible catalog updates.
  */
-export const REGISTRY_SCHEMA_VERSION = 4
+export const REGISTRY_SCHEMA_VERSION = 5
 
 /**
  * Oldest application version whose runtime understands the semantic values in
  * the current remote catalog. Bump when data starts using a new adapter family,
  * endpoint type, wire behavior, or other value that older runtime code cannot execute.
  */
-export const REGISTRY_MIN_APP_VERSION = '2.1.11'
+export const REGISTRY_MIN_APP_VERSION = '2.2.4'
 
 /**
- * The three JSON data files this package emits (`packages/provider-registry/data/`).
+ * The JSON data files this package emits (`packages/provider-registry/data/`).
  * The canonical definition of what a full catalog consists of — consumed by the
  * app's loader-path resolution and by the remote updater's fetch loop.
  */
-export const REGISTRY_FILES = ['models.json', 'providers.json', 'provider-models.json'] as const
+export const REGISTRY_FILES = [
+  'models.json',
+  'providers.json',
+  'provider-models.json',
+  'local-models.json',
+  'local-runtimes.json'
+] as const
 export type RegistryFileName = (typeof REGISTRY_FILES)[number]
 
 /** Unsigned branch data permitted to shadow the bundle. Provider routing stays bundled. */
-export const REMOTE_REGISTRY_FILES = ['models.json', 'provider-models.json'] as const
+export const REMOTE_REGISTRY_FILES = [
+  'models.json',
+  'provider-models.json',
+  'local-models.json',
+  'local-runtimes.json'
+] as const
 export type RemoteRegistryFileName = (typeof REMOTE_REGISTRY_FILES)[number]
 
 /**

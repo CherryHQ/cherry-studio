@@ -81,7 +81,7 @@ test('toolbar heading persists with and without editor focus', async ({ mainWind
     }, notesProfile.notesPath)
     await page.reload()
     await waitForStickyShell(page)
-    await page.getByRole('button', { name: 'Launchpad', exact: true }).last().click()
+    await page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'Launchpad', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Notes', exact: true }).last().click()
     const list = uiLocator(page, 'notes.navigation').locator('.dynamic-virtual-list')

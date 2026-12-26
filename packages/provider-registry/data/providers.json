@@ -769,6 +769,27 @@
       "name": "AMD GPU Cloud"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "AMD GPU Cloud (Global) - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.tokenlab.amd.com/v1"
+        }
+      },
+      "id": "amd-tokenlab",
+      "metadata": {
+        "website": {
+          "apiKey": "https://notebooks.amd.com/tokenlab",
+          "docs": "https://notebooks.amd.com/tokenlab",
+          "models": "https://notebooks.amd.com/tokenlab",
+          "official": "https://notebooks.amd.com/tokenlab"
+        }
+      },
+      "name": "AMD GPU Cloud (Global)"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
       "description": "TokenDance - AI model provider",
@@ -1878,6 +1899,87 @@
     {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Qwen Token Plan - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+          "reasoningFormat": {
+            "type": "anthropic",
+            "wire": {
+              "auto": {
+                "operations": [
+                  {
+                    "target": "thinking.type",
+                    "value": {
+                      "source": "literal",
+                      "value": "enabled"
+                    }
+                  }
+                ]
+              },
+              "effort": {
+                "operations": [
+                  {
+                    "target": "thinking.type",
+                    "value": {
+                      "source": "literal",
+                      "value": "enabled"
+                    }
+                  }
+                ]
+              },
+              "off": {
+                "operations": [
+                  {
+                    "target": "thinking.type",
+                    "value": {
+                      "source": "literal",
+                      "value": "disabled"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/",
+          "reasoningFormat": {
+            "type": "openai-responses"
+          }
+        }
+      },
+      "id": "qwen-token-plan",
+      "metadata": {
+        "website": {
+          "apiKey": "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan",
+          "docs": "https://help.aliyun.com/zh/model-studio/token-plan-overview",
+          "models": "https://help.aliyun.com/zh/model-studio/token-plan-team-overview",
+          "official": "https://www.qianwenai.com/benefits/tokenplan"
+        }
+      },
+      "name": "Qwen Token Plan",
+      "presetProviderId": "qwencloud",
+      "serverTools": [
+        {
+          "endpointTypes": ["openai-chat-completions", "openai-responses"],
+          "id": "web-search",
+          "modelScope": "model-dependent"
+        }
+      ]
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
       "description": "StepFun - AI model provider",
       "endpointConfigs": {
         "anthropic-messages": {
@@ -2786,7 +2888,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "gateway",
-          "baseUrl": "https://ai-gateway.vercel.sh/v1/ai"
+          "baseUrl": "https://ai-gateway.vercel.sh/v3/ai"
         }
       },
       "id": "gateway",
@@ -2939,7 +3041,14 @@
         }
       },
       "name": "zai",
-      "presetProviderId": "zhipu"
+      "presetProviderId": "zhipu",
+      "serverTools": [
+        {
+          "id": "web-search",
+          "modelScope": "model-dependent",
+          "vendors": ["zhipu"]
+        }
+      ]
     },
     {
       "availableInEditions": ["global"],
@@ -3000,5 +3109,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "58f620cbc1caf47f"
 }

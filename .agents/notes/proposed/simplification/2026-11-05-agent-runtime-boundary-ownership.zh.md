@@ -385,7 +385,7 @@ Electron 验证还发现一条既有持久化旁路：手动压缩的完成标�
 | 真实 Pi 与 Durable | 子线程从本地测试文件读取随机值，提示词不包含该值。父回复结束、子线程 UI 输出、同一子线程读取第二个随机文件的续接，以及内容落盘均通过。核对的会话包含九条 Pi、八条 Durable 用量记录。 |
 | 真实 Claude Code | 父回复结束、原生子线程 shell／读取工具、子线程面板中的首个随机值及历史落盘通过。续接未通过：该轮创建了三个额外 Agent 子线程，没有把要求的后续输入交付给原子线程。已停止该轮并保留证据，原因尚未确认。 |
 | 修复后的真实 Claude steer | 后续回复保留新捕获的作者，用量归属该回复，后续输入仅绑定一次。但 LongCat 仍返回原来的 `SLEEP_FINISHED`，没有执行追加的读取文件指令。回复归属通过，遵循 steer 指令未通过。 |
-| AI SDK 流兼容 | 捕获的 LongCat Anthropic 流以 `usage: {}` 开始。未打补丁的 `@ai-sdk/anthropic@3.0.125` schema 要求 `message_start.message.usage.input_tokens` 必须存在；校验错误中断流，随后被 `doStream` 包装为 `statusCode: 500` 的 `AI_APICallError`。这定位的是客户端 AI SDK 的兼容性拒绝，不能据此认定提供商返回了 HTTP 500 或 agent-runtime 生命周期有缺陷。本地回放确认：HTTP 200 流即使后续带有完整用量，也会因首帧用量为空而被拒绝；同一条流在首帧带有 `input_tokens` 时正常完成并更新最终计量。初始真实成功场景仅在隔离 profile 中选择 OpenAI 接口。后续 [Anthropic 用量兼容修复](../../implemented/bug-fix/2026-11-06-anthropic-usage-compatibility.md) 覆盖流式／非流式用量，并通过 LongCat-2.5 Anthropic 接口的真实文件读取请求，输出落盘且记录两条用量。其他尝试的开发配置返回 401、403 或额度耗尽的 429，均不算 runtime 验收通过。 |
+| AI SDK 流兼容 | 捕获的 LongCat Anthropic 流以 `usage: {}` 开始。未打补丁的 `@ai-sdk/anthropic@3.0.125` schema 要求 `message_start.message.usage.input_tokens` 必须存在；校验错误中断流，随后被 `doStream` 包装为 `statusCode: 500` 的 `AI_APICallError`。这定位的是客户端 AI SDK 的兼容性拒绝，不能据此认定提供商返回了 HTTP 500 或 agent-runtime 生命周期有缺陷。本地回放确认：HTTP 200 流即使后续带有完整用量，也会因首帧用量为空而被拒绝；同一条流在首帧带有 `input_tokens` 时正常完成并更新最终计量。初始真实成功场景仅在隔离 profile 中选择 OpenAI 接口。后续 [Anthropic 用量兼容修复](../../archived/bug-fix/2026-11-06-anthropic-usage-compatibility.md) 覆盖流式／非流式用量，并通过 LongCat-2.5 Anthropic 接口的真实文件读取请求，输出落盘且记录两条用量。其他尝试的开发配置返回 401、403 或额度耗尽的 429，均不算 runtime 验收通过。 |
 
 输入捕获场景发现 Claude 的一处归属缺陷：steer 正文落入前一条回复，捕获了新身份的回复却为空。原生 `status: requesting` 已携带本次请求的输入 UUID，但 adapter 此前等待 assistant／result 关联，而这份关联可能直到终态结果前仍只带原输入。adapter 现校验已有的请求成员字段，在后续正文和计费前交付输入边界。无需 SDK 补丁、新协议类型或额外 pending 状态。使用真实 SDK／CLI 的回归断言先因正文前缺少边界而失败，修复后通过。重新构建并重启 Electron 后，steer 和 headless 的 UI／SQLite 检查通过，回复及用量分别归属正确。
 
@@ -458,9 +458,9 @@ Electron 验证还发现一条既有持久化旁路：手动压缩的完成标�
 
 | 步骤 | 具体修改位置与动作 | 本步验证 |
 | --- | --- | --- |
-| 1. 把执行模式与结果等待分开 | 保留 [工具定义](../../../../packages/agent-behavior/src/orchestration/tools/subagents.ts) 与 [原生创建决定](../../../../packages/agent-behavior/src/core/subagents/subagentDecisions.ts) 的参数语义。修改 `src/main/ai/runtime/types.ts` 的后台事件：保留 `active` 表示连接保活，删除 `awaitingReply`；补充有原生来源的未排空结果事实，供 Main 归属与结清使用。 | 显式 `false`、显式 `true`、省略参数分别得到既有前台／后台行为；并行前台调用不会被改为后台。新的事实必须有 Main 消费者，不能增加无读取字段。 |
+| 1. 把执行模式与结果等待分开 | 保留 [工具定义](../../../../packages/agent-runtime-pi-durable/src/behavior/orchestration/tools/subagents.ts) 与 [原生创建决定](../../../../packages/agent-runtime-pi-durable/src/behavior/core/subagents/subagentDecisions.ts) 的参数语义。修改 `src/main/ai/runtime/types.ts` 的后台事件：保留 `active` 表示连接保活，删除 `awaitingReply`；补充有原生来源的未排空结果事实，供 Main 归属与结清使用。 | 显式 `false`、显式 `true`、省略参数分别得到既有前台／后台行为；并行前台调用不会被改为后台。新的事实必须有 Main 消费者，不能增加无读取字段。 |
 | 2. 修复 Claude 事实输出 | 修改 `packages/agent-runtime-claude-code/src/control.ts`、`src/main/ai/runtime/claudeCode/ClaudeRuntimeState.ts` 与 `ClaudeCodeRuntimeDriver.ts`：删除统一的 `awaitingReply: false`，根据 SDK 任务类型、实际后台状态、调用关联、通知及后续原生生成判断结果是否仍未排空。沿用现有 `session_state_changed` 透传与有序观察屏障；普通常驻命令可以继续保活而没有待返回的子智能体结果。 | 两个后台子智能体错峰结束、空列表早于汇总、后台子智能体与常驻命令并存均有正确事实；最后一种场景中命令继续运行不阻止已完成的回复结清。 |
-| 3. 修复 Pi／Durable 结果交付边界 | 修改 `src/main/ai/runtime/pi/PiRuntimeConnection.ts`、`src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts` 及两个 runtime package 的 `src/behavior/harness.ts` 观察接入。复用 [子任务记录与待通知结果](../../../../packages/agent-behavior/src/core/subagents/subagentLedger.ts)、[报告作业](../../../../packages/agent-behavior/src/orchestration/jobs/subagentReport.ts)、[通知决定](../../../../packages/agent-behavior/src/core/driver/idle.ts) 和原生输入／轮次完成事实；必要时从现有 behavior 导出所需的纯读取投影。`BehaviorEvent.subagents`／`SubagentView` 继续用于展示，不能再用 `views.filter(status !== 'finished').length` 宣告结果排空。Durable 从同一提交修订读取相关事实，Pi 从既有有序生命周期读取。 | 暂停报告记录、通知接纳或父线程汇总中的任一步，Main 都不会提前结束；交付恢复后正常完成。静默交付、用户停止和被撤回通知沿用既有行为，不额外启动模型轮次。 |
+| 3. 修复 Pi／Durable 结果交付边界 | 修改 `src/main/ai/runtime/pi/PiRuntimeConnection.ts`、`src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts` 及两个 runtime package 的 `src/behavior/harness.ts` 观察接入。复用 [子任务记录与待通知结果](../../../../packages/agent-runtime-pi-durable/src/behavior/core/subagents/subagentLedger.ts)、[报告作业](../../../../packages/agent-runtime-pi-durable/src/behavior/orchestration/jobs/subagentReport.ts)、[通知决定](../../../../packages/agent-runtime-pi-durable/src/behavior/core/driver/idle.ts) 和原生输入／轮次完成事实；必要时从现有 behavior 导出所需的纯读取投影。`BehaviorEvent.subagents`／`SubagentView` 继续用于展示，不能再用 `views.filter(status !== 'finished').length` 宣告结果排空。Durable 从同一提交修订读取相关事实，Pi 从既有有序生命周期读取。 | 暂停报告记录、通知接纳或父线程汇总中的任一步，Main 都不会提前结束；交付恢复后正常完成。静默交付、用户停止和被撤回通知沿用既有行为，不额外启动模型轮次。 |
 | 4. 在已有回复状态内统一等待和归属 | 修改 `AgentSessionRuntimeService.ts` 与 `agentSessionRuntimeState.ts`：把待结果的归属放入已有 `AgentSessionRuntimeReply`，连接 occupancy 只管理保活／重建。原生前台成功先记录其事实；只有该回复没有未排空结果、没有仍属该回复的原生生成，并且先前观察内容已处理，才进入既有最终持久化流程。`autonomous-turn-state` 的后台通知按原生来源恢复所属回复；同一输入边界内沿用助手 ID。 | 真实 adapter → Main → SQLite 贯通验证：中途保持同一未完成助手行，进展与汇总在同一行，最终只结清一次；两条用户输入、steer、续接和旧连接回调不串回复。 |
 | 5. 清理旧断言并验收产品行为 | 更新 Claude `control.test.ts`、桌面桥接测试、两种 Pi connection 测试以及 Main reducer／`AgentSessionRuntimeService.subagentWake.test.ts`／handoff 测试。删除把后台统一断言为 `awaitingReply: false` 的测试，以产品结果覆盖；实际贯通测试使用 `setupTestDatabase()`。输入框继续读取 Main 已有的流状态。 | 完成第 12.4 节的三 runtime × 前台／后台 Electron 验收，记录真实工具参数、停止／发送入口和数据库消息归属；分别报告契约测试与真实模型结果。 |
 
@@ -480,7 +480,7 @@ Electron 验证还发现一条既有持久化旁路：手动压缩的完成标�
 
 #### 12.6 已实现契约与验证（2026-11-07）
 
-此处记录的独立后台回复兜底已由[后台回复连续性修复](../../implemented/bug-fix/2026-11-09-agent-background-reply-continuity.md)替代；后台生成现在复用已有助手消息。
+此处记录的独立后台回复兜底已由[后台回复连续性修复](../../archived/bug-fix/2026-11-09-agent-background-reply-continuity.md)替代；后台生成现在复用已有助手消息。
 
 第 12.5 节已批准的范围已实现。`awaitingReply` 和根据展示任务数量判断结束的分支已删除。现有原生记录提供未排空结果的来源，`AgentSessionRuntimeReply.pendingResultToolCallIds` 持有产品等待状态。只有通知的全部来源调用均属于该回复时，才恢复该回复；来源缺失或混合归属沿用现有独立回合交接。此次实现没有增加 SDK patch、schema、manager 或模型参数。
 
