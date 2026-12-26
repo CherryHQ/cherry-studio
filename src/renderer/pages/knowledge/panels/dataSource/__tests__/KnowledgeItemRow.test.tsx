@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -104,6 +105,7 @@ vi.mock('@cherrystudio/ui', async () => {
       />
     ),
     NormalTooltip,
+    ScrollArea: MockCherrystudioUI.ScrollArea,
     Tooltip
   }
 })
@@ -1062,13 +1064,13 @@ describe('KnowledgeItemRow', () => {
       const body = within(panel).getByText(failureReason, {
         ignore: '[role="tooltip"], [data-slot="tooltip-content"]'
       })
+      const scrollArea = body.closest('[data-slot="scroll-area"]') as HTMLElement
+      const viewport = scrollArea.querySelector('[data-slot="scroll-area-viewport"]') as HTMLElement
 
       // #27337 requires viewport-based height and internal scrolling. jsdom cannot verify geometry.
-      expect(body).toHaveClass(
-        'max-h-(--radix-tooltip-content-available-height)',
-        'overflow-y-auto',
-        'overscroll-contain'
-      )
+      expect(scrollArea).toHaveClass('max-h-(--radix-tooltip-content-available-height)')
+      expect(viewport).toHaveClass('overscroll-contain')
+      expect(body).toHaveClass('rounded-md', 'px-3', 'py-1.5')
 
       await user.click(body)
       expect(defaultHandlers.onClick).not.toHaveBeenCalled()
