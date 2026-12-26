@@ -394,27 +394,159 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
     }
   })
 
-  it('clears heartbeat timers without reconnecting on auth failure 4004', async () => {
+  it.each([4004, 4010, 4011, 4012, 4013, 4014])(
+    'clears heartbeat timers without reconnecting on fatal gateway close code %i',
+    async (code) => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = sockets[0]
+        ws1.open()
+        ws1.receive({ op: 10, d: { heartbeat_interval: 30_000 } })
+        ready(ws1)
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        expect(ws1.frames.filter((frame) => frame.op === 1)).toHaveLength(1)
+
+        ws1.frames = []
+        ws1.close(code, `Fatal close ${code}`)
+        const closeSpy = vi.spyOn(ws1, 'close')
+        expect(adapter.connected).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(sockets).toHaveLength(1)
+        expect(ws1.frames.filter((frame) => frame.op === 1)).toEqual([])
+        expect(closeSpy).not.toHaveBeenCalled()
+      } finally {
+        await adapter.disconnect()
+      }
+    }
+  )
+
+  it.each([1000, 1001, 4007, 4009])(
+    'clears stale session state and re-identifies via /gateway/bot after non-resumable close code %i',
+    async (code) => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = sockets[0]
+        ws1.open()
+        ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+        ws1.receive({
+          op: 0,
+          t: 'READY',
+          s: 42,
+          d: {
+            session_id: 'old-session',
+            resume_gateway_url: 'wss://resume-edge.example',
+            user: { id: 'bot', username: 'test-bot' },
+            application: { id: 'application' }
+          }
+        })
+        expect(adapter.connected).toBe(true)
+
+        mockNetFetch.mockClear()
+        mockWebSocket.mockClear()
+        ws1.close(code, `Non-resumable ${code}`)
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(mockNetFetch).toHaveBeenCalledWith('https://discord.com/api/v10/gateway/bot', expect.any(Object))
+        expect(mockWebSocket).toHaveBeenCalledWith('wss://gateway.example?v=10&encoding=json')
+        const ws2 = sockets[1]
+        ws2.open()
+        ws2.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+        expect(ws2.frames.filter((frame) => frame.op === 2)).toHaveLength(1)
+        expect(ws2.frames.filter((frame) => frame.op === 6)).toEqual([])
+      } finally {
+        await adapter.disconnect()
+      }
+    }
+  )
+
+  it('clears prior session state on disconnect so a subsequent connect re-identifies via /gateway/bot', async () => {
     const adapter = createAdapter()
     try {
       await adapter.connect()
       const ws1 = sockets[0]
       ws1.open()
-      ws1.receive({ op: 10, d: { heartbeat_interval: 30_000 } })
-      ready(ws1)
+      ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      ws1.receive({
+        op: 0,
+        t: 'READY',
+        s: 42,
+        d: {
+          session_id: 'old-session',
+          resume_gateway_url: 'wss://resume-edge.example',
+          user: { id: 'bot', username: 'test-bot' },
+          application: { id: 'application' }
+        }
+      })
+      expect(adapter.connected).toBe(true)
 
-      await vi.advanceTimersByTimeAsync(15_000)
-      expect(ws1.frames.filter((frame) => frame.op === 1)).toHaveLength(1)
+      await adapter.disconnect()
+      mockNetFetch.mockClear()
+      mockWebSocket.mockClear()
 
-      ws1.frames = []
-      ws1.close(4004, 'Authentication failed')
-      const closeSpy = vi.spyOn(ws1, 'close')
-      expect(adapter.connected).toBe(false)
+      await adapter.connect()
+      expect(mockNetFetch).toHaveBeenCalledWith('https://discord.com/api/v10/gateway/bot', expect.any(Object))
+      expect(mockWebSocket).toHaveBeenCalledWith('wss://gateway.example?v=10&encoding=json')
+      const ws2 = sockets[1]
+      ws2.open()
+      ws2.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      expect(ws2.frames.filter((frame) => frame.op === 2)).toHaveLength(1)
+      expect(ws2.frames.filter((frame) => frame.op === 6)).toEqual([])
+    } finally {
+      await adapter.disconnect()
+    }
+  })
 
-      await vi.advanceTimersByTimeAsync(120_000)
-      expect(sockets).toHaveLength(1)
-      expect(ws1.frames.filter((frame) => frame.op === 1)).toEqual([])
-      expect(closeSpy).not.toHaveBeenCalled()
+  it.each(['close', 'timeout'])('falls back to /gateway/bot on resume edge %s before RESUMED', async (failure) => {
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      const ws1 = sockets[0]
+      ws1.open()
+      ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      ws1.receive({
+        op: 0,
+        t: 'READY',
+        s: 42,
+        d: {
+          session_id: 'live-session',
+          resume_gateway_url: 'wss://resume-edge.example',
+          user: { id: 'bot', username: 'test-bot' },
+          application: { id: 'application' }
+        }
+      })
+
+      mockNetFetch.mockClear()
+      mockWebSocket.mockClear()
+      // Resumable drop -> first reconnect tries resume_gateway_url.
+      ws1.close(1006, 'network drop')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(mockWebSocket).toHaveBeenLastCalledWith('wss://resume-edge.example?v=10&encoding=json')
+
+      // Regional resume_gateway_url fails before RESUMED -> next reconnect falls back to /gateway/bot.
+      const edge = sockets[1]
+      if (failure === 'timeout') {
+        const closeSpy = vi.spyOn(edge, 'close')
+        edge.open()
+        edge.receive({ op: 10, d: { heartbeat_interval: 1_000 } })
+        expect(edge.frames.some((frame) => frame.op === 6)).toBe(true)
+        await vi.advanceTimersByTimeAsync(1_500)
+        expect(closeSpy).toHaveBeenCalledWith(4000, 'Heartbeat timeout')
+      } else {
+        edge.close(1006, 'resume edge unreachable')
+      }
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(mockNetFetch).toHaveBeenCalledWith('https://discord.com/api/v10/gateway/bot', expect.any(Object))
+      expect(mockWebSocket).toHaveBeenLastCalledWith('wss://gateway.example?v=10&encoding=json')
+      const ws3 = sockets[2]
+      ws3.open()
+      ws3.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      expect(ws3.frames.filter((frame) => frame.op === 6)).toEqual([
+        { op: 6, d: { token: 'token', session_id: 'live-session', seq: 42 } }
+      ])
     } finally {
       await adapter.disconnect()
     }
