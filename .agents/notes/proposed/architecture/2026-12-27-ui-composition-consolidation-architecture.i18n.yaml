@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-27-ui-composition-consolidation-architecture.md
+2026-12-27-ui-composition-consolidation-architecture.md: 56dbb296d48491e20a18b17fc26718d6acb14b33
+2026-12-27-ui-composition-consolidation-architecture.zh.md: 363801792dc95bdb02b31750546dc4647f7ac436
