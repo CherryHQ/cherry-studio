@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
-import { Button, Checkbox, ConfirmDialog, ControlRow, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -46,7 +46,7 @@ import PermissionRequestComposer, {
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
-import { useCache, useSharedCache } from '@renderer/data/hooks/useCache'
+import { useCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
@@ -270,15 +270,9 @@ const AgentChat = ({
   const showIdentityCapsule = useMessageHeadersHidden() && !minimalHome
   const [sessionDisplayMode] = usePreference('agent.session.display_mode')
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
-  const [skipModelSwitchConfirmationsForAppRun, setSkipModelSwitchConfirmationsForAppRun] = useSharedCache(
-    'agent.model_switch_confirmation.skipped'
-  )
   const currentSessionId = conversationBootstrap.session?.id
   const [citationPanelState, setCitationPanelState] = useState<CitationPanelState | null>(null)
   const [shouldMountCitationsPanel, setShouldMountCitationsPanel] = useState(false)
-  const [modelSwitchTarget, setModelSwitchTarget] = useState<ModelSwitchTarget>()
-  const [modelSwitchConfirmOpen, setModelSwitchConfirmOpen] = useState(false)
-  const [skipModelSwitchConfirmation, setSkipModelSwitchConfirmation] = useState(false)
   const [sessionAgentChanging, setSessionAgentChanging] = useState(false)
 
   const sessionSnapshot = conversationBootstrap.session
@@ -395,8 +389,8 @@ const AgentChat = ({
     runtime.uiMessages.length === 0
   )
   const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
-  const agentTriggerMode =
-    sidebarOpen && sessionDisplayMode === 'agent' ? 'hidden' : isEmptyConversation ? 'selector' : 'edit'
+  const visibleAgentTriggerMode = !sessionSnapshot?.deletedAt && !onStartNewTaskConversation ? 'selector' : 'edit'
+  const agentTriggerMode = sidebarOpen && sessionDisplayMode === 'agent' ? 'hidden' : visibleAgentTriggerMode
   const runAfterFileNavigation = useCallback(
     (transition: () => void) => {
       if (requestFileNavigation) {
@@ -429,23 +423,14 @@ const AgentChat = ({
   const handleAgentModelChange = useCallback(
     async (nextModel?: Model, updateAgentDefault = false) => {
       if (!sessionSnapshot || !activeAgent || !nextModel || nextModel.id === activeModel?.id) return
-      const target = { sessionId: sessionSnapshot.id, agentId: activeAgent.id, model: nextModel, updateAgentDefault }
-      if (!isEmptyConversation && !skipModelSwitchConfirmationsForAppRun) {
-        setModelSwitchTarget(target)
-        setSkipModelSwitchConfirmation(false)
-        setModelSwitchConfirmOpen(true)
-        return
-      }
-      await applyModelSwitch(target)
+      await applyModelSwitch({
+        sessionId: sessionSnapshot.id,
+        agentId: activeAgent.id,
+        model: nextModel,
+        updateAgentDefault
+      })
     },
-    [
-      activeAgent,
-      activeModel?.id,
-      applyModelSwitch,
-      isEmptyConversation,
-      sessionSnapshot,
-      skipModelSwitchConfirmationsForAppRun
-    ]
+    [activeAgent, activeModel?.id, applyModelSwitch, sessionSnapshot]
   )
   const handleAgentModelSelect = useCallback(
     (nextModel?: Model) => handleAgentModelChange(nextModel, true),
@@ -710,6 +695,7 @@ const AgentChat = ({
     )
     center = <ConversationCenterState state="empty" />
   } else {
+    const isAgentSwitchDisabled = runtime.isPending || runtime.editBusy || Boolean(runtime.editing)
     const identityProps = {
       agent: activeAgent ?? undefined,
       localSessionId: sessionSnapshot.id,
@@ -718,6 +704,9 @@ const AgentChat = ({
       selectModelLabel: t('button.select_model'),
       selectWorkspaceLabel: t('agent.session.workspace_selector.placeholder'),
       shouldAutoSelectCreatedAgent: true,
+      agentChanging: sessionAgentChanging,
+      agentDisabled: isAgentSwitchDisabled,
+      agentDisabledTooltip: isAgentSwitchDisabled ? t('agent.session.agent_switch_disabled_busy') : undefined,
       canChangeModel: true,
       showModelControl: false,
       hideWorkspace: true,
@@ -732,7 +721,7 @@ const AgentChat = ({
           {({ iconOnly, nameRef }) => (
             <AgentConversationControls
               {...identityProps}
-              agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
+              agentTriggerMode={visibleAgentTriggerMode}
               side="bottom"
               iconOnly={iconOnly}
               agentNameRef={nameRef}
@@ -857,48 +846,6 @@ const AgentChat = ({
     <>
       <AgentChatLayout {...layoutProps} />
       <ResourceEditDialogEventHost />
-      <ConfirmDialog
-        open={modelSwitchConfirmOpen}
-        onOpenChange={setModelSwitchConfirmOpen}
-        title={t('agent.session.model_switch_confirm.title', { model: modelSwitchTarget?.model.name ?? '' })}
-        description={
-          modelSwitchTarget?.updateAgentDefault
-            ? t('agent.session.model_switch_confirm.description_with_default')
-            : t('agent.session.model_switch_confirm.description')
-        }
-        content={
-          <ControlRow
-            as="div"
-            control={
-              <Checkbox
-                id="skip-model-switch-confirmation"
-                size="sm"
-                checked={skipModelSwitchConfirmation}
-                onCheckedChange={(checked) => setSkipModelSwitchConfirmation(checked === true)}
-              />
-            }>
-            <label htmlFor="skip-model-switch-confirmation" className="cursor-pointer text-foreground">
-              {t('agent.session.model_switch_confirm.skip_for_app_run')}
-            </label>
-          </ControlRow>
-        }
-        confirmText={t('agent.session.model_switch_confirm.confirm')}
-        cancelText={t('common.cancel')}
-        onConfirm={async () => {
-          if (
-            !sessionSnapshot ||
-            !modelSwitchTarget ||
-            modelSwitchTarget.sessionId !== sessionSnapshot.id ||
-            modelSwitchTarget.agentId !== sessionSnapshot.agentId ||
-            modelSwitchTarget.model.id === activeModel?.id
-          ) {
-            return
-          }
-          if ((await applyModelSwitch(modelSwitchTarget)) && skipModelSwitchConfirmation) {
-            setSkipModelSwitchConfirmationsForAppRun(true)
-          }
-        }}
-      />
     </>
   )
 }
@@ -975,6 +922,9 @@ const AgentChatSessionCenter = ({
   const profile = useProfilePaneToggle()
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
+  useEffect(() => {
+    setLocalRestoreUnavailable(undefined)
+  }, [activeAgent?.id, activeAgent?.type])
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
 
@@ -986,7 +936,6 @@ const AgentChatSessionCenter = ({
       environmentBarData.provisioners
     )
   }, [environmentBarData.provisioners, environmentBarData.workspaceId, session.id, userWorkspaceId])
-
   useEffect(() => {
     if (!userWorkspaceId || !isEmptyConversation || session.environmentId) return
     let cancelled = false
@@ -1002,7 +951,6 @@ const AgentChatSessionCenter = ({
       cancelled = true
     }
   }, [isEmptyConversation, session.environmentId, session.id, userWorkspaceId])
-
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const localCapabilities = localRuntime ? getLocalRuntimeCapabilities(localPresetId) : undefined
   const checkLocalRestore = !!onStartNewTaskConversation && localCapabilities?.supportsSessionRestoreCheck === true
