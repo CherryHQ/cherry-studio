@@ -1035,7 +1035,8 @@ const openAIFetcher: ModelFetcher = {
     warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
-        .filter((m) => isSupportedOpenAIModel(m.id))
+        // The OpenAI preset can point at a compatible host, whose catalog declares outputs too.
+        .filter((m) => isSupportedOpenAIModel(m.id) && !isDecisionOnlyOpenAIModel(m))
         .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
     )
   }
