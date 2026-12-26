@@ -6637,6 +6637,7 @@
   "settings.model": "기본 모델",
   "settings.models.add.add_model": "모델 추가",
   "settings.models.add.capabilities.label": "모델 기능",
+  "settings.models.add.catalog_defaults": "직접 변경하지 않으면 각 모델에 카탈로그의 분류가 적용됩니다.",
   "settings.models.add.context_window.label": "컨텍스트 창",
   "settings.models.add.context_window.placeholder": "예: 128000",
   "settings.models.add.endpoint_type.label": "엔드포인트 유형",

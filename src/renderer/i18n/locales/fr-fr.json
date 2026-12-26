@@ -6638,6 +6638,7 @@
   "settings.model": "Modèle par défaut",
   "settings.models.add.add_model": "Ajouter un modèle",
   "settings.models.add.capabilities.label": "Capacités du modèle",
+  "settings.models.add.catalog_defaults": "Chaque modèle hérite de la classification du catalogue, sauf si vous la modifiez.",
   "settings.models.add.context_window.label": "Fenêtre de contexte",
   "settings.models.add.context_window.placeholder": "p. ex. 128 000",
   "settings.models.add.endpoint_type.label": "Type de point d'extrémité",

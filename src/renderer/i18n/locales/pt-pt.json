@@ -6638,6 +6638,7 @@
   "settings.model": "Modelo padrão",
   "settings.models.add.add_model": "Adicionar modelo",
   "settings.models.add.capabilities.label": "Capacidades do Modelo",
+  "settings.models.add.catalog_defaults": "Cada modelo herda a classificação do catálogo, a menos que a altere.",
   "settings.models.add.context_window.label": "Janela de contexto",
   "settings.models.add.context_window.placeholder": "por exemplo, 128000",
   "settings.models.add.endpoint_type.label": "Tipo de Endpoint",

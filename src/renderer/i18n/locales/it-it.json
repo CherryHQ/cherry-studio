@@ -6638,6 +6638,7 @@
   "settings.model": "Modello predefinito",
   "settings.models.add.add_model": "Aggiungi modello",
   "settings.models.add.capabilities.label": "Funzionalità del modello",
+  "settings.models.add.catalog_defaults": "Ogni modello eredita la classificazione del catalogo, a meno che tu non la modifichi.",
   "settings.models.add.context_window.label": "Finestra di contesto",
   "settings.models.add.context_window.placeholder": "ad es. 128000",
   "settings.models.add.endpoint_type.label": "Tipo di endpoint",

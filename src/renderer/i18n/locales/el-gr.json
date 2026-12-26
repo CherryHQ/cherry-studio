@@ -6638,6 +6638,7 @@
   "settings.model": "Πρόεδρος Υπηρεσίας",
   "settings.models.add.add_model": "Προσθήκη μοντέλου",
   "settings.models.add.capabilities.label": "Δυνατότητες Μοντέλου",
+  "settings.models.add.catalog_defaults": "Κάθε μοντέλο διατηρεί την ταξινόμηση του καταλόγου, εκτός αν την αλλάξετε.",
   "settings.models.add.context_window.label": "Παράθυρο περιβάλλοντος",
   "settings.models.add.context_window.placeholder": "π.χ. 128000",
   "settings.models.add.endpoint_type.label": "Τύπος endpoint",

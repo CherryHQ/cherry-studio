@@ -6735,6 +6735,7 @@
   "settings.model": "Domyślny model",
   "settings.models.add.add_model": "Dodaj model",
   "settings.models.add.capabilities.label": "Możliwości modelu",
+  "settings.models.add.catalog_defaults": "Każdy model dziedziczy klasyfikację z katalogu, chyba że ją zmienisz.",
   "settings.models.add.context_window.label": "Okno kontekstu",
   "settings.models.add.context_window.placeholder": "np. 128000",
   "settings.models.add.endpoint_type.label": "Typ punktu końcowego",

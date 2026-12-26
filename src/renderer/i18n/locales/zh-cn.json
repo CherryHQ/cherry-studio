@@ -6638,6 +6638,7 @@
   "settings.model": "默认模型",
   "settings.models.add.add_model": "添加模型",
   "settings.models.add.capabilities.label": "模型能力",
+  "settings.models.add.catalog_defaults": "未修改时，每个模型会自动沿用模型目录中的分类。",
   "settings.models.add.context_window.label": "上下文窗口",
   "settings.models.add.context_window.placeholder": "例如 128000",
   "settings.models.add.endpoint_type.label": "端点类型",

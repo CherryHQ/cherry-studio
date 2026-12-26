@@ -6638,6 +6638,7 @@
   "settings.model": "Modelo predeterminado",
   "settings.models.add.add_model": "Agregar modelo",
   "settings.models.add.capabilities.label": "Capacidades del modelo",
+  "settings.models.add.catalog_defaults": "Cada modelo hereda la clasificación del catálogo a menos que la cambies.",
   "settings.models.add.context_window.label": "Ventana de contexto",
   "settings.models.add.context_window.placeholder": "p.ej. 128000",
   "settings.models.add.endpoint_type.label": "Tipo de punto final",

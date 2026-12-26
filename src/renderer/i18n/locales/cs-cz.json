@@ -6642,6 +6642,7 @@
   "settings.model": "Výchozí model",
   "settings.models.add.add_model": "Přidat model",
   "settings.models.add.capabilities.label": "Schopnosti modelu",
+  "settings.models.add.catalog_defaults": "Pokud klasifikaci nezměníte, každý model ji převezme z katalogu.",
   "settings.models.add.context_window.label": "Kontextové okno",
   "settings.models.add.context_window.placeholder": "např. 128000",
   "settings.models.add.endpoint_type.label": "Typ koncového bodu",

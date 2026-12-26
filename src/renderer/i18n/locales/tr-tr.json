@@ -6638,6 +6638,7 @@
   "settings.model": "Varsayılan Model",
   "settings.models.add.add_model": "Model Ekle",
   "settings.models.add.capabilities.label": "Model Yetenekleri",
+  "settings.models.add.catalog_defaults": "Değiştirmediğiniz sürece her model katalogdaki sınıflandırmayı kullanır.",
   "settings.models.add.context_window.label": "Bağlam penceresi",
   "settings.models.add.context_window.placeholder": "ör. 128000",
   "settings.models.add.endpoint_type.label": "Uç Nokta Türü",

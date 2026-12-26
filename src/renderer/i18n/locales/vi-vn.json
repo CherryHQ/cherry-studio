@@ -6638,6 +6638,7 @@
   "settings.model": "Mô hình Mặc định",
   "settings.models.add.add_model": "Thêm Mô hình",
   "settings.models.add.capabilities.label": "Khả năng của mô hình",
+  "settings.models.add.catalog_defaults": "Mỗi mô hình sẽ dùng phân loại trong danh mục trừ khi bạn thay đổi.",
   "settings.models.add.context_window.label": "Kích thước cửa sổ ngữ cảnh",
   "settings.models.add.context_window.placeholder": "ví dụ: 128000",
   "settings.models.add.endpoint_type.label": "Loại Điểm Cuối",

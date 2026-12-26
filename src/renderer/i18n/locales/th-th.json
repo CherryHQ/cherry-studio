@@ -6638,6 +6638,7 @@
   "settings.model": "โมเดลเริ่มต้น",
   "settings.models.add.add_model": "เพิ่มโมเดล",
   "settings.models.add.capabilities.label": "ความสามารถโมเดล",
+  "settings.models.add.catalog_defaults": "หากคุณไม่เปลี่ยนการจัดประเภท แต่ละโมเดลจะใช้การจัดประเภทจากแค็ตตาล็อก",
   "settings.models.add.context_window.label": "หน้าต่างคอนเท็กซ์",
   "settings.models.add.context_window.placeholder": "เช่น 128000",
   "settings.models.add.endpoint_type.label": "ประเภทเอนด์พอยต์",

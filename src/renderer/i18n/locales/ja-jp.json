@@ -6638,6 +6638,7 @@
   "settings.model": "デフォルトモデル",
   "settings.models.add.add_model": "モデルを追加",
   "settings.models.add.capabilities.label": "モデルの機能",
+  "settings.models.add.catalog_defaults": "変更しない限り、各モデルにはカタログの分類が適用されます。",
   "settings.models.add.context_window.label": "コンテキストウィンドウ",
   "settings.models.add.context_window.placeholder": "例: 128000",
   "settings.models.add.endpoint_type.label": "エンドポイントタイプ",

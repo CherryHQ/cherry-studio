@@ -6736,6 +6736,7 @@
   "settings.model": "Модель по умолчанию",
   "settings.models.add.add_model": "Добавить модель",
   "settings.models.add.capabilities.label": "Возможности модели",
+  "settings.models.add.catalog_defaults": "Если не изменить классификацию, для каждой модели она будет взята из каталога.",
   "settings.models.add.context_window.label": "Контекстное окно",
   "settings.models.add.context_window.placeholder": "например, 128000",
   "settings.models.add.endpoint_type.label": "Тип конечной точки",

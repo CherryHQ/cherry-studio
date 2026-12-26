@@ -6638,6 +6638,7 @@
   "settings.model": "Default Model",
   "settings.models.add.add_model": "Add Model",
   "settings.models.add.capabilities.label": "Model Capabilities",
+  "settings.models.add.catalog_defaults": "Each model inherits its classification from the catalog unless you change it.",
   "settings.models.add.context_window.label": "Context window",
   "settings.models.add.context_window.placeholder": "e.g. 128000",
   "settings.models.add.endpoint_type.label": "Endpoint Type",

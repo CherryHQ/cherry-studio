@@ -6643,6 +6643,7 @@
   "settings.model": "Model implicit",
   "settings.models.add.add_model": "Adaugă model",
   "settings.models.add.capabilities.label": "Capacități Model",
+  "settings.models.add.catalog_defaults": "Fiecare model preia clasificarea din catalog dacă nu o modifici.",
   "settings.models.add.context_window.label": "Fereastră de context",
   "settings.models.add.context_window.placeholder": "de ex. 128000",
   "settings.models.add.endpoint_type.label": "Tip endpoint",

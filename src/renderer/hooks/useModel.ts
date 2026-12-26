@@ -240,6 +240,22 @@ export function useModelMutations() {
 
 // ─── Layer 3: Single-model lookups ────────────────────────────────────
 
+export function useResolvedProviderModel(
+  providerId: string | null | undefined,
+  modelId: string | null | undefined,
+  options?: { enabled?: boolean }
+) {
+  const { data, isLoading, error, refetch } = useQuery('/providers/:providerId/models:resolve', {
+    params: { providerId: providerId ?? '' },
+    query: { ids: modelId ?? '' },
+    enabled: Boolean(providerId && modelId) && (options?.enabled ?? true),
+    swrOptions: { keepPreviousData: false }
+  })
+  useDataChange('/providers/:providerId/models:resolve', () => void refetch())
+
+  return { resolvedModel: data?.[0] ?? null, isLoading, error }
+}
+
 /**
  * Single-model read backed by DataApi (`/models/:uniqueModelId*`). Returns
  * the canonical v2 {@link Model} shape; consumers that need a bare modelId

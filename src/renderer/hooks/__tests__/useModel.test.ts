@@ -7,7 +7,7 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { BulkUpdateModelItem } from '@shared/data/api/schemas/models'
 import { type UniqueModelId } from '@shared/data/types/model'
 
-import { useDefaultModel, useModelById, useModelMutations, useModels } from '../useModel'
+import { useDefaultModel, useModelById, useModelMutations, useModels, useResolvedProviderModel } from '../useModel'
 
 // ─── Mock data ────────────────────────────────────────────────────────
 const mockModel1: any = {
@@ -82,6 +82,44 @@ describe('useModels', () => {
     MockUseDataApiUtils.emitDataChange([{ endpoint: '/models', kind: 'projection' }])
 
     expect(refetch).toHaveBeenCalledOnce()
+  })
+})
+
+describe('useResolvedProviderModel', () => {
+  it('resolves the current provider ID and model ID and refreshes after a registry update', () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mockUseQuery.mockReturnValue({
+      data: [mockModel1],
+      isLoading: false,
+      isRefreshing: false,
+      error: undefined,
+      refetch,
+      mutate: vi.fn()
+    })
+    const { result } = renderHook(() => useResolvedProviderModel('openai', 'gpt-4o'))
+    expect(mockUseQuery).toHaveBeenLastCalledWith(
+      '/providers/:providerId/models:resolve',
+      expect.objectContaining({
+        params: { providerId: 'openai' },
+        query: { ids: 'gpt-4o' },
+        enabled: true
+      })
+    )
+    expect(result.current.resolvedModel).toEqual(mockModel1)
+    MockUseDataApiUtils.emitDataChange([{ endpoint: '/providers/:providerId/models:resolve', kind: 'projection' }])
+    expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { providerId: null, modelId: 'gpt-4o', enabled: true },
+    { providerId: 'openai', modelId: null, enabled: true },
+    { providerId: 'openai', modelId: 'gpt-4o', enabled: false }
+  ])('skips incomplete or disabled lookups with %o', ({ providerId, modelId, enabled }) => {
+    renderHook(() => useResolvedProviderModel(providerId, modelId, { enabled }))
+    expect(mockUseQuery).toHaveBeenLastCalledWith(
+      '/providers/:providerId/models:resolve',
+      expect.objectContaining({ enabled: false })
+    )
   })
 })
 
