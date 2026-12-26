@@ -1753,7 +1753,7 @@ export class AcpConnection extends LocalConnection {
     const model = this.session?.acp.model
     this.localSessionInfo.activeModel = model?.activeModel
     if (
-      this.contextUsageModel &&
+      this.contextUsageModel !== undefined &&
       model?.activeModel?.id !== undefined &&
       model.activeModel.id !== this.contextUsageModel
     ) {

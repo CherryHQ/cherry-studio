@@ -166,6 +166,12 @@ Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/composer-bound
 
 The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
 
+## Derived state
+
+`derived-state.mjs` rejects effect bodies that call a `useState` setter whose state was initialized from a prop when the effect depends on that prop, including components wrapped in `memo(...)`. Derive the value during render (for example `const active = activated || selected`) or reset the state with a `key`; keep `useEffect` for external synchronization. Existing occurrences are recorded in `derived-state-baseline.mjs`; remove entries when their owner migrates.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/derived-state.test.ts`.
+
 ## Tool media persistence boundary
 
 `tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:
