@@ -24,15 +24,16 @@ sources:
 
 ## Behavior
 
-Claude Code and Pi Durable support **Fork** on successful assistant messages with valid native checkpoints. Legacy replies without a native checkpoint remain ineligible; the operation never rebuilds native history from product messages.
+**Fork** is offered at every settled product message boundary: any placed assistant reply in `success`, `error`, or `paused` status, and any ready user input that is not a queued delivery, steer, or unplaced input. Pending assistant replies, non-final display slices, and non-ready user inputs remain unavailable. A user message hides Fork when no boundary applies; an assistant message shows the existing disabled reason.
 
-Local Agents do not implement native forks: **Edit and resend** is hidden, and **Fork** is disabled with an explanation. Backend requests report unsupported runtime capability separately from missing or incompatible checkpoints.
+When the selected boundary and every native context group in the retained prefix carry valid native checkpoints from a fork-capable runtime (Claude Code or Pi Durable), the operation uses the native runtime fork and binds the remapped checkpoints and resume token in the child. Otherwise — no checkpoint, a malformed or foreign checkpoint, a failed or paused reply, an unsupported runtime, or a native preparation error reporting missing, changed, corrupt, or unsupported history — the operation rebuilds the child from product messages: it copies the prefix with no native context or checkpoint, and the first submission resolves a fresh native context whose `handoffCutoffMessageId` seeds model-only reference history through `readSessionHistory`. Workspace, source-change, cancellation, and operation errors still fail with the existing cleanup and rollback path. Local Agents and other runtimes without a native fork always use the rebuild path. **Edit and resend** uses the same native-or-rebuild rule.
+
 The operation creates an independent Agent session containing the visible
-history through the selected turn and a native runtime resume reference.
+history through the selected boundary and, for native forks, a runtime resume reference.
 It does not start or interrupt the source connection. The source can continue
 appending later turns, and deleting it does not invalidate a published child.
 
-The selected assistant Run carries a `data-agent-session-fork` part containing only
+The selected message carries a `data-agent-session-fork` part containing only
 `sourceSessionId`. Its link opens the direct parent after checking it still exists;
 missing or trashed parents produce a frontend error. Forking again replaces inherited
 markers. The link stays at the copied boundary, with no backfill for existing forks.
@@ -87,15 +88,21 @@ queued tree ancestry cannot remove an earlier completed Run. It does not retain 
 prefix, existing sibling branches outside that subtree, and independent fork sessions remain unchanged.
 Desktop asks for confirmation when saving an edit, before changing displayed history or dispatching the replacement. Cancelling keeps the draft and original messages.
 Hiding or closing the originating view invalidates its pending confirmation, even if the same session is shown again before the dialog is answered.
-Native fork starts at the checkpoint before the edited input. Each new branch
+Native fork starts at the checkpoint before the edited input when that boundary is forkable. Each new branch
 has a native binding in `agent_session_context`, and N:M checkpoints live in
 `agent_session_context_checkpoint` keyed by `(context_id, message_id)` so remapped
 checkpoints belong to that binding without overwriting original prefix rows.
 
-For the first input, an empty prefix records a fresh intended native identity;
-Pi creates that context on dispatch. A nonempty prefix requires a valid native
-checkpoint from the preceding Run in execution order. In-Run steer inputs remain
-ineligible for editing. Editing is rejected while the session has unsettled work,
+Every ready user input is editable without a checkpoint requirement. When the preceding
+boundary lacks a usable native checkpoint, or a native preparation error reports missing,
+changed, corrupt, or unsupported history, the edit rebuilds instead: it reserves a fresh
+pending context whose handoff cutoff stops before the replacement input (the edited input
+itself for Claude Code and local runtimes; the retained parent for Pi Durable), stamps that
+context on the replacement input, and lets the first dispatch seed model-only reference
+history through `readSessionHistory`. Claude Code, Pi Durable, and local runtimes each
+reserve their runtime identity in the replacement transaction. Workspace, source-change,
+cancellation, and operation errors keep the existing failure and cleanup path.
+In-Run steer inputs remain ineligible for editing. Editing is rejected while the session has unsettled work,
 including outgoing cross-session deliveries. Inputs accepted inside a Run cannot use its final
 checkpoint as their preceding edit boundary. Failed preparation or publication preserves the original tree.
 Eligibility and native preparation share the resolver's edit resolution. Steer and
@@ -103,7 +110,7 @@ known unplaced inputs cannot produce an edit plan. Withdrawn inputs cannot suppl
 the preceding checkpoint. Product replacement consumes the read phase's opaque,
 readonly edit plan with its captured history version; a changed version rejects
 publication before any parent links or messages change. Unchanged links are not written.
-Pi Durable noninitial edits publish the native fork's allocated product context identity and remapped checkpoints in the replacement input transaction. The pending assistant resumes that reservation even before native input admission. First-input edits reserve a fresh empty backend/context and create native storage only on dispatch. Native numeric IDs are local to a store, so publication and recovery check the exact context rather than matching an unrelated backend's token.
+Pi Durable native edits publish the native fork's allocated product context identity and remapped checkpoints in the replacement input transaction; rebuilt edits reserve a fresh backend/context with pending handoff and create native storage on dispatch. The pending assistant resumes that reservation even before native input admission. Native numeric IDs are local to a store, so publication and recovery check the exact context rather than matching an unrelated backend's token.
 
 After publication, Pi Durable can reclaim discarded native history without changing the committed edit. It limits an active root only when a same-session replacement descends from it, no selectable head needs it, and valid checkpoints and surviving inputs establish a safe boundary. Independent forks can extend that boundary. Trashed sessions, pending contexts, child archives and roots with insufficient evidence retain their history. A failed rebuild leaves the original binding available for retry.
 Neither edit/resend nor branch selection restores workspace files.
@@ -118,12 +125,13 @@ that branch's native context. An idle connection on another branch is closed
 before connecting; an active connection prevents a cross-branch send.
 
 Claude Code **Edit and resend** reserves the replacement's native identity in the same
-transaction as its input. Editing the first input starts an empty native
-session under that reserved identity in the backend captured before the original
-reply is removed. Startup resumes only a verified native
-history token from the captured branch; an allocated identity alone is not proof
-that native history exists. Other edits publish their verified native fork before
-startup, and switching the UI selection does not change the captured branch.
+transaction as its input. A rebuilt edit reserves a pending context with the edited input
+as its handoff cutoff and the provider's resolved config directory (the user's CLI-login
+directory for external CLI providers) when no existing Claude branch is available.
+Startup resumes only a verified native history token from the captured branch; an
+allocated identity alone is not proof that native history exists. Other native edits
+publish their verified native fork before startup, and switching the UI selection does
+not change the captured branch.
 
 SQLite enforces that only roots have a null parent, and every non-root parent
 exists in the same Session. Deleting a message with children requires reparenting
@@ -190,11 +198,13 @@ coordinates runtime and filesystem operations in addition to SQLite writes.
    `agent_session_context_checkpoint` (`PRIMARY KEY (context_id, message_id)`,
    `ON DELETE CASCADE`). If checkpoint validation or checkpoint persistence fails,
    the completed answer is still saved without it.
-3. Fork reads the selected product prefix and its context bindings. The selected
-   message must be a successful assistant turn whose owning context is `active` and
-   has a checkpoint in `agent_session_context_checkpoint` matching the Agent's runtime
-   (`reclaimable` or unanchored contexts report `legacy_history`). Pending deliveries
-   and excluded message IDs are omitted. Prefix grouping resolves directly by
+3. Fork reads the selected product prefix and its context bindings. A valid native
+   checkpoint on the selected boundary and the retained prefix's context groups selects
+   native fork; a missing, malformed, foreign, or unsupported checkpoint, a failed or
+   paused reply, or a native readiness error reporting missing, changed, corrupt, or
+   unsupported history selects rebuild from product messages. Pending/streaming rows,
+   excluded message IDs, non-consumed cross-session deliveries (including failed ones),
+   and withdrawn paused user inputs are omitted. Prefix grouping resolves directly by
    `message.contextId`, so a prefix can span several contexts after `/clear` or lazy
    runtime cutovers (see [Agent Session Architecture](./agent-session-architecture.md)).
 4. The coordinator prepares the workspace and a staging directory per context.
@@ -206,11 +216,13 @@ coordinates runtime and filesystem operations in addition to SQLite writes.
    filesystem identity before returning control. Providers checkpoint changes
    to rollback state as they acquire resources. The reservation lasts through
    publication or rollback.
-   The existing adapter forks each context at its last retained checkpoint and returns
-   that context's independent resume reference, remapped checkpoints, and artifacts.
-   Every context is prepared before any native artifact is published.
+   On the native path, the existing adapter forks each context at its last retained
+   checkpoint and returns that context's independent resume reference, remapped
+   checkpoints, and artifacts. Every context is prepared before any native artifact is
+   published. On the rebuild path, no native context is prepared; the first submission
+   creates a fresh native context whose handoff cutoff seeds model-only reference history.
 5. The coordinator clones visible messages with new IDs, remaps their anchors,
-   strips execution state and statistics, and publishes the native artifacts.
+   strips execution state and statistics, and publishes any native artifacts.
 6. `DbService.withWriteTx` rechecks the source prefix, captured context bindings,
    backend locators, Agent, workspace, and session model override, then creates the child,
    messages and per-segment context bindings atomically. For a provisioned target,
@@ -223,10 +235,11 @@ coordinates runtime and filesystem operations in addition to SQLite writes.
 Copied contexts retain separate native histories. Only the context at the selected
 boundary resumes on the next send; earlier model context is not reintroduced after
 `/clear`. Historical edits and further forks remain available in either segment,
-including after the source conversation and its native files are removed. An in-place
-edit forks only the predecessor's context and maps only that context's checkpoints;
-earlier contexts stay with the same product session. A later failure compensates
-all artifacts prepared or published by the operation.
+including after the source conversation and its native files are removed. A native
+in-place edit forks only the predecessor's context and maps only that context's
+checkpoints; a rebuilt edit reserves a fresh pending context with reference history
+instead. Earlier contexts stay with the same product session. A later failure
+compensates all artifacts prepared or published by the operation.
 
 The public checkpoint envelope knows only `runtime`; all other checkpoint fields
 are opaque to the host and data layer. Native schemas live in each adapter's
@@ -241,21 +254,23 @@ The single-message GET looks up the addressed row directly. Both handlers use
 from `AgentSessionForkService` and apply the shared fork-domain rules. Ordinary
 `AgentSessionMessageService.listSessionMessages()` reads neither compute these actions nor
 accept runtime callbacks. Raw anchors stay in Main.
-Fork requires a successful native-backed assistant boundary; editing requires either
-the first input or such a boundary immediately before the input. The renderer
-uses these decisions without receiving the private anchor. Missing edit parents and
-delivery inputs are ineligible. Listing opens no native
-files or runtime connections. A file removed after listing still causes an explicit
-execution-time failure.
+Fork is offered for any placed assistant reply that is not pending and any ready user
+input; editing is offered for any ready user input. Neither requires a native checkpoint:
+Main prefers a valid checkpoint and otherwise rebuilds from product history. The renderer
+uses these decisions without receiving the private anchor. Pending assistant replies,
+withdrawn or non-ready user inputs, steers, and delivery inputs are ineligible. Listing
+opens no native files or runtime connections. A file removed after listing still causes
+an explicit execution-time failure.
 
 When Claude resets its native session, Main prepares the successor binding from
 the current product head before switching the active handle and context. Old
 session controls and results cannot replace the successor checkpoint.
 
 Fork publication uses existing session/message tables and native context bindings,
-without an `app_state` fork record. Cherry does not
-generate a summary, reconstruct model context from UI messages, or apply Chat
-compression settings to Agent forks.
+without an `app_state` fork record. Cherry does not generate a summary or apply Chat
+compression settings to Agent forks. When native history is unavailable, rebuild seeds
+model-only reference history from settled product messages on first submission; it does
+not restore workspace files or native-only compaction and subagent state.
 
 Legacy DeepSeek imports that prepared native history retain their native entry IDs. When reading such a Fork/Edit prefix, `AgentSessionMessageService` rebases their conversation ID to the selected product branch's native conversation in the same backend. This preserves the corresponding ancestor path without a quadratic checkpoint map. Current imports create no historical native checkpoints; answers produced after continuation use normal runtime checkpoints.
 
@@ -310,10 +325,11 @@ Pi lineage snapshots. These are not discarded as temporary files on success.
 Normal session resume uses the persisted native resume token; startup resource
 recovery handles incomplete publication, not missing harness history.
 
-Missing anchors (`legacy_history`), unsupported checkpoints, missing or corrupt
-native history, and changed source/workspace data produce explicit fork errors.
-For an unflushed Claude transcript, retry after the runtime writes it. There is no
-UI-history import or empty-session fallback when native history is unavailable.
+Missing anchors (`legacy_history`), unsupported checkpoints, and missing or corrupt
+native history select the rebuild path for user forks and edits. Workspace, source-change,
+cancellation, and operation errors still fail explicitly. For an unflushed Claude transcript,
+retry after the runtime writes it. Task runs with no forkable reply or a failed fork start
+fresh in the bound workspace and record the reason in the run audit.
 
 ## Related references
 

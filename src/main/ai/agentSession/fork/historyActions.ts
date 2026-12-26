@@ -4,7 +4,7 @@ import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 
 type CheckpointReader = Pick<AgentSessionRuntimeDriver, 'type' | 'isForkCheckpoint'>
-type HistoryBoundary = Omit<RunHistoryBoundary, 'id'> & { id?: string }
+type HistoryBoundary = Omit<RunHistoryBoundary, 'id'> & { id?: string; edit?: RunEditResolution }
 
 export function resolveForkBoundary(
   driver: AgentSessionRuntimeDriver | undefined,
@@ -39,15 +39,25 @@ export function inspectForkBoundary(
   return { reason: null, anchor: anchor.data }
 }
 
-export function getEditFailure(
-  driver: CheckpointReader | undefined,
-  edit: RunEditResolution
-): AgentSessionHistoryActions['edit'] {
-  if (edit.kind === 'invalid') return 'invalid_target'
-  if (driver && !driver.isForkCheckpoint) return 'runtime_unsupported'
-  if (edit.kind !== 'ready' || !driver || !edit.boundary) return 'checkpoint_unsupported'
-  const boundary = edit.boundary
-  if (boundary.role === 'root' || inspectForkBoundary(driver, boundary).reason === null) return null
-  if (edit.contextId && edit.contextId !== boundary.contextId) return null
-  return 'checkpoint_unsupported'
+/**
+ * Whether the message menu may offer Fork at this boundary. Any settled assistant
+ * message and any ready user input can fork: a valid native checkpoint uses the
+ * runtime fork, otherwise the child session rebuilds its model context from product
+ * history on first submission.
+ */
+export function inspectForkAvailability(
+  boundary: HistoryBoundary
+): { reason: null } | { reason: NonNullable<AgentSessionHistoryActions['fork']> } {
+  if (boundary.role === 'user') {
+    return boundary.edit?.kind === 'ready' && boundary.edit.boundary !== null
+      ? { reason: null }
+      : { reason: 'not_turn_boundary' }
+  }
+  if (boundary.role !== 'assistant' || boundary.status === 'pending') return { reason: 'not_turn_boundary' }
+  return { reason: null }
+}
+
+/** Any ready user input is editable; native checkpoints are preferred, not required. */
+export function getEditFailure(edit: RunEditResolution): AgentSessionHistoryActions['edit'] {
+  return edit.kind === 'ready' && edit.boundary !== null ? null : 'invalid_target'
 }

@@ -21,8 +21,8 @@ async function readForkTip(sessionId: string, t: TFunction) {
     }
   )
   const tip = page.items[0]
-  // Never silently discard the last turn by falling back to an older checkpoint.
-  if (!tip || tip.role !== 'assistant' || tip.status !== 'success' || tip.historyActions?.fork !== null) {
+  // Never silently discard the last turn by falling back to an older message.
+  if (!tip || tip.historyActions?.fork !== null) {
     throw new Error(agentSessionForkReasonLabel(t, tip?.historyActions?.fork ?? 'not_turn_boundary'))
   }
   return tip.id

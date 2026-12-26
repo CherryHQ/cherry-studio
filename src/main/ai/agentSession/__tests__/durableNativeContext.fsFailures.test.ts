@@ -22,6 +22,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 
 import {
   createDurableBackend,
+  isDurableStoreDefect,
   openDurableStorage,
   prepareDurableRoot,
   probeDurableStoreFile,
@@ -509,6 +510,11 @@ describe('durable publication and recovery filesystem handling', () => {
       await rebuilt.storage.close(BACKGROUND_CONTEXT)
     }
     expect(fs.readFileSync(`${target}-wal`)).toEqual(walBytes)
+  })
+
+  it('classifies a missing durable document base revision as a store defect', () => {
+    expect(isDurableStoreDefect(new Error('Document 42 is missing a required base'))).toBe(true)
+    expect(isDurableStoreDefect(new Error('unrelated internal error'))).toBe(false)
   })
 
   it('distinguishes missing, non-file, present, and inaccessible states in probeDurableStoreFile', () => {

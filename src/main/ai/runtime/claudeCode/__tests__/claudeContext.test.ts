@@ -268,3 +268,38 @@ it('rebuilds a missing Claude edit branch against pre-edit settled history inste
   expect(rebuiltTurn1.handoffStatus).toBe('none')
   expect(prepareClaudeBranch(sTurn1, '/test/claude', undefined, turn1.pending.id, true).id).toBe(rebuiltTurn1.id)
 })
+
+it('reserves a rebuild edit context in the caller-resolved configDir when no Claude branch exists', () => {
+  const edited = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited with external CLI' }] } }
+  })
+  const nativeId = randomUUID()
+  const reserved = application.get('DbService').withWriteTx((tx) => {
+    const value = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId, undefined, '/Users/test/.claude')
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], value.id)
+    return value
+  })
+  expect(reserved.runtimeMeta).toEqual({ configDir: '/Users/test/.claude' })
+})
+
+it('reserves a rebuild edit context from the default config dir when no Claude branch exists', () => {
+  const edited = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited without prior Claude history' }] } }
+  })
+  const nativeId = randomUUID()
+  const reserved = application.get('DbService').withWriteTx((tx) => {
+    const value = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], value.id)
+    return value
+  })
+  expect(reserved).toMatchObject({
+    status: 'pending',
+    nativeThreadId: nativeId,
+    handoffCutoffMessageId: edited.id,
+    handoffStatus: 'pending'
+  })
+  expect(reserved.runtimeMeta?.configDir).toBe(application.getPath('feature.agents.claude.root'))
+  expect(messages.getSessionMessage(sessionId, edited.id).data).toBeTruthy()
+})

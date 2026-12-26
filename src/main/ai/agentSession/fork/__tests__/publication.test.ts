@@ -6,7 +6,7 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq, ne } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -33,8 +33,11 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
+import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import { inspectTurnBranchTx, resolveExecutionTransition } from '@main/ai/agentSession/threadOwnership'
+import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
-import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
+import { allocateDurableBackendTx, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle'
@@ -637,7 +640,7 @@ describe('Agent fork publication', () => {
     )
   })
 
-  it('rejects unsupported runtimes without blaming missing checkpoints or changing history', async () => {
+  it('rebuilds a child when the runtime cannot fork natively', async () => {
     const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
     runtimeDriverRegistry.register({ ...driver, fork: undefined })
     agentSessionMessageService.saveMessage({
@@ -653,27 +656,115 @@ describe('Agent fork publication', () => {
       sessionId,
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Question' }] } }
     })
-    const before = agentSessionMessageService.listSessionMessages(sessionId).items
     const operations = new AgentSessionForkOperations()
-    await expect(operations.fork(sessionId, messageId)).rejects.toMatchObject({ reason: 'runtime_unsupported' })
-    const target = {
-      messageId: user.id,
-      version: agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, user.id).version
+    const childId = await operations.fork(sessionId, messageId)
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBeNull()
+    const child = agentSessionMessageService.listSessionMessages(childId).items
+    expect(child.map((row) => row.role)).toEqual(['assistant'])
+    expect(child[0].data.parts).toEqual([
+      { type: 'text', text: 'Answer without a checkpoint' },
+      { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
+    ])
+    expect(
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, child[0].id)).get()
+        ?.contextId
+    ).toBeNull()
+    expect(
+      dbh.db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.sessionId, childId)).all()
+    ).toEqual([])
+    expect(agentSessionMessageService.listSessionMessages(sessionId).items.some((row) => row.id === user.id)).toBe(true)
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(2)
+  })
+
+  it('rebuilds a failed assistant reply from product history when native fork is unavailable', async () => {
+    let nativeForkCalled = false
+    beforeForkResult = async () => {
+      nativeForkCalled = true
     }
-    await expect(
-      operations.edit(
-        sessionId,
-        target,
-        async () => {
-          throw new Error('Must not close the source')
-        },
-        () => {
-          throw new Error('Must not rewrite history')
-        }
-      )
-    ).rejects.toMatchObject({ reason: 'runtime_unsupported' })
-    expect(agentSessionMessageService.listSessionMessages(sessionId).items).toEqual(before)
-    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const input = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: head,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Retry this' }] } }
+    })
+    const failed = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: input.id,
+      message: {
+        role: 'assistant',
+        status: 'error',
+        data: { parts: [{ type: 'text', text: 'Provider rate limited' }] }
+      }
+    })
+    const childId = await new AgentSessionForkOperations().fork(sessionId, failed.id)
+    expect(nativeForkCalled).toBe(false)
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBeNull()
+    const rows = agentSessionMessageService.listSessionMessages(childId).items.toReversed()
+    expect(rows.map((row) => row.role)).toEqual(['assistant', 'user', 'assistant'])
+    expect(rows.at(-1)?.data.parts).toEqual([
+      { type: 'text', text: 'Provider rate limited' },
+      { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
+    ])
+    for (const row of rows) {
+      const stored = dbh.db
+        .select({ contextId: agentSessionMessageTable.contextId })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, row.id))
+        .get()
+      expect(stored?.contextId).toBeNull()
+    }
+    expect(
+      dbh.db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.sessionId, childId)).all()
+    ).toEqual([])
+    const childHead = agentSessionMessageService.captureHead(childId)
+    const view = inspectTurnBranchTx(dbh.db, childId, childHead, 'pi-durable')
+    expect(view).toMatchObject({ kind: 'settled', hasVisibleHistory: true, branchContext: undefined })
+    const plan = resolveExecutionTransition({
+      target: { kind: 'pi-durable', agentId: 'fork-agent', agentUpdatedAt: '' },
+      branchContext: view.branchContext,
+      branchHead: view.settledHead,
+      hasVisibleHistory: view.hasVisibleHistory
+    })
+    expect(plan).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: childHead })
+    const next = agentSessionMessageService.saveMessage({
+      sessionId: childId,
+      parentId: childHead,
+      message: { role: 'user', status: 'pending', data: { parts: [{ type: 'text', text: 'Continue' }] } }
+    })
+    const cutoff = plan.kind === 'create_fresh' ? plan.handoffCutoffMessageId : null
+    const reserved = cutoff
+      ? agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId: childId,
+          runtimeKind: 'pi-durable',
+          durableStoreId: allocateDurableBackendTx(dbh.db).id,
+          nativeThreadId: 'native-child',
+          status: 'pending',
+          handoffCutoffMessageId: cutoff,
+          handoffStatus: 'pending',
+          projectionState: { referenceHistory: true }
+        })
+      : undefined
+    const reference = await readSessionHistory(childId, next.id, reserved?.id)
+    expect(reference?.[0]).toMatchObject({ type: 'text' })
+    const referenceText = reference?.[0]?.type === 'text' ? reference[0].text : ''
+    expect(referenceText).toContain('Provider rate limited')
+  })
+
+  it('forks a ready user input boundary into a rebuilt child ending at that input', async () => {
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const input = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: head,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Fork here' }] } }
+    })
+    const childId = await new AgentSessionForkOperations().fork(sessionId, input.id)
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBeNull()
+    const rows = agentSessionMessageService.listSessionMessages(childId).items.toReversed()
+    expect(rows.map((row) => row.role)).toEqual(['assistant', 'user'])
+    expect(rows.at(-1)?.data.parts).toEqual([
+      { type: 'text', text: 'Fork here' },
+      { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
+    ])
   })
 
   it.each(['commit', 'write failed', 'withdrawn'])(
@@ -931,6 +1022,116 @@ describe('Agent fork publication', () => {
     expect(dbh.db.select().from(agentWorkspaceTable).all()).toHaveLength(1)
   })
 
+  it('rebuilds a task-run fork when native preparation fails', async () => {
+    const taskId = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'Daily digest',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    }).id
+    beforeForkResult = async () => {
+      throw new AgentSessionForkError('history_missing')
+    }
+    const runId = await new AgentSessionForkOperations().fork(sessionId, messageId, {
+      taskId,
+      name: 'Daily digest'
+    })
+    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, runId)).get()).toMatchObject({
+      type: 'background',
+      taskId,
+      name: 'Daily digest'
+    })
+    expect(agentSessionMessageService.listSessionMessages(runId).items[0].data.parts?.[0]).toEqual({
+      type: 'text',
+      text: 'Preserved answer'
+    })
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(runId)).toBeNull()
+  })
+
+  it('rejects a withdrawn paused input and omits it from a later fork prefix', async () => {
+    const context = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(and(eq(agentSessionContextTable.sessionId, sessionId), eq(agentSessionContextTable.status, 'active')))
+      .get()!
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const paused = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: head,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'WITHDRAWN_TEXT' }] } }
+    })
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ status: 'paused' })
+      .where(eq(agentSessionMessageTable.id, paused.id))
+      .run()
+    await expect(new AgentSessionForkOperations().fork(sessionId, paused.id)).rejects.toMatchObject({
+      reason: 'source_missing'
+    })
+    const nextUser = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: paused.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Next question' }] } }
+    })
+    const reply = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: nextUser.id,
+      contextId: context.id,
+      runtimeAnchor: { checkpoint: durableCheckpoint('9') },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Kept reply' }] } }
+    })
+    const childId = await new AgentSessionForkOperations().fork(sessionId, reply.id)
+    const childTexts = agentSessionMessageService
+      .listSessionMessages(childId)
+      .items.flatMap((row) => row.data.parts?.filter((part) => part.type === 'text').map((part) => part.text) ?? [])
+    expect(childTexts).toContain('Kept reply')
+    expect(childTexts).not.toContain('WITHDRAWN_TEXT')
+  })
+
+  it('omits a failed cross-session delivery from a rebuilt fork prefix', async () => {
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const failed = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: head,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'FAILED_DELIVERY_SECRET' }] } }
+    })
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({
+        delivery: {
+          version: 1,
+          sender: { agentId: 'agent', sessionId: 'source-session' },
+          receiver: { agentId: 'agent', sessionId },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'Agent disabled' },
+          statusAt: '2026-12-27T00:00:00.000Z'
+        },
+        deliveryStatus: 'failed'
+      })
+      .where(eq(agentSessionMessageTable.id, failed.id))
+      .run()
+    const ordinary = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: failed.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Ordinary input' }] } }
+    })
+    const reply = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: ordinary.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Ordinary reply' }] } }
+    })
+    expect(findTaskRunForkPoint(sessionId)).toEqual({ messageId: reply.id })
+    const childId = await new AgentSessionForkOperations().fork(sessionId, reply.id)
+    const childTexts = agentSessionMessageService
+      .listSessionMessages(childId)
+      .items.flatMap((row) => row.data.parts?.filter((part) => part.type === 'text').map((part) => part.text) ?? [])
+    expect(childTexts).toContain('Ordinary reply')
+    expect(childTexts).not.toContain('FAILED_DELIVERY_SECRET')
+  })
+
   // AC2/AC3: catches a run forking an unsettled or checkpoint-less reply instead of the newest forkable one.
   it('finds the newest forkable reply for a task run', () => {
     const contextId = dbh.db
@@ -938,7 +1139,7 @@ describe('Agent fork publication', () => {
       .from(agentSessionContextTable)
       .where(eq(agentSessionContextTable.sessionId, sessionId))
       .get()!.id
-    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ messageId })
+    expect(findTaskRunForkPoint(sessionId)).toEqual({ messageId })
 
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -959,12 +1160,11 @@ describe('Agent fork publication', () => {
       sessionId,
       message: { role: 'assistant', status: 'error', data: { parts: [{ type: 'text', text: 'Failed' }] } }
     })
-    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ messageId: later.id })
+    expect(findTaskRunForkPoint(sessionId)).toEqual({ messageId: later.id })
 
     const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
     runtimeDriverRegistry.register({ ...driver, fork: undefined })
-    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ reason: 'runtime-unsupported' })
-    expect(findTaskRunForkPoint(sessionId, 'claude-code')).toEqual({ reason: 'runtime-unsupported' })
+    expect(findTaskRunForkPoint(sessionId)).toEqual({ messageId: later.id })
   })
 
   it('reports a conversation without a forkable reply', () => {
@@ -977,7 +1177,7 @@ describe('Agent fork publication', () => {
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Hi' }] } }
     })
 
-    expect(findTaskRunForkPoint(empty.id, 'pi-durable')).toEqual({ reason: 'no-forkable-reply' })
+    expect(findTaskRunForkPoint(empty.id)).toEqual({ reason: 'no-forkable-reply' })
   })
 
   it('cancels a prepared native fork without publishing a child or retaining owned resources', async () => {
@@ -1218,7 +1418,11 @@ describe('Agent fork publication', () => {
     expect(agentSessionMessageService.listSessionMessages(sessionId).items.map((row) => row.id)).toEqual([messageId])
   })
 
-  it('keeps later turns when the boundary before an edited message has no checkpoint', async () => {
+  it('rebuilds an edit when the boundary before an edited message has no checkpoint', async () => {
+    let nativeForkCalled = false
+    beforeForkResult = async () => {
+      nativeForkCalled = true
+    }
     dbh.db.update(agentSessionMessageTable).set({ data: {} }).where(eq(agentSessionMessageTable.id, messageId)).run()
     dbh.db
       .delete(agentSessionContextCheckpointTable)
@@ -1238,20 +1442,67 @@ describe('Agent fork publication', () => {
       messageId: tail[0].id,
       version: agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, tail[0].id).version
     }
-    await expect(
-      new AgentSessionForkOperations().edit(
-        sessionId,
-        target,
-        async () => {},
-        () => {}
-      )
-    ).rejects.toMatchObject({ reason: 'checkpoint_unsupported' })
+    const newId = await new AgentSessionForkOperations().edit(
+      sessionId,
+      target,
+      async () => {},
+      (tx, nativeSessionId) => {
+        const saved = agentSessionMessageService.saveMessagesTx(tx, {
+          sessionId,
+          messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited A' }] } }]
+        })[0]
+        const reserved = reserveDurableBranchTx(tx, sessionId, saved.id, nativeSessionId)
+        agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved.id], reserved.id)
+        return saved.id
+      }
+    )
+    expect(nativeForkCalled).toBe(false)
+    const rows = agentSessionMessageService.listSessionMessages(sessionId).items.toReversed()
+    expect(rows.map((row) => row.id)).toEqual([messageId, newId])
+    expect(rows.at(-1)?.data.parts).toEqual([{ type: 'text', text: 'Edited A' }])
+    expect(
+      agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row
+    ).toMatchObject({ status: 'pending', handoffStatus: 'pending', handoffCutoffMessageId: messageId })
+  })
+
+  it('falls back to a rebuilt edit when native history preparation fails', async () => {
+    beforeForkResult = async () => {
+      throw new AgentSessionForkError('history_changed')
+    }
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const input = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: head,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edit me' }] } }
+    })
+    const target = {
+      messageId: input.id,
+      version: agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, input.id).version
+    }
+    const newId = await new AgentSessionForkOperations().edit(
+      sessionId,
+      target,
+      async () => {},
+      (tx, nativeSessionId) => {
+        const saved = agentSessionMessageService.saveMessagesTx(tx, {
+          sessionId,
+          messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited' }] } }]
+        })[0]
+        const reserved = reserveDurableBranchTx(tx, sessionId, saved.id, nativeSessionId)
+        agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved.id], reserved.id)
+        return saved.id
+      }
+    )
     expect(
       agentSessionMessageService
         .listSessionMessages(sessionId)
         .items.toReversed()
         .map((row) => row.id)
-    ).toEqual([messageId, ...tail.map((row) => row.id)])
+    ).toEqual([messageId, newId])
+    expect(
+      agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row
+    ).toMatchObject({ status: 'pending', handoffStatus: 'pending', handoffCutoffMessageId: messageId })
+    expect(await readForkResources()).toEqual([])
   })
 
   it('replaces inherited links with the direct parent only at the new fork boundary', async () => {

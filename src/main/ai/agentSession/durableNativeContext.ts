@@ -32,7 +32,7 @@ const REQUIRED_DURABLE_TABLES = [
   'document_revisions'
 ] as const
 const STORE_DEFECT_MESSAGE_RE =
-  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match/i
+  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match|Document .* is missing a required base/i
 const logger = loggerService.withContext('durableNativeContext')
 
 export async function durableContextIdentity() {
@@ -108,6 +108,16 @@ function isStoreDefectError(error: unknown): boolean {
   if (matchesStoreDefect(error)) return true
   if (error && typeof error === 'object' && 'cause' in error) {
     return matchesStoreDefect((error as { cause?: unknown }).cause)
+  }
+  return false
+}
+
+/** Whether an error proves the durable SQLite file is unreadable as native history. */
+export function isDurableStoreDefect(error: unknown): boolean {
+  if (isStoreDefectError(error)) return true
+  for (let depth = 0; error instanceof Error && depth < 4; depth += 1) {
+    if ((error as Error & { i18nKey?: unknown }).i18nKey === DURABLE_DATABASE_ERROR_I18N_KEY) return true
+    error = error.cause
   }
   return false
 }

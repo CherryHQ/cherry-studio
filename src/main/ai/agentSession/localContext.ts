@@ -5,7 +5,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
@@ -229,6 +229,25 @@ export function localContext(
   const result = db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
   if (!db && detached) contexts.notifyReclaimable([detached])
   return result
+}
+
+/** Reserve a fresh local context for an edit that rebuilds its context from product history. */
+export function reserveLocalBranchTx(tx: DbOrTx, sessionId: string, agentId: string, anchorMessageId: string) {
+  const root = ensureAgentSessionRootTx(tx, sessionId)
+  const existing = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local').branchContext?.row
+  const providerId =
+    agentProviderService.getBindingTx(tx, agentId)?.providerId ??
+    (existing?.runtimeKind === 'local' ? existing.localProviderId : undefined)
+  if (!providerId) return undefined
+  const cutoff = anchorMessageId && anchorMessageId !== root ? anchorMessageId : null
+  return contexts.reserveBranchTx(tx, {
+    sessionId,
+    runtimeKind: 'local',
+    localProviderId: providerId,
+    status: 'pending',
+    ...(cutoff && { handoffCutoffMessageId: cutoff, handoffStatus: 'pending' as const }),
+    projectionState: cutoff ? { referenceHistory: true } : undefined
+  })
 }
 
 export function bindLocalContext(contextId: string, nativeId: string) {

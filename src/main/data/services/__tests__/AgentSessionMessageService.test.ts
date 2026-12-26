@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -1796,23 +1796,26 @@ describe('AgentSessionMessageService', () => {
           })
           const operations = new AgentSessionForkOperations()
           if (storedType === 'claude-code') {
+            // A missing native transcript falls back to rebuilding the child from product history.
             fork.mockRejectedValueOnce(new AgentSessionForkError('history_missing'))
-            await expect(operations.fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
-              reason: 'history_missing'
-            })
-            expect(await readdir(directory)).toEqual([])
-            expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(2)
+            const rebuiltId = await operations.fork('fork-source', ASSISTANT_MESSAGE_ID)
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(rebuiltId)).toBeNull()
+            expect(agentSessionMessageService.listSessionMessages(rebuiltId).items[0].id).not.toBe(ASSISTANT_MESSAGE_ID)
+            expect(fork).toHaveBeenCalledTimes(1)
           }
           const operation = operations.fork('fork-source', ASSISTANT_MESSAGE_ID)
           if (storedType === 'pi-durable') {
-            await expect(operation).rejects.toMatchObject({ reason: 'unsupported_checkpoint' })
+            const rebuiltId = await operation
             expect(fork).not.toHaveBeenCalled()
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(rebuiltId)).toBeNull()
+            const rebuilt = agentSessionMessageService.listSessionMessages(rebuiltId).items[0]
+            expect(rebuilt.data.parts?.map((part) => part.type)).toEqual(['text', 'data-agent-session-fork'])
           } else {
             const childId = await operation
             expect(agentSessionService.getById(childId)).toMatchObject({
               agentId: 'fork-agent',
               workspaceId: 'workspace-fork-source',
-              name: 'Source (1)'
+              name: storedType === 'claude-code' ? 'Source (2)' : 'Source (1)'
             })
             const child = agentSessionMessageService.listSessionMessages(childId).items[0]
             expect(child.id).not.toBe(ASSISTANT_MESSAGE_ID)
@@ -2086,50 +2089,53 @@ describe('AgentSessionMessageService', () => {
     })
 
     it.each([
-      ['missing native identifier', undefined, 'legacy_history'],
-      ['invalid native identifier', { checkpoint: { runtime: 'pi-durable' } }, 'unsupported_checkpoint']
-    ] as const)(
-      'reports %s when fork is requested without publishing a session',
-      async (_label, runtimeAnchor, reason) => {
-        runtimeDriverRegistry.register({
-          type: 'claude-code',
-          validateSession: vi.fn(),
-          connect: vi.fn(),
-          fork: vi.fn()
-        })
-        await seedAgent('fork-agent', 'Fork Agent')
-        dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
-        runtimeDriverRegistry.register({
-          type: 'pi-durable',
-          validateSession() {},
-          isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
-          async connect() {
-            throw new Error('History validation must not connect')
-          },
-          async fork() {
-            throw new Error('Invalid checkpoints must not reach native preparation')
-          }
-        })
-        await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
-        const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'fork-source.sqlite', 'bound')
-        const context = agentSessionContextService.reserveBranchTx(dbh.db, {
-          sessionId: 'fork-source',
-          runtimeKind: 'pi-durable',
-          durableStoreId: store.id,
-          nativeThreadId: '1',
-          status: 'active'
-        })
-        agentSessionMessageService.saveMessage({
-          sessionId: 'fork-source',
-          contextId: context.id,
-          message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
-        })
-        if (runtimeAnchor !== undefined) {
-          agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+      ['missing native identifier', undefined],
+      ['invalid native identifier', { checkpoint: { runtime: 'pi-durable' } }]
+    ] as const)('rebuilds %s into a child without native history', async (_label, runtimeAnchor) => {
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        validateSession: vi.fn(),
+        connect: vi.fn(),
+        fork: vi.fn()
+      })
+      await seedAgent('fork-agent', 'Fork Agent')
+      dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
+      runtimeDriverRegistry.register({
+        type: 'pi-durable',
+        validateSession() {},
+        isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
+        async connect() {
+          throw new Error('History validation must not connect')
+        },
+        async fork() {
+          throw new Error('Invalid checkpoints must not reach native preparation')
         }
-        await expect(new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
-          reason
-        })
+      })
+      await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
+      const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'fork-source.sqlite', 'bound')
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: 'fork-source',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id,
+        nativeThreadId: '1',
+        status: 'active'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: 'fork-source',
+        contextId: context.id,
+        message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      if (runtimeAnchor !== undefined) {
+        agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+      }
+      const directory = await mkdtemp(path.join(tmpdir(), 'rebuild-fork-'))
+      const getPath = vi
+        .spyOn(application, 'getPath')
+        .mockImplementation((_key, filename) => (filename ? path.join(directory, filename) : directory))
+      try {
+        const childId = await new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)
+        expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBeNull()
+        expect(agentSessionMessageService.listSessionMessages(childId).items[0].id).not.toBe(ASSISTANT_MESSAGE_ID)
         expect(
           dbh.db
             .select()
@@ -2137,9 +2143,12 @@ describe('AgentSessionMessageService', () => {
             .all()
             .map((row) => row.id)
             .sort()
-        ).toEqual(['fork-source', SESSION_ID])
+        ).toEqual(['fork-source', SESSION_ID, childId].sort())
+      } finally {
+        getPath.mockRestore()
+        await rm(directory, { recursive: true, force: true })
       }
-    )
+    })
 
     it.each(['edit', 'delete'])('rolls back checkpoint invalidation and %s without notifying windows', (operation) => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {

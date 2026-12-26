@@ -41,12 +41,11 @@ This note owns the technical contract: where a run executes, which context it st
 
 ### 2. Existing session: fork the bound conversation
 
-- The run forks the bound conversation at the newest successful assistant reply on its active branch that carries a valid fork checkpoint. It uses the existing fork operations ([AgentSessionForkOperations.ts](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)) and the native Claude Code and Pi Durable forks. Rows that are pending, streaming or still being delivered are excluded. The target is the run's background session instead of a new conversation.
+- The run forks the bound conversation at the newest successful assistant reply on its active branch. It uses the existing fork operations ([AgentSessionForkOperations.ts](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)): native Claude Code and Pi Durable forks are preferred when the boundary carries a valid checkpoint, and the shared rebuild fork seeds reference history otherwise. Rows that are pending, streaming or still being delivered are excluded. The target is the run's background session instead of a new conversation.
 - The fork copies conversation history only. The run works in the bound conversation's workspace and, when the conversation has one, its workspace environment, never in a copy (§6). The user-facing fork copies a system workspace because that directory belongs to one session, but a run's files must land where the conversation and the user work, and copying on every fire would cost disk and time in proportion to the workspace.
 - **Declared fallback without fork.** The run starts from empty context in the same workspace, and its report is still delivered to the bound conversation, when:
-  - the Agent's runtime has no desktop fork, as with local runtimes behind `LocalRuntimeDriver` such as Codex and ACP Agents (`runtime-unsupported`);
-  - the bound conversation has no forkable reply yet (`no-forkable-reply`); or
-  - fork preparation fails (`fork-failed`).
+  - the bound conversation has no successful assistant reply yet (`no-forkable-reply`); or
+  - fork preparation fails after rebuild fallback is unavailable (`fork-failed`).
 
   The audit row records the context source and the reason (§7), and the Agent reads them through `cron runs` (§8). User-facing surfaces do not show them. A fork that fails because the run was cancelled opens no fallback session. The relay turn in the bound conversation still has the full context, so it can relate the report to earlier ones.
 
