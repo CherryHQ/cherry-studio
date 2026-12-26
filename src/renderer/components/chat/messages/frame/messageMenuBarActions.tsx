@@ -37,7 +37,7 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import {
   type AssistantMessageEditUnavailableReason,
   getAssistantMessageEditUnavailableReason,
@@ -62,7 +62,6 @@ import type { MessageListActions, MessageListItem, MessageListSelectionState } f
 import type { MessageMenuConfig } from '../types'
 import { getMessageListItemModelName } from '../utils/messageListItem'
 import {
-  renderDeleteToolbarAction,
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
   renderTranslateToolbarAction
@@ -283,7 +282,7 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
 
 const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
   'message.copy': async ({ actions, messageParts, setCopied, t }) => {
-    const copyParts = messageParts.map(projectGenUiPartForCopy)
+    const copyParts = getAnswerPartsForCopy(messageParts.map(projectGenUiPartForCopy))
     const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(copyParts) : null
     if (richContent) {
       // Match the plain copy path's text/plain normalization; the private fragment
@@ -526,7 +525,6 @@ const items: ActionDescriptor<MessageMenuState>[] = [
   }),
   toolbarItem({
     id: 'delete',
-    renderToolbar: renderDeleteToolbarAction,
     commandId: 'message.delete',
     label: ({ t }) => t('common.delete'),
     icon: <DeleteIcon size={15} />,

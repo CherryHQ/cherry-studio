@@ -60,6 +60,7 @@ import { SerplyProvider } from '../api/SerplyProvider'
 import { TavilyProvider } from '../api/TavilyProvider'
 import { YuanbaoProvider } from '../api/YuanbaoProvider'
 import { ZhipuProvider } from '../api/ZhipuProvider'
+import { createWebSearchProvider } from '../factory'
 import { ExaMcpProvider } from '../mcp/ExaMcpProvider'
 
 const { readFileSync } = await vi.importActual<typeof NodeFs>('node:fs')
@@ -608,6 +609,26 @@ describe('main web search API providers', () => {
         }
       ]
     })
+  })
+
+  it('uses the saved SerpApi engine and selected API key in a desktop search', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse({ organic_results: [{ link: 'https://example.com/result' }] }))
+    const provider = createWebSearchProvider(
+      createProvider({
+        id: 'serpapi',
+        apiKeys: ['test-key'],
+        capabilities: [{ feature: 'searchKeywords', requiresApiKey: true, requiresApiHost: false }],
+        engines: ['bing']
+      }),
+      new ApiKeyRotationState()
+    )
+
+    const response = await provider.searchKeywords!('web search', runtimeConfig)
+
+    const url = new URL(fetchMock.mock.calls[0][0])
+    expect(`${url.origin}${url.pathname}`).toBe('https://serpapi.com/search')
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ engine: 'bing', api_key: 'test-key' })
+    expect(response.results).toMatchObject([{ url: 'https://example.com/result', sourceInput: 'web search' }])
   })
 
   it('matches the SerpKite search request and normalizes fixture results', async () => {

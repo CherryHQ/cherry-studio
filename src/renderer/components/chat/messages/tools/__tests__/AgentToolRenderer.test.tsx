@@ -50,6 +50,8 @@ vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', async (
 })
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMarkdownActions: () => mockMessageListActions(),
+  useOptionalMessageFileActions: () => mockMessageListActions(),
   useOptionalMessageListActions: () => mockMessageListActions(),
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({}),
@@ -166,12 +168,14 @@ describe('AgentExecutionTimeline', () => {
     'message.tools.activity.handle': 'Handle',
     'message.tools.activity.handling': 'Handling',
     'message.tools.activity.installing': 'Installing',
+    'message.tools.activity.modify': 'Modify',
     'message.tools.activity.projectDependencies': 'project requirements',
     'message.tools.activity.searching': 'Finding',
     'message.tools.activity.taskId': 'Task {{id}}',
     'message.tools.activity.taskList': 'task list',
     'message.tools.activity.view': 'View',
     'message.tools.activity.viewing': 'Viewing',
+    'message.tools.activity.write': 'Write',
     'message.tools.error': 'Error',
     'message.tools.sections.command': 'Command',
     'message.tools.sections.output': 'Output',
@@ -396,7 +400,7 @@ describe('AgentExecutionTimeline', () => {
       // ReadTool uses a friendly activity label, not just the raw tool name
       expect(screen.getByText('Viewing')).toBeInTheDocument()
       // Should show the filename from partial args
-      expect(screen.getByText('/test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
+      expect(screen.getByText('test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
     })
 
     it('should pass parsed partial arguments to dedicated tool renderer', () => {
@@ -411,19 +415,109 @@ describe('AgentExecutionTimeline', () => {
       // Should use dedicated ReadTool renderer
       expect(screen.getByText('Viewing')).toBeInTheDocument()
       // Ignore the tooltip text emitted by the tooltip mock.
-      expect(
-        screen.getByText('/path/to/myfile.ts', { selector: ':not([data-testid="tooltip-content"])' })
-      ).toBeInTheDocument()
+      expect(screen.getByText('myfile.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
     })
   })
 
   describe('completed tool rendering', () => {
-    it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows filename in a completed %s card', (name) => {
+    it.each([
+      ['Read', 'View'],
+      ['Edit', 'Modify'],
+      ['Write', 'Write']
+    ])('gives the completed %s path only the space left after its label', async (name, label) => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const path = `/workspace/${'long-directory-name/'.repeat(8)}settings.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { file_path: path, content: 'after', old_string: 'before', new_string: 'after' },
+        response: 'Done'
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      expect(screen.getByText(label)).toHaveClass('truncate')
+      const link = screen.getByRole('link', { name: 'settings.ts' })
+      // A content-sized flex basis lets the path shrink the action label.
+      expect(link.parentElement).toHaveClass('basis-0', 'min-w-0', 'truncate')
+      await userEvent.setup().click(link)
+      expect(openArtifactFile).toHaveBeenCalledWith(path)
+    })
+
+    it.each([
+      ['before', 'after', 'settings.ts:42', { line: 42 }],
+      ['before', 'first\r\nsecond', 'settings.ts:42-43', { line: 42, endLine: 43 }]
+    ] as const)('opens the changed lines in the updated file for %s → %s', async (before, after, label, location) => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const filePath = '/workspace/settings.ts'
+      const view = createToolResponse({
+        tool: { name: 'Edit', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'edit',
+          filePath,
+          oldStartLine: 30,
+          newStartLine: 41,
+          oldString: `context\n${before}\nend`,
+          newString: `context\r\n${after}\r\nend`
+        }
+      })
+
+      render(<AgentExecutionTimeline view={view} />)
+      const link = screen.getByRole('link')
+      expect(link.textContent).toBe(label)
+      await userEvent.setup().click(link)
+      expect(openArtifactFile).toHaveBeenCalledWith(filePath, location)
+    })
+
+    it.each([
+      { oldString: 'before', newString: 'after', replaceAll: true },
+      { oldString: 'keep\nremoved\nend', newString: 'keep\nend' }
+    ])('omits a misleading Edit location for $oldString', (edit) => {
+      mockMessageListActions.mockReturnValue({ openArtifactFile: vi.fn() })
+      const view = createToolResponse({
+        tool: { name: 'Edit', type: 'provider' },
+        status: 'done',
+        canonicalTool: { kind: 'edit', filePath: '/workspace/settings.ts', newStartLine: 41, ...edit }
+      })
+      render(<AgentExecutionTimeline view={view} />)
+      expect(screen.getByRole('link').textContent).toBe('settings.ts')
+    })
+
+    it.each(['Grep', 'Glob'])('keeps the %s directory link reachable beside a long pattern', async (name) => {
+      const openPath = vi.fn()
+      mockMessageListActions.mockReturnValue({ openPath })
+      const path = '/workspace/search-directory'
+      const pattern = `${'long-pattern'.repeat(30)}*`
+      const resultPath = `${path}/match.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { path, pattern },
+        response: name === 'Grep' ? `${resultPath}:1:match` : resultPath
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      const trigger = screen.getByRole('button', { name: (label) => label.includes(pattern) })
+      const link = screen.getByRole('link', { name: 'search-directory' })
+      // The pattern's natural width can consume the entire row if the trigger uses it as a flex basis.
+      expect(trigger).toHaveClass('flex-1', 'max-w-max')
+      expect(link.parentElement).toHaveClass('grow', 'basis-0')
+      await userEvent.setup().click(link)
+      expect(openPath).toHaveBeenCalledWith(path)
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    const windowsPath = String.raw`D:\work space\qa-permission.txt`
+    it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows file label in a completed %s card', (name) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },
         status: 'done',
         arguments: {
-          file_path: String.raw`D:\work space\qa-permission.txt`,
+          file_path: windowsPath,
           content: 'written',
           old_string: 'before',
           new_string: 'after',
@@ -433,10 +527,11 @@ describe('AgentExecutionTimeline', () => {
       })
       render(<AgentExecutionTimeline view={toolResponse} />)
       expect(
-        screen.getByText(String.raw`D:\work space\qa-permission.txt`, {
+        screen.getByText('qa-permission.txt', {
           selector: ':not([data-testid="tooltip-content"])'
         })
       ).toBeVisible()
+      expect(screen.getByTestId('tooltip-content')).toHaveTextContent(windowsPath)
     })
 
     it('does not duplicate an ExitPlanMode plan repeated in the tool result', () => {
@@ -510,7 +605,7 @@ describe('AgentExecutionTimeline', () => {
       render(<ToolPartRenderer view={toolResponse} />)
 
       expect(
-        await screen.findByText('src/externalApp.cpp', { selector: ':not([data-testid="tooltip-content"])' })
+        await screen.findByText('externalApp.cpp', { selector: ':not([data-testid="tooltip-content"])' })
       ).toBeVisible()
       expect(screen.queryByText('int result = 42;')).toBeNull()
       expect(screen.queryByRole('button', { expanded: false })).toBeNull()
@@ -524,7 +619,7 @@ describe('AgentExecutionTimeline', () => {
         response: { $deferredToolResult: { topicId: 'topic-1', messageId: 'message-1', toolCallId: 'call-defer-1' } }
       })
       render(<ToolPartRenderer view={toolResponse} />)
-      expect(await screen.findByText('/test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
+      expect(await screen.findByText('test.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
       expect(screen.queryByRole('button', { expanded: false })).toBeNull()
       expect(mockGetToolResult).not.toHaveBeenCalled()
       expect(screen.queryByText('Error')).toBeNull()
@@ -545,7 +640,7 @@ describe('AgentExecutionTimeline', () => {
       expect(mockGetToolResult).not.toHaveBeenCalled()
     })
 
-    it('shows Read error details without expansion', async () => {
+    it('keeps Read failure details behind the disclosure', async () => {
       const errorText = "ENOENT: no such file or directory, open '/nonexistent.ts'"
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
@@ -556,6 +651,8 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { expanded: false }))
       expect(await screen.findByRole('alert')).toHaveTextContent(errorText)
     })
 
@@ -571,10 +668,28 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      const link = screen.getByRole('link', { name: '/tmp/game.html' })
+      const link = screen.getByRole('link', { name: 'game.html' })
       expect(link).toBeInTheDocument()
       fireEvent.click(link)
       expect(openArtifactFile).toHaveBeenCalledWith('/tmp/game.html')
+    })
+
+    it('opens a completed OpenCode write when its receipt contains metadata only', () => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const filePath = '/repo/settings.ts'
+      const view = projectToolCall({
+        type: 'dynamic-tool',
+        toolCallId: 'oc-write',
+        toolName: 'write',
+        state: 'output-available',
+        input: { path: filePath, content: 'ok' },
+        output: { metadata: { truncated: false } },
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'write', status: 'completed', filePath } } }
+      })!
+      render(<AgentExecutionTimeline view={view} />)
+      fireEvent.click(screen.getByRole('link', { name: 'settings.ts' }))
+      expect(openArtifactFile).toHaveBeenCalledWith(filePath)
     })
 
     it('keeps the Write target path non-interactive while the file is still being written', () => {
@@ -588,11 +703,9 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(
-        screen.getByText('/tmp/game.html', { selector: ':not([data-testid="tooltip-content"])' })
-      ).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: '/tmp/game.html' })).not.toBeInTheDocument()
-      fireEvent.click(screen.getByText('/tmp/game.html', { selector: ':not([data-testid="tooltip-content"])' }))
+      expect(screen.getByText('game.html')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'game.html' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByText('game.html'))
       expect(openArtifactFile).not.toHaveBeenCalled()
     })
 
@@ -607,7 +720,7 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('/plane.html', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
+      expect(screen.getByText('plane.html')).toBeInTheDocument()
       expect(screen.getAllByTestId('tooltip-content').some((element) => element.textContent === errorText)).toBe(true)
     })
 
@@ -623,9 +736,9 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('/plane.html', { selector: ':not([data-testid="tooltip-content"])' })).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: '/plane.html' })).not.toBeInTheDocument()
-      fireEvent.click(screen.getByText('/plane.html', { selector: ':not([data-testid="tooltip-content"])' }))
+      expect(screen.getByText('plane.html')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'plane.html' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByText('plane.html'))
       expect(openArtifactFile).not.toHaveBeenCalled()
     })
   })
@@ -1145,6 +1258,42 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('agent tool flow action', () => {
+    it('uses the assigned agent avatar and keeps a stable fallback for ambiguous roles', () => {
+      const original = mockUseQuery.getMockImplementation()
+      onTestFinished(() => {
+        if (original) mockUseQuery.mockImplementation(original)
+      })
+      MockUseDataApiUtils.mockQueryData('/agents', {
+        items: [
+          { id: 'reviewer', name: 'Review', avatarSrc: 'file:///review.webp' },
+          { id: 'other', name: 'Review', avatarSrc: 'file:///other.webp' },
+          { id: 'author', name: 'Author', configuration: { avatar: '✨' } }
+        ]
+      } as never)
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow: vi.fn() })
+      const task = (args: Record<string, string>) => (
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
+            status: 'done',
+            arguments: { description: 'Review changes', ...args },
+            response: 'ok'
+          })}
+        />
+      )
+      const { container, rerender } = render(task({ agentId: 'reviewer', subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toHaveAttribute('src', 'file:///review.webp')
+      rerender(task({ subagent_type: 'Author' }))
+      expect(container).toHaveTextContent('✨')
+      rerender(task({ subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toBeNull()
+      const fallback = () => container.querySelector('[data-cherry-ip-outfit]')?.getAttribute('data-cherry-ip-outfit')
+      const outfit = fallback()
+      expect(outfit).toBeTruthy()
+      rerender(task({ description: 'Updated description' }))
+      expect(fallback()).toBe(outfit)
+    })
+
     it.each(['Task', 'Agent'])(
       'shows the requested model and routes a nested %s click through the renderer chain',
       async (toolName) => {
@@ -1390,7 +1539,7 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('Bash streaming', () => {
-    it('should render Bash dedicated renderer with partial command during streaming', async () => {
+    it('expands the available Bash input before streaming output arrives', async () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
         status: 'streaming',
@@ -1399,8 +1548,11 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('npm install')).toBeVisible()
-      expect(screen.queryByRole('button')).toBeNull()
+      const trigger = screen.getByRole('button', { name: /npm install/ })
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.setup().click(trigger)
+      expect(within(screen.getByTestId('collapse-content-Bash')).getByText('npm install')).toBeVisible()
+      expect(trigger).not.toHaveTextContent('npm install')
     })
   })
 
@@ -1740,7 +1892,7 @@ describe('AgentExecutionTimeline', () => {
         response: '1→export const lazyMarker = true'
       })
       render(<AgentExecutionTimeline view={toolResponse} />)
-      expect(screen.getByText('/src/example.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
+      expect(screen.getByText('example.ts', { selector: ':not([data-testid="tooltip-content"])' })).toBeVisible()
       expect(screen.queryByTestId('code-viewer')).toBeNull()
       expect(screen.queryByRole('button')).toBeNull()
     })

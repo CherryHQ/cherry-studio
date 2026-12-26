@@ -527,7 +527,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           nativeSessionId: message.session_id,
           model,
           reportedAt: Date.now(),
-          correlation: 'unknown',
+          correlation: this.modelBinding ? 'gateway' : 'unknown',
           usage: {
             inputTokens,
             outputTokens,

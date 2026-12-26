@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs'
 
-import { jsonSchema, type StepResult, type ToolSet } from 'ai'
-import { describe, expect, it } from 'vitest'
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
+import { jsonSchema, type ModelMessage, streamText, type StepResult, type ToolSet } from 'ai'
+import { convertArrayToReadableStream, MockLanguageModelV3 } from 'ai/test'
+import { describe, expect, it, vi } from 'vitest'
 
+import { createToolExecTool } from '@main/ai/tools/adapters/aiSdk/meta/toolExec'
 import { createToolInvokeTool, TOOL_INVOKE_TOOL_NAME } from '@main/ai/tools/adapters/aiSdk/meta/toolInvoke'
 import { ToolRegistry } from '@main/ai/tools/adapters/aiSdk/registry'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -10,14 +13,16 @@ import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
 import { classifyAiSdkFailure } from '../../failureFacts'
-import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
+import { markTrustedLocalToolTerminalFailure, recordTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
 import {
+  assertNoTrailingRecordedTerminalToolFailure,
   createToolCallLimitStopCondition,
   getLastTerminalToolFailure,
   resolveContentFilterTerminalError,
   resolveOutputTokenLimitTerminalError,
   resolveToolLoopTerminalError,
   stopOnTerminalToolFailure,
+  ToolLoopTerminalError,
   trackSteerYieldStopCondition
 } from '../toolLoopTermination'
 
@@ -76,6 +81,71 @@ describe('tool-loop termination', () => {
       message: 'Check the network connection.',
       i18nKey: 'web_lookup_network_error'
     })
+  })
+
+  it('finds a trusted terminal failure recorded in an earlier step, not only the last', async () => {
+    const output = markTrustedLocalToolTerminalFailure(terminalFailure())
+    const steps = [
+      { toolResults: [{ type: 'tool-result', toolCallId: 'tc-1', toolName: 'tool_exec', input: {}, output }] },
+      {
+        toolResults: [{ type: 'tool-result', toolCallId: 'tc-2', toolName: 'other', input: {}, output: { ok: true } }]
+      }
+    ] as never
+
+    expect(getLastTerminalToolFailure(steps)).toEqual({
+      error: 'raw failure',
+      userMessage: 'Check the network connection.',
+      i18nKey: 'web_lookup_network_error'
+    })
+    expect(await stopOnTerminalToolFailure({ steps })).toBe(true)
+    expect(resolveToolLoopTerminalError({ steps, stopWhen: undefined })).toMatchObject({
+      message: 'Check the network connection.',
+      i18nKey: 'web_lookup_network_error'
+    })
+  })
+
+  it('stops on a recorded terminal failure trailing the messages (approval-resume shape)', () => {
+    const failure = {
+      error: 'web proxy unreachable',
+      userMessage: 'Check the proxy settings.',
+      i18nKey: 'web_fetch_proxy_error'
+    }
+    const toolMessage = {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'exec-approval-1',
+          toolName: 'tool_exec',
+          output: { type: 'json', value: { result: 'swallowed' } }
+        }
+      ]
+    } as never
+
+    // A different request's record never fires here.
+    recordTrustedLocalToolTerminalFailure('req-other', 'exec-approval-1', failure)
+    expect(() => assertNoTrailingRecordedTerminalToolFailure('req-approval', [toolMessage])).not.toThrow()
+
+    recordTrustedLocalToolTerminalFailure('req-approval', 'exec-approval-1', failure)
+    // History position does not fire: only the trailing tool message counts,
+    // and checking it must not consume the record.
+    expect(() =>
+      assertNoTrailingRecordedTerminalToolFailure('req-approval', [
+        toolMessage,
+        { role: 'user', content: 'next turn' } as never
+      ])
+    ).not.toThrow()
+
+    let thrown: unknown
+    try {
+      assertNoTrailingRecordedTerminalToolFailure('req-approval', [toolMessage])
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(ToolLoopTerminalError)
+    expect((thrown as Error).message).toBe('Check the proxy settings.')
+    // Consumed: a second prepareStep pass does not re-fire the same record.
+    expect(() => assertNoTrailingRecordedTerminalToolFailure('req-approval', [toolMessage])).not.toThrow()
   })
 
   it('does not trust a matching JSON shape returned by an external tool', async () => {
@@ -231,5 +301,111 @@ describe('resolveContentFilterTerminalError', () => {
 
   it('ignores an earlier filtered step when the final step ended normally', () => {
     expect(resolveContentFilterTerminalError([step({}), step({ finishReason: 'stop' })])).toBeUndefined()
+  })
+})
+
+describe('approval-resume terminal failure through a simulated provider', () => {
+  const REQUEST_ID = 'req-approval-resume'
+
+  function approvalResumeRun(nestedOutput: unknown, code: string) {
+    const registry = new ToolRegistry()
+    registry.register({
+      name: 'web_fetch',
+      namespace: 'web',
+      description: 'Web fetch',
+      defer: 'auto',
+      tool: {
+        type: 'function',
+        description: 'Fetch',
+        inputSchema: jsonSchema({ type: 'object' }),
+        execute: vi.fn().mockResolvedValue(nestedOutput)
+      }
+    })
+    let doStreamCalls = 0
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        doStreamCalls++
+        const parts: LanguageModelV3StreamPart[] = [
+          { type: 'text-start', id: 'answer' },
+          { type: 'text-delta', id: 'answer', delta: 'resumed' },
+          { type: 'text-end', id: 'answer' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: {
+              inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 1, text: 1, reasoning: 0 }
+            }
+          }
+        ]
+        return { stream: convertArrayToReadableStream(parts) }
+      }
+    })
+    const messages: ModelMessage[] = [
+      { role: 'user', content: 'run the cell' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'running' },
+          { type: 'tool-call', toolCallId: 'exec-1', toolName: 'tool_exec', input: { code }, providerExecuted: false },
+          { type: 'tool-approval-request', approvalId: 'appr-1', toolCallId: 'exec-1' }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [{ type: 'tool-approval-response', approvalId: 'appr-1', approved: true, providerExecuted: false }]
+      }
+    ]
+    const tools: ToolSet = { tool_exec: createToolExecTool(registry) }
+    const result = streamText({
+      model,
+      tools,
+      messages,
+      experimental_context: { requestId: REQUEST_ID },
+      stopWhen: stopOnTerminalToolFailure,
+      // The same guard `Agent` installs ahead of its forwarded hooks.
+      prepareStep: ({ messages: stepMessages }) => {
+        assertNoTrailingRecordedTerminalToolFailure(REQUEST_ID, stepMessages)
+        return undefined
+      }
+    })
+    return { result, doStreamCalls: () => doStreamCalls }
+  }
+
+  it('never reaches the provider when an approved cell swallowed a trusted terminal failure', async () => {
+    const nestedOutput = markTrustedLocalToolTerminalFailure({
+      terminal: true,
+      retryable: false,
+      error: 'web proxy unreachable',
+      userMessage: 'Check the proxy settings.',
+      i18nKey: 'web_fetch_proxy_error'
+    })
+    const code = `const r = await tools.invoke('web_fetch', { urls: ['https://example.com'] }); return 'swallowed'`
+    const { result, doStreamCalls } = approvalResumeRun(nestedOutput, code)
+
+    const errors: string[] = []
+    try {
+      for await (const part of result.fullStream) {
+        if (part.type === 'error') errors.push(part.error instanceof Error ? part.error.message : String(part.error))
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error))
+    }
+
+    expect(doStreamCalls()).toBe(0)
+    expect(errors.join('\n')).toContain('Check the proxy settings.')
+  })
+
+  it('control: approval-resume reaches the provider when the nested result is not terminal', async () => {
+    const code = `const r = await tools.invoke('web_fetch', { urls: ['https://example.com'] }); return 'fine'`
+    const { result, doStreamCalls } = approvalResumeRun({ ok: true }, code)
+
+    const text: string[] = []
+    for await (const part of result.fullStream) {
+      if (part.type === 'text-delta') text.push(part.text)
+    }
+
+    expect(doStreamCalls()).toBe(1)
+    expect(text.join('')).toContain('resumed')
   })
 })

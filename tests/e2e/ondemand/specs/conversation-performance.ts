@@ -6,11 +6,12 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { crc32, deflateSync } from 'node:zlib'
 
-import { LLMock, MCPMock } from '@copilotkit/aimock'
+import { MCPMock } from '@copilotkit/aimock'
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
 import type { Message } from '../../../../src/shared/data/types/message'
+import { type AimockServer, startAimockServer } from '../../../helpers/ai/aimockServer'
 import { selectSidebarApp } from '../../regression/navigation'
 
 const modelId = 'gpt-4o-mini'
@@ -87,7 +88,7 @@ export function png(width: number, height: number): Buffer {
   ])
 }
 
-function startRelay(mock: LLMock, requests: Array<{ bytes: number; images: number; userCharacters: number }>) {
+function startRelay(mock: AimockServer, requests: Array<{ bytes: number; images: number; userCharacters: number }>) {
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
@@ -208,8 +209,8 @@ async function scroll(page: Page, viewport: Locator, direction: number, events: 
 async function runScenario(context: ScenarioContext, scenario: Scenario) {
   const { page } = context
   const prefix = `perf-${scenario.name}-${randomUUID().slice(0, 8)}`
-  const mock = new LLMock({ host: '127.0.0.1', port: 0, strict: true, journalMaxEntries: 8 })
   const mcp = new MCPMock()
+  const mock = await startAimockServer({ journalMaxEntries: 8, mounts: { '/mcp': mcp } })
   const requests: Array<{ bytes: number; images: number; userCharacters: number }> = []
   const relay = startRelay(mock, requests)
   const folder = await mkdtemp(join(tmpdir(), 'cherry-conversation-performance-'))
@@ -256,7 +257,6 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
       mcpCalls.push({ turn, bytes })
       return `PERF-MCP-${turn}-${seq}\n`.padEnd(bytes, ' Synthetic fixture record.\n')
     })
-    mock.mount('/mcp', mcp)
     const reply = Array.from(
       { length: 10 },
       (_, index) =>
@@ -319,7 +319,6 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
       },
       stress ? { latency: 1, chunkSize: 256 } : { latency: 8, chunkSize: 24 }
     )
-    await mock.start()
     await new Promise<void>((resolve, reject) => {
       relay.once('error', reject)
       relay.listen(0, '127.0.0.1', resolve)
@@ -529,7 +528,7 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
   } finally {
     relay.closeAllConnections()
     await new Promise<void>((resolve) => relay.close(() => resolve()))
-    await mock.stop()
+    await mock.close()
     await rm(folder, { recursive: true, force: true })
   }
 }

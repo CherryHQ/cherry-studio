@@ -1,5 +1,7 @@
 import { Worker } from 'node:worker_threads'
 
+import type { ToolResultOutput } from '@ai-sdk/provider-utils'
+
 import { loggerService } from '@logger'
 
 import { execWorkerSource } from './worker'
@@ -22,11 +24,24 @@ export interface ExecResult {
    */
   terminalFailure?: { error: string; userMessage?: string; i18nKey?: string }
   /**
-   * An MCP App result captured on the host from a nested tool call. The
+   * The model-visible projection of a nested tool result, computed on the
+   * host through that tool's own `toModelOutput` — present only when the
+   * cell returned that exact captured result unchanged. The AI-SDK exec
+   * adapter serves it from `tool_exec`'s `toModelOutput` instead of
+   * re-deriving a projection from the cell's return shape. Host-computed,
+   * never cell-authored.
+   */
+  modelOutput?: ToolResultOutput
+  /**
+   * An MCP App result captured on the host from a nested tool call — set
+   * only when the cell returned that exact captured result unchanged. The
    * worker transfer buries its app metadata under the cell's return value,
    * where the renderer's top-level app scan cannot see it, so the AI-SDK
-   * exec adapter re-promotes this captured copy onto the outer output.
-   * Host-captured, never cell-authored.
+   * exec adapter re-promotes this captured copy onto the outer output. A
+   * cell that filters the App result down (count, picked fields) gets no
+   * promotion: the card's launch identity cannot be validated against a
+   * return value that no longer carries it. Host-captured, never
+   * cell-authored.
    */
   mcpApp?: {
     toolName: string

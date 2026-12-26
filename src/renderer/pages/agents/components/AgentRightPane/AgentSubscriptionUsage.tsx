@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import { Button, Progress, Tooltip } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
@@ -333,9 +334,9 @@ export function AgentSubscriptionUsage({
                 <ul key="" className="space-y-0.5">
                   {sortedWindows.map((window) => (
                     <li key={window.id} className="flex min-h-6 items-center justify-between gap-2 text-xs">
-                      <span title={window.label} className="min-w-0 flex-1 truncate font-normal">
-                        {window.label}
-                      </span>
+                      <OverflowTitle title={window.label}>
+                        <span className="min-w-0 flex-1 truncate font-normal">{window.label}</span>
+                      </OverflowTitle>
                       <div className="flex shrink-0 items-center">{renderQuotaChip({ window })}</div>
                     </li>
                   ))}
@@ -345,9 +346,9 @@ export function AgentSubscriptionUsage({
 
             return (
               <div key={group} className="flex items-center justify-between gap-2 py-0.5">
-                <h4 title={group} className="min-w-0 flex-1 truncate text-xs font-normal">
-                  {group}
-                </h4>
+                <OverflowTitle title={group}>
+                  <h4 className="min-w-0 flex-1 truncate text-xs font-normal">{group}</h4>
+                </OverflowTitle>
                 <div className="flex max-w-34 shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {sortedWindows.map((window) => renderQuotaChip({ window, group }))}
                 </div>

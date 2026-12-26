@@ -132,7 +132,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
                 alt=""
                 size={18}
                 className="rounded-sm object-cover"
-                fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               />
             </span>
           ) : (

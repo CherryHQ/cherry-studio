@@ -216,15 +216,21 @@ so the nested path compares the same input the inline path would run.
 be called directly) apply as documented in `meta/exec/runtime.ts`. The
 direct-presentation tools `render_ui` and `generate_image` are likewise
 refused nested — in `tool_exec` cells and in `tool_invoke`/`tool_inspect`
-alike — since only a direct call emits their named part. A nested MCP App
-result is captured on the host and re-promoted to the outer `tool_exec`
-output's top level so its interactive card and launch identity check still
-work, and a cell returning a complete nested MCP result has that result
-presented through the MCP model-output formatter, so screenshot image
-blocks reach the model as typed image attachments. A trusted
-terminal failure from a nested tool is captured on the host before worker
-transfer and re-branded onto the outer `tool_exec` output, so loop
-termination still stops independently of the cell's return value; nested
+alike — since only a direct call emits their named part. Nested results
+are captured on the host with the nested tool's own model projection, and
+both that projection and MCP App top-level promotion apply only when the
+cell returns the captured result unchanged — matching is by value against
+the host capture, never by return-shape guessing, so a filtered App result
+(e.g. a returned count) neither leaks its envelope to the model nor
+advertises a card whose launch identity cannot be validated, while a
+complete returned MCP result reaches the model through the MCP formatter
+as typed media (screenshot image blocks included, mixed content and all).
+A trusted terminal failure from a nested tool is captured on the host
+before worker transfer, re-branded onto the outer `tool_exec` output, and
+recorded per request, so loop termination stops independently of the
+cell's return value — including after approval-resume execution, which
+never becomes a recorded step and is caught in `prepareStep` before the
+next provider request; nested
 calls also receive a request context whose abort signal combines the
 request signal with the cell (timeout/abort) signal. Citable
 web/KB lookups run inside `tool_exec` return only through the outer `tool_exec`

@@ -22,42 +22,30 @@
  * The user MUST `return` the final value. Hard timeout: 60s.
  */
 
-import type { CallToolResult } from '@modelcontextprotocol/client'
+import type { ToolResultOutput } from '@ai-sdk/provider-utils'
 import { type Tool, tool } from 'ai'
 import * as z from 'zod'
 
-import { markTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
+import { markTrustedLocalToolTerminalFailure, recordTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
 
-import { mcpResultToModelOutput } from '../mcp/utils'
+import { getRequestContext } from '../context'
 import type { ToolRegistry } from '../registry'
 import { runExec } from './exec/runtime'
 
 export const TOOL_EXEC_TOOL_NAME = 'tool_exec'
 
-const MCP_CONTENT_BLOCK_TYPES: ReadonlySet<string> = new Set(['text', 'image', 'audio', 'resource'])
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * Whether a cell's return value is a complete MCP `CallToolResult` (the
- * direct-dispatch shape the MCP adapter returns). Every content block must
- * be a known MCP block type so arbitrary application objects that merely
- * carry a `content` field are not reinterpreted as MCP results.
- */
-function isMcpCallResult(value: unknown): value is CallToolResult {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.content) &&
-    value.content.length > 0 &&
-    value.content.every(
-      (item) => isRecord(item) && typeof item.type === 'string' && MCP_CONTENT_BLOCK_TYPES.has(item.type)
-    )
-  )
-}
-
 export function createToolExecTool(registry: ToolRegistry): Tool {
+  // Per-call host-computed model projection (see the exec adapter's nested
+  // captures), keyed by toolCallId like `tool_invoke`'s parsed-params cache:
+  // `toModelOutput` receives only the serialized outer output, so the
+  // matched capture's projection — computed on the host through the inner
+  // tool's own formatter — is handed over here instead of being re-derived
+  // from the cell's return shape.
+  const modelOutputByCallId = new Map<string, ToolResultOutput>()
   return tool({
     description:
       'Execute JavaScript that orchestrates multiple tool calls in one round. Use `tools.invoke(name, params)` to call any tool. ' +
@@ -78,16 +66,20 @@ export function createToolExecTool(registry: ToolRegistry): Tool {
     }),
     execute: async ({ code }, options) => {
       const result = await runExec(code, { registry, parentOptions: options })
+      if (result.modelOutput) modelOutputByCallId.set(options.toolCallId, result.modelOutput)
       const output = {
         result: result.result,
         ...(result.logs && result.logs.length > 0 ? { logs: result.logs } : {}),
         ...(result.error ? { error: result.error } : {}),
         ...(result.isError ? { isError: true } : {}),
-        // A nested MCP App result arrives host-captured (`mcpApp`): its app
+        // A nested MCP App result arrives host-captured (`mcpApp`) — only
+        // when the cell returned that exact result unchanged. Its app
         // metadata would otherwise sit under `result`, where the renderer's
         // app-card scan and `mcpAppLaunch` (both reading top-level metadata)
         // cannot see it. Re-promote the captured content/metadata to the
-        // outer output's top level, mirroring a direct dispatch.
+        // outer output's top level, mirroring a direct dispatch. A cell
+        // that filtered the App result gets no promotion, so no card is
+        // advertised whose launch identity cannot be validated.
         ...(result.mcpApp
           ? {
               content: result.mcpApp.content,
@@ -112,27 +104,42 @@ export function createToolExecTool(registry: ToolRegistry): Tool {
             }
           : {})
       }
-      return result.terminalFailure ? markTrustedLocalToolTerminalFailure(output) : output
+      if (result.terminalFailure) {
+        recordTrustedLocalToolTerminalFailure(
+          getRequestContext(options)?.requestId,
+          options.toolCallId,
+          result.terminalFailure
+        )
+        return markTrustedLocalToolTerminalFailure(output)
+      }
+      return output
     },
-    // When the cell returns a complete nested MCP result, present it to the
-    // model exactly as a direct dispatch would (`mcpResultToModelOutput`):
-    // a screenshot's image block becomes a typed image attachment instead
-    // of base64 JSON the default projection would serialize into context.
-    // Captured logs stay visible ahead of the result.
-    toModelOutput: ({ output }) => {
+    // Present the cell's return value to the model exactly as a direct
+    // dispatch of the nested tool would — but only when the cell returned a
+    // host-captured result unchanged, in which case the host already
+    // computed that projection through the inner tool's `toModelOutput`
+    // (typed MCP media instead of base64 JSON, App-private metadata
+    // filtered, captured logs ahead of the result). Anything else — a
+    // filtered count, a shaped object, an ordinary application value — is
+    // the cell's own return and goes through the ordinary JSON projection
+    // with every field intact and any promoted App envelope stripped, so
+    // intermediate results the cell kept inside never re-enter context.
+    toModelOutput: ({ toolCallId, output }) => {
+      const captured = modelOutputByCallId.get(toolCallId)
+      modelOutputByCallId.delete(toolCallId)
       const record = isRecord(output) ? output : undefined
-      const nested = record?.result
-      if (!isMcpCallResult(nested)) return { type: 'json', value: output }
-      const serverId =
-        isRecord(nested.metadata) && typeof nested.metadata.serverId === 'string' ? nested.metadata.serverId : undefined
-      const modelOutput = mcpResultToModelOutput(nested, serverId)
       const logs = Array.isArray(record?.logs) ? record.logs.filter((l): l is string => typeof l === 'string') : []
-      if (logs.length === 0) return modelOutput
+      if (!captured) {
+        if (!record) return { type: 'json', value: output }
+        const { content: _content, structuredContent: _structured, _meta, metadata: _metadata, ...rest } = record
+        return { type: 'json', value: rest }
+      }
+      if (logs.length === 0) return captured
       const prefix = `logs:\n${logs.join('\n')}`
-      if (modelOutput.type === 'content')
-        return { type: 'content', value: [{ type: 'text', text: prefix }, ...modelOutput.value] }
-      if (modelOutput.type === 'text') return { type: 'text', value: `${prefix}\n${modelOutput.value}` }
-      return modelOutput
+      if (captured.type === 'content')
+        return { type: 'content', value: [{ type: 'text', text: prefix }, ...captured.value] }
+      if (captured.type === 'text') return { type: 'text', value: `${prefix}\n${captured.value}` }
+      return captured
     }
   })
 }

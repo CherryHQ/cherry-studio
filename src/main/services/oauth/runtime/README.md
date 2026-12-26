@@ -71,6 +71,8 @@ fields and hooks:
   needs OIDC discovery first (Grok). Host-pin discovered endpoints.
 - `extractAccountId(accessToken)` — pull an account id out of the token (Codex's
   JWT claim). Omit if the provider has no account concept.
+- `disposeSessionResources()` — release resources from the previous login after a new sign-in is persisted,
+  after a successful clear, or when the runtime stops. Token rotation and stale refresh failures leave them intact.
 - `afterPersistTokens(tokenData, context)` — post-exchange side effect, run
   *after* the tokens are persisted so a failure here never discards a valid token
   (CherryIN fetches the user's API keys here). Omit for vanilla providers.

@@ -56,7 +56,9 @@ export function useSessionItemMenuActions({
             { showSuccessToast: false }
           )
         } else if (summaryError) {
-          toast.error(`${t('message.error.fetchTopicName')}: ${summaryError}`)
+          const title = t('message.error.fetchTopicName')
+          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+          else toast.errorFromException(summaryError, { title })
         }
       } finally {
         finishTopicRenaming(topicId)

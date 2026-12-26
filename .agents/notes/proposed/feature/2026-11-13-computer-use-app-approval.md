@@ -26,7 +26,7 @@ When the requesting execution uses `bypassPermissions`, skip application consent
 
 Concurrent requests for the same conversation and application share one pending approval. Cancellation or conversation disposal retires the pending request; a late answer cannot resume a cancelled operation or create a grant. A cell touching another application must independently obtain that application's consent before accessing it. Add a saved-application list to Computer Use settings so the user can remove an Always grant; subsequent access, including through an existing handle, must check permission again.
 
-This is a new authorization decision alongside the existing [application identity presentation](../../implemented/feature/2026-11-10-computer-use-app-icons.md); the existing note continues to own icons and call metadata.
+This is a new authorization decision alongside the existing [application identity presentation](../../archived/feature/2026-11-10-computer-use-app-icons.md); the existing note continues to own icons and call metadata.
 
 ## Alternatives considered
 

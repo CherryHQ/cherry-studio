@@ -30,6 +30,12 @@ const mocks = vi.hoisted(() => ({
   extensionsContext: {
     standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
   } as {
+    pluginsCatalogStatus?: 'loading' | 'ready' | 'error'
+    pluginsCatalog?: {
+      id: string
+      installState: 'installed-enabled' | 'installed-disabled'
+      display: { displayName: string }
+    }[]
     truePluginIds?: ReadonlySet<string>
     standaloneSkillWrapperIds: ReadonlySet<string>
     localStandaloneSkillWrapperIds?: ReadonlySet<string>
@@ -37,7 +43,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
-  useOptionalExtensionsContext: () => mocks.extensionsContext
+  useOptionalExtensionsContext: () =>
+    mocks.extensionsContext
+      ? { ...mocks.extensionsContext, pluginsCatalog: mocks.extensionsContext.pluginsCatalog ?? [] }
+      : null
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -115,8 +124,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   Button: ({ children, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => {
     const { size, variant, ...buttonProps } = props
-    void size
-    void variant
     return (
       <button type={buttonProps.type ?? 'button'} {...buttonProps}>
         {children}
@@ -202,6 +209,7 @@ describe('SkillDetails', () => {
     vi.clearAllMocks()
     MockUsePreferenceUtils.resetMocks()
     mocks.query = { data: createSkill(), error: undefined, isLoading: false }
+    mocks.extensionsContext = { standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d']) }
     mocks.search = {}
     mocks.folder = {
       data: { rootPath: '/managed/skills/writer', access: 'read_only', readOnlyReason: 'builtin' },
@@ -225,6 +233,52 @@ describe('SkillDetails', () => {
     expect(screen.getByText('settings.skills.externalExportOverridden')).toBeInTheDocument()
     fireEvent.click(toggle)
     expect(mocks.setMirrorEnabled).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['loading', 'common.loading'],
+    ['error', 'marketplace.catalog_load_failed']
+  ] as const)('prevents changes while the parent plugin catalog state is %s', async (pluginsCatalogStatus, reason) => {
+    mocks.query.data = createSkill({ source: 'builtin', sourcePluginId: 'files', isGlobalEnabled: false })
+    mocks.extensionsContext = { pluginsCatalogStatus, standaloneSkillWrapperIds: new Set() }
+    render(<SkillDetails skillId="skill-1" />)
+    const toggle = screen.getByRole('switch', { name: 'settings.skills.globalToggle' })
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAccessibleDescription(reason)
+    await userEvent.setup().click(toggle)
+    expect(mocks.updateGlobalEnabled).not.toHaveBeenCalled()
+  })
+
+  it('locks the global toggle while its parent plugin is disabled without changing the saved skill preference', async () => {
+    const user = userEvent.setup()
+    mocks.query.data = createSkill({ source: 'builtin', sourcePluginId: 'files', isGlobalEnabled: false })
+    const plugin = {
+      id: 'files',
+      installState: 'installed-disabled' as const,
+      display: { displayName: 'Files & Documents' }
+    }
+    mocks.extensionsContext = {
+      pluginsCatalog: [plugin],
+      truePluginIds: new Set(['files']),
+      standaloneSkillWrapperIds: new Set()
+    }
+    const view = render(<SkillDetails skillId="skill-1" />)
+    const toggle = screen.getByRole('switch', { name: 'settings.skills.globalToggle' })
+
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAccessibleDescription(/Files & Documents.*common.disabled.*settings.skills.manageInPlugins/)
+    await user.click(toggle)
+    expect(mocks.updateGlobalEnabled).not.toHaveBeenCalled()
+
+    mocks.extensionsContext = {
+      ...mocks.extensionsContext,
+      pluginsCatalog: [{ ...plugin, installState: 'installed-enabled' }]
+    }
+    view.rerender(<SkillDetails skillId="skill-1" />)
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await user.click(toggle)
+    expect(mocks.updateGlobalEnabled).toHaveBeenCalledExactlyOnceWith(true)
   })
 
   it('renders loading and not-found states without constructing a file browser', () => {

@@ -10,7 +10,7 @@ A video encode can take 15 minutes. Today the desktop wrapper supplies `timeout:
 
 ## Proposal
 
-Change only desktop Pi Durable Bash calls that support managed background execution and expose the task controls. This narrows the [default shell timeout decision](../../implemented/bug-fix/2026-11-12-pi-shell-default-timeout.md) while preserving the [shared terminal contract](../architecture/2026-11-14-shared-agent-terminal.md). Keep existing behavior for sandboxed Bash, profiles without task controls, PowerShell, persistent terminals and other runtimes. Never leave the sandbox to continue a command.
+Change only desktop Pi Durable Bash calls that support managed background execution and expose the task controls. This narrows the [default shell timeout decision](../../archived/bug-fix/2026-11-12-pi-shell-default-timeout.md) while preserving the [shared terminal contract](../architecture/2026-11-14-shared-agent-terminal.md). Keep existing behavior for sandboxed Bash, profiles without task controls, PowerShell, persistent terminals and other runtimes. Never leave the sandbox to continue a command.
 
 ### Two clocks
 
@@ -33,7 +33,9 @@ After promotion, Agent Stop and runtime reconnection leave the task running. Exp
 
 ### Completion
 
-Update the existing task record immediately. For a running receipt, queue one bounded summary for the owning conversation’s next model request, including a subsequent step in the same turn. Include execution identity, actual exit status or stop reason, and the output cursor. Keep logs behind task reads. Deduplicate by execution across reconnects and replay. Never create a second tool result, wake an idle model or deliver to another conversation. Discard pending delivery when the conversation is deleted.
+[Bash completion wakeups](../../implemented/feature/2026-12-22-pi-durable-bash-wakeup.md) define an exception to the idle rule below, AC6 and the [shared terminal completion rule](../architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention) for eligible managed root tasks only. All other tasks retain passive delivery.
+
+Update the existing task record immediately. For a running receipt, queue one bounded summary for the owning conversation’s next model request, including a subsequent step in the same turn. Include execution identity, actual exit status or stop reason, and the output cursor. Keep logs behind task reads. Deduplicate by execution across reconnects and replay. Never create a second tool result or deliver to another conversation. Passive delivery waits for the next request. Discard pending delivery when the conversation is deleted.
 
 ## Alternatives considered
 
@@ -48,7 +50,7 @@ Update the existing task record immediately. For a running receipt, queue one bo
 - AC3 — Explicit background work returns promptly and survives 120 s without a deadline. Explicit deadlines of 30, 120 and 900 s stop at the original deadline across applicable start and promotion paths. (verification: Terminal Host clock and native cleanup tests)
 - AC4 — Exit, Stop, takeover, manual promotion and rejected promotion racing the wait produce one truthful result, no duplicate process and no orphaned turn-owned work. (verification: terminal integration tests)
 - AC5 — Retained work survives Agent Stop and reconnect. Task stop, deletion and shutdown clean up the managed process tree. A sibling conversation cannot read or stop it. (verification: Electron lifecycle tests)
-- AC6 — Success, nonzero exit, deadline and user stop each update the task and reach the next owning model request once, including immediate completion and replay. An idle session issues no request. (verification: Pi Durable harness request capture and Electron task panel)
+- AC6 — Success, nonzero exit, deadline and user stop each update the task and reach the next owning model request once, including immediate completion and replay. An idle session issues no request unless the completion qualifies for the wakeup exception above. User stop never qualifies. (verification: Pi Durable harness request capture and Electron task panel)
 
 ## Risks
 

@@ -1,4 +1,4 @@
-import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
+import type { ToolExecutionOptions, ToolResultOutput } from '@ai-sdk/provider-utils'
 import { asSchema } from 'ai'
 
 import { getTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
@@ -18,6 +18,23 @@ export interface ExecRuntimeContext {
   parentOptions: ToolExecutionOptions
 }
 
+/**
+ * One nested dispatch captured on the host, before its result crosses to
+ * the cell. Promotion/projection decisions in `tool_exec` match the cell's
+ * return value against these captures — a value the host actually produced
+ * — instead of guessing from the return value's shape, which both misses
+ * valid mixed MCP content and misreads ordinary cell objects that merely
+ * look like MCP results.
+ */
+interface NestedCapture {
+  /** Canonical JSON of the host result; `undefined` when unmatchable (cycle, bigint, …). */
+  canonical: string | undefined
+  /** The nested tool's own model projection, computed here with the parsed input. */
+  modelOutput?: ToolResultOutput
+  /** Present when the host result is an MCP App result. */
+  mcpApp?: NonNullable<ExecResult['mcpApp']>
+}
+
 export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<ExecResult> {
   // Host-captured trusted terminal failure from a nested tool (see
   // `localToolTerminalOutcome`). Identity branding cannot survive worker
@@ -25,12 +42,12 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
   // cell — and let `tool_exec` re-brand its outer output with it. Independent
   // of the cell's return value: a cell that swallows the failure still stops.
   let capturedTerminalFailure: ExecResult['terminalFailure']
-  // Host-captured MCP App result from a nested tool, mirroring the terminal
-  // capture below: the app reference rides nested under the cell's return
-  // value once it crosses the worker, where the renderer's app-card scan
-  // (which reads top-level output metadata) cannot see it. `tool_exec`
-  // re-promotes this captured copy to its outer output.
-  let capturedMcpApp: ExecResult['mcpApp']
+  // Every nested dispatch, host-captured for post-run matching against the
+  // cell's return value (see `NestedCapture`). MCP App promotion and the
+  // typed model projection apply only to the capture the cell returned
+  // unchanged — never to the first App seen, and never to a filtered
+  // derivative whose intermediate envelope must stay inside the cell.
+  const captures: NestedCapture[] = []
   const result = await runExecCode(code, {
     abortSignal: ctx.parentOptions.abortSignal,
     async executeTool(name, params, requestId, signal) {
@@ -87,14 +104,15 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
         })
         const terminalFailure = getTrustedLocalToolTerminalFailure(output)
         if (terminalFailure && !capturedTerminalFailure) capturedTerminalFailure = terminalFailure
-        if (!capturedMcpApp && hasMcpAppResult(output)) {
+        const capture: NestedCapture = { canonical: canonicalJson(output) }
+        if (hasMcpAppResult(output)) {
           const appResult = output as {
             content?: unknown
             structuredContent?: unknown
             _meta?: unknown
             metadata?: unknown
           }
-          capturedMcpApp = {
+          capture.mcpApp = {
             toolName: name,
             metadata: appResult.metadata,
             content: appResult.content,
@@ -102,17 +120,118 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
             ...(appResult._meta !== undefined && { _meta: appResult._meta })
           }
         }
+        // Compute the inner tool's model projection here, on the host with
+        // the parsed input — the same delegation `tool_invoke` performs and
+        // native dispatch applies. A formatter failure just leaves the
+        // capture unmatched for projection; the JSON fallback then applies.
+        const innerToModelOutput = entry.tool.toModelOutput
+        if (typeof innerToModelOutput === 'function') {
+          try {
+            capture.modelOutput = await innerToModelOutput({
+              toolCallId: `${ctx.parentOptions.toolCallId}::exec::${requestId}`,
+              input: finalParams,
+              output
+            })
+          } catch {
+            capture.modelOutput = undefined
+          }
+        }
+        captures.push(capture)
         return output
       } finally {
         combined?.cleanup()
       }
     }
   })
+  // The capture the cell returned unchanged, if any. Matching is by value:
+  // worker transfer clones results, so identity cannot survive, but a
+  // complete returned result is deep-equal to its host original while a
+  // filtered/derived value is not.
+  const returnedCanonical = canonicalJson(result.result)
+  const matched =
+    returnedCanonical !== undefined ? captures.find((capture) => capture.canonical === returnedCanonical) : undefined
   return {
     ...result,
     ...(capturedTerminalFailure && { terminalFailure: capturedTerminalFailure }),
-    ...(capturedMcpApp && { mcpApp: capturedMcpApp })
+    ...(matched?.mcpApp && { mcpApp: matched.mcpApp }),
+    ...(matched?.modelOutput && { modelOutput: matched.modelOutput })
   }
+}
+
+/**
+ * Canonical JSON for capture matching: sorted object keys, `undefined` /
+ * function / symbol values dropped like `JSON.stringify`, `Date`/`Map`/`Set`
+ * tagged so distinct values cannot collide as `{}`. Returns `undefined`
+ * for values that cannot be matched safely (cycles, bigint) — those never
+ * promote or project, they fall back to the ordinary JSON output.
+ */
+function canonicalJson(value: unknown): string | undefined {
+  const seen = new Set<object>()
+  const encode = (input: unknown): string | undefined => {
+    if (input === null) return 'null'
+    switch (typeof input) {
+      case 'string':
+      case 'boolean':
+        return JSON.stringify(input)
+      case 'number':
+        return Number.isFinite(input) ? String(input) : 'null'
+      case 'bigint':
+        return undefined
+      case 'undefined':
+      case 'function':
+      case 'symbol':
+        return 'undefined'
+      case 'object':
+        break
+      default:
+        return undefined
+    }
+    if (input instanceof Date) return JSON.stringify({ $date: input.toISOString() })
+    if (seen.has(input)) return undefined
+    seen.add(input)
+    try {
+      if (Array.isArray(input)) {
+        const items: string[] = []
+        for (const item of input) {
+          const encoded = encode(item)
+          if (encoded === undefined) return undefined
+          items.push(encoded === 'undefined' ? 'null' : encoded)
+        }
+        return `[${items.join(',')}]`
+      }
+      if (input instanceof Map) {
+        const entries: string[] = []
+        for (const [key, entryValue] of input) {
+          const encodedKey = encode(key)
+          const encodedValue = encode(entryValue)
+          if (encodedKey === undefined || encodedValue === undefined) return undefined
+          entries.push(`[${encodedKey},${encodedValue}]`)
+        }
+        return `{"$map":[${entries.join(',')}]}`
+      }
+      if (input instanceof Set) {
+        const values: string[] = []
+        for (const entryValue of input) {
+          const encoded = encode(entryValue)
+          if (encoded === undefined) return undefined
+          values.push(encoded)
+        }
+        return `{"$set":[${values.join(',')}]}`
+      }
+      const parts: string[] = []
+      for (const key of Object.keys(input).sort()) {
+        const encoded = encode((input as Record<string, unknown>)[key])
+        if (encoded === undefined) return undefined
+        if (encoded === 'undefined') continue
+        parts.push(`${JSON.stringify(key)}:${encoded}`)
+      }
+      return `{${parts.join(',')}}`
+    } finally {
+      seen.delete(input)
+    }
+  }
+  const encoded = encode(value)
+  return encoded === undefined || encoded === 'undefined' ? undefined : encoded
 }
 
 function requestAbortSignal(options: ToolExecutionOptions): AbortSignal | undefined {

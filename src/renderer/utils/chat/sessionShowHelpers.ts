@@ -43,8 +43,6 @@ export function getSuppressedShowFieldForDisplayMode(
   displayMode: AgentSessionDisplayMode
 ): AgentSessionShowField | null {
   switch (displayMode) {
-    case 'time':
-      return 'time'
     case 'workdir':
       return 'project'
     case 'agent':
@@ -61,7 +59,7 @@ export function resolveEffectiveSessionShow(
 ): EffectiveSessionShow {
   return {
     agentAvatar: config.agentAvatar && displayMode !== 'agent' && !options?.hasAgentFilter,
-    time: config.time && displayMode !== 'time',
+    time: config.time,
     project: config.project && displayMode !== 'workdir',
     model: config.model
   }

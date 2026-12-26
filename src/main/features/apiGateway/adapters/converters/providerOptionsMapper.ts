@@ -28,7 +28,7 @@ import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared
 export type { ReasoningEffort }
 
 type GatewayReasoningEffort = ReasoningEffortOption
-type GeminiThinkingConfig = { includeThoughts?: boolean; thinkingBudget?: number; thinkingLevel?: string }
+type GeminiThinkingConfig = { includeThoughts?: boolean; thinkingBudget?: number; thinkingLevel?: string | number }
 type AnthropicThinkingConfig = NonNullable<MessageCreateParams['thinking']>
 
 function resolveProviderReasoningContext(
@@ -136,13 +136,24 @@ function passThroughAnthropicReasoning(
 const GEMINI_NATIVE_THINKING_LEVELS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh'])
 const GEMINI_UNSPECIFIED_THINKING_LEVEL = 'thinking_level_unspecified'
 
-/**
- * Normalize Gemini REST / `@google/genai` `ThinkingLevel` enum strings (`"HIGH"`, `"LOW"`, …)
- * to the lowercase form `@ai-sdk/google` and `ReasoningEffortOptionSchema` validate.
- * Proto3 default `"THINKING_LEVEL_UNSPECIFIED"` is treated as unset (`undefined`);
- * unrecognized values are returned verbatim so same-dialect validation still rejects them.
- */
-function normalizeGeminiThinkingLevel(level: string | undefined): string | undefined {
+/** Normalize Gemini enum names and ProtoJSON numbers while preserving unknown values for SDK validation. */
+function normalizeGeminiThinkingLevel(level: string | number | undefined): string | number | undefined {
+  if (typeof level === 'number') {
+    switch (level) {
+      case 0:
+        return undefined
+      case 1:
+        return 'low'
+      case 2:
+        return 'medium'
+      case 3:
+        return 'high'
+      case 4:
+        return 'minimal'
+      default:
+        return level
+    }
+  }
   if (typeof level !== 'string') return undefined
   const normalized = level.trim().toLowerCase()
   if (normalized === GEMINI_UNSPECIFIED_THINKING_LEVEL) return undefined

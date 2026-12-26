@@ -7,6 +7,7 @@ import { getTrustedLocalToolTerminalFailure, markTrustedLocalToolTerminalFailure
 import { hasMcpAppResult } from '@shared/types/mcpApp'
 
 import { isApprovalGated } from '../../../isApprovalGated'
+import { mcpResultToModelOutput } from '../../../mcp/utils'
 import { ToolRegistry } from '../../../registry'
 import type { ToolEntry } from '../../../types'
 import { createToolExecTool } from '../../toolExec'
@@ -463,7 +464,15 @@ describe('runExec / handleToolCall', () => {
       metadata: { type: 'mcp', serverId: 's1', serverName: 'S1', name: 'screenshot' }
     }
     const execute = vi.fn().mockResolvedValue(nested)
-    const reg = registryWith({ name: 'mcp__s1__screenshot', tool: toolWith({ execute }) })
+    // The real MCP tool carries its formatter; the host delegates to it.
+    const reg = registryWith({
+      name: 'mcp__s1__screenshot',
+      tool: toolWith({
+        execute,
+        toModelOutput: ({ output }: { output: unknown }) =>
+          mcpResultToModelOutput(output as Parameters<typeof mcpResultToModelOutput>[0], 's1')
+      })
+    })
 
     const code = `console.log('captured'); return await tools.invoke('mcp__s1__screenshot', {})`
     const toolExec = createToolExecTool(reg)
@@ -486,5 +495,130 @@ describe('runExec / handleToolCall', () => {
     const outer = await toolExec.execute!({ code }, makeOptions())
     const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
     expect(modelOutput).toEqual({ type: 'json', value: { result: { ok: true } } })
+  })
+
+  // ── Filtered App results stay inside the cell: no promotion, no envelope leak ──
+  it('does not promote or leak a filtered MCP App result (count only)', async () => {
+    const app = { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' }
+    const nested = {
+      content: [{ type: 'text', text: 'SECRET-APP-CONTENT' }],
+      structuredContent: { secret: 'SECRET-STRUCTURED' },
+      _meta: { secret: 'SECRET-META' },
+      metadata: { type: 'mcp', serverId: 's1', serverName: 'S1', name: 'app_tool', app, appInput: { q: 'x' } }
+    }
+    const execute = vi.fn().mockResolvedValue(nested)
+    const reg = registryWith({
+      name: 'mcp__s1__app_tool',
+      tool: toolWith({
+        execute,
+        toModelOutput: ({ output }: { output: unknown }) =>
+          mcpResultToModelOutput(output as Parameters<typeof mcpResultToModelOutput>[0], 's1')
+      })
+    })
+
+    // The cell filters the App result down to a count — the card's launch
+    // identity is no longer in its return value, so nothing may be
+    // promoted, and the full envelope must not re-enter context.
+    const code = `const r = await tools.invoke('mcp__s1__app_tool', { q: 'x' }); return { count: r.content.length }`
+    const toolExec = createToolExecTool(reg)
+    const outer = (await toolExec.execute!({ code }, makeOptions())) as Record<string, unknown>
+    expect(hasMcpAppResult(outer)).toBe(false)
+    expect(outer.content).toBeUndefined()
+    expect(outer.metadata).toBeUndefined()
+    expect(outer.structuredContent).toBeUndefined()
+    expect(outer._meta).toBeUndefined()
+    expect(outer.result).toEqual({ count: 1 })
+
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+    expect(modelOutput).toEqual({ type: 'json', value: { result: { count: 1 } } })
+    expect(JSON.stringify(modelOutput)).not.toContain('SECRET')
+  })
+
+  it('promotes the App capture the cell actually returned, not the first one', async () => {
+    const app = { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' }
+    const makeNested = (q: string) => ({
+      content: [{ type: 'text', text: `shown-${q}` }],
+      _meta: { secret: `META-${q}` },
+      metadata: { type: 'mcp', serverId: 's1', serverName: 'S1', name: 'app_tool', app, appInput: { q } }
+    })
+    const execute = vi.fn().mockImplementation(async (params: { q: string }) => makeNested(params.q))
+    const reg = registryWith({
+      name: 'mcp__s1__app_tool',
+      tool: toolWith({
+        execute,
+        toModelOutput: ({ output }: { output: unknown }) =>
+          mcpResultToModelOutput(output as Parameters<typeof mcpResultToModelOutput>[0], 's1')
+      })
+    })
+
+    const code = `await tools.invoke('mcp__s1__app_tool', { q: 'first' }); return await tools.invoke('mcp__s1__app_tool', { q: 'second' })`
+    const toolExec = createToolExecTool(reg)
+    const outer = (await toolExec.execute!({ code }, makeOptions())) as Record<string, unknown>
+
+    // Launch identity must match the returned (second) invocation exactly.
+    expect(hasMcpAppResult(outer)).toBe(true)
+    expect((outer.metadata as { appInput: unknown }).appInput).toEqual({ q: 'second' })
+    expect(outer.content).toEqual([{ type: 'text', text: 'shown-second' }])
+
+    // The model sees the filtered projection: content yes, App-private
+    // `_meta`/metadata no — same filtering as a direct dispatch.
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+    expect(JSON.stringify(modelOutput)).toContain('shown-second')
+    expect(JSON.stringify(modelOutput)).not.toContain('META-second')
+    expect(JSON.stringify(modelOutput)).not.toContain('appInput')
+  })
+
+  it('delivers typed media for mixed MCP content with a resource_link block', async () => {
+    const nested = {
+      content: [
+        { type: 'resource_link', uri: 'file:///shot.png', name: 'shot.png' },
+        { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }
+      ],
+      metadata: { type: 'mcp', serverId: 's1', serverName: 'S1', name: 'screenshot' }
+    }
+    const execute = vi.fn().mockResolvedValue(nested)
+    const reg = registryWith({
+      name: 'mcp__s1__screenshot',
+      tool: toolWith({
+        execute,
+        toModelOutput: ({ output }: { output: unknown }) =>
+          mcpResultToModelOutput(output as Parameters<typeof mcpResultToModelOutput>[0], 's1')
+      })
+    })
+
+    const code = `return await tools.invoke('mcp__s1__screenshot', {})`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+
+    expect(modelOutput.type).toBe('content')
+    if (modelOutput.type !== 'content') throw new Error('expected content model output')
+    expect(modelOutput.value).toContainEqual({ type: 'image-data', data: 'aGVsbG8=', mediaType: 'image/png' })
+  })
+
+  it('preserves every field of an ordinary cell object that merely looks like MCP content', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true })
+    const reg = registryWith({ name: 'mcp__s1__t', tool: toolWith({ execute }) })
+    const code = `return { count: 2, content: [{ type: 'text', text: 'x' }] }`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+    expect(modelOutput).toEqual({
+      type: 'json',
+      value: { result: { count: 2, content: [{ type: 'text', text: 'x' }] } }
+    })
+  })
+
+  it('keeps JSON projection for a matched result whose tool has no formatter', async () => {
+    const nested = { content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }], extra: 'keep-me' }
+    const execute = vi.fn().mockResolvedValue(nested)
+    const reg = registryWith({ name: 'local_tool', tool: toolWith({ execute }) })
+    const code = `return await tools.invoke('local_tool', {})`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+    // Direct dispatch of a formatter-less tool also falls back to JSON —
+    // no field may silently vanish.
+    expect(modelOutput).toEqual({ type: 'json', value: { result: nested } })
   })
 })

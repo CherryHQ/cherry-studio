@@ -51,14 +51,8 @@ describe('parseAutoConfigDraft', () => {
     })
   })
 
-  it('never returns bypassPermissions and falls back to the runtime create default', () => {
-    expect(parseAutoConfigDraft(reply({ permissionMode: 'bypassPermissions' }), agent)?.permissionMode).toBe('auto')
-    expect(parseAutoConfigDraft(reply({ permissionMode: 'default' }), agent)?.permissionMode).toBe('default')
-  })
-
-  it('rejects a permission mode the runtime does not support', () => {
-    // Pi runtimes have no plan mode.
-    expect(parseAutoConfigDraft(reply({ permissionMode: 'plan' }), agent)?.permissionMode).toBe('auto')
+  it('does not let the model choose a permission mode', () => {
+    expect(parseAutoConfigDraft(reply({ permissionMode: 'default' }), agent)).not.toHaveProperty('permissionMode')
   })
 
   it.each([
@@ -82,11 +76,10 @@ describe('parseAutoConfigDraft', () => {
   })
 
   it('keeps agent-only fields off an assistant and web search off an agent', () => {
-    const text = reply({ skillIds: ['skill-review'], permissionMode: 'default', enableWebSearch: true })
+    const text = reply({ skillIds: ['skill-review'], enableWebSearch: true })
 
     expect(parseAutoConfigDraft(text, assistant)).toMatchObject({
       skillIds: [],
-      permissionMode: undefined,
       enableWebSearch: true
     })
     expect(parseAutoConfigDraft(text, agent)?.enableWebSearch).toBe(false)
@@ -94,11 +87,12 @@ describe('parseAutoConfigDraft', () => {
 })
 
 describe('buildAutoConfigInput', () => {
-  it('never offers bypassPermissions to the model', () => {
+  it('never offers permission modes to the model', () => {
     const input = buildAutoConfigInput({ ...agent, purpose: 'Review PRs' })
 
     expect(input).toContain('skill-review')
-    expect(input).not.toContain('bypassPermissions')
+    expect(input).not.toContain('Permission modes')
+    expect(input).not.toContain('permissionMode')
   })
 
   // Catches a nameless-purpose request reaching the model as an empty line it cannot read as "not given".
@@ -122,7 +116,7 @@ describe('readAutoConfigProgress', () => {
   const promptText = '# Role\nYou review "pull requests".'
   const reply =
     `{"name":"Reviewer","emoji":"🔍","description":"Reviews PRs","prompt":${JSON.stringify(promptText)},` +
-    '"knowledgeBaseIds":[],"mcpServerIds":["mcp-github","preset:fetch"],"permissionMode":"default",' +
+    '"knowledgeBaseIds":[],"mcpServerIds":["mcp-github","preset:fetch"],' +
     '"skillIds":["skill-review","skill-tdd"]}'
   const cut = (marker: string, extra = 0) => reply.slice(0, reply.indexOf(marker) + extra)
 
@@ -142,9 +136,9 @@ describe('readAutoConfigProgress', () => {
     expect(progress.tools).toEqual({ done: false, mcpServerIds: ['mcp-github'] })
   })
 
-  it('finishes the tools with the permission mode and then the skills', () => {
-    const tools = readAutoConfigProgress(cut('"skillIds"'), 'agent')
-    expect(tools.tools).toMatchObject({ done: true, permissionMode: 'default' })
+  it('finishes the tools when the skills begin streaming', () => {
+    const tools = readAutoConfigProgress(cut('"skill-review"'), 'agent')
+    expect(tools.tools).toEqual({ done: true, mcpServerIds: ['mcp-github', 'preset:fetch'] })
     expect(tools.skills).toEqual({ done: false, skillIds: [] })
 
     const skills = readAutoConfigProgress(cut('"skill-tdd"'), 'agent')

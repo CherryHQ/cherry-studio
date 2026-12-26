@@ -101,6 +101,33 @@ describe('RichEditor toolbar focus', () => {
     expect(editingSurface).toHaveFocus()
   })
 
+  it.each(['{Enter}', '{Tab}'])('preserves existing YAML when adding a duplicate property with %s', async (key) => {
+    const user = userEvent.setup()
+    const ref: RefObject<RichEditorRef | null> = { current: null }
+    const note = '---\ntags: [planning, design] # keep\n---\n\nBody'
+    render(<RichEditor ref={ref} initialContent={note} autoFocus={false} />)
+    const add = () => screen.findByRole('button', { name: t('richEditor.frontMatter.addProperty') })
+    await user.click(await add())
+    const original = ref.current!.getMarkdown()
+
+    await user.keyboard(' tags ' + key)
+    expect(ref.current!.getMarkdown()).toBe(original)
+
+    await user.click(await add())
+    await user.keyboard('status{Enter}')
+    expect(ref.current!.getMarkdown()).toContain('# keep')
+    expect(ref.current!.getMarkdown()).toContain('status:')
+  })
+
+  it.each(['title: Plan\ntags: [design', '- planning\n- design'])(
+    'protects non-editable front matter: %s',
+    async (yaml) => {
+      render(<RichEditor initialContent={'---\n' + yaml + '\n---\n\nBody'} autoFocus={false} />)
+      expect(await screen.findByText(yaml, { normalizer: (text) => text })).toBeVisible()
+      expect(screen.queryByRole('button', { name: t('richEditor.frontMatter.addProperty') })).toBeNull()
+    }
+  )
+
   it('persists a checkbox-only YAML front-matter edit without focusing the body', async () => {
     const user = userEvent.setup()
     let savedMarkdown = '---\npublished: false\n---\n\nBody'

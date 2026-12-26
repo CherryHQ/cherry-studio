@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "デフォルトのアプリで開く",
   "file_preview.unsupported.description": "このファイルタイプはまだプレビューできません。",
   "file_preview.unsupported.title": "プレビューは利用できません",
+  "preview.dialog": "ダイアログを開く",
   "preview.flip_horizontal": "左右反転",
   "preview.flip_vertical": "垂直反転",
   "preview.label": "プレビュー",

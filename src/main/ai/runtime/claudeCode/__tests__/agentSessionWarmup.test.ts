@@ -278,6 +278,222 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(warmRequest.connectionRebuildSignature).toBe(current.config.rebuildSignature)
   })
 
+  it.each([
+    ['official Claude via gateway', 'https://api.anthropic.com', 'claude-sonnet-4-5', false, true],
+    ['official non-Claude via gateway', 'https://api.anthropic.com', 'kimi-k2', false, false],
+    ['compat Claude', 'https://api.moonshot.ai', 'claude-sonnet-4-5', false, false],
+    ['compat non-Claude via gateway', 'https://api.moonshot.cn/anthropic', 'kimi-k3.1-pro', false, false],
+    ['gateway with empty baseUrl', '', 'claude-sonnet-4-5', false, false],
+    ['login Kimi', '', 'kimi-k2', true, false],
+    ['login Claude', '', 'claude-sonnet-4-5', true, true]
+  ])('resolves document support for %s', async (_label, baseUrl, apiModelId, external, expected) => {
+    mocks.getProviderByProviderId.mockReturnValue(
+      external
+        ? { id: 'provider-1', authMethods: ['external-cli'] }
+        : { id: 'provider-1', endpointConfigs: { 'anthropic-messages': { baseUrl } } }
+    )
+    if (!external && !baseUrl) {
+      mocks.resolveEffectiveEndpoint.mockImplementation(() => ({
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        baseUrl: ''
+      }))
+    }
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId })
+    const warm = await buildClaudeCodeWarmQueryRequestForAgentSession('session-1')
+    const derived = await deriveConnectionConfig('session-1')
+    expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supportsDocuments: expected }),
+      expect.anything()
+    )
+    if (!warm || !derived.ok) throw new Error('expected route')
+    expect(warm.connectionRebuildSignature).toBe(derived.config.rebuildSignature)
+  })
+
+  it('denies document support when official Anthropic gateway uses only openai-chat-completions', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'provider-1',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://api.anthropic.com' } }
+    })
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'claude-sonnet-4-5' })
+    await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supportsDocuments: false }),
+      expect.anything()
+    )
+  })
+
+  it.each(['unresolved', 'kimi'])('denies document support for a %s secondary model', async (secondary) => {
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', model: 'provider-1::model-1', planModel: 'provider-1::secondary' })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'provider-1',
+      authMethods: ['external-cli']
+    })
+    mocks.getModelByKey.mockImplementation((_provider: string, id: string) =>
+      id === 'model-1'
+        ? { id, apiModelId: 'claude-sonnet-4-5' }
+        : secondary === 'unresolved'
+          ? undefined
+          : { id, apiModelId: 'kimi-k2' }
+    )
+    await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supportsDocuments: false }),
+      expect.anything()
+    )
+  })
+
+  it('allows document support on a gateway when a cross-provider secondary also uses official Anthropic Claude', async () => {
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', model: 'provider-1::model-1', planModel: 'other::model-2' })
+    mocks.getProviderByProviderId.mockImplementation((id: string) => ({
+      id,
+      endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://api.anthropic.com' } }
+    }))
+    mocks.getModelByKey.mockImplementation((_provider: string, id: string) => ({ id, apiModelId: 'claude-sonnet-4-5' }))
+    await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supportsDocuments: true }),
+      expect.anything()
+    )
+  })
+
+  it.each([
+    [
+      'compat planModel host with Claude',
+      { planModel: 'other::model-2' },
+      'https://api.moonshot.ai',
+      'claude-sonnet-4-5',
+      false
+    ],
+    [
+      'official planModel host with non-Claude',
+      { planModel: 'other::model-2' },
+      'https://api.anthropic.com',
+      'kimi-k2',
+      false
+    ],
+    ['unresolved planModel', { planModel: 'other::model-2' }, 'https://api.anthropic.com', undefined, true],
+    [
+      'compat smallModel host with Claude',
+      { smallModel: 'other::model-2' },
+      'https://api.moonshot.ai',
+      'claude-sonnet-4-5',
+      false
+    ]
+  ])(
+    'denies document support on a gateway with %s',
+    async (_label, slots, secondaryBaseUrl, secondaryApiModelId, unresolved) => {
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', model: 'provider-1::model-1', ...slots })
+      mocks.getProviderByProviderId.mockImplementation((id: string) => ({
+        id,
+        endpointConfigs: {
+          'anthropic-messages': { baseUrl: id === 'provider-1' ? 'https://api.anthropic.com' : secondaryBaseUrl }
+        }
+      }))
+      mocks.getModelByKey.mockImplementation((_provider: string, id: string) =>
+        id === 'model-1'
+          ? { id, apiModelId: 'claude-sonnet-4-5' }
+          : unresolved
+            ? undefined
+            : { id, apiModelId: secondaryApiModelId }
+      )
+      await buildClaudeCodeQueryRequestForAgentSession('session-1')
+      expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ supportsDocuments: false }),
+        expect.anything()
+      )
+    }
+  )
+
+  it('changes gateway route signature and document support when an unresolved Claude secondary becomes recognized', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      planModel: 'provider-1::claude-sonnet-4-5'
+    })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'provider-1',
+      endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://api.anthropic.com' } }
+    })
+    let resolved = false
+    mocks.getModelByKey.mockImplementation((_provider: string, id: string) =>
+      id === 'model-1' ? { id, apiModelId: 'claude-sonnet-4-5' } : resolved ? { id, apiModelId: id } : undefined
+    )
+
+    const before = await deriveConnectionConfig('session-1')
+    await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supportsDocuments: false }),
+      expect.anything()
+    )
+
+    resolved = true
+    const after = await deriveConnectionConfig('session-1')
+    await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supportsDocuments: true }),
+      expect.anything()
+    )
+
+    if (!before.ok || !after.ok) throw new Error('expected routes')
+    expect(before.config.rebuildFactFingerprints.route).not.toBe(after.config.rebuildFactFingerprints.route)
+    expect(before.config.rebuildSignature).not.toBe(after.config.rebuildSignature)
+  })
+
+  it('uses the captured connection model for document support after the agent model changes', async () => {
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', model: 'provider-1::kimi' })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'provider-1',
+      authMethods: ['external-cli']
+    })
+    mocks.getModelByKey.mockImplementation((_provider: string, id: string) => ({
+      id,
+      apiModelId: id === 'captured' ? 'claude-sonnet-4-5' : 'kimi-k2'
+    }))
+    await buildClaudeCodeQueryRequestForAgentSession('session-1', undefined, 'provider-1::captured')
+    expect(mocks.buildSessionSettings).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supportsDocuments: true }),
+      expect.anything()
+    )
+  })
+
+  it('changes route signature when an unresolved Claude secondary becomes recognized', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      planModel: 'provider-1::claude-sonnet-4-5'
+    })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'provider-1',
+      authMethods: ['external-cli']
+    })
+    let resolved = false
+    mocks.getModelByKey.mockImplementation((_provider: string, id: string) =>
+      id === 'model-1' ? { id, apiModelId: 'claude-sonnet-4-5' } : resolved ? { id, apiModelId: id } : undefined
+    )
+    const before = await deriveConnectionConfig('session-1')
+    resolved = true
+    const after = await deriveConnectionConfig('session-1')
+    if (!before.ok || !after.ok) throw new Error('expected routes')
+    expect(before.config.rebuildFactFingerprints.route).not.toBe(after.config.rebuildFactFingerprints.route)
+  })
+
   it('prewarms the agent default model when the session carries an override', async () => {
     mocks.getSessionById.mockReturnValue({
       id: 'session-1',
@@ -1310,6 +1526,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       API_TIMEOUT_MS: '1800000',
       API_FORCE_IDLE_TIMEOUT: '0',
       CLAUDE_STREAM_IDLE_TIMEOUT_MS: '1800000',
+      CLAUDE_CODE_AUTO_MODE_SERVER: '0',
       ANTHROPIC_MODEL: 'openai:gpt-main-api',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'openai:gpt-main-api',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'openai:gpt-plan-api',
@@ -1710,6 +1927,8 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_SUBAGENT_MODEL')
     expect(request?.settings.env).not.toHaveProperty('CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL')
     expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL')
+    expect(request?.settings.env).not.toHaveProperty('CLAUDE_CODE_AUTO_MODE_SERVER')
+    expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_AUTO_MODE_SERVER')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_API_KEY')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_BASE_URL')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_CUSTOM_HEADERS')
@@ -2246,6 +2465,23 @@ describe('deriveConnectionConfig', () => {
         (name) => first.rebuildFactFingerprints[name] !== changed.rebuildFactFingerprints[name]
       )
     ).toEqual(['proxyEnvironment'])
+  })
+
+  it('invalidates the warm prompt when the bootstrap opt-out flips', async () => {
+    const agent = {
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { bootstrap_disabled: false }
+    }
+    mocks.getAgent.mockReturnValue(agent)
+    const enabled = await deriveSignature()
+    mocks.getAgent.mockReturnValue({ ...agent, configuration: { bootstrap_disabled: true } })
+    const disabled = await deriveSignature()
+    expect(disabled.rebuildSignature).not.toBe(enabled.rebuildSignature)
+    mocks.getAgent.mockReturnValue(agent)
+    expect((await deriveSignature()).rebuildSignature).toBe(enabled.rebuildSignature)
   })
 
   it('rebuilds when task notification recipients change', async () => {

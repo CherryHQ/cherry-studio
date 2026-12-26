@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
+import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import { type ReactNode, useSyncExternalStore } from 'react'
+import { type ReactNode, type UIEvent, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import csCz from '@renderer/i18n/locales/cs-cz.json'
 import deDe from '@renderer/i18n/locales/de-de.json'
@@ -16,6 +17,7 @@ import { toast } from '@renderer/services/toast'
 import { formatRelativeTime } from '@renderer/utils/time'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
+import KnowledgeItemList from '../KnowledgeItemList'
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
 
@@ -28,6 +30,36 @@ vi.mock('@data/hooks/useDataApi', () => ({
 
 vi.mock('@renderer/data/hooks/useCache', () => ({
   useSharedCacheValue: (...args: unknown[]) => mockUseSharedCacheValue(...args)
+}))
+
+vi.mock('@renderer/components/VirtualList', () => ({
+  DynamicVirtualList: <T,>({
+    list,
+    children,
+    keepMountedIndexes = [],
+    onScroll
+  }: {
+    list: T[]
+    children: (item: T) => ReactNode
+    keepMountedIndexes?: readonly number[]
+    onScroll?: (event: UIEvent<HTMLDivElement>) => void
+  }) => {
+    const [scrolled, setScrolled] = useState(false)
+    return (
+      <div
+        role="rowgroup"
+        onScroll={(event) => {
+          setScrolled(true)
+          onScroll?.(event)
+        }}>
+        {list.map((item, index) =>
+          !scrolled || index === 0 || keepMountedIndexes.includes(index) ? (
+            <div key={index}>{children(item)}</div>
+          ) : null
+        )}
+      </div>
+    )
+  }
 }))
 
 vi.mock('@renderer/utils/time', () => ({
@@ -73,6 +105,7 @@ vi.mock('@cherrystudio/ui', async () => {
       />
     ),
     NormalTooltip,
+    ScrollArea: MockCherrystudioUI.ScrollArea,
     Tooltip
   }
 })
@@ -196,6 +229,7 @@ vi.mock('react-i18next', () => ({
         'knowledge.data_source.actions.preview_source': '预览原文',
         'knowledge.data_source.actions.view_chunks': '查看 Chunks',
         'knowledge.data_source.actions.reindex': '重新索引',
+        'knowledge.data_source.actions.force_reindex': '强制重新索引',
         'knowledge.data_source.actions.delete': '删除',
         'knowledge.data_source.delete_failed': '删除数据源失败',
         'knowledge.data_source.preview.failed': '预览原文失败',
@@ -216,7 +250,7 @@ vi.mock('react-i18next', () => ({
 const defaultHandlers = {
   selected: false,
   onToggleSelect: () => undefined,
-  onClick: () => undefined,
+  onClick: vi.fn(),
   onDelete: () => undefined,
   onPreviewSource: () => undefined,
   onReindex: () => undefined,
@@ -234,6 +268,41 @@ describe('KnowledgeItemRow', () => {
       error: undefined
     })
     mockUseSharedCacheValue.mockReturnValue(undefined)
+  })
+
+  it('keeps focus on a real row outside the visible range until focus moves to another row', () => {
+    const items = Array.from({ length: 6 }, (_, index) =>
+      createNoteItem({ id: `note-${index}`, content: `Note ${index}` })
+    )
+    render(
+      <KnowledgeItemList
+        items={items}
+        isLoading={false}
+        hasMore={false}
+        isLoadingMore={false}
+        onLoadMore={() => undefined}
+        selectedIds={new Set()}
+        onToggleOne={() => undefined}
+        onToggleAll={() => undefined}
+        onActivate={() => undefined}
+        onDelete={() => undefined}
+        onPreviewSource={() => undefined}
+        onReindex={() => undefined}
+        onViewChunks={() => undefined}
+      />
+    )
+    const row = screen.getByText('Note 5').closest<HTMLElement>('[role="row"]')!
+    const checkbox = within(row).getByRole('checkbox')
+    act(() => checkbox.focus())
+
+    fireEvent.scroll(screen.getByRole('rowgroup'))
+
+    expect(checkbox).toHaveFocus()
+    expect(screen.getByText('Note 5')).toBeInTheDocument()
+    const firstRow = screen.getByText('Note 0').closest<HTMLElement>('[role="row"]')!
+    act(() => firstRow.focus())
+    expect(firstRow).toHaveFocus()
+    expect(screen.queryByText('Note 5')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -341,6 +410,53 @@ describe('KnowledgeItemRow', () => {
     act(() => observers.forEach((resize) => resize()))
     await user.hover(screen.getByRole('gridcell', { name: '笔记' }))
     expect(await screen.findByRole('tooltip')).toHaveTextContent('笔记')
+  })
+
+  it('updates the time tooltip when font metrics change in a fixed-width cell', async () => {
+    const time = '39 minutes ago'
+    vi.mocked(formatRelativeTime).mockReturnValue(time)
+    const observers = new Map<Element, () => void>()
+    using observer = vi.spyOn(window, 'ResizeObserver')
+    observer.mockImplementation(
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          observers.set(target, () => this.callback([], this))
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    let textWidth = 82.05
+    using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    rect.mockImplementation(function (this: Element) {
+      return new DOMRect(0, 0, this.getAttribute('role') === 'gridcell' ? 86.25 : textWidth, 16)
+    })
+    const user = userEvent.setup()
+    render(<KnowledgeItemRow {...defaultHandlers} item={createNoteItem({ id: 'note' })} />)
+    let cell = screen.getByRole('gridcell', { name: time })
+    expect(cell).not.toHaveAttribute('tabindex')
+    const label = cell.querySelector('span')!
+    textWidth = 101.14
+    act(() => observers.get(label)?.())
+    cell = screen.getByRole('gridcell', { name: time })
+    expect(cell).toHaveAttribute('tabindex', '0')
+    await user.hover(cell)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+    await user.unhover(cell)
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(cell).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+
+    textWidth = 82.05
+    act(() => observers.get(cell.querySelector('span')!)?.())
+    expect(cell).toHaveFocus()
+    expect(cell).toHaveAttribute('tabindex', '-1')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    await user.tab()
+    expect(screen.getByRole('gridcell', { name: time })).not.toHaveAttribute('tabindex')
   })
 
   it('reveals the truncated type and update time on keyboard focus', async () => {
@@ -590,6 +706,50 @@ describe('KnowledgeItemRow', () => {
       }
     })
 
+    it('keeps keyboard focus when a focused status shortens to fit and resets across failure', async () => {
+      const user = userEvent.setup()
+      const { rerender } = render(row('reading'))
+      const badge = screen.getByText('Reading').parentElement!
+      await user.tab()
+      await user.tab()
+      await user.tab()
+      expect(badge).toHaveFocus()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Reading')
+
+      rerender(row('completed'))
+      expect(badge).toHaveFocus()
+      expect(badge).toHaveTextContent('Ready')
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+      rerender(row('reading'))
+      expect(badge).toHaveFocus()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Reading')
+
+      const failed = { ...createUrlItem({ id: 'url' }), status: 'failed' as const, error: 'Parser error' }
+      rerender(<KnowledgeItemRow {...defaultHandlers} item={failed} />)
+      expect(screen.getByLabelText('Parser error')).toHaveAttribute('tabindex', '0')
+      rerender(row('completed'))
+      expect(screen.getByText('Ready').parentElement).not.toHaveAttribute('tabindex')
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+
+    it('keeps status observers stable across unchanged row rerenders', () => {
+      using resize = vi.spyOn(window, 'ResizeObserver')
+      using mutation = vi.spyOn(window, 'MutationObserver')
+      using disconnectResize = vi.spyOn(ResizeObserver.prototype, 'disconnect')
+      using disconnectMutation = vi.spyOn(MutationObserver.prototype, 'disconnect')
+      const item = createUrlItem({ id: 'url', status: 'completed' })
+      const { rerender } = render(<KnowledgeItemRow {...defaultHandlers} item={item} />)
+      const label = screen.getByText('Ready')
+      using measure = vi.spyOn(label, 'scrollWidth', 'get')
+      const spies = [resize, mutation, disconnectResize, disconnectMutation, measure]
+      for (const spy of spies) spy.mockClear()
+
+      rerender(<KnowledgeItemRow {...defaultHandlers} item={item} selected />)
+      rerender(<KnowledgeItemRow {...defaultHandlers} item={item} />)
+      for (const spy of spies) expect.soft(spy).not.toHaveBeenCalled()
+    })
+
     it('updates an open tooltip while clipped and closes it immediately when Ready fits', async () => {
       const user = userEvent.setup()
       const { rerender } = render(row('reading'))
@@ -676,6 +836,140 @@ describe('KnowledgeItemRow', () => {
     })
   })
 
+  async function setupCzechStatus() {
+    const i18n = createInstance()
+    await i18n.init({ lng: 'cs-CZ', keySeparator: false, resources: { 'cs-CZ': { translation: csCz } } })
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    vi.mocked(useTranslation).mockImplementation(() => useRealTranslation(undefined, { i18n }))
+
+    const status = 'Připraveno'
+    const observers = new Map<Element, () => void>()
+    const observer = vi.spyOn(window, 'ResizeObserver')
+    observer.mockImplementation(
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          observers.set(target, () => this.callback([], this))
+        }
+        unobserve(target: Element) {
+          observers.delete(target)
+        }
+        disconnect() {}
+      }
+    )
+    const client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    const scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    client.mockReturnValue(0)
+    scroll.mockImplementation(function (this: Element) {
+      return this.textContent === status ? 61 : 0
+    })
+
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(
+      <KnowledgeItemRow
+        {...defaultHandlers}
+        item={createUrlItem({ id: 'url', status: 'completed' })}
+        onClick={onClick}
+      />
+    )
+    const cell = screen.getByRole('gridcell', { name: status })
+    const checkmark = () => cell.querySelector('svg')!
+    const resize = (width: number) => {
+      client.mockReturnValue(width)
+      act(() => observers.get(within(cell).getByText(status))?.())
+    }
+
+    onTestFinished(() => {
+      observer.mockRestore()
+      client.mockRestore()
+      scroll.mockRestore()
+    })
+    return { status, user, onClick, checkmark, resize }
+  }
+
+  it('keeps keyboard focus and restores the status tooltip across a resize round trip', async () => {
+    const { user, checkmark, resize, status } = await setupCzechStatus()
+    const badge = checkmark().parentElement!
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(badge).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+
+    resize(61)
+    expect(badge).toHaveFocus()
+    expect(badge).toHaveAttribute('tabindex', '-1')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    await user.hover(checkmark())
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await user.unhover(checkmark())
+
+    resize(0)
+    expect(badge).toHaveFocus()
+    expect(badge).toHaveAttribute('tabindex', '0')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Více' })).toHaveFocus()
+    resize(61)
+    await user.tab({ shift: true })
+    expect(screen.getByRole('checkbox')).toHaveFocus()
+  })
+
+  it('reveals the Czech ready status from the checkmark across zero-width and fitting labels', async () => {
+    const { user, onClick, checkmark, resize, status } = await setupCzechStatus()
+    await user.hover(checkmark())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+    resize(8)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(status)
+    await user.click(checkmark())
+    expect(onClick).toHaveBeenCalledTimes(1)
+    await user.unhover(checkmark())
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    resize(0)
+    await user.hover(checkmark())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+
+    resize(61)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(checkmark().parentElement).not.toHaveAttribute('tabindex')
+    await user.hover(checkmark())
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await user.unhover(checkmark())
+
+    resize(0)
+    await user.hover(checkmark())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+  })
+
+  it('reveals an icon-only status on Tab without activating the row', async () => {
+    using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    scroll.mockImplementation(function (this: Element) {
+      return this.textContent === '就绪' ? 24 : 0
+    })
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(
+      <KnowledgeItemRow
+        {...defaultHandlers}
+        item={createUrlItem({ id: 'url', status: 'completed' })}
+        onClick={onClick}
+      />
+    )
+    const badge = screen.getByText('就绪').parentElement
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(badge).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('就绪')
+    await user.keyboard('{Enter} ')
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
   it('shows the failure reason in the name cell before hover or focus', () => {
     const failureReason = 'Embedding request failed: provider quota exceeded (request kb-22396).'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }
@@ -740,7 +1034,10 @@ describe('KnowledgeItemRow', () => {
   it('keeps the complete failure reason accessible from the status badge', async () => {
     const user = userEvent.setup()
     const failureReason =
-      'Embedding request failed for /documents/research/library/quarterly-analysis-22396.pdf: provider quota exceeded. Request ID 273b923e-0bbc-4b84-a97b-f89a8306717e. Check the provider quota and retry indexing after the quota is available.'
+      'Local OCR produced no readable text for 3 pages (rendered 3/3, recognized 0/3). ' +
+      'The scan may be blank, too low-contrast, handwritten, or in an unsupported language. ' +
+      'If the pages contain readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex. ' +
+      'Note: System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }
 
     render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
@@ -761,7 +1058,22 @@ describe('KnowledgeItemRow', () => {
       await user.tab()
 
       expect(badge).toHaveFocus()
-      expect(await screen.findByRole('tooltip')).toHaveTextContent(failureReason)
+      const tooltip = await screen.findByRole('tooltip')
+      expect(tooltip).toHaveTextContent(failureReason)
+      const panel = tooltip.closest('[data-slot="tooltip-content"]') as HTMLElement
+      const body = within(panel).getByText(failureReason, {
+        ignore: '[role="tooltip"], [data-slot="tooltip-content"]'
+      })
+      const scrollArea = body.closest('[data-slot="scroll-area"]') as HTMLElement
+      const viewport = scrollArea.querySelector('[data-slot="scroll-area-viewport"]') as HTMLElement
+
+      // #27337 requires viewport-based height and internal scrolling. jsdom cannot verify geometry.
+      expect(scrollArea).toHaveClass('max-h-(--radix-tooltip-content-available-height)')
+      expect(viewport).toHaveClass('overscroll-contain')
+      expect(body).toHaveClass('rounded-md', 'px-3', 'py-1.5')
+
+      await user.click(body)
+      expect(defaultHandlers.onClick).not.toHaveBeenCalled()
     } finally {
       matchesSpy.mockRestore()
     }
@@ -1312,6 +1624,47 @@ describe('KnowledgeItemRow', () => {
     expect(handleClick).not.toHaveBeenCalled()
   })
 
+  it('forces a reindex only from the force reindex action', async () => {
+    const handleReindex = vi.fn()
+    render(
+      <KnowledgeItemRow
+        item={createUrlItem({ id: 'url-1', source: 'https://example.com/product-docs' })}
+        {...defaultHandlers}
+        onReindex={handleReindex}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    fireEvent.click(screen.getByRole('button', { name: '重新索引' }))
+    expect(handleReindex).toHaveBeenLastCalledWith(undefined)
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    fireEvent.click(screen.getByRole('button', { name: '强制重新索引' }))
+    expect(handleReindex).toHaveBeenLastCalledWith({ force: true })
+  })
+
+  it('offers no force reindex for a folder, whose reindex already embeds everything again', () => {
+    render(<KnowledgeItemRow item={createDirectoryItem({ id: 'directory-1' })} {...defaultHandlers} />)
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
+  })
+
+  it('offers no force reindex when canForceReindex is false (BM25-only base)', () => {
+    render(
+      <KnowledgeItemRow
+        item={createUrlItem({ id: 'url-1', source: 'https://example.com/product-docs' })}
+        canForceReindex={false}
+        {...defaultHandlers}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
+  })
+
   it('shows a failure toast when reindex rejects', async () => {
     const handleReindex = vi.fn().mockRejectedValue(new Error('reindex failed'))
 
@@ -1345,7 +1698,7 @@ describe('KnowledgeItemRow', () => {
       key === 'knowledge.item.reindex_blocked.folder-1' ? cachedReason : undefined
     )
     const blocked = render(row)
-    expect(screen.getByText(reason)).toHaveAttribute('title', reason)
+    expect(screen.getByText(reason)).toBeVisible()
     expect(screen.getByLabelText(reason)).toBeVisible()
     expect(screen.getByText('失败')).toBeVisible()
     expect(screen.queryByText('就绪')).not.toBeInTheDocument()

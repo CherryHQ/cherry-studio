@@ -52,6 +52,40 @@ describe('generated plugin schemas', () => {
     }
   })
 
+  it.each(['^one.0.0', '>='])('rejects the malformed engine operand %s in generated schemas', (range) => {
+    const plugin = load('examples/minimal.json')
+    const extension = plugin.extensions['com.cherryai.studio']
+    for (const field of ['sdk', 'cherry']) {
+      const modified = { ...extension, engines: { ...extension.engines, [field]: range } }
+      expect(validateExtension(modified)).toBe(false)
+      const manifest = { ...plugin, extensions: { 'com.cherryai.studio': modified } }
+      expect(validatePlugin(manifest)).toBe(false)
+      expect(() => parseOfficialManifest(JSON.stringify(manifest))).toThrow('Invalid version range')
+    }
+  })
+
+  it.each([
+    '^1.0.0 || ^2.0.0',
+    '>=2.3.0 <3',
+    '1.2 - 2.3',
+    '~ > 1',
+    '*>=1.2.3',
+    '^ = 1',
+    'v1.2.3',
+    '^1.2.3-beta.1+build.2',
+    '*',
+    '||',
+    '9007199254740991.0.0'
+  ])('preserves the valid engine range %s in generated schemas and the CLI', (range) => {
+    const plugin = load('examples/minimal.json')
+    const extension = plugin.extensions['com.cherryai.studio']
+    const modified = { ...extension, engines: { sdk: range, cherry: range } }
+    expect(validateExtension(modified)).toBe(true)
+    const manifest = { ...plugin, extensions: { 'com.cherryai.studio': modified } }
+    expect(validatePlugin(manifest)).toBe(true)
+    expect(() => parseOfficialManifest(JSON.stringify(manifest))).not.toThrow()
+  })
+
   it('declares the dialect only at the resource root while retaining the manifest property', () => {
     const plugin = load('plugin.schema.json')
     expect(plugin.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
@@ -109,6 +143,16 @@ describe('generated plugin schemas', () => {
       revocations: [{ pluginId: 'cherry.sample', integrity: release.integrity }]
     }
     expect(validateCatalog(catalog)).toBe(true)
+    for (const range of ['^one.0.0', '>=']) {
+      for (const field of ['sdk', 'cherry']) {
+        const invalidRelease = { ...release, engines: { ...release.engines, [field]: range } }
+        expect(validateCatalog({ ...catalog, releases: [invalidRelease] })).toBe(false)
+      }
+    }
+    for (const range of ['^1.0.0 || ^2.0.0', '>=2.3.0 <3']) {
+      const validRelease = { ...release, engines: { sdk: range, cherry: range } }
+      expect(validateCatalog({ ...catalog, releases: [validRelease] })).toBe(true)
+    }
     for (const change of [
       { integrity: 'invalid' },
       { tarballLength: 0 },

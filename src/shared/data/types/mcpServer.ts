@@ -148,6 +148,8 @@ export const McpServerSchema = z.strictObject({
   installSource: McpServerInstallSourceSchema.optional(),
   /** Owning plugin ID when projected from an installed plugin package */
   sourcePluginId: z.string().optional(),
+  /** Whether the owning plugin is enabled; omitted for standalone servers. */
+  sourcePluginEnabled: z.boolean().optional(),
   /** Whether the server is trusted */
   isTrusted: z.boolean().optional(),
   /** Timestamp when trusted */

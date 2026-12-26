@@ -81,21 +81,13 @@ function writeProductManifest(content: string): void {
   )
 }
 
-async function connectAssistantClient(
-  enabledToolNames?: readonly AssistantToolName[],
-  defaultModel?: UniqueModelId
-): Promise<Client> {
+async function connectAssistantClient(enabledToolNames?: readonly AssistantToolName[]): Promise<Client> {
   const hostAppTools = enabledToolNames
     ? APP_HOST_TOOL_NAMES.filter((name) => enabledToolNames.includes(name))
     : APP_HOST_TOOL_NAMES
-  const hostWorkspaceTools = enabledToolNames
-    ? WORKSPACE_HOST_TOOL_NAMES.filter((name) => enabledToolNames.includes(name))
-    : WORKSPACE_HOST_TOOL_NAMES
   const client = await connectMcpTestClient(() =>
     createAppServer({ sessionId: 'session-1', hostAppTools, doctor: false })
   )
-  void defaultModel
-  void hostWorkspaceTools
   clients.push(client)
   return client
 }

@@ -88,7 +88,7 @@ export function useProviderModelPullReconcile(providerId: string) {
   const { trigger: reconcileModels, isLoading: isReconciling } = useMutation(
     'POST',
     '/providers/:providerId/models:reconcile',
-    { refresh: ['/models'] }
+    { refresh: ['/models', '/models/*'] }
   )
 
   const allModels = useMemo(() => uniqueById([...fetchedModels, ...models]), [fetchedModels, models])

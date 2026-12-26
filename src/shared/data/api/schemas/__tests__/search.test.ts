@@ -72,8 +72,8 @@ describe('EntitySearchQuerySchema', () => {
       }
     }
 
-    void assertItemNarrowing
-    void assertGroupNarrowing
+    expectTypeOf(assertItemNarrowing).toBeFunction()
+    expectTypeOf(assertGroupNarrowing).toBeFunction()
   })
 })
 
@@ -141,7 +141,7 @@ describe('ContentSearchQuerySchema', () => {
       }
     }
 
-    void assertNarrowing
+    expectTypeOf(assertNarrowing).toBeFunction()
   })
 
   it('derives result role types from shared search role allowlists', () => {

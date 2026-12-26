@@ -6,6 +6,18 @@
 
 - Include a package-local MIT license file.
 
+## 0.1.18
+
+### Patch Changes
+
+- [#29736](https://github.com/CherryHQ/cherry-studio/pull/29736) [`73f78c7`](https://github.com/CherryHQ/cherry-studio/commit/73f78c7fe9559a229005028aeb5a81ce5bcb64f1) Thanks [@DeJeune](https://github.com/DeJeune)! - Match relay-namespaced OpenAI reasoning model IDs (such as `external/gpt-5.6-luna` and `openai:gpt-6.1-sol`) while preserving colon tag suffixes when converting `max_tokens` to `max_completion_tokens`.
+
+## 0.1.17
+
+### Patch Changes
+
+- [#29802](https://github.com/CherryHQ/cherry-studio/pull/29802) [`68383b6`](https://github.com/CherryHQ/cherry-studio/commit/68383b660b17d50d585453df53f732c78f218362) Thanks [@DeJeune](https://github.com/DeJeune)! - Align `@ai-sdk/*` provider dependencies to `ai-v6` (`@ai-sdk/provider@3.0.19` and `@ai-sdk/provider-utils@4.0.69`) to support cross-provider streaming `tool_calls` compatibility.
+
 ## 0.1.16
 
 ### Patch Changes

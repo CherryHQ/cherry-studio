@@ -107,17 +107,36 @@ matching task name and background status, with a link to the task in Agent sessi
 Shell commands are shown in full in a scrollable, copyable preview. Write approvals
 include the proposed contents even when the completed tool row has no reliable diff.
 Questions and approvals appear above the composer. The normal draft stays mounted
-and its tools are disabled until the decision is complete. Provider-defined choices
-keep their option IDs. An adapter can also declare `acceptsDenialReason` when it
+and its tools are disabled until the decision is complete. When no text input is
+available, the card contains its own actions and hides the composer toolbar.
+Collapsing the details leaves those actions available.
+Provider-defined choices keep their option IDs. An adapter can also declare `acceptsDenialReason` when it
 can send feedback with a temporary denial. Local Claude Code returns that text in
-the `canUseTool` denial message. Requests limited to option IDs omit the editor.
+the `canUseTool` denial message. Requests limited to option IDs omit the editor unless
+the adapter declares `denialDelivery`.
 
-Typing a reason removes the allow actions. Enter in the editor submits a non-empty
-rejection and does nothing when blank or during IME composition.
+Antigravity (AGY) offers feedback on primary interactive sessions that support
+additional prompts and provide a one-time rejection. The desktop waits for the
+original turn to finish before sending feedback in the same session. AGY can
+reject a new prompt while processing a permission response. Older sessions
+without this capability keep the button-only layout.
+
+For Codex commands and file changes, the desktop sends typed feedback as a user
+message after the denial is accepted. A native `decline` steers the current turn.
+When only `cancel` is offered as a temporary refusal, the button reads Deny and
+the next message waits for the original turn to end. If both options are available,
+Cancel remains separate and interrupts without sending feedback. A failed send
+or an unconfirmed cancellation returns the instruction to the draft.
+
+Enter in the editor submits a non-empty denial reason. When keyboard shortcuts
+are available, Enter approves an empty field and Escape denies the request.
+The editor ignores these shortcuts during IME composition. Explicit allow actions
+remain available and omit any draft denial reason.
 
 For knowledge base imports, the approval card shows each write destination in
 input order. A batch item inherits the request folder unless the item specifies
-its own folder. If no folder is specified, the destination is the knowledge base root.
+its own folder. If no folder is specified, the card shows the target knowledge
+base name with a root label or a generic root label if it cannot resolve the name.
 
 ## End-to-end flow
 
@@ -427,10 +446,14 @@ confirmation. Active headless turns can call `agent_list`, `session_deliveries`,
 (outside `readonlyEventTurn`) `delegation_cancel`, while cross-session discovery,
 reads, renames, and new delegations stay marked `interactiveOnlyTools`.
 
+Native `read` also allows exact attachment files from the current user turn while
+that turn is active; the allowance expires with the turn and does not widen writes or
+unrelated outside reads.
+
 Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
 `autoApproveHeadlessTools` for their active headless turn. Pi can run native file
 edits within their allowed roots without a card (outside reads still require Auto or
-interactive approval). MCP tools use the same
+interactive approval, other than current-turn attachments). MCP tools use the same
 consent decision on authorized turns regardless of source. Tools with `autoApprove: false`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).

@@ -731,6 +731,16 @@ describe('GeminiMessageConverter.extractProviderOptions', () => {
     })
   })
 
+  it('accepts a numeric ProtoJSON thinkingLevel from the Gemini request', () => {
+    expect(
+      converter.extractProviderOptions(
+        provider(),
+        model,
+        request({ generationConfig: { thinkingConfig: { thinkingLevel: 1 } } })
+      )
+    ).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } })
+  })
+
   it('maps an enabled thinkingConfig via the shared thinking mapper', () => {
     const options = converter.extractProviderOptions(
       provider(),

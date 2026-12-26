@@ -40,7 +40,7 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
     <div
       role="status"
       data-ui="chat.composer.quota-notice"
-      className="relative mx-2 mb-1.5 flex items-center gap-2 border-[0.5px] border-border p-1.5 pl-3 backdrop-blur"
+      className="relative mb-1.5 flex items-center gap-2 border-[0.5px] border-border p-1.5 pl-3 backdrop-blur"
       style={{ borderRadius: 16, backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)' }}>
       <Icon className="size-3.5 shrink-0 text-warning" aria-hidden />
       <div className="min-w-0 flex-1 text-xs text-foreground">
