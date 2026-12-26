@@ -1,6 +1,7 @@
 export interface PluginCacheHandle {
   get<T>(key: string): T | undefined
-  set<T>(key: string, value: T, opts?: { ttlMs?: number }): void
+  /** Return `false` to signal a rejected write (e.g. persist quota exceeded). */
+  set<T>(key: string, value: T, opts?: { ttlMs?: number }): unknown
   delete(key: string): void
   clear(): void
   deletePrefix?(prefix: string): void
@@ -55,7 +56,7 @@ export interface PluginCacheNamespace<T> {
     key: string,
     options?: { readonly beforeSeq?: number; readonly persist?: boolean; readonly persistKey?: string }
   ): void
-  clear(): void
+  clear(options?: { readonly persist?: boolean }): void
   clearPersist(): void
   read(
     key: string,
@@ -117,12 +118,13 @@ function safeRead<T>(cache: PluginCacheHandle | undefined, key: string): T | und
   }
 }
 
-function safeWrite<T>(cache: PluginCacheHandle | undefined, key: string, value: T, ttlMs: number | undefined): void {
-  if (!cache) return
+function safeWrite<T>(cache: PluginCacheHandle | undefined, key: string, value: T, ttlMs: number | undefined): boolean {
+  if (!cache) return false
   try {
-    cache.set(key, value, ttlMs !== undefined ? { ttlMs } : undefined)
+    const result = cache.set(key, value, ttlMs !== undefined ? { ttlMs } : undefined)
+    return result !== false
   } catch {
-    // Cache writes are best-effort.
+    return false
   }
 }
 
@@ -299,8 +301,13 @@ export function createPluginCache(handles: PluginCacheHandles): PluginCacheFacto
         options?.persistTtlMs !== undefined ||
         (persistEnabledByDefault && options?.persist !== false)
       if (shouldWritePersist) {
-        safeWrite(persistCache, resolvedPersistKey, value, options?.persistTtlMs ?? defaultPersistTtlMs)
-        persistedKeys.add(resolvedPersistKey)
+        if (safeWrite(persistCache, resolvedPersistKey, value, options?.persistTtlMs ?? defaultPersistTtlMs)) {
+          persistedKeys.add(resolvedPersistKey)
+        } else {
+          // Persist rejected (e.g. quota exceeded): evict older disk copy so memory eviction never resurrects stale data.
+          persistedKeys.delete(resolvedPersistKey)
+          safeDelete(persistCache, resolvedPersistKey)
+        }
       } else {
         // Keep L1/L2 coherent: drop any older persisted copy so memory expiry cannot resurrect stale data.
         persistedKeys.delete(resolvedPersistKey)
@@ -334,13 +341,16 @@ export function createPluginCache(handles: PluginCacheHandles): PluginCacheFacto
       }
     }
 
-    const clear = (): void => {
+    const clear = (options?: { readonly persist?: boolean }): void => {
       syncEpoch()
       namespaceGeneration += 1
       invalidateAllFlights()
       safeDeletePrefix(memoryCache, memoryPrefix, keys)
       inFlight.clear()
       inFlightForce.clear()
+      if (options?.persist !== false) {
+        safeDeletePrefix(persistCache, persistKeyPrefix, persistedKeys)
+      }
     }
 
     const clearPersist = (): void => {
@@ -466,8 +476,12 @@ export function createPluginCache(handles: PluginCacheHandles): PluginCacheFacto
                 }
                 writeMemoryEntry(key, value, ttlMs)
                 if (persistAllowed && (options?.shouldPersist?.(value) ?? true)) {
-                  safeWrite(persistCache, resolvedPersistKey, value, persistTtlMs)
-                  persistedKeys.add(resolvedPersistKey)
+                  if (safeWrite(persistCache, resolvedPersistKey, value, persistTtlMs)) {
+                    persistedKeys.add(resolvedPersistKey)
+                  } else {
+                    persistedKeys.delete(resolvedPersistKey)
+                    safeDelete(persistCache, resolvedPersistKey)
+                  }
                 } else if (persistCache && persistedKeys.has(resolvedPersistKey)) {
                   persistedKeys.delete(resolvedPersistKey)
                   safeDelete(persistCache, resolvedPersistKey)

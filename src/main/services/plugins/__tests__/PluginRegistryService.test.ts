@@ -1521,4 +1521,27 @@ describe('PluginRegistryService', () => {
       expect(service.getRuntime(mod.id).runtimeState).toBe('disposed')
     }
   })
+
+  it('broadcasts committed cacheEpoch even when purgePluginCacheDirectory throws', async () => {
+    const pluginId = 'fixture.clear-broadcast-on-fs-error'
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: pluginId,
+        setup() {}
+      })
+    )
+    const ipc = application.get('IpcApiService')
+    vi.mocked(ipc.broadcast).mockClear()
+    const purgeSpy = vi.spyOn(service, 'purgePluginCacheDirectory').mockImplementation(() => {
+      throw new Error('Simulated EBUSY')
+    })
+
+    expect(() => service.clearPluginCache(pluginId)).toThrowError('Simulated EBUSY')
+    expect(ipc.broadcast).toHaveBeenCalledWith('plugin.storage_cleared', {
+      pluginId,
+      scope: 'cache',
+      cacheEpoch: 1
+    })
+    purgeSpy.mockRestore()
+  })
 })

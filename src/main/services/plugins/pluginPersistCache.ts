@@ -14,7 +14,10 @@ interface SerializedPersistEntry {
   readonly expiresAt?: number
 }
 
-interface StoredPersistEntry extends SerializedPersistEntry {
+interface StoredPersistEntry {
+  readonly encodedEntry: string
+  readonly encodedMember: string
+  readonly expiresAt?: number
   readonly memberBytes: number
 }
 
@@ -24,19 +27,34 @@ interface PluginPersistCacheState {
   totalMemberBytes: number
 }
 
+interface EncodedPersistMember {
+  readonly encodedEntry: string
+  readonly encodedMember: string
+  readonly memberBytes: number
+}
+
+function encodePersistMember(key: string, entry: SerializedPersistEntry): EncodedPersistMember | null {
+  try {
+    const encodedKey = JSON.stringify(key)
+    const encodedEntry = JSON.stringify(entry)
+    if (encodedKey === undefined || encodedEntry === undefined) return null
+    const encodedMember = `${encodedKey}:${encodedEntry}`
+    return {
+      encodedEntry,
+      encodedMember,
+      memberBytes: Buffer.byteLength(encodedMember, 'utf8')
+    }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Computes the exact UTF-8 byte length of a single JSON object member
  * (`"key":value`) or returns `null` if the value is not JSON-serializable.
  */
 export function getSerializedMemberByteLength(key: string, entry: SerializedPersistEntry): number | null {
-  try {
-    const encodedKey = JSON.stringify(key)
-    const encodedValue = JSON.stringify(entry)
-    if (encodedKey === undefined || encodedValue === undefined) return null
-    return Buffer.byteLength(`${encodedKey}:${encodedValue}`, 'utf8')
-  } catch {
-    return null
-  }
+  return encodePersistMember(key, entry)?.memberBytes ?? null
 }
 
 /** Exact UTF-8 byte size of `{...}` when serialized by `JSON.stringify`. */
@@ -48,7 +66,7 @@ export function computeSerializedObjectBytes(entryCount: number, totalMemberByte
 
 /**
  * Manages isolated, per-plugin disposable JSON persist cache files under
- * `{cacheDir}/persist-cache.json` with exact serialized byte-ceiling accounting.
+ * `{cacheDir}/persist-cache.json` with immutable detached snapshots and exact serialized byte-ceiling accounting.
  */
 export class PluginPersistCacheStore {
   private readonly states = new Map<string, PluginPersistCacheState>()
@@ -72,7 +90,9 @@ export class PluginPersistCacheStore {
       this.writeState(pluginId, state)
       return undefined
     }
-    return entry.value as T
+    // Parse from immutable serialized JSON so caller mutations never alter cached snapshots or disk byte size.
+    const parsed = JSON.parse(entry.encodedEntry) as SerializedPersistEntry
+    return parsed.value as T
   }
 
   set(pluginId: string, key: string, value: unknown, opts?: { ttlMs?: number }): boolean {
@@ -81,8 +101,8 @@ export class PluginPersistCacheStore {
       value,
       ...(expiresAt !== undefined ? { expiresAt } : {})
     }
-    const memberBytes = getSerializedMemberByteLength(key, serialized)
-    if (memberBytes === null) {
+    const encoded = encodePersistMember(key, serialized)
+    if (encoded === null) {
       logger.warn(`Skipped non-serializable plugin persist cache write for "${pluginId}" key "${key}"`)
       return false
     }
@@ -90,7 +110,7 @@ export class PluginPersistCacheStore {
     const state = this.ensureState(pluginId)
     const existing = state.entries.get(key)
     const nextCount = existing ? state.entries.size : state.entries.size + 1
-    const nextTotalMemberBytes = state.totalMemberBytes - (existing?.memberBytes ?? 0) + memberBytes
+    const nextTotalMemberBytes = state.totalMemberBytes - (existing?.memberBytes ?? 0) + encoded.memberBytes
     const nextFileBytes = computeSerializedObjectBytes(nextCount, nextTotalMemberBytes)
     if (nextFileBytes > this.maxBytes) {
       logger.warn(`Plugin persist cache for "${pluginId}" exceeded the ${this.maxBytes}-byte limit`)
@@ -101,7 +121,12 @@ export class PluginPersistCacheStore {
       state.entries.delete(key)
       state.totalMemberBytes -= existing.memberBytes
     }
-    state.entries.set(key, { ...serialized, memberBytes })
+    state.entries.set(key, {
+      encodedEntry: encoded.encodedEntry,
+      encodedMember: encoded.encodedMember,
+      memberBytes: encoded.memberBytes,
+      ...(expiresAt !== undefined ? { expiresAt } : {})
+    })
     state.totalMemberBytes = nextTotalMemberBytes
     this.writeState(pluginId, state)
     return true
@@ -175,12 +200,17 @@ export class PluginPersistCacheStore {
           value: record.value,
           ...(expiresAt !== undefined ? { expiresAt } : {})
         }
-        const memberBytes = getSerializedMemberByteLength(key, entry)
-        if (memberBytes === null) continue
+        const encoded = encodePersistMember(key, entry)
+        if (encoded === null) continue
         const nextCount = state.entries.size + 1
-        const nextTotalMemberBytes = state.totalMemberBytes + memberBytes
+        const nextTotalMemberBytes = state.totalMemberBytes + encoded.memberBytes
         if (computeSerializedObjectBytes(nextCount, nextTotalMemberBytes) > this.maxBytes) break
-        state.entries.set(key, { ...entry, memberBytes })
+        state.entries.set(key, {
+          encodedEntry: encoded.encodedEntry,
+          encodedMember: encoded.encodedMember,
+          memberBytes: encoded.memberBytes,
+          ...(expiresAt !== undefined ? { expiresAt } : {})
+        })
         state.totalMemberBytes = nextTotalMemberBytes
       }
     } catch (error) {
@@ -201,16 +231,13 @@ export class PluginPersistCacheStore {
         return
       }
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      // Null-prototype object ensures `__proto__` keys serialize as own JSON properties.
-      const bucket: Record<string, SerializedPersistEntry> = Object.create(null)
-      for (const [key, entry] of state.entries) {
-        bucket[key] = {
-          value: entry.value,
-          ...(entry.expiresAt !== undefined ? { expiresAt: entry.expiresAt } : {})
-        }
+      const members: string[] = []
+      for (const entry of state.entries.values()) {
+        members.push(entry.encodedMember)
       }
+      const payload = `{${members.join(',')}}`
       const tempFile = `${file}.tmp`
-      fs.writeFileSync(tempFile, JSON.stringify(bucket), 'utf8')
+      fs.writeFileSync(tempFile, payload, 'utf8')
       fs.renameSync(tempFile, file)
     } catch (error) {
       logger.warn(`Failed to save plugin persist cache for "${pluginId}"`, error as Error)

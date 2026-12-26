@@ -1,5 +1,6 @@
 import { isEqual } from 'es-toolkit/compat'
 
+import { assertPluginValueCloneable, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 
@@ -8,40 +9,48 @@ import { encodePluginCacheSegment } from './pluginUiSharedCache'
 const logger = loggerService.withContext('PluginUiPersistCache')
 const STORAGE_PREFIX = 'cherry.plugin.ui_persist_cache.'
 const LEGACY_CACHE_KEY = 'plugin.ui_persist_cache'
+const TOMBSTONE_JSON = JSON.stringify({ d: 1 })
 
 interface PluginUiPersistState {
   readonly storageKey: string
   readonly entries: Map<string, unknown>
+  readonly tombstones: Set<string>
   readonly listeners: Set<() => void>
 }
 
 const states = new Map<string, PluginUiPersistState>()
 let syncListenerInstalled = false
 
+/** Bijective UTF-16 hex encoding preserves BOMs (`\uFEFF`), surrogates, and special keys losslessly. */
+function encodePersistEntrySegment(value: string): string {
+  if (value.length === 0) return '_'
+  let encoded = ''
+  for (let i = 0; i < value.length; i += 1) {
+    encoded += value.charCodeAt(i).toString(16).padStart(4, '0')
+  }
+  return encoded
+}
+
+function decodePersistEntrySegment(encoded: string): string | null {
+  if (encoded === '_') return ''
+  if (encoded.length === 0 || encoded.length % 4 !== 0 || !/^[0-9a-f]+$/i.test(encoded)) return null
+  let decoded = ''
+  for (let i = 0; i < encoded.length; i += 4) {
+    decoded += String.fromCharCode(Number.parseInt(encoded.slice(i, i + 4), 16))
+  }
+  return decoded
+}
+
 export function pluginUiPersistCacheStorageKey(pluginId: string): string {
   return `${STORAGE_PREFIX}${encodePluginCacheSegment(pluginId)}`
 }
 
 export function pluginUiPersistCacheEntryStorageKey(pluginId: string, entryKey: string): string {
-  return `${pluginUiPersistCacheStorageKey(pluginId)}.${encodePluginCacheSegment(entryKey)}`
+  return `${pluginUiPersistCacheStorageKey(pluginId)}.${encodePersistEntrySegment(entryKey)}`
 }
 
 function entryStorageKeyFromPrefix(storageKey: string, entryKey: string): string {
-  return `${storageKey}.${encodePluginCacheSegment(entryKey)}`
-}
-
-function decodePluginCacheSegment(encoded: string): string | null {
-  if (encoded === '_') return ''
-  if (encoded.length === 0 || encoded.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(encoded)) return null
-  const bytes = new Uint8Array(encoded.length / 2)
-  for (let i = 0; i < bytes.length; i += 1) {
-    bytes[i] = Number.parseInt(encoded.slice(i * 2, i * 2 + 2), 16)
-  }
-  try {
-    return new TextDecoder().decode(bytes)
-  } catch {
-    return null
-  }
+  return `${storageKey}.${encodePersistEntrySegment(entryKey)}`
 }
 
 function getStorage(): Storage | null {
@@ -97,15 +106,53 @@ function removeAllPluginStorageEntries(storage: Storage | null, storageKey: stri
   }
 }
 
-function saveEntry(storageKey: string, entryKey: string, value: unknown): boolean {
+function serializePersistEnvelope(value: unknown): { readonly json: string; readonly detached: unknown } {
+  assertPluginValueCloneable(value, 'Plugin persist cache value')
+  let json: string | undefined
+  try {
+    json = JSON.stringify({ v: value })
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      `Plugin persist cache value is not JSON-serializable: ${detail}`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+  if (json === undefined) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin persist cache value is not JSON-serializable', {
+      outcome: 'not-dispatched'
+    })
+  }
+  const detached = (JSON.parse(json) as { readonly v?: unknown }).v
+  return { json, detached }
+}
+
+function parseStoredEntry(
+  raw: string
+): { readonly kind: 'tombstone' } | { readonly kind: 'value'; readonly value: unknown } {
+  const parsed: unknown = JSON.parse(raw)
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const record = parsed as Record<string, unknown>
+    if (Object.keys(record).length === 1 && record.d === 1) {
+      return { kind: 'tombstone' }
+    }
+    if (Object.keys(record).length === 1 && Object.prototype.hasOwnProperty.call(record, 'v')) {
+      return { kind: 'value', value: record.v }
+    }
+  }
+  return { kind: 'value', value: parsed }
+}
+
+function saveSerializedEntry(storageKey: string, entryKey: string, serializedJson: string | null): boolean {
   const storage = getStorage()
   if (!storage) return false
   const itemKey = entryStorageKeyFromPrefix(storageKey, entryKey)
   try {
-    if (value === undefined) {
+    if (serializedJson === null) {
       storage.removeItem(itemKey)
     } else {
-      storage.setItem(itemKey, JSON.stringify(value))
+      storage.setItem(itemKey, serializedJson)
     }
     return true
   } catch (error) {
@@ -119,10 +166,12 @@ function migrateEntriesAtomically(storageKey: string, entries: ReadonlyArray<rea
   if (!storage) return false
   const writtenKeys: string[] = []
   for (const [entryKey, value] of entries) {
+    if (value === undefined) continue
     const itemKey = entryStorageKeyFromPrefix(storageKey, entryKey)
     try {
-      if (value === undefined) continue
-      storage.setItem(itemKey, JSON.stringify(value))
+      const encoded = JSON.stringify({ v: value })
+      if (encoded === undefined) continue
+      storage.setItem(itemKey, encoded)
       writtenKeys.push(itemKey)
     } catch (error) {
       logger.warn('Failed to migrate plugin UI persist cache entry; rolling back', error as Error)
@@ -142,20 +191,33 @@ function migrateEntriesAtomically(storageKey: string, entries: ReadonlyArray<rea
 function mergeMissingLegacyEntries(state: PluginUiPersistState, rawBucket: unknown): Array<readonly [string, unknown]> {
   const missing: Array<readonly [string, unknown]> = []
   for (const [key, value] of Object.entries(readPlainRecord(rawBucket))) {
-    if (state.entries.has(key)) continue
+    if (state.entries.has(key) || state.tombstones.has(key)) continue
     state.entries.set(key, value)
     missing.push([key, value])
   }
   return missing
 }
 
-function broadcastKeySync(pluginId: string, entryKey: string, value: unknown): void {
+function cleanupTombstones(storage: Storage | null, state: PluginUiPersistState): void {
+  if (state.tombstones.size === 0) return
+  for (const entryKey of state.tombstones) {
+    try {
+      storage?.removeItem(entryStorageKeyFromPrefix(state.storageKey, entryKey))
+    } catch {
+      // Best-effort tombstone cleanup after legacy retirement.
+    }
+  }
+  state.tombstones.clear()
+}
+
+function broadcastKeySync(pluginId: string, entryKey: string, value: unknown, deleted = false): void {
   try {
     window.api?.cache?.broadcastSync({
       type: 'plugin-persist',
       key: pluginUiPersistCacheStorageKey(pluginId),
       entryKey,
-      value
+      value,
+      ...(deleted ? { deleted: true } : {})
     })
   } catch {
     // Cross-window sync is best-effort.
@@ -184,6 +246,16 @@ function readLegacyPluginBucket(pluginId: string): Record<string, unknown> | nul
   }
 }
 
+function hasPendingLegacySource(pluginId: string, storageKey: string): boolean {
+  if (readLegacyPluginBucket(pluginId) !== null) return true
+  try {
+    const raw = getStorage()?.getItem(storageKey)
+    return raw !== null && raw !== undefined
+  } catch {
+    return false
+  }
+}
+
 function retireLegacyPluginBucket(pluginId: string): void {
   try {
     cacheService.setPersist(LEGACY_CACHE_KEY, (prev) => {
@@ -209,6 +281,7 @@ function installSyncListener(): void {
       for (const state of states.values()) {
         if (state.storageKey !== message.key) continue
         state.entries.clear()
+        state.tombstones.clear()
         notifyState(state)
       }
       return
@@ -219,6 +292,7 @@ function installSyncListener(): void {
         if (message.deleted) {
           state.entries.delete(message.entryKey)
         } else {
+          state.tombstones.delete(message.entryKey)
           state.entries.set(message.entryKey, message.value)
         }
         notifyState(state)
@@ -234,20 +308,28 @@ function ensureState(pluginId: string): PluginUiPersistState {
   const state: PluginUiPersistState = {
     storageKey: pluginUiPersistCacheStorageKey(pluginId),
     entries: new Map(),
+    tombstones: new Set(),
     listeners: new Set()
   }
   states.set(pluginId, state)
   const storage = getStorage()
+  let legacyStillPending = false
+
   if (storage) {
     const prefix = `${state.storageKey}.`
     const perKeyStorageKeys = listPluginEntryStorageKeys(storage, state.storageKey)
     for (const itemKey of perKeyStorageKeys) {
-      const entryKey = decodePluginCacheSegment(itemKey.slice(prefix.length))
+      const entryKey = decodePersistEntrySegment(itemKey.slice(prefix.length))
       if (entryKey === null) continue
       try {
         const stored = storage.getItem(itemKey)
         if (stored !== null && stored !== undefined) {
-          state.entries.set(entryKey, JSON.parse(stored))
+          const parsed = parseStoredEntry(stored)
+          if (parsed.kind === 'tombstone') {
+            state.tombstones.add(entryKey)
+          } else {
+            state.entries.set(entryKey, parsed.value)
+          }
         }
       } catch {
         // Ignore corrupt per-key entry.
@@ -270,17 +352,25 @@ function ensureState(pluginId: string): PluginUiPersistState {
         } catch {
           // Best-effort cleanup of single-bucket item.
         }
+      } else {
+        legacyStillPending = true
       }
     }
   }
 
-  // Write-before-delete migration: always merge missing legacy keys even when newer per-key entries already exist.
+  // Write-before-delete migration: merge missing legacy keys even when newer per-key entries or tombstones exist.
   const legacyBucket = readLegacyPluginBucket(pluginId)
   if (legacyBucket !== null) {
     const missing = mergeMissingLegacyEntries(state, legacyBucket)
     if (migrateEntriesAtomically(state.storageKey, missing)) {
       retireLegacyPluginBucket(pluginId)
+    } else {
+      legacyStillPending = true
     }
+  }
+
+  if (!legacyStillPending) {
+    cleanupTombstones(storage, state)
   }
   return state
 }
@@ -300,12 +390,34 @@ export function readPluginUiPersistCacheValue(pluginId: string, key: string): un
 
 export function setPluginUiPersistCacheValue(pluginId: string, key: string, value: unknown): void {
   const state = ensureState(pluginId)
-  if (state.entries.has(key) && isEqual(state.entries.get(key), value)) {
+  if (value === undefined) {
+    const hadValue = state.entries.has(key)
+    const pendingLegacy = hasPendingLegacySource(pluginId, state.storageKey)
+    if (!hadValue && (!pendingLegacy || state.tombstones.has(key))) {
+      return
+    }
+    state.entries.delete(key)
+    if (pendingLegacy) {
+      state.tombstones.add(key)
+      saveSerializedEntry(state.storageKey, key, TOMBSTONE_JSON)
+    } else {
+      state.tombstones.delete(key)
+      saveSerializedEntry(state.storageKey, key, null)
+    }
+    broadcastKeySync(pluginId, key, undefined, true)
+    notifyState(state)
     return
   }
-  state.entries.set(key, value)
-  saveEntry(state.storageKey, key, value)
-  broadcastKeySync(pluginId, key, value)
+
+  // Validate cloneability & JSON persistence representation BEFORE mutating local state or notifying.
+  const { json, detached } = serializePersistEnvelope(value)
+  if (state.entries.has(key) && isEqual(state.entries.get(key), detached)) {
+    return
+  }
+  state.tombstones.delete(key)
+  state.entries.set(key, detached)
+  saveSerializedEntry(state.storageKey, key, json)
+  broadcastKeySync(pluginId, key, detached)
   notifyState(state)
 }
 
@@ -314,6 +426,7 @@ export function clearPluginUiPersistCache(pluginId: string, options?: { readonly
   const state = states.get(pluginId)
   if (state) {
     state.entries.clear()
+    state.tombstones.clear()
     notifyState(state)
   }
   removeAllPluginStorageEntries(getStorage(), storageKey)

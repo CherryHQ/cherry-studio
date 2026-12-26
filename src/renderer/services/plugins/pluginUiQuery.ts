@@ -1,15 +1,8 @@
 import { LRUCache } from 'lru-cache'
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
-import useSWR, { type Cache, type State, useSWRConfig } from 'swr'
-
-import type { BoundPluginScope } from '@cherrystudio/plugin-sdk/host'
-import type { PluginQueryOptions, PluginQueryResult } from '@cherrystudio/plugin-sdk/ui'
+import type { Cache, State } from 'swr'
 
 import type { PluginBarrierSnapshot, UiPluginRegistry } from './uiPluginRegistry'
 
-const DEFAULT_STALE_TIME_MS = 30_000
-const DEFAULT_JITTER_RATIO = 0.15
-const DEFAULT_MAX_BACKOFF_MS = 5 * 60_000
 export const PLUGIN_QUERY_MAX_INACTIVE_ENTRIES = 200
 
 interface PluginCachePartition {
@@ -30,7 +23,10 @@ function extractPluginId(swrKey: string): string {
 export class PartitionedPluginSwrCache implements Cache<any> {
   private readonly partitions = new Map<string, PluginCachePartition>()
 
-  constructor(private readonly maxInactivePerPlugin = PLUGIN_QUERY_MAX_INACTIVE_ENTRIES) {}
+  constructor(
+    private readonly maxInactivePerPlugin = PLUGIN_QUERY_MAX_INACTIVE_ENTRIES,
+    private readonly onEvict?: (swrKey: string) => void
+  ) {}
 
   private ensurePartition(pluginId: string): PluginCachePartition {
     let partition = this.partitions.get(pluginId)
@@ -38,7 +34,14 @@ export class PartitionedPluginSwrCache implements Cache<any> {
       partition = {
         activeCounts: new Map(),
         active: new Map(),
-        inactive: new LRUCache<string, State<any, any>>({ max: this.maxInactivePerPlugin })
+        inactive: new LRUCache<string, State<any, any>>({
+          max: this.maxInactivePerPlugin,
+          dispose: (_value, key, reason) => {
+            if (reason === 'evict') {
+              this.onEvict?.(key)
+            }
+          }
+        })
       }
       this.partitions.set(pluginId, partition)
     }
@@ -145,7 +148,11 @@ export class PluginQueryHostManager {
     private readonly registry: UiPluginRegistry,
     maxInactivePerPlugin = PLUGIN_QUERY_MAX_INACTIVE_ENTRIES
   ) {
-    this.cache = new PartitionedPluginSwrCache(maxInactivePerPlugin)
+    this.cache = new PartitionedPluginSwrCache(maxInactivePerPlugin, (evictedKey) => {
+      this.updatedAtMap.delete(evictedKey)
+      this.failureCounts.delete(evictedKey)
+      this.flightSeqs.delete(evictedKey)
+    })
   }
 
   ensureBarrierSubscription(pluginId: string): void {
@@ -222,9 +229,13 @@ export class PluginQueryHostManager {
 
     return () => {
       keySet?.delete(controller)
-      if (keySet && keySet.size === 0) this.keyControllers.delete(swrKey)
+      if (keySet && keySet.size === 0 && this.keyControllers.get(swrKey) === keySet) {
+        this.keyControllers.delete(swrKey)
+      }
       pluginSet?.delete(controller)
-      if (pluginSet && pluginSet.size === 0) this.pluginControllers.delete(pluginId)
+      if (pluginSet && pluginSet.size === 0 && this.pluginControllers.get(pluginId) === pluginSet) {
+        this.pluginControllers.delete(pluginId)
+      }
     }
   }
 
@@ -289,6 +300,12 @@ export class PluginQueryHostManager {
     return swrKey ? this.updatedAtMap.get(swrKey) : undefined
   }
 
+  hasCachedData(swrKey: string | null): boolean {
+    if (!swrKey) return false
+    const entry = this.cache.get(swrKey)
+    return entry !== undefined && Object.prototype.hasOwnProperty.call(entry, 'data') && entry.data !== undefined
+  }
+
   dispose(): void {
     for (const unsub of this.barrierUnsubs.values()) unsub()
     this.barrierUnsubs.clear()
@@ -303,276 +320,5 @@ export class PluginQueryHostManager {
     this.updatedAtMap.clear()
     this.flightSeqs.clear()
     this.cache.clearAll()
-  }
-}
-
-export function useHostPluginQuery<T>(
-  manager: PluginQueryHostManager,
-  registry: UiPluginRegistry,
-  pluginId: string,
-  options: PluginQueryOptions<T>,
-  subscribeEvent: BoundPluginScope['subscribeEvent']
-): PluginQueryResult<T> {
-  if (!options.key) {
-    throw new Error('usePluginQuery requires a non-empty key')
-  }
-
-  manager.ensureBarrierSubscription(pluginId)
-
-  const barrier = useSyncExternalStore(
-    useCallback((listener) => registry.onBarrierChange(pluginId, listener), [pluginId, registry]),
-    useCallback(() => registry.getBarrier(pluginId), [pluginId, registry]),
-    useCallback(() => registry.getBarrier(pluginId), [pluginId, registry])
-  )
-
-  const enabled = options.enabled !== false && (!barrier.registered || barrier.active)
-  const swrKey = enabled ? `${pluginId}\0${barrier.generation}\0${barrier.cacheEpoch}\0${options.key}` : null
-
-  const optionsRef = useRef(options)
-  optionsRef.current = options
-  const barrierRef = useRef(barrier)
-  barrierRef.current = barrier
-  const latestDataRef = useRef<T | undefined>(undefined)
-  const latestErrorRef = useRef<unknown>(undefined)
-
-  const { mutate } = useSWRConfig()
-
-  useEffect(() => {
-    if (!swrKey) return
-    return manager.acquireKey(swrKey)
-  }, [manager, swrKey])
-
-  const staleTimeMs = options.staleTimeMs ?? DEFAULT_STALE_TIME_MS
-  const refreshOnFocus = Boolean(options.refreshOn?.includes('focus'))
-  const refreshOnVisible = Boolean(options.refreshOn?.includes('visible'))
-  const refreshOnOnline = Boolean(options.refreshOn?.includes('online'))
-
-  const mountFreshRef = useRef<{ key: string | null; fresh: boolean }>({ key: null, fresh: false })
-  if (mountFreshRef.current.key !== swrKey) {
-    const updatedAt = manager.getUpdatedAt(swrKey)
-    mountFreshRef.current = {
-      key: swrKey,
-      fresh: updatedAt !== undefined && Date.now() - updatedAt < staleTimeMs
-    }
-  }
-
-  const fetcher = useCallback(
-    async (key: string): Promise<T> => {
-      const startBarrier = barrierRef.current
-      const flightSeq = manager.beginFlight(key)
-      const force = manager.consumeForce(key)
-      const controller = new AbortController()
-      const untrack = manager.trackController(pluginId, key, controller)
-      try {
-        const result = await optionsRef.current.fetcher({ signal: controller.signal, force })
-        if (!registry.isBarrierCurrent(pluginId, startBarrier) || !manager.isLatestFlight(key, flightSeq)) {
-          return undefined as T
-        }
-        return result
-      } catch (error) {
-        if (!registry.isBarrierCurrent(pluginId, startBarrier) || !manager.isLatestFlight(key, flightSeq)) {
-          // SWR 2.3.8 omits timestamp fencing in its catch branch; resolve cleanly into its discard path.
-          return undefined as T
-        }
-        throw error
-      } finally {
-        untrack()
-      }
-    },
-    [manager, pluginId, registry]
-  )
-
-  const resolvePollDelay = useCallback((): number | null => {
-    const currentOptions = optionsRef.current
-    const poll = currentOptions.poll
-    if (poll === undefined || !swrKey) return null
-    const consecutiveFailures = manager.getFailureCount(swrKey)
-    const baseInterval =
-      typeof poll === 'function'
-        ? poll({
-            data: latestDataRef.current,
-            error: latestErrorRef.current,
-            consecutiveFailures
-          })
-        : poll
-    if (baseInterval === false || baseInterval === null || baseInterval === undefined || baseInterval <= 0) {
-      return null
-    }
-    let delay = baseInterval
-    if (consecutiveFailures > 0) {
-      const maxBackoff = currentOptions.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS
-      delay = Math.min(baseInterval * 2 ** Math.min(consecutiveFailures, 4), maxBackoff)
-    }
-    const jitterRatio = currentOptions.jitterRatio ?? DEFAULT_JITTER_RATIO
-    if (jitterRatio > 0) {
-      const jitter = delay * jitterRatio
-      delay = Math.max(1, Math.round(delay - jitter + Math.random() * jitter * 2))
-    }
-    return Math.max(1, delay)
-  }, [manager, swrKey])
-
-  // Keep dedupingInterval at 0 so in-flight requests still coalesce via SWR's FETCH map
-  // without blocking sub-staleTimeMs polling or fresh remounts (handled via revalidateOnMount).
-  const swr = useSWR<T>(swrKey, fetcher, {
-    dedupingInterval: 0,
-    revalidateOnMount: !mountFreshRef.current.fresh,
-    revalidateOnFocus: false,
-    revalidateOnReconnect: false,
-    revalidateIfStale: !mountFreshRef.current.fresh,
-    shouldRetryOnError: false,
-    onSuccess: (data, key) => {
-      latestDataRef.current = data
-      latestErrorRef.current = undefined
-      manager.recordSuccess(key)
-    },
-    onError: (err, key) => {
-      latestErrorRef.current = err
-      manager.recordError(key)
-    }
-  })
-
-  latestDataRef.current = swr.data
-  latestErrorRef.current = swr.error
-
-  // Polling with visibility/online gating and error backoff (SWR's refreshInterval pauses on error).
-  const hasPoll = options.poll !== undefined
-  useEffect(() => {
-    if (!swrKey || !hasPoll) return
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
-    }
-
-    const canPollNow = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
-      return true
-    }
-
-    const scheduleNext = () => {
-      clearTimer()
-      if (cancelled || !canPollNow()) return
-      const delay = resolvePollDelay()
-      if (delay === null) return
-      timer = setTimeout(() => {
-        if (cancelled) return
-        if (!canPollNow()) return
-        void mutate(swrKey).finally(() => {
-          if (!cancelled) scheduleNext()
-        })
-      }, delay)
-    }
-
-    const onActivityChange = () => {
-      if (canPollNow()) {
-        if (timer === undefined) scheduleNext()
-      } else {
-        clearTimer()
-      }
-    }
-
-    scheduleNext()
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onActivityChange)
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', onActivityChange)
-      window.addEventListener('offline', onActivityChange)
-    }
-
-    return () => {
-      cancelled = true
-      clearTimer()
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onActivityChange)
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('online', onActivityChange)
-        window.removeEventListener('offline', onActivityChange)
-      }
-    }
-  }, [hasPoll, mutate, resolvePollDelay, swrKey])
-
-  // Stale-aware focus / visible / online revalidation.
-  useEffect(() => {
-    if (!swrKey || (!refreshOnFocus && !refreshOnVisible && !refreshOnOnline)) return
-    const triggerIfStale = () => {
-      const updatedAt = manager.getUpdatedAt(swrKey)
-      if (
-        updatedAt !== undefined &&
-        Date.now() - updatedAt < (optionsRef.current.staleTimeMs ?? DEFAULT_STALE_TIME_MS)
-      ) {
-        return
-      }
-      void mutate(swrKey)
-    }
-    const onFocus = () => triggerIfStale()
-    const onVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') triggerIfStale()
-    }
-    const onOnline = () => triggerIfStale()
-
-    if (refreshOnFocus && typeof window !== 'undefined') window.addEventListener('focus', onFocus)
-    if (refreshOnVisible && typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisibilityChange)
-    }
-    if (refreshOnOnline && typeof window !== 'undefined') window.addEventListener('online', onOnline)
-
-    return () => {
-      if (refreshOnFocus && typeof window !== 'undefined') window.removeEventListener('focus', onFocus)
-      if (refreshOnVisible && typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibilityChange)
-      }
-      if (refreshOnOnline && typeof window !== 'undefined') window.removeEventListener('online', onOnline)
-    }
-  }, [manager, mutate, refreshOnFocus, refreshOnOnline, refreshOnVisible, swrKey])
-
-  const eventsKey = (options.events ?? []).map((token) => `${token.pluginId}:${token.event}`).join('\u0001')
-
-  useEffect(() => {
-    if (!swrKey) return
-    const events = optionsRef.current.events ?? []
-    if (events.length === 0) return
-    const unsubscribers: Array<() => void> = []
-    try {
-      for (const token of events) {
-        const unsub = subscribeEvent(token, () => {
-          manager.scheduleEventRevalidate(swrKey, () => {
-            void mutate(swrKey)
-          })
-        })
-        unsubscribers.push(unsub)
-      }
-    } catch (error) {
-      for (const unsub of unsubscribers) unsub()
-      throw error
-    }
-    return () => {
-      for (const unsub of unsubscribers) unsub()
-    }
-  }, [eventsKey, manager, mutate, subscribeEvent, swrKey])
-
-  const refresh = useCallback(
-    async (refreshOptions?: { readonly force?: boolean }): Promise<T | undefined> => {
-      if (!swrKey) return undefined
-      const force = refreshOptions?.force !== false
-      if (force) {
-        manager.bumpFlight(swrKey)
-        manager.abortKey(swrKey)
-        manager.markForce(swrKey)
-      }
-      return (await mutate(swrKey)) as T | undefined
-    },
-    [manager, mutate, swrKey]
-  )
-
-  return {
-    data: swr.data,
-    error: swr.error,
-    isLoading: swr.isLoading,
-    isFetching: swr.isValidating,
-    updatedAt: manager.getUpdatedAt(swrKey),
-    refresh
   }
 }

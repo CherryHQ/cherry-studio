@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import useSWR, { mutate as globalSwrMutate } from 'swr'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defineEvent } from '@cherrystudio/plugin-sdk'
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { usePluginQuery } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginEvent, usePluginQuery } from '@cherrystudio/plugin-sdk/ui'
 import { installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
-import { PartitionedPluginSwrCache } from '@renderer/services/plugins/pluginUiQuery'
+import { PartitionedPluginSwrCache, PluginQueryHostManager } from '@renderer/services/plugins/pluginUiQuery'
 import { clearPluginUiCaches, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
@@ -285,5 +286,176 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
     await waitFor(() => expect(screen.getByTestId('passive').textContent).toBe('1'))
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(2), { timeout: 2000 })
     expect(Number(screen.getByTestId('passive').textContent)).toBeGreaterThanOrEqual(2)
+  })
+
+  it('evicts updatedAt metadata with inactive LRU entries so remounting passive queries refetch', () => {
+    const registry = new UiPluginRegistry()
+    const manager = new PluginQueryHostManager(registry, 1)
+    const key1 = `${pluginId}\0 1\0 0\0k1`
+    const key2 = `${pluginId}\0 1\0 0\0k2`
+
+    manager.cache.set(key1, { data: 'v1' })
+    manager.recordSuccess(key1)
+    expect(manager.hasCachedData(key1)).toBe(true)
+    expect(manager.getUpdatedAt(key1)).toBeDefined()
+
+    // Adding a second inactive entry evicts key1 from the 1-entry LRU AND drops its updatedAt.
+    manager.cache.set(key2, { data: 'v2' })
+    manager.recordSuccess(key2)
+    expect(manager.hasCachedData(key1)).toBe(false)
+    expect(manager.getUpdatedAt(key1)).toBeUndefined()
+    manager.dispose()
+  })
+
+  it('starts dynamic polling when poll transitions from false before initial load to an active interval', async () => {
+    installHostIpc()
+    const registry = new UiPluginRegistry()
+    let calls = 0
+    const fetcher = vi.fn(async () => {
+      calls += 1
+      return { checksPending: calls < 2, calls }
+    })
+
+    function DynamicPollProbe() {
+      const q = usePluginQuery({
+        key: 'dynamic-poll',
+        fetcher,
+        staleTimeMs: 60_000,
+        jitterRatio: 0,
+        poll: ({ data }) => (data?.checksPending ? 40 : false)
+      })
+      return <output data-testid="calls">{q.data?.calls ?? 0}</output>
+    }
+
+    render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <DynamicPollProbe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Initial load returns checksPending=true -> dynamic poll transitions false -> 40ms and fetches #2.
+    await waitFor(() => expect(screen.getByTestId('calls').textContent).toBe('2'), { timeout: 2000 })
+    // Call #2 returned checksPending=false -> polling stops.
+    const settled = calls
+    await new Promise((r) => setTimeout(r, 120))
+    expect(calls).toBe(settled)
+  })
+
+  it('preserves newer epoch controller tracking when an aborted earlier epoch settles late', () => {
+    const registry = new UiPluginRegistry()
+    const manager = new PluginQueryHostManager(registry)
+    const controllerA = new AbortController()
+    const controllerB = new AbortController()
+
+    const untrackA = manager.trackController(pluginId, `${pluginId}\0 1\0 0\0k`, controllerA)
+    manager.resetPlugin(pluginId)
+    expect(controllerA.signal.aborted).toBe(true)
+
+    const untrackB = manager.trackController(pluginId, `${pluginId}\0 1\0 1\0k`, controllerB)
+    // Delayed cleanup from A must NOT delete B's controller set.
+    untrackA()
+
+    manager.resetPlugin(pluginId)
+    expect(controllerB.signal.aborted).toBe(true)
+    untrackB()
+    manager.dispose()
+  })
+
+  it('isolates throwing event subscribers so later query invalidators still run', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const changed = defineEvent<{ v: number }>(pluginId, 'changed')
+    let calls = 0
+    const fetcher = vi.fn(async () => {
+      calls += 1
+      return `v${calls}`
+    })
+
+    function BadSubscriber() {
+      usePluginEvent(changed, () => {
+        throw new Error('broken subscriber')
+      })
+      return null
+    }
+
+    function QueryObserver() {
+      const q = usePluginQuery({ key: 'isolated-sub', fetcher, events: [changed], staleTimeMs: 60_000 })
+      return <output data-testid="val">{q.data ?? 'none'}</output>
+    }
+
+    render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <BadSubscriber />
+          <QueryObserver />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('val').textContent).toBe('v1'))
+    act(() => emitEvent('changed', { v: 2 }))
+    await waitFor(() => expect(screen.getByTestId('val').textContent).toBe('v2'))
+  })
+
+  it('keeps host useSWR on SWR default cache while sharing plugin cache across independent plugin scopes', async () => {
+    installHostIpc()
+    const registry = new UiPluginRegistry()
+    let hostCount = 0
+    const hostKey = `host-data-api-${Date.now()}`
+
+    function HostConsumer() {
+      const { data } = useSWR(hostKey, async () => {
+        hostCount += 1
+        return `host-${hostCount}`
+      })
+      return <output data-testid="host-val">{data ?? 'empty'}</output>
+    }
+
+    let pluginCalls = 0
+    const pluginFetcher = vi.fn(async () => {
+      pluginCalls += 1
+      return `plugin-${pluginCalls}`
+    })
+
+    function PluginSlot({ id }: { readonly id: string }) {
+      const q = usePluginQuery({ key: 'cross-slot', fetcher: pluginFetcher, staleTimeMs: 60_000 })
+      return <output data-testid={`slot-${id}`}>{q.data ?? 'empty'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <HostConsumer />
+        <PluginScopeProvider pluginId={pluginId}>
+          <PluginSlot id="1" />
+        </PluginScopeProvider>
+        <PluginScopeProvider pluginId={pluginId}>
+          <PluginSlot id="2" />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('host-val').textContent).toBe('host-1'))
+    await waitFor(() => expect(screen.getByTestId('slot-1').textContent).toBe('plugin-1'))
+    expect(screen.getByTestId('slot-2').textContent).toBe('plugin-1')
+    expect(pluginCalls).toBe(1)
+
+    // Default global SWR mutate MUST reach HostConsumer (proving CherryPluginUiHostProvider did not hijack host SWR).
+    await act(async () => {
+      await globalSwrMutate(hostKey)
+    })
+    await waitFor(() => expect(screen.getByTestId('host-val').textContent).toBe('host-2'))
+
+    // Unmounting the first PluginScopeProvider MUST NOT tear down SWRGlobalState for the remaining PluginScopeProvider.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <HostConsumer />
+        <PluginScopeProvider pluginId={pluginId}>
+          <PluginSlot id="2" />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    expect(screen.getByTestId('slot-2').textContent).toBe('plugin-1')
   })
 })

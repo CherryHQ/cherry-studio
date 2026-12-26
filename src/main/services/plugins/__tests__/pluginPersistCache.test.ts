@@ -78,4 +78,24 @@ describe('PluginPersistCacheStore', () => {
     expect(store.set('fixture.corrupt', 'ok', 1)).toBe(true)
     expect(store.get('fixture.corrupt', 'ok')).toBe(1)
   })
+
+  it('retains detached snapshots so post-set caller mutation cannot violate the byte ceiling on reload', () => {
+    const fileOf = (id: string) => path.join(tmpDir, id, 'persist-cache.json')
+    const store = new PluginPersistCacheStore(fileOf, 128)
+
+    const payload: { text: string } = { text: 'short' }
+    expect(store.set('fixture.detached', 'k1', payload)).toBe(true)
+
+    // Caller mutates the previously passed object to exceed maxBytes before another write.
+    payload.text = 'x'.repeat(1024)
+    expect(store.set('fixture.detached', 'k2', 'tiny')).toBe(true)
+
+    const fileBytes = fs.statSync(fileOf('fixture.detached')).size
+    expect(fileBytes).toBeLessThanOrEqual(128)
+
+    // Cold reload succeeds and still reads the original detached snapshot.
+    store.dropMemoryMirror('fixture.detached')
+    expect(store.get<{ text: string }>('fixture.detached', 'k1')).toEqual({ text: 'short' })
+    expect(store.get<string>('fixture.detached', 'k2')).toBe('tiny')
+  })
 })

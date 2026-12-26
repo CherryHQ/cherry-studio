@@ -53,6 +53,7 @@ export interface PluginUiHostBridge {
   ): PluginQueryResult<T>
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
+  readonly wrapScope?: (children: ReactNode) => ReactNode
   readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
 }
 
@@ -200,7 +201,8 @@ export function PluginScopeProvider({
     })
   }, [bridge, pluginId])
 
-  return createElement(BoundPluginScopeContext, { value: scope }, children)
+  const content = createElement(BoundPluginScopeContext, { value: scope }, children)
+  return bridge?.wrapScope ? bridge.wrapScope(content) : content
 }
 
 export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
