@@ -30,7 +30,8 @@ import { durableContextIdentity } from '@main/ai/agentSession/durableNativeConte
 import {
   prepareNativeSubmission,
   lookupNativeInput,
-  applyNativeSubmissionResult
+  applyNativeSubmissionResult,
+  normalizeCompactionContentFilterError
 } from '@main/ai/agentSession/nativeSubmission'
 import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
@@ -533,7 +534,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
             })
           })
       } catch (error) {
-        this.failure = error
+        this.failure = normalizeCompactionContentFilterError(error, true)
       } finally {
         this.compacting = false
       }
