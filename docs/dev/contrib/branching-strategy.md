@@ -4,6 +4,8 @@ description: Branch model for contributions, pull request guidelines, and versio
 
 # 🌿 Branching Strategy
 
+English | [中文](branching-strategy.zh.md)
+
 Cherry Studio implements a structured branching strategy to maintain code quality and streamline the development process.
 
 > **Current model.** `main` is the default branch for all active development — submit features, refactors, optimizations, and fixes here.
