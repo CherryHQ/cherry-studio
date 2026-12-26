@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-21-contextdev-web-search.md
+2026-12-21-contextdev-web-search.md: 3ddd5dc27e21d3aaa9b27576824af242eb883af3
+2026-12-21-contextdev-web-search.zh.md: 8d996164934022d5fda150c2a583c7213275fd3d
