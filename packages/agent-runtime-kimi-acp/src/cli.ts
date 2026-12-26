@@ -1,6 +1,8 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const kimiCli = {
+  processSharing: 'session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'replace' } },
   nativeCliInstall: true,
   legacyCliId: 'kimi-code',
   modelConfig: { tool: 'kimi-code', target: 'kimi-config', overrides: ['KIMI_CODE_HOME'] },

@@ -6,6 +6,7 @@ import type { DynamicToolUIPart } from 'ai'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   CodexRestoreError,
+  CodexThreadReloadRequired,
   CodexSession,
   type CodexSessionEvent,
   type CodexSubagentStatus,
@@ -15,8 +16,10 @@ import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import {
   getCanonicalToolDisplayTitle,
+  patchCanonicalTerminalDelta,
   stripCanonicalToolOutput,
-  type CanonicalToolCall
+  type CanonicalToolCall,
+  type ToolTerminalDelta
 } from '@cherrystudio/agent-runtime/tools'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
@@ -28,10 +31,12 @@ import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
 import { CODEX_PROVIDER } from '../cli/launchBinding'
+import { desktopRuntimePool } from '../desktopRuntimePool'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
@@ -79,7 +84,7 @@ function truncateText(text: string | undefined, max = 96): string | undefined {
   if (!text) return undefined
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
-  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+  return collapsed.length > max ? `${collapsed.slice(0, clampSurrogateBoundary(collapsed, max - 1))}…` : collapsed
 }
 
 function mapCodexSubagentTaskStatus(status: CodexSubagentStatus): AgentTaskEventPartData['status'] {
@@ -112,6 +117,10 @@ function buildCodexCanonicalTool(
   return (
     projectBuiltinToolCall(name, rawInput, options?.output) ?? projectCodexToolCall(itemId, name, rawInput, options)
   )
+}
+
+function appendedOutput(itemId: string, append: string): ToolTerminalDelta {
+  return { toolCallId: itemId, terminalId: itemId, drop: 0, append, truncated: false }
 }
 
 function buildDynamicToolPart(
@@ -162,6 +171,8 @@ function buildDynamicToolPart(
   }
 }
 
+const acquireCodex = desktopRuntimePool<{ pool: ReturnType<typeof CodexSession.launchPool>; retire(): void }>()
+
 export class CodexSessionHost extends LocalConnection {
   private readonly textItems = new Map<
     string,
@@ -183,12 +194,62 @@ export class CodexSessionHost extends LocalConnection {
   private branchHead?: string
   private commandHead?: string
   private planPart?: number
+  private releasePool?: () => Promise<void>
   private session?: CodexSession
   private browser?: LocalAgentBrowserLease
   private modelBinding?: { dispose(): Promise<void> }
 
   override get localSessionInfo(): LocalAgentSessionInfo {
     return this.session?.info ?? super.localSessionInfo
+  }
+
+  private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
+    const browser = this.browser
+    const mcp = browser && {
+      name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
+      url: browser.url,
+      approvedTools: ['js', 'reset']
+    }
+    if (this.headless || this.modelBinding || this.config.executableOverride || launch.executableOverride) {
+      if (!browser || !mcp) return CodexSession.launch(launch, options, host)
+      return CodexSession.launch(
+        { ...launch, env: { ...launch.env, [browserTokenEnv]: browser.token } },
+        { ...options, mcp: { ...mcp, tokenEnv: browserTokenEnv } },
+        host
+      )
+    }
+    const threadMcp = browser && mcp ? { ...mcp, headers: browser.headers } : undefined
+    const lease = await acquireCodex({ agentId: this.agentId, launch }, async (retire) => ({
+      resource: {
+        pool: CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, codexProcessHost),
+        retire
+      },
+      // Codex owns the server lease for each open thread.
+      close: async () => {}
+    }))
+    this.releasePool = lease.release
+    try {
+      return await lease.resource.pool.open(
+        { ...options, threadMcp },
+        {
+          ...host,
+          emit: (event) => {
+            if (event.type === 'disconnected') {
+              lease.resource.retire()
+              void lease.release()
+            }
+            host.emit(event)
+          }
+        }
+      )
+    } catch (error) {
+      await lease.release()
+      if (error instanceof CodexThreadReloadRequired) {
+        options.signal.throwIfAborted()
+        return CodexSession.launch(launch, { ...options, threadMcp }, host)
+      }
+      throw error
+    }
   }
 
   async start(cwd: string, restore?: CodexThreadRestore | string, branchHead?: string): Promise<this> {
@@ -198,7 +259,6 @@ export class CodexSessionHost extends LocalConnection {
       const { modelBinding, ...launch } = await resolveCodexLaunch(this.config, cwd, signal, 'chat', this.sessionId)
       this.modelBinding = modelBinding
       signal.throwIfAborted()
-      const env = { ...launch.env }
       const browser = await acquireLocalAgentBrowserLease({
         sessionId: this.sessionId,
         agentId: this.agentId,
@@ -212,9 +272,8 @@ export class CodexSessionHost extends LocalConnection {
         signal.throwIfAborted()
       }
       this.browser = browser
-      if (this.browser) env[browserTokenEnv] = this.browser.token
-      this.session = await CodexSession.launch(
-        { ...launch, env },
+      this.session = await this.launch(
+        launch,
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
           model: modelBinding?.model ?? this.config.nativeModel,
@@ -224,19 +283,19 @@ export class CodexSessionHost extends LocalConnection {
           // A task run ends with a schema-checked result instead of free text.
           ...(agentTaskRunService.isRunSession(this.sessionId) && {
             outputSchema: TASK_RUN_RESULT_JSON_SCHEMA
-          }),
-          mcp: this.browser && {
-            name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
-            url: this.browser.url,
-            tokenEnv: browserTokenEnv,
-            approvedTools: ['js', 'reset']
-          }
+          })
         },
         {
           ...codexProcessHost,
           approve: async ({ itemId, title, input, options }, approvalSignal) => {
-            const toolName = resolveCodexApprovalToolName(title, input, this.codexTools.get(itemId)?.name)
-            const canonicalTool = buildCodexCanonicalTool(itemId, toolName, input)
+            const tracked = this.codexTools.get(itemId)
+            const toolName = resolveCodexApprovalToolName(title, input, tracked?.name)
+            const requested = buildCodexCanonicalTool(itemId, toolName, input)
+            // The approval replaces the whole card, and later chunks only append to it.
+            const canonicalTool =
+              requested && tracked?.liveOutput
+                ? (patchCanonicalTerminalDelta(requested, appendedOutput(itemId, tracked.liveOutput)) ?? requested)
+                : requested
             const decision = await this.approve(itemId, title, input, approvalSignal, {
               approval: {
                 options,
@@ -370,7 +429,9 @@ export class CodexSessionHost extends LocalConnection {
         return this.content(event.text)
       case 'tool': {
         const rawInput = isPlainRecord(event.input) ? event.input : {}
-        this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput: '' })
+        // Completion repeats this event, and its result can omit the output that already streamed.
+        const liveOutput = this.codexTools.get(event.itemId)?.liveOutput ?? ''
+        this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput })
         const canonicalTool = buildCodexCanonicalTool(event.itemId, event.name, event.input)
         return this.tool(
           event.itemId,
@@ -393,18 +454,15 @@ export class CodexSessionHost extends LocalConnection {
           return
         }
         toolState.liveOutput += event.delta
-        const canonicalTool = buildCodexCanonicalTool(event.itemId, toolState.name, toolState.rawInput, {
-          liveOutput: toolState.liveOutput
+        const slot = this.tools.get(event.itemId)
+        if (!slot) return
+        this.events.push({
+          type: 'local-tool-terminal',
+          contextId: slot.source.contextId,
+          itemId: slot.source.ref.id,
+          part: slot.part,
+          delta: appendedOutput(event.itemId, event.delta)
         })
-        if (canonicalTool) {
-          this.tool(
-            event.itemId,
-            toolState.name,
-            toolState.rawInput,
-            true,
-            buildCherryProviderMetadata({ canonicalTool })
-          )
-        }
         return
       }
       case 'tool-result': {
@@ -1024,6 +1082,7 @@ export class CodexSessionHost extends LocalConnection {
     void this.session?.interrupt().catch(() => {})
     if (this.active) await this.waitForTurn()
     await this.session?.close()
+    await this.releasePool?.()
     this.clearSubagentState(true)
   }
   protected override dispose() {

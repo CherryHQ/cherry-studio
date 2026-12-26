@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmojiIcon } from '@cherrystudio/ui'
@@ -21,9 +22,10 @@ export type AgentLabelProps = {
     name?: string
   }
   iconOnly?: boolean
+  nameRef?: Ref<HTMLSpanElement>
 }
 
-export const AgentLabel = ({ agent, avatarSize = 24, classNames, iconOnly }: AgentLabelProps) => {
+export const AgentLabel = ({ agent, avatarSize = 24, classNames, iconOnly, nameRef }: AgentLabelProps) => {
   const { t } = useTranslation()
   const emoji = getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)
 
@@ -42,7 +44,7 @@ export const AgentLabel = ({ agent, avatarSize = 24, classNames, iconOnly }: Age
           fallback={<EmojiIcon emoji={emoji} className={classNames?.avatar} size={avatarSize} />}
         />
       )}
-      <span className={cn('truncate text-foreground', iconOnly && 'sr-only', classNames?.name)}>
+      <span ref={nameRef} className={cn('truncate text-foreground', iconOnly && 'sr-only', classNames?.name)}>
         {agent?.name ?? ''}
       </span>
       {agent?.localRuntime && !iconOnly && (

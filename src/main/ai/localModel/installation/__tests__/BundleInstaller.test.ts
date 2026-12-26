@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import type * as FsPromisesModule from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -75,7 +76,11 @@ vi.mock('../../acquisition/llamaAcceleration', () => ({
 // Pin the artifact support matrix to a supported platform; unsupported inference has its own test.
 vi.mock('../../acquisition/runtimeArtifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof ArtifactModule>()
-  return { ...actual, isArtifactSupported: () => true }
+  return {
+    ...actual,
+    isArtifactSupported: () => true,
+    getRuntimeRelease: (artifact: ArtifactModule.SharedArtifact) => actual.getRuntimeRelease(artifact, 'darwin-arm64')
+  } satisfies typeof ArtifactModule
 })
 const { installBundle } = await import('../BundleInstaller')
 
@@ -495,6 +500,8 @@ describe('chat download space preflight with resumable partials', () => {
         detail: { errorCode: 'insufficient_disk' }
       })
       expect(downloadBundleFiles).toHaveBeenCalledOnce()
+      // A resumed 8/20 MiB download must show 40% while waiting for the new mirror's first byte.
+      expect(publishStatus.mock.calls.find(([snapshot]) => snapshot.stage === 'weights')?.[0].percent).toBe(40)
     } finally {
       statfsOverride.freeBytes = undefined
     }
@@ -513,28 +520,32 @@ describe('chat download space preflight with resumable partials', () => {
     expect(getBundleStatus(BUNDLE)).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
   })
 
-  it('transitions stage to verifying before hashing and clears speed/ETA', async () => {
+  it('clears transfer details during verification and restores the current mirror on retry', async () => {
     downloadBundleFiles.mockImplementationOnce(
-      async (
-        _bundle,
-        _files,
-        options: { onSource?: (h: string) => void; onBytes?: (n: number) => void; onVerifying?: () => void }
-      ) => {
+      async (_bundle, _files, options: BundleDownloadModule.BundleDownloadOptions) => {
         options.onSource?.('modelscope.cn')
         options.onBytes?.(1024)
+        options.onProgress?.(0.4)
         options.onVerifying?.()
-        expect(publishStatus.mock.calls.at(-1)![0]).toMatchObject({
-          status: 'downloading',
-          stage: 'verifying'
-        })
-        expect(publishStatus.mock.calls.at(-1)![0].bytesPerSecond).toBeUndefined()
-        expect(publishStatus.mock.calls.at(-1)![0].etaSeconds).toBeUndefined()
+        options.onBytes?.(512)
+        options.onSource?.('hf-mirror.com')
         installComplete()
       }
     )
 
     await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
-    expect(statusUpdates().some((s) => (s as { stage?: string }).stage === 'verifying')).toBe(true)
+    const updates = publishStatus.mock.calls.map(([snapshot]) => snapshot)
+    const index = updates.findIndex((snapshot) => snapshot.stage === 'verifying')
+    const verifying = updates[index]
+    expect(verifying.bytesPerSecond).toBeUndefined()
+    expect(verifying.etaSeconds).toBeUndefined()
+    expect(verifying.source).toBeUndefined()
+    expect(updates[index + 1]).toMatchObject({ stage: 'weights', source: 'modelscope.cn', percent: 40 })
+    expect(publishStatus.mock.calls.at(-1)![0]).toMatchObject({
+      stage: 'weights',
+      source: 'hf-mirror.com',
+      percent: 40
+    })
   })
 
   it('keeps ETA valid after a partial chunk retry instead of counting discarded bytes twice', async () => {
@@ -564,4 +575,98 @@ describe('chat download space preflight with resumable partials', () => {
       vi.useRealTimers()
     }
   })
+})
+
+it('installs two models concurrently with one shared executable and keeps it after removing one model', async () => {
+  const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+  const { materializeChatModel } = await import('../modelBundles')
+  const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+  const artifacts = await import('../../acquisition/runtimeArtifacts')
+  const spy = vi.spyOn(artifacts, 'currentPlatformKey').mockReturnValue('linux-x64')
+  try {
+    const source = bundledLocalModels.engineModels!.find((model) => model.runtime.target === 'linux-x64')!
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+    const make = (id: string) =>
+      materializeChatModel({
+        ...source,
+        id,
+        runtime: { ...source.runtime, sha256: digest('archive'), sizeBytes: 7 },
+        files: [{ ...source.files[0], sizeBytes: 7, sha256: digest('weights') }]
+      }).bundle
+    const first = make('first-test-model'),
+      second = make('second-test-model')
+    const actual = await vi.importActual<typeof BundleDownloadModule>('../../acquisition/bundleDownload')
+    downloadBundleFiles.mockImplementation(actual.downloadBundleFiles)
+    let archives = 0
+    vi.mocked(net.fetch).mockImplementation(async (url) => {
+      if (String(url).includes('.tgz')) {
+        archives++
+        return new Response(
+          new ReadableStream({
+            start(stream) {
+              stream.enqueue(Buffer.from('arc'))
+              stream.enqueue(Buffer.from('hive'))
+              stream.close()
+            }
+          }),
+          { headers: { 'content-length': '7' } }
+        )
+      }
+      return new Response('weights')
+    })
+    const results = await Promise.all([install(first, GLOBAL_FIRST), install(second, GLOBAL_FIRST)])
+    expect(results.map((r) => r.kind)).toEqual(['installed', 'installed'])
+    expect(archives).toBe(1)
+    const updates = publishStatus.mock.calls.map(([snapshot]) => snapshot)
+    expect(updates).toContainEqual(
+      expect.objectContaining({ stage: 'runtime', source: 'github.com', runtimePercent: 43, percent: 21 })
+    )
+    const weights = updates.find((snapshot) => snapshot.stage === 'weights')!
+    expect(weights.percent).toBe(50)
+    expect(weights.source).toBeUndefined()
+    expect(weights.runtimePercent).toBeUndefined()
+    await storage.removeBundle(first)
+    storage.restoreInstallations()
+    expect(chatRuntimeDir(second, false)).toBe(storage.bundleInstallDir(second))
+    await storage.removeBundle(second)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it('shares verified GGUF bytes across releases and only reclaims the last reference', async () => {
+  const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+  const { materializeChatModel } = await import('../modelBundles')
+  const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+  const actual = await vi.importActual<typeof BundleDownloadModule>('../../acquisition/bundleDownload')
+  downloadBundleFiles.mockImplementation(actual.downloadBundleFiles)
+  storage.restoreInstallations()
+  const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  if (source.format !== 'gguf' || 'runtime' in source) throw new Error('Expected standalone GGUF')
+  const contents = 'shared weights'
+  const file = {
+    ...source.files[0],
+    sizeBytes: contents.length,
+    sha256: createHash('sha256').update(contents).digest('hex')
+  }
+  const a = materializeChatModel({ ...source, id: 'first-test', files: [file] }).bundle
+  const b = materializeChatModel({
+    ...source,
+    id: 'server-test',
+    engine: 'llama-server',
+    files: [{ ...file, relPath: 'alternate.gguf' }]
+  }).bundle
+  vi.mocked(net.fetch).mockImplementation(async () => new Response(contents))
+  const results = await Promise.all([install(a, GLOBAL_FIRST), install(b, GLOBAL_FIRST)])
+  expect(results.map((r) => r.kind)).toEqual(['installed', 'installed'])
+  expect(net.fetch).toHaveBeenCalledOnce()
+  const shared = storage.bundleFilePath(a, a.files[0])
+  expect(storage.bundleFilePath(b, b.files[0])).toBe(shared)
+  await storage.removeBundle(a)
+  storage.restoreInstallations()
+  expect(storage.getInstallation(b.id)?.bundle.releaseId).toBe(b.releaseId)
+  expect(chatRuntimeDir(b, false)).toBeTruthy()
+  expect(existsSync(shared)).toBe(true)
+  await storage.removeBundle(b)
+  expect(existsSync(shared)).toBe(false)
 })

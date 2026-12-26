@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-02-agent-thread-harness-ownership.md
+2026-12-02-agent-thread-harness-ownership.md: 4047a7d279c4beff2dc985256d640d3b81c86975
+2026-12-02-agent-thread-harness-ownership.zh.md: 2182d83f6f9d00135aabfd7b884444b1ec49093a

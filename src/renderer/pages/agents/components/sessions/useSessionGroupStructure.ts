@@ -41,7 +41,7 @@ interface UseSessionGroupStructureOptions {
 function getSectionOrderRank(sectionId: string | undefined): number {
   if (sectionId === SESSION_PINNED_SECTION_ID) return 0
   if (sectionId === SESSION_CUSTOM_SECTION_ID) return 1
-  return 2
+  return sectionId === SESSION_NO_PROJECT_SECTION_ID ? 3 : 2
 }
 
 export function useSessionGroupStructure({
@@ -133,5 +133,15 @@ export function useSessionGroupStructure({
     workspaceRowsForDisplay
   ])
 
-  return { sessionGroupSeeds, sessionSectionBy }
+  const sessionSectionSeeds = useMemo(() => {
+    if (displayMode !== 'workdir' || isRightPanel) return undefined
+    const sections = new Map<string, ResourceListSection>()
+    for (const group of sessionGroupSeeds) {
+      if (group.section) sections.set(group.section.id, group.section)
+    }
+    sections.set(SESSION_WORKDIR_SECTION_ID, getSessionGroupSection(''))
+    return [...sections.values()].sort((a, b) => getSectionOrderRank(a.id) - getSectionOrderRank(b.id))
+  }, [displayMode, getSessionGroupSection, isRightPanel, sessionGroupSeeds])
+
+  return { sessionGroupSeeds, sessionSectionBy, sessionSectionSeeds }
 }

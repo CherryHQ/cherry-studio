@@ -472,6 +472,7 @@ async function deriveConnectionConfigFromSnapshot(
     builtinMcp: materialized?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseIds, notificationContext).facts,
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
+    bootstrapDisabled: agent.configuration?.bootstrap_disabled ?? null,
     skills: [...skills].sort(),
     skillRoots: [...skillRoots].sort(),
     envVars: Object.entries(agent.configuration?.env_vars ?? {})
@@ -1017,7 +1018,11 @@ function mergeRuntimeSettings(
   if (route.branch === 'gateway' && !env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()) {
     env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = route.modelIds.primary
   }
-  // Incompatible models require upfront schemas; deleting the variable restores the CLI default.
+  /**
+   * @quirk claude-cli-explicit-disable-tool-search: Explicitly set ENABLE_TOOL_SEARCH=false for models rejecting dynamic tool declarations
+   * @why Deleting ENABLE_TOOL_SEARCH is insufficient because Claude Code CLI 2.1.311 still enables ToolSearch when the env var is absent
+   * @revisit When Claude Code CLI disables ToolSearch when the variable is unset or respects model capability negotiation
+   */
   if (!route.toolSearchCompatible) {
     env.ENABLE_TOOL_SEARCH = 'false'
   }

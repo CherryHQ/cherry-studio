@@ -34,6 +34,42 @@ describe('filePath utils', () => {
     expect(isInlineFilePath('console.log', 'windows')).toBe(false)
     expect(isInlineFilePath('/home/user/file.ts', 'posix')).toBe(true)
   })
+
+  it.each([
+    'pnpm test:main src/main/ipc/handlers/__tests__/file.test.ts src/main/ipc/__tests__/IpcRouter.test.ts',
+    'git diff src/renderer/utils/filePath.ts',
+    'cat /Users/foo/bar.ts',
+    'src/a.ts src/b.ts',
+    'src/a.ts --watch',
+    'src/a.ts && pnpm build',
+    '--file=src/a.ts',
+    'src/**/*.test.ts',
+    '1 / 2.5',
+    '1/2.5',
+    '/Users/foo/a.ts /Users/foo/b.ts',
+    './src/a.ts ./src/b.ts',
+    './scripts/run.sh --watch',
+    '/tmp/a.ts && /tmp/b.ts',
+    '/tmp/a.ts; /tmp/b.ts',
+    '~/Desktop/a.md ~/Desktop/b.md'
+  ])('rejects commands, expressions, globs, and multi-path snippets as inline paths: %s', (input) => {
+    expect(isInlineFilePath(input, 'posix')).toBe(false)
+    expect(isInlineFilePath(input, 'windows')).toBe(false)
+  })
+
+  it.each([
+    'src/main/ipc/handlers/__tests__/file.test.ts',
+    '.agents/skills/gh-create-pr/SKILL.md',
+    'src/app/(dashboard)/[id]/page.tsx',
+    'src/foo.c++',
+    'src/archive.7z',
+    'docs/中文/指南.md',
+    '/Users/lee/My Project/notes.txt',
+    '~/My Folder/report (1).pdf',
+    './Docs Notes.md'
+  ])('keeps valid inline file paths including explicit paths with spaces: %s', (input) => {
+    expect(isInlineFilePath(input, 'posix')).toBe(true)
+  })
 })
 
 describe('parseFileLinkHref', () => {

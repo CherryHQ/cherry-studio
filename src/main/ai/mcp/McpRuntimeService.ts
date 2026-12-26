@@ -51,6 +51,7 @@ import type { McpSkillEntry } from '@shared/types/mcpSkills'
 import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   authorizeExternalMcpScope,
@@ -215,9 +216,9 @@ export function redactSensitive(input: unknown): unknown {
     if (value == null) return value
     if (typeof value === 'string') {
       const text = redactSecretText(value)
-      return text.length > maxStringLength
-        ? `${text.slice(0, maxStringLength)}…<${text.length - maxStringLength} more>`
-        : text
+      if (text.length <= maxStringLength) return text
+      const end = clampSurrogateBoundary(text, maxStringLength)
+      return `${text.slice(0, end)}…<${text.length - end} more>`
     }
     if (typeof value !== 'object') return value
     if (seen.has(value)) return '[Circular]'
@@ -872,6 +873,11 @@ export class McpRuntimeService extends BaseService {
     return this.listToolsWithContext(serverId, null, cacheMode)
   }
 
+  /**
+   * @quirk mcp-tools-list-invalid-result-legacy-fallback: Fall back once to legacy initialize when modern tools/list throws InvalidResult
+   * @why @modelcontextprotocol/client@2.4.0 defaults missing discovery fields via .catch() but rejects 2026-07-28 tools/list missing resultType/ttlMs/cacheScope
+   * @revisit When @modelcontextprotocol/client handles partially compliant 2026-07-28 servers or servers conform
+   */
   private async tryLegacyTools(
     server: McpServer,
     connection: McpConnection,

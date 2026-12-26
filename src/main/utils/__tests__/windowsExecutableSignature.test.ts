@@ -50,6 +50,21 @@ describe('hasPeAuthenticodeSignatureInBuffer', () => {
     expect(hasPeAuthenticodeSignatureInBuffer(Buffer.from('not a pe file'))).toBe(false)
   })
 
+  it('returns false when the optional header magic is unknown', () => {
+    const peOffset = 0x80
+    const optionalHeaderOffset = peOffset + 0x18
+    const bogusCertificateSizeOffset = optionalHeaderOffset + IMAGE_DIRECTORY_ENTRY_SECURITY * 8 + 3
+    const buffer = Buffer.alloc(bogusCertificateSizeOffset + 4)
+    buffer.writeUInt16LE(0x5a4d, 0)
+    buffer.writeUInt32LE(peOffset, 0x3c)
+    buffer.writeUInt32LE(0x00004550, peOffset)
+    buffer.writeUInt16LE(0x999, optionalHeaderOffset)
+    buffer.writeUInt32LE(1024, bogusCertificateSizeOffset)
+
+    expect(hasPeAuthenticodeSignatureInBuffer(buffer)).toBe(false)
+    expect(hasPeAuthenticodeSignature(writeTempPe(buffer))).toBe(false)
+  })
+
   it('returns false when the optional header is truncated', () => {
     const buffer = Buffer.alloc(0x40)
     buffer.writeUInt16LE(0x5a4d, 0)

@@ -17,7 +17,7 @@ The default `ui.sidebar_shortcut` had grown to eight built-in apps: Work, Chat, 
 - Existing sidebars lose Phone Remote once. The run-on-change seeder `phone-remote-shortcut-removal` (`PhoneRemoteShortcutRemovalSeeder`, manual version `1`), registered after `PreferenceSeeder`, filters every `core.app` `phone_remote` item out of the stored `ui.sidebar_shortcut`. It writes only when something was removed and leaves all other items and their order untouched. The seed journal prevents it from running again, so a later re-pin stays.
 - Scheduled Tasks and Knowledge Base change only for new installs. Existing sidebars keep them.
 
-This partially supersedes the default-pin and upgrade decisions in [Phone Remote as a standalone app](2026-12-14-phone-remote-app.md) and [Scheduled tasks page](../../proposed/feature/2026-10-31-scheduled-tasks-page.md). Their other decisions are unchanged.
+This partially supersedes the default-pin and upgrade decisions in [Phone Remote as a standalone app](2026-12-14-phone-remote-app.md) and [Scheduled tasks page](../../implemented/feature/2026-10-31-scheduled-tasks-page.md). Their other decisions are unchanged.
 
 ## Alternatives considered
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
+import type { ImageContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
@@ -38,7 +39,11 @@ import {
   immutable,
   runtimeId,
   type AgentRuntime,
+  type RuntimeCapabilities,
   type RuntimeMessage,
+  leaseResource,
+  resolvePlacement,
+  type PlacementRequest,
   type BackendId,
   type InputId,
   type LookupInput,
@@ -98,6 +103,7 @@ function isCompletedDynamicTool(part: RuntimeMessage['parts'][number] | undefine
 }
 
 export interface PiDurableRuntimeOptions {
+  readonly placement?: PlacementRequest
   readonly backendId: BackendId
   /** Returns exclusively owned storage; shutdown closes it together with its Harness. */
   readonly openStorage: () => Promise<Storage>
@@ -157,11 +163,14 @@ export type ShellTaskLookupResult =
   | { readonly status: 'failed'; readonly reason: string }
 
 export type PiDurableSessionOptions = ConversationCreateOptions
+export interface PiDurableInputDraft extends InputDraft {
+  readonly images?: readonly ImageContent[]
+}
 export interface PiDurableThreadHandle extends ThreadHandle {
-  readonly input: ThreadInput & Required<Pick<ThreadInput, 'steer'>>
+  readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
-    submitTurn(draft: InputDraft): Promise<SubmitResult>
-    submitStagedFollowup(draft: InputDraft): Promise<SubmitResult>
+    submitTurn(draft: PiDurableInputDraft): Promise<SubmitResult>
+    submitStagedFollowup(draft: PiDurableInputDraft): Promise<SubmitResult>
     submitShellTask(draft: ShellTaskContinuationDraft): Promise<ShellTaskSubmitResult>
     lookupShellTask(submissionId: string): Promise<ShellTaskLookupResult>
     followupsPaused(): boolean
@@ -188,8 +197,8 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
     configure(change: AgentChange): Promise<void>
-    /** Admit reference text once without starting a run or displaying a product message. */
-    initializeContext(text: string): Promise<void>
+    /** Admit reference text once per requestId without starting a run or displaying a product message. */
+    initializeContext(text: string, requestId?: string): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
@@ -205,7 +214,10 @@ interface PiDurableArchive {
   /** Proven committed-to-live identities within this observation source. */
   readonly aliases: Readonly<Record<string, string>>
 }
-export interface PiDurableRuntime extends AgentRuntime {
+export const piDurableRuntimeCapabilities: RuntimeCapabilities = {}
+
+export interface PiDurableRuntime extends AgentRuntime<PiDurableSessionOptions, never, PiDurableThreadHandle> {
+  readonly capabilities: RuntimeCapabilities
   readonly lookupInput: LookupInput
   /** Native transactions and commit observations share this owner's mutation line and require retained backend access. */
   readonly durable: Pick<Harness, 'commit' | 'observeCommits'>
@@ -294,6 +306,11 @@ const nativeId = (id: string): number | undefined =>
 export async function createPiDurableRuntime(
   options: PiDurableRuntimeOptions
 ): Promise<OperationResult<PiDurableRuntime>> {
+  try {
+    resolvePlacement(options.placement, 'in-process', ['in-process'])
+  } catch {
+    return { status: 'unsupported', error: error('initialize', 'unsupported-placement') }
+  }
   const report = (cause: unknown) => {
     try {
       options.onError?.(cause)
@@ -396,7 +413,12 @@ export async function createPiDurableRuntime(
     }
   }
   const committedStorage = storage
-  const native = harness
+  const lease = leaseResource('in-process', {
+    ownership: 'owned',
+    resource: harness,
+    close: () => harness.close(context)
+  })
+  const native = lease.resource
   const entries = new Map<number, Promise<OperationResult<Entry>>>()
   let closing = false
   const closingAccess = new AbortController()
@@ -883,7 +905,7 @@ export async function createPiDurableRuntime(
       }
     }
     function submit(
-      input: InputDraft,
+      input: PiDurableInputDraft,
       whenBusy: 'reject' | 'steer' | 'follow-up' | 'turn',
       project = false
     ): Promise<SubmitResult> {
@@ -927,7 +949,7 @@ export async function createPiDurableRuntime(
                 ...(state?.nativeInput && { nativeInput: state.nativeInput })
               }
             }
-            if (/^\/goal(?:\s|$)/.test(input.text)) {
+            if (!input.images?.length && /^\/goal(?:\s|$)/.test(input.text)) {
               await goalCommand(input.text.slice('/goal'.length).trim(), input.inputId)
               const state: InputState = { inputId: input.inputId, facts: ['locally-handled'], outcome: 'completed' }
               entry.projection.input(state)
@@ -936,7 +958,9 @@ export async function createPiDurableRuntime(
           }
           const draft: SubmissionDraft = {
             type: 'input',
-            content: input.text,
+            content: input.images?.length
+              ? [...(input.text ? [{ type: 'text' as const, text: input.text }] : []), ...input.images]
+              : input.text,
             requestId: input.inputId,
             whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
             ...(whenBusy === 'turn' && { whenIdle: 'start' }),
@@ -1246,12 +1270,12 @@ export async function createPiDurableRuntime(
           if (unavailable()) throw new Error('Durable access is closed')
           await native.commit((tx) => configure(tx, entry.conversation.id, withBehavior(change)), context)
         },
-        async initializeContext(text) {
+        async initializeContext(text, requestId = 'cherry.reference-context') {
           if (unavailable()) throw new Error('Durable access is closed')
           await entry.conversation.submit(
             {
               type: 'write',
-              requestId: 'cherry.reference-context',
+              requestId,
               entry: {
                 kind: 'cherry.reference-context',
                 model: [{ role: 'user', content: text, timestamp: Date.now() }]
@@ -1333,6 +1357,7 @@ export async function createPiDurableRuntime(
     }
   }
   const runtime: PiDurableRuntime = {
+    capabilities: piDurableRuntimeCapabilities,
     durable: native,
     async lookupInput(thread, inputId, legacyId) {
       if (closing || thread.backendId !== options.backendId || nativeId(thread.id) === undefined) return undefined
@@ -1425,7 +1450,7 @@ export async function createPiDurableRuntime(
         }
         await runStep(() => behavior?.close())
         await Promise.allSettled([...pending])
-        await runStep(() => native.close(context))
+        await runStep(lease.release)
         await runStep(() => stopRegistry?.())
         await Promise.allSettled([...pending])
         for (const entry of live.values()) await runStep(() => entry.projection.close())

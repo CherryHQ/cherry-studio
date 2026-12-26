@@ -24,9 +24,12 @@ const defaultQuery = mockUseQuery.getMockImplementation()!
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
-  default: ({ topBar, center }: { topBar?: ReactNode; center?: ReactNode }) => (
+  default: ({ topBar, topBarCenter, center }: { topBar?: ReactNode; topBarCenter?: ReactNode; center?: ReactNode }) => (
     <>
-      <header>{topBar}</header>
+      <header>
+        {topBar}
+        {topBarCenter}
+      </header>
       <main>{center}</main>
     </>
   )
@@ -47,6 +50,7 @@ vi.mock('../components/AgentRightPane', () => ({
     BottomViewport: () => null,
     Shortcuts: () => null
   },
+  AgentComposerStatusCapsule: () => null,
   AgentTaskProgressCapsule: () => null,
   useOptionalAgentRightPaneActions: () => undefined,
   useOptionalAgentWorkbench: () => null
@@ -178,6 +182,22 @@ describe('AgentChat top-bar controls', () => {
     expect(screen.getByRole('button', { name: 'My agent' })).toBeEnabled()
   })
 
+  it('always names the agent once while bubble messages hide their headers', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
+    const bar = within(screen.getByRole('banner'))
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} conversationToolbar={<span>Toolbar</span>} />)
+    expect(bar.getByText('Toolbar')).toBeVisible()
+    expect(bar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
+  })
+
   it('omits the duplicate project opener once a conversation has messages', () => {
     history.messages = [
       {
@@ -247,7 +267,7 @@ describe('AgentChat top-bar controls', () => {
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
 
-  it('shows the bound environment only in the empty conversation composer', () => {
+  it('keeps the workspace name in the composer when bound to an environment', () => {
     const envBootstrap: AgentConversationBootstrap = {
       ...bootstrap,
       session: {
@@ -258,7 +278,7 @@ describe('AgentChat top-bar controls', () => {
           workspaceId: workspace.id,
           pluginId: 'builtin.vcs',
           provisionerId: 'worktree',
-          name: 'My workspace (pr/42)',
+          name: 'pr/42',
           path: '/worktrees/pr-42',
           releasedAt: null,
           createdAt: timestamp,
@@ -279,6 +299,6 @@ describe('AgentChat top-bar controls', () => {
 
     const topBar = within(screen.getByRole('banner'))
     expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
-    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace (pr/42)' })).toBeEnabled()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace' })).toBeEnabled()
   })
 })

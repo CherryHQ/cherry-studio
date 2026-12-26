@@ -6,7 +6,8 @@ import type { ToastConfig } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
   isAskUserQuestionToolName,
-  parseAskUserQuestionToolInput
+  parseAskUserQuestionToolInput,
+  parseAskUserQuestionToolOutput
 } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import type {
   MessageListSelectAllPagination,
@@ -14,12 +15,17 @@ import type {
   MessageToolApprovalInput
 } from '@renderer/components/chat/messages/types'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
+import {
+  getQueuedSessionDeliveries,
+  type QueuedSessionDeliveryItem
+} from '@renderer/components/composer/queuedSessionDeliveries'
+import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
 import { useToolApprovalComposerOverrides } from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { AgentComposerSendOptions } from '@renderer/components/composer/variants/AgentComposer'
 import type { PermissionRequestComposerProps } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { cacheService } from '@renderer/data/CacheService'
-import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionSlashCommands } from '@renderer/hooks/agent/useAgentSessionSlashCommands'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -28,6 +34,7 @@ import { useChatWithHistory } from '@renderer/hooks/useChatWithHistory'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
 import { useConversationTurnController } from '@renderer/hooks/useConversationTurnController'
 import { useHistoryReplies } from '@renderer/hooks/useHistoryReplies'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
@@ -51,17 +58,18 @@ import {
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
+import { agentSessionEditFailureReasons, type AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
 import {
-  AGENT_SESSION_CLOSING_CACHE_KEY,
-  agentSessionEditFailureReasons,
-  type AgentSessionEditFailureReason
-} from '@shared/ai/agentSessionEdit'
+  isAgentSessionReadinessBlockingScope,
+  type AgentSessionReadinessSnapshot
+} from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -79,6 +87,27 @@ const editFailureKeys: Record<AgentSessionEditFailureReason, string> = {
 }
 
 const logger = loggerService.withContext('useAgentChatRuntimeState')
+
+function sameDelivery(previous: QueuedSessionDeliveryItem, next: QueuedSessionDeliveryItem): boolean {
+  return (
+    previous.id === next.id &&
+    previous.senderSessionId === next.senderSessionId &&
+    previous.senderAgentName === next.senderAgentName &&
+    previous.senderSessionName === next.senderSessionName &&
+    previous.previewText === next.previewText
+  )
+}
+
+/** Returns the previous array reference while the delivery items stay equal. */
+function useStableDeliveries(messages: readonly CherryUIMessage[]): QueuedSessionDeliveryItem[] {
+  const next = useMemo(() => getQueuedSessionDeliveries(messages), [messages])
+  const stableRef = useRef(next)
+  const previous = stableRef.current
+  if (previous.length !== next.length || previous.some((item, index) => !sameDelivery(item, next[index]))) {
+    stableRef.current = next
+  }
+  return stableRef.current
+}
 
 type AskUserQuestionApprovalPart = CherryMessagePart & {
   type?: string
@@ -176,7 +205,7 @@ function isAskUserQuestionApprovalResponse(input: MessageToolApprovalInput): inp
 }
 
 function getAskUserQuestionAnswers(value: unknown): Record<string, string> | undefined {
-  const answers = parseAskUserQuestionToolInput(value)?.answers
+  const answers = parseAskUserQuestionToolOutput(value)?.answers
   return answers && Object.keys(answers).length > 0 ? answers : undefined
 }
 
@@ -250,12 +279,20 @@ export interface AgentChatRuntimeState {
   respondToolApproval: (input: MessageToolApprovalInput) => Promise<void>
   composerContext: ComposerContextValue
   editing?: AgentSessionEditDraft
+  readiness: AgentSessionReadinessSnapshot
   editBusy: boolean
+  turnBusy: boolean
   startEditing: (messageId: string) => Promise<void>
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted: boolean
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel: boolean
+  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
+  queuedSessionDeliveries: QueuedSessionDeliveryItem[]
+  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
+  promptSuggestionMessages?: readonly CherryUIMessage[]
 }
 
 interface UseAgentChatRuntimeStateParams {
@@ -594,19 +631,33 @@ export function useAgentChatRuntimeState({
     permissionRequestComponent
   })
 
-  const sessionClosing = useSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY(sessionId)) === true
-  const editBusy = isPending || sessionClosing || editPending || toolApprovalComposerOverrides.length > 0
+  const readiness = useAgentSessionReadiness(sessionId)
+  const editBusy = isPending || readiness.busy || editPending || toolApprovalComposerOverrides.length > 0
+  const turnBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'foreground') ||
+    (readiness.busy && readiness.reason === 'pending_approval')
+  const trimBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'runtime')
+  const editBusyRef = useLatest(editBusy)
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
   }, [])
   const startEditing = useCallback(
     async (messageId: string) => {
-      if (editBusy || editRequestRef.current) return
+      if (editBusyRef.current || editRequestRef.current) return
       editRequestRef.current = true
       setEditPending(true)
       try {
         const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
-        if (currentSessionRef.current === sessionId) setEditDraft({ ...draft, sessionId })
+        if (currentSessionRef.current === sessionId) {
+          setEditDraft({ ...draft, parts: stripContextHandoffPart(draft.parts), sessionId })
+        }
       } catch (error) {
         if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
       } finally {
@@ -614,7 +665,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, reportEditError, sessionId]
+    [editBusyRef, reportEditError, sessionId]
   )
   const resendEditedMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
     async (message, options) => {
@@ -633,11 +684,15 @@ export function useAgentChatRuntimeState({
         })
         if (!confirmed || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
           return false
-        const index = uiMessages.findIndex((item) => item.id === editing.messageId)
+        const historyMessages = latestUiMessagesRef.current
+        const index = historyMessages.findIndex((item) => item.id === editing.messageId)
         if (index >= 0) {
           setResendingHistory({
             sessionId,
-            messages: [...uiMessages.slice(0, index), { ...uiMessages[index], parts: getAgentTurnParts(input) }]
+            messages: [
+              ...historyMessages.slice(0, index),
+              { ...historyMessages[index], parts: getAgentTurnParts(input) }
+            ]
           })
         }
         const sent = await send(input)
@@ -652,7 +707,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, editing, reportEditError, send, sessionId, t, uiMessages]
+    [editBusy, editing, reportEditError, send, sessionId, t]
   )
 
   const composerContext = useMemo<ComposerContextValue>(
@@ -663,11 +718,16 @@ export function useAgentChatRuntimeState({
   )
 
   const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
+  const suggestSubscriptionModel = shouldSuggestSubscriptionModel(displayMessages)
+  // Deliveries live on user messages, which live replies never change; avoid rescanning on every chunk.
+  const queuedSessionDeliveries = useStableDeliveries(optimisticMessages ?? uiMessages)
+  // Prompt suggestions only apply to an idle conversation; the composer never needs streaming chunks.
+  const promptSuggestionMessages = isPending ? undefined : displayMessages
 
   const errorToasts = useConversationErrorToasts(streamTopicId, {
     trimContext: canCompact
       ? async () => {
-          if (isPending || editBusy) return false
+          if (trimBusy) return false
           const result = await ipcApi.request('ai.agent.session.run_slash_command', { sessionId, text: '/compact' })
           return result.accepted
         }
@@ -695,10 +755,15 @@ export function useAgentChatRuntimeState({
     respondToolApproval,
     composerContext,
     editing,
+    readiness,
     editBusy,
+    turnBusy,
     startEditing,
     cancelEditing,
     resendEditedMessage,
-    providerQuotaExhausted
+    providerQuotaExhausted,
+    suggestSubscriptionModel,
+    queuedSessionDeliveries,
+    promptSuggestionMessages
   }
 }

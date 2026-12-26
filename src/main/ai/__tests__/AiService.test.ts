@@ -20,7 +20,8 @@ import {
   modelMessageSchema,
   NoImageGeneratedError,
   RetryError,
-  streamText
+  streamText,
+  type UIMessageChunk
 } from 'ai'
 import { net, session } from 'electron'
 import sharp from 'sharp'
@@ -72,6 +73,8 @@ const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
 const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
+const mockRouteAutoTurn = vi.fn()
+const mockResolveServersForAssistant = vi.fn<(...args: unknown[]) => unknown[]>(() => [])
 const mockBuildFallbackModels = vi.fn((_options?: unknown) => {
   return [] as unknown[]
 })
@@ -275,6 +278,11 @@ vi.mock(import('../runtime/aiSdk/retry/createRetryableWrap'), async (importOrigi
   createRetryableWrap: mockCreateRetryableWrap
 }))
 
+vi.mock(import('../tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  resolveServersForAssistant: (...args: unknown[]) => mockResolveServersForAssistant(...args) as never
+}))
+
 vi.mock('../runtime/aiSdk/retry/buildFallbackModels', () => ({
   buildFallbackModels: (options: unknown) => mockBuildFallbackModels(options)
 }))
@@ -299,6 +307,8 @@ const {
   resolveRequiredNativeFileSupport
 } = await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
+const { measureTurnMessages, modelRouterRegistry } = await import('../routing')
+const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
 const { messageService } = await import('@main/data/services/MessageService')
@@ -315,6 +325,12 @@ function createService(): InstanceType<typeof AiService> {
 describe('AiService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => `agent-session:${sessionId}`,
+      route: mockRouteAutoTurn
+    })
     mockCreateAgent.mockReset()
     mockAssistantGetById.mockReturnValue(undefined)
     mockReadRetryPolicy.mockReturnValue({
@@ -496,6 +512,208 @@ describe('AiService', () => {
       }
     }
   )
+
+  it.each(['stream', 'generate'] as const)(
+    'starts a Cherry Cloud Auto %s turn on the routed model and falls back only to the routed models',
+    async (path) => {
+      const service = createService()
+      const buildAgentParamsFor = vi
+        .spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor')
+        .mockResolvedValue({
+          sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'flash' },
+          credentialReceipt: { attribution: 'unknown' },
+          provider: makeProvider(),
+          model: makeModel(),
+          endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          plugins: [],
+          options: {},
+          hookParts: [],
+          nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+          fileAttachments: []
+        })
+      const route = {
+        uniqueModelId: 'cherryai-subscription::flash',
+        fallbackModelIds: ['cherryai-subscription::reserve'],
+        shouldSwitchModel: vi.fn(() => true),
+        wrapAttempt: vi.fn((model: unknown) => model)
+      }
+      mockRouteAutoTurn.mockResolvedValueOnce(route)
+      mockReadRetryPolicy.mockReturnValue({
+        enabled: false,
+        maxAttempts: 3,
+        backoffEnabled: false,
+        fallbackModelIds: ['test-provider::user-fallback']
+      })
+      const request = {
+        uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        requestOptions: { signal: new AbortController().signal }
+      }
+
+      if (path === 'stream') {
+        const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(new ReadableStream())
+        await service.streamText({ ...request, trigger: 'submit-message', messages: [] })
+        stream.mockRestore()
+      } else {
+        await service.generateText({ ...request, prompt: 'hello' })
+      }
+
+      expect(buildAgentParamsFor.mock.calls[0][0]).toMatchObject({ uniqueModelId: route.uniqueModelId })
+      const [options] = mockCreateRetryableWrap.mock.calls[0]
+      // The user's own fallbacks and disabled retry never apply to Auto's routed attempts.
+      expect(options.retryPolicy).toMatchObject({
+        enabled: true,
+        maxAttempts: 0,
+        fallbackModelIds: route.fallbackModelIds
+      })
+      expect(options.attemptPolicy?.canSwitchModel).toBe(route.shouldSwitchModel)
+    }
+  )
+
+  it.each([
+    ['records the model that answered', 'cherryai-subscription::reserve'],
+    ['records nothing when every attempt failed', null]
+  ] as const)('an Auto chat turn %s in the reply metadata', async (_case, answeredModelId) => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'flash' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+    let answered: string | null = null
+    mockRouteAutoTurn.mockResolvedValueOnce({
+      uniqueModelId: 'cherryai-subscription::flash',
+      fallbackModelIds: ['cherryai-subscription::reserve'],
+      shouldSwitchModel: vi.fn(() => true),
+      answeredModelId: () => answered,
+      wrapAttempt: vi.fn((model: unknown) => model)
+    })
+    mockModelGetByKey.mockReturnValue({ name: 'Reserve Pro' })
+    const content: UIMessageChunk[] = [
+      { type: 'start' },
+      { type: 'text-start', id: 't1' },
+      { type: 'text-delta', id: 't1', delta: 'hi' },
+      { type: 'text-end', id: 't1' }
+    ]
+    const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(content[0])
+          // The first model failed before content; the attempt that answers locks the turn.
+          answered = answeredModelId
+          for (const chunk of content.slice(1)) controller.enqueue(chunk)
+          controller.close()
+        }
+      })
+    )
+
+    const source = await service.streamText({
+      uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      requestOptions: { signal: new AbortController().signal },
+      trigger: 'submit-message',
+      messages: []
+    })
+    stream.mockRestore()
+    if (source.kind !== 'chunks') throw new Error('expected a chunk stream')
+    const chunks: UIMessageChunk[] = []
+    for await (const chunk of source.stream) chunks.push(chunk)
+
+    expect(chunks.filter((chunk) => chunk.type !== 'message-metadata')).toEqual(content)
+    expect(chunks.filter((chunk) => chunk.type === 'message-metadata')).toEqual(
+      answeredModelId
+        ? [
+            {
+              type: 'message-metadata',
+              messageMetadata: {
+                answeredModel: { id: 'reserve', name: 'Reserve Pro', provider: 'cherryai-subscription' }
+              }
+            }
+          ]
+        : []
+    )
+  })
+
+  it('routes an Auto turn with the assistant prompt and the servers automatic MCP mode offers', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'flash' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+    mockRouteAutoTurn.mockResolvedValueOnce({
+      uniqueModelId: 'cherryai-subscription::flash',
+      fallbackModelIds: [],
+      shouldSwitchModel: vi.fn(() => false),
+      answeredModelId: () => null,
+      wrapAttempt: vi.fn((model: unknown) => model)
+    })
+    const assistant = {
+      id: 'assistant-1',
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      prompt: 'Answer as a release reviewer.',
+      knowledgeBaseIds: [],
+      mcpServerIds: [],
+      settings: { mcpMode: 'auto' }
+    }
+    mockAssistantGetById.mockReturnValue(assistant)
+    // No server is linked: automatic mode offers the active ones anyway.
+    mockResolveServersForAssistant.mockReturnValue([{ id: 'filesystem' }])
+
+    await service.generateText({
+      assistantId: assistant.id,
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      prompt: 'hello',
+      requestOptions: { signal: new AbortController().signal }
+    })
+
+    expect(mockResolveServersForAssistant).toHaveBeenCalledWith(assistant, 'auto')
+    expect(mockRouteAutoTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: measureTurnMessages(undefined, 'hello', 'Answer as a release reviewer.'),
+        usesTools: true
+      })
+    )
+  })
+
+  it('leaves a caller-owned Auto request to its caller', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'auto' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+
+    await service.generateText({
+      uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      contextOwner: 'caller',
+      conversation: { id: 'conversation-1' },
+      prompt: 'hello'
+    })
+
+    expect(mockRouteAutoTurn).not.toHaveBeenCalled()
+  })
 
   it.each([false, true])(
     'tracks archived outputs across compaction and in-loop offload (retained %s)',
@@ -4047,6 +4265,71 @@ describe('AiService tool approval', () => {
     expect(mockBuildApiKeyFallbackModels).toHaveBeenCalledWith(
       expect.objectContaining({ request: expect.objectContaining({ apiKeyOverride: 'sk-selected' }) })
     )
+  })
+
+  it('applies Radeon 5 MiB hardBodyLimit pre-fitting in generateText so non-streaming vision requests fit under cap', async () => {
+    const sharp = (await import('sharp')).default
+    const raw = Buffer.alloc(1600 * 1600 * 3)
+    let seed = 0x12345678
+    for (let i = 0; i < raw.length; i += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      raw[i] = seed & 0xff
+      if (i + 1 < raw.length) raw[i + 1] = (seed >>> 8) & 0xff
+      if (i + 2 < raw.length) raw[i + 2] = (seed >>> 16) & 0xff
+      if (i + 3 < raw.length) raw[i + 3] = (seed >>> 24) & 0xff
+    }
+    const oversizedPngB64 = (
+      await sharp(raw, { raw: { width: 1600, height: 1600, channels: 3 } })
+        .png({ compressionLevel: 1 })
+        .toBuffer()
+    ).toString('base64')
+    expect(oversizedPngB64.length).toBeGreaterThan(5 * 1024 * 1024)
+
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'radeon-cloud', providerSettings: {}, modelId: 'radeon-vision' },
+      credentialReceipt: { attribution: 'matched', id: 'key-r', masked: 'sk-r****rrrr' },
+      provider: {
+        id: 'radeon-cloud',
+        presetProviderId: 'radeon-cloud',
+        name: 'Radeon Cloud',
+        reportsActualCost: false
+      },
+      model: {
+        id: 'radeon-cloud::radeon-vision',
+        name: 'Radeon Vision',
+        capabilities: ['vision'],
+        inputModalities: ['text', 'image']
+      },
+      tools: undefined,
+      plugins: [],
+      system: undefined,
+      options: {},
+      hookParts: [],
+      assistant: undefined,
+      nativeFileSupport: { image: true, pdf: false, audio: false, video: false }
+    })
+
+    await service.generateText({
+      uniqueModelId: 'radeon-cloud::radeon-vision',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Inspect this screenshot' },
+            { type: 'image', image: oversizedPngB64, mediaType: 'image/png' }
+          ]
+        }
+      ]
+    } as never)
+
+    const agentParams = mockCreateAgent.mock.calls.at(-1)?.[0]
+    expect(agentParams).toBeDefined()
+    const dispatchedMessages = mockAgentGenerate.mock.calls.at(-1)?.[0]?.messages as Array<{
+      content: Array<{ type: string; image?: string }>
+    }>
+    expect(Buffer.byteLength(JSON.stringify(dispatchedMessages), 'utf8')).toBeLessThanOrEqual(5 * 1024 * 1024)
+    expect(dispatchedMessages[0].content[1].image!.length).toBeLessThan(oversizedPngB64.length)
   })
 
   it('checks rerank models with rerank before embedding or text generation', async () => {
