@@ -24,6 +24,7 @@ import {
   isTextToSpeechModel,
   isVideoModel,
   isVisionModel,
+  resolveTranslateModelId,
   supportsDynamicallyLoadedTools
 } from '@shared/utils/model'
 import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
@@ -37,6 +38,25 @@ const createModel = (capabilities: Model['capabilities'] = []): Model => ({
   supportsStreaming: true,
   isEnabled: true,
   isHidden: false
+})
+
+describe('resolveTranslateModelId', () => {
+  it.each([null, undefined, '', '   '])(
+    'uses the exact chat default only when usable for preference %j',
+    (preferred) => {
+      expect(resolveTranslateModelId(preferred, '   ')).toBeNull()
+      expect(resolveTranslateModelId(preferred, 'custom::echo ')).toBe('custom::echo ')
+    }
+  )
+
+  it.each(['custom::echo ', ' custom::echo'])('preserves the explicit ID %j verbatim', (preferred) => {
+    expect(resolveTranslateModelId(preferred, 'aimock::gpt-4o-mini')).toBe(preferred)
+  })
+
+  it('leaves invalid nonblank preferences for the caller to validate', () => {
+    expect(resolveTranslateModelId('invalid', 'custom::echo ')).toBe('invalid')
+    expect(resolveTranslateModelId(' invalid ', 'custom::echo ')).toBe(' invalid ')
+  })
 })
 
 describe('shared model capability helpers', () => {

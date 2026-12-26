@@ -34,7 +34,7 @@ import type { Model } from '@shared/data/types/model'
 import { createUniqueModelId, isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { isNonChatModel, isQwenMTModel } from '@shared/utils/model'
+import { isNonChatModel, isQwenMTModel, resolveTranslateModelId } from '@shared/utils/model'
 import { isAgentOnlyProvider } from '@shared/utils/provider'
 
 import { WebContentsListener } from '../../ai/streamManager'
@@ -182,14 +182,15 @@ export class TranslateService {
   /**
    * Resolve the configured translate model + interpolate the translate prompt.
    *
-   * Reads `feature.translate.model_id` from Preference and fetches the
-   * matching model row via the main `modelService`. Qwen MT models bypass
-   * prompt interpolation (the model handles language pairing itself) —
-   * matches the renderer-side v1 behaviour.
+   * Uses `chat.default_model_id` when `feature.translate.model_id` is blank.
+   * Qwen MT handles language pairing itself and skips prompt interpolation.
    */
   resolveTranslatePayload(text: string, targetLanguage: TranslateLanguage): ResolvedPayload {
     const preferenceService = application.get('PreferenceService')
-    const modelIdRaw = preferenceService.get('feature.translate.model_id')
+    const modelIdRaw = resolveTranslateModelId(
+      preferenceService.get('feature.translate.model_id'),
+      preferenceService.get('chat.default_model_id')
+    )
     if (!modelIdRaw || !isUniqueModelId(modelIdRaw)) {
       throw new Error(NOT_CONFIGURED_ERROR)
     }

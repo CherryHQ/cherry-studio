@@ -69,6 +69,7 @@ beforeEach(() => {
 
 describe('translateService.resolveTranslatePayload', () => {
   it('interpolates {{target_language}} and {{text}} into the configured prompt', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', 'aimock::gpt-4o-mini')
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', 'openai::gpt-4o')
     MockMainPreferenceServiceUtils.setPreferenceValue(
       'feature.translate.model_prompt',
@@ -101,8 +102,9 @@ describe('translateService.resolveTranslatePayload', () => {
     expect(payload.content).toBe(`A ${targetLanguage.value} B ${sourceText} C ${targetLanguage.value} D ${sourceText}`)
   })
 
-  it('skips interpolation for Qwen MT models — passes raw source text', async () => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', 'dashscope::qwen-mt-turbo')
+  it.each([null, 'dashscope::qwen-mt-turbo'])('passes raw text to Qwen MT with preference %s', (preferred) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', 'dashscope::qwen-mt-turbo')
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', preferred)
     MockMainPreferenceServiceUtils.setPreferenceValue(
       'feature.translate.model_prompt',
       'Translate to {{target_language}}: {{text}}'
@@ -122,7 +124,7 @@ describe('translateService.resolveTranslatePayload', () => {
     expect(payload.content).toBe('原文')
   })
 
-  it('throws translate.error.not_configured when the translate model preference is unset', async () => {
+  it('throws translate.error.not_configured when both model preferences are empty', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', '')
 
     expect(() => translateService.resolveTranslatePayload('source', TARGET)).toThrow('translate.error.not_configured')
@@ -164,33 +166,93 @@ describe('translateService.open', () => {
   })
 
   it.each([
-    [
-      'disabled Decisions default',
-      makeModel({
-        id: 'openrouter::typesafe/jev-1.13',
-        providerId: 'openrouter',
-        isEnabled: false,
-        supportsChat: false
-      }),
-      {}
-    ],
-    ['disabled chat model', makeModel({ isEnabled: false }), {}],
-    ['non-chat model', makeModel({ supportsChat: false }), {}],
-    ['embedding model', makeModel({ capabilities: [MODEL_CAPABILITY.EMBEDDING] }), {}],
-    ['disabled provider', makeModel(), { isEnabled: false }],
-    ['agent-only provider', makeModel(), { authMethods: ['external-cli'] }]
-  ] as const)('rejects %s before streaming', (_, model, provider) => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', model.id)
-    getByKeyMock.mockReturnValue(model)
-    getByProviderIdMock.mockReturnValue({ id: model.providerId, isEnabled: true, ...provider })
+    { preferred: 'custom::echo ', fallback: 'aimock::gpt-4o-mini', ids: ['echo ', 'echo'] },
+    { preferred: 'custom::echo ', fallback: 'aimock::gpt-4o-mini', ids: ['echo '] },
+    ...[null, '', '  '].map((preferred) => ({ preferred, fallback: 'custom::echo ', ids: ['echo ', 'echo'] }))
+  ])('streams the exact model for preference $preferred with available IDs $ids', ({ preferred, fallback, ids }) => {
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': preferred,
+      'chat.default_model_id': fallback
+    })
+    getByKeyMock.mockImplementation((providerId: string, modelId: string) => {
+      if (providerId !== 'custom' || !ids.includes(modelId)) throw new Error('not found')
+      return makeModel({ id: `custom::${modelId}`, providerId, apiModelId: modelId })
+    })
 
-    expect(() => translateService.resolveTranslatePayload('Hello', TARGET)).toThrow('translate.error.not_configured')
-    expect(() =>
-      translateService.open(fakeSender, {
-        streamId: 'translate:unavailable',
-        text: 'Hello',
-        targetLangCode: 'en-us'
+    const payload = translateService.resolveTranslatePayload('hello', TARGET)
+    expect(payload.uniqueModelId).toBe('custom::echo ')
+    expect(getByKeyMock).toHaveBeenCalledWith('custom', 'echo ')
+    expect(getByKeyMock).not.toHaveBeenCalledWith('custom', 'echo')
+    getByKeyMock.mockClear()
+
+    translateService.open(fakeSender, { streamId: 'translate:exact', text: 'hello', targetLangCode: TARGET.langCode })
+
+    expect(getByKeyMock).toHaveBeenCalledWith('custom', 'echo ')
+    expect(getByKeyMock).not.toHaveBeenCalledWith('custom', 'echo')
+    expect(streamPromptMock).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: 'custom::echo ' }))
+  })
+
+  it.each([null, '', '  '])('streams with the chat default when the translation preference is %j', (preferred) => {
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': preferred,
+      'chat.default_model_id': 'aimock::gpt-4o-mini'
+    })
+    getByKeyMock.mockReturnValue(
+      makeModel({ id: 'aimock::gpt-4o-mini', providerId: 'aimock', apiModelId: 'gpt-4o-mini' })
+    )
+    getByLangCodeMock.mockReturnValue({ ...TARGET, langCode: 'fr', value: 'French' })
+
+    translateService.open(fakeSender, { streamId: 'translate:fallback', text: 'Hello', targetLangCode: 'fr' })
+
+    expect(getByKeyMock).toHaveBeenCalledWith('aimock', 'gpt-4o-mini')
+    expect(streamPromptMock).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: 'aimock::gpt-4o-mini' }))
+  })
+
+  describe.each(['explicit', 'fallback'])('%s model', (source) => {
+    it.each([
+      [
+        'disabled Decisions default',
+        makeModel({
+          id: 'openrouter::typesafe/jev-1.13',
+          providerId: 'openrouter',
+          isEnabled: false,
+          supportsChat: false
+        }),
+        {}
+      ],
+      ['disabled chat model', makeModel({ isEnabled: false }), {}],
+      ['non-chat model', makeModel({ supportsChat: false }), {}],
+      ['embedding model', makeModel({ capabilities: [MODEL_CAPABILITY.EMBEDDING] }), {}],
+      ['disabled provider', makeModel(), { isEnabled: false }],
+      ['agent-only provider', makeModel(), { authMethods: ['external-cli'] }]
+    ] as const)('rejects %s before streaming', (_, model, provider) => {
+      MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+        'feature.translate.model_id': source === 'explicit' ? model.id : null,
+        'chat.default_model_id': source === 'explicit' ? 'aimock::gpt-4o-mini' : model.id
       })
+      getByKeyMock.mockImplementation((id) => (id === 'aimock' ? makeModel() : model))
+      getByProviderIdMock.mockImplementation((id) => ({ id, isEnabled: true, ...(id === 'aimock' ? {} : provider) }))
+
+      expect(() => translateService.resolveTranslatePayload('Hello', TARGET)).toThrow('translate.error.not_configured')
+      expect(() =>
+        translateService.open(fakeSender, {
+          streamId: 'translate:unavailable',
+          text: 'Hello',
+          targetLangCode: 'en-us'
+        })
+      ).toThrow('translate.error.not_configured')
+      expect(streamPromptMock).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each([null, 'openai::missing', 'invalid'])('blocks a missing or malformed selection (%s)', (preferred) => {
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': preferred,
+      'chat.default_model_id': preferred ? 'aimock::gpt-4o-mini' : 'openai::missing'
+    })
+    getByKeyMock.mockImplementation((id) => (id === 'aimock' ? makeModel() : undefined))
+    expect(() =>
+      translateService.open(fakeSender, { streamId: 'translate:missing', text: 'Hello', targetLangCode: 'en-us' })
     ).toThrow('translate.error.not_configured')
     expect(streamPromptMock).not.toHaveBeenCalled()
   })
