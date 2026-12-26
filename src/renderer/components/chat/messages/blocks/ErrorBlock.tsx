@@ -28,7 +28,7 @@ import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } fr
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { getMessageListItemModel } from '../utils/messageListItem'
+import { resolveMessageErrorTarget } from '../utils/messageErrorTarget'
 
 const logger = loggerService.withContext('ErrorBlock')
 const HTTP_ERROR_CODES = [400, 401, 402, 403, 404, 413, 429, 500, 502, 503, 504]
@@ -214,18 +214,8 @@ const MessageErrorInfo: React.FC<{
     hasAppOwnedI18nKey &&
     (isOutputTruncation || isToolCallStreamEnded || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
-  const authentication = getProviderAuthenticationFailure(error)
-  const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
-  const failureProviderId = executionFailure?.failure?.context?.providerId
-  const attributedFailureProviderId =
-    typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
-      ? failureProviderId
-      : undefined
   const providerId =
-    authentication?.providerId ??
-    errorProviderId ??
-    getMessageListItemModel(message)?.provider ??
-    attributedFailureProviderId
+    getProviderAuthenticationFailure(error)?.providerId ?? resolveMessageErrorTarget(message, error).providerId
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.

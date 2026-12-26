@@ -27,6 +27,7 @@ import {
   type MessageRuntime,
   type MessageStreamingLayers
 } from '@renderer/components/chat/messages/types'
+import { resolveMessageErrorTarget } from '@renderer/components/chat/messages/utils/messageErrorTarget'
 import {
   bindCaptureMessageImageRuntime,
   flushPendingMessageImageActions,
@@ -48,6 +49,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
+import type { SerializedError } from '@renderer/types/error'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessageWithPrefix, isAbortError } from '@renderer/utils/error'
@@ -237,10 +239,13 @@ export function useHomeMessageListProviderValue({
     [requireChatWrite]
   )
 
-  const getDoctorSubject = useCallback((message: MessageListItem): DoctorSubjectRef | undefined => {
-    const model = getMessageListItemModel(message)
-    return model ? { kind: 'chat', providerId: model.provider, modelId: model.id } : undefined
-  }, [])
+  const getDoctorSubject = useCallback(
+    (message: MessageListItem, error?: SerializedError): DoctorSubjectRef | undefined => {
+      const { providerId, modelId } = resolveMessageErrorTarget(message, error)
+      return providerId && modelId ? { kind: 'chat', providerId, modelId } : undefined
+    },
+    []
+  )
 
   const diagnosticReport = useMemo(
     () => (normalInteractionsEnabled ? { location: 'home' } : undefined),

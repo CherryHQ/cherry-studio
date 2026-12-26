@@ -27,8 +27,9 @@ import {
   type MessageUserProfile
 } from '@renderer/components/chat/messages/types'
 import { dispatchLocateMessage } from '@renderer/components/chat/messages/utils/dispatchLocateMessage'
+import { resolveMessageErrorTarget } from '@renderer/components/chat/messages/utils/messageErrorTarget'
 import { bindCaptureMessageImageRuntime } from '@renderer/components/chat/messages/utils/messageImageRuntimeActions'
-import { getMessageListItemModel, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
+import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import type { DiagnosticReportConfig } from '@renderer/components/ErrorDetailModal'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
@@ -38,6 +39,7 @@ import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import type { SerializedError } from '@renderer/types/error'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
@@ -451,12 +453,12 @@ export function useAgentMessageListProviderValue({
   )
 
   const getDoctorSubject = useCallback(
-    (message: MessageListItem): DoctorSubjectRef | undefined => {
+    (message: MessageListItem, error?: SerializedError): DoctorSubjectRef | undefined => {
       if (!resolvedAgentId) return undefined
-      const model = message ? getMessageListItemModel(message) : undefined
-      return model
-        ? { kind: 'agent', agentId: resolvedAgentId, providerId: model.provider, modelId: model.id }
-        : { kind: 'agent', agentId: resolvedAgentId }
+      const target = message && resolveMessageErrorTarget(message, error)
+      if (target?.providerId && target.modelId)
+        return { kind: 'agent', agentId: resolvedAgentId, providerId: target.providerId, modelId: target.modelId }
+      return target?.hasExplicitProvider ? undefined : { kind: 'agent', agentId: resolvedAgentId }
     },
     [resolvedAgentId]
   )

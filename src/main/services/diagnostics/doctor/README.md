@@ -88,9 +88,11 @@ re-probing; only the original report is updated. Expired reports require another
 
 ## Ownership
 
-Business adapters provide the subject: Chat uses the producing message's saved model identity;
-Agent uses its Agent ID. Error components never infer a subject from optional exception fields.
-A missing target leaves diagnostics unavailable; only an explicit global subject runs system checks.
+Home and Agent adapters prefer the terminal failure's provider and raw API model ID over the saved message model.
+For sign-in errors or incomplete attribution, recover the provider and use only a matching model.
+Agent subjects include the Agent ID and override the model when both IDs are known. Without a model or explicit
+provider, Agent uses its ID alone. An explicit provider without a matching model leaves diagnostics unavailable.
+Error components never infer a subject from exception fields. Only an explicit global subject runs system checks.
 Opening report/export panels does not start health checks. The explicit full-system action opens
 its own global Doctor, preserving the contextual report.
 

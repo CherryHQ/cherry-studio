@@ -1,4 +1,5 @@
 import type { ErrorDetailContentProps } from '@renderer/components/ErrorDetailModal'
+import type { SerializedError } from '@renderer/types/error'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
@@ -29,7 +30,7 @@ interface UseMessageListAdapterCapabilitiesOptions {
   deleteMessage?: MessageListActions['deleteMessage']
   canDeleteMessage?: MessageListActions['canDeleteMessage']
   diagnosticReport?: ErrorDetailContentProps['diagnosticReport']
-  getDoctorSubject: (message: MessageListItem) => DoctorSubjectRef | undefined
+  getDoctorSubject: (message: MessageListItem, error?: SerializedError) => DoctorSubjectRef | undefined
   /** Load-all pagination handle for select-all; absent = fully loaded. */
   selectAllPagination?: MessageListSelectAllPagination
 }

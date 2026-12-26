@@ -18,6 +18,21 @@ const labels: DiagnosticReportDescriptionLabels = {
 }
 
 describe('buildDiagnosticReportDescription', () => {
+  it.each([
+    ['last', 'backup:last'],
+    [undefined, 'backup']
+  ])('reports the failed provider without borrowing the primary model (%s)', (modelId, expected) => {
+    const error = { name: 'Error', message: 'failed', stack: null, providerId: 'backup', ...(modelId && { modelId }) }
+    const report = buildDiagnosticReportDescription({
+      error,
+      labels,
+      location: 'Home',
+      diagnosisContext: { providerId: 'primary', modelId: 'original' }
+    })
+    expect(report).toContain(`Model: ${expected}`)
+    expect(report).not.toContain('original')
+  })
+
   it('projects normalized location, combined model, and combined error fields in display order', () => {
     const error = {
       name: ' ProviderError ',

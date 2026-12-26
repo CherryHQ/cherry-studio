@@ -709,6 +709,20 @@ describe('ErrorDetailContent diagnostics', () => {
     expect(mocks.diagnoseError).not.toHaveBeenCalled()
   })
 
+  it('shows the failed backup model alongside its contextual checks even with stale message context', async () => {
+    renderErrorDetailContent({
+      subject: chatSubject,
+      error: { ...providerError, statusCode: 400, providerId: chatSubject.providerId, modelId: chatSubject.modelId },
+      diagnosticReport: { location: 'Home conversation' },
+      diagnosisContext: { providerId: 'primary', modelId: 'original' }
+    })
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('diagnostics.doctor.run_contextual', { subject: chatSubject })
+    )
+    expect(screen.getByText('deepseek:deepseek-v4-flash')).toBeVisible()
+    expect(screen.queryByText('primary:original')).toBeNull()
+  })
+
   it('refreshes conversation diagnostics from the header', async () => {
     const user = userEvent.setup()
     renderErrorDetailContent({ subject: chatSubject, error: providerError })

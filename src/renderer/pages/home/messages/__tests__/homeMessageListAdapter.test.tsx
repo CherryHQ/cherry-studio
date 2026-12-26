@@ -589,8 +589,59 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
   it('diagnoses the message model without falling back to the current selection', () => {
     render(<MessageListAdapterHarness topic={createTopic('topic-a')} />)
     const options = useMessageErrorActionsMock.mock.calls.at(-1)?.[0] as {
-      getDoctorSubject: (message: MessageListItem) => unknown
+      getDoctorSubject: (
+        message: MessageListItem,
+        error?: {
+          providerId: string
+          modelId?: string
+          message?: string
+          statusCode?: number
+          name?: string
+          i18nKey?: string
+        }
+      ) => unknown
     }
+    const original = {
+      id: 'm',
+      role: 'assistant',
+      topicId: 'topic-a',
+      createdAt: '',
+      status: 'error',
+      modelId: 'primary::original'
+    } as const
+    expect(options.getDoctorSubject(original, { providerId: 'backup', modelId: 'last' })).toEqual({
+      kind: 'chat',
+      providerId: 'backup',
+      modelId: 'last'
+    })
+    const subject = { kind: 'chat' }
+    const backup = { providerId: 'backup', modelId: 'backup::wire-model' }
+    expect.soft(options.getDoctorSubject(original, backup)).toEqual({ ...subject, ...backup })
+    const primary = { providerId: 'primary', modelId: 'primary::wire-model' }
+    expect
+      .soft(
+        options.getDoctorSubject(
+          { ...original, modelId: 'primary::primary::wire-model' },
+          {
+            ...primary,
+            name: 'MissingFinishReasonError',
+            i18nKey: 'missing_finish_reason'
+          }
+        )
+      )
+      .toEqual({ ...subject, ...primary })
+    for (const quoted of ['oauth', 'primary']) {
+      const error = {
+        providerId: 'backup',
+        modelId: 'last',
+        statusCode: 400,
+        message: `Tool rejected. Upstream reported Authentication required for provider "${quoted}".`
+      }
+      expect
+        .soft(options.getDoctorSubject(original, error))
+        .toEqual({ ...subject, providerId: 'backup', modelId: 'last' })
+    }
+    expect(options.getDoctorSubject(original, { providerId: 'backup' })).toBeUndefined()
     expect(
       options.getDoctorSubject({
         id: 'm1',
