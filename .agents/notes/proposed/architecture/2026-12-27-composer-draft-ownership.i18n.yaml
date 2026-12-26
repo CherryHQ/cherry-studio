@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-27-composer-draft-ownership.md
+2026-12-27-composer-draft-ownership.md: 1b3eb67d24beb2a914b215b8fe0c0fabe1f1232f
+2026-12-27-composer-draft-ownership.zh.md: 909dbc178d45e00bdedecbce9303d4168be73322
