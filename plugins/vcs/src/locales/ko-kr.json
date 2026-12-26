@@ -35,6 +35,7 @@
   "changes.file_count": "변경된 파일: {{count}}",
   "changes.push.branch_changed": "푸시 전에 브랜치가 변경되어 푸시가 중단되었습니다",
   "changes.push.detached_head": "HEAD가 분리된 상태에서는 푸시할 수 없습니다",
+  "changes.push.local_target": "현재 저장소(\".\")에 게시할 수 없습니다. Git 원격 저장소를 선택하세요.",
   "changes.quick.publish": "브랜치 게시",
   "changes.quick.pull": "풀",
   "changes.quick.push": "푸시",

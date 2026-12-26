@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-14-phone-remote-app.md
-2026-12-14-phone-remote-app.md: 82c5ca04d1818834cbd857f6ed0b02b5eb3686e7
-2026-12-14-phone-remote-app.zh.md: db09b84821978bad79e9fe1115178349f802c10e
+2026-12-14-phone-remote-app.md: 66f6603c377c686e339c961a9d95147c1ce7b85b
+2026-12-14-phone-remote-app.zh.md: a1185137623d37a7e61f984f820878a5b0bd4bd0

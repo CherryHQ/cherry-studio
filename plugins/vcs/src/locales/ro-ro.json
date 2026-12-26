@@ -35,6 +35,7 @@
   "changes.file_count": "Fișiere modificate: {{count}}",
   "changes.push.branch_changed": "Ramura s-a schimbat înainte de push; push anulat",
   "changes.push.detached_head": "Nu se poate face push când HEAD este detașat",
+  "changes.push.local_target": "Nu se poate publica în depozitul curent („.”). Alegeți un depozit Git la distanță.",
   "changes.quick.publish": "Publică ramura",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",

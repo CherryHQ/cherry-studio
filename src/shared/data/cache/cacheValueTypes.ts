@@ -286,3 +286,9 @@ export interface AgentWorkbenchSessionTabGroups {
   rightOpen?: boolean
   bottomOpen?: boolean
 }
+
+/** Session-scoped workbench maximized state cached in renderer memory (discarded on restart). */
+export interface AgentWorkbenchSessionMaximizedState {
+  maximizedGroup: 'right' | 'bottom' | null
+  conversationSelected: boolean
+}

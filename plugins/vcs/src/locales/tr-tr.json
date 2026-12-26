@@ -35,6 +35,7 @@
   "changes.file_count": "Değişen dosyalar: {{count}}",
   "changes.push.branch_changed": "Gönderim öncesi dal değişti; gönderim iptal edildi",
   "changes.push.detached_head": "HEAD ayrılmış durumdayken gönderim yapılamaz",
+  "changes.push.local_target": "Geçerli depoya (\".\") yayımlanamaz. Bir uzak Git deposu seçin.",
   "changes.quick.publish": "Dalı yayınla",
   "changes.quick.pull": "Çek",
   "changes.quick.push": "Gönder",

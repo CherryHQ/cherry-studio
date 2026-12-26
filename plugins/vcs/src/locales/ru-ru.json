@@ -35,6 +35,7 @@
   "changes.file_count": "Изменённые файлы: {{count}}",
   "changes.push.branch_changed": "Ветка изменилась перед отправкой; отправка отменена",
   "changes.push.detached_head": "Невозможно выполнить отправку в состоянии отсоединённого HEAD",
+  "changes.push.local_target": "Нельзя опубликовать ветку в текущем репозитории («.»). Выберите удалённый репозиторий Git.",
   "changes.quick.publish": "Опубликовать ветку",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",

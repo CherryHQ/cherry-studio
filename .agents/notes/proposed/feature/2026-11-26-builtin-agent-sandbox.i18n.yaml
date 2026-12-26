@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-26-builtin-agent-sandbox.md
-2026-11-26-builtin-agent-sandbox.md: d34fa0595b4f049e8942395a5ad87dd03e71f70c
-2026-11-26-builtin-agent-sandbox.zh.md: fad813a35e3b1cc8060d9111ea69478a609ad9a7
