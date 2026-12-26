@@ -4,7 +4,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { makeProvider } from '../../__tests__/fixtures/provider'
@@ -201,5 +201,68 @@ describe('listModels - LM Studio response isolation', () => {
     ]) {
       expect(logs).not.toContain(payloadValue)
     }
+  })
+})
+
+describe('listModels - generation-only catalog rows', () => {
+  const catalog = {
+    data: [
+      { id: 'glm-5.4', modalities: ['chat', 'vision'] },
+      { id: 'z-image-turbo', modalities: ['image'] },
+      { id: 'gpt-image-1', modalities: { input: ['text'], output: ['image'] } },
+      { id: 'wan3.0-video-prime', modalities: ['video'] }
+    ]
+  }
+
+  async function serveCatalog() {
+    const port = await listen(
+      createServer((_request, response) => {
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify(catalog))
+      })
+    )
+    return `http://127.0.0.1:${port}/v1`
+  }
+
+  it('drops generation-only rows when the provider only declares a chat endpoint', async () => {
+    const baseUrl = await serveCatalog()
+    const { models, excludedModelIds } = await listModels(
+      makeProvider({
+        id: 'chat-only-compatible',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl }
+        }
+      }),
+      undefined,
+      { throwOnError: true }
+    )
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4'])
+    expect(excludedModelIds).toEqual(['z-image-turbo', 'gpt-image-1', 'wan3.0-video-prime'])
+  })
+
+  it('keeps image models as non-chat models when the provider declares an image endpoint', async () => {
+    const baseUrl = await serveCatalog()
+    const { models, excludedModelIds } = await listModels(
+      makeProvider({
+        id: 'image-capable-compatible',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl }
+        }
+      }),
+      undefined,
+      { throwOnError: true }
+    )
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4', 'z-image-turbo', 'gpt-image-1'])
+    expect(models.find((model) => model.apiModelId === 'z-image-turbo')).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      supportsChat: false
+    })
+    expect(excludedModelIds).toEqual(['wan3.0-video-prime'])
   })
 })

@@ -1484,6 +1484,38 @@ describe('listModels — OpenAI-compatible output modalities', () => {
       'object-video-gen'
     ])
   })
+
+  it('keeps image-only models when the provider declares an image endpoint', async () => {
+    const data = [
+      { id: 'glm-5.4', modalities: ['chat', 'vision'] },
+      { id: 'z-image-turbo', modalities: ['image'] },
+      { id: 'object-image-gen', modalities: { input: ['text'], output: ['image'] } },
+      { id: 'wan3.0-video-prime', modalities: ['video'] }
+    ]
+    const value = OpenAIModelsResponseSchema.parse({ data })
+    aiSdkGetFromApiMock.mockResolvedValue({ value })
+
+    const { models, excludedModelIds } = await listModels(
+      makeProvider({
+        id: 'custom-compatible',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://example.com/v1' }
+        }
+      })
+    )
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4', 'z-image-turbo', 'object-image-gen'])
+    expect(models.find((model) => model.apiModelId === 'z-image-turbo')).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      outputModalities: [MODALITY.IMAGE],
+      supportsChat: false
+    })
+    expect(models.find((model) => model.apiModelId === 'glm-5.4')?.supportsChat).not.toBe(false)
+    expect(excludedModelIds).toEqual(['wan3.0-video-prime'])
+  })
 })
 
 describe('listModels — Radeon Cloud source header', () => {
