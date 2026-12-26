@@ -2111,6 +2111,8 @@
   "error.diagnostics.preparing_result": "正在整理結果…",
   "error.diagnostics.result": "診斷結果",
   "error.diagnostics.result_summary": "<fixed>已修復：{{fixed}}；</fixed><attention>需要注意：{{attention}}</attention>。",
+  "error.duplicate_tool_call_id": "工具呼叫 ID 重複",
+  "error.duplicate_tool_call_id_detail": "{{toolCallId}} 在重播的歷史記錄中出現多次（{{locations}}）。",
   "error.durable_database_failed": "無法初始化或讀取本機工作階段資料庫，可能有資料表遺失或損毀。請重試，或在錯誤詳細資料中查看資料庫路徑和 SQLite 錯誤。",
   "error.durable_sqlite_failed": "無法初始化或讀取本機工作階段資料庫。請重試，或在錯誤詳細資料中查看資料庫路徑和 SQLite 錯誤。",
   "error.durable_storage_failed": "無法存取本機代理程式資料。請檢查磁碟空間和資料夾權限，然後重試。路徑請見錯誤詳細資料。",
