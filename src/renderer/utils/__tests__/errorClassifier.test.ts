@@ -342,14 +342,15 @@ describe('classifyError', () => {
 
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
-    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
+    ['codemode', '{"code":"console.log(123']
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -368,7 +369,7 @@ describe('classifyError', () => {
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -627,6 +628,38 @@ describe('classifyError', () => {
       i18nKey: 'error.diagnosis.bad_request',
       navTarget: '/settings/provider?id=custom'
     })
+  })
+
+  it('explains an image aspect-ratio rejection and preserves its reported position', () => {
+    const detail =
+      "invalid params, messages[83]'s content[3] image's aspect ratio exceeds 200:1, please check your input (2013)"
+    const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+    const error = serializeError(
+      new APICallError({
+        message: 'Invalid parameters',
+        statusCode: 400,
+        url: 'https://provider.test/v1/chat/completions',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+
+    expect(classifyError(error, 'minimax')).toEqual(expected)
+    expect(error.message).toContain("messages[83]'s content[3]")
+    expect(classifyError(makeError({ message: `API Error: 400 (${detail})` }))).toEqual(expected)
+    expect(classifyError(makeError({ message: detail, statusCode: 429 })).category).toBe('rate_limit')
+  })
+
+  it('routes DeepSeek Harness route ownership errors to local configuration from a marked response stream', () => {
+    const message = 'DeepSeek Harness route cherry-studio-codemate-gateway is not owned by CodeMate'
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error, 'deepseek')).toEqual({
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
+    })
+    expect(classifyError({ ...error, statusCode: 503 }, 'deepseek').category).toBe('server')
   })
 
   it('leaves app-owned guidance in control of a marked unknown error', () => {

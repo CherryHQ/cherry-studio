@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
+import { SWRConfig } from 'swr'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
+import enUS from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -34,6 +36,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
           'agent.toolPermission.risk.irreversible': 'Cannot be undone automatically.',
           'agent.toolPermission.risk.network': 'Sends data over the network or fetches remote content.',
           'agent.toolPermission.confirmation': 'Allow tool call?',
+          'agent.toolPermission.knowledge.baseRoot': '{{name}} (root)',
+          'agent.toolPermission.knowledge.root': 'Knowledge base root',
+          'common.loading': 'Loading...',
+          'agent.toolPermission.agent_config.unknown_skills': enUS['agent.toolPermission.agent_config.unknown_skills'],
           'agent.toolPermission.inputPreview': 'Tool input preview',
           'agent.toolPermission.button.allow': 'Allow',
           'local_agents.allow_always': '始终允许',
@@ -505,15 +511,24 @@ describe('PermissionRequestComposer', () => {
   })
 
   it.each([
-    { toolName: 'mcp__cherry_tools__kb_manage', batch: true, root: false },
-    { toolName: 'kb_manage', batch: false, root: false },
-    { toolName: 'mcp__cherry-tools__kb_manage', batch: false, root: true }
-  ])('shows the effective destination for a $toolName knowledge write', async ({ toolName, batch, root }) => {
+    { toolName: 'mcp__cherry_tools__kb_manage', batch: true, root: false, expected: ['Folder A', 'Shared/Folder B'] },
+    { toolName: 'kb_manage', batch: false, root: false, expected: ['Folder A'] },
+    { toolName: 'mcp__cherry-tools__kb_manage', batch: false, root: true, expected: ['MCV Beta (root)'] },
+    {
+      toolName: 'kb_manage',
+      batch: true,
+      root: true,
+      expected: ['MCV Beta (root)', 'Shared/Folder B', 'MCV Beta (root)']
+    }
+  ])('shows the effective destination for $toolName ($expected)', async ({ toolName, batch, root, expected }) => {
     const folderA = '019a4000-0000-7000-8000-000000000001'
     const folderB = '019a4000-0000-7000-8000-000000000002'
     const baseId = 'knowledge-base'
     const get = vi.spyOn(dataApiService, 'get')
     get.mockImplementation(async (path: string) => {
+      if (root && path === `/knowledge-bases/${baseId}`) {
+        return { id: baseId, name: 'MCV Beta' }
+      }
       if (path === `/knowledge-items/${folderA}`) {
         return { id: folderA, baseId, type: 'directory', data: { source: '/fixture/Folder A' } }
       }
@@ -535,7 +550,8 @@ describe('PermissionRequestComposer', () => {
         ? {
             items: [
               { type: 'note', content: 'First note' },
-              { type: 'note', content: 'Second note', groupId: folderB }
+              { type: 'note', content: 'Second note', groupId: folderB },
+              ...(root ? [{ type: 'note', content: 'Third note' }] : [])
             ]
           }
         : { type: 'note', content: 'First note' })
@@ -557,8 +573,44 @@ describe('PermissionRequestComposer', () => {
           within(destinations)
             .getAllByRole('listitem')
             .map((item) => item.textContent)
-        ).toEqual(batch ? ['Folder A', 'Shared/Folder B'] : [root ? 'agent.toolPermission.knowledge.root' : 'Folder A'])
+        ).toEqual(expected)
       })
+    } finally {
+      get.mockRestore()
+    }
+  })
+
+  it('hides the previous root while the next base loads and keeps decisions available on failure', async () => {
+    const beta = Promise.withResolvers<never>()
+    const get = vi.spyOn(dataApiService, 'get').mockImplementation(async (path: string) => {
+      if (path === '/knowledge-bases/alpha') return { id: 'alpha', name: 'MCV Alpha' }
+      if (path === '/knowledge-bases/beta') return beta.promise
+      throw new Error(`Unexpected lookup: ${path}`)
+    })
+    const onRespond = vi.fn()
+    const preview = (baseId: string) => {
+      const toolCall = makeToolCall({
+        name: 'kb_manage',
+        input: { action: 'add', baseId, type: 'note', content: 'Note' }
+      })
+      return (
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <PermissionRequestComposer request={makeRequest({ toolCall })} onRespond={onRespond} />
+        </SWRConfig>
+      )
+    }
+
+    try {
+      const { rerender } = render(preview('alpha'))
+      await waitFor(() => expect(screen.getByRole('listitem')).toHaveTextContent('MCV Alpha (root)'))
+      rerender(preview('beta'))
+      expect(screen.getByRole('listitem').textContent).toBe('Loading...')
+
+      expect(get.mock.calls.map(([path]) => path)).toContain('/knowledge-bases/beta')
+      beta.reject(new Error('Base unavailable'))
+      await waitFor(() => expect(screen.getByRole('listitem').textContent).toBe('Knowledge base root'))
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
     } finally {
       get.mockRestore()
     }
@@ -1012,6 +1064,28 @@ describe('PermissionRequestComposer', () => {
       expect(screen.getByText('agent.toolPermission.agent_config.loading')).toBeInTheDocument()
       expect(screen.getByText('wire::other')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /Allow/ })).toBeDisabled()
+    })
+
+    it('explains which skill prevents approval and leaves Deny available', async () => {
+      vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
+        ok: true,
+        data: { ok: false, unknownSkillIds: ['missing-skill'] }
+      })
+      render(
+        <PermissionRequestComposer
+          request={agentConfigRequest('approval-missing-skill', 'assistant', 'update_agent', {
+            skillIds: ['installed-skill', 'missing-skill']
+          })}
+          requiresAgentConfigPreview
+          onRespond={vi.fn()}
+        />
+      )
+
+      expect(
+        await screen.findByText(/Unavailable skills \(missing-skill\).*Import them into the skill library/)
+      ).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
     })
 
     it('falls back to the raw arguments when main cannot preview the change', async () => {

@@ -158,7 +158,7 @@ const logger = loggerService.withContext('MessagePartsRenderer')
 
 // The same references array must convert to the same citation array identities
 // across renders: a fresh array here cascades into ChatMarkdown's components
-// map and forces Streamdown to re-render (and re-animate) every markdown block
+// map and forces the markdown renderer to re-render every markdown block
 // on each streaming tick.
 const referenceCitationsCache = new WeakMap<
   ContentReference[],

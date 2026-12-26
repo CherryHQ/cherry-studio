@@ -44,12 +44,12 @@ They fall roughly into three groups:
 | | **OVMS** | OpenVINO Model Server for local inference (shown only while OVMS is running) |
 
 {% hint style="info" %}
-Any custom provider whose **endpoint type is set to `Image Generation (OpenAI)`** appears here automatically. More providers will be added over time.
+To use an image generation model from a custom provider, open **Settings → Model Provider**, select the provider, and click the **+** button in its model list (tooltip: **Add model manually**). Enter the model ID supplied by the provider, select **Image generation** under **Model purpose**, and save. Enable the provider and the model, then return to Paintings and select the model from the dropdown.
 {% endhint %}
 
 ## Start Painting
 
-1. Select a configured **provider and model** in the input area. If you see "No image generation models available", click `Go to Settings` and add a model with the endpoint type **Image Generation (OpenAI)** under that provider
+1. Select a configured **provider and model** in the input area. If your custom model is missing from the list, follow the steps above to add and enable it.
 2. Choose a **text-to-image model** (such as `qwen-image`) and type a **prompt** in the input box (Chinese or English both work — the more specific, the better), for example:
    ```
    An orange cat wearing round glasses sitting on a pile of books, vintage oil painting style, warm dusk light

@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-05-scheduled-task-background-runs.zh.md)
 
-Listing and navigation are revisited in [Scheduled conversation visibility](./2026-12-21-scheduled-conversation-visibility.md).
+Listing and navigation are revisited in [Scheduled conversation visibility](../../archived/feature/2026-12-21-scheduled-conversation-visibility.md).
 
 ## Problem
 
@@ -16,7 +16,7 @@ At baseline `327d21e959` (`origin/main`):
 4. **Runs are not auditable.** Run history is derived from `job` rows, which terminal-state GC removes after seven days (`GC_TERMINAL_TTL_MS` in [JobManager.ts](../../../../src/main/core/job/JobManager.ts)). Agent tasks use `skip-missed` catch-up ([AgentJobsService.ts](../../../../src/main/ai/agents/AgentJobsService.ts)) and the `agent.task` handler implements no `onMissed`, so a fire missed while Cherry Studio was not running leaves no record. A circuit-breaker pause exists only as schedule metadata.
 5. **The Agent cannot read run history.** The `cron` tool offers only `add`, `update`, `list` and `remove` ([cherryAutonomyTools.ts](../../../../src/main/ai/mcp/servers/cherryAutonomyTools.ts)), so an Agent asked why a task did not run has nothing to look up.
 6. **The heartbeat is a hidden scheduled task with nowhere to report.** An Agent's heartbeat is an `agent.task` schedule that `heartbeatSchedule.ts` derives from the Agent's `heartbeat_*` settings and identifies by a reserved prompt. Each fire reads `heartbeat.md` from the Agent's data directory and runs in an isolated background session. The schedule has no channel recipients, so `notify`, which is mounted only with recipients, is missing although the heartbeat framing asks for it. The only trace a user sees is a task-result notification titled with the internal schedule name, whose target the task page cannot open. Task listings, the remote Task API, Agent statistics and the run audit each carry an exception for it. The concept came with CherryClaw (#13359) from OpenClaw, where a heartbeat ran in the main session and alerted the last used channel; OpenClaw 2026.11.13 retired it into ordinary automation jobs.
-7. **A task cannot report to a conversation the user already has.** An existing-session task continues the conversation its first fire created. Changing it means turning the option off and on, which still cannot pick a target (#21190, [session picker](../../proposed/feature/2026-11-13-scheduled-task-session-picker.md)).
+7. **A task cannot report to a conversation the user already has.** An existing-session task continues the conversation its first fire created. Changing it means turning the option off and on, which still cannot pick a target (#21190, [session picker](../../rejected/feature/2026-11-13-scheduled-task-session-picker.md)).
 
 ## Decision
 
@@ -133,7 +133,7 @@ A business table owned by the Agent task domain records every run of a task, ind
 
 ### 10. Binding a conversation the user chooses
 
-- Under the existing session option, the task form lists the Agent's live conversations, including those other tasks bind, and defaults to letting the first run create one. This implements the [session picker](../../proposed/feature/2026-11-13-scheduled-task-session-picker.md) for #21190.
+- Under the existing session option, the task form lists the Agent's live conversations, including those other tasks bind, and defaults to letting the first run create one. This implements the [session picker](../../rejected/feature/2026-11-13-scheduled-task-session-picker.md) for #21190.
 - The task commands take `reuseSessionId`. A chosen conversation must be a live conversation of the task's Agent; otherwise the command fails. Other tasks binding it does not matter. Binding moves the task's bound flag from its current conversation to the chosen one in one write transaction, the previous conversation keeps its link, and the task takes the conversation's workspace. `null` drops the binding, so the next run creates a conversation; an update without `reuseSessionId` keeps it. Turning the existing session option off or changing the task's workspace also unbinds the conversation, which keeps its link.
 - The `cron` tool binds conversations too. `add` binds the calling conversation unless `reuse_session` is false; `update` with `reuse_session: true` binds the calling conversation; `session_id` names another conversation of the same Agent on either action. A conversation other tasks bind is bound as well. When the calling session cannot be bound, such as a run session, the tool result says where the task's results go, so the Agent does not promise them in the current conversation.
 - A lost binding never fails a fire (§1). The task keeps reporting, and the new conversation appears in the Agent's list.
@@ -177,7 +177,7 @@ A business table owned by the Agent task domain records every run of a task, ind
 - Partially supersedes the [scheduled tasks page](../../proposed/feature/2026-10-31-scheduled-tasks-page.md): its rule that task conversations stay out of ordinary Agent lists no longer applies, because lists tell conversations apart by type alone, its heartbeat exclusion ends with the heartbeat, and the page is a management page that embeds no conversation (§11).
 - Partially supersedes the [remote Task API](../../proposed/feature/2026-11-12-remote-task-api.md): the run list reads the run audit, a completed run points at its report conversation, a cancelled run's `finishedAt` is when its stop was requested, and the heartbeat exclusion ends with the heartbeat.
 - Follows OpenClaw, which retired its heartbeat into ordinary automation jobs in 2026.11.13. Cherry's heartbeat came from that design with CherryClaw (#13359).
-- Implements the [session picker](../../proposed/feature/2026-11-13-scheduled-task-session-picker.md) (§10) and partially supersedes it: a lost binding is replaced at the next run instead of failing the fire (its AC3), its context-growth warning (its AC5) is gone because runs no longer add their process to the conversation, and several tasks may bind one conversation (its AC2).
+- Implements the [session picker](../../rejected/feature/2026-11-13-scheduled-task-session-picker.md) (§10) and partially supersedes it: a lost binding is replaced at the next run instead of failing the fire (its AC3), its context-growth warning (its AC5) is gone because runs no longer add their process to the conversation, and several tasks may bind one conversation (its AC2).
 - Builds on the fork boundaries of [Agent history operation boundaries](../../proposed/architecture/2026-11-08-agent-history-operation-boundaries.md) and adds a fork target that shares the source workspace instead of copying it.
 - Makes PR #19747 (grouping per-run sessions) obsolete in its current form.
 - Run sessions are pure execution sessions without conversation membership, in line with #20635.

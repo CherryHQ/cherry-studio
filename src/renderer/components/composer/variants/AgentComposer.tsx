@@ -51,7 +51,10 @@ import { useAgentSessionContextUsage } from '@renderer/hooks/agent/useAgentSessi
 import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
 import { useAgentSessionSlashCommands } from '@renderer/hooks/agent/useAgentSessionSlashCommands'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
-import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
+import {
+  useLocalAgentSessionInfo,
+  useLocalAgentSessionInfoSelector
+} from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCommandHandler } from '@renderer/hooks/command'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
@@ -150,6 +153,7 @@ import {
   renderAgentInputControls,
   renderAgentToolbarControls
 } from './agent/agentComposerControls'
+import { type AgentComposerSessionSnapshot, useAgentComposerStateSelector } from './agent/AgentComposerStateContext'
 import { type AgentConversationWorkspace, AgentModelControl } from './agent/AgentConversationControls'
 import {
   type AgentComposerDraftCache,
@@ -220,12 +224,6 @@ const createSkillQuickPanelItems = (
   }))
 }
 
-type AgentComposerSessionSnapshot = {
-  workspace?: AgentConversationWorkspace | null
-  environment?: { path: string } | null
-  workspaceId?: string | null
-}
-
 export interface AgentComposerSendBody {
   agentId: string
   sessionId: string
@@ -251,10 +249,10 @@ export interface AgentComposerLaunchOptions {
 type Props = {
   agentId: string
   sessionId: string
-  sessionOverride: AgentComposerSessionSnapshot
-  resolvedAgent: AgentEntity | undefined
-  resolvedModel: Model | undefined
-  resolvedWorkspaceWarning: string | null
+  sessionOverride?: AgentComposerSessionSnapshot
+  resolvedAgent?: AgentEntity | undefined
+  resolvedModel?: Model | undefined
+  resolvedWorkspaceWarning?: string | null
   externalContextControls?: boolean
   sendMessage: (message?: { text: string }, options?: AgentComposerSendOptions) => Promise<boolean | void>
   stop: () => Promise<void>
@@ -313,8 +311,8 @@ const AgentComposerRoot = ({
   canChangeModel = true,
   onModelSelect,
   isStreaming,
-  suggestSubscriptionModel = false,
-  queuedSessionDeliveries = EMPTY_QUEUED_SESSION_DELIVERIES,
+  suggestSubscriptionModel,
+  queuedSessionDeliveries,
   promptSuggestionMessages,
   sendDisabled = false,
   compactWhenSingleLine = false,
@@ -323,16 +321,19 @@ const AgentComposerRoot = ({
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy = false,
-  providerQuotaExhausted = false,
+  providerQuotaExhausted,
   aboveControls,
   belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
 }: AgentComposerRootProps) => {
-  const session = sessionOverride
-  const agent = resolvedAgent
-  const sessionModel = resolvedModel
+  const storeSession = useAgentComposerStateSelector((state) => state?.session, Object.is)
+  const storeAgent = useAgentComposerStateSelector((state) => state?.activeAgent, Object.is)
+  const storeModel = useAgentComposerStateSelector((state) => state?.activeModel, Object.is)
+  const session = sessionOverride ?? storeSession
+  const agent = resolvedAgent !== undefined ? resolvedAgent : storeAgent
+  const sessionModel = resolvedModel !== undefined ? resolvedModel : storeModel
   const actionsRef = useRef<ProviderActionHandlers>({ ...emptyActions })
   // The seed sticks to its session so clearing `launchOptions` on send does not re-key the
   // composer mid-send, and it is consumed once: a later scope change (switching the session
@@ -614,8 +615,8 @@ interface InnerProps {
   canChangeModel: boolean
   onModelSelectProp?: Props['onModelSelect']
   isStreaming: boolean
-  suggestSubscriptionModel: boolean
-  queuedSessionDeliveries: readonly QueuedSessionDeliveryItem[]
+  suggestSubscriptionModel?: boolean
+  queuedSessionDeliveries?: readonly QueuedSessionDeliveryItem[]
   promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   compactWhenSingleLine: boolean
@@ -624,13 +625,138 @@ interface InnerProps {
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
-  providerQuotaExhausted: boolean
+  providerQuotaExhausted?: boolean
   aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
   forceNarrowLayout?: boolean
   deferQuickPanel?: boolean
-  resolvedWorkspaceWarning: string | null
+  resolvedWorkspaceWarning?: string | null
+}
+
+function AgentComposerNotices({
+  quotaExhaustion,
+  providerQuotaExhaustedProp,
+  suggestSubscriptionModelProp,
+  isEditing,
+  isStreaming,
+  agent,
+  canChangeModel,
+  model,
+  agentModelFilter,
+  onModelSelect,
+  showNonVisionImageNotice,
+  onRemoveImages
+}: {
+  quotaExhaustion: ReturnType<typeof useCherryCloudQuotaExhaustion>
+  providerQuotaExhaustedProp?: boolean
+  suggestSubscriptionModelProp?: boolean
+  isEditing: boolean
+  isStreaming: boolean
+  agent?: AgentEntity
+  canChangeModel: boolean
+  model?: Model
+  agentModelFilter: ReturnType<typeof useAgentModelFilter>
+  onModelSelect: (model: Model | undefined) => void
+  showNonVisionImageNotice: boolean
+  onRemoveImages: () => void
+}) {
+  const storeNotices = useAgentComposerStateSelector(
+    (state) => ({
+      providerQuotaExhausted: state?.providerQuotaExhausted ?? false,
+      suggestSubscriptionModel: state?.suggestSubscriptionModel ?? false
+    }),
+    (a, b) =>
+      a.providerQuotaExhausted === b.providerQuotaExhausted && a.suggestSubscriptionModel === b.suggestSubscriptionModel
+  )
+  const providerQuotaExhausted = !isEditing && (providerQuotaExhaustedProp ?? storeNotices.providerQuotaExhausted)
+  const suggestSubscriptionModel = !isEditing && (suggestSubscriptionModelProp ?? storeNotices.suggestSubscriptionModel)
+  // Once the user has moved to a Cherry Cloud model, the subscription suggestion has served its purpose.
+  const showProviderQuotaNotice =
+    providerQuotaExhausted &&
+    !isStreaming &&
+    !quotaExhaustion &&
+    !(model && isManagedCherryCloudModel(model.providerId))
+  const showSubscriptionModelNotice = Boolean(agent && canChangeModel && suggestSubscriptionModel)
+
+  return (
+    <>
+      {quotaExhaustion && quotaExhaustion.reason !== 'unknown' ? (
+        <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
+      ) : null}
+      {showNonVisionImageNotice ? (
+        <AgentNonVisionImageNotice canChangeModel={canChangeModel} onRemoveImages={onRemoveImages} />
+      ) : null}
+      {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
+      <SubscriptionModelNotice
+        providerFailed={showSubscriptionModelNotice}
+        currentModel={model}
+        filter={agentModelFilter}
+        includeAgentOnlyModels
+        onSelect={onModelSelect}
+      />
+    </>
+  )
+}
+
+function AgentComposerModelAccessory({
+  agent,
+  model,
+  sessionId,
+  selectModelLabel,
+  canChangeModel,
+  onModelSelect,
+  modelFilter,
+  speedControl,
+  minimalMode,
+  isEditing,
+  isStreaming
+}: {
+  agent?: AgentEntity
+  model?: Model
+  sessionId: string
+  selectModelLabel: string
+  canChangeModel: boolean
+  onModelSelect: (model: Model | undefined) => void
+  modelFilter?: React.ComponentProps<typeof AgentModelControl>['modelFilter']
+  speedControl?: React.ComponentProps<typeof AgentModelControl>['speedControl']
+  minimalMode: boolean
+  isEditing: boolean
+  isStreaming: boolean
+}) {
+  const currentTabId = useCurrentTabId()
+  const isActiveTab = useIsActiveTab()
+  const localView = useLocalAgentSessionInfo(sessionId, agent?.type === 'local' && (!currentTabId || isActiveTab))
+  const localEffort = localView?.info?.thoughtLevel
+  const localThoughtControl = useMemo(
+    () =>
+      agent?.type === 'local' && !isEditing && localEffort && localEffort.options.length > 1
+        ? {
+            sessionId,
+            selection: localEffort,
+            disabled: isStreaming
+          }
+        : undefined,
+    [agent?.type, isEditing, isStreaming, localEffort, sessionId]
+  )
+
+  return (
+    <AgentModelControl
+      agent={agent}
+      model={model}
+      localView={localView}
+      localSessionId={sessionId}
+      selectModelLabel={selectModelLabel}
+      canChangeModel={canChangeModel}
+      side="top"
+      align="end"
+      compact
+      onModelSelect={onModelSelect}
+      modelFilter={modelFilter}
+      speedControl={minimalMode ? undefined : speedControl}
+      thoughtControl={minimalMode ? undefined : localThoughtControl}
+    />
+  )
 }
 
 function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessionId: string }) {
@@ -720,9 +846,9 @@ const AgentComposerInner = ({
   canChangeModel,
   onModelSelectProp,
   isStreaming,
-  suggestSubscriptionModel,
-  queuedSessionDeliveries,
-  promptSuggestionMessages,
+  suggestSubscriptionModel: suggestSubscriptionModelProp,
+  queuedSessionDeliveries: queuedSessionDeliveriesProp,
+  promptSuggestionMessages: promptSuggestionMessagesProp,
   sendDisabled,
   compactWhenSingleLine,
   previewInputFile,
@@ -730,24 +856,36 @@ const AgentComposerInner = ({
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy,
-  providerQuotaExhausted,
+  providerQuotaExhausted: providerQuotaExhaustedProp,
   aboveControls,
   belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
-  resolvedWorkspaceWarning
+  resolvedWorkspaceWarning: resolvedWorkspaceWarningProp
 }: InnerProps) => {
+  const isEditing = Boolean(launchOptions?.editing)
+  const storeQueuedDeliveries = useAgentComposerStateSelector(
+    (state) => state?.queuedSessionDeliveries ?? EMPTY_QUEUED_SESSION_DELIVERIES,
+    Object.is
+  )
+  const storePromptSuggestionMessages = useAgentComposerStateSelector(
+    (state) => state?.promptSuggestionMessages,
+    Object.is
+  )
+  const storeWorkspaceWarning = useAgentComposerStateSelector((state) => state?.workspaceWarning ?? null, Object.is)
+  const queuedSessionDeliveries = isEditing
+    ? EMPTY_QUEUED_SESSION_DELIVERIES
+    : (queuedSessionDeliveriesProp ?? storeQueuedDeliveries)
+  const promptSuggestionMessages = isEditing
+    ? undefined
+    : (promptSuggestionMessagesProp ?? storePromptSuggestionMessages)
+  const resolvedWorkspaceWarning =
+    resolvedWorkspaceWarningProp !== undefined ? resolvedWorkspaceWarningProp : storeWorkspaceWarning
   const minimalMode = useIsMinimalHome()
   const { updateAgent } = useUpdateAgent()
   const quotaExhaustion = useCherryCloudQuotaExhaustion(model, true)
   const quotaBlocksSend = !!quotaExhaustion && quotaExhaustion.reason !== 'unknown'
-  // Once the user has moved to a Cherry Cloud model, the subscription suggestion has served its purpose.
-  const showProviderQuotaNotice =
-    providerQuotaExhausted &&
-    !isStreaming &&
-    !quotaExhaustion &&
-    !(model && isManagedCherryCloudModel(model.providerId))
   const { updateSession, reassignSessionAgent } = useUpdateSession()
   const scope = TopicType.Session
   const config = getComposerToolConfig(scope)
@@ -778,7 +916,6 @@ const AgentComposerInner = ({
   const { t } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
-  const showSubscriptionModelNotice = Boolean(agent && canChangeModel && suggestSubscriptionModel)
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
   const missingModelMessage =
     agent?.type === 'local' && !agent.localRuntime?.enabled
@@ -795,9 +932,29 @@ const AgentComposerInner = ({
   const currentTabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const localRuntime = agent?.type === 'local' ? agent.localRuntime : undefined
-  const localView = useLocalAgentSessionInfo(sessionId, agent?.type === 'local' && (!currentTabId || isActiveTab))
-  const localInfo = localView?.info ?? null
-  const localPresetId = localView?.providerId ? localView.presetId : localRuntime?.presetId
+  const localToolbarState = useLocalAgentSessionInfoSelector(
+    sessionId,
+    agent?.type === 'local' && (!currentTabId || isActiveTab),
+    (view) => {
+      if (!view) return undefined
+      const info = view.info ?? null
+      const effortId = info?.thoughtLevel?.id
+      return {
+        providerId: view.providerId,
+        presetId: view.presetId,
+        connecting: view.connecting,
+        permissionUnavailable: view.permissionUnavailable,
+        activeModelId: info?.activeModel?.id,
+        permissionCatalog: info
+          ? getLocalSessionPermission(info)
+          : (view.idleLaunchPermission ?? view.idleHostPermission ?? view.idleMode),
+        extraOptions: info?.configOptions?.filter(
+          (option) => option.category !== 'model_config' && option.category !== 'model' && option.id !== effortId
+        )
+      }
+    }
+  )
+  const localPresetId = localToolbarState?.providerId ? localToolbarState.presetId : localRuntime?.presetId
   const configuredReasoningEffort = agent?.configuration?.reasoning_effort ?? 'default'
   const canonicalReasoningEffort = model
     ? (resolveReasoningEffortForModel(model, configuredReasoningEffort) ?? 'default')
@@ -862,15 +1019,8 @@ const AgentComposerInner = ({
   }, [sessionId])
   const usesCherryPermissionMode = (capabilities?.permissionModes.length ?? 0) > 0
   const supportsPlan = capabilities?.permissionModes.some((mode) => mode === 'plan') ?? false
-  const localEffort = localInfo?.thoughtLevel
-  const localExtraOptions = useMemo(() => {
-    return localInfo?.configOptions?.filter(
-      (option) => option.category !== 'model_config' && option.category !== 'model' && option.id !== localEffort?.id
-    )
-  }, [localInfo?.configOptions, localEffort?.id])
-  const localPermissionCatalog = localInfo
-    ? getLocalSessionPermission(localInfo)
-    : (localView?.idleLaunchPermission ?? localView?.idleHostPermission ?? localView?.idleMode)
+  const localExtraOptions = localToolbarState?.extraOptions
+  const localPermissionCatalog = localToolbarState?.permissionCatalog
   const localPermissionSelection = isUnifiedLocalPermissionMode(localPermissionCatalog)
     ? localPermissionCatalog
     : undefined
@@ -1604,11 +1754,11 @@ const AgentComposerInner = ({
         ? {
             mode: localPermissionSelection,
             options: localExtraOptions,
-            providerId: localView?.providerId,
+            providerId: localToolbarState?.providerId,
             presetId: localPresetId,
-            connecting: localView?.connecting,
-            unavailable: localView?.permissionUnavailable,
-            disabled: isStreaming || localView?.connecting === true
+            connecting: localToolbarState?.connecting,
+            unavailable: localToolbarState?.permissionUnavailable,
+            disabled: isStreaming || localToolbarState?.connecting === true
           }
         : undefined,
     [
@@ -1618,9 +1768,9 @@ const AgentComposerInner = ({
       localExtraOptions,
       localPermissionSelection,
       localPresetId,
-      localView?.connecting,
-      localView?.permissionUnavailable,
-      localView?.providerId
+      localToolbarState?.connecting,
+      localToolbarState?.permissionUnavailable,
+      localToolbarState?.providerId
     ]
   )
   const toolsSession = useMemo(
@@ -2094,7 +2244,7 @@ const AgentComposerInner = ({
     sessionId,
     messages: promptSuggestionMessages,
     model,
-    localModelId: localInfo?.activeModel?.id,
+    localModelId: localToolbarState?.activeModelId,
     supported: promptSuggestionSupported,
     busy: isStreaming,
     blocked:
@@ -2461,7 +2611,6 @@ const AgentComposerInner = ({
   )
 
   const controlSlots = renderControls({
-    localView,
     localSessionId: sessionId,
     agent,
     model,
@@ -2486,13 +2635,17 @@ const AgentComposerInner = ({
   })
 
   const hasDraftContent = text.trim().length > 0 || files.length > 0 || selectedSkills.length > 0
-  const renderMinimalPrimaryAction: ComposerSurfaceProps['renderPrimaryAction'] = (defaultAction, inputAdapter) => (
-    <div className="flex min-w-7.5 shrink-0 justify-end">
-      <ComposerDictationButton
-        inputAdapter={inputAdapter}
-        idleAction={hasDraftContent || isStreaming || launchOptions?.editing ? defaultAction : undefined}
-      />
-    </div>
+  const showMinimalIdleAction = hasDraftContent || isStreaming || Boolean(launchOptions?.editing)
+  const renderMinimalPrimaryAction = useCallback<NonNullable<ComposerSurfaceProps['renderPrimaryAction']>>(
+    (defaultAction, inputAdapter) => (
+      <div className="flex min-w-7.5 shrink-0 justify-end">
+        <ComposerDictationButton
+          inputAdapter={inputAdapter}
+          idleAction={showMinimalIdleAction ? defaultAction : undefined}
+        />
+      </div>
+    ),
+    [showMinimalIdleAction]
   )
 
   const modelSpeedControl = useMemo(
@@ -2511,35 +2664,22 @@ const AgentComposerInner = ({
     [fastMode, handleReasoningEffortChange, handleServiceTierChange, model, reasoningEffort, serviceTier]
   )
 
-  const localThoughtControl = useMemo(
-    () =>
-      agent?.type === 'local' && !launchOptions?.editing && localEffort && localEffort.options.length > 1
-        ? {
-            sessionId,
-            selection: localEffort,
-            disabled: isStreaming
-          }
-        : undefined,
-    [agent?.type, isStreaming, launchOptions?.editing, localEffort, sessionId]
-  )
-
+  const isEditingLaunch = Boolean(launchOptions?.editing)
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
     (inputAdapter) => (
       <>
-        <AgentModelControl
+        <AgentComposerModelAccessory
           agent={agent}
           model={model}
-          localView={localView}
-          localSessionId={sessionId}
+          sessionId={sessionId}
           selectModelLabel={t('button.select_model')}
           canChangeModel={canChangeModel}
-          side="top"
-          align="end"
-          compact
           onModelSelect={handleModelSelect}
           modelFilter={agentModelFilter}
-          speedControl={minimalMode ? undefined : modelSpeedControl}
-          thoughtControl={minimalMode ? undefined : localThoughtControl}
+          speedControl={modelSpeedControl}
+          minimalMode={minimalMode}
+          isEditing={isEditingLaunch}
+          isStreaming={isStreaming}
         />
         <AgentComposerContextUsage model={model} sessionId={sessionId} />
         {!minimalMode && <ComposerDictationButton inputAdapter={inputAdapter} />}
@@ -2550,14 +2690,32 @@ const AgentComposerInner = ({
       agentModelFilter,
       canChangeModel,
       handleModelSelect,
-      localThoughtControl,
-      localView,
+      isEditingLaunch,
+      isStreaming,
       minimalMode,
       model,
       modelSpeedControl,
       sessionId,
       t
     ]
+  )
+
+  const renderAboveControls = useMemo<ComposerSurfaceProps['renderAboveControls']>(
+    () => (aboveControls ? () => aboveControls : undefined),
+    [aboveControls]
+  )
+  const slotRenderBelowControls = controlSlots.renderBelowControls
+  const renderBelowControls = useMemo<ComposerSurfaceProps['renderBelowControls']>(
+    () =>
+      belowControls || slotRenderBelowControls
+        ? (inputAdapter, unifiedPanelControl) => (
+            <>
+              {belowControls}
+              {slotRenderBelowControls?.(inputAdapter, unifiedPanelControl)}
+            </>
+          )
+        : undefined,
+    [belowControls, slotRenderBelowControls]
   )
 
   return (
@@ -2610,20 +2768,19 @@ const AgentComposerInner = ({
           onShiftTab={supportsPlan || localPlanOption ? togglePlanMode : undefined}
           queueContent={
             <>
-              {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
-              {showNonVisionImageNotice ? (
-                <AgentNonVisionImageNotice
-                  canChangeModel={canChangeModel}
-                  onRemoveImages={handleRemoveImageAttachments}
-                />
-              ) : null}
-              {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
-              <SubscriptionModelNotice
-                providerFailed={showSubscriptionModelNotice}
-                currentModel={model}
-                filter={agentModelFilter}
-                includeAgentOnlyModels
-                onSelect={handleModelSelect}
+              <AgentComposerNotices
+                quotaExhaustion={quotaExhaustion}
+                providerQuotaExhaustedProp={providerQuotaExhaustedProp}
+                suggestSubscriptionModelProp={suggestSubscriptionModelProp}
+                isEditing={isEditing}
+                isStreaming={isStreaming}
+                agent={agent}
+                canChangeModel={canChangeModel}
+                model={model}
+                agentModelFilter={agentModelFilter}
+                onModelSelect={handleModelSelect}
+                showNonVisionImageNotice={showNonVisionImageNotice}
+                onRemoveImages={handleRemoveImageAttachments}
               />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
@@ -2711,17 +2868,8 @@ const AgentComposerInner = ({
           onLocateFileRange={onLocateFileRange}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
-          renderAboveControls={aboveControls ? () => aboveControls : undefined}
-          renderBelowControls={
-            belowControls || controlSlots.renderBelowControls
-              ? (inputAdapter, unifiedPanelControl) => (
-                  <>
-                    {belowControls}
-                    {controlSlots.renderBelowControls?.(inputAdapter, unifiedPanelControl)}
-                  </>
-                )
-              : undefined
-          }
+          renderAboveControls={renderAboveControls}
+          renderBelowControls={renderBelowControls}
         />
       </ComposerPinnedToolsProvider>
     </ComposerToolDerivedStateProvider>

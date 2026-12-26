@@ -5,6 +5,7 @@ import {
   DEFAULT_IDLE_UNLOAD_MINUTES,
   MIN_RECOMMENDED_AGENT_CONTEXT,
   type LocalChatSettings,
+  localChatSettingsPatchSchema,
   localChatSettingsSchema
 } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
@@ -18,6 +19,16 @@ export function setChatRecommendations(value: typeof recommendations) {
 }
 
 const key = 'feature.local_model.chat_settings'
+const globalIdleKey = 'feature.local_model.idle_unload_minutes'
+const MAX_IDLE_UNLOAD_MINUTES = Math.floor((2 ** 31 - 1) / 60_000)
+
+function defaultIdleUnloadMinutes(): number {
+  const value = application.get('PreferenceService').get(globalIdleKey)
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_IDLE_UNLOAD_MINUTES) {
+    return value
+  }
+  return DEFAULT_IDLE_UNLOAD_MINUTES
+}
 
 function fitsModel(settings: LocalChatSettings, contextWindow: number): boolean {
   return Math.max(settings.contextSize, settings.maxInputTokens, settings.maxOutputTokens) <= contextWindow
@@ -28,7 +39,7 @@ export function resolveLocalLlmModel(id: LocalModelBundleId) {
 }
 
 export function getStoredChatSettings(id: LocalModelBundleId) {
-  return localChatSettingsSchema.safeParse(application.get('PreferenceService').get(key)?.[id]).data
+  return localChatSettingsPatchSchema.safeParse(application.get('PreferenceService').get(key)?.[id]).data
 }
 
 export function getLocalChatSettings(id: LocalModelBundleId, versions = chatVersions(id)) {
@@ -52,7 +63,7 @@ export function resolveChatSettings(selected: ChatModelRecord, cloudContext?: nu
   const { temperature, topK, topP } = runtime.sampling
   const defaults: LocalChatSettings = {
     memoryMode: 'balanced',
-    idleUnloadMinutes: DEFAULT_IDLE_UNLOAD_MINUTES,
+    idleUnloadMinutes: defaultIdleUnloadMinutes(),
     contextSize,
     maxInputTokens: 0,
     maxOutputTokens: 0,
@@ -61,7 +72,8 @@ export function resolveChatSettings(selected: ChatModelRecord, cloudContext?: nu
     topP
   }
   const stored = getStoredChatSettings(id)
-  const settings = stored && fitsModel(stored, model.contextWindow) ? { ...defaults, ...stored } : defaults
+  const merged = stored ? localChatSettingsSchema.safeParse({ ...defaults, ...stored }).data : undefined
+  const settings = merged && fitsModel(merged, model.contextWindow) ? merged : defaults
   return { settings, defaults, maxContextSize: model.contextWindow, engine: selected.bundle.runtime.engine }
 }
 
@@ -71,7 +83,16 @@ export async function setLocalChatSettings(id: LocalModelBundleId, patch: Partia
   if (!fitsModel(settings, maxContextSize)) throw new RangeError('Token limit exceeds the native context window')
   const preferences = application.get('PreferenceService')
   const all = { ...preferences.get(key) }
-  if (isEqual(settings, defaults)) delete all[id]
-  else all[id] = settings
+  if (isEqual(settings, defaults)) {
+    delete all[id]
+  } else {
+    // Persist only explicitly customized fields so unrelated edits keep inheriting global defaults.
+    const nextStored: Partial<LocalChatSettings> = { ...getStoredChatSettings(id), ...patch }
+    for (const field of Object.keys(nextStored) as (keyof LocalChatSettings)[]) {
+      if (isEqual(nextStored[field], defaults[field])) delete nextStored[field]
+    }
+    if (Object.keys(nextStored).length === 0) delete all[id]
+    else all[id] = nextStored as LocalChatSettings
+  }
   await preferences.set(key, all)
 }

@@ -35,7 +35,10 @@ function runWithSession<T>(
       const loadPlan = (await callHost('prepareLoad', null)) as LlmLoadPlan
       signal.throwIfAborted()
       const request = input.engine === 'llama-server' ? { ...input, loadPlan } : input
+      const start = performance.now()
       resident = { key, session: await openSession(request, signal) }
+      resident.session.info.loadMs = performance.now() - start
+      resident.session.info.pids ??= [process.pid]
     }
     signal.throwIfAborted()
     const result = action(resident.session)

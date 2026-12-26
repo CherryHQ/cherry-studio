@@ -406,6 +406,11 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
+      /**
+       * @quirk electron-sandbox-preload-bundle: Enable isolatedEntries and disable externalization for preload bundles
+       * @why Sandboxed external-site webview preloads cannot require() externalized node_modules (such as zod) or shared chunks at runtime in Electron
+       * @revisit Permanent Electron sandboxed preload restriction; keep verified by preload-sandbox.test.ts
+       */
       externalizeDeps: false,
       isolatedEntries: true,
       minify: isProd ? 'oxc' : false,
@@ -514,7 +519,8 @@ const allConfigs: UserConfig = {
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
-        '@test-mocks': resolve('tests/__mocks__')
+        '@test-mocks': resolve('tests/__mocks__'),
+        '@test-helpers/renderer': resolve('tests/helpers/renderer')
       }
     },
     optimizeDeps: {

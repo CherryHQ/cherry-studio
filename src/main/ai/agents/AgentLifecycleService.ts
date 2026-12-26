@@ -1073,7 +1073,8 @@ export class AgentLifecycleService extends BaseService {
     const runtime = application.get('AgentSessionRuntimeService')
     const busySessionIds = sessionIds.filter(
       (sessionId) =>
-        manager.hasUnsettledTopicWork(buildAgentSessionTopicId(sessionId)) || runtime.isSessionBusyForArchive(sessionId)
+        manager.hasUnsettledTopicWork(buildAgentSessionTopicId(sessionId)) ||
+        runtime.getSessionBusyState(sessionId, { scope: 'archive' }).busy
     )
     if (busySessionIds.length > 0) throw new AgentSessionArchiveBusyError(busySessionIds)
   }

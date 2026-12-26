@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.5
+
+### Patch Changes
+
+- [#30055](https://github.com/CherryHQ/cherry-studio/pull/30055) [`c30b0ea`](https://github.com/CherryHQ/cherry-studio/commit/c30b0ea429199921faa17a9873bd4108fec3b9a1) Thanks [@DeJeune](https://github.com/DeJeune)! - Add local model browser display metadata and mirror fields to the local model catalog schema and generated data.
+
 ## 0.13.4
 
 ### Patch Changes

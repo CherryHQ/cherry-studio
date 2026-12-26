@@ -6,7 +6,7 @@ Status: proposed
 
 ## 问题
 
-[E2E 工作流](../../../../.github/workflows/e2e-regression-test.yml)在每个平台作业内串行执行桌面回归和 standalone smoke。[运行 44433850484](https://github.com/CherryHQ/cherry-studio/actions/runs/44433850484) 中，Windows 的回归阶段耗时约 76 分钟，之后的 smoke 又用了约 31 分钟。[回归检查点](../../implemented/testing/2026-11-08-e2e-report-checkpoint.md)能提前提供回归证据，smoke 仍要等待回归清理结束。
+[E2E 工作流](../../../../.github/workflows/e2e-regression-test.yml)在每个平台作业内串行执行桌面回归和 standalone smoke。[运行 44433850484](https://github.com/CherryHQ/cherry-studio/actions/runs/44433850484) 中，Windows 的回归阶段耗时约 76 分钟，之后的 smoke 又用了约 31 分钟。[回归检查点](../../archived/testing/2026-11-08-e2e-report-checkpoint.md)能提前提供回归证据，smoke 仍要等待回归清理结束。
 
 ## 提案
 

@@ -14,7 +14,7 @@ PR #23117 暴露了这个代价。移除 `@hello-pangea/dnd` 后，内置的交�
 
 ## 决策
 
-`Sortable` 和 `ReorderableList` 运行在 `@dnd-kit/react` 上，`@dnd-kit/react`、`dom`、`abstract`、`collision`、`helpers` 都精确锁定 0.5.1。`ReorderableList` 保留原有 props，并新增 `isItemDragDisabled`：禁止拖动某一行，但该行仍可接收放置，并把该行移出 Tab 顺序。划词助手也一并迁入，它所属的单一拖拽库变更记录在 [保留 dnd-kit 作为唯一的拖拽库](../simplification/2026-10-30-single-drag-and-drop-library.md)。
+`Sortable` 和 `ReorderableList` 运行在 `@dnd-kit/react` 上，`@dnd-kit/react`、`dom`、`abstract`、`collision`、`helpers` 都精确锁定 0.5.1。`ReorderableList` 保留原有 props，并新增 `isItemDragDisabled`：禁止拖动某一行，但该行仍可接收放置，并把该行移出 Tab 顺序。划词助手也一并迁入，它所属的单一拖拽库变更记录在 [保留 dnd-kit 作为唯一的拖拽库](../../archived/simplification/2026-10-30-single-drag-and-drop-library.md)。
 
 | 原 `Sortable` 能力 | 上线后的能力 |
 | --- | --- |

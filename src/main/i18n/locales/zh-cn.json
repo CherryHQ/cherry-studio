@@ -210,6 +210,7 @@
   "common.agent_context": "上下文",
   "common.agent_context_usage": "已用 {{used}} / {{window}} ({{percent}}) · 输出预留 {{output}} · 压缩缓冲 {{buffer}} · 可用 {{free}}",
   "common.agent_session_cleared": "已开启全新对话，上下文已清空。",
+  "common.channel_attachment_dropped": "⚠️ 部分附件未能送达，请重新发送。",
   "common.channel_available_commands": "可用命令：",
   "common.channel_command_processing_error": "⚠️ 处理命令时发生错误，请稍后重试。",
   "common.channel_error": "错误：{{error}}",

@@ -41,7 +41,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
-import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
+import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
@@ -261,13 +261,15 @@ interface AgentMessageListParams {
  * https://github.com/CherryHQ/cherry-studio/issues/17431.
  */
 const resolveWorkspaceFilePath = (workspacePath: string | undefined, rawPath: string): AbsoluteFilePath | null => {
-  const normalizedPath = normalizeInlineFilePath(resolveInlineFilePath(rawPath))
-  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(normalizedPath).success
+  // Callers already parse inline punctuation and source locations; preserve literal decoded filenames.
+  const expandedPath = expandHomeRelativePath(rawPath)
+  if (!expandedPath) return null
+  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(expandedPath).success
 
   const candidate =
     !workspacePath || isAlreadyAbsolute
-      ? normalizedPath
-      : `${workspacePath.replace(/[\\/]+$/g, '')}/${normalizedPath.replace(/^\.?[\\/]+/g, '')}`
+      ? expandedPath
+      : `${workspacePath.replace(/[\\/]+$/g, '')}/${expandedPath.replace(/^\.?[\\/]+/g, '')}`
 
   return AbsoluteFilePathSchema.safeParse(candidate).data ?? null
 }

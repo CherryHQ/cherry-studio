@@ -31,6 +31,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
     {
       dedupingInterval: 5_000,
       refreshInterval: CHERRY_CLOUD_AVAILABILITY_REFRESH_INTERVAL_MS,
+      revalidateOnFocus: false,
       revalidateOnReconnect: false,
       shouldRetryOnError: false
     }

@@ -92,7 +92,11 @@ const definition = defineUtilityProcess<TerminalHostContract, TerminalHostInit>(
 const limits = { maxFrameBytes: 64 * 1024, maxBufferedBytes: 256 * 1024, maxBufferedFrames: 8, maxPendingWrites: 2 }
 // Allow the five-second scope close deadline plus time for the final IPC reply.
 const recoverySealTimeoutMs = 5500
-// Keep an idle ready Host warm long enough for consecutive tool calls in one conversation to reuse it.
+/**
+ * @quirk terminal-host-idle-grace: Keep idle ready Hosts warm for 15s via unref'd timer before retiring
+ * @why Immediate recycle caused consecutive Agent Bash pipe calls to spawn ~32 terminal.host utility processes per minute
+ * @revisit Utility-process spawn cost becomes negligible or Agent Bash shares a lower-overhead transport
+ */
 const DEFAULT_HOST_IDLE_GRACE_MS = 15_000
 const userTerminalContextId = 'user-terminal'
 export interface TerminalLease {

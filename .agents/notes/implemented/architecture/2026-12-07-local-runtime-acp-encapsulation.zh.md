@@ -13,7 +13,7 @@ Status: implemented
 3. **线协议工具包装透传全链路**：[AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) 将未知 ACP 工具包装为 `toolName: "ACP: ..."` 与 `input: { localAcpTool }`，迫使 [messageProjection](../../../../src/shared/ai/messageProjection.ts)、[interactionProjection](../../../../src/main/services/remoteAccess/interactionProjection.ts)、[agentQueries](../../../../src/main/services/remoteAccess/agentQueries.ts) 及 Renderer 工具卡片/布局/产物统计文件手动拆包 `localAcpTool` 并剥离 `'ACP: '` 前缀。
 4. **持久化消息 part 直接使用协议名**：[uiParts](../../../../src/shared/data/types/uiParts.ts) 在持久化消息联合类型和 Renderer 分发中直接暴露 `data-acp-content` 与 `data-acp-session-message`。
 
-缺少统一边界封装会导致每接入一种本地运行时或新能力都复制 `acp` 特判。本文档与 [桌面 Agent 的运行能力](../../proposed/architecture/2026-11-26-desktop-agent-runtime-capabilities.md)、[ACP v1.35 完整性](2026-12-05-acp-v1-completeness.md) 以及 [ACP 远程工具标题兼容](../bug-fix/2026-12-04-acp-remote-tool-titles.md) 配套。
+缺少统一边界封装会导致每接入一种本地运行时或新能力都复制 `acp` 特判。本文档与 [桌面 Agent 的运行能力](../../proposed/architecture/2026-11-26-desktop-agent-runtime-capabilities.md)、[ACP v1.35 完整性](2026-12-05-acp-v1-completeness.md) 以及 [ACP 远程工具标题兼容](../../archived/bug-fix/2026-12-04-acp-remote-tool-titles.md) 配套。
 
 ## Decision
 
