@@ -261,6 +261,7 @@ patchedDependencies:
   '@napi-rs/system-ocr@1.2.0': 72d651f33c307945c636ea0a25b97b48018cab99b440ca02d8ea2dac222033d0
   '@openrouter/ai-sdk-provider@2.10.0': bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642
   '@opeoginni/github-copilot-openai-compatible@1.0.0': e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301
+  '@paddleocr/api-sdk@0.2.0': 6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de
   '@pierre/diffs@1.6.1': b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a
   '@plantuml/mcp-js@0.2.4': 171a273274956477f387f2e5130ac7d47dfb25a065e5e6a436349f940b36c4e2
   '@radix-ui/react-collapsible@1.1.12': aa7a1e66a1e5ec21c0f78fafa02cb59e78717742e713ca1ac66f1afa668524c8
@@ -853,7 +854,7 @@ importers:
         version: 1.0.0(patch_hash=e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301)(zod@4.6.6)
       '@paddleocr/api-sdk':
         specifier: ^0.2.0
-        version: 0.2.0
+        version: 0.2.0(patch_hash=6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de)
       '@pierre/diffs':
         specifier: 1.6.1
         version: 1.6.1(patch_hash=b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -22334,7 +22335,7 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.94.0':
     optional: true
 
-  '@paddleocr/api-sdk@0.2.0': {}
+  '@paddleocr/api-sdk@0.2.0(patch_hash=6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de)': {}
 
   '@paymoapp/electron-shutdown-handler@1.2.0':
     dependencies:
