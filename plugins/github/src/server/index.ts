@@ -141,13 +141,15 @@ export const githubServerPlugin = defineServerPlugin({
             input.expectedRepo,
             input.bypassBranchProtection
           )
-          githubEvents.emit(ctx.events, 'github.pr.merged', {
-            workspacePath: input.workspacePath,
-            host: input.expectedRepo?.host,
-            owner: input.expectedRepo?.owner,
-            repo: input.expectedRepo?.repo,
-            number: input.number
-          })
+          if (result.status === 'merged') {
+            githubEvents.emit(ctx.events, 'github.pr.merged', {
+              workspacePath: input.workspacePath,
+              host: input.expectedRepo?.host,
+              owner: input.expectedRepo?.owner,
+              repo: input.expectedRepo?.repo,
+              number: input.number
+            })
+          }
           githubEvents.emit(ctx.events, 'github.pr.updated', {
             workspacePath: input.workspacePath,
             host: input.expectedRepo?.host,
@@ -261,12 +263,14 @@ export const githubServerPlugin = defineServerPlugin({
             input.host,
             input.bypassBranchProtection
           )
-          githubEvents.emit(ctx.events, 'github.pr.merged', {
-            host: input.host,
-            owner: input.owner,
-            repo: input.repo,
-            number: input.number
-          })
+          if (result.status === 'merged') {
+            githubEvents.emit(ctx.events, 'github.pr.merged', {
+              host: input.host,
+              owner: input.owner,
+              repo: input.repo,
+              number: input.number
+            })
+          }
           githubEvents.emit(ctx.events, 'github.pr.updated', {
             host: input.host,
             owner: input.owner,

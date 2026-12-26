@@ -2678,12 +2678,15 @@ export function createGhCliGitHubAdapter(
     ) => Promise<{ readonly value: T; readonly source: 'memory' | 'persist' | 'loader' }>
   }
 
+  const persistedOriginRepoListKeys = new Set<string>()
+
   const syncEpochBoundary = (): number => {
     const epoch = pluginCache.getEpoch()
     if (epoch !== lastObservedEpoch) {
       lastObservedEpoch = epoch
       cacheInvalidationSeq += 1
       lastAuthIdentityByHost.clear()
+      persistedOriginRepoListKeys.clear()
     }
     return epoch
   }
@@ -2692,6 +2695,9 @@ export function createGhCliGitHubAdapter(
     syncEpochBoundary()
     cacheInvalidationSeq += 1
     pluginCache.invalidateAll({ persist: false })
+    // Align lastObservedEpoch with our own local invalidation so lastAuthIdentityByHost
+    // is cleared only on out-of-band host Clear Cache (which also clears persisted disk snapshots).
+    lastObservedEpoch = pluginCache.getEpoch()
   }
 
   // Clear cached entries and fence older flights without revoking newer concurrent refreshes.
@@ -2704,9 +2710,10 @@ export function createGhCliGitHubAdapter(
   function createManagedCacheNamespace<T>(
     namespace: string,
     maxEntries: number,
-    nsOptions?: Omit<PluginCacheNamespaceOptions, 'maxEntries'>
+    nsOptions?: Omit<PluginCacheNamespaceOptions, 'maxEntries'> & { readonly coalesceForced?: boolean }
   ): ManagedCacheNamespace<T> {
-    const ns = pluginCache.namespace<T>(namespace, { maxEntries, ...nsOptions })
+    const { coalesceForced, ...cacheNsOptions } = nsOptions ?? {}
+    const ns = pluginCache.namespace<T>(namespace, { maxEntries, ...cacheNsOptions })
     const wrapFlight = (rawFlight: {
       readonly seq: number
       isCurrent(): boolean
@@ -2730,7 +2737,9 @@ export function createGhCliGitHubAdapter(
       readOpts
     ) => {
       syncEpochBoundary()
-      const overrideSeq = readOpts?.overrideSeq ?? (force ? pluginCache.allocateSeq() : undefined)
+      // Coalesce equivalent concurrent forced reads when opted in (e.g. auth status fan-out across windows),
+      // while preserving distinct forced flights for account-switch / explicit refresh ordering elsewhere.
+      const overrideSeq = readOpts?.overrideSeq ?? (force && !coalesceForced ? pluginCache.allocateSeq() : undefined)
       return ns.read(key, (loadSignal, rawFlight) => loader(loadSignal, wrapFlight(rawFlight)), {
         ttlMs,
         force,
@@ -2781,7 +2790,7 @@ export function createGhCliGitHubAdapter(
     }
   }
 
-  const authStatusCache = createManagedCacheNamespace<GhAuthStatus>('auth', 20)
+  const authStatusCache = createManagedCacheNamespace<GhAuthStatus>('auth', 20, { coalesceForced: true })
   const workspaceStatusCache = createManagedCacheNamespace<WorkspaceGitHubStatus>('workspace', 30)
   const prInboxCache = createManagedCacheNamespace<AccountPullRequestInbox>('prInbox', 20)
   const prDetailCache = createManagedCacheNamespace<AccountPullRequestDetail | null>('prDetail', 50)
@@ -2848,6 +2857,7 @@ export function createGhCliGitHubAdapter(
   }
 
   const clearPersistedRepoLists = (): void => {
+    persistedOriginRepoListKeys.clear()
     repoListCache.clearPersist()
     if (!opts.cache && opts.persistCache && !opts.persistCache.deletePrefix) {
       try {
@@ -6067,11 +6077,16 @@ export function createGhCliGitHubAdapter(
         }
       )
 
-      if (source === 'persist' && !lastAuthIdentityByHost.has(targetHost) && cached.viewerLogin) {
-        hydrateAuthIdentity(targetHost, cached.viewerLogin)
+      if (source === 'persist') {
+        persistedOriginRepoListKeys.add(cacheKey)
+        if (!lastAuthIdentityByHost.has(targetHost) && cached.viewerLogin) {
+          hydrateAuthIdentity(targetHost, cached.viewerLogin)
+        }
+      } else if (source === 'loader') {
+        persistedOriginRepoListKeys.delete(cacheKey)
       }
 
-      return formatRepoListResponse(cached, source === 'persist')
+      return formatRepoListResponse(cached, source === 'persist' || persistedOriginRepoListKeys.has(cacheKey))
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {

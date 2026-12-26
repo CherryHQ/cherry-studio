@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { githubEvents } from '../../events'
 import type {
   AccountIssueDetail,
   AccountIssueList,
@@ -28,6 +29,7 @@ import { GitHubPrReviewPopover } from '../GitHubPrComposer'
 import { GitHubPrInboxPage } from '../GitHubPrInboxPage'
 import { reviewDraftStore } from '../prReviewDraftStore'
 import { findMarkdownTaskCheckboxOffset } from '../prReviewLogic'
+import { emitMockPluginEvent, useMockPluginEvent } from './mockPluginQuery'
 
 const OID_1 = '1'.repeat(40)
 const OID_2 = '2'.repeat(40)
@@ -100,7 +102,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useAgent: () => null,
   usePluginApi: () => null,
-  usePluginEvent: () => {},
+  usePluginEvent: (...args: Parameters<typeof useMockPluginEvent>) => useMockPluginEvent(...args),
   useWindow: () => ({ notify: mockNotify, openExternalUrl: mockOpenExternalUrl }),
   usePersistCache: <T,>(key: string, initialValue: T) => {
     const [val, setVal] = useState<T>(() => (persistStore.has(key) ? (persistStore.get(key) as T) : initialValue))
@@ -1489,5 +1491,73 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
         'Draft on issue 101'
       )
     )
+  })
+
+  it('revalidates multi-page inbox and refreshes mounted PR detail when github.pr.updated fires', async () => {
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    let page1Version = 1
+    let detailVersion = 1
+
+    mockInboxList.mockImplementation(async (input: Record<string, unknown>) => {
+      if (!input.cursor) {
+        return {
+          ...viewer,
+          items: [
+            makePrItem(201, {
+              title: `Page 1 PR v${page1Version}`,
+              author: 'alice'
+            })
+          ],
+          hasNextPage: true,
+          endCursor: 'cursor-page-2',
+          partialFailures: [],
+          counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
+        }
+      }
+      return {
+        ...viewer,
+        items: [
+          makePrItem(202, {
+            title: 'Page 2 PR',
+            author: 'bob'
+          })
+        ],
+        hasNextPage: false,
+        endCursor: null,
+        partialFailures: [],
+        counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
+      }
+    })
+
+    mockInboxDetail.mockImplementation(async (input: Record<string, unknown>) =>
+      makePrDetail(Number(input.number), {
+        title: `Page 1 PR v${detailVersion}`,
+        body: `Detail body v${detailVersion}`
+      })
+    )
+
+    render(<GitHubPrInboxPage />)
+
+    await waitFor(() => expect(screen.getByText('Detail body v1')).toBeTruthy())
+
+    // Load page 2 so two pages are currently displayed.
+    fireEvent.click(screen.getByRole('button', { name: 'inbox.load_more' }))
+    await waitFor(() => expect(screen.getByText('Page 2 PR')).toBeTruthy())
+
+    // Cross-slot semantic PR event fires -> MUST preserve both pages AND refresh mounted detail.
+    page1Version = 2
+    detailVersion = 2
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 201
+      })
+    })
+
+    await waitFor(() => expect(screen.getByText('Detail body v2')).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: /Page 1 PR v2/ })).toBeTruthy())
+    expect(screen.getByRole('button', { name: /Page 2 PR/ })).toBeTruthy()
+    expect(mockInboxDetail).toHaveBeenCalledWith(expect.objectContaining({ number: 201, force: true }))
   })
 })
