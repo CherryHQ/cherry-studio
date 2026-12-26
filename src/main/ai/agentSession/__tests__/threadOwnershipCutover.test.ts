@@ -703,8 +703,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       nativeThreadId: 'stale-handoff-thread',
       status: 'pending',
       handoffCutoffMessageId: nextUser.id,
-      handoffStatus: 'pending',
-      projectionState: { referenceHistory: true }
+      handoffStatus: 'pending'
     })
     const clampedHistory = await readSessionHistory('s-cold-dur', nextUser.id, staleHandoffCtx.id)
     expect(

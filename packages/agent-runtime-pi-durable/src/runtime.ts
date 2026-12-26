@@ -197,8 +197,13 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
     configure(change: AgentChange): Promise<void>
-    /** Admit reference text once per requestId without starting a run or displaying a product message. */
-    initializeContext(text: string, requestId?: string): Promise<void>
+    /**
+     * Seed product history once while the native conversation has no model history. Never starts a run or
+     * displays a product message; declines once native model input, compaction or reference context exists.
+     */
+    seedReference(seedId: string, text: string): Promise<SeedReferenceResult>
+    /** Admit model-only delta reference text at any point; idempotent per deltaId. */
+    syncDelta(deltaId: string, text: string): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
@@ -247,6 +252,37 @@ interface Entry {
     | { state: 'closed'; value: PiDurableArchive }
 }
 const context = BACKGROUND_CONTEXT
+export type SeedReferenceResult = 'written' | 'already-present' | 'history-exists'
+
+function seedIdOf(record: { readonly data?: unknown }): string | undefined {
+  const data = record.data
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined
+  const value = (data as { seedId?: unknown }).seedId
+  return typeof value === 'string' ? value : undefined
+}
+
+/** The newest model-visible signal decides whether a seed is already present or must be refused. */
+async function nativeSeedState(conversation: Conversation, seedId: string): Promise<SeedReferenceResult | 'empty'> {
+  let cursor: Cursor | undefined
+  do {
+    const page = await conversation.entries({ order: 'descending' }, 256, cursor, context)
+    for (const record of page.items) {
+      if (record.kind === 'cherry.reference-context') {
+        return seedIdOf(record) === seedId ? 'already-present' : 'history-exists'
+      }
+      if (
+        CompactionEntry.is(record) ||
+        record.kind === 'cherry.user-input' ||
+        record.model?.some((message) => message.role === 'assistant' || message.role === 'user')
+      ) {
+        return 'history-exists'
+      }
+    }
+    cursor = page.next
+  } while (cursor)
+  return 'empty'
+}
+
 async function readArchive(entry: Entry, entries: Conversation['entries']): Promise<PiDurableArchive> {
   const head = (await entries({ order: 'descending' }, 1, undefined, context)).items[0]
   if (!head) return { messages: [], aliases: {} }
@@ -1270,15 +1306,34 @@ export async function createPiDurableRuntime(
           if (unavailable()) throw new Error('Durable access is closed')
           await native.commit((tx) => configure(tx, entry.conversation.id, withBehavior(change)), context)
         },
-        async initializeContext(text, requestId = 'cherry.reference-context') {
+        async seedReference(seedId, text) {
+          if (unavailable()) throw new Error('Durable access is closed')
+          const state = await nativeSeedState(entry.conversation, seedId)
+          if (state !== 'empty') return state
+          await entry.conversation.submit(
+            {
+              type: 'write',
+              requestId: seedId,
+              entry: {
+                kind: 'cherry.reference-context',
+                model: [{ role: 'user', content: text, timestamp: Date.now() }],
+                data: { seedId }
+              }
+            },
+            context
+          )
+          return 'written'
+        },
+        async syncDelta(deltaId, text) {
           if (unavailable()) throw new Error('Durable access is closed')
           await entry.conversation.submit(
             {
               type: 'write',
-              requestId,
+              requestId: deltaId,
               entry: {
                 kind: 'cherry.reference-context',
-                model: [{ role: 'user', content: text, timestamp: Date.now() }]
+                model: [{ role: 'user', content: text, timestamp: Date.now() }],
+                data: { deltaId }
               }
             },
             context

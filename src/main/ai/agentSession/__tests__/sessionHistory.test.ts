@@ -466,3 +466,72 @@ it('strips data-handoff in full mode and trims oversized history within maxToken
   expect(deltaText).toContain('TURN_5_ASSISTANT_')
   expect(deltaText).not.toContain('FIRST_USER_ANCHOR')
 })
+
+it('does not replay product history into a fresh Pi Durable branch whose only input is locally handled (#30257)', async () => {
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'fresh-goal-session', agentId: 'agent', workspaceId: 'work', name: 'Fresh Goal', orderKey: 'a1' })
+    .run()
+
+  // Brand-new session with no prior history carries no reference-history flag or pending handoff.
+  const ctx = prepareDurableBranch('fresh-goal-session')
+  expect(ctx.handoffStatus).toBe('none')
+  expect(ctx.handoffCutoffMessageId).toBeNull()
+  expect(ctx.projectionState).toBeNull()
+
+  const sessionId = 'fresh-goal-session'
+  // Visible unbound product rows (no context binding, so hasContextModelInput stays false) reproduce
+  // the stale full-history replay that previously followed auto-compaction.
+  messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Earlier imported question' }] } }
+  })
+  messages.saveMessage({
+    sessionId,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Earlier imported answer' }] }
+    }
+  })
+
+  // Goal Mode starts with a locally-handled /goal command bound to this fresh context, then native
+  // assistant rounds owned by ctx.id; no ordinary user row binds to ctx, so hasContextModelInput is false.
+  const goalCmd = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '/goal Ship the fix' }] } }
+  })
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ inputContextId: ctx.id, data: { locallyHandled: true } })
+    .where(eq(agentSessionMessageTable.id, goalCmd.id))
+    .run()
+  // The goal resume notice is a visible user row that is not locally handled; autonomous assistant
+  // rows after it survive the local-command filter and carry the native context id.
+  messages.saveMessage({
+    sessionId,
+    message: {
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Goal resumed.' }] }
+    }
+  })
+  const goalReply = messages.saveMessage({
+    sessionId,
+    nativeContextId: ctx.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Completed goal round 1.' }] }
+    }
+  })
+  expect(messages.hasContextModelInput(sessionId, ctx.id)).toBe(false)
+
+  // A following slash command or ordinary user prompt must not serialize visible product history into N.
+  expect(await readSessionHistory(sessionId, goalReply.id, ctx.id, true)).toBeUndefined()
+  const followup = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hi' }] } }
+  })
+  expect(await readSessionHistory(sessionId, followup.id, ctx.id)).toBeUndefined()
+})

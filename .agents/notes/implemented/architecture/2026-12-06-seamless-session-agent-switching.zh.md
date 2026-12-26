@@ -74,7 +74,7 @@ export type ExecutionPlan =
 
 ### 3. Pi Durable 按触发消息生成唯一 `requestId`（`cherry.context-sync:<userMessageId>`）
 
-更新 `packages/agent-runtime-pi-durable/src/runtime.ts` 与 `PiDurableRuntimeConnection` 中的 `initializeContext(text, requestId?)`，使按轮次触发的参考历史或增量同步写入使用：
+更新 `packages/agent-runtime-pi-durable/src/runtime.ts` 与 `PiDurableRuntimeConnection` 中的增量上下文写入（现为 `syncDelta(deltaId, text)`；参见 [seed 交接说明](../bug-fix/2026-12-27-context-seed-handoff-state.md)），使按轮次触发的增量同步写入使用：
 
 ```text
 requestId = `cherry.context-sync:${userMessageId}`

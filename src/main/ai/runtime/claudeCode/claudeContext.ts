@@ -64,8 +64,7 @@ export function prepareClaudeBranch(
       nativeThreadId: nativeId ?? uuid(),
       status: boundImmediately ? 'active' : 'pending',
       handoffCutoffMessageId: cutoff,
-      handoffStatus: cutoff ? 'pending' : 'none',
-      projectionState: cutoff || (opening && !nativeId) ? { referenceHistory: true } : undefined
+      handoffStatus: cutoff ? 'pending' : 'none'
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
