@@ -69,6 +69,10 @@ export function buildHostEndpointPreviews(params: {
     adapterFamily === 'github-copilot-openai-compatible' ||
     provider.id === 'copilot' ||
     provider.presetProviderId === 'copilot'
+  // AiHubMix is a per-model gateway: GPT models post to `/responses`, others to
+  // `/chat/completions` (`resolveAihubmixChatFamily`), so no static path is exact.
+  const isAihubmixGateway =
+    adapterFamily === 'aihubmix' || provider.id === 'aihubmix' || provider.presetProviderId === 'aihubmix'
   // Production matches these OAuth CLI providers by id and uses the raw
   // configured host (`buildCodexConfig`/`buildGrokCliConfig` in
   // `main/ai/provider/config.ts`): the shared version formatting in
@@ -152,7 +156,7 @@ export function buildHostEndpointPreviews(params: {
 
   const hostPreview = (() => {
     if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
-    if (isCopilotAdapter) return ''
+    if (isCopilotAdapter || isAihubmixGateway) return ''
     // Suppress here (not only in the `ApiHost` render gate) so no caller can
     // surface a preview this helper cannot derive exactly: Azure posts to
     // deployment URLs, the Vercel AI Gateway to `/language-model`, and Vertex
