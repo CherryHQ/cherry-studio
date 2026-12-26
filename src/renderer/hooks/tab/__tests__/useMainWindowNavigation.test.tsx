@@ -2,6 +2,8 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { Tab } from '@shared/data/cache/cacheValueTypes'
+
 const mocks = vi.hoisted(() => ({
   openTab: vi.fn(),
   setActiveTab: vi.fn(),
@@ -9,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   attachTab: vi.fn(),
   closeTabs: vi.fn(),
   activeTabId: 'legacy',
-  tabs: [] as Array<{ id: string; type: 'route' | 'miniapp'; url: string; title: string }>,
+  tabs: [] as Tab[],
   initData: null as
     | { kind: 'navigation'; to: string; requestId: number }
     | { kind: 'tab-attach'; tab: { id: string }; requestId: number }
@@ -63,6 +65,142 @@ afterEach(() => {
   mocks.activeTabId = 'legacy'
   mocks.initData = null
   mocks.ipcListeners.clear()
+})
+
+describe('scheduled task navigation', () => {
+  const tasks = '/app/scheduled-tasks'
+  const legacy = '/settings/scheduled-tasks'
+  const ordinary: Tab = { id: 'tasks', type: 'route', title: 'Tasks', url: tasks }
+  const pin: Tab = { ...ordinary, id: 'pin', isPinned: true, url: tasks + '?taskId=A&runId=r1' }
+  const settings: Tab = { id: 'settings', type: 'route', title: 'Settings', url: '/settings/provider' }
+
+  function navigate(to: string) {
+    mocks.ipcListeners.get('navigation.open_route_requested')!({ to })
+    expect(mocks.closeTabs).not.toHaveBeenCalled()
+  }
+
+  function expectTarget(url: string, taskId: string, runId?: string) {
+    const route = new URL(url, 'https://example.org')
+    expect(route.pathname).toBe(tasks)
+    expect(Object.fromEntries(route.searchParams)).toEqual(runId ? { taskId, runId } : { taskId })
+  }
+
+  it('reuses one tab across repeated notifications, run changes and a task without a run', () => {
+    mocks.tabs = [ordinary]
+    const { rerender } = render(<MainWindowNavigationHarness />)
+    function activate(path: string, taskId: string, runId?: string) {
+      navigate(legacy + path)
+      expect(mocks.openTab).not.toHaveBeenCalled()
+      expect(mocks.setActiveTab).toHaveBeenCalledExactlyOnceWith(ordinary.id)
+      mocks.activeTabId = mocks.setActiveTab.mock.calls[0][0]
+      mocks.tabs = [{ ...mocks.tabs[0], ...mocks.updateTab.mock.lastCall?.[1] }]
+      expectTarget(mocks.tabs[0].url, taskId, runId)
+      vi.clearAllMocks()
+      rerender(<MainWindowNavigationHarness />)
+    }
+    for (let i = 0; i < 3; i++) activate('/A?runId=r1', 'A', 'r1')
+    activate('/A?runId=r2', 'A', 'r2')
+    activate('/B%2F%2520?runId=r%2B3&notificationId=old', 'B/%20', 'r+3')
+    activate('/B%2F%2520', 'B/%20')
+  })
+
+  it.each([
+    [tasks + '?runId=r1&notificationId=old&taskId=A', '/A?runId=r1'],
+    [legacy + '/A?runId=r1', '/A?runId=r1'],
+    [tasks + '?taskId=A', '/A']
+  ])('only focuses a matching pin at %s even with an active ordinary tab', (url, detail) => {
+    mocks.tabs = [{ ...pin, url }, ordinary]
+    mocks.activeTabId = ordinary.id
+    render(<MainWindowNavigationHarness />)
+    navigate(legacy + detail)
+    expect(mocks.setActiveTab).toHaveBeenCalledExactlyOnceWith(pin.id)
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+    expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [pin.url, 'B', 'r1'],
+    [pin.url, 'A', 'r2'],
+    [pin.url, 'A', undefined],
+    [tasks + '?taskId=A', 'A', 'r1'],
+    [legacy + '/A?runId=r1', 'B', 'r1']
+  ] as const)('protects active pin %s when targeting %s with run %s', (url, taskId, runId) => {
+    mocks.tabs = [{ ...pin, url }, ordinary]
+    mocks.activeTabId = pin.id
+    render(<MainWindowNavigationHarness />)
+    navigate(legacy + '/' + taskId + (runId ? '?runId=' + runId : ''))
+    expect(mocks.updateTab).toHaveBeenCalledExactlyOnceWith(ordinary.id, expect.anything())
+    expectTarget(mocks.updateTab.mock.calls[0][1].url, taskId, runId)
+    expect(mocks.setActiveTab).toHaveBeenCalledExactlyOnceWith(ordinary.id)
+    expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it.each([pin, { ...settings, isPinned: true }])('opens one ordinary tab beside $url and reuses it', (pinned) => {
+    mocks.tabs = [pinned]
+    mocks.activeTabId = pinned.id
+    const { rerender } = render(<MainWindowNavigationHarness />)
+    navigate(legacy + '/B?runId=r3')
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith(expect.any(String))
+    const url = mocks.openTab.mock.calls[0][0]
+    expectTarget(url, 'B', 'r3')
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+    mocks.tabs = [pinned, { ...ordinary, url }]
+    mocks.activeTabId = ordinary.id
+    rerender(<MainWindowNavigationHarness />)
+    navigate(legacy + '/B?runId=r3')
+    expect(mocks.setActiveTab).toHaveBeenCalledExactlyOnceWith(ordinary.id)
+    expect(mocks.openTab).toHaveBeenCalledTimes(1)
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+  })
+
+  it.each([legacy + '/A', legacy, legacy + '/'])('converts dormant %s without taking over Settings', (url) => {
+    mocks.tabs = [settings, { ...settings, id: 'old', url, icon: 'settings', isDormant: true }]
+    mocks.activeTabId = settings.id
+    render(<MainWindowNavigationHarness />)
+    navigate(legacy + '/B?runId=%20')
+    expect(mocks.updateTab).toHaveBeenCalledExactlyOnceWith(
+      'old',
+      expect.objectContaining({
+        title: 'settings.scheduledTasks.title',
+        icon: undefined
+      })
+    )
+    expectTarget(mocks.updateTab.mock.calls[0][1].url, 'B')
+    expect(mocks.setActiveTab).toHaveBeenCalledExactlyOnceWith('old')
+    expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['tasks', 'tasks'],
+    ['settings', 'other']
+  ])('selects the active or first eligible task tab with %s active', (active, expected) => {
+    mocks.tabs = [settings, { ...ordinary, id: 'web', type: 'webview' }, { ...ordinary, id: 'other' }, ordinary]
+    mocks.activeTabId = active
+    render(<MainWindowNavigationHarness />)
+    navigate(legacy + '/B')
+    expect(mocks.updateTab).toHaveBeenCalledExactlyOnceWith(expected, expect.anything())
+    expectTarget(mocks.updateTab.mock.calls[0][1].url, 'B')
+    expect(mocks.setActiveTab).toHaveBeenCalledExactlyOnceWith(expected)
+    expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it('leaves ordinary canonical task links to default tab opening', () => {
+    mocks.tabs = [ordinary]
+    render(<MainWindowNavigationHarness />)
+    navigate(pin.url)
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith(pin.url)
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+  })
+
+  it.each([legacy, legacy + '/', legacy + '-other/A', legacy + '/A/extra', legacy + '/%ZZ'])(
+    'keeps %s on the Settings path',
+    (to) => {
+      mocks.tabs = [ordinary, settings]
+      render(<MainWindowNavigationHarness />)
+      navigate(to)
+      expect(mocks.updateTab).toHaveBeenCalledExactlyOnceWith(settings.id, expect.objectContaining({ url: to }))
+    }
+  )
 })
 
 describe('useMainWindowNavigation', () => {

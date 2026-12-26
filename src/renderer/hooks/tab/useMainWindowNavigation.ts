@@ -4,6 +4,7 @@ import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import {
   EXTENSIONS_ROUTE_PREFIX,
   isExtensionsPath,
@@ -17,6 +18,28 @@ import { useTabs } from './useTabs'
 
 function redirectLegacyCodePath(path: string): string {
   return path.replace(/^\/app\/code(?=\?|$)/, '/settings/local-agents')
+}
+
+const SCHEDULED_TASKS_PATH = '/app/scheduled-tasks'
+
+function parseScheduledTaskRoute(path: string) {
+  const route = parseAppRouteUrl(path)
+  if (!route) return null
+
+  const legacy = route.pathname !== SCHEDULED_TASKS_PATH
+  let taskId = route.searchParams.get('taskId')
+  if (legacy) {
+    const match = /^\/settings\/scheduled-tasks(?:\/([^/]*))?$/.exec(route.pathname)
+    if (!match) return null
+    try {
+      taskId = match[1] ? decodeURIComponent(match[1]) : null
+    } catch {
+      return null
+    }
+  }
+
+  const runId = route.searchParams.get('runId')
+  return { legacy, taskId, runId: runId?.trim() ? runId : null }
 }
 
 function useOpenSettingsRoute() {
@@ -105,8 +128,8 @@ function useMainRouteEventBridge(handleRoute: (path: string) => void) {
  *   re-attached (openTabInMainWindow rebuilt the window around it); same
  *   request-id dedupe, delivered to `attachTab`.
  *
- * Settings and Notes requests reuse their existing tab, as do bare Knowledge, Chat and Agents
- * requests; everything else goes through `openTab`'s exact-URL dedupe.
+ * Settings, Notes, Extensions, legacy task details and bare Knowledge, Chat and Agents requests
+ * reuse tabs. Other requests go through `openTab`'s exact-URL dedupe.
  */
 const BARE_REUSED_ROUTES: ReadonlySet<string> = new Set(['/app/knowledge', '/app/chat', '/app/agents'])
 
@@ -180,6 +203,45 @@ export function useMainWindowNavigation() {
   const handleRoute = useCallback(
     (requestedPath: string) => {
       const to = redirectLegacyExtensionsPath(redirectLegacyCodePath(requestedPath))
+      // Notifications use the old detail route. Resolve it before Settings can claim an unrelated tab.
+      const task = parseScheduledTaskRoute(to)
+      if (task?.legacy && task.taskId) {
+        let candidate: { id: string; legacy: boolean; matches: boolean } | undefined
+        for (const tab of tabs) {
+          if (tab.type !== 'route') continue
+          const current = parseScheduledTaskRoute(tab.url)
+          if (!current) continue
+          const matches = current.taskId === task.taskId && current.runId === task.runId
+          if (tab.isPinned) {
+            if (matches) {
+              setActiveTab(tab.id)
+              return
+            }
+            continue
+          }
+          if (!candidate || tab.id === activeTabId) {
+            candidate = { id: tab.id, legacy: current.legacy, matches }
+          }
+        }
+
+        const search = new URLSearchParams({ taskId: task.taskId })
+        if (task.runId) search.set('runId', task.runId)
+        const url = `${SCHEDULED_TASKS_PATH}?${search}`
+        if (!candidate) {
+          openTab(url)
+          return
+        }
+        if (candidate.legacy || !candidate.matches) {
+          updateTab(candidate.id, {
+            url,
+            lastAccessTime: Date.now(),
+            ...(candidate.legacy && { title: getDefaultRouteTitle(url), icon: undefined })
+          })
+        }
+        setActiveTab(candidate.id)
+        return
+      }
+
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
       } else if (isExtensionsPath(to)) {
