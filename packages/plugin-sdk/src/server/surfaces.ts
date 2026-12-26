@@ -57,6 +57,8 @@ export type SurfacePageAction =
   | { readonly kind: 'command'; readonly preview: string; run(signal: AbortSignal): Promise<void> }
 
 export interface SurfaceProvider {
+  /** An explicit, verified selection may update the plugin's session history. Reads never do. */
+  rememberSelection?(sessionId: string, account: string, action: SurfaceAction, signal: AbortSignal): Promise<void>
   /** Validate untrusted intent against the issued model without performing the write. */
   preparePageAction?(
     request: SurfacePageRequest,

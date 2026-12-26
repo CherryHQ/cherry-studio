@@ -263,6 +263,21 @@ it('refuses the entire declaration when a referenced page is missing from the ve
   expect(() => new SurfacePublication(provider, new Map())).toThrow(/Missing packaged page/)
 })
 
+it('records only an explicit selection with its issuing session and account and never replays it when reopening', async () => {
+  const { provider, publication, account } = fixture()
+  const save = vi.fn()
+  provider.rememberSelection = save
+  const reading = await publication.read(windowA, scope, signal)
+  await expect(publication.select(windowB, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  expect(save).not.toHaveBeenCalled()
+  const token = await publication.select(windowA, reading.revision, 'pr-42', signal)
+  expect(save).toHaveBeenCalledWith(scope.sessionId, 'alice', snapshot(42).actions[0], expect.any(AbortSignal))
+  await publication.openPage('a', { kind: 'selection', scope, token }, signal)
+  account('bob')
+  await expect(publication.select(windowA, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  expect(save).toHaveBeenCalledOnce()
+})
+
 it('keeps the last selection across locale changes even if an older request finishes later', async () => {
   const { publication, provider } = fixture()
   const localized = { ...scope, locale: 'zh-cn' }

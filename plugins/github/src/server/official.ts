@@ -13,17 +13,24 @@ export default defineServerPlugin({
   ...definition,
   setup(ctx) {
     definition.setup(ctx, (adapter) => {
-      ctx.registerSurfaces(
-        createReviewSurfaces(
-          adapter,
-          async (session, account) => {
-            const record = await ctx.storage.entity.get('session', session, 'review', 'last')
-            const saved = savedReview.safeParse(record?.value)
-            return saved.success && saved.data.account === account ? [saved.data.target] : []
-          },
-          __GITHUB_LABELS__
-        )
+      const surfaces = createReviewSurfaces(
+        adapter,
+        async (session, account) => {
+          const record = await ctx.storage.entity.get('session', session, 'review', 'last')
+          const saved = savedReview.safeParse(record?.value)
+          return saved.success && saved.data.account === account ? [saved.data.target] : []
+        },
+        __GITHUB_LABELS__
       )
+      ctx.registerSurfaces({
+        ...surfaces,
+        async rememberSelection(session, account, action, signal) {
+          if (action.route !== 'detail') return
+          const target = reviewTarget.parse(action.target)
+          signal.throwIfAborted()
+          await ctx.storage.entity.set('session', session, 'review', 'last', { account, target })
+        }
+      })
     })
   }
 })

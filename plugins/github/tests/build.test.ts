@@ -113,3 +113,32 @@ it('preserves GitHub actions and Agent context preferences in the built server',
   inject = false
   expect(await context()).toBeNull()
 })
+
+it('writes only a validated review target for the issuing session to official plugin storage', async () => {
+  const server = await load()
+  const registerSurfaces = vi.fn()
+  const set = vi.fn()
+  await server.setup({
+    system: {},
+    paths: {},
+    storage: { entity: { set } },
+    registerRpcRouter: vi.fn(),
+    registerSurfaces,
+    hooks: { tap: vi.fn() }
+  })
+  const { rememberSelection } = registerSurfaces.mock.calls[0][0]
+  const target = { host: 'github.com', owner: 'CherryHQ', repo: 'studio', number: 42 }
+  const signal = new AbortController().signal
+  await rememberSelection('s', 'github.com::alice', { route: 'detail', target }, signal)
+  expect(set).toHaveBeenCalledExactlyOnceWith('session', 's', 'review', 'last', {
+    account: 'github.com::alice',
+    target
+  })
+  await expect(
+    rememberSelection('s', 'github.com::alice', { route: 'detail', target: { ...target, number: -1 } }, signal)
+  ).rejects.toThrow()
+  await expect(
+    rememberSelection('s', 'github.com::alice', { route: 'detail', target }, AbortSignal.abort())
+  ).rejects.toThrow()
+  expect(set).toHaveBeenCalledOnce()
+})
