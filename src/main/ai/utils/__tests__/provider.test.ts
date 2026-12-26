@@ -247,4 +247,15 @@ describe('routeToEndpoint', () => {
       endpoint: 'predict'
     })
   })
+
+  it('handles trailing slash before # and requires a segment boundary before endpoint name (#30331)', () => {
+    expect(routeToEndpoint('https://api.deepseek.com/v1/chat/completions/#')).toEqual({
+      baseURL: 'https://api.deepseek.com/v1',
+      endpoint: 'chat/completions'
+    })
+    expect(routeToEndpoint('https://api.example.com/my-chat/completions#')).toEqual({
+      baseURL: 'https://api.example.com/my-chat/completions',
+      endpoint: ''
+    })
+  })
 })

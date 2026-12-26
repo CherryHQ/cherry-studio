@@ -3,7 +3,7 @@ import { trim } from 'es-toolkit/compat'
 import { formatApiHost, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig } from '@shared/data/types/provider'
-import { withoutTrailingSlash } from '@shared/utils/api'
+import { isWithTrailingSharp, routeToEndpoint, withoutTrailingSlash } from '@shared/utils/api'
 
 export const CUSTOM_PROVIDER_TEXT_ENDPOINTS = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -94,9 +94,20 @@ export function buildCustomProviderEndpointPreview(baseUrl: string, endpointType
           // `src/main/ai/provider/config.ts` and the Settings preview).
           'https://generativelanguage.googleapis.com/v1beta/openai'
         : formatApiHost(value)
-  // Mirror production (`routeToEndpoint`): every trailing slash is stripped
-  // before the SDK appends its path, so repeated slashes don't double up.
-  return `${formattedHost.replace(/\/+$/, '')}${ENDPOINT_PATHS[endpointType]}`
+  // Mirror production (`routeToEndpoint`): every trailing slash is stripped and
+  // `#`-terminated full endpoint URLs are split before the SDK appends its path.
+  const normalizedHost = formattedHost.replace(/\/+$/, '')
+  const routed =
+    isWithTrailingSharp(value) && normalizedHost
+      ? routeToEndpoint(`${normalizedHost}#`)
+      : { baseURL: normalizedHost, endpoint: '' }
+  if (
+    endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT &&
+    (routed.endpoint === 'generateContent' || routed.endpoint === 'streamGenerateContent')
+  ) {
+    return normalizedHost
+  }
+  return `${routed.baseURL}${ENDPOINT_PATHS[endpointType]}`
 }
 
 export function findInvalidCustomProviderCreationUrl(

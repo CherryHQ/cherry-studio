@@ -108,6 +108,42 @@ describe('custom provider creation', () => {
     ).toBe('https://api.example.com/custom/v2/chat/completions')
   })
 
+  it.each([
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/v1/chat/completions#',
+      'https://api.deepseek.com/v1/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/chat/completions#',
+      'https://api.deepseek.com/chat/completions'
+    ],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, 'https://api.openai.com/v1/responses#', 'https://api.openai.com/v1/responses'],
+    [
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      'https://api.anthropic.com/v1/messages#',
+      'https://api.anthropic.com/v1/messages'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+      'https://open.cherryin.net/v1/images/generations#',
+      'https://open.cherryin.net/v1/images/generations'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+      'https://open.cherryin.net/v1/images/edits#',
+      'https://open.cherryin.net/v1/images/edits'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.example.com/custom#',
+      'https://api.example.com/custom/chat/completions'
+    ]
+  ] as const)('does not duplicate %s when custom URL ends with # (%s) (#30331)', (endpointType, url, expected) => {
+    expect(buildCustomProviderEndpointPreview(url, endpointType)).toBe(expected)
+  })
+
   it('requires at least one text endpoint even when an image endpoint is configured', () => {
     expect(
       findInvalidCustomProviderCreationUrl({
