@@ -72,7 +72,9 @@ export async function currentProjectWork(
 export async function discoverProject(model: PersonalAssistantModel, turn: MockChatRequest, name: string) {
   const input_id = modelInputId(inspectRequest(turn).currentUserText)
   const { catalog, request } = await currentProjectWork(model, turn, input_id)
-  const target = catalog.workspaces.find((row) => row.name === name && row.project === 'active')
+  const target = catalog.workspaces.find(
+    (row) => row.name === name && (row.project === undefined || row.project === 'active')
+  )
   if (!target) throw new Error(`Project was not discoverable: ${name}`)
   return { request, input_id, workspace_id: target.workspace_id }
 }

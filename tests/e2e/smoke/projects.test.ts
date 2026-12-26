@@ -10,11 +10,13 @@ import { selectConversationListOption, selectSidebarApp } from '../regression/he
 import { expect } from './fixtures/electron.fixture'
 import {
   assertOriginalBranch,
+  answerStatus,
   assistantBinding,
   card,
   conversation,
   expectDelegationSettled,
   expectWorkerInput,
+  finishDelegation,
   openAssistant,
   openSecond,
   privateText,
@@ -354,8 +356,7 @@ test('a Work project rename invalidates stale PA edits without replacing the wor
   }
   await create.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(create).toBeHidden()
-  const group = view.getByRole('listbox').getByRole('button', { name, exact: true })
-  await expect(group).toBeVisible()
+  await expect(view.getByRole('listbox').getByRole('button', { name, exact: true })).toBeVisible()
   const current = await page.evaluate(() =>
     window.api.dataApi.request({ id: 'workspace-control', method: 'GET', path: '/agent-workspaces' })
   )
@@ -370,25 +371,34 @@ test('a Work project rename invalidates stale PA edits without replacing the wor
   expect(await scopes(page)).toEqual([])
   const other = await openSecond(desktop.first)
 
-  const enabled = await page.evaluate(
-    (workspaceId) =>
-      window.api.dataApi.request({
-        id: 'smoke-enable-project',
-        method: 'POST',
-        path: '/pa/projects',
-        body: { workspaceId }
-      }),
-    workspaceId
-  )
-  expect(enabled).toMatchObject({
-    status: 201,
-    data: { workspaceId, name, revision: 1, binding: 'unbound', managed: false }
-  })
-  expect(await scopes(other)).toMatchObject([{ workspaceId, revision: 1 }])
   await selectSidebarApp(page, 'Work')
-  await group.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Project settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings', exact: true })
+  const instructions = settings.getByRole('textbox', { name: 'Project instructions', exact: true })
+  const openSettings = async (projectName: string) => {
+    await view.getByRole('listbox').getByRole('button', { name: projectName, exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Project settings', exact: true }).click()
+    await expect(instructions).toBeEditable()
+  }
+  const save = async () => {
+    await settings.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(settings).toBeHidden()
+  }
+  await openSettings(name)
+  await instructions.fill('Discard this draft')
+  await settings.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(settings).toBeHidden()
+  expect(await scopes(other)).toEqual([])
+  await openSettings(name)
+  await expect(instructions).toHaveValue('')
+  const rule = 'Report meeting decisions first.'
+  await instructions.fill(rule)
+  await save()
+  expect(await scopes(other)).toMatchObject([
+    { workspaceId, name, revision: 1, instructions: rule, binding: 'unbound', managed: false }
+  ])
+  expect(projectSessions(workspaceId)).toEqual([])
+  await openSettings(name)
+  await expect(instructions).toHaveValue(rule)
   const field = settings.getByRole('textbox', { name: 'Project name', exact: true })
   const renamed = 'Editorial meetings'
   await field.fill(renamed)
@@ -406,18 +416,132 @@ test('a Work project rename invalidates stale PA edits without replacing the wor
     data: { revision: 3, name: draft }
   })
   await expect(view.getByRole('listbox').getByRole('button', { name: draft, exact: true })).toBeVisible()
-  expect(await updateProject(page, workspaceId, { expectedRevision: 3, state: 'paused' })).toMatchObject({
-    status: 200,
-    data: { revision: 4, state: 'paused' }
-  })
+  await openSettings(draft)
+  await settings.getByRole('button', { name: 'Pause', exact: true }).click()
+  await save()
+  expect(await scopes(other)).toMatchObject([{ revision: 4, state: 'paused' }])
   expect(await ensureProject(other, workspaceId)).toMatchObject({ status: 423, error: { code: 'RESOURCE_LOCKED' } })
-  expect(await updateProject(other, workspaceId, { expectedRevision: 4, state: 'active' })).toMatchObject({
-    status: 200
-  })
+  await openSettings(draft)
+  await settings.getByRole('button', { name: 'Resume', exact: true }).click()
+  await save()
   expect(await scopes(page)).toMatchObject([{ revision: 5, name: draft, state: 'active' }])
   expect(projectSessions(workspaceId)).toEqual([])
   expect(await ordinarySessions(page, [ordinaryId])).toEqual([{ id: ordinaryId }])
+  const reminder = 'Review the weekly decisions.'
+  await createProjectReminder(other, desktop.model, { name: draft }, reminder)
+  const [plan] = await projectPlans(page, workspaceId)
+  expect(plan).toMatchObject({ instruction: reminder, state: 'active' })
+  expect(projectSessions(workspaceId)).toHaveLength(1)
+  const projectButton = view.getByRole('listbox').getByRole('button', { name: draft, exact: true })
+  await projectButton.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete project', exact: true }).click()
+  const deletion = page.getByRole('dialog', { name: 'Delete project', exact: true })
+  await expect(deletion.getByText('Affected work items (0) · Plans to delete (1)', { exact: true })).toBeVisible()
+  await deletion.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(deletion).toBeHidden()
+  await expect(projectButton).toHaveCount(0)
+  expect(await scopes(other)).toEqual([])
+  expect(projectSessions(workspaceId)).toEqual([])
+  expect(await ordinarySessions(page, [ordinaryId])).toEqual([])
+  expect(await realpath(folder)).toBeTruthy()
+  await other.close()
+  const reopened = await desktop.restart()
+  expect(await scopes(reopened)).toEqual([])
+  await openPlans(reopened)
+  await expect(planCard(reopened, reminder)).toHaveCount(0)
   expect(desktop.model.unexpectedRequests()).toBe(0)
+})
+
+async function registerWorkspace(page: Page, name: string) {
+  const path = join(ownedProfile(), name)
+  await mkdir(path)
+  const registered = await page.evaluate((input) => window.api.ipcApi.request('ai.agent.workspace.register', input), {
+    path,
+    name
+  })
+  const { data } = z
+    .object({ ok: z.literal(true), data: z.object({ id: z.string(), name: z.literal(name) }) })
+    .parse(registered)
+  return { name, workspaceId: data.id }
+}
+
+async function removeWorkspace(page: Page, workspaceId: string) {
+  const result = await page.evaluate(
+    (id) => window.api.ipcApi.request('ai.agent.workspace.delete', { workspaceId: id }),
+    workspaceId
+  )
+  expect(result).toMatchObject({ ok: true })
+}
+
+test('keeps the delivered file after deleting a direct worker workspace and restarting', async ({ desktop }) => {
+  const {
+    first: { page },
+    model
+  } = desktop
+  await openAssistant(page)
+  const workspace = await registerWorkspace(page, 'Direct release')
+  const prompt = 'Prepare a report in Direct release.'
+  await send(page, prompt)
+  const turn = await model.user('read the request', prompt)
+  const { request, input_id, workspace_id } = await discoverProject(model, turn, workspace.name)
+  expect(workspace_id).toBe(workspace.workspaceId)
+  const assignment = model.call(request, 'assign without a project coordinator', paTools.dispatch, {
+    input_id,
+    workspace_id,
+    title,
+    message: prompt
+  })
+  const worker = await workerRequest(model, prompt)
+  const accepted = await finishDelegation(model, assignment)
+  const report = { name: 'delivered.md', visible: 'The draft is ready.' }
+  await writeResult(model, worker, report)
+  const answer = await publish(page, model, await receiptResult(model, report.name, 'The report is attached.'))
+  const delivered = async (win: Page) => (await conversation(win)).entries.find((row) => row.id === answer)?.attachments
+  const files = await delivered(page)
+  expect(files).toMatchObject([{ name: report.name }])
+  expect(await scopes(page)).toEqual([])
+  await removeWorkspace(page, workspace_id)
+  expect(await delivered(page)).toEqual(files)
+  const reopened = await desktop.restart()
+  expect(await delivered(reopened)).toEqual(files)
+  expect((await conversation(reopened)).work).toMatchObject([
+    { workRef: accepted.work_id, status: 'completed', blocker: 'unavailable' }
+  ])
+  await expect(card(reopened, accepted.work_id).getByRole('button', { name: 'Continue Editing' })).toHaveCount(0)
+  await surface(reopened).getByRole('button', { name: report.name, exact: true }).click()
+  await expect(
+    uiLocator(reopened, 'file-preview.view').filter({ visible: true }).getByText(report.visible, { exact: true })
+  ).toBeVisible()
+})
+
+test('deleting a workspace cancels its first active project assignment and leaves global PA usable', async ({
+  desktop
+}) => {
+  const {
+    first: { page },
+    model
+  } = desktop
+  await openAssistant(page)
+  const workspace = await registerWorkspace(page, 'Editorial tasks')
+  expect(await scopes(page)).toEqual([])
+  const { worker, work } = await delegateProject(
+    page,
+    model,
+    workspace,
+    'Coordinate the Editorial tasks project.',
+    'coordinator'
+  )
+  expect(await scopes(page)).toMatchObject([{ workspaceId: workspace.workspaceId, binding: 'bound' }])
+  await removeWorkspace(page, workspace.workspaceId)
+  await worker.closed
+  expect(await scopes(page)).toEqual([])
+  expect((await conversation(page)).work).toMatchObject([
+    { workRef: work.workRef, status: 'cancelled', blocker: 'unavailable' }
+  ])
+  expect(projectSessions(workspace.workspaceId)).toEqual([])
+  const reopened = await desktop.restart()
+  await answerStatus(reopened, model, 'Are you available?', 'Yes.')
+  expect(model.unexpectedRequests()).toBe(0)
 })
 
 test('recovers queued project requests in order after a PA crash', async ({ desktop }) => {
@@ -700,10 +824,12 @@ for (const awareness of ['next_turn', 'wake'] as const) {
 
 async function checkReminderAwareness(page: Page, model: PersonalAssistantModel, awareness: 'next_turn' | 'wake') {
   await openAssistant(page)
-  const project = await createProject(page, 'North operations')
-  const other = await createProject(page, 'South operations')
+  const project = await registerWorkspace(page, 'North operations')
+  const other = await registerWorkspace(page, 'South operations')
+  expect(await scopes(page)).toEqual([])
   const reminder = 'Review the North reminders.'
   await createProjectReminder(page, model, project, reminder, awareness)
+  expect(await scopes(page)).toMatchObject([{ workspaceId: project.workspaceId, binding: 'bound' }])
   const [plan] = await projectPlans(page, project.workspaceId)
   expect(plan.instruction).toBe(reminder)
   const rows = () =>
