@@ -42,6 +42,7 @@ import {
   withAgentContext,
   wrapAgentSessionDeliveryContent
 } from '@main/ai/runtime/agentUserContent'
+import { STANDARD_NATIVE_IMAGE_MIME_TYPES } from '@main/ai/runtime/aiSdk'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { probeReadable } from '@main/utils/file'
@@ -1162,13 +1163,15 @@ async function materializeUserContent(
   const firstPartyFileParts = parts.filter(
     (part): part is FileUIPart => part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId)
   )
-  const firstPartyImageParts = firstPartyFileParts.filter(isImageFilePart)
-  const firstPartyPathParts = firstPartyFileParts.filter((part) => !isImageFilePart(part))
+  const shouldRouteFirstPartyImage = (part: FileUIPart): boolean =>
+    isImageFilePart(part) && (!supportsImages || canBeClaudeImage(part))
+  const firstPartyImageParts = firstPartyFileParts.filter(shouldRouteFirstPartyImage)
+  const firstPartyPathParts = firstPartyFileParts.filter((part) => !shouldRouteFirstPartyImage(part))
   const routedParts = parts.filter(
     (part) =>
       part.type === 'text' ||
       isScheduledRunReportPart(part) ||
-      (part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId) && isImageFilePart(part))
+      (part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId) && shouldRouteFirstPartyImage(part))
   )
   const externalFileParts = parts.filter(
     (part): part is FileUIPart => part.type === 'file' && !readCherryMeta(part)?.fileEntryId
@@ -1189,10 +1192,15 @@ async function materializeUserContent(
     const attachments = supportsAttachmentReads ? turnAttachments : collectFileAttachments([userMessage])
     const [prepared] = await prepareChatMessages([userMessage], {
       attachments,
-      nativeSupport: { image: supportsImages, pdf: false, audio: false, video: false },
+      nativeSupport: {
+        image: supportsImages,
+        imageMimeTypes: STANDARD_NATIVE_IMAGE_MIME_TYPES,
+        pdf: false,
+        audio: false,
+        video: false
+      },
       isToolCapable: supportsAttachmentReads,
-      // An unlisted-extension image (AVIF/HEIC — accepted wildcard on the agent surface) must
-      // stay a file part so the local-path fallback below still holds its file reference.
+      // Keep unroutable image parts (unlisted ext, failed inline, or unreadable OCR) for local-path fallback.
       keepUnroutableFileParts: true
     })
     preparedParts = prepared.parts
@@ -1354,11 +1362,15 @@ function isImageFilePart(part: FileUIPart): boolean {
 function canBeClaudeImage(part: FileUIPart): boolean {
   const inlineType = part.url?.startsWith('data:') ? parseDataUrl(part.url)?.mediaType : undefined
   const mediaType = (inlineType ?? part.mediaType)?.toLowerCase()
-  if (!mediaType || mediaType === 'application/octet-stream') return true
-  if (mediaType.startsWith('image/')) return toClaudeImageMediaType(mediaType) !== null
-
   const filename = part.filename?.toLowerCase()
   const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
+  if (!mediaType || mediaType === 'application/octet-stream') {
+    const hasImageExt = imageExts.some((extension) => filename?.endsWith(extension) || url?.endsWith(extension))
+    if (!hasImageExt) return true
+  } else if (mediaType.startsWith('image/')) {
+    return toClaudeImageMediaType(mediaType) !== null
+  }
+
   return ['.jpg', '.jpeg', '.png', '.gif', '.webp'].some(
     (extension) => filename?.endsWith(extension) || url?.endsWith(extension)
   )

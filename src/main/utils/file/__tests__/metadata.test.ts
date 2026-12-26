@@ -69,6 +69,16 @@ describe('getFileType', () => {
     await writeFile(f, TEXT_SAMPLE)
     expect(await getFileType(f as AbsoluteFilePath)).toBe('image')
   })
+
+  it('still classifies ambiguous plain-text .mid and .asf files as text by content', async () => {
+    const mid = path.join(tmp, 'cities.mid')
+    await writeFile(mid, '"Place 1","10 Main St",Springfield,10001\n"Place 2","20 Main St",Springfield,10002\n')
+    expect(await getFileType(mid as AbsoluteFilePath)).toBe('text')
+
+    const asf = path.join(tmp, '01.asf')
+    await writeFile(asf, '#!OML:ASF V01.03\n:Units\n  angle deg\n:Root\n  order TXTYTZ\n')
+    expect(await getFileType(asf as AbsoluteFilePath)).toBe('text')
+  })
 })
 
 describe('isTextByContent', () => {

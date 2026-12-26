@@ -281,14 +281,14 @@ describe('prepareChatMessages — routing', () => {
     expect(resolveMock).not.toHaveBeenCalled()
   })
 
-  // An AVIF/HEIC image is accepted wildcard-style on the agent surface, yet no ext list
-  // classifies it — the note above would drop the only usable reference to the file.
+  // An image MIME whose extension no catalog lists (GIMP's xcf) is accepted wildcard-style
+  // on the agent surface — the note above would drop the only usable reference to the file.
   it('keeps an unlisted-extension attachment as a file part for a path-forwarding caller', async () => {
-    getByIdMock.mockResolvedValueOnce({ ext: 'avif' })
-    const part = fileWithEntry('e1', 'photo.avif', 'image/avif')
+    getByIdMock.mockResolvedValueOnce({ ext: 'xcf' })
+    const part = fileWithEntry('e1', 'design.xcf', 'image/x-xcf')
 
     const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
-      attachments: [{ fileEntryId: 'e1', handle: 'photo.avif', displayName: 'photo.avif' }],
+      attachments: [{ fileEntryId: 'e1', handle: 'design.xcf', displayName: 'design.xcf' }],
       nativeSupport: ALL,
       isToolCapable: true,
       keepUnroutableFileParts: true
@@ -296,6 +296,38 @@ describe('prepareChatMessages — routing', () => {
 
     expect(out.parts).toEqual([part])
     expect(extractMock).not.toHaveBeenCalled()
+    expect(resolveMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['empty', 'avif', (): Promise<string> => Promise.resolve('   ')],
+    ['failed', 'heic', (): Promise<string> => Promise.reject(new Error('no processor configured'))]
+  ] as const)('keeps a %s-OCR image as a file part for a path-forwarding caller', async (_kind, ext, ocr) => {
+    getByIdMock.mockResolvedValueOnce({ ext })
+    ocrMock.mockImplementationOnce(ocr)
+    const part = fileWithEntry('e1', `photo.${ext}`, `image/${ext}`)
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'e1', handle: `photo.${ext}`, displayName: `photo.${ext}` }],
+      nativeSupport: NONE,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    expect(out.parts).toEqual([part])
+  })
+
+  it('preserves ordinary-chat empty-OCR omission note and failed-OCR error for newly catalogued images', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'avif' })
+    ocrMock.mockResolvedValueOnce('   ')
+    const [omitted] = await run([fileWithEntry('e1', 'photo.avif', 'image/avif')], NONE)
+    expect(textOf(omitted.parts)[0]).toContain('omitted: this model does not accept image input')
+
+    getByIdMock.mockResolvedValueOnce({ ext: 'heic' })
+    ocrMock.mockRejectedValueOnce(new Error('ocr offline'))
+    await expect(run([fileWithEntry('e1', 'photo.heic', 'image/heic')], NONE)).rejects.toMatchObject({
+      name: 'NonVisionImageOcrError'
+    })
   })
 
   it('degrades a native file to a note when materialization returns null', async () => {
@@ -303,6 +335,21 @@ describe('prepareChatMessages — routing', () => {
     resolveMock.mockResolvedValueOnce(null)
     const [out] = await run([fileWithEntry('e1', 'a.png', 'image/png')], ALL)
     expect(out.parts.filter((p) => p.type === 'file')).toHaveLength(0)
+  })
+
+  it('keeps a native image whose materialization failed as a file part for a path-forwarding caller', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'tiff' })
+    resolveMock.mockResolvedValueOnce(null)
+    const part = fileWithEntry('e1', 'scan.tiff', 'image/tiff')
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'e1', handle: 'scan.tiff', displayName: 'scan.tiff' }],
+      nativeSupport: { image: true, pdf: false, audio: false, video: false },
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    expect(out.parts).toEqual([part])
   })
 
   it('caps long text with a read_file pointer for tool models', async () => {

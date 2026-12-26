@@ -133,10 +133,9 @@ export interface PrepareChatContext {
   /** Shared token pool for inlined text. Absent → every file gets the flat page size. */
   budget?: AttachmentBudget
   /**
-   * Path-forwarding caller (agent runtime): keep a first-party part whose extension is
-   * unlisted (`FILE_TYPE.OTHER` — e.g. an AVIF/HEIC image) as a file part instead of
-   * replacing it with an unsupported-type note, so the caller's local-path fallback still
-   * has the file reference.
+   * Path-forwarding caller (agent runtime): keep a first-party part that routing cannot turn into
+   * model input (failed native materialization, unlisted `FILE_TYPE.OTHER`, or non-vision image
+   * whose OCR fails or yields no text) so the caller's local-path fallback keeps the file reference.
    */
   keepUnroutableFileParts?: boolean
   signal?: AbortSignal
@@ -230,7 +229,9 @@ async function prepareChatMessage<T extends UIMessage>(
   const kept: UIMessage['parts'] = []
   const composerFileTokenIds = collectComposerFileTokenIds(message)
   const inlineNative = async (part: FileUIPart): Promise<boolean> => {
-    const inlined = await materializeNativeFilePart(part)
+    const inlined = await materializeNativeFilePart(part, {
+      supportedImageMimeTypes: ctx.nativeSupport.imageMimeTypes
+    })
     if (!inlined) return false
     kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
     return true
@@ -247,7 +248,9 @@ async function prepareChatMessage<T extends UIMessage>(
       // Legacy / gateway part — eager materialization, but do not let media
       // bypass the native-support gate applied to first-party attachments.
       const name = part.filename ?? 'file'
-      const inlined = await materializeNativeFilePart(part)
+      const inlined = await materializeNativeFilePart(part, {
+        supportedImageMimeTypes: ctx.nativeSupport.imageMimeTypes
+      })
       if (!inlined) {
         logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
         kept.push(noteOf(name))
@@ -289,7 +292,7 @@ async function prepareChatMessage<T extends UIMessage>(
       if (isNative(bareExt, fileType, ctx.nativeSupport)) {
         if (!(await inlineNative(part))) {
           logger.warn('Native file materialization failed; degrading to note', { messageId: message.id, displayName })
-          kept.push(noteOf(handle))
+          kept.push(ctx.keepUnroutableFileParts ? part : noteOf(handle))
         }
         continue
       }
@@ -308,6 +311,10 @@ async function prepareChatMessage<T extends UIMessage>(
             displayName,
             fileEntryId
           })
+          if (ctx.keepUnroutableFileParts) {
+            kept.push(part)
+            continue
+          }
           kept.push({
             type: 'text',
             text: `[image attachment "${handle}" omitted: this model does not accept image input]`
@@ -321,6 +328,10 @@ async function prepareChatMessage<T extends UIMessage>(
             fileEntryId,
             reason: outcome.reason
           })
+          if (ctx.keepUnroutableFileParts) {
+            kept.push(part)
+            continue
+          }
           throw new NonVisionImageOcrError(outcome)
         }
         defer(kept, pending, handle, outcome.text)

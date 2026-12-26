@@ -26,6 +26,7 @@ import { popup } from '@renderer/services/popup'
 import { showRecycleBinBatchUndo } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
+import { isBrowserPreviewableImageExt } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { isMac } from '@renderer/utils/platform'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
@@ -188,7 +189,7 @@ function toFileItem(
       ...base,
       ...originFields,
       type,
-      previewUrl: imagePath ? toSafeFileUrl(imagePath, entry.ext) : undefined
+      previewUrl: imagePath && isBrowserPreviewableImageExt(entry.ext) ? toSafeFileUrl(imagePath, entry.ext) : undefined
     }
   }
 
@@ -426,14 +427,15 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
   const handleOpen = useCallback(
     (file: FileItem) => {
+      const canPreviewImage = file.type === 'image' && isBrowserPreviewableImageExt(file.format)
       const imageRequestToken = ++imageRequestTokenRef.current
-      if (file.type !== 'image' && onEntryIdChange) {
+      if (!canPreviewImage && onEntryIdChange) {
         onEntryIdChange(file.id)
         return
       }
 
-      const requestRef = file.type === 'image' ? imageRequestTokenRef : openRequestTokenRef
-      const requestToken = file.type === 'image' ? imageRequestToken : ++openRequestTokenRef.current
+      const requestRef = canPreviewImage ? imageRequestTokenRef : openRequestTokenRef
+      const requestToken = canPreviewImage ? imageRequestToken : ++openRequestTokenRef.current
       void ipcApi
         .request('file.batch_get_physical_paths', { ids: [file.id] })
         .then((physicalPaths) => {
@@ -441,7 +443,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           const filePath = physicalPaths[file.id]
           if (!filePath) throw new Error(`Physical path is unavailable for file ${file.id}`)
           const normalizedPath = normalizeFilePreviewPath(filePath)
-          if (file.type === 'image') {
+          if (canPreviewImage) {
             void ImagePreviewService.show(toSafeFileUrl(normalizedPath, file.format)).catch((error: unknown) => {
               const normalized = error instanceof Error ? error : new Error(String(error))
               logger.error('Failed to open image preview', normalized)

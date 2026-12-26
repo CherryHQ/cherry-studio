@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 
+import { transcodeToPng } from '@main/utils/image'
 import type { FileInfo } from '@shared/types/file'
 
 import type { DocumentToMarkdownHandlerOutput, ImageToTextHandlerOutput } from '../types'
@@ -21,7 +22,10 @@ const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   '.gif': 'image/gif',
   '.bmp': 'image/bmp',
   '.tif': 'image/tiff',
-  '.tiff': 'image/tiff'
+  '.tiff': 'image/tiff',
+  '.avif': 'image/avif',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif'
 }
 
 export async function prepareDocumentPayload(context: PreparedMistralContext): Promise<MistralImageDocument> {
@@ -60,10 +64,6 @@ export function buildTextExtractionResult(response: MistralOcrResponse): ImageTo
     .filter(Boolean)
     .join('\n\n')
     .trim()
-
-  if (!markdown) {
-    throw new Error('Mistral OCR returned empty markdown content')
-  }
 
   return {
     kind: 'text',
@@ -146,11 +146,15 @@ async function createImageDataUrl(file: FileInfo): Promise<string> {
   const filePath = file.path
   const extension = file.ext ? `.${file.ext.toLowerCase()}` : ''
   const mime = IMAGE_MIME_BY_EXTENSION[extension]
-
-  if (!mime) {
-    throw new Error(`Unsupported image type for Mistral OCR: ${extension || file.ext}`)
+  const buffer = await fs.readFile(filePath)
+  if (mime) {
+    return `data:${mime};base64,${buffer.toString('base64')}`
   }
 
-  const buffer = await fs.readFile(filePath)
-  return `data:${mime};base64,${buffer.toString('base64')}`
+  // Transcode locally decodable formats outside Mistral's MIME map (e.g. APNG) to PNG.
+  try {
+    return `data:image/png;base64,${Buffer.from(await transcodeToPng(buffer)).toString('base64')}`
+  } catch (error) {
+    throw new Error(`Unsupported image type for Mistral OCR: ${extension || file.ext}`, { cause: error })
+  }
 }

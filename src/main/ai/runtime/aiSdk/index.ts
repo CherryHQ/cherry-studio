@@ -9,7 +9,11 @@ export type { AgentLoopHooks } from './loop/types'
 export { mergeUsage, ZERO_USAGE } from './observers/usage'
 export { buildAgentParams } from './params/buildAgentParams'
 export type { RequestFeature } from './params/feature'
-export type { NativeFileSupport } from './params/nativeFileSupport'
+export {
+  GEMINI_NATIVE_IMAGE_MIME_TYPES,
+  type NativeFileSupport,
+  STANDARD_NATIVE_IMAGE_MIME_TYPES
+} from './params/nativeFileSupport'
 export { buildApiKeyFallbackModels } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'
 export {

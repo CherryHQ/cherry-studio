@@ -41,7 +41,7 @@ import {
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { FILE_TYPE } from '@shared/types/file'
-import { imageExts, toSafeFileUrl } from '@shared/utils/file'
+import { toSafeFileUrl } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
 
 import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
@@ -69,7 +69,8 @@ const PAINTING_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = ['fi
 // pills, so the composer manages no tokens then (empty set = no doc token reconcile).
 const PAINTING_NO_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = []
 const EMPTY_TOKENS: readonly ComposerDraftToken[] = []
-const PAINTING_IMAGE_EXTS = imageExts.map((ext) => (ext.startsWith('.') ? ext : `.${ext}`))
+// Keep painting reference inputs on broadly accepted image formats instead of widening to HEIC/TIFF/ICO.
+const PAINTING_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']
 const PAINTING_SCOPE = 'painting' as const
 
 /** The composer's own mode switch: text/reference generation vs direct upscaling. */

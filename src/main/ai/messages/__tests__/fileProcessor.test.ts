@@ -634,3 +634,77 @@ describe('compressImagePayload — CherryIN image compression', () => {
     }
   })
 })
+
+describe('materializeNativeFilePart MIME compatibility', () => {
+  const STANDARD = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
+  const GEMINI = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic', 'image/heif'])
+
+  it.each(['avif', 'tiff'] as const)(
+    'transcodes small unsupported %s data URLs to image/png when standard MIMEs are enforced',
+    async (fmt) => {
+      const raw = await sharp({
+        create: { width: 32, height: 32, channels: 4, background: { r: 20, g: 120, b: 220, alpha: 1 } }
+      })
+        [fmt]()
+        .toBuffer()
+      const part: FileUIPart = {
+        type: 'file',
+        filename: `sample.${fmt}`,
+        mediaType: `image/${fmt}`,
+        url: `data:image/${fmt};base64,${raw.toString('base64')}`
+      }
+
+      const out = await materializeNativeFilePart(part, { supportedImageMimeTypes: STANDARD })
+      expect(out).not.toBeNull()
+      expect(out!.mediaType).toBe('image/png')
+      expect(out!.url.startsWith('data:image/png;base64,')).toBe(true)
+    }
+  )
+
+  it('normalizes image/apng to image/png when standard MIMEs are enforced', async () => {
+    const png = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: { r: 10, g: 200, b: 50 } }
+    })
+      .png()
+      .toBuffer()
+    const part: FileUIPart = {
+      type: 'file',
+      filename: 'anim.apng',
+      mediaType: 'image/apng',
+      url: `data:image/apng;base64,${png.toString('base64')}`
+    }
+
+    const out = await materializeNativeFilePart(part, { supportedImageMimeTypes: STANDARD })
+    expect(out).not.toBeNull()
+    expect(out!.mediaType).toBe('image/png')
+    expect(out!.url.startsWith('data:image/png;base64,')).toBe(true)
+  })
+
+  it.each([
+    ['photo.heic', 'image/heic', 'data:image/heic;base64,AAAA'],
+    ['favicon.ico', 'image/x-icon', 'data:image/x-icon;base64,AAAA'],
+    ['remote.heic', 'image/heic', 'https://example.com/remote.heic']
+  ])(
+    'returns null for untranscodable or remote unsupported image %s under standard MIMEs',
+    async (filename, mediaType, url) => {
+      const out = await materializeNativeFilePart(
+        { type: 'file', filename, mediaType, url },
+        { supportedImageMimeTypes: STANDARD }
+      )
+      expect(out).toBeNull()
+    }
+  )
+
+  it('preserves native HEIC and HEIF for Gemini-compatible MIME sets', async () => {
+    for (const mediaType of ['image/heic', 'image/heif']) {
+      const part: FileUIPart = {
+        type: 'file',
+        filename: 'photo.heic',
+        mediaType,
+        url: `data:${mediaType};base64,AAAA`
+      }
+      const out = await materializeNativeFilePart(part, { supportedImageMimeTypes: GEMINI })
+      expect(out).toEqual(part)
+    }
+  })
+})

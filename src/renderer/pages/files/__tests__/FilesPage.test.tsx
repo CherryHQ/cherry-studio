@@ -2112,4 +2112,31 @@ describe('FilesPage file operations', () => {
     expect(filePreviewMocks.render).not.toHaveBeenCalled()
     expect(screen.queryByRole('region', { name: 'photo.png' })).not.toBeInTheDocument()
   })
+
+  it.each(['heic', 'tiff'])('keeps icon fallback and embedded preview for non-browser .%s images', async (ext) => {
+    const nonBrowserImage = {
+      ...imageEntry,
+      id: `file-${ext}`,
+      name: 'camera',
+      ext
+    } as unknown as FileEntry
+    ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'file.batch_get_metadata') return Promise.resolve({})
+      if (route === 'file.batch_get_physical_paths')
+        return Promise.resolve({ [nonBrowserImage.id]: `/tmp/camera.${ext}` })
+      if (route === 'file.batch_get_dangling_states') return Promise.resolve({})
+      return Promise.resolve(input)
+    })
+    renderFilesPage([nonBrowserImage])
+
+    fireEvent.click(screen.getByText('files.image'))
+    const label = await screen.findByText(`camera.${ext}`)
+    expect(screen.queryByAltText(`camera.${ext}`)).toBeNull()
+
+    fireEvent.click(label)
+    await waitFor(() => {
+      expect(filePreviewMocks.render).toHaveBeenCalledWith(expect.objectContaining({ filePath: `/tmp/camera.${ext}` }))
+    })
+    expect(imagePreviewMocks.show).not.toHaveBeenCalled()
+  })
 })

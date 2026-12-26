@@ -48,6 +48,40 @@ describe('getFileTokenPresentation image previewUrl', () => {
 
     expect(getFileTokenPresentation(editRoundTrip, 'image').previewUrl).toBeDefined()
   })
+
+  it.each(['.heic', '.heif', '.tif', '.tiff'])(
+    'withholds local previewUrl for non-browser %s image attachments',
+    (ext) => {
+      const fromPath = imageAttachment({
+        path: `/tmp/photo${ext}` as AbsoluteFilePath,
+        name: `photo${ext}`,
+        origin_name: `photo${ext}`,
+        ext
+      })
+      const fromFileUrl = imageAttachment({
+        path: undefined,
+        previewUrl: `file:///tmp/photo${ext}`,
+        name: `photo${ext}`,
+        origin_name: `photo${ext}`,
+        ext
+      })
+
+      expect(getFileTokenPresentation(fromPath, `photo${ext}`).previewUrl).toBeUndefined()
+      expect(getFileTokenPresentation(fromFileUrl, `photo${ext}`).previewUrl).toBeUndefined()
+    }
+  )
+
+  it.each(['.jpe', '.svg'])('preserves local previewUrl for browser-decodable %s attachments', (ext) => {
+    const restored = imageAttachment({
+      path: undefined,
+      previewUrl: `file:///tmp/photo${ext}`,
+      name: `photo${ext}`,
+      origin_name: `photo${ext}`,
+      ext
+    })
+
+    expect(getFileTokenPresentation(restored, `photo${ext}`).previewUrl).toBeDefined()
+  })
 })
 
 describe('getFileTokenPresentation icon', () => {
