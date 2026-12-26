@@ -6533,7 +6533,7 @@
   "settings.mcp.managedByPluginDescription": "Ustawienia połączenia są zarządzane przez wtyczkę „{{pluginId}}”. Odinstaluj ją lub zaktualizuj w ustawieniach Wtyczek.",
   "settings.mcp.managedByPluginTitle": "Zarządzane przez wtyczkę",
   "settings.mcp.marketplaces": "Katalogi serwerów",
-  "settings.mcp.more.allmcps": "[to be translated]:AllMCPs MCP Server Directory",
+  "settings.mcp.more.allmcps": "Katalog serwerów MCP AllMCPs",
   "settings.mcp.more.awesome": "Wyszukana lista serwerów MCP",
   "settings.mcp.more.composio": "Narzędzia programistyczne Composio MCP",
   "settings.mcp.more.glama": "Katalog serwerów MCP Glama",

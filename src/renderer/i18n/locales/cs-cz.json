@@ -6440,7 +6440,7 @@
   "settings.mcp.managedByPluginDescription": "Nastavení připojení spravuje plugin „{{pluginId}}“. Odinstalujte nebo aktualizujte jej v nastavení Pluginy.",
   "settings.mcp.managedByPluginTitle": "Spravováno pluginem",
   "settings.mcp.marketplaces": "Tržiště",
-  "settings.mcp.more.allmcps": "[to be translated]:AllMCPs MCP Server Directory",
+  "settings.mcp.more.allmcps": "Adresář serverů AllMCPs MCP",
   "settings.mcp.more.awesome": "Vybraný seznam serverů MCP",
   "settings.mcp.more.composio": "Vývojové nástroje Composio MCP",
   "settings.mcp.more.glama": "Adresář serverů Glama MCP",
