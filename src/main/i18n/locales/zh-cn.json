@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "正在创建会话分支，无法执行此命令。",
   "common.agent_compaction_background": "仍有后台任务在运行，请等待其结束后再压缩。",
   "common.agent_compaction_busy": "当前任务仍在运行，请等待其结束或停止后再压缩。",
+  "common.agent_compaction_content_filtered": "上下文压缩的摘要请求被服务商内容安全策略拦截，可尝试切换模型、裁剪消息或重试。",
   "common.agent_compaction_empty": "当前会话没有可压缩的消息。",
   "common.agent_compaction_failed": "压缩失败。",
   "common.agent_compaction_reconnected": "Agent 已重新连接，请再次运行 /compact。",
