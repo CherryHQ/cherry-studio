@@ -5,6 +5,7 @@ import type { AgentSessionDeliveryEnvelope, AgentSessionDeliveryStatus } from '@
 import type { CherryMessagePart, MessageData, MessageSnapshot, MessageStats } from '@shared/data/types/message'
 
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
+import { isNullablePlainJsonObject, isPlainJsonObject, safeJsonText } from './_safeJsonColumn'
 import { agentSessionTable } from './agentSession'
 import { agentSessionContextTable } from './agentSessionContext'
 import { userModelTable } from './userModel'
@@ -19,12 +20,27 @@ export const agentSessionMessageTable = sqliteTable(
     role: text().notNull(),
     parentId: text(),
     // Message-level metadata only; the ordered body lives in `agent_session_message_part`.
-    data: text({ mode: 'json' }).$type<AgentSessionMessageStoredData>().notNull(),
+    data: safeJsonText<AgentSessionMessageStoredData>({
+      table: 'agent_session_message',
+      column: 'data',
+      fallback: () => ({}),
+      validate: isPlainJsonObject
+    }).notNull(),
     searchableText: text().notNull().default(''),
     status: text().notNull(),
     modelId: text().references(() => userModelTable.id, { onDelete: 'set null' }),
-    messageSnapshot: text({ mode: 'json' }).$type<MessageSnapshot>(),
-    stats: text({ mode: 'json' }).$type<MessageStats>(),
+    messageSnapshot: safeJsonText<MessageSnapshot | null>({
+      table: 'agent_session_message',
+      column: 'message_snapshot',
+      fallback: () => null,
+      validate: isNullablePlainJsonObject
+    }),
+    stats: safeJsonText<MessageStats | null>({
+      table: 'agent_session_message',
+      column: 'stats',
+      fallback: () => null,
+      validate: isNullablePlainJsonObject
+    }),
     contextId: text().references(() => agentSessionContextTable.id),
     inputContextId: text().references(() => agentSessionContextTable.id),
     nativeInputId: text(),
@@ -34,7 +50,12 @@ export const agentSessionMessageTable = sqliteTable(
     pos: integer(),
     // Main-authored cross-session attribution and delivery state. Kept outside `data` so renderer
     // message edits cannot forge sender identity or mutate delivery lifecycle.
-    delivery: text({ mode: 'json' }).$type<AgentSessionDeliveryEnvelope>(),
+    delivery: safeJsonText<AgentSessionDeliveryEnvelope | null>({
+      table: 'agent_session_message',
+      column: 'delivery',
+      fallback: () => null,
+      validate: isNullablePlainJsonObject
+    }),
     deliveryStatus: text().$type<AgentSessionDeliveryStatus>(),
     // Application-managed soft reference to the assistant placeholder that owns a delivery turn.
     // No FK: a missing row is recovery evidence and must not silently null the reference on delete.

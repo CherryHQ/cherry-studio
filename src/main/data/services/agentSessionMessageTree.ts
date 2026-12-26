@@ -2,6 +2,7 @@ import { isToolUIPart } from 'ai'
 import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
+import { captureMalformedJsonReads, type MalformedJsonReadEvent } from '@data/db/schemas/_safeJsonColumn'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import {
   agentSessionMessagePartTable as messageParts,
@@ -12,6 +13,7 @@ import {
   agentSessionToolOutputTable as toolOutputs
 } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
+import { loggerService } from '@logger'
 import { LocalInvariantError } from '@main/utils/LocalInvariantError'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { isDeferredToolOutput, toolResultValue } from '@shared/ai/transport'
@@ -21,6 +23,64 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { messageProvenanceSql } from './importedSessionHistory'
 
 const SQLITE_INARRAY_CHUNK = 500
+const logger = loggerService.withContext('AgentSessionMessageService')
+const MALFORMED_JSON_RECOVERY =
+  'Degraded malformed JSON column(s) to fallback defaults for read; edit, overwrite, or delete the affected message row to repair persisted storage.'
+
+/** Emits row-level warnings only when a captured read actually hit malformed JSON. */
+export function reportMalformedAgentSessionMessageRows(
+  db: DbOrTx,
+  sessionId: string,
+  messageIds: readonly string[],
+  events: readonly MalformedJsonReadEvent[],
+  log = logger
+): void {
+  if (events.length === 0) return
+  const uniqueIds = [...new Set(messageIds)]
+  let reported = 0
+  for (let index = 0; index < uniqueIds.length; index += SQLITE_INARRAY_CHUNK) {
+    const inspected = db
+      .select({
+        id: messages.id,
+        sessionId: messages.sessionId,
+        dataMalformed: sql<number>`CASE WHEN NOT json_valid(${messages.data}) OR json_type(${messages.data}) != 'object' THEN 1 ELSE 0 END`,
+        messageSnapshotMalformed: sql<number>`CASE WHEN ${messages.messageSnapshot} IS NOT NULL AND (NOT json_valid(${messages.messageSnapshot}) OR json_type(${messages.messageSnapshot}) NOT IN ('object', 'null')) THEN 1 ELSE 0 END`,
+        statsMalformed: sql<number>`CASE WHEN ${messages.stats} IS NOT NULL AND (NOT json_valid(${messages.stats}) OR json_type(${messages.stats}) NOT IN ('object', 'null')) THEN 1 ELSE 0 END`,
+        deliveryMalformed: sql<number>`CASE WHEN ${messages.delivery} IS NOT NULL AND (NOT json_valid(${messages.delivery}) OR json_type(${messages.delivery}) NOT IN ('object', 'null')) THEN 1 ELSE 0 END`
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          inArray(messages.id, uniqueIds.slice(index, index + SQLITE_INARRAY_CHUNK))
+        )
+      )
+      .all()
+    for (const row of inspected) {
+      const malformedColumns: string[] = []
+      if (row.dataMalformed === 1) malformedColumns.push('data')
+      if (row.messageSnapshotMalformed === 1) malformedColumns.push('message_snapshot')
+      if (row.statsMalformed === 1) malformedColumns.push('stats')
+      if (row.deliveryMalformed === 1) malformedColumns.push('delivery')
+      if (malformedColumns.length === 0) continue
+      reported += 1
+      log.warn('Malformed JSON in agent_session_message row; degraded column(s) to fallback values', {
+        sessionId: row.sessionId,
+        messageId: row.id,
+        malformedColumns,
+        recovery: MALFORMED_JSON_RECOVERY
+      })
+    }
+  }
+  if (reported === 0) {
+    log.warn('Malformed JSON in agent_session_message column; degraded to fallback value', {
+      sessionId,
+      columns: [...new Set(events.map((event) => event.column))],
+      eventCount: events.length,
+      recovery: MALFORMED_JSON_RECOVERY
+    })
+  }
+}
 
 export type AgentSessionPartInvariantKind =
   | 'duplicate-part-id'
@@ -516,7 +576,7 @@ export function getAgentSessionHead(db: DbOrTx, sessionId: string): string | nul
 export function agentSessionPathIds(sessionId: string, head: string) {
   return sql`(with recursive path(id, parent_id) as (
     select id, parent_id from agent_session_message where session_id = ${sessionId} and id = ${head}
-      and json_extract(data, '$.stagedFollowup') is null
+      and (not json_valid(data) or json_extract(data, '$.stagedFollowup') is null)
     union
     select m.id, m.parent_id from agent_session_message m join path p on m.id = p.parent_id
       where m.session_id = ${sessionId}
@@ -540,11 +600,21 @@ export function readStoredAgentSessionPath(
 ) {
   const selected = head ?? getAgentSessionHead(db, sessionId)
   if (!selected) return []
-  const rows = db
-    .select({ ...getTableColumns(messages), provenance: messageProvenanceSql() })
-    .from(messages)
-    .where(and(eq(messages.sessionId, sessionId), inArray(messages.id, agentSessionPathIds(sessionId, selected))))
-    .all()
+  const { result: rows, events } = captureMalformedJsonReads(() =>
+    db
+      .select({ ...getTableColumns(messages), provenance: messageProvenanceSql() })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), inArray(messages.id, agentSessionPathIds(sessionId, selected))))
+      .all()
+  )
+  if (events.length > 0) {
+    reportMalformedAgentSessionMessageRows(
+      db,
+      sessionId,
+      rows.map((row) => row.id),
+      events
+    )
+  }
   return attachAgentSessionMessagePartsTx(
     db,
     orderAgentSessionPath(rows, selected)
@@ -701,7 +771,9 @@ export function walkAgentSessionPathOrderChunk(
   requireStartNotStaged: boolean
 ): { rows: AgentSessionPathWalkRow[]; reachedEnd: boolean } {
   if (maxNodes <= 0) return { rows: [], reachedEnd: false }
-  const startFilter = requireStartNotStaged ? sql`AND json_extract(data, '$.stagedFollowup') IS NULL` : sql``
+  const startFilter = requireStartNotStaged
+    ? sql`AND (NOT json_valid(data) OR json_extract(data, '$.stagedFollowup') IS NULL)`
+    : sql``
   const raw = db.all<AgentSessionPathWalkRow>(sql`
     WITH RECURSIVE walk(id, parent_id, role, created_at, depth) AS (
       SELECT id, parent_id, role, created_at, 0
@@ -750,7 +822,7 @@ export function isAncestorOnAgentSessionPath(
       SELECT id, parent_id, 0
       FROM agent_session_message
       WHERE session_id = ${sessionId} AND id = ${head}
-        AND json_extract(data, '$.stagedFollowup') IS NULL
+        AND (NOT json_valid(data) OR json_extract(data, '$.stagedFollowup') IS NULL)
       UNION ALL
       SELECT m.id, m.parent_id, w.depth + 1
       FROM walk w
