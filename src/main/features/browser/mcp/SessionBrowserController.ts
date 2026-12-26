@@ -106,15 +106,21 @@ export class SessionBrowserController extends BrowserPageController {
         lease = { session, release }
         this.leases.set(target.tabId, lease)
       }
+      const session = lease.session
       return {
         tabId: target.tabId,
-        session: lease.session,
-        pointer: this.pointerFeedback(target, lease.session),
+        session,
+        pointer: this.pointerFeedback(target, session),
         focusInput: async (options: CommandOptions) => {
           this.assertAvailable()
           this.binding.reveal(target)
           await this.binding.focusInput(target, options)
           this.assertAvailable()
+        },
+        assertRoute: async () => {
+          this.assertAvailable()
+          if (this.binding.get(target.tabId) !== target || target.guest.isDestroyed())
+            throw new BrowserSessionError('input_unavailable')
         },
         signal: AbortSignal.any([this.operationSignal, target.abort.signal])
       }
