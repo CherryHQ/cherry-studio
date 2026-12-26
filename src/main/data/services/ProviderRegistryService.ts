@@ -1493,16 +1493,74 @@ class ProviderRegistryService {
     getDataService('ProviderService').assertAvailable(providerId)
     const context = this.getEffectiveProviderContext(providerId)
     const { providerModel, presetModel, registryOverride } = this.resolveModel(context, modelId)
+    const preset = this.resolveProviderPreset(context.id, context.presetProviderId)
     const support = providerModel
       ? providerModel.imageGeneration
-      : (registryOverride?.imageGeneration ?? presetModel?.imageGeneration)
-    const preset = this.resolveProviderPreset(context.id, context.presetProviderId)
+      : (registryOverride?.imageGeneration ??
+        // A fully custom provider (no preset) has no provider override of its own; its
+        // models.json entry carries the parameter form but not the vendor transport.
+        (preset ? undefined : this.findRegistryImageGeneration(modelId, context)) ??
+        presetModel?.imageGeneration)
     return projectImageGenerationSupport(
       support ?? null,
       context.endpointConfigs ??
         (preset ? buildPersistedEndpointConfigs(preset.endpointConfigs) : undefined) ??
         undefined
     )
+  }
+
+  /**
+   * Borrow the `imageGeneration` block (vendor transport included) from a registry provider
+   * override that declares this model on the DashScope-family image transport (`/api/v1/services/aigc/*`
+   * — the family the `qwencloud` preset serves). Used only for custom providers, which have no
+   * registry preset to resolve an override from — without it their image models never receive a
+   * `modelDescriptor` and the job transport fails.
+   *
+   * Other vendors' overrides are ignored: they often carry a generation-only block (AiHubMix's
+   * `/v1/models/ideogram/V3/predictions`, …) that would replace the model's own creator block.
+   * When several DashScope-family overrides declare the model (dashscope, qwencloud and token plan
+   * differ in their sync/async endpoint), the one whose registry host matches the provider's
+   * configured endpoint wins; catalog order alone is not a vendor hint.
+   */
+  private findRegistryImageGeneration(
+    modelId: string,
+    context: ReasoningProviderContext
+  ): ImageGenerationSupport | null {
+    const loader = this.getModelLoader()
+    const hosts = new Set<string>()
+    for (const endpoint of Object.values(context.endpointConfigs ?? {})) {
+      const host = endpointHost(endpoint?.baseUrl)
+      if (host) hosts.add(host)
+    }
+    let fallback: ImageGenerationSupport | null = null
+    for (const provider of loader.loadProviders()) {
+      const imageGeneration = loader.findOverride(provider.id, modelId)?.imageGeneration
+      const modes = imageGeneration?.modes
+      if (!modes) continue
+      const dashscopeFamily = Object.values(modes).some((mode) =>
+        mode?.vendorTransport?.endpoint?.startsWith(DASHSCOPE_IMAGE_TRANSPORT_PREFIX)
+      )
+      if (!dashscopeFamily) continue
+      if (hosts.size > 0) {
+        const providerHosts = Object.values(provider.endpointConfigs ?? {})
+          .map((endpoint) => endpointHost(endpoint?.baseUrl))
+          .filter((host): host is string => host !== undefined)
+        if (providerHosts.some((host) => hosts.has(host))) return imageGeneration
+      }
+      fallback ??= imageGeneration
+    }
+    return fallback
+  }
+}
+
+const DASHSCOPE_IMAGE_TRANSPORT_PREFIX = '/api/v1/services/aigc/'
+
+function endpointHost(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  try {
+    return new URL(url).host.toLowerCase()
+  } catch {
+    return undefined
   }
 }
 

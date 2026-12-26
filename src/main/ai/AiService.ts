@@ -85,6 +85,7 @@ import {
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -1625,7 +1626,9 @@ export class AiService extends BaseService {
     // payload → `input.*`). No wire-naming, no casing probes. Keyed by preset,
     // not `provider.id`: a user-added instance carries a UUID id and would fall
     // through to the direct image model, which never passes `modelDescriptor`.
-    const transportProviderId = provider.presetProviderId ?? provider.id
+    // A fully custom provider (no preset) can still carry a DashScope-family
+    // vendor transport via its registry image metadata — see the helper.
+    const transportProviderId = this.resolveImageTransportProviderId(provider, model, request.mode ?? 'generate')
     // Assistant-bound models resolve here without the caller spelling out
     // `uniqueModelId` — fall back to the assistant's model so transport providers
     // keep their native routing instead of dropping to the generic image path.
@@ -2196,7 +2199,7 @@ export class AiService extends BaseService {
           }
         }
         const gatedProbeParams = this.#applySeedream5xGate(probeParams, model, provider)
-        const transportProviderId = provider.presetProviderId ?? provider.id
+        const transportProviderId = this.resolveImageTransportProviderId(provider, model, probeMode)
         if (request.uniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
           // Transport models run their submit/poll loop on the job system, whose
           // handler re-selects a serving key — dropping the health check's
@@ -2284,6 +2287,27 @@ export class AiService extends BaseService {
   }
 
   // ── Shared agent parameter resolution ──
+
+  /**
+   * The image transport registry is keyed by registry provider id (dashscope / qwencloud / …).
+   * A fully custom provider has no preset, so when the registry image metadata for one of its
+   * models names a DashScope-family vendor transport (the `/api/v1/services/aigc/*` family the
+   * `qwencloud` registration serves), route it through that transport — the job handler and the
+   * image config builder then land on the same provider id.
+   */
+  private resolveImageTransportProviderId(provider: Provider, model: Model, mode: ImageGenerationMode): string {
+    const direct = provider.presetProviderId ?? provider.id
+    const wireModelId = model.apiModelId ?? model.id
+    if (hasImageTransport(direct, wireModelId)) return direct
+    if (provider.presetProviderId == null) {
+      const endpoint = providerRegistryService.getImageGenerationSupport(provider.id, wireModelId)?.modes?.[mode]
+        ?.vendorTransport?.endpoint
+      if (typeof endpoint === 'string' && endpoint.startsWith('/api/v1/services/aigc/')) {
+        return SystemProviderIds.qwencloud
+      }
+    }
+    return direct
+  }
 
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
   private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {

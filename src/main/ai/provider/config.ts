@@ -9,6 +9,7 @@ import { isEmpty } from 'es-toolkit/compat'
 import { application } from '@application'
 import { formatPrivateKey, hasProviderConfig, type StringKeys } from '@cherrystudio/ai-core/provider'
 import type { CherryInProviderSettings } from '@cherrystudio/ai-sdk-provider'
+import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { providerService, type ResolvedProviderApiKey } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
 import { copilotService } from '@main/services/CopilotService'
@@ -169,6 +170,34 @@ const IMAGE_EXTENSION_PRESETS = [
 ] as const
 
 /**
+ * A fully custom provider (no preset) never matches `IMAGE_EXTENSION_PRESETS`. When one of its
+ * image models resolves to a DashScope-family vendor transport (the `/api/v1/services/aigc/*`
+ * family dashscope / qwencloud serve), route it through the same qwencloud extension so the
+ * image config builder picks providerId `qwencloud` and derives `imageBaseURL` from the chat
+ * base URL — e.g. a custom provider pointed at Alibaba's Token Plan host.
+ */
+function customProviderImageExtensionPreset(
+  provider: Provider,
+  model: Model
+): (typeof IMAGE_EXTENSION_PRESETS)[number] | undefined {
+  if (provider.presetProviderId != null || !isGenerateImageModel(model)) return undefined
+  // A provider that configured its own image-generation endpoint keeps that host; routing it
+  // through the qwencloud preset would replace the explicit image endpoint with the chat host.
+  if (provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl) return undefined
+  let support: ReturnType<typeof providerRegistryService.getImageGenerationSupport>
+  try {
+    support = providerRegistryService.getImageGenerationSupport(provider.id, model.apiModelId ?? model.id)
+  } catch {
+    // The registry data service is absent in pure config tests / very early boot.
+    return undefined
+  }
+  const hasDashScopeTransport = Object.values(support?.modes ?? {}).some((mode) =>
+    mode?.vendorTransport?.endpoint?.startsWith('/api/v1/services/aigc/')
+  )
+  return hasDashScopeTransport ? SystemProviderIds.qwencloud : undefined
+}
+
+/**
  * Image-endpoint origin for AIGC transports that hang off the chat host: strip the
  * `/compatible-mode/v1` suffix so `https://maas.qwencloudapi.com/compatible-mode/v1/`
  * yields `https://maas.qwencloudapi.com` (chat/custom hosts track the user config).
@@ -253,7 +282,9 @@ export async function resolveProviderAiSdkConfig(
 
   const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
   const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
-  const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
+  const imageExtensionPreset =
+    IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset)) ??
+    customProviderImageExtensionPreset(provider, model)
 
   const ctx: BuilderContext = {
     actualProvider: provider,
