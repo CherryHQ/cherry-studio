@@ -16,6 +16,7 @@ import {
 } from '@shared/ai/messageProjection'
 import { aiStreamAdmissionReasons, type StreamChunkPayload } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
@@ -192,6 +193,15 @@ const fakeCacheService = {
     sharedCacheStore.set(key, value)
   })
 }
+const preferenceStore = new Map<string, unknown>()
+let preferenceServiceError: Error | null = null
+const fakePreferenceService = {
+  get: vi.fn((key: string) => {
+    if (preferenceServiceError) throw preferenceServiceError
+    if (preferenceStore.has(key)) return preferenceStore.get(key)
+    return (DefaultPreferences.default as Record<string, unknown>)[key]
+  })
+}
 const mockSaveSpans = vi.fn<(topicId: string) => Promise<void>>(async () => undefined)
 const mockWillContinueTopic = vi.fn<(topicId: string) => boolean>(() => false)
 const mockStopSession = vi.fn<(sessionId: string, reason: unknown) => Promise<void>>(async () => undefined)
@@ -211,6 +221,7 @@ vi.mock('@application', async () => {
       }
     },
     CacheService: fakeCacheService,
+    PreferenceService: fakePreferenceService,
     TraceStorageService: { saveSpans: mockSaveSpans },
     AgentSessionRuntimeService: {
       willContinueTopic: mockWillContinueTopic,
@@ -344,6 +355,8 @@ describe('AiStreamManager', () => {
     mockAbortPendingTurn.mockReturnValue(false)
     mockGetMessageById.mockReset()
     sharedCacheStore.clear()
+    preferenceStore.clear()
+    preferenceServiceError = null
   })
 
   afterEach(() => {
@@ -4053,6 +4066,193 @@ describe('AiStreamManager', () => {
       await flushUntil(() => boundedMgr.inspect('a')!.status === 'aborted')
 
       expect(boundedMgr.inspect('a')!.status).toBe('aborted')
+    })
+
+    it('reads chat.stream.approval_idle_timeout_minutes preference for pending approvals (chunks path)', async () => {
+      useWatchdogTimers()
+      preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 480)
+
+      const controlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: { ...req('a'), requestOptions: { timeout: 60_000 } },
+        listeners: [listener]
+      })
+
+      controlled.enqueue({ type: 'start' })
+      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
+      await flushUntil(() => listener.chunks.length >= 2)
+
+      // Past the old 120-minute bound: must remain alive under 480-minute setting.
+      await vi.advanceTimersByTimeAsync(121 * 60 * 1000)
+      expect(mgr.inspect('a')!.status).not.toBe('aborted')
+
+      await vi.advanceTimersByTimeAsync(359 * 60 * 1000)
+      await flushUntil(() => mgr.inspect('a')!.status === 'aborted')
+      expect(mgr.inspect('a')!.status).toBe('aborted')
+    })
+
+    it('reads chat.stream.approval_idle_timeout_minutes preference for pending approvals (messages path)', async () => {
+      useWatchdogTimers()
+      preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 480)
+
+      const controlled = controlledMessageSource()
+      mockStreamText.mockImplementationOnce(async () => controlled.source)
+
+      const listener = new FakeListener('l:msg')
+      startSingle(mgr, {
+        topicId: 'msg-approval',
+        modelId: 'provider-a::model-a',
+        request: { ...req('msg-approval'), requestOptions: { timeout: 60_000 } },
+        listeners: [listener]
+      })
+
+      controlled.enqueue({ type: 'control', chunk: { type: 'start' } })
+      controlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-msg', approvalId: 'a-msg' }
+      })
+      await flushUntil(() => listener.chunks.length >= 2)
+
+      // Past the old 120-minute bound: must remain alive under 480-minute setting.
+      await vi.advanceTimersByTimeAsync(121 * 60 * 1000)
+      expect(mgr.inspect('msg-approval')!.status).not.toBe('aborted')
+
+      await vi.advanceTimersByTimeAsync(359 * 60 * 1000)
+      await flushUntil(() => mgr.inspect('msg-approval')!.status === 'aborted')
+      expect(mgr.inspect('msg-approval')!.status).toBe('aborted')
+    })
+
+    it('does not abort a pending approval when approval timeout is 0, and rearms stream idle on resolveToolApproval', async () => {
+      useWatchdogTimers()
+      preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 0)
+
+      const controlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: { ...req('a'), requestOptions: { timeout: 5_000 } },
+        listeners: [listener]
+      })
+
+      controlled.enqueue({ type: 'start' })
+      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
+      await flushUntil(() => listener.chunks.length >= 2)
+
+      // 24 hours with no response must NOT abort while waiting for approval.
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
+      expect(listener.pausedResults).toHaveLength(0)
+      expect(mgr.inspect('a')!.status).not.toBe('aborted')
+
+      // Approving the tool with no subsequent chunks MUST rearm the finite stream idle timeout (5s).
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'a-1', true)).toBe(true)
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(mgr.inspect('a')!.status).not.toBe('aborted')
+      await vi.advanceTimersByTimeAsync(1)
+      await flushUntil(() => listener.pausedResults.length > 0)
+      expect(mgr.inspect('a')!.status).toBe('aborted')
+    })
+
+    it('does not rearm until all parallel pending approvals resolve, and rearms on retireToolApproval', async () => {
+      useWatchdogTimers()
+      preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 0)
+
+      const controlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: { ...req('a'), requestOptions: { timeout: 5_000 } },
+        listeners: [listener]
+      })
+
+      controlled.enqueue({ type: 'start' })
+      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
+      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-2', approvalId: 'a-2' })
+      await flushUntil(() => listener.chunks.length >= 3)
+
+      // Resolving only 1 of 2 keeps the approval wait active (timer remains paused).
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'a-1', true)).toBe(true)
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
+      expect(mgr.inspect('a')!.status).not.toBe('aborted')
+
+      // Retiring the last pending approval immediately rearms the finite 5s stream idle timeout.
+      expect(mgr.retireToolApproval('a', 'tc-2')).toBe(true)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await flushUntil(() => listener.pausedResults.length > 0)
+      expect(mgr.inspect('a')!.status).toBe('aborted')
+    })
+
+    it('applies chat.stream.idle_timeout_minutes while preserving requestOptions.timeout precedence', async () => {
+      useWatchdogTimers()
+      preferenceStore.set('chat.stream.idle_timeout_minutes', 30)
+
+      // Without requestOptions.timeout → uses preference (30 min).
+      const prefControlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => prefControlled.stream)
+      const prefListener = new FakeListener('l:pref')
+      startSingle(mgr, {
+        topicId: 'pref',
+        modelId: 'provider-a::model-a',
+        request: req('pref'),
+        listeners: [prefListener]
+      })
+      prefControlled.enqueue({ type: 'start' })
+      await flushUntil(() => prefListener.chunks.length >= 1)
+      await vi.advanceTimersByTimeAsync(30 * 60 * 1000 - 1)
+      expect(mgr.inspect('pref')!.status).not.toBe('aborted')
+      await vi.advanceTimersByTimeAsync(1)
+      await flushUntil(() => prefListener.pausedResults.length > 0)
+      expect(mgr.inspect('pref')!.status).toBe('aborted')
+
+      // With explicit requestOptions.timeout (e.g. Gateway 20 min or custom 10s) → overrides preference.
+      const overrideControlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => overrideControlled.stream)
+      const overrideListener = new FakeListener('l:override')
+      startSingle(mgr, {
+        topicId: 'override',
+        modelId: 'provider-a::model-a',
+        request: { ...req('override'), requestOptions: { timeout: 10_000 } },
+        listeners: [overrideListener]
+      })
+      overrideControlled.enqueue({ type: 'start' })
+      await flushUntil(() => overrideListener.chunks.length >= 1)
+      await vi.advanceTimersByTimeAsync(10_000)
+      await flushUntil(() => overrideListener.pausedResults.length > 0)
+      expect(mgr.inspect('override')!.status).toBe('aborted')
+    })
+
+    it('falls back to 120-minute defaults when PreferenceService throws', async () => {
+      useWatchdogTimers()
+      preferenceServiceError = new Error('PreferenceService not ready')
+
+      const controlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+      const listener = new FakeListener('l:fallback')
+      startSingle(mgr, {
+        topicId: 'fallback',
+        modelId: 'provider-a::model-a',
+        request: req('fallback'),
+        listeners: [listener]
+      })
+      controlled.enqueue({ type: 'start' })
+      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-fb', approvalId: 'a-fb' })
+      await flushUntil(() => listener.chunks.length >= 2)
+
+      await vi.advanceTimersByTimeAsync(119 * 60 * 1000)
+      expect(mgr.inspect('fallback')!.status).not.toBe('aborted')
+      await vi.advanceTimersByTimeAsync(60 * 1000 + 1)
+      await flushUntil(() => listener.pausedResults.length > 0)
+      expect(mgr.inspect('fallback')!.status).toBe('aborted')
     })
   })
 

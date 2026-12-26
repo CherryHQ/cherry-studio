@@ -7,11 +7,15 @@
  * `TimeoutError` DOMException.
  */
 
-/** Lightweight handle exposing only the reset / cleanup callbacks. */
+import { MAX_SAFE_TIMEOUT_MS } from '@shared/ai/streamTimeouts'
+
+/** Lightweight handle exposing only the reset / pause / cleanup callbacks. */
 export interface IdleTimeoutHandle {
   /** Restart the countdown. Pass `durationMs` to arm a one-off window (e.g. a generous
-   *  human-approval wait); omit it to use the controller's configured timeout. */
-  reset: (durationMs?: number) => void
+   *  human-approval wait), `null` to disable until rearmed, or omit to use the configured timeout. */
+  reset: (durationMs?: number | null) => void
+  /** Clear the countdown without aborting until a later `reset()`. */
+  pause: () => void
   cleanup: () => void
 }
 
@@ -32,11 +36,17 @@ export class IdleTimeoutController {
   }
 
   /** Reset the idle timer. Call this every time new data arrives. Pass `durationMs` to arm a one-off
-   *  window (e.g. a generous human-approval wait); omit it to use the configured timeout. */
-  reset = (durationMs?: number): void => {
+   *  window, `null` to disable until rearmed, or omit to use the configured timeout. */
+  reset = (durationMs?: number | null): void => {
     if (this.controller.signal.aborted) return
     this.clearTimer()
+    if (durationMs === null) return
     this.startTimer(durationMs ?? this.timeoutMs)
+  }
+
+  /** Clear the timer without aborting; used while waiting on an unbounded tool approval. */
+  pause = (): void => {
+    this.clearTimer()
   }
 
   /** Clean up the timer (e.g. when the stream finishes normally). */
@@ -45,9 +55,12 @@ export class IdleTimeoutController {
   }
 
   private startTimer(durationMs: number = this.timeoutMs): void {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return
+    // Clamp to Node's 32-bit signed timer limit so oversized delays never wrap to 1 ms.
+    const safeDurationMs = Math.min(durationMs, MAX_SAFE_TIMEOUT_MS)
     this.timerId = setTimeout(() => {
       this.controller.abort(new DOMException('Idle timeout exceeded', 'TimeoutError'))
-    }, durationMs)
+    }, safeDurationMs)
   }
 
   private clearTimer(): void {

@@ -882,4 +882,44 @@ describe('GeneralSettings', () => {
     await waitFor(() => expect(proxyModeTrigger).toHaveFocus())
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
+
+  it('renders tool approval wait and stream idle timeout settings and persists selections', async () => {
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
+    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
+    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+
+    render(<GeneralSettings />)
+
+    const approvalRow = document.getElementById('setting-general-tool-approval-timeout')
+    expect(approvalRow).toBeVisible()
+    expect(within(approvalRow!).getByText('settings.runtime.approval_timeout.description')).toBeInTheDocument()
+    const approvalTrigger = within(approvalRow!).getByRole('combobox', {
+      name: 'settings.runtime.approval_timeout.label'
+    })
+    expect(approvalTrigger).toHaveTextContent('settings.runtime.timeout.hours_2_default')
+
+    fireEvent.pointerDown(approvalTrigger)
+    fireEvent.click(approvalTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.no_timeout' }))
+    await waitFor(() => {
+      expect(MockUsePreferenceUtils.getPreferenceValue('chat.stream.approval_idle_timeout_minutes')).toBe(0)
+    })
+
+    const streamRow = document.getElementById('setting-general-stream-idle-timeout')
+    expect(streamRow).toBeVisible()
+    expect(within(streamRow!).getByText('settings.runtime.stream_idle_timeout.description')).toBeInTheDocument()
+    const streamTrigger = within(streamRow!).getByRole('combobox', {
+      name: 'settings.runtime.stream_idle_timeout.label'
+    })
+    expect(streamTrigger).toHaveTextContent('settings.runtime.timeout.hours_2_default')
+
+    fireEvent.pointerDown(streamTrigger)
+    fireEvent.click(streamTrigger)
+    expect(screen.queryByRole('option', { name: 'settings.runtime.timeout.no_timeout' })).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.hours_8' }))
+    await waitFor(() => {
+      expect(MockUsePreferenceUtils.getPreferenceValue('chat.stream.idle_timeout_minutes')).toBe(480)
+    })
+  })
 })

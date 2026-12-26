@@ -556,6 +556,20 @@
       "description": "Exponential backoff between retry attempts (v2 新增，非迁移)"
     },
     {
+      "targetKey": "chat.stream.approval_idle_timeout_minutes",
+      "type": "number",
+      "defaultValue": 120,
+      "status": "classified",
+      "description": "Idle timeout in minutes while a tool call is awaiting human approval (0 disables timeout during approval wait)"
+    },
+    {
+      "targetKey": "chat.stream.idle_timeout_minutes",
+      "type": "number",
+      "defaultValue": 120,
+      "status": "classified",
+      "description": "Idle timeout in minutes for chat and agent streams when no chunks arrive (overridden by per-request timeout)"
+    },
+    {
       "targetKey": "image.retry.max_attempts",
       "type": "number",
       "defaultValue": 2,
