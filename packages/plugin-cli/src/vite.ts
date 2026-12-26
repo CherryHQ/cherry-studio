@@ -6,6 +6,8 @@ import { normalizePath, type Plugin } from 'vite'
 
 import { allowedImports, type PluginSide } from '@cherrystudio/plugin-sdk/build'
 
+export { pluginCssPrefix } from '@cherrystudio/plugin-sdk/build'
+
 /** Check contract provenance before bundling erases the source paths. */
 export function cherryPlugin(): Plugin {
   let local: string
