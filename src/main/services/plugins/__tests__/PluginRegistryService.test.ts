@@ -142,7 +142,7 @@ describe('PluginRegistryService', () => {
       pluginId: id,
       generation: 4,
       instance: crypto.randomUUID(),
-      scope: { sessionId: 's', workspacePath: null, locale: 'en-us' }
+      scope: { sessionId: 's', workspaceId: 'work', environmentId: null, workspacePath: null, locale: 'en-us' }
     }
     const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
     await expect(load('primary')).rejects.toThrow()
