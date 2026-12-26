@@ -35,11 +35,6 @@ export default openaiCompatible({
     },
     { modelId: 'hy4-flash', apiModelId: 'Hy4-flash', limits: { contextWindow: 1048320 } },
     {
-      modelId: 'inkling-2-mini',
-      apiModelId: 'Inkling-2-Mini',
-      limits: { contextWindow: 131072, maxOutputTokens: 32768 }
-    },
-    {
       modelId: 'mimo-v2-6-flash',
       apiModelId: 'MiMo-V2.6-Flash',
       capabilities: { remove: ['audio-recognition', 'video-recognition'] },
@@ -59,6 +54,7 @@ export default openaiCompatible({
       inputModalities: ['text'],
       limits: { contextWindow: 262144, maxOutputTokens: 262144 }
     },
+    { modelId: 'qwen3-embedding-8b', apiModelId: 'Qwen3-Embedding-8B', endpointTypes: ['openai-embeddings'] },
     // The models below are not in models.json, so each row carries its own metadata.
     {
       modelId: 'qwen4-35b-a3b',

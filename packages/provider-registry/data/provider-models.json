@@ -56634,15 +56634,6 @@
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "Inkling-2-Mini",
-      "limits": {
-        "contextWindow": 131072,
-        "maxOutputTokens": 32768
-      },
-      "modelId": "inkling-2-mini",
-      "providerId": "radeon-cloud"
-    },
-    {
       "apiModelId": "MiMo-V2.6-Flash",
       "capabilities": {
         "remove": ["audio-recognition", "video-recognition"]
@@ -56725,6 +56716,12 @@
         "maxOutputTokens": 262144
       },
       "modelId": "qwen3-8-flash-next",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "Qwen3-Embedding-8B",
+      "endpointTypes": ["openai-embeddings"],
+      "modelId": "qwen3-embedding-8b",
       "providerId": "radeon-cloud"
     },
     {
@@ -62297,5 +62294,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "14b22fcf8e4a3795"
 }
