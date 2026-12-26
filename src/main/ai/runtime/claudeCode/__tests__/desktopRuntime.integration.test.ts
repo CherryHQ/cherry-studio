@@ -1699,6 +1699,7 @@ it.each(['managed', 'external', 'failure', 'history'])(
     MockApplicationUtils.setService('FileManager', {
       getPhysicalPath: vi.fn().mockResolvedValue(undefined),
       getById: vi.fn().mockResolvedValue({ ext: 'png' }),
+      getVersion: vi.fn().mockResolvedValue({ mtime: 1, size: bytes.byteLength }),
       read: vi.fn().mockResolvedValue({ content: bytes.toString('base64'), mime: 'image/png' })
     })
     const input = {

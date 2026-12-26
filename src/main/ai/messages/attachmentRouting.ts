@@ -44,7 +44,7 @@ import type { AttachmentBudget } from './attachmentBudget'
 import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtraction'
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
-import { materializeNativeFilePart } from './fileProcessor'
+import { materializeNativeFilePartResult } from './fileProcessor'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -206,6 +206,25 @@ function noteOf(handle: string): { type: 'text'; text: string } {
   return { type: 'text', text: `Attached file "${handle}": [could not read this file].` }
 }
 
+const MiB = 1024 * 1024
+
+function formatMiB(bytes: number): string {
+  const mib = bytes / MiB
+  return Number.isInteger(mib) ? `${mib} MiB` : `${mib.toFixed(1)} MiB`
+}
+
+function oversizedOmissionNote(
+  kind: string,
+  handle: string,
+  size: number,
+  limit: number
+): { type: 'text'; text: string } {
+  return {
+    type: 'text',
+    text: `[${kind} attachment "${handle}" omitted: file size (${formatMiB(size)}) exceeds the ${formatMiB(limit)} inline attachment limit]`
+  }
+}
+
 function rejectedMediaKind(mediaType: string, ns: NativeFileSupport): 'image' | 'audio' | 'video' | undefined {
   if (!ns.image && mediaType.startsWith('image/')) return 'image'
   if (!ns.audio && mediaType.startsWith('audio/')) return 'audio'
@@ -229,12 +248,6 @@ async function prepareChatMessage<T extends UIMessage>(
 
   const kept: UIMessage['parts'] = []
   const composerFileTokenIds = collectComposerFileTokenIds(message)
-  const inlineNative = async (part: FileUIPart): Promise<boolean> => {
-    const inlined = await materializeNativeFilePart(part)
-    if (!inlined) return false
-    kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
-    return true
-  }
 
   for (const part of message.parts) {
     if (part.type !== 'file') {
@@ -247,19 +260,27 @@ async function prepareChatMessage<T extends UIMessage>(
       // Legacy / gateway part — eager materialization, but do not let media
       // bypass the native-support gate applied to first-party attachments.
       const name = part.filename ?? 'file'
-      const inlined = await materializeNativeFilePart(part)
-      if (!inlined) {
+      const result = await materializeNativeFilePartResult(part)
+      if (result.kind === 'oversized') {
+        logger.warn('Omitted oversized legacy file part before base64 read', {
+          messageId: message.id,
+          name,
+          size: result.size,
+          limit: result.limit
+        })
+        kept.push(oversizedOmissionNote('file', name, result.size, result.limit))
+      } else if (result.kind === 'unreadable') {
         logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
         kept.push(noteOf(name))
       } else {
-        const rejectedKind = rejectedMediaKind(inlined.mediaType, ctx.nativeSupport)
+        const rejectedKind = rejectedMediaKind(result.part.mediaType, ctx.nativeSupport)
         if (rejectedKind) {
           kept.push({
             type: 'text',
             text: `[${rejectedKind} attachment omitted: this model does not accept ${rejectedKind} input]`
           })
         } else {
-          kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
+          kept.push(audioOmission(result.part, ctx.nativeSupport) ?? result.part)
         }
       }
       continue
@@ -287,10 +308,31 @@ async function prepareChatMessage<T extends UIMessage>(
       const fileType = getFileTypeByExt(bareExt)
 
       if (isNative(bareExt, fileType, ctx.nativeSupport)) {
-        if (!(await inlineNative(part))) {
-          logger.warn('Native file materialization failed; degrading to note', { messageId: message.id, displayName })
-          kept.push(noteOf(handle))
+        const result = await materializeNativeFilePartResult(part)
+        if (result.kind === 'ok') {
+          kept.push(audioOmission(result.part, ctx.nativeSupport) ?? result.part)
+          continue
         }
+        if (result.kind === 'oversized') {
+          logger.warn('Native attachment exceeded inline cap; degrading without base64 read', {
+            messageId: message.id,
+            displayName,
+            fileEntryId,
+            fileType,
+            size: result.size,
+            limit: result.limit
+          })
+          if (bareExt === 'pdf') {
+            const body = await extractNonNativeText(fileEntryId, fileType, handle, ctx.signal)
+            const notice = `[Note: "${handle}" (${formatMiB(result.size)}) exceeds the ${formatMiB(result.limit)} inline attachment limit and was sent as extracted text; visual layout and embedded images are omitted.]`
+            defer(kept, pending, handle, `${notice}\n\n${body}`)
+          } else {
+            kept.push(oversizedOmissionNote(fileType, handle, result.size, result.limit))
+          }
+          continue
+        }
+        logger.warn('Native file materialization failed; degrading to note', { messageId: message.id, displayName })
+        kept.push(noteOf(handle))
         continue
       }
 

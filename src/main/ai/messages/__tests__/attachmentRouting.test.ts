@@ -28,8 +28,18 @@ vi.mock('@application', () => ({
   }
 }))
 
-const { resolveMock } = vi.hoisted(() => ({ resolveMock: vi.fn() }))
-vi.mock('../fileProcessor', () => ({ materializeNativeFilePart: resolveMock }))
+const { resolveMock, resolveResultMock } = vi.hoisted(() => ({
+  resolveMock: vi.fn(),
+  resolveResultMock: vi.fn()
+}))
+vi.mock('../fileProcessor', () => ({
+  materializeNativeFilePart: resolveMock,
+  materializeNativeFilePartResult: async (part: unknown) => {
+    if (resolveResultMock.getMockImplementation()) return resolveResultMock(part)
+    const materialized = await resolveMock(part)
+    return materialized ? { kind: 'ok', part: materialized } : { kind: 'unreadable' }
+  }
+}))
 
 const { extractMock } = vi.hoisted(() => ({ extractMock: vi.fn<() => Promise<string | null>>() }))
 vi.mock('../attachmentTextExtraction', () => ({
@@ -96,7 +106,10 @@ const run = (
 const textOf = (parts: UIMessage['parts']) =>
   parts.filter((p): p is { type: 'text'; text: string } => p.type === 'text').map((p) => p.text)
 
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.clearAllMocks()
+  resolveResultMock.mockReset()
+})
 
 describe('prepareChatMessages — routing', () => {
   it('keeps a native image inline (no extraction)', async () => {
@@ -433,6 +446,82 @@ describe('prepareChatMessages — routing', () => {
 
     expect(getByIdMock).not.toHaveBeenCalled()
     expect(out.parts).toEqual([materialized])
+  })
+
+  it('degrades an oversized native PDF to capped extracted text with a read_file pointer (#19706)', async () => {
+    const MiB = 1024 * 1024
+    getByIdMock.mockResolvedValueOnce({ ext: 'pdf' })
+    resolveResultMock.mockResolvedValueOnce({ kind: 'oversized', size: 238 * MiB, limit: 20 * MiB })
+    extractMock.mockResolvedValueOnce('Extracted PDF text '.repeat(20))
+
+    const [out] = await run([fileWithEntry('e1', 'report.pdf', 'application/pdf')], ALL, {
+      isToolCapable: true,
+      cap: 180
+    })
+
+    expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+    expect(extractMock).toHaveBeenCalledWith('e1', { signal: undefined })
+    const text = textOf(out.parts)[0]
+    expect(text).toContain('238 MiB')
+    expect(text).toContain('20 MiB')
+    expect(text).toContain('Extracted PDF text')
+    expect(text).toContain('read_file("report.pdf"')
+  })
+
+  it('notes an oversized scanned native PDF when text extraction yields nothing', async () => {
+    const MiB = 1024 * 1024
+    getByIdMock.mockResolvedValueOnce({ ext: 'pdf' })
+    resolveResultMock.mockResolvedValueOnce({ kind: 'oversized', size: 60 * MiB, limit: 20 * MiB })
+    extractMock.mockResolvedValueOnce('   ')
+
+    const [out] = await run([fileWithEntry('e1', 'scan.pdf', 'application/pdf')], ALL)
+
+    expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+    expect(textOf(out.parts)[0]).toContain('60 MiB')
+    expect(textOf(out.parts)[0]).toContain('No text in scan.pdf')
+  })
+
+  it.each([
+    ['image', 'png', 'image/png'],
+    ['audio', 'wav', 'audio/wav'],
+    ['video', 'mp4', 'video/mp4']
+  ] as const)('omits an oversized native %s with an explicit size note', async (kind, ext, mediaType) => {
+    const MiB = 1024 * 1024
+    getByIdMock.mockResolvedValueOnce({ ext })
+    resolveResultMock.mockResolvedValueOnce({ kind: 'oversized', size: 80 * MiB, limit: 20 * MiB })
+
+    const [out] = await run([fileWithEntry('e1', `large.${ext}`, mediaType)], ALL)
+
+    expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+    expect(textOf(out.parts)).toEqual([
+      `[${kind} attachment "large.${ext}" omitted: file size (80 MiB) exceeds the 20 MiB inline attachment limit]`
+    ])
+    expect(ocrMock).not.toHaveBeenCalled()
+    expect(extractMock).not.toHaveBeenCalled()
+  })
+
+  it('omits an oversized legacy file:// attachment with an explicit size note', async () => {
+    const MiB = 1024 * 1024
+    resolveResultMock.mockResolvedValueOnce({ kind: 'oversized', size: 120 * MiB, limit: 20 * MiB })
+    const legacy = {
+      type: 'file',
+      url: 'file:///x/huge.pdf',
+      mediaType: 'application/pdf',
+      filename: 'huge.pdf'
+    } as CherryMessagePart
+
+    const [out] = await prepareChatMessages([userMessage([legacy])] as UIMessage[], {
+      attachments: [],
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+
+    expect(out.parts).toEqual([
+      {
+        type: 'text',
+        text: '[file attachment "huge.pdf" omitted: file size (120 MiB) exceeds the 20 MiB inline attachment limit]'
+      }
+    ])
   })
 })
 
