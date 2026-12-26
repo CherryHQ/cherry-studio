@@ -1460,6 +1460,400 @@ describe('createRetryableWrap', () => {
     expect(requests[1]).not.toHaveProperty('reasoning_effort')
   })
 
+  it('strips reasoning_effort via fallback after stream_options exhausts requestRepairRetries=1 in doStream', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      const streamOptions = body.stream_options as { include_usage?: unknown } | undefined
+      if (streamOptions?.include_usage === true) {
+        return Response.json(
+          { error: { message: "Unknown parameter: 'stream_options.include_usage'" } },
+          { status: 400 }
+        )
+      }
+      if ('reasoning_effort' in body) {
+        return Response.json(
+          {
+            error: {
+              message: defaultConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return new Response(
+        'data: {"id":"ok","object":"chat.completion.chunk","created":0,"model":"gpt-6.3-astra","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', includeUsage: true, fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: true, maxAttempts: 1 }),
+      requestRepairRetries: 1
+    })!
+
+    const parts = await collectStream(
+      (
+        await wrap(model).doStream({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+          providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+        })
+      ).stream
+    )
+    const text = parts
+      .filter((part): part is { type: 'text-delta'; delta: string } => {
+        return typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text-delta'
+      })
+      .map((part) => part.delta)
+      .join('')
+
+    expect(text).toBe('ok')
+    expect(requests).toHaveLength(3)
+    expect(requests[0].reasoning_effort).toBe('high')
+    expect(requests[0].stream_options).toEqual({ include_usage: true })
+    expect(requests[1].reasoning_effort).toBe('high')
+    expect(requests[1]).not.toHaveProperty('stream_options')
+    expect(requests[2]).not.toHaveProperty('reasoning_effort')
+    expect(requests[2]).not.toHaveProperty('stream_options')
+  })
+
+  it('strips reasoning_effort via fallback after transient 503 exhausts retry budget in doGenerate', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      if (requests.length === 1) {
+        return Response.json(
+          { error: { message: 'temporary outage' } },
+          { status: 503, headers: { 'retry-after': '0.001' } }
+        )
+      }
+      if ('reasoning_effort' in body) {
+        return Response.json(
+          {
+            error: {
+              message: defaultConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'gpt-6.3-astra',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: true, maxAttempts: 1 }),
+      requestRepairRetries: 1
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+
+    expect(requests).toHaveLength(3)
+    expect(requests[0].reasoning_effort).toBe('high')
+    expect(requests[1].reasoning_effort).toBe('high')
+    expect(requests[2]).not.toHaveProperty('reasoning_effort')
+  })
+
+  it('defers inner fallback to outer chatBodyRetry when retry budget still remains after stream_options repair', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      const streamOptions = body.stream_options as { include_usage?: unknown } | undefined
+      if (streamOptions?.include_usage === true) {
+        return Response.json(
+          { error: { message: "Unknown parameter: 'stream_options.include_usage'" } },
+          { status: 400 }
+        )
+      }
+      if (body.reasoning_effort === 'high') {
+        return Response.json(
+          {
+            error: {
+              message: defaultConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      if (body.reasoning_effort !== 'none') {
+        return Response.json({ error: { message: 'expected reasoning_effort none' } }, { status: 400 })
+      }
+      return new Response(
+        'data: {"id":"ok","object":"chat.completion.chunk","created":0,"model":"gpt-6.3-astra","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', includeUsage: true, fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: true, maxAttempts: 2 }),
+      requestRepairRetries: 2
+    })!
+
+    const parts = await collectStream(
+      (
+        await wrap(model).doStream({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+          providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+        })
+      ).stream
+    )
+    const text = parts
+      .filter((part): part is { type: 'text-delta'; delta: string } => {
+        return typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text-delta'
+      })
+      .map((part) => part.delta)
+      .join('')
+
+    expect(text).toBe('ok')
+    expect(requests).toHaveLength(3)
+    expect(requests[0].reasoning_effort).toBe('high')
+    expect(requests[0].stream_options).toEqual({ include_usage: true })
+    expect(requests[1].reasoning_effort).toBe('high')
+    expect(requests[1]).not.toHaveProperty('stream_options')
+    expect(requests[2].reasoning_effort).toBe('none')
+    expect(requests[2]).not.toHaveProperty('stream_options')
+  })
+
+  it('restores defer=true for a replacement API key after primary exhausts requestRepairRetries=1', async () => {
+    const primaryRequests: Record<string, unknown>[] = []
+    const backupRequests: Record<string, unknown>[] = []
+    const providerFetchPrimary: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      primaryRequests.push(body)
+      if (primaryRequests.length === 1) {
+        return Response.json(
+          { error: { message: "Unknown parameter: 'stream_options.include_usage'" } },
+          { status: 400 }
+        )
+      }
+      return Response.json({ error: { message: 'invalid api key' } }, { status: 401 })
+    }
+    const providerFetchBackup: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      backupRequests.push(body)
+      if (body.reasoning_effort === 'high') {
+        return Response.json(
+          {
+            error: {
+              message: defaultConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      if (body.reasoning_effort !== 'none') {
+        return Response.json({ error: { message: 'expected reasoning_effort none' } }, { status: 400 })
+      }
+      return new Response(
+        'data: {"id":"ok","object":"chat.completion.chunk","created":0,"model":"gpt-6.3-astra","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    }
+    const primaryModel = await resolveLanguageModel(
+      'openai-compatible',
+      {
+        name: 'custom',
+        apiKey: 'primary-key',
+        baseURL: 'https://relay.test/v1',
+        includeUsage: true,
+        fetch: createCustomParamsFetch(
+          withSseKeepaliveFilter(withReasoningParamFallback(providerFetchPrimary)),
+          {},
+          true
+        )
+      },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const backupModel = await resolveLanguageModel(
+      'openai-compatible',
+      {
+        name: 'custom',
+        apiKey: 'backup-key',
+        baseURL: 'https://relay.test/v1',
+        includeUsage: true,
+        fetch: createCustomParamsFetch(
+          withSseKeepaliveFilter(withReasoningParamFallback(providerFetchBackup)),
+          {},
+          true
+        )
+      },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [fallbackOf(backupModel)],
+      fallbacks: [],
+      retryPolicy: policy({ enabled: true, maxAttempts: 1 }),
+      requestRepairRetries: 1
+    })!
+
+    const parts = await collectStream(
+      (
+        await wrap(primaryModel).doStream({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+          providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+        })
+      ).stream
+    )
+    const text = parts
+      .filter((part): part is { type: 'text-delta'; delta: string } => {
+        return typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text-delta'
+      })
+      .map((part) => part.delta)
+      .join('')
+
+    expect(text).toBe('ok')
+    expect(primaryRequests.map((body) => body.reasoning_effort)).toEqual(['high', 'high'])
+    expect(backupRequests.map((body) => body.reasoning_effort)).toEqual(['high', 'none'])
+  })
+
+  it('restores defer=true for a cross-model fallback after primary exhausts requestRepairRetries=1', async () => {
+    const primaryRequests: Record<string, unknown>[] = []
+    const fallbackRequests: Record<string, unknown>[] = []
+    const providerFetchPrimary: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      primaryRequests.push(body)
+      if (primaryRequests.length === 1) {
+        return Response.json(
+          { error: { message: "Unknown parameter: 'stream_options.include_usage'" } },
+          { status: 400 }
+        )
+      }
+      return Response.json({ error: { message: 'primary unavailable' } }, { status: 400 })
+    }
+    const providerFetchFallback: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      fallbackRequests.push(body)
+      if (body.reasoning_effort === 'high') {
+        return Response.json(
+          {
+            error: {
+              message: defaultConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      if (body.reasoning_effort !== 'none') {
+        return Response.json({ error: { message: 'expected reasoning_effort none' } }, { status: 400 })
+      }
+      return new Response(
+        'data: {"id":"ok","object":"chat.completion.chunk","created":0,"model":"gpt-6.3-fallback","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    }
+    const primaryModel = await resolveLanguageModel(
+      'openai-compatible',
+      {
+        name: 'custom',
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        includeUsage: true,
+        fetch: createCustomParamsFetch(
+          withSseKeepaliveFilter(withReasoningParamFallback(providerFetchPrimary)),
+          {},
+          true
+        )
+      },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const fallbackModel = await resolveLanguageModel(
+      'openai-compatible',
+      {
+        name: 'custom',
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        includeUsage: true,
+        fetch: createCustomParamsFetch(
+          withSseKeepaliveFilter(withReasoningParamFallback(providerFetchFallback)),
+          {},
+          true
+        )
+      },
+      'gpt-6.3-fallback',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [fallbackOf(fallbackModel)],
+      retryPolicy: policy({ enabled: true, maxAttempts: 1 }),
+      requestRepairRetries: 1
+    })!
+
+    const parts = await collectStream(
+      (
+        await wrap(primaryModel).doStream({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+          providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+        })
+      ).stream
+    )
+    const text = parts
+      .filter((part): part is { type: 'text-delta'; delta: string } => {
+        return typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text-delta'
+      })
+      .map((part) => part.delta)
+      .join('')
+
+    expect(text).toBe('ok')
+    expect(primaryRequests).toHaveLength(2)
+    expect(fallbackRequests.map((body) => body.reasoning_effort)).toEqual(['high', 'none'])
+  })
+
   it.each([
     {
       label: 'HTTP 400 structured param=reasoning_effort generic message',

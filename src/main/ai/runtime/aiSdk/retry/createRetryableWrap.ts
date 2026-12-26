@@ -18,6 +18,7 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type ToolCallRepairFunction, type ToolSet, wrapLanguageModel } from 'ai'
 import {
+  getModelKey,
   isErrorAttempt,
   type LanguageModel,
   type LanguageModelRetryCallOptions,
@@ -221,6 +222,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))
       ]
     : []
+  const chatBodyRetryLimit = requestRepairs.length ? (options.requestRepairRetries ?? 0) : 0
   if (
     !options.primaryReplayRouteId &&
     !options.retryPolicy.enabled &&
@@ -324,33 +326,68 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       events: ReturnType<typeof createModelRetryEvents>
     ) => {
       const onRetry = events.report
-      const wrapWithRetries = (model: LanguageModelV3, retries: Retries<LanguageModel>) =>
-        createRetryableModel({
-          model,
-          retries,
-          onRetry,
-          onError: events.reportError,
-          onFailure: (context) => {
-            if (context.attempts.length === 1 && !options.retryPolicy.enabled) return
-            const failure = context.error instanceof Error ? context.error : new Error(String(context.error))
-            logger.error('model call failed after retries', failure, {
-              ...options.diagnosticContext,
-              attempts: context.attempts.length,
-              lastModelId: context.current.model.modelId,
-              attemptErrors: context.attempts.flatMap((attempt) =>
-                isErrorAttempt(attempt)
-                  ? [
-                      {
-                        modelId: attempt.model.modelId,
-                        reason:
-                          attempt.error instanceof Error ? `${attempt.error.name}: ${attempt.error.message}` : 'unknown'
-                      }
-                    ]
-                  : []
-              )
-            })
+      const createScopedRetryableModel = (
+        config: Parameters<typeof createRetryableModel>[0],
+        trackChatBodyRetry: boolean
+      ): LanguageModelV3 => {
+        if (!trackChatBodyRetry || chatBodyRetryLimit <= 0) return createRetryableModel(config)
+        let canChatBodyRetry = true
+        const retryable = createRetryableModel({
+          ...config,
+          onRetry: (context) => {
+            const nextKey = getModelKey(context.current.model)
+            const priorAttempts = context.attempts.filter((attempt) => getModelKey(attempt.model) === nextKey).length
+            canChatBodyRetry = priorAttempts < chatBodyRetryLimit
+            return config.onRetry?.(context)
           }
         })
+        return wrapLanguageModel({
+          model: retryable,
+          middleware: {
+            specificationVersion: 'v3',
+            wrapGenerate: ({ doGenerate }) => {
+              canChatBodyRetry = true
+              return withChatBodyRetryScope(() => canChatBodyRetry, doGenerate)
+            },
+            wrapStream: ({ doStream }) => {
+              canChatBodyRetry = true
+              return withChatBodyRetryScope(() => canChatBodyRetry, doStream)
+            }
+          }
+        })
+      }
+      const wrapWithRetries = (model: LanguageModelV3, retries: Retries<LanguageModel>) =>
+        createScopedRetryableModel(
+          {
+            model,
+            retries,
+            onRetry,
+            onError: events.reportError,
+            onFailure: (context) => {
+              if (context.attempts.length === 1 && !options.retryPolicy.enabled) return
+              const failure = context.error instanceof Error ? context.error : new Error(String(context.error))
+              logger.error('model call failed after retries', failure, {
+                ...options.diagnosticContext,
+                attempts: context.attempts.length,
+                lastModelId: context.current.model.modelId,
+                attemptErrors: context.attempts.flatMap((attempt) =>
+                  isErrorAttempt(attempt)
+                    ? [
+                        {
+                          modelId: attempt.model.modelId,
+                          reason:
+                            attempt.error instanceof Error
+                              ? `${attempt.error.name}: ${attempt.error.message}`
+                              : 'unknown'
+                        }
+                      ]
+                    : []
+                )
+              })
+            }
+          },
+          requestRepairs.length > 0
+        )
 
       const route = options.primaryReplayRouteId
         ? getPendingReplayRoute(params.prompt, {
@@ -402,7 +439,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           options.onFallbackActivated?.(candidate.fallback)
         })
         if (repairPrimary) autoToolChoiceEligible.add(model)
-        return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
+        return sameModelRetries.length
+          ? createScopedRetryableModel({ model, retries: sameModelRetries, onRetry }, requestRepairs.length > 0)
+          : model
       }
 
       const keyPoolModel = credentialResolvers.length
@@ -460,9 +499,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
           try {
             const call = await createCall(params, events)
-            return requestRepairs.length
-              ? await withChatBodyRetryScope(() => call.model.doGenerate(call.params))
-              : await call.model.doGenerate(call.params)
+            return await call.model.doGenerate(call.params)
           } finally {
             events.settle()
           }
@@ -471,9 +508,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
           try {
             const call = await createCall(params, events)
-            const result = requestRepairs.length
-              ? await withChatBodyRetryScope(() => call.model.doStream(call.params))
-              : await call.model.doStream(call.params)
+            const result = await call.model.doStream(call.params)
             return events.observeStream(result)
           } catch (error) {
             events.settle()

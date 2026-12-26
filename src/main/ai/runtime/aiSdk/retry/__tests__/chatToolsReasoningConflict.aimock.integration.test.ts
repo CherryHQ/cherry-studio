@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 
 import { setupAiPipeline } from '@test-helpers/ai'
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { tool, type UIMessageChunk } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -47,6 +48,7 @@ describe('normal chat tool-reasoning conflict recovery end-to-end (@copilotkit/a
     responder = undefined
     attemptCount = 0
     BaseService.resetInstances()
+    MockMainPreferenceServiceUtils.resetMocks()
 
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
@@ -57,6 +59,7 @@ describe('normal chat tool-reasoning conflict recovery end-to-end (@copilotkit/a
   })
 
   afterEach(() => {
+    MockMainPreferenceServiceUtils.resetMocks()
     vi.restoreAllMocks()
   })
 
@@ -387,5 +390,58 @@ describe('normal chat tool-reasoning conflict recovery end-to-end (@copilotkit/a
     ])
     expect(ai.wireRequests[0].body.reasoning_effort).toBe('high')
     expect(ai.wireRequests[1].body).not.toHaveProperty('reasoning_effort')
+  })
+
+  it('recovers high reasoning via fallback stripping after stream_options exhausts chat.retry.max_attempts=1', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.max_attempts', 1)
+    seedCustomProviderAndModel({
+      providerId: 'custom-budget-exhausted',
+      modelId: 'gpt-6.3-astra',
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+    responder = (body) => {
+      if (hasStreamIncludeUsage(body)) {
+        return Response.json(
+          { error: { message: "Unknown parameter: 'stream_options.include_usage'" } },
+          { status: 400 }
+        )
+      }
+      if (hasFunctionTools(body) && 'reasoning_effort' in body) {
+        return Response.json(
+          {
+            error: {
+              message: DEFAULT_CONFLICT_MESSAGE,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return undefined
+    }
+    ai.on({ model: 'gpt-6.3-astra' }, { content: 'Recovered after budget exhaustion' })
+
+    const run = await runNormalChatStream({
+      uniqueModelId: 'custom-budget-exhausted::gpt-6.3-astra',
+      reasoningEffort: 'high'
+    })
+
+    expect(run.text).toBe('Recovered after budget exhaustion')
+    expect(run.threw).toBeUndefined()
+    expect(ai.wireRequests.map((req) => [req.path, req.status])).toEqual([
+      ['/v1/chat/completions', 400],
+      ['/v1/chat/completions', 400],
+      ['/v1/chat/completions', 200]
+    ])
+    expect(ai.wireRequests[0].body.reasoning_effort).toBe('high')
+    expect(ai.wireRequests[0].body.stream_options).toEqual({ include_usage: true })
+    expect(ai.wireRequests[1].body.reasoning_effort).toBe('high')
+    expect(ai.wireRequests[1].body).not.toHaveProperty('stream_options')
+    expect(ai.wireRequests[2].body).not.toHaveProperty('reasoning_effort')
+    expect(ai.wireRequests[2].body).not.toHaveProperty('stream_options')
+    expect(hasFunctionTools(ai.wireRequests[2].body)).toBe(true)
   })
 })

@@ -32,11 +32,11 @@ export interface ChatBodyRetryResult {
 }
 
 const chatBodyAttempt = new AsyncLocalStorage<ChatBodyAttempt>()
-const chatBodyRetryScope = new AsyncLocalStorage<boolean>()
+const chatBodyRetryScope = new AsyncLocalStorage<() => boolean>()
 const failedChatBodies = new WeakMap<APICallError, ChatBodyAttempt>()
 
-export async function withChatBodyRetryScope<T>(run: () => PromiseLike<T>): Promise<T> {
-  return await chatBodyRetryScope.run(true, run)
+export async function withChatBodyRetryScope<T>(canRetry: () => boolean, run: () => PromiseLike<T>): Promise<T> {
+  return await chatBodyRetryScope.run(canRetry, run)
 }
 
 const MAX_ERROR_LENGTH = 16 * 1024
@@ -99,7 +99,7 @@ export function applyChatBodyRetry(body: Record<string, unknown>): ChatBodyRetry
         disabledReasoning = true
       } else {
         attempt.sentToolReasoning = true
-        if (chatBodyRetryScope.getStore() === true) deferToolReasoningConflict = true
+        if (chatBodyRetryScope.getStore()?.() === true) deferToolReasoningConflict = true
       }
     }
   }
