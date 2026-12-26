@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { Selector, SelectorSearch, useSelectorOption } from '../index'
+import {
+  DEFAULT_SELECTOR_CONTENT_HEIGHT,
+  Selector,
+  SelectorSearch,
+  useSelectorLayout,
+  useSelectorOption
+} from '../index'
 
 interface DemoItem {
   readonly id: string
@@ -33,6 +39,16 @@ function DemoRow({ label }: { readonly label: string }) {
   )
 }
 
+function LayoutHeightProbe() {
+  const { availableListHeight, portalContainer } = useSelectorLayout()
+  return (
+    <>
+      <div data-testid="available-height">{String(availableListHeight)}</div>
+      <div data-testid="has-portal-container">{String(Boolean(portalContainer))}</div>
+    </>
+  )
+}
+
 beforeAll(() => {
   globalThis.ResizeObserver = class {
     observe() {}
@@ -44,7 +60,13 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
 })
 
 describe('Selector compound component', () => {
@@ -183,6 +205,221 @@ describe('Selector compound component', () => {
     fireEvent.click(clearButton)
     expect(input).toHaveValue('')
     expect(document.activeElement).toBe(input)
+  })
+
+  it('keeps the outer positioning shell bare and renders FloatingSurface on the inner panel', () => {
+    render(
+      <Selector.Root open onOpenChange={vi.fn()}>
+        <Selector.Trigger>
+          <button type="button">Choose</button>
+        </Selector.Trigger>
+        <Selector.Content>
+          <Selector.Body>
+            <div>Body</div>
+          </Selector.Body>
+        </Selector.Content>
+      </Selector.Root>
+    )
+
+    const content = document.querySelector('[data-selector-content="true"]')
+    const panel = document.querySelector('[data-selector-panel="true"]')
+
+    expect(content).not.toBeNull()
+    expect(panel).not.toBeNull()
+    expect(content).not.toHaveClass('ring-1', 'ring-border/80', 'bg-popover', 'shadow-lg', 'dark:shadow-2xl')
+    expect(panel).toHaveAttribute('data-slot', 'floating-surface')
+    expect(panel).toHaveClass('rounded-lg', 'ring-1', 'ring-border/80', 'bg-popover')
+  })
+
+  it('keeps a lazy-kept selector mounted during exit, preserves input state on reopen, and does not hide if reopened early', async () => {
+    vi.useFakeTimers()
+    const view = (open: boolean) => (
+      <Selector.Root open={open} onOpenChange={vi.fn()}>
+        <Selector.Trigger>
+          <button type="button">Choose</button>
+        </Selector.Trigger>
+        <Selector.Content mountStrategy="lazy-keep">
+          <Selector.Body>
+            <input aria-label="Selector draft" />
+          </Selector.Body>
+        </Selector.Content>
+      </Selector.Root>
+    )
+
+    const { rerender } = render(view(false))
+    expect(screen.queryByRole('textbox', { name: 'Selector draft' })).not.toBeInTheDocument()
+
+    rerender(view(true))
+    const input = screen.getByRole('textbox', { name: 'Selector draft' })
+    fireEvent.change(input, { target: { value: 'Keep this' } })
+    const content = screen.getByRole('dialog')
+
+    rerender(view(false))
+    expect(content).toHaveAttribute('data-state', 'closed')
+    expect(content).toBeVisible()
+    expect(content).toHaveAttribute('inert')
+
+    await act(() => vi.advanceTimersByTime(119))
+    expect(content).toBeVisible()
+    await act(() => vi.advanceTimersByTime(1))
+    expect(content).not.toBeVisible()
+
+    // Reopen retains input value and removes inert
+    rerender(view(true))
+    expect(screen.getByRole('textbox', { name: 'Selector draft' })).toHaveValue('Keep this')
+    expect(content).toBeVisible()
+    expect(content).not.toHaveAttribute('inert')
+
+    // Reopening mid-exit cancels hiding
+    rerender(view(false))
+    await act(() => vi.advanceTimersByTime(60))
+    rerender(view(true))
+    await act(() => vi.advanceTimersByTime(120))
+    expect(content).toBeVisible()
+    expect(content).toHaveAttribute('data-state', 'open')
+  })
+
+  it('subtracts registered chrome heights (search, filter, multi-select, footer) in useSelectorLayout()', async () => {
+    const originalGetComputedStyle = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      const style = originalGetComputedStyle(element)
+      const isContent = element instanceof HTMLElement && element.getAttribute('data-selector-content') === 'true'
+      const isPanel = element instanceof HTMLElement && element.getAttribute('data-selector-panel') === 'true'
+      if (!isContent && !isPanel) return style
+
+      if (isContent) {
+        Object.defineProperties(style, {
+          paddingTop: { configurable: true, value: '0px' },
+          paddingBottom: { configurable: true, value: '0px' }
+        })
+      }
+      if (isPanel) {
+        Object.defineProperties(style, {
+          paddingTop: { configurable: true, value: '4px' },
+          paddingBottom: { configurable: true, value: '4px' }
+        })
+      }
+      vi.spyOn(style, 'getPropertyValue').mockImplementation((property: string) =>
+        property === '--radix-popover-content-available-height'
+          ? '200px'
+          : CSSStyleDeclaration.prototype.getPropertyValue.call(style, property)
+      )
+      return style
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const isChrome = this.hasAttribute('data-selector-chrome')
+      return {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: isChrome ? 20 : 0,
+        top: 0,
+        right: 320,
+        bottom: isChrome ? 20 : 0,
+        left: 0,
+        toJSON: () => {}
+      }
+    })
+
+    function Harness({ showFilter }: { showFilter: boolean }) {
+      return (
+        <Selector.Root open onOpenChange={vi.fn()}>
+          <Selector.Trigger>
+            <button type="button">Open</button>
+          </Selector.Trigger>
+          <Selector.Content contentHeight={DEFAULT_SELECTOR_CONTENT_HEIGHT}>
+            <Selector.Search value="" onChange={vi.fn()} placeholder="Search" />
+            {showFilter ? (
+              <Selector.Filter>
+                <span>Tag</span>
+              </Selector.Filter>
+            ) : null}
+            <Selector.MultiSelectBar label="Multi" checked={false} onCheckedChange={vi.fn()} />
+            <Selector.Body>
+              <LayoutHeightProbe />
+            </Selector.Body>
+            <Selector.Footer className="p-1">
+              <Selector.Action onClick={vi.fn()}>Create</Selector.Action>
+            </Selector.Footer>
+          </Selector.Content>
+        </Selector.Root>
+      )
+    }
+
+    const { rerender } = render(<Harness showFilter />)
+    // 200 (popover available) - 8 (panel padding) - 4 * 20 (search + filter + multi-select + footer) = 112
+    await waitFor(() => expect(screen.getByTestId('available-height')).toHaveTextContent('112'))
+
+    // Unmounting Filter dynamically updates availableListHeight to 132
+    rerender(<Harness showFilter={false} />)
+    await waitFor(() => expect(screen.getByTestId('available-height')).toHaveTextContent('132'))
+  })
+
+  it('supports explicit DialogRoot and DialogContent variant with sr-only title, search autofocus, and portalContainer', () => {
+    render(
+      <Selector.DialogRoot open onOpenChange={vi.fn()}>
+        <Selector.Trigger>
+          <button type="button">Open dialog</button>
+        </Selector.Trigger>
+        <Selector.DialogContent label="Select model" width={560} contentHeight={560}>
+          <Selector.Search value="" onChange={vi.fn()} placeholder="Search models" />
+          <Selector.Body>
+            <LayoutHeightProbe />
+          </Selector.Body>
+        </Selector.DialogContent>
+      </Selector.DialogRoot>
+    )
+
+    expect(screen.getByRole('dialog', { name: 'Select model' })).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByPlaceholderText('Search models'))
+    expect(screen.getByTestId('has-portal-container')).toHaveTextContent('true')
+  })
+
+  it('respects autoFocus={false} on Selector.Search', () => {
+    render(
+      <Selector.Root open onOpenChange={vi.fn()}>
+        <Selector.Trigger>
+          <button type="button">Open</button>
+        </Selector.Trigger>
+        <Selector.Content>
+          <Selector.Search value="" onChange={vi.fn()} placeholder="Search" autoFocus={false} />
+          <Selector.Body>
+            <div>Body</div>
+          </Selector.Body>
+        </Selector.Content>
+      </Selector.Root>
+    )
+
+    expect(document.activeElement).not.toBe(screen.getByPlaceholderText('Search'))
+  })
+
+  it('renders Selector.Action and Selector.SelectableAction with aria-pressed and click handlers', () => {
+    const onConfigure = vi.fn()
+    const onSelectNone = vi.fn()
+
+    render(
+      <Selector.Root open onOpenChange={vi.fn()}>
+        <Selector.Trigger>
+          <button type="button">Open</button>
+        </Selector.Trigger>
+        <Selector.Content>
+          <Selector.Footer className="p-1">
+            <Selector.Action onClick={onConfigure}>Configure</Selector.Action>
+            <Selector.SelectableAction selected onClick={onSelectNone}>
+              No model
+            </Selector.SelectableAction>
+          </Selector.Footer>
+        </Selector.Content>
+      </Selector.Root>
+    )
+
+    const configureBtn = screen.getByRole('button', { name: 'Configure' })
+    const noneBtn = screen.getByRole('button', { name: 'No model' })
+    expect(noneBtn).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(configureBtn)
+    fireEvent.click(noneBtn)
+    expect(onConfigure).toHaveBeenCalledOnce()
+    expect(onSelectNone).toHaveBeenCalledOnce()
   })
 
   it('renders SelectorSearch standalone with clear button and trailing children', () => {
