@@ -6,7 +6,7 @@ Status: implemented
 
 ## 问题
 
-[线程与 Harness 归属规范](../../proposed/architecture/2026-12-02-agent-thread-harness-ownership.md)引入了延迟 `PATCH` 改绑（`AgentLifecycleService.reassignSession`）、`ExecutionPlan`（`reuse` 与 `create_fresh`）以及 `agent_session_context.status`（`pending | active | reclaimable`）。但此前仍有五个缺口阻碍非空智能体会话实现无缝、无损切换：
+[线程与 Harness 归属规范](2026-12-02-agent-thread-harness-ownership.md)引入了延迟 `PATCH` 改绑（`AgentLifecycleService.reassignSession`）、`ExecutionPlan`（`reuse` 与 `create_fresh`）以及 `agent_session_context.status`（`pending | active | reclaimable`）。但此前仍有五个缺口阻碍非空智能体会话实现无缝、无损切换：
 
 1. **跨后端切换在首次发送后即销毁原原生线程。** 在 [AgentSessionContextService](../../../../src/main/data/services/AgentSessionContextService.ts) 中，`activateContextTx` 会调用 `supersedeIncompatibleRootsTx`，将同会话内所有拥有不同 `runtimeKind`、`localProviderId` 或 Claude `configDir` 的旧非回收根上下文标记为 `reclaimable` 并触发提交后定向 autoGC。用户按 `A -> B` 切换并在 `B` 发送一轮后，`A` 的 Durable `.sqlite` 或 Claude `.jsonl` 原生状态即被永久解绑并回收，切回 `B -> A` 只能退化为有损的 `create_fresh` 摘要接力。
 2. **缺少 `resume_with_delta` 执行计划与分支分叉守卫。** 即使 `A` 的 `active` 上下文保留在磁盘上，[resolveBranchContextTx](../../../../src/main/data/services/AgentSessionContextService.ts) 也会停在当前分支末尾由 `B` 产出的消息上，导致 [resolveExecutionTransition](../../../../src/main/ai/agentSession/threadOwnership.ts) 将 `B -> A` 判定为 `create_fresh`。此外，若 `A` 的原生线程曾在其他分支继续演进（例如通过编辑重发产生当前分支祖先链之外的轮次），缺少分支分叉守卫的原生恢复会泄漏跨分支历史。
@@ -14,7 +14,7 @@ Status: implemented
 4. **急切关闭暖连接、渠道会话粘滞绑定以及子归档缺少改绑校验。** [AgentLifecycleService](../../../../src/main/ai/agents/AgentLifecycleService.ts) 的 `reassignSession` 会无条件调用 `closeSessionForArchive(sessionId)`，导致 `A -> B（未发送）-> A` 丢失暖连接。同时，[AgentSessionService](../../../../src/main/data/services/AgentSessionService.ts) 改绑时会清除定时任务复用（`taskId`），却未将 `agent_channel_session.isActive` 置为 `false`，且 [AgentChannelService](../../../../src/main/data/services/AgentChannelService.ts) 的 `findBySessionId` 未过滤 `isActive = true`，使已改绑的渠道会话仍被后续入站消息劫持；针对子归档会话（`ownerSessionId !== null`）的独立改绑也缺少显式拒绝校验。
 5. **界面禁止非空会话切换且缺少内联状态指示。** [AgentChat](../../../../src/renderer/pages/agents/AgentChat.tsx) 在存在消息后将 `agentTriggerMode` 锁定为 `'edit'` 并弹出模型切换确认框，缺少只读切换预览 IPC，也没有 `afterMessages` 待生效分隔线与持久化在触发用户消息上的 `data-handoff` 时间线标记。
 
-本说明扩展并部分取代[线程与 Harness 归属规范](../../proposed/architecture/2026-12-02-agent-thread-harness-ownership.md)：将第 4 节与 AC4 中整会话粒度的 `supersedeIncompatibleRootsTx` 替换为按后端与未引用保留的 `supersedeUnreferencedSameBackendRootsTx`，为 `ExecutionPlan` 新增 `resume_with_delta` 变体，将运行时连接切换延后至实际轮次触发，并补充渠道解绑、切换预览与时间线交接交互。本文同时细化[时间线与上下文迁移提案](../../proposed/architecture/2026-11-19-agent-session-timeline-and-context-transfer.md)第 5 节，使 `A -> B -> A` 通过有上限的增量补齐原生复用 `A1`，而非总是新建 `A2`。
+本说明扩展并部分取代[线程与 Harness 归属规范](2026-12-02-agent-thread-harness-ownership.md)：将第 4 节与 AC4 中整会话粒度的 `supersedeIncompatibleRootsTx` 替换为按后端与未引用保留的 `supersedeUnreferencedSameBackendRootsTx`，为 `ExecutionPlan` 新增 `resume_with_delta` 变体，将运行时连接切换延后至实际轮次触发，并补充渠道解绑、切换预览与时间线交接交互。本文同时细化[时间线与上下文迁移提案](2026-11-19-agent-session-timeline-and-context-transfer.md)第 5 节，使 `A -> B -> A` 通过有上限的增量补齐原生复用 `A1`，而非总是新建 `A2`。
 
 ## 决策
 

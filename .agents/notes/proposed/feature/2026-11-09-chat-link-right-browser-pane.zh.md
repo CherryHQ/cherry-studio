@@ -38,7 +38,7 @@ Status: proposed
 
 关闭使用现有 shell 动作，该动作清除打开与最大化意图，并报告关闭状态（`src/renderer/components/chat/panes/Shell/RightPanel.tsx:294`）。它既不记忆，也不恢复先前选中的面板。不得调用浏览器运行时的 `close()`：只要话题仍有归属，关闭并重新打开面板后，保留的 guest、导航历史和页面状态仍然存在。
 
-本提案保留[将右侧面板展示状态绑定到实例](../../implemented/bug-fix/2026-10-31-right-panel-presentation-identity.md)的约束：面板身份不可用时，不自动回退到其他面板，也不引入按会话记忆打开状态的映射。对于未被接受的激活回退到现有 URL 打开器，与为了维持打开布局而选择另一面板，是不同的行为。
+本提案保留[将右侧面板展示状态绑定到实例](../../archived/bug-fix/2026-10-31-right-panel-presentation-identity.md)的约束：面板身份不可用时，不自动回退到其他面板，也不引入按会话记忆打开状态的映射。对于未被接受的激活回退到现有 URL 打开器，与为了维持打开布局而选择另一面板，是不同的行为。
 
 后退、前进和重新加载通过 `SessionBrowserView` 复用现有话题浏览器控件（`src/renderer/components/SessionBrowserView.tsx:70`）；关闭复用上述 shell 动作。不新增浏览器控件、webview 或导航 IPC。
 
