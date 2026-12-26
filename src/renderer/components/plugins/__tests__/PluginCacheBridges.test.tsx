@@ -7,6 +7,7 @@ import { defineUiPlugin, usePersistCache, useSharedCache } from '@cherrystudio/p
 import { cacheService } from '@data/CacheService'
 import { installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
 import {
+  clearPluginUiPersistCache,
   pluginUiPersistCacheEntryStorageKey,
   pluginUiPersistCacheStorageKey,
   readPluginUiPersistCacheValue,
@@ -295,5 +296,56 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
       [pluginId]: { first: 'ok', second: 'too-big' }
     })
     spy.mockRestore()
+  })
+
+  it('recovers remaining legacy keys after a failed migration followed by a small new-format write', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-recover-after-partial-write'
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { query_pref: 'legacy-query', view_mode: 'legacy-view' }
+    })
+
+    // 1. Initial migration exceeds quota and rolls back, leaving legacy bucket intact.
+    const originalSetItem = Storage.prototype.setItem
+    const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      if (value.includes('legacy-query')) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return originalSetItem.call(this, key, value)
+    })
+
+    expect(readPluginUiPersistCacheValue(pluginId, 'view_mode')).toBe('legacy-view')
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+      [pluginId]: { query_pref: 'legacy-query', view_mode: 'legacy-view' }
+    })
+
+    // 2. User changes a small view setting that fits in storage before restarting.
+    setPluginUiPersistCacheValue(pluginId, 'view_mode', 'compact')
+    expect(window.localStorage.getItem(pluginUiPersistCacheEntryStorageKey(pluginId, 'view_mode'))).toBe(
+      JSON.stringify('compact')
+    )
+
+    // 3. Space becomes available and the app restarts: remaining legacy keys MUST still migrate
+    //    without clobbering the newer `view_mode = 'compact'` per-key entry.
+    quotaSpy.mockRestore()
+    resetPluginUiPersistCacheForTests()
+
+    expect(readPluginUiPersistCacheValue(pluginId, 'view_mode')).toBe('compact')
+    expect(readPluginUiPersistCacheValue(pluginId, 'query_pref')).toBe('legacy-query')
+    expect(window.localStorage.getItem(pluginUiPersistCacheEntryStorageKey(pluginId, 'query_pref'))).toBe(
+      JSON.stringify('legacy-query')
+    )
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({})
+
+    // 4. Explicit clear also retires any unmigrated legacy bucket so cleared data never resurrects.
+    cacheService.setPersist('plugin.ui_persist_cache', { [pluginId]: { stale: 'should-stay-cleared' } })
+    clearPluginUiPersistCache(pluginId, { broadcast: false })
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'stale')).toBeUndefined()
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({})
   })
 })
