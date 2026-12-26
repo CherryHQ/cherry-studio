@@ -4591,6 +4591,7 @@
   "provider.local-embedding": "โมเดลในเครื่อง",
   "provider.local-llm": "โมเดลในเครื่อง",
   "provider.longcat": "LongCat AI",
+  "provider.martllm": "MartLLM",
   "provider.mimo": "Xiaomi MiMo",
   "provider.mineru": "MinerU",
   "provider.minimax": "MiniMax CN",

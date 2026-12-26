@@ -4596,6 +4596,7 @@
   "provider.local-embedding": "Modele locale",
   "provider.local-llm": "Modele locale",
   "provider.longcat": "LongCat AI",
+  "provider.martllm": "MartLLM",
   "provider.mimo": "Xiaomi MiMo",
   "provider.mineru": "MinerU",
   "provider.minimax": "MiniMax CN",
