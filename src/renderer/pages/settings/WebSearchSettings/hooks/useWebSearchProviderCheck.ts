@@ -67,6 +67,11 @@ export function useWebSearchProviderCheck({ provider, capability }: UseWebSearch
             title: t('settings.tool.websearch.check_failed'),
             description: t('settings.tool.websearch.check_page_fetch_failed', { url: probeUrl })
           })
+        } else if (error instanceof IpcError && error.code === webSearchErrorCodes.WEB_SEARCH_QUERIT_INVALID_RESPONSE) {
+          toast.error({
+            title: t('settings.tool.websearch.check_failed'),
+            description: t('settings.tool.websearch.check_querit_invalid_response')
+          })
         } else {
           toast.error(`${t('settings.tool.websearch.check_failed')}: ${errorMessage}`)
         }
