@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Comanda nu poate fi executată cât timp se creează o ramură a sesiunii.",
   "common.agent_compaction_background": "Așteptați finalizarea lucrării din fundal, apoi încercați din nou.",
   "common.agent_compaction_busy": "Așteptați finalizarea execuției curente, apoi încercați din nou.",
+  "common.agent_compaction_content_filtered": "Rezumatul de compactare a contextului a fost blocat de filtrul de conținut al furnizorului. Încercați să schimbați modelul, să scurtați mesajul sau să reîncercați.",
   "common.agent_compaction_empty": "În această sesiune nu există mesaje de compactat.",
   "common.agent_compaction_failed": "Compactarea a eșuat.",
   "common.agent_compaction_reconnected": "Agentul s-a reconectat. Rulați din nou /compact.",
