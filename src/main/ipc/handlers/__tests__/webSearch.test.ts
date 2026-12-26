@@ -66,6 +66,29 @@ describe('webSearchHandlers', () => {
     await expect(webSearchHandlers['web_search.fetch_urls'](request, ctx)).rejects.toThrow('unreachable host')
   })
 
+  it.each(['searchKeywords', 'fetchUrls'] as const)(
+    'keeps Querit schema failures identifiable over IPC for %s',
+    async (capability) => {
+      webSearchService[capability].mockRejectedValueOnce(
+        new WebSearchError({
+          providerId: 'querit',
+          capability,
+          kind: 'invalid_response',
+          code: 'schema_mismatch',
+          message: 'querit response validation failed'
+        })
+      )
+      const check =
+        capability === 'searchKeywords'
+          ? webSearchHandlers['web_search.search_keywords']({ providerId: 'querit', keywords: ['Cherry Studio'] }, ctx)
+          : webSearchHandlers['web_search.fetch_urls']({ providerId: 'querit', urls: ['https://example.com'] }, ctx)
+      await expect(check).rejects.toMatchObject({
+        code: 'WEB_SEARCH_QUERIT_INVALID_RESPONSE',
+        message: 'querit response validation failed'
+      })
+    }
+  )
+
   it('exposes an attributable Querit fetch failure as a serializable domain IpcError', async () => {
     webSearchService.fetchUrls.mockRejectedValue(
       new WebSearchError({
@@ -90,6 +113,7 @@ describe('webSearchHandlers', () => {
 
   it.each<Partial<WebSearchErrorInfo>>([
     { providerId: 'jina' },
+    { providerId: 'jina', kind: 'invalid_response', code: 'schema_mismatch' },
     { capability: 'searchKeywords' },
     { kind: 'invalid_response' },
     { kind: 'invalid_response', code: 'empty_content' },
