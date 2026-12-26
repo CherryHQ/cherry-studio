@@ -678,16 +678,28 @@ export function GitHubPrInboxPage() {
 
   const activeTabRef = useRef<PrTabRef | null>(null)
   const loadDetailRef = useRef<(tab: PrTabRef, force?: boolean) => Promise<void>>(async () => {})
+  const detailLoadSeqByKeyRef = useRef<Map<string, number>>(new Map())
+  const semanticRefreshPendingRef = useRef(false)
+  const displayedInboxRef = useRef(displayedInbox)
+  displayedInboxRef.current = displayedInbox
+  const loadInboxRef = useRef(loadInbox)
+  loadInboxRef.current = loadInbox
 
+  // Coalesce same-tick paired events (e.g. `github.pr.merged` + `github.pr.updated`) into one refresh.
   const handleSemanticPrEvent = useCallback(() => {
     invalidatePrCaches()
-    // Revalidate in place so multi-page loaded inbox state refills all pages instead of collapsing to page 1.
-    void loadInbox(true, true, displayedInbox)
-    const currentTab = activeTabRef.current
-    if (currentTab) {
-      void loadDetailRef.current(currentTab, true)
-    }
-  }, [displayedInbox, loadInbox])
+    if (semanticRefreshPendingRef.current) return
+    semanticRefreshPendingRef.current = true
+    queueMicrotask(() => {
+      semanticRefreshPendingRef.current = false
+      // Revalidate in place so multi-page loaded inbox state refills all pages instead of collapsing to page 1.
+      void loadInboxRef.current(true, true, displayedInboxRef.current)
+      const currentTab = activeTabRef.current
+      if (currentTab) {
+        void loadDetailRef.current(currentTab, true)
+      }
+    })
+  }, [])
 
   usePluginEvent(githubEvents.tokens['github.pr.updated'], handleSemanticPrEvent)
   usePluginEvent(githubEvents.tokens['github.pr.merged'], handleSemanticPrEvent)
@@ -748,6 +760,8 @@ export function GitHubPrInboxPage() {
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
       if (activeIdentityRef.current !== tab.identityKey) return
+      const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      detailLoadSeqByKeyRef.current.set(tab.key, seq)
       const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
         const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
         const optimisticBody = latestBodyByKeyRef.current[tab.key]
@@ -779,9 +793,11 @@ export function GitHubPrInboxPage() {
           { force }
         )
         if (activeIdentityRef.current !== tab.identityKey) return
+        if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
         setDetailsByKey((prev) => mergePendingBody(prev, detail))
       } catch (err) {
         if (activeIdentityRef.current !== tab.identityKey) return
+        if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
         if (!cached) {
           notify({
             level: 'error',
@@ -790,7 +806,9 @@ export function GitHubPrInboxPage() {
           })
         }
       } finally {
-        setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
+        if (detailLoadSeqByKeyRef.current.get(tab.key) === seq) {
+          setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
+        }
       }
     },
     [client, notify, t]

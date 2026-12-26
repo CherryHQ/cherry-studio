@@ -1560,4 +1560,66 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     expect(screen.getByRole('button', { name: /Page 2 PR/ })).toBeTruthy()
     expect(mockInboxDetail).toHaveBeenCalledWith(expect.objectContaining({ number: 201, force: true }))
   })
+
+  it('fences out-of-order overlapping semantic PR detail responses and coalesces paired merged+updated events', async () => {
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValue({
+      ...viewer,
+      items: [makePrItem(301, { title: 'Race PR', author: 'alice' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+
+    const detailA = Promise.withResolvers<AccountPullRequestDetail>()
+    const detailB = Promise.withResolvers<AccountPullRequestDetail>()
+    let detailCall = 0
+    mockInboxDetail.mockImplementation(async () => {
+      detailCall += 1
+      if (detailCall === 1) return makePrDetail(301, { title: 'Race PR', body: 'Initial body' })
+      if (detailCall === 2) return detailA.promise
+      return detailB.promise
+    })
+
+    render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(screen.getByText('Initial body')).toBeTruthy())
+
+    // Paired merged + updated emitted synchronously in the same tick coalesce into ONE forced detail read (detailA).
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.merged'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 301
+      })
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 301
+      })
+    })
+    await waitFor(() => expect(detailCall).toBe(2))
+
+    // Second semantic mutation starts overlapping forced detail read B before A settles.
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 301
+      })
+    })
+    await waitFor(() => expect(detailCall).toBe(3))
+
+    // B resolves first, then older A resolves last -> mounted state MUST keep B and never revert to A.
+    await act(async () => {
+      detailB.resolve(makePrDetail(301, { title: 'Race PR', body: 'Fresh body B' }))
+    })
+    await waitFor(() => expect(screen.getByText('Fresh body B')).toBeTruthy())
+
+    await act(async () => {
+      detailA.resolve(makePrDetail(301, { title: 'Race PR', body: 'Stale body A' }))
+    })
+    expect(screen.getByText('Fresh body B')).toBeTruthy()
+    expect(screen.queryByText('Stale body A')).toBeNull()
+  })
 })

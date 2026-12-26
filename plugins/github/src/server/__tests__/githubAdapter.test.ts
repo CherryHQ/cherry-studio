@@ -10,7 +10,7 @@ import { createPluginCache, type PluginCacheHandle } from '@cherrystudio/plugin-
 import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
 import { createGitHubAgentContextProvider } from '../agentContext'
-import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from '../cli'
+import { CliBinaryUnavailableError, CliCommandError, type CliRunResult, type GhCliRunner } from '../cli'
 import {
   createGhCliGitHubAdapter,
   deleteMergedPrHeadBranch,
@@ -6531,16 +6531,16 @@ describe('PR review regressions — adapter & inbox contracts', () => {
       })
 
       let authCalls = 0
-      let resolveAuth!: (value: { stdout: string; stderr: string }) => void
+      let resolveAuth!: (value: CliRunResult) => void
       let failRepos = false
       const { provider } = createMockVcs()
       const runner: GhCliRunner = {
         findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
-        runGh: vi.fn(async (args) => {
+        runGh: vi.fn(async (args): Promise<CliRunResult> => {
           if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
           if (args[0] === 'auth' && args[1] === 'status') {
             authCalls += 1
-            return new Promise((resolve) => {
+            return new Promise<CliRunResult>((resolve) => {
               resolveAuth = resolve
             })
           }

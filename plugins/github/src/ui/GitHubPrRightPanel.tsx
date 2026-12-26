@@ -302,6 +302,7 @@ export function GitHubPrRightPanel({
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
   const [pendingMerge, setPendingMerge] = useState<{
+    readonly targetKey: string
     readonly method: PrMergeMethod
     readonly bypassBranchProtection: boolean
   } | null>(null)
@@ -325,6 +326,17 @@ export function GitHubPrRightPanel({
     setSelectedPr(getSelectedGitHubPr(workspacePath))
     return subscribeSelectedGitHubPr(workspacePath, setSelectedPr)
   }, [workspacePath])
+
+  useEffect(
+    () =>
+      subscribeGitHubCacheCleared(() => {
+        setDraftsByPrKey({})
+        setPendingMerge(null)
+        setReviewPopoverOpen(false)
+        setExpandedLogs({})
+      }),
+    []
+  )
 
   const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
   const uniqueBoundPr = useMemo(() => (boundPrRefs.length === 1 ? boundPrRefs[0] : null), [boundPrRefs])
@@ -472,15 +484,8 @@ export function GitHubPrRightPanel({
     [activePrDraftKey]
   )
 
-  useEffect(() => {
-    const nextKey = activePrDraftKey
-    if (detailTargetRef.current && nextKey !== detailTargetRef.current) {
-      setPendingMerge(null)
-      setReviewPopoverOpen(false)
-      setExpandedLogs({})
-    }
-    detailTargetRef.current = nextKey
-  }, [activePrDraftKey])
+  const activePendingMerge =
+    pendingMerge && activePrDraftKey && pendingMerge.targetKey === activePrDraftKey ? pendingMerge : null
 
   useEffect(() => {
     if (!detail) {
@@ -509,11 +514,24 @@ export function GitHubPrRightPanel({
     latestWorkspaceRef.current = workspacePath
     detailTargetRef.current = null
     createDraftTouchedRef.current = false
+    setPendingMerge(null)
+    setReviewPopoverOpen(false)
     setSubmitting(false)
     setExpandedLogs({})
     setShowCreatePrForm(false)
     setCreateDraft(false)
   }, [workspacePath, panelScopeKey])
+
+  // Record active PR target after scope reset so warm mounts track PR transitions cleanly.
+  useEffect(() => {
+    const nextKey = activePrDraftKey
+    if (detailTargetRef.current && nextKey !== detailTargetRef.current) {
+      setPendingMerge(null)
+      setReviewPopoverOpen(false)
+      setExpandedLogs({})
+    }
+    detailTargetRef.current = nextKey
+  }, [activePrDraftKey, workspacePath, panelScopeKey])
 
   // Apply configured draft default after scope reset so warm mounts preserve `prDefaultDraft: true`.
   useEffect(() => {
@@ -1273,7 +1291,13 @@ export function GitHubPrRightPanel({
                         !supported ? t('pr.merge.method_disabled') : mergeBlockReason ? mergeBlockReason : undefined
                       }
                       onSelect={() => {
-                        if (supported) setPendingMerge({ method, bypassBranchProtection: mergeBypassAvailable })
+                        if (supported && activePrDraftKey) {
+                          setPendingMerge({
+                            targetKey: activePrDraftKey,
+                            method,
+                            bypassBranchProtection: mergeBypassAvailable
+                          })
+                        }
                       }}>
                       <span className="flex w-full items-center justify-between gap-2">
                         <span>{t(MERGE_METHOD_LABEL_KEYS[method])}</span>
@@ -1681,17 +1705,17 @@ export function GitHubPrRightPanel({
       </Tabs>
 
       <Dialog
-        open={pendingMerge !== null}
+        open={activePendingMerge !== null}
         onOpenChange={(open) => {
           if (!open && !submitting) setPendingMerge(null)
         }}>
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t('pr.merge.confirm_title', { number: detail.number })}</DialogTitle>
-            {pendingMerge && (
+            {activePendingMerge && (
               <DialogDescription>
-                {t(MERGE_METHOD_LABEL_KEYS[pendingMerge.method])}
-                {pendingMerge.bypassBranchProtection && ` — ${t('pr.merge.force_confirm_description')}`}
+                {t(MERGE_METHOD_LABEL_KEYS[activePendingMerge.method])}
+                {activePendingMerge.bypassBranchProtection && ` — ${t('pr.merge.force_confirm_description')}`}
               </DialogDescription>
             )}
           </DialogHeader>
@@ -1699,16 +1723,16 @@ export function GitHubPrRightPanel({
             <Button type="button" variant="ghost" disabled={submitting} onClick={() => setPendingMerge(null)}>
               {t('pr.merge.cancel')}
             </Button>
-            {pendingMerge && (
+            {activePendingMerge && (
               <Button
                 type="button"
                 disabled={submitting}
                 onClick={() => {
-                  const { method, bypassBranchProtection } = pendingMerge
+                  const { method, bypassBranchProtection } = activePendingMerge
                   setPendingMerge(null)
                   void handleMerge(method, bypassBranchProtection)
                 }}>
-                {t(pendingMerge.bypassBranchProtection ? 'pr.merge.force_button' : 'pr.merge.button')}
+                {t(activePendingMerge.bypassBranchProtection ? 'pr.merge.force_button' : 'pr.merge.button')}
               </Button>
             )}
           </DialogFooter>
