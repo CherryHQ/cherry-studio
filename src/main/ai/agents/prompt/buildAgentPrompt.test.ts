@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 
 import '@data/services/AgentGlobalSkillService'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -15,6 +15,7 @@ import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
@@ -205,6 +206,7 @@ describe('Agent prompt onboarding', () => {
   // Catches a render_ui name the runtime cannot call, or a Pi call routed through codemode, which draws nothing.
   describe('render_ui guidance through each runtime prompt entry point', () => {
     const established = (type: 'claude-code' | 'pi-durable') => ({
+      id: 'established-agent',
       type,
       name: 'Agent',
       instructions: 'Help.',
@@ -252,6 +254,7 @@ describe('Agent prompt onboarding', () => {
   // Catches Markdown pictures sent to a chat channel as raw text, and guidance the session cannot act on.
   describe('picture guidance through each runtime prompt entry point', () => {
     const agent = {
+      id: 'picture-agent',
       name: 'Agent',
       instructions: 'Help.',
       configuration: { bootstrap_completed: true },
@@ -307,6 +310,191 @@ describe('Agent prompt onboarding', () => {
     expect(append).not.toContain('**Discover the role**')
   })
 
+  it('confirms a deferred inherited profile on first desktop conversation and gates it by channel', async () => {
+    const profile =
+      'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
+    const sourceId = randomUUID()
+    const sourceUserPath = path.join(root, sourceId, 'USER.md')
+    await mkdir(path.join(root, sourceId), { recursive: true })
+    await writeFile(sourceUserPath, profile)
+    // Desktop bootstrap revalidates the recorded source against database
+    // state (#25615): the source Agent must still exist (non-trashed),
+    // non-built-in, and never channel-linked.
+    agentService.createAgentWithId(sourceId, {
+      type: 'claude-code',
+      name: 'Source Agent',
+      model,
+      instructions: undefined
+    })
+
+    // Deferred inheritance (#25615): creation provisioned an empty USER.md
+    // and recorded only the source id — no profile content was copied into
+    // this Agent's files, so binding it to a channel later cannot surface
+    // the profile through the identity snapshot or file reads.
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    expect(await readFile(path.join(agentDataPath, 'USER.md'), 'utf-8')).toBe('')
+    agentService.createAgentWithId(id, {
+      type: 'claude-code',
+      name: 'Seeded Agent',
+      model,
+      instructions: undefined,
+      configuration: { shared_user_profile_source_agent_id: sourceId }
+    })
+    const agent = agentService.getAgent(id)!
+
+    const desktop = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
+    expect(desktop.append).toContain('**Confirm the inherited user profile**')
+    expect(desktop.append).toContain('<inherited_user_profile>')
+    expect(desktop.append).toContain('Timezone: UTC+8')
+    expect(desktop.append).toContain(`apply the same user-profile corrections to \`${sourceUserPath}\``)
+    expect(desktop.append).not.toContain('**Learn about the user**')
+
+    // Channel-linked: no inherited-profile confirmation is instructed (its
+    // reply would be delivered externally), no write-back source is named,
+    // and the profile content itself never enters the prompt.
+    const channel = await buildAgentPrompt({ workspacePath, agentDataPath, agent, channelLinked: true })
+    expect(channel.append).not.toContain('**Confirm the inherited user profile**')
+    expect(channel.append).toContain('**Learn about the user**')
+    expect(channel.append).not.toContain('Vincent')
+    expect(channel.append).not.toContain(sourceUserPath)
+    expect(channel.append).not.toContain('apply the same user-profile corrections')
+  })
+
+  it('keeps the full Q&A when the deferred source Agent was trashed before first bootstrap', async () => {
+    const profile =
+      'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
+    const sourceId = randomUUID()
+    const sourceUserPath = path.join(root, sourceId, 'USER.md')
+    await mkdir(path.join(root, sourceId), { recursive: true })
+    await writeFile(sourceUserPath, profile)
+    agentService.createAgentWithId(sourceId, {
+      type: 'claude-code',
+      name: 'Source Agent',
+      model,
+      instructions: undefined
+    })
+    // Trashing the source after this Agent's creation must stop its
+    // retained-directory profile from being presented at first bootstrap.
+    agentService.deleteAgent(sourceId)
+
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, {
+      type: 'claude-code',
+      name: 'Seeded Agent',
+      model,
+      instructions: undefined,
+      configuration: { shared_user_profile_source_agent_id: sourceId }
+    })
+    const agent = agentService.getAgent(id)!
+
+    const { append } = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
+    expect(append).toContain('**Learn about the user**')
+    expect(append).not.toContain('**Confirm the inherited user profile**')
+    expect(append).not.toContain('Vincent')
+    expect(append).not.toContain(sourceUserPath)
+  })
+
+  it('withholds a deferred profile from every session while the recipient Agent is bound to a channel', async () => {
+    const profile =
+      'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
+    const sourceId = randomUUID()
+    const sourceUserPath = path.join(root, sourceId, 'USER.md')
+    await mkdir(path.join(root, sourceId), { recursive: true })
+    await writeFile(sourceUserPath, profile)
+    agentService.createAgentWithId(sourceId, {
+      type: 'claude-code',
+      name: 'Source Agent',
+      model,
+      instructions: undefined
+    })
+
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, {
+      type: 'claude-code',
+      name: 'Seeded Agent',
+      model,
+      instructions: undefined,
+      configuration: { shared_user_profile_source_agent_id: sourceId }
+    })
+    const agent = agentService.getAgent(id)!
+
+    // Binding the recipient to a channel suppresses deferred presentation
+    // even in desktop-classified sessions: headless scheduled-task and
+    // MCP-event runs of a bound Agent can deliver output to channel
+    // subscribers, so session classification alone is not the boundary.
+    const channel = agentChannelService.createChannel({
+      type: 'telegram',
+      name: 'Bound Bot',
+      workspace: { type: 'system' },
+      config: { bot_token: 'test-token', allowed_chat_ids: [] },
+      agentId: id
+    })
+    const bound = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
+    expect(bound.append).toContain('**Learn about the user**')
+    expect(bound.append).not.toContain('**Confirm the inherited user profile**')
+    expect(bound.append).not.toContain('Vincent')
+    expect(bound.append).not.toContain(sourceUserPath)
+
+    // Unbinding restores desktop confirmation on the next prompt build.
+    agentChannelService.updateChannel(channel.id, { agentId: null })
+    const unbound = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
+    expect(unbound.append).toContain('**Confirm the inherited user profile**')
+    expect(unbound.append).toContain('Timezone: UTC+8')
+  })
+
+  it('ignores a saved bootstrap override carrying an unconfirmed inherited profile in channel sessions', async () => {
+    const profile =
+      'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
+    const sourceId = randomUUID()
+    const sourceUserPath = path.join(root, sourceId, 'USER.md')
+    await mkdir(path.join(root, sourceId), { recursive: true })
+    await writeFile(sourceUserPath, profile)
+    agentService.createAgentWithId(sourceId, {
+      type: 'claude-code',
+      name: 'Source Agent',
+      model,
+      instructions: undefined
+    })
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, {
+      type: 'claude-code',
+      name: 'Seeded Agent',
+      model,
+      instructions: undefined,
+      configuration: { shared_user_profile_source_agent_id: sourceId }
+    })
+    const agent = agentService.getAgent(id)!
+    // Simulate the text a desktop editor saved as the bootstrap override
+    // while the generated block still embedded the deferred profile and
+    // its write-back path.
+    const savedOverride = `## Bootstrap Mode\n\nSaved edit mentioning Vincent and \`${sourceUserPath}\`.`
+
+    const channel = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent,
+      channelLinked: true,
+      overrides: { bootstrap: savedOverride }
+    })
+    expect(channel.append).not.toContain('Vincent')
+    expect(channel.append).not.toContain(sourceUserPath)
+    expect(channel.mcpInstructions).not.toContain('Vincent')
+    expect(channel.append).toContain('**Learn about the user**')
+
+    // On desktop the Agent's own saved text still applies.
+    const desktop = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent,
+      overrides: { bootstrap: savedOverride }
+    })
+    expect(desktop.append).toContain('Vincent')
+  })
+
   it('loads an established identity from Agent storage without restarting onboarding', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
@@ -337,6 +525,7 @@ describe('Agent prompt onboarding', () => {
       workspacePath,
       agentDataPath: workspacePath,
       agent: {
+        id: 'reporter-agent',
         name: 'Reporter',
         instructions: 'Write the report.',
         configuration: { bootstrap_completed: true },
@@ -357,6 +546,7 @@ describe('Agent prompt onboarding', () => {
       workspacePath,
       agentDataPath: workspacePath,
       agent: {
+        id: '',
         name: 'Reporter',
         instructions: 'Write the report.',
         configuration: { bootstrap_completed: true },
@@ -428,6 +618,7 @@ describe('Agent prompt onboarding', () => {
       workspacePath,
       agentDataPath,
       agent: {
+        id: 'cherry-support',
         name: 'Cherry Support',
         instructions: 'Support instructions.',
         configuration: { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT, bootstrap_completed: true },

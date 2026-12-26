@@ -14,6 +14,10 @@ import { projectRuntimeReasoning, providerRegistryService } from '@data/services
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import {
+  hasUnconfirmedSharedUserProfileSource,
+  sharedUserProfilePolicyFact
+} from '@main/ai/agents/sharedUserProfileEligibility'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import {
   CHERRY_FAST_MODE_HEADER,
@@ -23,6 +27,7 @@ import {
 } from '@main/ai/constants'
 import {
   type AgentNotificationContext,
+  agentHasChannelBinding,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
@@ -472,6 +477,14 @@ async function deriveConnectionConfigFromSnapshot(
     builtinMcp: materialized?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseIds, notificationContext).facts,
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
+    // Inherited-profile policy (#25615): bootstrap presents the recorded
+    // source's profile only while the source stays eligible and this Agent
+    // stays unbound, so a source trashed/channel-linked (or this Agent
+    // newly bound) after the connection was built must rebuild it on the
+    // next turn instead of replaying the stale confirmation instructions.
+    sharedUserProfilePolicy: hasUnconfirmedSharedUserProfileSource(agent.configuration)
+      ? sharedUserProfilePolicyFact(agent.configuration, agentHasChannelBinding(agent.id))
+      : null,
     skills: [...skills].sort(),
     skillRoots: [...skillRoots].sort(),
     envVars: Object.entries(agent.configuration?.env_vars ?? {})

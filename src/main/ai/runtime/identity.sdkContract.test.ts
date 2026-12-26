@@ -101,7 +101,13 @@ describe('Identity delivered by the native SDKs', () => {
       await buildAgentPrompt({
         workspacePath: root,
         agentDataPath: root,
-        agent: { name: 'Agent', instructions: '', configuration: { bootstrap_completed: true }, modelName: null },
+        agent: {
+          id: '',
+          name: 'Agent',
+          instructions: '',
+          configuration: { bootstrap_completed: true },
+          modelName: null
+        },
         nativeMcpInstructions: true,
         pluginContext: null,
         effectiveLanguage: null

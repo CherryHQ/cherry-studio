@@ -28,8 +28,8 @@ describe('Live Agent identity', () => {
     await writeFile(path.join(root, 'memory', 'FACT.md'), `Fact ${revision}`)
   }
 
-  function claudeConnection() {
-    const hooks = createClaudeCodeIdentityHooks(root)
+  function claudeConnection(options: { includeUserProfile?: boolean } = {}) {
+    const hooks = createClaudeCodeIdentityHooks(root, options)
     return async (
       event: 'UserPromptSubmit' | 'SessionStart' = 'UserPromptSubmit',
       source = 'startup',
@@ -115,6 +115,18 @@ describe('Live Agent identity', () => {
     await writeFile(file, 'Persona B with a changed length')
     await utimes(file, before.atime, before.mtime)
     expect(await builder.buildMemoriesSection(root)).toContain('Persona B with a changed length')
+  })
+
+  it('withholds USER.md from channel-linked snapshots while the profile is unconfirmed', async () => {
+    await writeIdentity('A')
+    const submit = claudeConnection({ includeUserProfile: false })
+
+    const snapshot = await submit('SessionStart')
+
+    expect(snapshot).toContain('Persona A')
+    expect(snapshot).toContain('Fact A')
+    expect(snapshot).not.toContain('User A')
+    expect(snapshot).toContain('<user>\n\n</user>')
   })
 
   it('delivers the identity inside exactly one <agent_identity> tag on Claude', async () => {

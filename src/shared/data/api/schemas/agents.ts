@@ -81,6 +81,27 @@ export const AgentConfigurationSchema = z
     service_tier: ServiceTierSelectionSchema.optional(),
     env_vars: z.record(z.string(), z.string()).optional(),
     bootstrap_completed: z.boolean().optional(),
+    /**
+     * Id of the sibling Agent recorded at creation as this Agent's deferred
+     * inheritance source: no profile content is copied into this Agent; the
+     * source's `USER.md` is presented only by its first desktop bootstrap.
+     * Written by main-process creation only (never by a configuration
+     * PATCH — the key is `z.never()` in `UpdateAgentSchema` and rejected/ignored
+     * by `AgentService` on update); enables the opt-in write-back offered
+     * during bootstrap. Absent for legacy/command-created Agents.
+     */
+    shared_user_profile_source_agent_id: z.string().min(1).optional(),
+    /**
+     * Durable provenance set by main when this Agent first receives a
+     * channel-linked session (#25615): its `USER.md` may have been written
+     * from external channel participants' answers, so it must never be a
+     * trusted shared-profile inheritance source. Unlike the channel-session
+     * history rows, this marker survives unbinding, channel deletion, and
+     * session deletion. Written by channel-session activation only (never
+     * by a configuration PATCH — the key is `z.never()` in
+     * `UpdateAgentSchema` and rejected/skipped by `AgentService` on update).
+     */
+    ever_channel_linked: z.boolean().optional(),
     scheduler_enabled: z.boolean().optional(),
     scheduler_type: AgentSchedulerTypeSchema.optional(),
     scheduler_cron: z.string().optional(),
@@ -312,9 +333,18 @@ export const UpdateAgentSchema = AgentEntitySchema.pick(AGENT_MUTABLE_FIELDS)
         !Object.keys(env ?? {}).some(isSensitiveKey) && !clearEnvironment?.some(isSensitiveKey),
       { path: ['env'], error: 'Use the local Agent settings command for protected environment values' }
     ).optional(),
+    // `shared_user_profile_source_agent_id` is creation-only provenance
+    // (#25615): `z.never()` (like `localRuntime` above) so a PATCH cannot
+    // repoint bootstrap write-back at an unrelated Agent. AgentService also
+    // rejects/skips it on update as defense in depth. `ever_channel_linked`
+    // is likewise activation-only provenance (`z.never()` here, skipped by
+    // AgentService) so a PATCH cannot launder a channel-contaminated profile
+    // back into a trusted inheritance source.
     configuration: AgentConfigurationSchema.partial()
       .extend({
-        prompt_overrides: AgentPromptOverridesPatchSchema.optional()
+        prompt_overrides: AgentPromptOverridesPatchSchema.optional(),
+        shared_user_profile_source_agent_id: z.never().optional(),
+        ever_channel_linked: z.never().optional()
       })
       .optional(),
     /** Validation basis for `configuration.reasoning_effort` normalization: the model the caller is actually steering (a session-level override when set). Omitted falls back to the agent's (possibly patched) model (cherry-pr-review inv_98911732422a84bf). */

@@ -8,6 +8,9 @@ import { agentChannelSessionTable, agentChannelTable, agentChannelTaskTable } fr
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+// Self-registers AgentService in `dataServiceRegistry`; the channel backfill
+// and delete paths resolve it at call time to write the provenance marker.
+import '@data/services/AgentService'
 import { ErrorCode } from '@shared/data/api/errors'
 import { UpdateAgentChannelSchema } from '@shared/data/api/schemas/agentChannels'
 
@@ -565,6 +568,237 @@ describe('AgentChannelService', () => {
 
       expect(agentChannelService.getActiveSessionId(channel.id, 'alice')).toBe(alice.id)
       expect(agentChannelService.getActiveSessionId(otherChannel.id, 'alice')).toBe(otherAlice.id)
+    })
+
+    it('lists channel-linked agents from current bindings and past channel sessions', async () => {
+      const boundAgentId = 'agent-linked-bound'
+      const historyAgentId = 'agent-linked-history'
+      await insertAgent(boundAgentId)
+      await insertAgent(historyAgentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Bound Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId: boundAgentId
+      })
+      const historyChannel = agentChannelService.createChannel({
+        type: 'discord',
+        name: 'History Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: DISCORD_CONFIG,
+        agentId: historyAgentId
+      })
+      const session = agentSessionService.create({
+        agentId: historyAgentId,
+        name: 'History',
+        workspace: SYSTEM_WORKSPACE
+      })
+      application.get('DbService').withWriteTx((tx) => {
+        agentChannelService.activateSessionTx(tx, {
+          channelId: historyChannel.id,
+          conversationId: 'dm-owner',
+          sessionId: session.id
+        })
+      })
+      // Unbinding afterwards must not erase the channel-onboarding history:
+      // the Agent's USER.md may have been written from that conversation.
+      agentChannelService.updateChannel(historyChannel.id, { agentId: null })
+
+      const linkedAgentIds = agentChannelService.listChannelLinkedAgentIds()
+
+      expect(linkedAgentIds).toContain(boundAgentId)
+      expect(linkedAgentIds).toContain(historyAgentId)
+      expect(channel.id).toBeTruthy()
+    })
+
+    it('keeps a channel-linked agent listed after its channel is deleted (durable marker)', async () => {
+      const agentId = 'agent-linked-deleted-channel'
+      await insertAgent(agentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Deleted Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId
+      })
+      const session = agentSessionService.create({
+        agentId,
+        name: 'External onboarding',
+        workspace: SYSTEM_WORKSPACE
+      })
+      application.get('DbService').withWriteTx((tx) => {
+        agentChannelService.activateSessionTx(tx, {
+          channelId: channel.id,
+          conversationId: 'dm-external',
+          sessionId: session.id
+        })
+      })
+
+      // Activation records durable provenance on the Agent row itself, so
+      // the channel-onboarding history cannot be erased by deleting the
+      // channel (which cascades the channel-session rows away).
+      const [marked] = dbh.db.select().from(agentTable).where(eq(agentTable.id, agentId)).all()
+      expect(marked?.configuration).toMatchObject({ ever_channel_linked: true })
+
+      agentChannelService.deleteChannel(channel.id)
+
+      expect(agentChannelService.listChannelLinkedAgentIds()).toContain(agentId)
+    })
+
+    it('finds a channel by its legacy default session and reports current bindings', async () => {
+      const agentId = 'agent-legacy-default-session'
+      await insertAgent(agentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Legacy Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId
+      })
+      const session = agentSessionService.create({
+        agentId,
+        name: 'Legacy default',
+        workspace: SYSTEM_WORKSPACE
+      })
+      // Legacy channels carry the session on the channel row itself, with no
+      // agent_channel_session row; the session still classifies as
+      // channel-linked.
+      await dbh.db.update(agentChannelTable).set({ sessionId: session.id }).where(eq(agentChannelTable.id, channel.id))
+
+      expect(agentChannelService.findBySessionId(session.id)?.id).toBe(channel.id)
+      expect(agentChannelService.hasBoundChannel(agentId)).toBe(true)
+      expect(agentChannelService.hasBoundChannel('agent-without-channels')).toBe(false)
+      expect(agentChannelService.hasBoundChannel('')).toBe(false)
+    })
+
+    it('backfills the durable marker for pre-marker channel conversations only', async () => {
+      const historyAgentId = 'agent-pre-marker-history'
+      const boundOnlyAgentId = 'agent-pre-marker-bound-only'
+      await insertAgent(historyAgentId)
+      await insertAgent(boundOnlyAgentId)
+      const historyChannel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Pre-marker Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId: historyAgentId
+      })
+      // A channel bound to an Agent that never held a conversation: no
+      // external participant could have written its USER.md.
+      agentChannelService.createChannel({
+        type: 'discord',
+        name: 'Bound-only Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: DISCORD_CONFIG,
+        agentId: boundOnlyAgentId
+      })
+      const session = agentSessionService.create({
+        agentId: historyAgentId,
+        name: 'Pre-marker onboarding',
+        workspace: SYSTEM_WORKSPACE
+      })
+      // Simulate a conversation activated before activation-time marking:
+      // the session row exists, the durable marker does not.
+      dbh.db
+        .insert(agentChannelSessionTable)
+        .values({ sessionId: session.id, channelId: historyChannel.id, conversationId: 'dm-external', isActive: false })
+        .run()
+      const readConfiguration = (id: string) =>
+        dbh.db.select({ configuration: agentTable.configuration }).from(agentTable).where(eq(agentTable.id, id)).get()
+          ?.configuration
+      expect(readConfiguration(historyAgentId)).not.toMatchObject({ ever_channel_linked: true })
+
+      const marked = application
+        .get('DbService')
+        .withWriteTx((tx) => agentChannelService.backfillEverChannelLinkedMarkersTx(tx))
+
+      expect(marked).toBeGreaterThanOrEqual(1)
+      expect(readConfiguration(historyAgentId)).toMatchObject({ ever_channel_linked: true })
+      expect(readConfiguration(boundOnlyAgentId)).not.toMatchObject({ ever_channel_linked: true })
+      // Idempotent: a second pass writes nothing new.
+      expect(
+        application.get('DbService').withWriteTx((tx) => agentChannelService.backfillEverChannelLinkedMarkersTx(tx))
+      ).toBe(0)
+
+      // The backfilled marker keeps the Agent excluded after its channel
+      // and session history are deleted.
+      agentChannelService.deleteChannel(historyChannel.id)
+      expect(agentChannelService.listChannelLinkedAgentIds()).toContain(historyAgentId)
+    })
+
+    it('marks conversation Agents when their channel is deleted without activation-time marking', async () => {
+      const agentId = 'agent-delete-marks-history'
+      const boundOnlyAgentId = 'agent-delete-bound-only'
+      await insertAgent(agentId)
+      await insertAgent(boundOnlyAgentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Delete Marks Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId
+      })
+      const boundOnlyChannel = agentChannelService.createChannel({
+        type: 'discord',
+        name: 'Delete Bound-only Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: DISCORD_CONFIG,
+        agentId: boundOnlyAgentId
+      })
+      const session = agentSessionService.create({ agentId, name: 'External chat', workspace: SYSTEM_WORKSPACE })
+      // Pre-marker conversation: association row exists, durable marker does not.
+      dbh.db
+        .insert(agentChannelSessionTable)
+        .values({ sessionId: session.id, channelId: channel.id, conversationId: 'dm-external', isActive: false })
+        .run()
+      const readConfiguration = (id: string) =>
+        dbh.db.select({ configuration: agentTable.configuration }).from(agentTable).where(eq(agentTable.id, id)).get()
+          ?.configuration
+      expect(readConfiguration(agentId)).not.toMatchObject({ ever_channel_linked: true })
+
+      // Deletion cascades the association rows away, so the marker must be
+      // written before the cascade in the same transaction.
+      agentChannelService.deleteChannel(channel.id)
+      agentChannelService.deleteChannel(boundOnlyChannel.id)
+
+      expect(readConfiguration(agentId)).toMatchObject({ ever_channel_linked: true })
+      expect(agentChannelService.listChannelLinkedAgentIds()).toContain(agentId)
+      // Merely bound — no conversation ever held — stays unmarked.
+      expect(readConfiguration(boundOnlyAgentId)).not.toMatchObject({ ever_channel_linked: true })
+    })
+
+    it('backfills from surviving Channel session rows after a pre-upgrade channel deletion', async () => {
+      const agentId = 'agent-pre-upgrade-deleted'
+      await insertAgent(agentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Pre-upgrade Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId
+      })
+      // Sessions created by the channel handler are named `Channel session`;
+      // that row survives channel deletion even though the association
+      // cascades away (the pre-upgrade deletion path).
+      const session = agentSessionService.create({ agentId, name: 'Channel session', workspace: SYSTEM_WORKSPACE })
+      dbh.db
+        .insert(agentChannelSessionTable)
+        .values({ sessionId: session.id, channelId: channel.id, conversationId: 'dm-external', isActive: false })
+        .run()
+      // Simulate the frozen-base deletion: raw row delete, no marker write.
+      dbh.db.delete(agentChannelTable).where(eq(agentChannelTable.id, channel.id)).run()
+      const readConfiguration = () =>
+        dbh.db
+          .select({ configuration: agentTable.configuration })
+          .from(agentTable)
+          .where(eq(agentTable.id, agentId))
+          .get()?.configuration
+      expect(readConfiguration()).not.toMatchObject({ ever_channel_linked: true })
+
+      application.get('DbService').withWriteTx((tx) => agentChannelService.backfillEverChannelLinkedMarkersTx(tx))
+
+      expect(readConfiguration()).toMatchObject({ ever_channel_linked: true })
     })
   })
 })

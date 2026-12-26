@@ -69,6 +69,11 @@ export interface ClaudeCodeHookContext {
   supportsDocuments?: boolean
   /** Whether this connection's Bash runs in a verified sandbox; fixed for the connection's lifetime. */
   sandboxed: boolean
+  /**
+   * Whether the identity snapshot may include `USER.md`. Channel-linked
+   * sessions pass `false` while an inherited profile is unconfirmed (#25615).
+   */
+  includeUserProfile?: boolean
 }
 
 export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSettings['hooks'] {
@@ -280,7 +285,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
   }
 
   return {
-    ...createClaudeCodeIdentityHooks(agentDataPath),
+    ...createClaudeCodeIdentityHooks(agentDataPath, { includeUserProfile: ctx.includeUserProfile }),
     PreSkillShellCommand: [{ hooks: [toolGuardHook], onFailure: 'block' }],
     PreToolUse: [{ hooks: [toolGuardHook], onFailure: 'block' }, { hooks: [skillDependencyAdvisoryHook] }],
     PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],

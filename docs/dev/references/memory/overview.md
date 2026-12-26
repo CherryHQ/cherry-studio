@@ -15,7 +15,7 @@ Cherry Studio provides three distinct memory mechanisms. They differ in who they
 
 | Memory Type | Applies To | Persistence | Storage Location | Cross-Session | Cross-Agent |
 |---|---|---|---|---|---|
-| Agent File Memory | Agent | File read/write (`SOUL.md` / `USER.md` / `FACT.md` / `JOURNAL.jsonl`) | Agent data directory (`{agentData}/memory/`) | Yes | No (per-agent) |
+| Agent File Memory | Agent | File read/write (`SOUL.md` / `USER.md` / `FACT.md` / `JOURNAL.jsonl`) | Agent data directory (`{agentData}/memory/`) | Yes | No, except creation-time `USER.md` inheritance (see below) |
 | Knowledge Base | Assistant + Agent | Indexed retrieval (ingestion + vector/query) | Knowledge base directory | Yes | Yes |
 | MCP Memory | Agent | MCP protocol (`@cherry/memory` built-in server) | MCP server (`memory.json` knowledge graph) | Yes | Depends on server impl |
 
@@ -50,7 +50,7 @@ there is still no app-wide Global Memory setting.
   - `memory/FACT.md` — durable knowledge and decisions (6+ months)
   - `memory/JOURNAL.jsonl` — append-only event log
 - Loaded into the system prompt at session start; updated by the agent autonomously via `mcp__agent-memory__memory` (FACT/JOURNAL) and Read/Edit tools (SOUL/USER).
-- Scoped to a single agent. See `src/main/ai/agents/prompt/promptContext.ts` and `src/main/ai/mcp/servers/agentMemory.ts`.
+- Scoped to a single agent, with one creation-time exception: a new Agent created from the desktop records the newest substantive sibling `USER.md` as a deferred source (still-active, non-built-in, never-channel-linked Agents only; never when created with channels or through a model tool) without copying any content, so first-conversation desktop bootstrap can confirm the profile instead of re-asking; until that confirmation the profile exists only in the source Agent's files. While the recipient Agent is bound to a channel, no session presents the deferred profile (headless task/event runs of a bound Agent can deliver output to channel subscribers), so bootstrap falls back to the full questions until the Agent is unbound. See `src/main/ai/agents/prompt/promptContext.ts` and `src/main/ai/mcp/servers/agentMemory.ts`.
 
 ### Knowledge Base (Assistant + Agent)
 

@@ -18,6 +18,7 @@ import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
+import { shouldSuppressInheritedUserProfile } from '@main/ai/agents/bootstrap'
 import {
   resolveAgentCapabilities,
   resolveAgentMcpToolExposure,
@@ -31,6 +32,7 @@ import {
 import { type BuiltinMcpContext, builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
 import {
+  agentHasChannelBinding,
   type AgentNotificationContext,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap,
@@ -259,7 +261,8 @@ export async function buildClaudeCodeSessionSettings(
       await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
       options?.supportsImages !== false,
       options?.supportsDocuments,
-      sandboxPolicy !== undefined
+      sandboxPolicy !== undefined,
+      linkedChannelSnapshot !== null
     )
 
   // 5. System prompt. The citation guidance is gated on the same resolved scope that decides whether
@@ -560,7 +563,8 @@ async function buildToolPermissions(
   pluginDirectories: ReadonlyMap<string, string>,
   supportsImages: boolean,
   supportsDocuments: boolean | undefined,
-  sandboxed: boolean
+  sandboxed: boolean,
+  channelLinked = false
 ): Promise<{
   canUseTool: CanUseTool
   hooks: ClaudeCodeSettings['hooks']
@@ -583,6 +587,13 @@ async function buildToolPermissions(
     conditionContext
   })
 
+  // An inherited-but-unconfirmed profile is withheld from channel-linked
+  // sessions and from every session of a currently channel-bound Agent
+  // (#25615 — headless task/event runs classify as desktop sessions while
+  // their output can still reach channel subscribers).
+  const inheritedProfileMaySuppress =
+    Boolean(agent.configuration?.shared_user_profile_source_agent_id) &&
+    agent.configuration?.bootstrap_completed !== true
   const hooks = buildClaudeCodeHooks({
     sessionId: session.id,
     cwd,
@@ -594,7 +605,11 @@ async function buildToolPermissions(
     pluginDirectories,
     supportsImages,
     supportsDocuments,
-    sandboxed
+    sandboxed,
+    includeUserProfile: !shouldSuppressInheritedUserProfile(
+      agent.configuration,
+      channelLinked || (inheritedProfileMaySuppress && agentHasChannelBinding(agent.id))
+    )
   })
 
   const canUseTool = gate.createCanUseTool({
@@ -718,7 +733,7 @@ export function buildClaudeAgentPrompt({
 }: {
   agent: Pick<
     AgentEntity,
-    'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
+    'id' | 'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
   >
   cwd: string
   workspaceType?: AgentWorkspaceType

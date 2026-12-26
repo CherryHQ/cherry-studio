@@ -819,19 +819,23 @@ export class ChannelMessageHandler {
       throw new Error(`Channel not found: ${channelId}`)
     }
     const sessionId = randomUUID()
-    application.get('DbService').withWriteTx((tx) => {
+    const markedEverChannelLinked = application.get('DbService').withWriteTx((tx) => {
       agentSessionService.createTx(tx, sessionId, {
         agentId,
         name: 'Channel session',
         workspace: channelRow.workspace
       })
-      channelService.activateSessionTx(tx, {
+      return channelService.activateSessionTx(tx, {
         channelId,
         conversationId,
         sessionId
       })
     })
     agentSessionService.notifyReadModelChange([sessionId], 'membership')
+    // Activation also writes the Agent's durable ever-channel-linked marker
+    // (#25615); announce that Agent configuration change too, not just the
+    // new session membership.
+    if (markedEverChannelLinked) agentService.notifyReadModelChange([agentId], 'projection')
     return agentSessionService.getById(sessionId)
   }
 

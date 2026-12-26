@@ -941,7 +941,13 @@ describe('createCherryToolsServer tool registration', () => {
       const prompt = await buildAgentPrompt({
         workspacePath: os.tmpdir(),
         agentDataPath: os.tmpdir(),
-        agent: { name: 'Agent', instructions: '', configuration: { bootstrap_completed: true }, modelName: null },
+        agent: {
+          id: '',
+          name: 'Agent',
+          instructions: '',
+          configuration: { bootstrap_completed: true },
+          modelName: null
+        },
         channelLinked,
         includeKnowledgeCitations: false,
         genUiTool: channelLinked ? undefined : '`mcp__gen-ui__render_ui`',

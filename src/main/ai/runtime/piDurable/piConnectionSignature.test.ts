@@ -26,7 +26,9 @@ const mocks = vi.hoisted(() => ({
   getInstructions: vi.fn(),
   findBySessionId: vi.fn(),
   getTurnTrustedNotifyChannels: vi.fn(),
-  isRunSession: vi.fn(() => false)
+  isRunSession: vi.fn(() => false),
+  listChannelLinkedAgentIds: vi.fn(() => [] as string[]),
+  hasBoundChannel: vi.fn(() => false)
 }))
 
 vi.mock('@main/ai/agents/builtin/BuiltinAgentProvisioner', () => ({
@@ -59,7 +61,11 @@ vi.mock('@data/services/ProviderService', () => ({
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.getModel } }))
 vi.mock('@data/services/McpServerService', () => ({ mcpServerService: { findByIdOrName: mocks.findMcp } }))
 vi.mock('@data/services/AgentChannelService', () => ({
-  agentChannelService: { findBySessionId: mocks.findBySessionId }
+  agentChannelService: {
+    findBySessionId: mocks.findBySessionId,
+    listChannelLinkedAgentIds: mocks.listChannelLinkedAgentIds,
+    hasBoundChannel: mocks.hasBoundChannel
+  }
 }))
 vi.mock('@main/ai/skills/SkillService', () => ({
   skillService: {
@@ -97,6 +103,8 @@ beforeEach(() => {
   mocks.findMcp.mockReturnValue({ id: 'mcp-1', name: 'server', updatedAt: 1 })
   mocks.listTools.mockReturnValue([{ name: 'search', inputSchema: { type: 'object' } }])
   mocks.findBySessionId.mockReturnValue(null)
+  mocks.listChannelLinkedAgentIds.mockReturnValue([])
+  mocks.hasBoundChannel.mockReturnValue(false)
   MockMainPreferenceServiceUtils.setPreferenceValue('agent.language', null)
   mocks.getTurnTrustedNotifyChannels.mockReturnValue(undefined)
 })
@@ -511,6 +519,28 @@ describe('capturePiConnectionSnapshot', () => {
     mocks.getAgent.mockReturnValue({ ...agent, model: null })
 
     await expect(capturePiConnectionSnapshot('session-1', agent.id)).rejects.toThrow('Invalid Pi session snapshot')
+  })
+
+  it('rebuilds when the recorded shared-profile source stops being eligible or the recipient becomes channel-bound', async () => {
+    const recipient = { ...agent, configuration: { shared_user_profile_source_agent_id: 'source-agent' } }
+    const source = { id: 'source-agent', configuration: {} }
+    const withSource = (id: string) => (id === 'source-agent' ? source : recipient)
+    mocks.getAgent.mockImplementation(withSource)
+
+    const eligible = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+
+    // Source trashed: `getAgent` no longer returns it, so eligibility flips
+    // and the warm connection must not keep presenting its profile.
+    mocks.getAgent.mockImplementation((id: string) => (id === 'source-agent' ? undefined : recipient))
+    const ineligible = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(ineligible.signature).not.toBe(eligible.signature)
+
+    mocks.getAgent.mockImplementation(withSource)
+    mocks.hasBoundChannel.mockReturnValue(true)
+    const bound = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(bound.signature).not.toBe(eligible.signature)
+    mocks.hasBoundChannel.mockReturnValue(false)
+    mocks.getAgent.mockReturnValue(agent)
   })
 
   it('hands the global Context Management threshold to an ordinary session', async () => {

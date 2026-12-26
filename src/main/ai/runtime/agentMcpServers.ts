@@ -87,6 +87,7 @@ function serveAgentMcpServer(
 export type McpServerSnapshotMap = ReadonlyMap<string, McpServerEntity | undefined>
 export {
   type AgentNotificationContext,
+  agentHasChannelBinding,
   resolveLinkedNotifyChannel,
   type LinkedChannelSnapshot,
   type NotifyChannel

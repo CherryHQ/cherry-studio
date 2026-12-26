@@ -957,7 +957,7 @@ describe('aiHandlers — agent sessions & tasks', () => {
     createAgent.mockResolvedValue(agent)
 
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
-    expect(createAgent).toHaveBeenCalledWith(request)
+    expect(createAgent).toHaveBeenCalledWith(request, { inheritSharedUserProfile: true })
 
     const localAgent = {
       id: 'agent-local',

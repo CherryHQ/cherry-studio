@@ -13,8 +13,16 @@ import {
 import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentConfiguration } from '@shared/data/types/agent'
 
-import { buildBootstrapInstructions, SOUL_CONTENT_THRESHOLD } from '../bootstrap'
+import { agentDataDirectoryPath } from '../agentDataDirectory'
+import {
+  buildBootstrapInstructions,
+  hasSubstantiveIdentityContent,
+  type InheritedUserProfile,
+  shouldSuppressInheritedUserProfile,
+  USER_CONTENT_THRESHOLD
+} from '../bootstrap'
 import { resolveAgentCapabilities } from '../builtin/builtinAgentCapabilities'
+import { readSharedUserProfileSource } from '../sharedUserProfile'
 
 const logger = loggerService.withContext('PromptBuilder')
 const PROMPT_FILE_CACHE_TTL_MS = 30 * 60 * 1000
@@ -121,7 +129,27 @@ export class PromptBuilder {
     agentDataPath = workspacePath,
     agentName?: string | null,
     configTool?: string | null,
-    memoryAvailable = true
+    memoryAvailable = true,
+    /**
+     * Whether this is a desktop (non-channel) session for inherited-profile
+     * bootstrap. Channel-linked sessions pass `false`: they receive neither
+     * the inherited-profile confirmation (which would summarize a copied
+     * personal profile to external participants) nor the opt-in write-back
+     * to the sibling Agent this profile was inherited from; both must wait
+     * for sender-identity isolation. The deferred profile content itself is
+     * likewise desktop-only (see {@link resolveInheritedUserProfile}).
+     */
+    sharedProfileWriteBackEnabled = true,
+    /**
+     * Database-backed revalidation of the recorded inheritance source
+     * (#25615): the source was eligible at creation, but by first-bootstrap
+     * time it may have been trashed/deleted or become channel-linked (so
+     * its `USER.md` may since have been written from external answers).
+     * The production caller (`buildAgentPrompt`) supplies this check;
+     * omitted means no source is presented or named (fail closed), so a
+     * filesystem-only caller can never surface a deferred profile.
+     */
+    isSharedProfileSourceEligible?: (sourceAgentId: string) => boolean
   ): Promise<AgentPromptParts> {
     const contextParts: string[] = []
 
@@ -140,11 +168,20 @@ export class PromptBuilder {
       configTool !== null &&
       isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME) &&
       (await this.shouldRunBootstrap(agentDataPath, config))
+    const inheritedUserProfile = needsBootstrap
+      ? await this.resolveInheritedUserProfile(
+          agentDataPath,
+          config,
+          sharedProfileWriteBackEnabled,
+          isSharedProfileSourceEligible
+        )
+      : undefined
     const bootstrap = needsBootstrap
       ? buildBootstrapInstructions(
           hasUserInstructions,
           agentName,
           configTool,
+          inheritedUserProfile,
           isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME),
           agentDataPath
         )
@@ -154,8 +191,16 @@ export class PromptBuilder {
       logger.info('Bootstrap mode active — injecting onboarding instructions')
     }
 
-    const memories =
+    const baseMemories =
       memoryAvailable && isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME) ? memoryInstructions(agentDataPath) : ''
+    // The plugin-owned memories block generically directs the model at
+    // USER.md; when the inherited profile is suppressed for this session,
+    // say so explicitly so the withheld profile is not fetched by file tools
+    // either (the identity snapshot withholds it regardless).
+    const memories =
+      baseMemories && shouldSuppressInheritedUserProfile(config, !sharedProfileWriteBackEnabled)
+        ? `${baseMemories}\n\n\`USER.md\` is deliberately not supplied in this session until the user confirms the profile on desktop: do not read or rely on \`${path.join(agentDataPath, 'USER.md')}\` here.`
+        : baseMemories
     if (memories) contextParts.push(memories)
 
     return { base, context: contextParts.join('\n\n'), bootstrap, memories }
@@ -206,32 +251,105 @@ ${content}
     const soulPath = await resolveFile(agentDataPath, 'SOUL.md')
     if (soulPath) {
       const content = await this.readCachedFile(soulPath, agentDataPath)
-      if (content && content.length > SOUL_CONTENT_THRESHOLD) {
-        // Strip template headings to check for actual user content
-        const stripped = content.replace(/^#.*$/gm, '').replace(/^>.*$/gm, '').trim()
-        if (stripped.length > SOUL_CONTENT_THRESHOLD) {
-          return false
-        }
+      if (content && hasSubstantiveIdentityContent(content)) {
+        return false
       }
     }
 
     return true
   }
 
-  /** Load a complete, replaceable identity snapshot, including explicitly empty sections. */
-  async buildMemoriesSection(agentDataPath: string): Promise<string> {
-    return `<agent_identity>\n${(await this.buildMemoriesContext(agentDataPath)).text}\n</agent_identity>`
+  /**
+   * The inherited profile this Agent's bootstrap should confirm instead of
+   * asking from scratch, resolved in desktop sessions only:
+   *
+   * - A substantive own `USER.md` (legacy Agents, or a profile this Agent
+   *   already wrote during an earlier setup) is confirmed from the identity
+   *   snapshot as before.
+   * - Otherwise, when creation recorded a source Agent, the source's
+   *   substantive `USER.md` is read from the sibling and returned as deferred
+   *   `content` for the bootstrap block. Creation deliberately copies no
+   *   content into the new Agent (#25615): until the user confirms the
+   *   profile in this desktop conversation — at which point bootstrap writes
+   *   this Agent's own `USER.md` — the profile exists nowhere in this Agent's
+   *   files or identity snapshot, so a later channel binding cannot surface
+   *   it to external participants through either delivery path or file reads.
+   * - The write-back source path is named only when the sibling file still
+   *   exists and the source still qualifies (see below).
+   *
+   * In both cases the recorded source must still be eligible at
+   * first-bootstrap time (`isSharedProfileSourceEligible`, supplied by the
+   * production caller with database state): a source trashed/deleted since
+   * creation, or one that became channel-linked in the meantime (its
+   * profile may since have been written from external answers), is neither
+   * presented nor named as a write-back target. Without an eligibility
+   * check no source is presented or named (fail closed).
+   *
+   * Channel-linked sessions (`sharedProfileWriteBackEnabled === false`) get
+   * no inherited profile at all: confirming would instruct the model to
+   * summarize a copied personal profile in a conversation whose replies are
+   * delivered to external channel participants, and cross-agent write-back
+   * must wait for sender-identity isolation. Those sessions keep the
+   * standard learn-about-the-user bootstrap wording.
+   */
+  private async resolveInheritedUserProfile(
+    agentDataPath: string,
+    config: AgentConfiguration | undefined,
+    sharedProfileWriteBackEnabled = true,
+    isSharedProfileSourceEligible?: (sourceAgentId: string) => boolean
+  ): Promise<InheritedUserProfile | undefined> {
+    if (!sharedProfileWriteBackEnabled) return undefined
+    const sourceAgentId = config?.shared_user_profile_source_agent_id
+    const sourceEligible = sourceAgentId !== undefined && isSharedProfileSourceEligible?.(sourceAgentId) === true
+
+    const userPath = await resolveFile(agentDataPath, 'USER.md')
+    const ownContent = userPath ? await this.readCachedFile(userPath, agentDataPath) : undefined
+    if (ownContent && hasSubstantiveIdentityContent(ownContent, USER_CONTENT_THRESHOLD)) {
+      if (!sourceAgentId || !sourceEligible) return {}
+      try {
+        const agentsDataRoot = path.dirname(agentDataPath)
+        const sourceDataPath = agentDataDirectoryPath(agentsDataRoot, sourceAgentId)
+        // A substituted symlinked/junctioned source (or root) directory must
+        // never be named as a write-back target: the model would edit files
+        // outside the Agents data root (#25615 review).
+        if (!(await isRealDirectory(agentsDataRoot)) || !(await isRealDirectory(sourceDataPath))) return {}
+        const sourceUserPath = await resolveFile(sourceDataPath, 'USER.md')
+        return sourceUserPath ? { sourceUserPath } : {}
+      } catch {
+        // A malformed recorded source id simply offers no write-back path.
+        return {}
+      }
+    }
+
+    if (!sourceAgentId || !sourceEligible) return undefined
+    const source = await readSharedUserProfileSource(path.dirname(agentDataPath), sourceAgentId).catch(() => undefined)
+    return source ? { content: source.content, sourceUserPath: source.userPath } : undefined
+  }
+
+  /**
+   * Load a complete, replaceable identity snapshot, including explicitly empty sections.
+   *
+   * `includeUserProfile: false` withholds the `USER.md` section (rendered
+   * explicitly empty, so a later unsuppressed snapshot still replaces it):
+   * channel-linked sessions use it for Agents whose inherited profile has
+   * not been confirmed on desktop yet (see
+   * {@link shouldSuppressInheritedUserProfile}), so no delivery path — Claude
+   * hooks or Pi durable sections — can surface an unconfirmed copied profile
+   * to external participants.
+   */
+  async buildMemoriesSection(agentDataPath: string, options: { includeUserProfile?: boolean } = {}): Promise<string> {
+    return `<agent_identity>\n${(await this.buildMemoriesContext(agentDataPath, options)).text}\n</agent_identity>`
   }
 
   /** The snapshot without its `<agent_identity>` tag: Pi adds the tag to every prompt section itself. */
-  async buildMemoriesContext(agentDataPath: string) {
+  async buildMemoriesContext(agentDataPath: string, options: { includeUserProfile?: boolean } = {}) {
     const memoryDir = path.join(agentDataPath, 'memory')
     const memoryEnabled = isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
     const hasRealMemoryDirectory = memoryEnabled && (await isRealDirectory(memoryDir))
 
     const [soulPath, userPath, factPath] = await Promise.all([
       resolveFile(agentDataPath, 'SOUL.md'),
-      resolveFile(agentDataPath, 'USER.md'),
+      options.includeUserProfile === false ? Promise.resolve(undefined) : resolveFile(agentDataPath, 'USER.md'),
       hasRealMemoryDirectory ? resolveFile(memoryDir, 'FACT.md') : Promise.resolve(undefined)
     ])
 

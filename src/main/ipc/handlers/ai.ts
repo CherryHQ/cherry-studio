@@ -389,7 +389,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.local_agents.install': ({ presetId, targetVersion, systemOnly }) =>
     application.get('LocalAgentInstallService').install(presetId, targetVersion, systemOnly),
   'ai.agent.create': async (input) => {
-    const agent = await createAgent(input)
+    // The desktop creation entry point is the one caller allowed to inherit a
+    // sibling USER.md profile (#25615); model-tool creation passes no opt-in.
+    const agent = await createAgent(input, { inheritSharedUserProfile: true })
     if (agent.type === 'local') {
       const authService = application.get('LocalAgentAuthService')
       if (agent.localRuntime?.enabled) {

@@ -24,7 +24,7 @@ import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/se
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
-import { getDataService } from '@data/services/dataServiceRegistry'
+import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
@@ -167,10 +167,19 @@ function removeUntrustedSupportRole(id: string, configuration: unknown): Record<
  *
  * `prompt_overrides` merges per block; other objects replace as a whole.
  * `builtin_role` remains owned by Main and is validated separately.
+ * `shared_user_profile_source_agent_id` is likewise creation-only provenance
+ * (#25615): only the initial create patch may set it, so a configuration
+ * PATCH can never point bootstrap write-back at an unrelated Agent.
+ * `ever_channel_linked` is activation-only provenance written directly by
+ * AgentChannelService; this applier always skips it.
  */
 function applyAgentConfigurationPatch(
   persisted: unknown,
-  patch: UpdateAgentDto['configuration']
+  // Accepts both the full creation configuration and the update DTO patch
+  // (whose inherited-profile source key is `z.never()`); entries are applied
+  // generically below, with reserved keys handled explicitly.
+  patch: { [key: string]: unknown } | undefined,
+  { allowSharedUserProfileSource = false }: { allowSharedUserProfileSource?: boolean } = {}
 ): Record<string, unknown> {
   const next =
     persisted && typeof persisted === 'object' && !Array.isArray(persisted)
@@ -179,6 +188,12 @@ function applyAgentConfigurationPatch(
 
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (key === 'builtin_role' || key === 'localRuntime') continue
+    if (key === 'shared_user_profile_source_agent_id' && !allowSharedUserProfileSource) continue
+    // `ever_channel_linked` (#25615) is written only by channel-session
+    // activation in AgentChannelService; a configuration patch must never
+    // set or clear it, or a profile possibly written during external
+    // channel onboarding could be laundered back into a trusted source.
+    if (key === 'ever_channel_linked') continue
     if (key === 'prompt_overrides' && value !== undefined) {
       const overrides = { ...(next.prompt_overrides as Record<string, string> | undefined) }
       for (const [block, text] of Object.entries(value as Record<string, string | null>)) {
@@ -327,6 +342,38 @@ export class AgentService {
     this.getActiveTypeTx(tx, agentId)
   }
 
+  /**
+   * Record durable channel-linked provenance on an Agent (#25615): external
+   * channel participants may have answered onboarding questions into this
+   * Agent's `USER.md`, so the profile must never become a trusted
+   * shared-inheritance source. This is the sole writer of the
+   * `ever_channel_linked` configuration key — callers (channel-session
+   * activation, channel deletion, startup backfill) pass their own
+   * transaction and own read-model notification after it commits; the
+   * configuration PATCH applier always skips the key, so it can neither be
+   * cleared nor forged from the renderer. Returns whether the marker was
+   * newly written. Does not bump `updatedAt`, matching the other
+   * provenance-only writes.
+   */
+  markEverChannelLinkedTx(tx: DbOrTx, agentId: string): boolean {
+    const row = tx
+      .select({ configuration: agentsTable.configuration })
+      .from(agentsTable)
+      .where(eq(agentsTable.id, agentId))
+      .get()
+    if (!row) return false
+    const configuration =
+      row.configuration && typeof row.configuration === 'object' && !Array.isArray(row.configuration)
+        ? row.configuration
+        : {}
+    if (configuration.ever_channel_linked === true) return false
+    tx.update(agentsTable)
+      .set({ configuration: { ...configuration, ever_channel_linked: true } })
+      .where(eq(agentsTable.id, agentId))
+      .run()
+    return true
+  }
+
   clearAvatarSlotTx(tx: DbOrTx, agentId: string): void {
     clearSingleFileRefTx(tx, agentAvatarFileRefTable, agentId)
     tx.update(agentsTable).set({ updatedAt: Date.now() }).where(eq(agentsTable.id, agentId)).run()
@@ -402,7 +449,11 @@ export class AgentService {
         'configuration.builtin_role is reserved for system agents'
       )
     }
-    const configuration = applyAgentConfigurationPatch(undefined, req.configuration)
+    // Creation is the only patch allowed to record the inherited USER.md
+    // source (#25615); updates skip the key in applyAgentConfigurationPatch.
+    const configuration = applyAgentConfigurationPatch(undefined, req.configuration, {
+      allowSharedUserProfileSource: true
+    })
     if (req.type === 'local') {
       if (
         !req.localRuntime ||
@@ -1040,6 +1091,36 @@ export class AgentService {
                 'configuration.builtin_role is reserved for system agents'
               )
             }
+            // Inherited-profile provenance (#25615) is written only by
+            // main-process creation; a PATCH naming a different source would
+            // aim bootstrap write-back at an unrelated Agent, so reject it
+            // (the patch applier also skips the key, preserving the recorded
+            // value on same-value round-trips and removal attempts).
+            const existingSharedSource = (persistedConfiguration as { shared_user_profile_source_agent_id?: unknown })
+              .shared_user_profile_source_agent_id
+            const incomingSharedSource = (
+              configurationPatch as { shared_user_profile_source_agent_id?: unknown } | undefined
+            )?.shared_user_profile_source_agent_id
+            if (incomingSharedSource !== undefined && incomingSharedSource !== existingSharedSource) {
+              throw DataApiErrorFactory.invalidOperation(
+                'update agent',
+                'configuration.shared_user_profile_source_agent_id is written by agent creation only'
+              )
+            }
+            // Same for the durable channel-linked provenance marker
+            // (#25615): only channel-session activation may set it, and a
+            // PATCH must never clear it (the patch applier also skips the
+            // key, preserving the recorded value on round-trips).
+            const existingChannelLinked = (persistedConfiguration as { ever_channel_linked?: unknown })
+              .ever_channel_linked
+            const incomingChannelLinked = (configurationPatch as { ever_channel_linked?: unknown } | undefined)
+              ?.ever_channel_linked
+            if (incomingChannelLinked !== undefined && incomingChannelLinked !== existingChannelLinked) {
+              throw DataApiErrorFactory.invalidOperation(
+                'update agent',
+                'configuration.ever_channel_linked is written by channel session activation only'
+              )
+            }
 
             const nextConfiguration = applyAgentConfigurationPatch(persistedConfiguration, configurationPatch)
             // Normalize a reasoning-effort patch against the model the caller is actually steering: with a session-level model override the agent's own model is unchanged, and validating against it would drop an effort the session's effective model supports (cherry-pr-review inv_98911732422a84bf).
@@ -1573,3 +1654,8 @@ export class AgentService {
 }
 
 export const agentService = new AgentService()
+
+// Self-register so `AgentChannelService` can resolve this service through
+// `dataServiceRegistry` instead of a top-level value import back into this
+// module (which already imports `agentChannelService`).
+registerDataService('AgentService', agentService)
