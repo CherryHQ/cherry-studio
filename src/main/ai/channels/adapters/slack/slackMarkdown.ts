@@ -12,6 +12,8 @@
  * uses the same backtick syntax.
  */
 
+import { parseLinkDestination, parseLinkTitle } from 'markdown-it/lib/helpers/index.mjs'
+
 type Segment = { type: 'code'; text: string } | { type: 'text'; text: string }
 
 /**
@@ -40,9 +42,39 @@ function splitCodeSegments(input: string): Segment[] {
   return segments
 }
 
+function convertLinks(text: string): string {
+  const linkStart = /\[([^\]\n]+)\]\(\s*/g
+  let result = ''
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = linkStart.exec(text)) !== null) {
+    const destination = parseLinkDestination(text, linkStart.lastIndex, text.length)
+    if (!destination.ok) continue
+
+    // The destination can contain parentheses. Wait for the outer delimiter in streaming drafts.
+    let end = destination.pos
+    while (end < text.length && /\s/.test(text[end])) end++
+    if (end > destination.pos && text[end] !== ')') {
+      const title = parseLinkTitle(text, end, text.length)
+      if (!title.ok) continue
+      end = title.pos
+      while (end < text.length && /\s/.test(text[end])) end++
+    }
+    if (text[end] !== ')') continue
+
+    // Markdown unescapes entities. Keep spaces and Slack's link delimiters inside the URL.
+    const url = destination.str.replace(/[ <>|]/g, encodeURIComponent)
+    result += text.slice(lastIndex, match.index) + `<${url}|${match[1]}>`
+    lastIndex = end + 1
+    linkStart.lastIndex = lastIndex
+  }
+
+  return result + text.slice(lastIndex)
+}
+
 function convertTextSegment(text: string): string {
-  // Links: [text](url) -> <url|text>
-  text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<$2|$1>')
+  text = convertLinks(text)
 
   // Bold + italic: extract bold spans first to avoid * conflict.
   // Replace **text** with numbered placeholders, convert remaining *text* to _text_,
