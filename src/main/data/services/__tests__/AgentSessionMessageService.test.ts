@@ -656,6 +656,180 @@ describe('AgentSessionMessageService', () => {
       }
     })
 
+    it('preflights oversized dynamic-tool payloads before evaluating SQLite json_extract', () => {
+      // Subcase A: valid oversized JSON dynamic-tool TaskCreate with all production indexes intact.
+      insertHistorical('older-create', 100, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskCreate',
+          toolCallId: 'create',
+          state: 'output-available',
+          input: { subject: 'Task' },
+          output: { task: { id: '1' } }
+        }
+      ])
+      dbh.sqlite
+        .prepare(
+          "UPDATE agent_session_message_part SET payload = json_set(payload, '$.input.subject', replace(hex(zeroblob(?)), '00', 'x')) WHERE message_id = 'older-create'"
+        )
+        .run(MESSAGE_BUDGET + 1)
+      const validBytes = tableBytes('agent_session_message_part', 'older-create')
+      insertHistorical('recent-update', 200, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskUpdate',
+          toolCallId: 'update',
+          state: 'output-available',
+          input: { taskId: '1', status: 'completed' },
+          output: { success: true }
+        }
+      ])
+      const decodeValid = vi.spyOn(agentSessionMessagePartTable.payload, 'mapFromDriverValue')
+      try {
+        expectBudget(
+          () => agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true }),
+          'message',
+          'older-create',
+          validBytes,
+          MESSAGE_BUDGET,
+          true
+        )
+        expect(decodeValid.mock.calls.some(([v]) => typeof v === 'string' && v.length > MESSAGE_BUDGET)).toBe(false)
+      } finally {
+        decodeValid.mockRestore()
+      }
+
+      // Subcase B: malformed oversized JSON proves SQLite never invokes json_extract before the byte preflight.
+      // Drop partial JSON expression indexes solely so SQLite accepts storing the malformed probe row, then restore them.
+      const savedIndexSql = (
+        dbh.sqlite
+          .prepare(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name IN ('agent_session_message_part_approval_requested_idx', 'agent_session_message_part_tool_call_idx')"
+          )
+          .all() as Array<{ sql: string }>
+      ).map((row) => row.sql)
+      dbh.sqlite.prepare('DROP INDEX IF EXISTS agent_session_message_part_approval_requested_idx').run()
+      dbh.sqlite.prepare('DROP INDEX IF EXISTS agent_session_message_part_tool_call_idx').run()
+      dbh.sqlite.prepare('DELETE FROM agent_session_message').run()
+      historicalHeads.delete(SESSION_ID)
+      const decodeMalformed = vi.spyOn(agentSessionMessagePartTable.payload, 'mapFromDriverValue')
+      try {
+        insertHistorical('older-create', 100, [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskCreate',
+            toolCallId: 'create',
+            state: 'output-available',
+            input: { subject: 'Task' },
+            output: { task: { id: '1' } }
+          }
+        ])
+        dbh.sqlite
+          .prepare(
+            "UPDATE agent_session_message_part SET payload = '{' || replace(hex(zeroblob(?)), '00', 'x') WHERE message_id = 'older-create'"
+          )
+          .run(MESSAGE_BUDGET)
+        const malformedBytes = tableBytes('agent_session_message_part', 'older-create')
+        insertHistorical('recent-update', 200, [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskUpdate',
+            toolCallId: 'update',
+            state: 'output-available',
+            input: { taskId: '1', status: 'completed' },
+            output: { success: true }
+          }
+        ])
+        expectBudget(
+          () => agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true }),
+          'message',
+          'older-create',
+          malformedBytes,
+          MESSAGE_BUDGET,
+          true
+        )
+        expect(decodeMalformed.mock.calls.some(([v]) => typeof v === 'string' && v.length > MESSAGE_BUDGET)).toBe(false)
+      } finally {
+        decodeMalformed.mockRestore()
+        dbh.sqlite.prepare('DELETE FROM agent_session_message').run()
+        historicalHeads.delete(SESSION_ID)
+        for (const ddl of savedIndexSql) {
+          dbh.sqlite.prepare(ddl).run()
+        }
+      }
+    })
+
+    it('avoids repeated full-history task-plan replays on invariant per-message budget failures', () => {
+      const ref = { topicId: 'agent-session:' + SESSION_ID, messageId: 'older-create', toolCallId: 'create' }
+      insertHistorical('older-create', 100, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskCreate',
+          toolCallId: 'create',
+          state: 'output-available',
+          input: { subject: 'Task' },
+          output: { $deferredToolResult: ref }
+        }
+      ])
+      dbh.db
+        .insert(agentSessionToolOutputTable)
+        .values({ messageId: 'older-create', toolCallId: 'create', sessionId: SESSION_ID, output: '' })
+        .run()
+      dbh.sqlite
+        .prepare("UPDATE agent_session_tool_output SET output = ? WHERE message_id = 'older-create'")
+        .run('{'.repeat(MESSAGE_BUDGET + 1))
+      const expectedTotal =
+        tableBytes('agent_session_message_part', 'older-create') +
+        tableBytes('agent_session_tool_output', 'older-create')
+      for (let i = 0; i < 50; i++) {
+        insertHistorical(`plain-${i.toString().padStart(2, '0')}`, 200 + i, [{ type: 'text', text: 'plain' }])
+      }
+      insertHistorical('newest-update', 300, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskUpdate',
+          toolCallId: 'update',
+          state: 'output-available',
+          input: { taskId: '1', status: 'completed' },
+          output: { success: true }
+        }
+      ])
+
+      const nativePrepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      let priorReplayQueries = 0
+      const prepare = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((query) => {
+        const statement = nativePrepare(query)
+        const all = statement.all.bind(statement)
+        vi.spyOn(statement, 'all').mockImplementation((...params: unknown[]) => {
+          if (/with recursive/i.test(query) && query.includes('"agent_session_message_part"')) {
+            priorReplayQueries += 1
+          }
+          return all(...params)
+        })
+        return statement
+      })
+      try {
+        expectBudget(
+          () => agentSessionMessageService.listSessionMessages(SESSION_ID, { limit: 60, deferToolOutputs: true }),
+          'message',
+          'older-create',
+          expectedTotal,
+          MESSAGE_BUDGET,
+          true
+        )
+        expect(priorReplayQueries).toBe(1)
+
+        insertHistorical('newest-plain', 400, [{ type: 'text', text: 'Newest plain' }])
+        priorReplayQueries = 0
+        const page = agentSessionMessageService.listSessionMessages(SESSION_ID, { limit: 60, deferToolOutputs: true })
+        expect(page.items.map((m) => m.id)).toEqual(['newest-plain'])
+        expect(page.nextCursor).toBe('400:newest-plain')
+        expect(priorReplayQueries).toBe(1)
+      } finally {
+        prepare.mockRestore()
+      }
+    })
+
     it('separates ordered import page ID selection from PK-batched byte accounting', () => {
       const base = 1_700_000_000_000
       application.get('DbService').withWriteTx((tx) => {

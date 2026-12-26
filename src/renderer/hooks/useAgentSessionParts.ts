@@ -201,10 +201,14 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     async (messageId: string) => {
       await selectBranchTrigger({ params: { sessionId }, body: { messageId } })
       stopLoadAll()
-      await Promise.resolve(reset())
-      if (loadAllRequested) await mutate()
+      if (error || loadAllRequested) {
+        await Promise.resolve(reset())
+        if (loadAllRequested) await mutate()
+      } else {
+        await mutate()
+      }
     },
-    [loadAllRequested, mutate, reset, selectBranchTrigger, sessionId, stopLoadAll]
+    [error, loadAllRequested, mutate, reset, selectBranchTrigger, sessionId, stopLoadAll]
   )
   const writeSessionMessagesCache = useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
     params: { sessionId },

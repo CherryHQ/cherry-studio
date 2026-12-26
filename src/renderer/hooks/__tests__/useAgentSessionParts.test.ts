@@ -446,6 +446,96 @@ describe('useAgentSessionParts', () => {
     }
   })
 
+  it('preserves loaded multi-page context when switching branches in healthy state', async () => {
+    type Page = { items: AgentSessionMessageEntity[]; nextCursor?: string }
+    let activeBranch: 'A' | 'B' = 'A'
+    const resetSpy = vi.fn()
+    const branchTrigger = vi.fn(async () => {
+      activeBranch = 'B'
+    })
+    dataApiMocks.useMutation.mockImplementation((method: string, path: string) => {
+      if (method === 'PUT' && path === '/agent-sessions/:sessionId/branch') {
+        return { trigger: branchTrigger, isLoading: false, error: undefined }
+      }
+      return { trigger: vi.fn(), isLoading: false, error: undefined }
+    })
+    dataApiMocks.useInfiniteQuery.mockImplementation((_path, options) => {
+      const swr = useSWRInfinite<Page>(
+        (index, previousPageData) => {
+          if (previousPageData && !previousPageData.nextCursor) return null
+          return ['agent-session-messages-healthy-branch', index === 0 ? null : previousPageData?.nextCursor]
+        },
+        async ([, cursor]) => {
+          if (cursor === 'page-2') {
+            return {
+              items: [sessionMessageRow(activeBranch === 'A' ? 'branch-a-sibling' : 'branch-b-sibling')],
+              nextCursor: undefined
+            }
+          }
+          return {
+            items: [sessionMessageRow(activeBranch === 'A' ? 'branch-a-new' : 'branch-b-new')],
+            nextCursor: 'page-2'
+          }
+        },
+        {
+          parallel: false,
+          revalidateFirstPage: options?.swrOptions?.revalidateFirstPage,
+          shouldRetryOnError: false,
+          dedupingInterval: 0
+        }
+      )
+      const pages = swr.data ?? []
+      const hasNext = Boolean(pages.at(-1)?.nextCursor)
+      return {
+        pages,
+        isLoading: swr.isLoading,
+        isRefreshing: swr.isValidating,
+        error: swr.error,
+        hasNext,
+        loadNext: () => {
+          if (hasNext) void swr.setSize((s) => s + 1)
+        },
+        refresh: vi.fn(),
+        reset: () => {
+          resetSpy()
+          return swr.setSize(1)
+        },
+        mutate: swr.mutate
+      }
+    })
+
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(SWRConfig, { value: { provider: () => new Map() } }, children)
+    const { result } = renderHook(() => useAgentSessionParts('session-1'), { wrapper })
+
+    try {
+      await vi.waitFor(() => expect(result.current.messages.map((m) => m.id)).toEqual(['branch-a-new']))
+
+      act(() => {
+        result.current.loadOlder()
+      })
+      await vi.waitFor(() =>
+        expect(result.current.messages.map((m) => m.id)).toEqual(['branch-a-sibling', 'branch-a-new'])
+      )
+      expect(result.current.error).toBeUndefined()
+
+      await act(async () => {
+        await result.current.setActiveBranch('branch-b-sibling')
+      })
+
+      await vi.waitFor(() =>
+        expect(result.current.messages.map((m) => m.id)).toEqual(['branch-b-sibling', 'branch-b-new'])
+      )
+      expect(resetSpy).not.toHaveBeenCalled()
+      expect(branchTrigger).toHaveBeenCalledWith({
+        params: { sessionId: 'session-1' },
+        body: { messageId: 'branch-b-sibling' }
+      })
+    } finally {
+      mockAgentSessionPartsDataApi()
+    }
+  })
+
   it('keeps the selected branch when reservations for another branch arrive late', async () => {
     const selected = { ...sessionMessageRow('selected-user'), siblings: ['old-user', 'selected-user'] }
     mockLiveAgentSessionParts([selected])

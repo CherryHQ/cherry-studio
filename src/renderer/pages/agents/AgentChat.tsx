@@ -369,6 +369,7 @@ const AgentChat = ({
   })
   const {
     hasOlder: runtimeHasOlder,
+    historyError: runtimeHistoryError,
     isLoading: runtimeIsLoading,
     loadOlder: runtimeLoadOlder,
     sessionId: runtimeSessionId,
@@ -615,7 +616,7 @@ const AgentChat = ({
     if (runtimeIsLoading) return
 
     if (!targetLoaded && !locateToEnd && runtimeHasOlder) {
-      const requestKey = `${runtimeSessionId}:${locateMessageId}:${runtimeUiMessages.length}`
+      const requestKey = `${runtimeSessionId}:${locateMessageId}:${runtimeUiMessages.length}:${runtimeHistoryError ? 'error' : 'ok'}`
       if (locateLoadRequestRef.current !== requestKey && runtimeLoadOlder?.() !== false) {
         locateLoadRequestRef.current = requestKey
       }
@@ -633,6 +634,7 @@ const AgentChat = ({
     locateToEnd,
     onLocateMessageHandled,
     runtimeHasOlder,
+    runtimeHistoryError,
     runtimeIsLoading,
     runtimeLoadOlder,
     runtimeSessionId,

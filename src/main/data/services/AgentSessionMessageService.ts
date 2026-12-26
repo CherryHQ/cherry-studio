@@ -88,6 +88,7 @@ import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
   hasTaskPlanToolPart,
   type LegacyTaskPlanHistoryItem,
+  needsLegacyHistoryTaskPlanReplay,
   synthesizeLegacyHistoryTaskPlans
 } from '@main/utils/taskPlanProjection'
 import {
@@ -3594,6 +3595,7 @@ export class AgentSessionMessageService {
           const projected: AgentSessionMessageEntity[] = []
           const ends: number[] = []
           const groupInputBytes: number[] = []
+          const groupNeedsReplay: boolean[] = []
           let resultBytes = 0
           const fitsResult = (entity: AgentSessionMessageEntity, first: boolean) => {
             stage = 'page-result'
@@ -3613,11 +3615,15 @@ export class AgentSessionMessageService {
           inputBytes = 0
           for (const group of groups) {
             const first = ends.length === 0
+            let needsReplay = false
             const accepted = group.every((meta) => {
               const entity = history.project(meta)
               const extra =
                 deferToolOutputs && entity.role === 'assistant' ? archiveSize(meta.id, entity.data.parts ?? []) : 0
               if (!fitsInput(meta, meta.inputBytes + extra, first) || !fitsResult(entity, first)) return false
+              if (needsLegacyHistoryTaskPlanReplay({ role: entity.role, parts: entity.data.parts })) {
+                needsReplay = true
+              }
               projected.push(entity)
               return true
             })
@@ -3627,6 +3633,7 @@ export class AgentSessionMessageService {
             }
             ends.push(projected.length)
             groupInputBytes.push(inputBytes)
+            groupNeedsReplay.push(needsReplay)
           }
 
           // Replay may append plans. Retry from the original projections with the new history boundary.
@@ -3678,9 +3685,19 @@ export class AgentSessionMessageService {
               items = history.synthesize(projected, readPrior, beforeHydratePrior)
             } catch (error) {
               if (error instanceof PriorTaskPlanBudgetError) {
-                if (ends.length > 1) {
+                if (error.scope === 'message') {
+                  const firstReplayGroup = groupNeedsReplay.findIndex(Boolean)
+                  if (firstReplayGroup > 0) {
+                    ends.length = firstReplayGroup
+                    groupInputBytes.length = firstReplayGroup
+                    groupNeedsReplay.length = firstReplayGroup
+                    projected.length = ends.at(-1) ?? 0
+                    continue
+                  }
+                } else if (ends.length > 1) {
                   ends.pop()
                   groupInputBytes.pop()
+                  groupNeedsReplay.pop()
                   projected.length = ends.at(-1) ?? 0
                   continue
                 }
@@ -3704,6 +3721,7 @@ export class AgentSessionMessageService {
             }
             ends.pop()
             groupInputBytes.pop()
+            groupNeedsReplay.pop()
             projected.length = ends.at(-1) ?? 0
           }
         },
@@ -3739,20 +3757,30 @@ export class AgentSessionMessageService {
     }
   ): LegacyTaskPlanHistoryItem[] {
     const parts = sessionMessagePartsTable
+    const taskPartMatch = options?.beforeLoad
+      ? sql`(CASE
+          WHEN ${inArray(parts.type, LEGACY_INCREMENTAL_TASK_STATIC_TYPES)} THEN 1
+          WHEN (${textBytes(parts)}) > ${AGENT_SESSION_MESSAGE_READ_INPUT_BUDGET} THEN 1
+          WHEN json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.kind') = 'task_control'
+            AND json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.action') IN ('create', 'update', 'list') THEN 1
+          WHEN ${inArray(sql`json_extract(${parts.payload}, '$.toolName')`, LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES)} THEN 1
+          ELSE 0
+        END) = 1`
+      : or(
+          inArray(parts.type, LEGACY_INCREMENTAL_TASK_STATIC_TYPES),
+          and(
+            sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.kind') = 'task_control'`,
+            sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.action') IN ('create', 'update', 'list')`
+          ),
+          inArray(sql`json_extract(${parts.payload}, '$.toolName')`, LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES)
+        )
     const taskPartFilter = and(
       eq(sessionMessagesTable.sessionId, sessionId),
       eq(sessionMessagesTable.role, 'assistant'),
       inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, pathHead)),
       olderThan,
       or(eq(parts.type, 'dynamic-tool'), sql`${parts.type} LIKE 'tool-%'`),
-      or(
-        inArray(parts.type, LEGACY_INCREMENTAL_TASK_STATIC_TYPES),
-        and(
-          sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.kind') = 'task_control'`,
-          sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.action') IN ('create', 'update', 'list')`
-        ),
-        inArray(sql`json_extract(${parts.payload}, '$.toolName')`, LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES)
-      )
+      taskPartMatch
     )
     const orderBy = [...sessionMessageOrdering(database, sessionId, 'asc', options?.hasOrdered).orderBy, asc(parts.seq)]
     let rows: { messageId: string; partId: string; payload: CherryMessagePart }[]
@@ -3775,6 +3803,15 @@ export class AgentSessionMessageService {
       }
       for (const [msgId, msgBytes] of bytesByMessage) {
         options.beforeLoad(msgId, msgBytes)
+      }
+      const oversized = candidates.find((candidate) => candidate.partBytes > AGENT_SESSION_MESSAGE_READ_INPUT_BUDGET)
+      if (oversized) {
+        throw new PriorTaskPlanBudgetError(
+          oversized.messageId,
+          'message',
+          bytesByMessage.get(oversized.messageId) ?? oversized.partBytes,
+          AGENT_SESSION_MESSAGE_READ_INPUT_BUDGET
+        )
       }
       const payloadsByPartId = new Map<string, CherryMessagePart>()
       for (const partIds of chunk(
