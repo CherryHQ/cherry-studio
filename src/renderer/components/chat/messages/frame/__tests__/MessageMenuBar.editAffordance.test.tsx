@@ -124,6 +124,43 @@ describe('assistant reply editing', () => {
     ['xx-XX', [reasoning], en, 'chat.message.edit.unavailable.no_text']
   ] as const
 
+  it.each(disabledReplies)(
+    'explains disabled Edit during keyboard navigation in %s',
+    async (language, parts, catalog, key) => {
+      await i18n.changeLanguage(language)
+      const user = userEvent.setup()
+      const startEditing = renderReply([...parts])
+      const more = screen.getByRole('button', { name: catalog['chat.message.more'] })
+      more.focus()
+      await user.keyboard('{Enter}')
+      const edit = await screen.findByRole('menuitem', { name: catalog['common.edit'] })
+      expect(edit).toHaveFocus()
+      expect(edit).toHaveAttribute('aria-disabled', 'true')
+      expect(edit).toHaveAccessibleDescription(catalog[key])
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(catalog[key])
+
+      await user.keyboard('{ArrowDown}')
+      await waitFor(() =>
+        expect(screen.getByRole('menuitem', { name: catalog['chat.message.new.branch.label'] })).toHaveFocus()
+      )
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+
+      // jsdom lacks Chromium's keyboard focus-visible heuristic.
+      const matches = edit.matches.bind(edit)
+      using focusVisible = vi.spyOn(edit, 'matches')
+      focusVisible.mockImplementation((selector) => selector === ':focus-visible' || matches(selector))
+      await user.keyboard('{ArrowUp}')
+      await waitFor(() => expect(edit).toHaveFocus())
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(catalog[key])
+      await user.keyboard('{Enter}[Space]')
+      expect(edit).toHaveFocus()
+      expect(screen.getByRole('tooltip')).toHaveTextContent(catalog[key])
+      await user.keyboard('{ArrowDown}')
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+      expect(startEditing).not.toHaveBeenCalled()
+    }
+  )
+
   it.each(disabledReplies)('explains disabled Edit on hover in %s', async (language, parts, catalog, key) => {
     await i18n.changeLanguage(language)
     const user = userEvent.setup()
@@ -131,6 +168,7 @@ describe('assistant reply editing', () => {
     await user.click(screen.getByRole('button', { name: catalog['chat.message.more'] }))
     const edit = await screen.findByRole('menuitem', { name: catalog['common.edit'] })
     expect(edit).toHaveAttribute('aria-disabled', 'true')
+    expect(edit).toHaveAccessibleDescription(catalog[key])
     await user.hover(edit)
     const tooltip = await screen.findByRole('tooltip')
     expect(tooltip).toHaveTextContent(catalog[key])
