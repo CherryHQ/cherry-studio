@@ -56,7 +56,7 @@ describe('resolveKnowledgeAddConflicts', () => {
 
     const result = resolveKnowledgeAddConflicts(inputs, existing)
 
-    expect(result.conflicts).toEqual([{ type: 'file', title: 'report.pdf' }])
+    expect(result.conflicts).toEqual([{ type: 'file', title: 'report.pdf', origin: 'existing' }])
     expect(result.conflictingExistingRootIds).toEqual(['e1'])
     expect(result.keptInputs).toEqual(inputs)
   })
@@ -87,7 +87,7 @@ describe('resolveKnowledgeAddConflicts', () => {
     const result = resolveKnowledgeAddConflicts(inputs, existing)
 
     // Detection matched the url; the reported title is the existing item's snapshot display name.
-    expect(result.conflicts).toEqual([{ type: 'url', title: 'Captured Title' }])
+    expect(result.conflicts).toEqual([{ type: 'url', title: 'Captured Title', origin: 'existing' }])
     expect(result.conflictingExistingRootIds).toEqual(['e1'])
   })
 
@@ -98,7 +98,7 @@ describe('resolveKnowledgeAddConflicts', () => {
 
     const result = resolveKnowledgeAddConflicts(inputs, [])
 
-    expect(result.conflicts).toEqual([{ type: 'file', title: 'report.pdf' }])
+    expect(result.conflicts).toEqual([{ type: 'file', title: 'report.pdf', origin: 'batch' }])
     expect(result.conflictingExistingRootIds).toEqual([])
     // last wins: only the second same-name input survives
     expect(result.keptInputs).toEqual([second])
@@ -115,8 +115,26 @@ describe('resolveKnowledgeAddConflicts', () => {
 
     const result = resolveKnowledgeAddConflicts(inputs, existing)
 
-    expect(result.conflicts).toEqual([{ type: 'file', title: 'report.pdf' }])
+    expect(result.conflicts).toEqual([{ type: 'file', title: 'report.pdf', origin: 'both' }])
     expect(result.conflictingExistingRootIds).toEqual(['e1'])
+  })
+
+  it('reports separate existing and batch conflicts without dropping unrelated inputs on replace', () => {
+    const first = fileInput('/first/batch.txt')
+    const last = fileInput('/last/batch.txt')
+    const existingInput = fileInput('/incoming/existing.txt')
+    const other = fileInput('/incoming/other.txt')
+    const result = resolveKnowledgeAddConflicts(
+      [first, existingInput, last, other],
+      [existingItem('old', { type: 'file', data: { source: '/old/existing.txt' } })]
+    )
+
+    expect(result.conflicts).toEqual([
+      { type: 'file', title: 'existing.txt', origin: 'existing' },
+      { type: 'file', title: 'batch.txt', origin: 'batch' }
+    ])
+    expect(result.conflictingExistingRootIds).toEqual(['old'])
+    expect(result.keptInputs).toEqual([existingInput, last, other])
   })
 
   it('on replace, targets only the existing copy whose deduped relativePath matches the incoming source', () => {
@@ -141,7 +159,7 @@ describe('resolveKnowledgeAddConflicts', () => {
 
     const result = resolveKnowledgeAddConflicts(inputs, existing)
 
-    expect(result.conflicts).toEqual([{ type: 'file', title: 'test.md' }])
+    expect(result.conflicts).toEqual([{ type: 'file', title: 'test.md', origin: 'existing' }])
     expect(result.conflictingExistingRootIds).toEqual(['e1'])
   })
 
@@ -158,7 +176,7 @@ describe('resolveKnowledgeAddConflicts', () => {
 
     const result = resolveKnowledgeAddConflicts(inputs, existing)
 
-    expect(result.conflicts).toEqual([{ type: 'note', title: 'Q4_ plan' }])
+    expect(result.conflicts).toEqual([{ type: 'note', title: 'Q4_ plan', origin: 'existing' }])
     expect(result.conflictingExistingRootIds).toEqual(['e1'])
   })
 

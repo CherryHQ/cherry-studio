@@ -590,7 +590,7 @@ describe('AddKnowledgeItemDialog', () => {
         })
         mockSubmitKnowledgeItems.mockResolvedValueOnce({
           status: 'conflicts',
-          conflicts: [{ type: 'directory', title: 'FolderDropFixture' }]
+          conflicts: [{ type: 'directory', title: 'FolderDropFixture', origin: 'existing' }]
         })
         const onOpenChange = vi.fn()
         render(<AddKnowledgeItemDialog open onOpenChange={onOpenChange} />)
@@ -1110,7 +1110,7 @@ describe('AddKnowledgeItemDialog', () => {
           } else {
             finish(
               outcome === 'conflicts'
-                ? { status: 'conflicts', conflicts: [{ type: 'url', title: urls[0] }] }
+                ? { status: 'conflicts', conflicts: [{ type: 'url', title: urls[0], origin: 'existing' }] }
                 : { status: 'added' }
             )
           }
@@ -1133,7 +1133,7 @@ describe('AddKnowledgeItemDialog', () => {
       setPendingAddSource('url')
       mockSubmitKnowledgeItems.mockResolvedValueOnce({
         status: 'conflicts',
-        conflicts: [{ type: 'url', title: urls[0] }]
+        conflicts: [{ type: 'url', title: urls[0], origin: 'existing' }]
       })
       const onOpenChange = vi.fn()
       const user = userEvent.setup()
@@ -1165,7 +1165,7 @@ describe('AddKnowledgeItemDialog', () => {
       const user = userEvent.setup()
       mockSubmitKnowledgeItems.mockResolvedValueOnce({
         status: 'conflicts',
-        conflicts: [{ type: 'url', title: urls[0] }]
+        conflicts: [{ type: 'url', title: urls[0], origin: 'existing' }]
       })
       const onOpenChange = vi.fn()
       render(<AddKnowledgeItemDialog open onOpenChange={onOpenChange} />)
@@ -1203,7 +1203,10 @@ describe('AddKnowledgeItemDialog', () => {
     it('surfaces the conflict dialog after a file pick and resolves with keep all', async () => {
       mockFileSelect.mockResolvedValueOnce([createSelectedFile('alpha.pdf')])
       mockSubmitKnowledgeItems
-        .mockResolvedValueOnce({ status: 'conflicts', conflicts: [{ type: 'file', title: 'alpha.pdf' }] })
+        .mockResolvedValueOnce({
+          status: 'conflicts',
+          conflicts: [{ type: 'file', title: 'alpha.pdf', origin: 'existing' }]
+        })
         .mockResolvedValueOnce({ status: 'added' })
       const onOpenChange = vi.fn()
       render(<AddKnowledgeItemDialog open onOpenChange={onOpenChange} />)
@@ -1228,7 +1231,10 @@ describe('AddKnowledgeItemDialog', () => {
     it('resolves the conflict dialog with replace', async () => {
       mockFileSelect.mockResolvedValueOnce([createSelectedFile('alpha.pdf')])
       mockSubmitKnowledgeItems
-        .mockResolvedValueOnce({ status: 'conflicts', conflicts: [{ type: 'file', title: 'alpha.pdf' }] })
+        .mockResolvedValueOnce({
+          status: 'conflicts',
+          conflicts: [{ type: 'file', title: 'alpha.pdf', origin: 'existing' }]
+        })
         .mockResolvedValueOnce({ status: 'added' })
       const onOpenChange = vi.fn()
       render(<AddKnowledgeItemDialog open onOpenChange={onOpenChange} />)
@@ -1248,7 +1254,7 @@ describe('AddKnowledgeItemDialog', () => {
       mockFileSelect.mockResolvedValueOnce([createSelectedFile('alpha.pdf')])
       mockSubmitKnowledgeItems.mockResolvedValueOnce({
         status: 'conflicts',
-        conflicts: [{ type: 'file', title: 'alpha.pdf' }]
+        conflicts: [{ type: 'file', title: 'alpha.pdf', origin: 'existing' }]
       })
       const onOpenChange = vi.fn()
       render(<AddKnowledgeItemDialog open onOpenChange={onOpenChange} />)
