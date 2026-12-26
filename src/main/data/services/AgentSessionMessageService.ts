@@ -28,6 +28,7 @@ import { v4 as uuidv4, v7 as uuidv7, validate as isUuid } from 'uuid'
 import { application } from '@application'
 import { isAcceptedToolPart } from '@cherrystudio/agent-runtime'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { captureMalformedJsonReads, setMalformedJsonReadListener } from '@data/db/schemas/_safeJsonColumn'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable as sessionTable } from '@data/db/schemas/agentSession'
 import {
@@ -186,6 +187,7 @@ import {
   readBranchCacheToken,
   recordVerifiedBranchAncestors,
   recordVerifiedPosSuffix,
+  reportMalformedAgentSessionMessageRows,
   replaceAgentSessionMessagePartsTx,
   splitAgentSessionMessageData,
   validateAgentSessionParent,
@@ -223,6 +225,36 @@ function missingReferenceDetails(sessionId: string, resource: string, id: string
 type SessionMessageRow = AgentSessionMessageRow & { provenance?: MessageProvenance | null }
 
 const logger = loggerService.withContext('AgentSessionMessageService')
+
+setMalformedJsonReadListener((event) => {
+  logger.warn('Malformed JSON in agent_session_message column; degraded to fallback value', {
+    ...event,
+    recovery:
+      'Degraded malformed JSON column to a fallback default for read; edit, overwrite, or delete the affected message row to repair persisted storage.'
+  })
+})
+
+function captureMalformedMessageReads<T>(
+  db: DbOrTx,
+  sessionId: string | undefined,
+  read: () => T,
+  getMessageIds: (result: T) => readonly string[]
+): T {
+  const { result, events } = captureMalformedJsonReads(read)
+  if (events.length > 0) {
+    reportMalformedAgentSessionMessageRows(db, sessionId, getMessageIds(result), events, logger)
+  }
+  return result
+}
+
+const safeDataObjectSql = (col: typeof sessionMessagesTable.data = sessionMessagesTable.data) =>
+  sql`CASE WHEN json_valid(${col}) AND json_type(${col}) = 'object' THEN ${col} ELSE '{}' END`
+const notStagedFollowupSql = (col: typeof sessionMessagesTable.data = sessionMessagesTable.data) =>
+  sql`(NOT json_valid(${col}) OR json_extract(${col}, '$.stagedFollowup') IS NULL)`
+const isStagedFollowupSql = (col: typeof sessionMessagesTable.data = sessionMessagesTable.data) =>
+  sql`(json_valid(${col}) AND json_extract(${col}, '$.stagedFollowup') = 1)`
+const notLocallyHandledSql = (col: typeof sessionMessagesTable.data = sessionMessagesTable.data) =>
+  sql`(NOT json_valid(${col}) OR coalesce(json_extract(${col}, '$.locallyHandled'), 0) = 0)`
 
 type SessionMessage = AgentSessionMessageRecord & { provenance?: MessageProvenance | null }
 const SQLITE_INARRAY_CHUNK = 500
@@ -286,9 +318,15 @@ function runHistoryRowColumns() {
     inputContextId: sessionMessagesTable.inputContextId,
     nativeInputId: sessionMessagesTable.nativeInputId,
     hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
-    nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
-    locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
-    importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+    nativePlaced: sql<
+      number | null
+    >`CASE WHEN json_valid(${sessionMessagesTable.data}) THEN json_extract(${sessionMessagesTable.data}, '$.nativePlaced') END`,
+    locallyHandled: sql<
+      number | null
+    >`CASE WHEN json_valid(${sessionMessagesTable.data}) THEN json_extract(${sessionMessagesTable.data}, '$.locallyHandled') END`,
+    importedHistory: sql<
+      number | null
+    >`CASE WHEN json_valid(${sessionMessagesTable.data}) THEN json_extract(${sessionMessagesTable.data}, '$.importedHistory') END`
   }
 }
 
@@ -429,7 +467,7 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     'sessionId', ${sessionMessagesTable.sessionId},
     'role', ${sessionMessagesTable.role},
     'data', json_set(
-      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced'),
+      json_remove(json(${safeDataObjectSql()}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced'),
       '$.parts',
       json((
         select json_group_array(json(ordered.payload)) from (
@@ -441,12 +479,12 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     'searchableText', ${sessionMessagesTable.searchableText},
     'status', ${sessionMessagesTable.status},
     'modelId', ${sessionMessagesTable.modelId},
-    'messageSnapshot', json(${sessionMessagesTable.messageSnapshot}),
-    'stats', json(${sessionMessagesTable.stats}),
+    'messageSnapshot', json(CASE WHEN ${sessionMessagesTable.messageSnapshot} IS NOT NULL AND json_valid(${sessionMessagesTable.messageSnapshot}) AND json_type(${sessionMessagesTable.messageSnapshot}) = 'object' THEN ${sessionMessagesTable.messageSnapshot} ELSE NULL END),
+    'stats', json(CASE WHEN ${sessionMessagesTable.stats} IS NOT NULL AND json_valid(${sessionMessagesTable.stats}) AND json_type(${sessionMessagesTable.stats}) = 'object' THEN ${sessionMessagesTable.stats} ELSE NULL END),
     'pos', ${sessionMessagesTable.pos},
     'replyId', ${sessionMessagesTable.replyId},
     'delivery', json(case
-      when ${sessionMessagesTable.delivery} is not null and ${sessionMessagesTable.deliveryStatus} is not null
+      when ${sessionMessagesTable.delivery} is not null and json_valid(${sessionMessagesTable.delivery}) and json_type(${sessionMessagesTable.delivery}) = 'object' and ${sessionMessagesTable.deliveryStatus} is not null
       then json_set(
         json(${sessionMessagesTable.delivery}),
         '$.status', ${sessionMessagesTable.deliveryStatus},
@@ -646,14 +684,32 @@ function replaceAgentSessionMessageFileRefsTx(
   data: AgentSessionMessageEntity['data'],
   retainCurrentRefs = false
 ): void {
-  if (!retainCurrentRefs)
-    tx.delete(agentSessionMessageFileRefTable).where(eq(agentSessionMessageFileRefTable.sourceId, messageId)).run()
+  const { result: snapshotRow, events: snapshotEvents } = captureMalformedJsonReads(() =>
+    tx
+      .select({ sessionId: sessionMessagesTable.sessionId, snapshot: sessionMessagesTable.messageSnapshot })
+      .from(sessionMessagesTable)
+      .where(eq(sessionMessagesTable.id, messageId))
+      .get()
+  )
+  // Keep author_avatar refs when decoding fails so parts-only edits cannot orphan uploaded avatars.
+  const preserveExistingAuthorAvatarRef = snapshotEvents.length > 0
+  if (preserveExistingAuthorAvatarRef) {
+    reportMalformedAgentSessionMessageRows(tx, snapshotRow?.sessionId, [messageId], snapshotEvents, logger)
+  }
+  const snapshot = snapshotRow?.snapshot
 
-  const snapshot = tx
-    .select({ snapshot: sessionMessagesTable.messageSnapshot })
-    .from(sessionMessagesTable)
-    .where(eq(sessionMessagesTable.id, messageId))
-    .get()?.snapshot
+  if (!retainCurrentRefs) {
+    tx.delete(agentSessionMessageFileRefTable)
+      .where(
+        preserveExistingAuthorAvatarRef
+          ? and(
+              eq(agentSessionMessageFileRefTable.sourceId, messageId),
+              ne(agentSessionMessageFileRefTable.role, 'author_avatar')
+            )
+          : eq(agentSessionMessageFileRefTable.sourceId, messageId)
+      )
+      .run()
+  }
   const parts = data.parts ?? []
   const attachmentIds = new Set(
     parts
@@ -1117,7 +1173,7 @@ export class AgentSessionMessageService {
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
             eq(sessionMessagesTable.inputContextId, contextId),
-            sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0) = 0`
+            notLocallyHandledSql()
           )
         )
         .limit(1)
@@ -1127,13 +1183,13 @@ export class AgentSessionMessageService {
 
   markInputLocallyHandledTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): void {
     tx.update(sessionMessagesTable)
-      .set({ data: sql`json_set(${sessionMessagesTable.data}, '$.locallyHandled', json('true'))` })
+      .set({ data: sql`json_set(${safeDataObjectSql()}, '$.locallyHandled', json('true'))` })
       .where(
         and(
           eq(sessionMessagesTable.id, messageId),
           eq(sessionMessagesTable.sessionId, sessionId),
           eq(sessionMessagesTable.inputContextId, contextId),
-          sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0) = 0`
+          notLocallyHandledSql()
         )
       )
       .run()
@@ -1169,7 +1225,7 @@ export class AgentSessionMessageService {
         threadId: agentSessionContextTable.nativeThreadId,
         kind: agentSessionContextTable.runtimeKind,
         nativeInputId: sessionMessagesTable.nativeInputId,
-        locallyHandled: sql<number>`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0)`
+        locallyHandled: sql<number>`CASE WHEN json_valid(${sessionMessagesTable.data}) THEN coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0) ELSE 0 END`
       })
       .from(sessionMessagesTable)
       .innerJoin(
@@ -1228,10 +1284,10 @@ export class AgentSessionMessageService {
       FROM inputs CROSS JOIN agent_session_message u ON u.id = inputs.id
       JOIN agent_session_context c ON c.id = u.input_context_id AND c.session_id = u.session_id
       JOIN agent_session s ON s.id = u.session_id AND s.deleted_at IS NULL
-      WHERE coalesce(json_extract(u.data, '$.locallyHandled'), 0) = 0
+      WHERE (NOT json_valid(u.data) OR coalesce(json_extract(u.data, '$.locallyHandled'), 0) = 0)
         AND NOT EXISTS (SELECT 1 FROM agent_session_message unbound WHERE unbound.session_id = u.session_id
           AND unbound.reply_id = inputs.run_id AND unbound.role = 'user' AND unbound.input_context_id IS NULL
-          AND coalesce(json_extract(unbound.data, '$.locallyHandled'), 0) = 0)
+          AND (NOT json_valid(unbound.data) OR coalesce(json_extract(unbound.data, '$.locallyHandled'), 0) = 0))
         ${scope.contextId ? sql`AND c.id = ${scope.contextId}` : sql``}
         ${scope.durableOnly ? sql`AND c.runtime_kind = 'pi-durable'` : sql``}
     `)
@@ -1261,7 +1317,7 @@ export class AgentSessionMessageService {
       const placed = target.placedInputIds.filter((id) => ids.has(id))
       if (placed.length)
         tx.update(sessionMessagesTable)
-          .set({ data: sql`json_set(${sessionMessagesTable.data}, '$.nativePlaced', json('true'))` })
+          .set({ data: sql`json_set(${safeDataObjectSql()}, '$.nativePlaced', json('true'))` })
           .where(and(eq(sessionMessagesTable.sessionId, sessionId), inArray(sessionMessagesTable.id, placed)))
           .run()
       const context = agentSessionContextService.context(contextId)
@@ -1541,14 +1597,14 @@ export class AgentSessionMessageService {
         and(
           eq(sessionMessagesTable.sessionId, sessionId),
           eq(sessionMessagesTable.id, messageId),
-          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
+          isStagedFollowupSql()
         )
       )
       .get()
     if (!row?.parentId) return false
     const parentId = this.branchTip(sessionId, row.parentId, tx, contextId)
     tx.update(sessionMessagesTable)
-      .set({ parentId, data: sql`json_remove(${sessionMessagesTable.data}, '$.stagedFollowup')` })
+      .set({ parentId, data: sql`json_remove(${safeDataObjectSql()}, '$.stagedFollowup')` })
       .where(eq(sessionMessagesTable.id, messageId))
       .run()
     this.releaseNativeFollowupFilesTx(tx, sessionId, messageId)
@@ -1575,7 +1631,7 @@ export class AgentSessionMessageService {
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
             eq(sessionMessagesTable.id, messageId),
-            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
+            isStagedFollowupSql()
           )
         )
         .get()
@@ -1617,7 +1673,7 @@ export class AgentSessionMessageService {
             eq(sessionMessagesTable.status, 'success'),
             isNull(sessionMessagesTable.replyId),
             isNull(sessionMessagesTable.deliveryStatus),
-            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
+            isStagedFollowupSql()
           )
         )
         .get()
@@ -1636,13 +1692,7 @@ export class AgentSessionMessageService {
       })
       .from(sessionMessagesTable)
       .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
-      .where(
-        and(
-          eq(sessionMessagesTable.sessionId, sessionId),
-          isNull(sessionTable.deletedAt),
-          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
-        )
-      )
+      .where(and(eq(sessionMessagesTable.sessionId, sessionId), isNull(sessionTable.deletedAt), isStagedFollowupSql()))
       .orderBy(asc(sessionMessagesTable.createdAt), asc(sessionMessagesTable.id))
       .all()
   }
@@ -1654,7 +1704,7 @@ export class AgentSessionMessageService {
       for (const id of messageIds) {
         const row = tx
           .update(sessionMessagesTable)
-          .set({ data: sql`json_set(${sessionMessagesTable.data}, '$.stagedFollowup', json('true'))` })
+          .set({ data: sql`json_set(${safeDataObjectSql()}, '$.stagedFollowup', json('true'))` })
           .where(
             and(
               eq(sessionMessagesTable.sessionId, sessionId),
@@ -1663,7 +1713,7 @@ export class AgentSessionMessageService {
               eq(sessionMessagesTable.status, 'success'),
               isNull(sessionMessagesTable.pos),
               isNull(sessionMessagesTable.replyId),
-              sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+              notStagedFollowupSql()
             )
           )
           .returning({ parentId: sessionMessagesTable.parentId })
@@ -1754,7 +1804,7 @@ export class AgentSessionMessageService {
         nativeInputId: null,
         data:
           row.inputContextId && row.data.locallyHandled
-            ? sql`json_remove(${sessionMessagesTable.data}, '$.locallyHandled')`
+            ? sql`json_remove(${safeDataObjectSql()}, '$.locallyHandled')`
             : undefined
       })
       .where(eq(sessionMessagesTable.id, messageId))
@@ -1819,7 +1869,7 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.inputContextId, contextId),
           isNull(sessionMessagesTable.nativeInputId),
           isNull(sessionMessagesTable.pos),
-          sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0) = 0`
+          notLocallyHandledSql()
         )
       )
       .run()
@@ -1866,13 +1916,13 @@ export class AgentSessionMessageService {
     const [leaf] = db.all<{ id: string }>(sql`
       WITH RECURSIVE branch(id, depth) AS (
         SELECT id, 0 FROM agent_session_message WHERE session_id = ${sessionId} AND id = ${messageId}
-          AND json_extract(data, '$.stagedFollowup') IS NULL
+          AND (NOT json_valid(data) OR json_extract(data, '$.stagedFollowup') IS NULL)
         UNION ALL
         SELECT child.id, branch.depth + 1 FROM branch
         JOIN agent_session_message child ON child.id = (
           SELECT id FROM agent_session_message
           WHERE session_id = ${sessionId} AND parent_id = branch.id
-            AND json_extract(data, '$.stagedFollowup') IS NULL
+            AND (NOT json_valid(data) OR json_extract(data, '$.stagedFollowup') IS NULL)
           ${
             contextId
               ? sql`AND (agent_session_message.context_id IS NULL OR agent_session_message.context_id = ${contextId})
@@ -2059,11 +2109,17 @@ export class AgentSessionMessageService {
     const plan = this.readRunHistoryTx(tx, sessionId, messageId).fork(messageId, excludedIds)
     if (!plan) return undefined
     const rows = chunk([...plan.messageIds], 500).flatMap((ids) =>
-      tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(and(eq(sessionMessagesTable.sessionId, sessionId), inArray(sessionMessagesTable.id, ids)))
-        .all()
+      captureMalformedMessageReads(
+        tx,
+        sessionId,
+        () =>
+          tx
+            .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+            .from(sessionMessagesTable)
+            .where(and(eq(sessionMessagesTable.sessionId, sessionId), inArray(sessionMessagesTable.id, ids)))
+            .all(),
+        (batch) => batch.map((row) => row.id)
+      )
     )
     const byId = new Map(rows.map((row) => [row.id, row]))
     const messages = hydrateAgentSessionMessageRowsTx(
@@ -2088,7 +2144,7 @@ export class AgentSessionMessageService {
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
             inArray(sessionMessagesTable.id, ids.slice(i, i + SQLITE_INARRAY_CHUNK)),
-            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+            notStagedFollowupSql()
           )
         )
         .all()
@@ -2146,13 +2202,13 @@ export class AgentSessionMessageService {
           input_context_id,
           native_input_id,
           CASE WHEN delivery IS NOT NULL THEN 1 ELSE 0 END,
-          json_extract(data, '$.nativePlaced'),
-          json_extract(data, '$.locallyHandled'),
-          json_extract(data, '$.importedHistory'),
+          CASE WHEN json_valid(data) THEN json_extract(data, '$.nativePlaced') END,
+          CASE WHEN json_valid(data) THEN json_extract(data, '$.locallyHandled') END,
+          CASE WHEN json_valid(data) THEN json_extract(data, '$.importedHistory') END,
           0
         FROM agent_session_message
         WHERE session_id = ${sessionId} AND id = ${startId}
-          AND json_extract(data, '$.stagedFollowup') IS NULL
+          AND (NOT json_valid(data) OR json_extract(data, '$.stagedFollowup') IS NULL)
         UNION ALL
         SELECT
           m.id,
@@ -2165,9 +2221,9 @@ export class AgentSessionMessageService {
           m.input_context_id,
           m.native_input_id,
           CASE WHEN m.delivery IS NOT NULL THEN 1 ELSE 0 END,
-          json_extract(m.data, '$.nativePlaced'),
-          json_extract(m.data, '$.locallyHandled'),
-          json_extract(m.data, '$.importedHistory'),
+          CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.nativePlaced') END,
+          CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.locallyHandled') END,
+          CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.importedHistory') END,
           w.depth + 1
         FROM walk w
         JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
@@ -2304,7 +2360,7 @@ export class AgentSessionMessageService {
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
             eq(sessionMessagesTable.parentId, topRow.id),
-            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+            notStagedFollowupSql()
           )
         )
         .all()
@@ -2356,7 +2412,7 @@ export class AgentSessionMessageService {
               and(
                 eq(sessionMessagesTable.sessionId, sessionId),
                 inArray(sessionMessagesTable.replyId, unqueriedAssistants.slice(i, i + SQLITE_INARRAY_CHUNK)),
-                sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+                notStagedFollowupSql()
               )
             )
             .all()
@@ -2790,7 +2846,7 @@ export class AgentSessionMessageService {
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND sm.searchable_text != ''
             AND s.deleted_at IS NULL
-            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+            AND (NOT json_valid(sm.data) OR json_extract(sm.data, '$.stagedFollowup') IS NULL)
             AND ${messageSessionCondition}
             AND ${createdAtCondition}
             AND ${sql.join(conditions, sql` AND `)}
@@ -2867,7 +2923,7 @@ export class AgentSessionMessageService {
         LEFT JOIN agent a ON a.id = s.agent_id
         WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
           AND s.deleted_at IS NULL
-          AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+          AND (NOT json_valid(sm.data) OR json_extract(sm.data, '$.stagedFollowup') IS NULL)
           AND ${agentCondition}
           AND ${addressableCondition}
           ${shortTermSql}
@@ -2897,7 +2953,7 @@ export class AgentSessionMessageService {
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
             AND s.deleted_at IS NULL
-            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+            AND (NOT json_valid(sm.data) OR json_extract(sm.data, '$.stagedFollowup') IS NULL)
             AND ${agentCondition}
             AND ${addressableCondition}
             ${shortTermSql}
@@ -2940,7 +2996,7 @@ export class AgentSessionMessageService {
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND ${agentCondition}
             AND s.deleted_at IS NULL
-            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+            AND (NOT json_valid(sm.data) OR json_extract(sm.data, '$.stagedFollowup') IS NULL)
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
           ORDER BY "textLen", sm.created_at DESC, sm.id DESC
@@ -3104,7 +3160,7 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.sessionId, sessionId),
           eq(sessionMessagesTable.role, 'user'),
           inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
-          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`,
+          notStagedFollowupSql(),
           not(isCodexSetupMessageSql())
         )
       )
@@ -3285,7 +3341,7 @@ export class AgentSessionMessageService {
             and(
               eq(sessionMessagesTable.sessionId, sessionId),
               eq(sessionMessagesTable.id, options.messageId),
-              sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+              notStagedFollowupSql()
             )
           )
           .limit(1)
@@ -3349,15 +3405,21 @@ export class AgentSessionMessageService {
 
     const pageRowIds = pageRows.map(({ id }) => id)
     const rowsById = new Map<string, SessionMessageRow>()
+    const malformedEvents: Parameters<typeof reportMalformedAgentSessionMessageRows>[3] extends readonly (infer E)[]
+      ? E[]
+      : never = []
     for (let i = 0; i < pageRowIds.length; i += SQLITE_INARRAY_CHUNK) {
-      const batch = database
-        .select({
-          ...getTableColumns(sessionMessagesTable),
-          ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
-        })
-        .from(sessionMessagesTable)
-        .where(inArray(sessionMessagesTable.id, pageRowIds.slice(i, i + SQLITE_INARRAY_CHUNK)))
-        .all()
+      const { result: batch, events } = captureMalformedJsonReads(() =>
+        database
+          .select({
+            ...getTableColumns(sessionMessagesTable),
+            ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+          })
+          .from(sessionMessagesTable)
+          .where(inArray(sessionMessagesTable.id, pageRowIds.slice(i, i + SQLITE_INARRAY_CHUNK)))
+          .all()
+      )
+      malformedEvents.push(...events)
       for (const row of batch) rowsById.set(row.id, row)
     }
     let selectedRows = pageRows.map(({ id }) => rowsById.get(id)!)
@@ -3409,17 +3471,30 @@ export class AgentSessionMessageService {
           .limit(1)
           .get()
         if (owner) {
-          selectedRows = database
-            .select({
-              ...getTableColumns(sessionMessagesTable),
-              ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
-            })
-            .from(sessionMessagesTable)
-            .where(and(...filters, not(ordering.whereRow(owner))))
-            .orderBy(...ordering.orderBy)
-            .all()
+          const refetched = captureMalformedJsonReads(() =>
+            database
+              .select({
+                ...getTableColumns(sessionMessagesTable),
+                ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+              })
+              .from(sessionMessagesTable)
+              .where(and(...filters, not(ordering.whereRow(owner!))))
+              .orderBy(...ordering.orderBy)
+              .all()
+          )
+          selectedRows = refetched.result
+          malformedEvents.push(...refetched.events)
         }
       }
+    }
+    if (malformedEvents.length > 0) {
+      reportMalformedAgentSessionMessageRows(
+        database,
+        sessionId,
+        [...new Set([...pageRowIds, ...selectedRows.map((row) => row.id)])],
+        malformedEvents,
+        logger
+      )
     }
     const storedRows = attachAgentSessionMessagePartsTx(database, selectedRows, options.deferToolOutputs)
     const tail = selectedRows.at(-1)
@@ -3503,7 +3578,7 @@ export class AgentSessionMessageService {
             and(
               eq(sessionMessagesTable.sessionId, sessionId),
               inArray(sessionMessagesTable.parentId, parents),
-              sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+              notStagedFollowupSql()
             )
           )
           // Unary + keeps the planner on parent_idx instead of scanning the session through session_created_id_idx.
@@ -3570,20 +3645,31 @@ export class AgentSessionMessageService {
   listApprovalMessages(sessionId: string): AgentSessionMessageEntity[] {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
-    const rows = database
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(
-        and(
-          eq(sessionMessagesTable.sessionId, sessionId),
-          sql`exists (
+    const { result: rows, events } = captureMalformedJsonReads(() =>
+      database
+        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            sql`exists (
         select 1 from agent_session_message_part as part
         where part.message_id = ${sessionMessagesTable.id} and json_extract(part.payload, '$.approval.id') is not null
       )`
+          )
         )
+        .orderBy(...sessionMessageOrdering(application.get('DbService').getDb(), sessionId, 'desc').orderBy)
+        .all()
+    )
+    if (events.length > 0) {
+      reportMalformedAgentSessionMessageRows(
+        database,
+        sessionId,
+        rows.map((row) => row.id),
+        events,
+        logger
       )
-      .orderBy(...sessionMessageOrdering(application.get('DbService').getDb(), sessionId, 'desc').orderBy)
-      .all()
+    }
     return hydrateAgentSessionMessageRowsTx(database, attachAgentSessionMessagePartsTx(database, rows)).map((row) =>
       this.rowToEntity(row)
     )
@@ -3868,7 +3954,7 @@ export class AgentSessionMessageService {
     const result = db
       .update(sessionMessagesTable)
       .set({
-        data: sql`json_set(${sessionMessagesTable.data}, '$.localSessionCost', json(${JSON.stringify(snapshot)}))`
+        data: sql`json_set(${safeDataObjectSql()}, '$.localSessionCost', json(${JSON.stringify(snapshot)}))`
       })
       .where(inArray(sessionMessagesTable.id, latestMessage))
       .run()
@@ -3912,12 +3998,14 @@ export class AgentSessionMessageService {
         incomingBody
       )
       const stored = splitAgentSessionMessageData(mergedData)
-      const [updated] = tx
-        .update(sessionMessagesTable)
-        .set({ data: stored.data, updatedAt })
-        .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
-        .returning()
-        .all()
+      const [updated] = captureMalformedJsonReads(() =>
+        tx
+          .update(sessionMessagesTable)
+          .set({ data: stored.data, updatedAt })
+          .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+          .returning()
+          .all()
+      ).result
       replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, body: storedBody, timestampMs: updatedAt })
       syncMessageToolOutputsTx(tx, sessionId, messageId, offloaded, retainedArchiveKeys, true, updatedAt)
       replaceAgentSessionMessageFileRefsTx(tx, messageId, mergedData)
@@ -3948,8 +4036,12 @@ export class AgentSessionMessageService {
         parentId: sessionMessagesTable.parentId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
-        localTurnUsageType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localTurnUsage')`,
-        localSessionCostType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localSessionCost')`
+        localTurnUsageType: sql<
+          string | null
+        >`CASE WHEN json_valid(${sessionMessagesTable.data}) THEN json_type(${sessionMessagesTable.data}, '$.localTurnUsage') END`,
+        localSessionCostType: sql<
+          string | null
+        >`CASE WHEN json_valid(${sessionMessagesTable.data}) THEN json_type(${sessionMessagesTable.data}, '$.localSessionCost') END`
       })
       .from(sessionMessagesTable)
       .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, messageId)))
@@ -3964,7 +4056,7 @@ export class AgentSessionMessageService {
       .from(sessionMessagesTable)
       .where(
         and(
-          sql`json_extract(${sessionMessagesTable.data}, '$.deliveryReplyAnchor') = ${messageId}`,
+          sql`json_valid(${sessionMessagesTable.data}) AND json_extract(${sessionMessagesTable.data}, '$.deliveryReplyAnchor') = ${messageId}`,
           inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
         )
       )
@@ -4007,32 +4099,38 @@ export class AgentSessionMessageService {
     data: AgentSessionMessageEntity['data']
   }> {
     const database = application.get('DbService').getDb()
-    const rows = database
-      .select({
-        id: sessionMessagesTable.id,
-        sessionId: sessionMessagesTable.sessionId,
-        data: sessionMessagesTable.data
-      })
-      .from(sessionMessagesTable)
-      .where(
-        and(
-          eq(sessionMessagesTable.role, 'assistant'),
-          // OR over a correlated EXISTS forces a full message scan; this UNION lets each arm hit its index.
-          sql<boolean>`${sessionMessagesTable.id} in (
+    const rows = captureMalformedMessageReads(
+      database,
+      undefined,
+      () =>
+        database
+          .select({
+            id: sessionMessagesTable.id,
+            sessionId: sessionMessagesTable.sessionId,
+            data: sessionMessagesTable.data
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.role, 'assistant'),
+              // OR over a correlated EXISTS forces a full message scan; this UNION lets each arm hit its index.
+              sql<boolean>`${sessionMessagesTable.id} in (
             select id from agent_session_message where role = 'assistant' and status = 'pending'
             union
             select part.message_id from agent_session_message_part as part
             where json_extract(part.payload, '$.state') = 'approval-requested'
           )`,
-          canRepairAfterCrash(nativeKinds),
-          sql`NOT EXISTS (
+              canRepairAfterCrash(nativeKinds),
+              sql`NOT EXISTS (
             SELECT 1 FROM agent_session_message AS delivery_message
             WHERE delivery_message.delivery_status = 'delivering'
               AND delivery_message.delivery_turn_ref = ${sessionMessagesTable.id}
           )`
-        )
-      )
-      .all()
+            )
+          )
+          .all(),
+      (batch) => batch.map((row) => row.id)
+    )
     return hydrateAgentSessionMessageRowsTx(database, attachAgentSessionMessagePartsTx(database, rows))
   }
 
@@ -4054,16 +4152,22 @@ export class AgentSessionMessageService {
       for (const message of messages) {
         const [existing] = attachAgentSessionMessagePartsTx(
           tx,
-          tx
-            .select({
-              id: sessionMessagesTable.id,
-              sessionId: sessionMessagesTable.sessionId,
-              contextId: sessionMessagesTable.contextId,
-              data: sessionMessagesTable.data
-            })
-            .from(sessionMessagesTable)
-            .where(and(eq(sessionMessagesTable.id, message.id), eq(sessionMessagesTable.role, 'assistant')))
-            .all()
+          captureMalformedMessageReads(
+            tx,
+            undefined,
+            () =>
+              tx
+                .select({
+                  id: sessionMessagesTable.id,
+                  sessionId: sessionMessagesTable.sessionId,
+                  contextId: sessionMessagesTable.contextId,
+                  data: sessionMessagesTable.data
+                })
+                .from(sessionMessagesTable)
+                .where(and(eq(sessionMessagesTable.id, message.id), eq(sessionMessagesTable.role, 'assistant')))
+                .all(),
+            (batch) => batch.map((row) => row.id)
+          )
         )
         if (!existing) continue
         if (existing.contextId) {
@@ -4151,22 +4255,28 @@ export class AgentSessionMessageService {
     const changed = application.get('DbService').withWriteTx((tx) => {
       const [existing] = attachAgentSessionMessagePartsTx(
         tx,
-        tx
-          .select({
-            id: sessionMessagesTable.id,
-            sessionId: sessionMessagesTable.sessionId,
-            data: sessionMessagesTable.data
-          })
-          .from(sessionMessagesTable)
-          .where(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              eq(sessionMessagesTable.id, messageId),
-              eq(sessionMessagesTable.role, 'assistant'),
-              eq(sessionMessagesTable.status, 'pending')
-            )
-          )
-          .all(),
+        captureMalformedMessageReads(
+          tx,
+          sessionId,
+          () =>
+            tx
+              .select({
+                id: sessionMessagesTable.id,
+                sessionId: sessionMessagesTable.sessionId,
+                data: sessionMessagesTable.data
+              })
+              .from(sessionMessagesTable)
+              .where(
+                and(
+                  eq(sessionMessagesTable.sessionId, sessionId),
+                  eq(sessionMessagesTable.id, messageId),
+                  eq(sessionMessagesTable.role, 'assistant'),
+                  eq(sessionMessagesTable.status, 'pending')
+                )
+              )
+              .all(),
+          (batch) => batch.map((row) => row.id)
+        ),
         true
       )
       if (!existing) return 0
@@ -4452,12 +4562,23 @@ export class AgentSessionMessageService {
     messageId: string,
     includePartIds = false
   ): SessionMessage | null {
-    const rows = db
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, messageId)))
-      .limit(1)
-      .all()
+    const { result: rows, events } = captureMalformedJsonReads(() =>
+      db
+        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, messageId)))
+        .limit(1)
+        .all()
+    )
+    if (events.length > 0) {
+      reportMalformedAgentSessionMessageRows(
+        db,
+        sessionId,
+        rows.map((row) => row.id),
+        events,
+        logger
+      )
+    }
 
     return attachAgentSessionMessagePartsTx(db, rows, includePartIds)[0] ?? null
   }
@@ -4613,8 +4734,11 @@ export class AgentSessionMessageService {
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
       const messageSnapshot =
         params.answeredModel && savedSnapshot ? withAnsweredModel(savedSnapshot, params.answeredModel) : savedSnapshot
+      const shouldUpdateMessageSnapshot =
+        message.messageSnapshot !== undefined || Boolean(params.answeredModel && savedSnapshot)
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
       const delivery = message.delivery === undefined ? existingRow.delivery : message.delivery
+      const shouldUpdateDelivery = message.delivery !== undefined
       const deliveryStatus = message.deliveryStatus === undefined ? existingRow.deliveryStatus : message.deliveryStatus
       const deliveryTurnRef =
         message.deliveryTurnRef === undefined ? existingRow.deliveryTurnRef : message.deliveryTurnRef
@@ -4643,9 +4767,9 @@ export class AgentSessionMessageService {
               ...(existingRow.contextId === null && resolvedContextId ? { contextId: resolvedContextId } : {}),
               data: stored.data,
               modelId,
-              messageSnapshot,
+              ...(shouldUpdateMessageSnapshot ? { messageSnapshot } : {}),
               stats,
-              delivery,
+              ...(shouldUpdateDelivery ? { delivery } : {}),
               deliveryStatus,
               deliveryTurnRef,
               deliveryInReplyTo,
@@ -5302,12 +5426,18 @@ export class AgentSessionMessageService {
     const db = application.get('DbService').getDb()
     const filters = [inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    const rows = db
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(and(...filters))
-      .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
-      .all()
+    const rows = captureMalformedMessageReads(
+      db,
+      sessionId,
+      () =>
+        db
+          .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+          .from(sessionMessagesTable)
+          .where(and(...filters))
+          .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
+          .all(),
+      (batch) => batch.map((row) => row.id)
+    )
     return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
@@ -5315,27 +5445,41 @@ export class AgentSessionMessageService {
     const db = application.get('DbService').getDb()
     const filters = [eq(sessionMessagesTable.deliveryStatus, 'accepted')]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    const rows = db
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(and(...filters))
-      .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
-      .all()
+    const rows = captureMalformedMessageReads(
+      db,
+      sessionId,
+      () =>
+        db
+          .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+          .from(sessionMessagesTable)
+          .where(and(...filters))
+          .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
+          .all(),
+      (batch) => batch.map((row) => row.id)
+    )
     return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   findDeliveringSessionDeliveryByTurnRef(turnRef: string): AgentSessionMessageEntity | null {
-    const row = application
-      .get('DbService')
-      .getDb()
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(
-        and(eq(sessionMessagesTable.deliveryStatus, 'delivering'), eq(sessionMessagesTable.deliveryTurnRef, turnRef))
-      )
-      .limit(1)
-      .get()
-    return row ? this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)) : null
+    const db = application.get('DbService').getDb()
+    const row = captureMalformedMessageReads(
+      db,
+      undefined,
+      () =>
+        db
+          .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.deliveryStatus, 'delivering'),
+              eq(sessionMessagesTable.deliveryTurnRef, turnRef)
+            )
+          )
+          .limit(1)
+          .get(),
+      (found) => (found ? [found.id] : [])
+    )
+    return row ? this.rowToEntity(this.withParts(db, row)) : null
   }
 
   publishDeliveryChanges(messages: readonly AgentSessionMessageEntity[]): void {
@@ -5403,13 +5547,19 @@ export class AgentSessionMessageService {
     }
 
     const db = application.get('DbService').getDb()
-    const rows = db
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(and(...filters))
-      .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
-      .limit(Math.min(Math.max(query.limit ?? 20, 1), 100))
-      .all()
+    const rows = captureMalformedMessageReads(
+      db,
+      undefined,
+      () =>
+        db
+          .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+          .from(sessionMessagesTable)
+          .where(and(...filters))
+          .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+          .limit(Math.min(Math.max(query.limit ?? 20, 1), 100))
+          .all(),
+      (batch) => batch.map((row) => row.id)
+    )
     return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
@@ -5438,22 +5588,24 @@ export class AgentSessionMessageService {
         ...(options.error !== undefined ? { error: options.error } : {}),
         statusAt: new Date().toISOString()
       }
-      const [row] = tx
-        .update(sessionMessagesTable)
-        .set({
-          delivery,
-          deliveryStatus: status,
-          deliveryTurnRef: status === 'delivering' ? (options.turnRef ?? existing.deliveryTurnRef) : null
-        })
-        .where(
-          and(
-            eq(sessionMessagesTable.id, messageId),
-            eq(sessionMessagesTable.sessionId, sessionId),
-            ...(options.expected ? [inArray(sessionMessagesTable.deliveryStatus, options.expected)] : [])
+      const [row] = captureMalformedJsonReads(() =>
+        tx
+          .update(sessionMessagesTable)
+          .set({
+            delivery,
+            deliveryStatus: status,
+            deliveryTurnRef: status === 'delivering' ? (options.turnRef ?? existing.deliveryTurnRef) : null
+          })
+          .where(
+            and(
+              eq(sessionMessagesTable.id, messageId),
+              eq(sessionMessagesTable.sessionId, sessionId),
+              ...(options.expected ? [inArray(sessionMessagesTable.deliveryStatus, options.expected)] : [])
+            )
           )
-        )
-        .returning()
-        .all()
+          .returning()
+          .all()
+      ).result
       return row ? this.rowToEntity(this.withParts(tx, row)) : null
     })
     if (updated) this.publishDeliveryChange(sessionId, messageId, 'projection')
@@ -5469,18 +5621,20 @@ export class AgentSessionMessageService {
     const existing = this.findExistingMessageRow(tx, sessionId, messageId)
     if (!existing?.delivery || existing.deliveryStatus !== 'accepted') return null
     const delivery = { ...existing.delivery, statusAt: new Date().toISOString() }
-    const row = tx
-      .update(sessionMessagesTable)
-      .set({ delivery, deliveryStatus: 'delivering', deliveryTurnRef: turnRef })
-      .where(
-        and(
-          eq(sessionMessagesTable.id, messageId),
-          eq(sessionMessagesTable.sessionId, sessionId),
-          eq(sessionMessagesTable.deliveryStatus, 'accepted')
+    const row = captureMalformedJsonReads(() =>
+      tx
+        .update(sessionMessagesTable)
+        .set({ delivery, deliveryStatus: 'delivering', deliveryTurnRef: turnRef })
+        .where(
+          and(
+            eq(sessionMessagesTable.id, messageId),
+            eq(sessionMessagesTable.sessionId, sessionId),
+            eq(sessionMessagesTable.deliveryStatus, 'accepted')
+          )
         )
-      )
-      .returning()
-      .get()
+        .returning()
+        .get()
+    ).result
     return row ? this.rowToEntity(this.withParts(tx, row)) : null
   }
 
@@ -5501,12 +5655,18 @@ export class AgentSessionMessageService {
       let error = request.delivery.delegation ? request.delivery.error : null
       const outcome = error?.code === 'TIMEOUT' ? 'failed' : input.outcome
 
-      const existingResult = tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
-        .limit(1)
-        .get()
+      const existingResult = captureMalformedMessageReads(
+        tx,
+        undefined,
+        () =>
+          tx
+            .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+            .from(sessionMessagesTable)
+            .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
+            .limit(1)
+            .get(),
+        (found) => (found ? [found.id] : [])
+      )
       if (existingResult) {
         tx.update(sessionMessagesTable)
           .set({
@@ -5635,12 +5795,18 @@ export class AgentSessionMessageService {
           .where(and(eq(sessionTable.id, request.delivery.sender.sessionId), isNull(sessionTable.deletedAt)))
           .limit(1)
           .all()[0]
-        const existingResult = tx
-          .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-          .from(sessionMessagesTable)
-          .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
-          .limit(1)
-          .get()
+        const existingResult = captureMalformedMessageReads(
+          tx,
+          undefined,
+          () =>
+            tx
+              .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+              .from(sessionMessagesTable)
+              .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
+              .limit(1)
+              .get(),
+          (found) => (found ? [found.id] : [])
+        )
         result = !callerExists
           ? null
           : existingResult
@@ -5707,22 +5873,52 @@ export class AgentSessionMessageService {
     const deleting = [...new Set(sessionIds)]
     if (deleting.length === 0) return []
     const requests = chunk(deleting, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
-      tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(
-          and(
-            inArray(sessionMessagesTable.sessionId, idChunk),
-            inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-          )
-        )
-        .all()
+      captureMalformedMessageReads(
+        tx,
+        undefined,
+        () =>
+          tx
+            .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+            .from(sessionMessagesTable)
+            .where(
+              and(
+                inArray(sessionMessagesTable.sessionId, idChunk),
+                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+              )
+            )
+            .all(),
+        (batch) => batch.map((row) => row.id)
+      )
     )
     const results: AgentSessionMessageEntity[] = []
     const now = new Date().toISOString()
     const error = { code: 'TARGET_SESSION_DELETED', message: 'Target Session was deleted' }
     for (const request of requests) {
-      if (!request.delivery) continue
+      if (!request.delivery) {
+        // Settle via surviving relational columns so archiving never permanently locks the sender session.
+        tx.update(sessionMessagesTable)
+          .set({ deliveryStatus: 'failed', deliveryTurnRef: null })
+          .where(
+            and(
+              eq(sessionMessagesTable.id, request.id),
+              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+            )
+          )
+          .run()
+        logger.warn(
+          'Settled active agent_session_message delivery with malformed envelope during session deletion using relational columns',
+          {
+            sessionId: request.sessionId,
+            messageId: request.id,
+            deliveryStatus: request.deliveryStatus,
+            deliverySenderSessionId: request.deliverySenderSessionId,
+            deliveryTurnRef: request.deliveryTurnRef,
+            recovery:
+              'Marked delivery_status=failed and cleared delivery_turn_ref; envelope outcome/error, completion reply, and scheduled-run report could not be updated because delivery JSON was unreadable.'
+          }
+        )
+        continue
+      }
       // The report's conversation is going away, so its relay can never finish.
       this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       tx.update(sessionMessagesTable)
@@ -5792,38 +5988,75 @@ export class AgentSessionMessageService {
   prepareRetainedSessionAgentDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {
     const affected = new Set(sessionIds)
     if (affected.size === 0) return []
-    const requests = tx
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(
-        and(
-          inArray(sessionMessagesTable.sessionId, [...affected]),
-          inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-        )
-      )
-      .all()
+    const requests = captureMalformedMessageReads(
+      tx,
+      undefined,
+      () =>
+        tx
+          .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              inArray(sessionMessagesTable.sessionId, [...affected]),
+              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+            )
+          )
+          .all(),
+      (batch) => batch.map((row) => row.id)
+    )
     const changes: AgentSessionMessageEntity[] = []
     const now = new Date().toISOString()
     const error = { code: AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_AGENT_DELETED, message: 'Target Agent was deleted' }
     for (const request of requests) {
-      if (!request.delivery) continue
-      // Without its Agent the report's relay can never finish.
-      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
-      const failedRequest = tx
-        .update(sessionMessagesTable)
-        .set({
-          deliveryStatus: 'failed',
-          deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: 'interrupted', error, statusAt: now }
-        })
-        .where(
-          and(
-            eq(sessionMessagesTable.id, request.id),
-            inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-          )
+      if (!request.delivery) {
+        const failedRequest = captureMalformedJsonReads(() =>
+          tx
+            .update(sessionMessagesTable)
+            .set({ deliveryStatus: 'failed', deliveryTurnRef: null })
+            .where(
+              and(
+                eq(sessionMessagesTable.id, request.id),
+                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+              )
+            )
+            .returning()
+            .get()
+        ).result
+        if (failedRequest) changes.push(this.rowToEntity(this.withParts(tx, failedRequest)))
+        logger.warn(
+          'Settled active agent_session_message delivery with malformed envelope during retained-session agent deletion using relational columns',
+          {
+            sessionId: request.sessionId,
+            messageId: request.id,
+            deliveryStatus: request.deliveryStatus,
+            deliverySenderSessionId: request.deliverySenderSessionId,
+            deliveryTurnRef: request.deliveryTurnRef,
+            recovery:
+              'Marked delivery_status=failed and cleared delivery_turn_ref; envelope outcome/error, completion reply, and scheduled-run report could not be updated because delivery JSON was unreadable.'
+          }
         )
-        .returning()
-        .get()
+        continue
+      }
+      const requestDelivery = request.delivery
+      // Without its Agent the report's relay can never finish.
+      this.settleScheduledRunReportTx(tx, requestDelivery, 'failed')
+      const failedRequest = captureMalformedJsonReads(() =>
+        tx
+          .update(sessionMessagesTable)
+          .set({
+            deliveryStatus: 'failed',
+            deliveryTurnRef: null,
+            delivery: { ...requestDelivery, outcome: 'interrupted', error, statusAt: now }
+          })
+          .where(
+            and(
+              eq(sessionMessagesTable.id, request.id),
+              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+            )
+          )
+          .returning()
+          .get()
+      ).result
       if (failedRequest) changes.push(this.rowToEntity(this.withParts(tx, failedRequest)))
 
       if (request.delivery.replyPolicy !== 'completion' || affected.has(request.delivery.sender.sessionId)) continue
@@ -5969,12 +6202,14 @@ export class AgentSessionMessageService {
         mergedBody
       )
       const stored = splitAgentSessionMessageData({ ...existingRow.data, parts: [...storedBody.parts()] })
-      const [updated] = tx
-        .update(sessionMessagesTable)
-        .set({ data: stored.data, updatedAt })
-        .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
-        .returning()
-        .all()
+      const [updated] = captureMalformedJsonReads(() =>
+        tx
+          .update(sessionMessagesTable)
+          .set({ data: stored.data, updatedAt })
+          .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+          .returning()
+          .all()
+      ).result
       replaceAgentSessionMessagePartsTx(tx, {
         sessionId,
         messageId,
@@ -6159,21 +6394,27 @@ export class AgentSessionMessageService {
   }
 
   private findPendingApprovalMessageRowTx(tx: DbOrTx, sessionId: string, approvalId: string) {
-    const [parkedRow] = tx
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(
-        and(
-          eq(sessionMessagesTable.sessionId, sessionId),
-          sql<boolean>`exists (
+    const [parkedRow] = captureMalformedMessageReads(
+      tx,
+      sessionId,
+      () =>
+        tx
+          .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.sessionId, sessionId),
+              sql<boolean>`exists (
             select 1 from agent_session_message_part as part
             where part.message_id = ${sessionMessagesTable.id} and json_extract(part.payload, '$.state') = 'approval-requested'
               and json_extract(part.payload, '$.approval.id') = ${approvalId}
           )`
-        )
-      )
-      .limit(1)
-      .all()
+            )
+          )
+          .limit(1)
+          .all(),
+      (batch) => batch.map((row) => row.id)
+    )
     return parkedRow ? this.withParts(tx, parkedRow) : null
   }
 

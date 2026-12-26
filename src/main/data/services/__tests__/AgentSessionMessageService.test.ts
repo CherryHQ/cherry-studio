@@ -8,6 +8,7 @@ import {
   setupTestDatabase,
   seedSessionRoot
 } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { and, eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,9 +34,10 @@ import { agentSessionForkService } from '@data/services/AgentSessionForkService'
 import { sessionMessageOrdering } from '@data/services/agentSessionMessageOrder'
 import type { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { readAgentSessionPath, replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
+import { fileEntryService } from '@data/services/FileEntryService'
 import {
   getImportedHistoryState,
   queueImportedHistoryTx,
@@ -5975,6 +5977,393 @@ describe('AgentSessionMessageService', () => {
         toolCallId: 'legacy-call',
         output: oversizedOutputA
       })
+    })
+  })
+
+  describe('malformed JSON column resilience (#30321)', () => {
+    const corruptColumn = (messageId: string, column: string, value: string) => {
+      dbh.sqlite.prepare(`UPDATE agent_session_message SET ${column} = ? WHERE id = ?`).run(value, messageId)
+    }
+
+    const seedTurn = () => {
+      const user = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: {
+          id: USER_MESSAGE_ID,
+          role: 'user',
+          data: { parts: [{ type: 'text', text: 'hello malformed test' }] }
+        }
+      })
+      const assistant = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: user.id,
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'PONG needle' }] }
+        }
+      })
+      return { user, assistant }
+    }
+
+    it.each([
+      {
+        label: 'truncated stats JSON',
+        column: 'stats',
+        rawValue: '{"inputTokens":',
+        field: 'stats' as const,
+        expected: null
+      },
+      {
+        label: 'truncated message_snapshot JSON',
+        column: 'message_snapshot',
+        rawValue: '{"id":',
+        field: 'messageSnapshot' as const,
+        expected: null
+      },
+      {
+        label: 'empty delivery JSON',
+        column: 'delivery',
+        rawValue: '',
+        field: 'delivery' as const,
+        expected: null
+      },
+      {
+        label: 'truncated data JSON',
+        column: 'data',
+        rawValue: '{"turnOptions":',
+        field: 'data' as const,
+        expected: undefined
+      },
+      {
+        label: 'non-object data JSON array',
+        column: 'data',
+        rawValue: '[]',
+        field: 'data' as const,
+        expected: undefined
+      }
+    ])(
+      'degrades $label without breaking list/get reads and logs row context',
+      ({ column, rawValue, field, expected }) => {
+        const { user, assistant } = seedTurn()
+        corruptColumn(assistant.id, column, rawValue)
+        mockMainLoggerService.warn.mockClear()
+
+        const page = agentSessionMessageService.listSessionMessages(SESSION_ID)
+        expect(page.items.map((item) => item.id)).toEqual([assistant.id, user.id])
+        const loadedUser = page.items.find((item) => item.id === user.id)!
+        const loadedAssistant = page.items.find((item) => item.id === assistant.id)!
+        expect(loadedUser.data.parts).toEqual([{ type: 'text', text: 'hello malformed test' }])
+        expect(loadedAssistant.data.parts).toEqual([{ type: 'text', text: 'PONG needle' }])
+        if (field !== 'data') {
+          expect(loadedAssistant[field]).toBe(expected)
+        }
+
+        const detail = agentSessionMessageService.getSessionMessage(SESSION_ID, assistant.id)
+        expect(detail.id).toBe(assistant.id)
+        expect(detail.data.parts).toEqual([{ type: 'text', text: 'PONG needle' }])
+        if (field !== 'data') {
+          expect(detail[field]).toBe(expected)
+        }
+
+        expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            sessionId: SESSION_ID,
+            messageId: assistant.id,
+            malformedColumns: expect.arrayContaining([column]),
+            recovery: expect.stringMatching(/\S/)
+          })
+        )
+      }
+    )
+
+    it.each([
+      { label: 'malformed stats', column: 'stats', rawValue: '{"inputTokens":' },
+      { label: 'malformed data', column: 'data', rawValue: '{"turnOptions":' }
+    ])(
+      'does not block continuation, search, cost write, repair update, or delete on $label',
+      ({ column, rawValue }) => {
+        const { user, assistant } = seedTurn()
+        corruptColumn(assistant.id, column, rawValue)
+        mockMainLoggerService.warn.mockClear()
+
+        const pathRows = readAgentSessionPath(dbh.db, SESSION_ID)
+        expect(pathRows.map((row) => row.id)).toEqual([user.id, assistant.id])
+        expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            sessionId: SESSION_ID,
+            messageId: assistant.id,
+            malformedColumns: expect.arrayContaining([column]),
+            recovery: expect.stringMatching(/\S/)
+          })
+        )
+
+        const nextUser = agentSessionMessageService.saveMessage({
+          sessionId: SESSION_ID,
+          parentId: assistant.id,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: 'follow up' }] } }
+        })
+        const nextAssistant = agentSessionMessageService.saveMessage({
+          sessionId: SESSION_ID,
+          parentId: nextUser.id,
+          message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'continued ok' }] } }
+        })
+        const afterFollowUp = agentSessionMessageService.listSessionMessages(SESSION_ID)
+        expect(afterFollowUp.items.map((item) => item.id)).toEqual([
+          nextAssistant.id,
+          nextUser.id,
+          assistant.id,
+          user.id
+        ])
+
+        const searchResult = agentSessionMessageService.search({ q: 'needle', sessionId: SESSION_ID })
+        expect(searchResult.items.map((item) => item.messageId)).toContain(assistant.id)
+
+        if (column === 'data') {
+          // Ensure saveSessionCost works when the latest message row itself has malformed data.
+          corruptColumn(nextAssistant.id, 'data', '{"broken":')
+          expect(() =>
+            agentSessionMessageService.saveSessionCost(SESSION_ID, {
+              nativeSessionId: 'native-malformed',
+              reportedAt: 100,
+              cost: { amount: 0.5, currency: 'USD' }
+            })
+          ).not.toThrow()
+          expect(agentSessionMessageService.getSessionCost(SESSION_ID)).toMatchObject({
+            nativeSessionId: 'native-malformed',
+            cost: { amount: 0.5, currency: 'USD' }
+          })
+
+          const repaired = agentSessionMessageService.updateSessionMessage(SESSION_ID, assistant.id, {
+            data: { parts: [{ type: 'text', text: 'repaired' }] }
+          })
+          expect(repaired.data.parts).toEqual([{ type: 'text', text: 'repaired' }])
+          mockMainLoggerService.warn.mockClear()
+          const reread = agentSessionMessageService.getSessionMessage(SESSION_ID, assistant.id)
+          expect(reread.data.parts).toEqual([{ type: 'text', text: 'repaired' }])
+          expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+
+          // Re-corrupt data before testing delete on a malformed row.
+          corruptColumn(assistant.id, 'data', '{"broken":')
+        } else {
+          const updated = agentSessionMessageService.updateSessionMessage(SESSION_ID, assistant.id, {
+            data: { parts: [{ type: 'text', text: 'repaired' }] }
+          })
+          expect(updated.data.parts).toEqual([{ type: 'text', text: 'repaired' }])
+        }
+
+        expect(() => agentSessionMessageService.deleteSessionMessage(SESSION_ID, assistant.id)).not.toThrow()
+        const afterDelete = agentSessionMessageService.listSessionMessages(SESSION_ID)
+        expect(afterDelete.items.map((item) => item.id)).not.toContain(assistant.id)
+      }
+    )
+
+    it('preserves author_avatar file refs on parts-only update and non-snapshot upsert when message_snapshot is malformed (F1)', () => {
+      dbh.db
+        .insert(fileEntryTable)
+        .values({
+          id: FILE_ENTRY_ID,
+          name: 'avatar',
+          ext: 'webp',
+          size: 3,
+          origin: 'internal',
+          cleanupPolicy: 'delete_when_unreferenced',
+          createdAt: 1
+        })
+        .run()
+      const assistant = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'with avatar' }] },
+          messageSnapshot: {
+            id: 'agent',
+            name: 'Agent',
+            emoji: '🤖',
+            avatarFileId: FILE_ENTRY_ID,
+            model: { id: 'm', name: 'M', provider: 'p' }
+          }
+        }
+      })
+      expect(
+        dbh.db
+          .select()
+          .from(agentSessionMessageFileRefTable)
+          .where(eq(agentSessionMessageFileRefTable.sourceId, assistant.id))
+          .all()
+      ).toEqual([expect.objectContaining({ fileEntryId: FILE_ENTRY_ID, role: 'author_avatar' })])
+
+      corruptColumn(assistant.id, 'message_snapshot', '{"avatarFileId":')
+      mockMainLoggerService.warn.mockClear()
+
+      agentSessionMessageService.updateSessionMessage(SESSION_ID, assistant.id, {
+        data: { parts: [{ type: 'text', text: 'patched parts' }] }
+      })
+      expect(
+        dbh.db
+          .select()
+          .from(agentSessionMessageFileRefTable)
+          .where(eq(agentSessionMessageFileRefTable.sourceId, assistant.id))
+          .all()
+      ).toEqual([expect.objectContaining({ fileEntryId: FILE_ENTRY_ID, role: 'author_avatar' })])
+      expect(fileEntryService.findCleanupCandidates({ graceMs: 0, limit: 50 }).map((entry) => entry.id)).not.toContain(
+        FILE_ENTRY_ID
+      )
+
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: {
+          id: assistant.id,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'upserted parts' }] }
+        }
+      })
+      expect(
+        dbh.db
+          .select()
+          .from(agentSessionMessageFileRefTable)
+          .where(eq(agentSessionMessageFileRefTable.sourceId, assistant.id))
+          .all()
+      ).toEqual([expect.objectContaining({ fileEntryId: FILE_ENTRY_ID, role: 'author_avatar' })])
+      expect(fileEntryService.findCleanupCandidates({ graceMs: 0, limit: 50 }).map((entry) => entry.id)).not.toContain(
+        FILE_ENTRY_ID
+      )
+    })
+
+    it('settles active deliveries with malformed envelopes during archive and retained-session agent deletion (F2)', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'receiver', agentId: 'agent-b', name: 'Receiver', orderKey: 'b1' })
+      await seedSession({ id: 'receiver-2', agentId: 'agent-b', name: 'Receiver 2', orderKey: 'b2' })
+
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'receiver',
+        content: 'work to archive'
+      })
+      corruptColumn(request.id, 'delivery', '{"version":1,')
+      expect(agentSessionMessageService.hasUnsettledWork('sender')).toBe(true)
+
+      mockMainLoggerService.warn.mockClear()
+      agentSessionService.deleteByIdsWithImpact(['receiver'], { permanent: false })
+
+      const archivedRow = dbh.sqlite
+        .prepare('SELECT delivery_status, delivery_turn_ref FROM agent_session_message WHERE id = ?')
+        .get(request.id) as { delivery_status: string | null; delivery_turn_ref: string | null }
+      expect(archivedRow).toEqual({ delivery_status: 'failed', delivery_turn_ref: null })
+      expect(agentSessionMessageService.hasUnsettledWork('sender')).toBe(false)
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          sessionId: 'receiver',
+          messageId: request.id,
+          deliverySenderSessionId: 'sender'
+        })
+      )
+
+      const request2 = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'receiver-2',
+        content: 'work for retained session'
+      })
+      agentSessionMessageService.transitionSessionDelivery('receiver-2', request2.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: 'turn-malformed'
+      })
+      corruptColumn(request2.id, 'delivery', '{"version":1,')
+      expect(agentSessionMessageService.hasUnsettledWork('sender')).toBe(true)
+
+      mockMainLoggerService.warn.mockClear()
+      const changes = application
+        .get('DbService')
+        .withWriteTx((tx) => agentSessionMessageService.prepareRetainedSessionAgentDeletionTx(tx, ['receiver-2']))
+      expect(changes.map((entry) => entry.id)).toContain(request2.id)
+
+      const retainedRow = dbh.sqlite
+        .prepare('SELECT delivery_status, delivery_turn_ref FROM agent_session_message WHERE id = ?')
+        .get(request2.id) as { delivery_status: string | null; delivery_turn_ref: string | null }
+      expect(retainedRow).toEqual({ delivery_status: 'failed', delivery_turn_ref: null })
+      expect(agentSessionMessageService.hasUnsettledWork('sender')).toBe(false)
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          sessionId: 'receiver-2',
+          messageId: request2.id,
+          deliverySenderSessionId: 'sender',
+          deliveryTurnRef: 'turn-malformed'
+        })
+      )
+    })
+
+    it('decodes valid UTF-8 SQLite BLOB delivery envelopes without warning (F3)', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'c0' })
+      await seedSession({ id: 'receiver', agentId: 'agent-a', name: 'Receiver', orderKey: 'c1' })
+
+      const first = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'receiver',
+        content: 'blob envelope'
+      })
+      const second = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'receiver',
+        content: 'text envelope'
+      })
+      dbh.sqlite
+        .prepare('UPDATE agent_session_message SET delivery = CAST(delivery AS BLOB) WHERE id = ?')
+        .run(first.id)
+      const storage = dbh.sqlite
+        .prepare('SELECT typeof(delivery) AS t FROM agent_session_message WHERE id = ?')
+        .get(first.id) as { t: string }
+      expect(storage.t).toBe('blob')
+
+      mockMainLoggerService.warn.mockClear()
+      const accepted = agentSessionMessageService.listAcceptedSessionDeliveries('receiver')
+      expect(accepted.map((item) => item.id)).toEqual([first.id, second.id])
+      expect(accepted[0].delivery).toMatchObject({ status: 'accepted' })
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+    })
+
+    it('reports messageId for embedded NUL text in stats (F4A)', () => {
+      const { assistant } = seedTurn()
+      dbh.sqlite
+        .prepare("UPDATE agent_session_message SET stats = '{}' || char(0) || 'trailing' WHERE id = ?")
+        .run(assistant.id)
+      mockMainLoggerService.warn.mockClear()
+
+      agentSessionMessageService.listSessionMessages(SESSION_ID)
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          sessionId: SESSION_ID,
+          messageId: assistant.id,
+          malformedColumns: ['stats'],
+          recovery: expect.stringMatching(/\S/)
+        })
+      )
+    })
+
+    it('does not leak private payload fragments into logged warnings (F5)', () => {
+      const { assistant } = seedTurn()
+      const canary = 'PRIVATE_CANARY_PAYLOAD_9876'
+      corruptColumn(assistant.id, 'stats', `${canary}{"broken":`)
+      mockMainLoggerService.warn.mockClear()
+
+      agentSessionMessageService.listSessionMessages(SESSION_ID)
+      expect(mockMainLoggerService.warn).toHaveBeenCalled()
+      expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(canary)
     })
   })
 })

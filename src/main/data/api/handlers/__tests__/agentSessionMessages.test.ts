@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -99,4 +100,55 @@ describe('Agent session message reads', () => {
     await expect(detail.DELETE({ params })).rejects.toMatchObject({ code: 'NOT_FOUND' })
     expect(agentSessionMessageService.getSessionMessage(params.sessionId, params.messageId).id).toBe(message.id)
   })
+
+  it.each([
+    { label: 'stats', column: 'stats', rawValue: '{"inputTokens":' },
+    { label: 'data', column: 'data', rawValue: '{"truncated":' }
+  ])(
+    'tolerates malformed JSON in $column across list, detail, patch, and delete (#30321)',
+    async ({ column, rawValue }) => {
+      const user = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'hi' }] } }
+      })
+      const reply = agentSessionMessageService.saveMessage({
+        sessionId,
+        parentId: user.id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'PONG' }] } }
+      })
+      dbh.sqlite.prepare(`UPDATE agent_session_message SET ${column} = ? WHERE id = ?`).run(rawValue, reply.id)
+      mockMainLoggerService.warn.mockClear()
+
+      const params = { sessionId, messageId: reply.id }
+      const page = await list.GET({ params: { sessionId } })
+      if (!('items' in page)) throw new Error('Expected a message page')
+      expect(page.items).toHaveLength(2)
+      for (const item of page.items) {
+        expect(() => AgentSessionMessageEntitySchema.parse(item)).not.toThrow()
+      }
+      expect(page.items.find((item) => item.id === user.id)?.data.parts).toEqual([{ type: 'text', text: 'hi' }])
+      const loadedReply = page.items.find((item) => item.id === reply.id)!
+      expect(loadedReply.data.parts).toEqual([{ type: 'text', text: 'PONG' }])
+      if (column === 'stats') {
+        expect(loadedReply.stats).toBeNull()
+      }
+
+      const compact = await detail.GET({ params, query: { deferToolOutputs: true } })
+      expect(() => AgentSessionMessageEntitySchema.parse(compact)).not.toThrow()
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          sessionId,
+          messageId: reply.id,
+          malformedColumns: expect.arrayContaining([column])
+        })
+      )
+
+      const repairedData = { parts: [{ type: 'text' as const, text: 'edited' }] }
+      await expect(detail.PATCH({ params, body: { data: repairedData } })).resolves.toMatchObject({
+        data: repairedData
+      })
+      await expect(detail.DELETE({ params })).resolves.toBeUndefined()
+    }
+  )
 })
