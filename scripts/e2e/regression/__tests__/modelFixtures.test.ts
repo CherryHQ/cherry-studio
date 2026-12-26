@@ -282,3 +282,59 @@ it('detects the fixture document language from the actual system envelope instea
   })
   expect(result.text).toBe('en-us')
 })
+
+it('launches one MP-56 background command and answers the follow-up and stop notification without tools', async () => {
+  const options = { model: openai(), stopWhen: stepCountIs(3), maxRetries: 0 }
+  const command = 'node "w/mp56-sleeper.mjs" MP56-ab12cd34 "w/MP56-ab12cd34.pid"'
+  const launchPrompt = `Use the Bash tool exactly once to run this exact command in the background: \`${command}\` with the description MP56-ab12cd34. Do not wait for it, poll it, or stop it. After the tool result reply with MP56_LAUNCHED.`
+  const tools = {
+    bash: tool({
+      inputSchema: z.object({
+        command: z.literal(command),
+        description: z.literal('MP56-ab12cd34'),
+        run_in_background: z.literal(true)
+      }),
+      execute: () => 'Command running in background with ID: bch_mock'
+    })
+  }
+  const launch = await generateText({ ...options, prompt: launchPrompt, tools })
+  expect(launch.steps).toHaveLength(2)
+  expect(launch.text).toBe('MP56_LAUNCHED')
+  const followUpPrompt = 'MP56 send a normal follow-up message: reply with MP56_FOLLOWUP_OK.'
+  expect((await generateText({ ...options, prompt: followUpPrompt })).text).toBe('MP56_FOLLOWUP_OK')
+  const wakeUp =
+    '<system-reminder><task-notification><task-id>bch_mock</task-id><status>stopped</status><summary>Command was stopped</summary></task-notification></system-reminder>'
+  expect((await generateText({ ...options, prompt: wakeUp })).text).toBe('Background task notification received.')
+  // Claude Code merges the stopped task's wake-up into the person's next message, in either block order.
+  // That prompt must still win: for the follow-up and for every launch that follows another stop.
+  const merged = (first: string, second: string) =>
+    generateText({
+      ...options,
+      tools,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: first },
+            { type: 'text', text: second }
+          ]
+        }
+      ]
+    })
+  for (const blocks of [
+    [wakeUp, followUpPrompt],
+    [followUpPrompt, wakeUp]
+  ]) {
+    const result = await merged(blocks[0], blocks[1])
+    expect(result.text).toBe('MP56_FOLLOWUP_OK')
+    expect(result.toolCalls).toHaveLength(0)
+  }
+  for (const blocks of [
+    [wakeUp, launchPrompt],
+    [launchPrompt, wakeUp]
+  ]) {
+    const result = await merged(blocks[0], blocks[1])
+    expect(result.steps).toHaveLength(2)
+    expect(result.text).toBe('MP56_LAUNCHED')
+  }
+})

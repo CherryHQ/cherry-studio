@@ -15,6 +15,7 @@ import { agentFileCopyToClipboard } from '../scenarios/agentFileCopyToClipboard'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
 import { agentMemoryEditor } from '../scenarios/agentMemoryEditor'
+import { agentMemoryRecall } from '../scenarios/agentMemoryRecall'
 async function ensureAgentModel(
   app: Parameters<typeof ensureCustomChatProvider>[0],
   page: Parameters<typeof ensureCustomChatProvider>[1]
@@ -28,9 +29,14 @@ async function ensureAgentModel(
 import { agentPermissionDecisions } from '../scenarios/agentPermissionDecisions'
 import { agentPreviewPanel } from '../scenarios/agentPreviewPanel'
 import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
+import { agentScheduledTaskConversation } from '../scenarios/agentScheduledTaskConversation'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
+import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { agentWorkbenchLauncherFocus } from '../scenarios/agentWorkbenchLauncherFocus'
+import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
+import { boundTaskNameDialogs } from '../scenarios/boundTaskNameDialogs'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
@@ -154,4 +160,34 @@ test(...caseDefinition('MP-155'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-167'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(5 * 60_000)
   await agentFileCopyToClipboard(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-49'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  await agentWorkspaceBinding(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-145'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(12 * 60_000)
+  await agentScheduledTaskConversation(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-56'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(15 * 60_000)
+  await agentStopTaskCleanup(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-57'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(12 * 60_000)
+  await agentMemoryRecall(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-185'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await agentWorkbenchLauncherFocus(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-189'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await boundTaskNameDialogs(app, page, testInfo)
 })

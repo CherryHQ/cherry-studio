@@ -279,6 +279,127 @@ export async function hasOwnedAppActiveTasks(record: AppRecord): Promise<boolean
   )
 }
 
+/** One entry of the owned tray's current context menu; separators have a null label. */
+export interface OwnedTrayMenuItem {
+  label: string | null
+  enabled: boolean
+  submenu: OwnedTrayMenuItem[] | null
+}
+
+export interface ComputerUsePermissionProbe {
+  /** Permission queries answered by the owned ComputerUseService since instrumentation began. */
+  queries: number
+  /** Permission IDs for each request received by the owned ComputerUseService since instrumentation began. */
+  requests: string[][]
+}
+
+/**
+ * Observes the owned ComputerUseService answering the settings page. `count` passes every call through
+ * unchanged; `fail-query` rejects permission queries and `fail-request` rejects permission requests so
+ * the page's failure contracts can be read without a native permission flow. The bridge never produces
+ * a successful permission result; the page always talks to the service itself.
+ */
+export async function instrumentOwnedComputerUsePermissions(
+  record: AppRecord,
+  mode: 'count' | 'fail-query' | 'fail-request'
+): Promise<void> {
+  assertOwnedProcess(record, record.electronPid, 'electron')
+  await evaluateCdpExpression(
+    await ownedMainInspectorUrl(record),
+    `(() => {
+      const application = ${OWNED_APPLICATION_EXPRESSION}
+      const service = application.get('ComputerUseService')
+      if (typeof service.getPermissionStatus !== 'function' || typeof service.requestPermissions !== 'function')
+        throw new Error('Owned ComputerUseService does not expose the permission helpers')
+      let state = globalThis.__regressionComputerUsePermissionProbe
+      if (!state) {
+        const capture = name => ({
+          own: Object.prototype.hasOwnProperty.call(service, name),
+          original: service[name]
+        })
+        state = globalThis.__regressionComputerUsePermissionProbe = {
+          service,
+          getPermissionStatus: capture('getPermissionStatus'),
+          requestPermissions: capture('requestPermissions'),
+          queries: 0,
+          requests: []
+        }
+      }
+      if (state.service !== service) throw new Error('Owned ComputerUseService changed while instrumented')
+      const failQuery = ${JSON.stringify(mode)} === 'fail-query'
+      const failRequest = ${JSON.stringify(mode)} === 'fail-request'
+      service.getPermissionStatus = async function (...args) {
+        state.queries += 1
+        if (failQuery) throw new Error('Regression injected permission helper failure')
+        return state.getPermissionStatus.original.apply(this, args)
+      }
+      service.requestPermissions = function (ids) {
+        state.requests.push([...ids])
+        if (failRequest) return Promise.reject(new Error('Regression injected permission helper failure'))
+        return state.requestPermissions.original.call(this, ids)
+      }
+      return true
+    })()`
+  )
+}
+
+export async function readOwnedComputerUsePermissionProbe(record: AppRecord): Promise<ComputerUsePermissionProbe> {
+  assertOwnedProcess(record, record.electronPid, 'electron')
+  return evaluateCdpExpression(
+    await ownedMainInspectorUrl(record),
+    `(() => {
+      const state = globalThis.__regressionComputerUsePermissionProbe
+      if (!state) throw new Error('Owned ComputerUseService permissions are not instrumented')
+      return { queries: state.queries, requests: state.requests }
+    })()`
+  )
+}
+
+/** Puts the owned ComputerUseService's permission helpers back as they were before instrumentation. */
+export async function restoreOwnedComputerUsePermissions(record: AppRecord): Promise<void> {
+  assertOwnedProcess(record, record.electronPid, 'electron')
+  await evaluateCdpExpression(
+    await ownedMainInspectorUrl(record),
+    `(() => {
+      const application = ${OWNED_APPLICATION_EXPRESSION}
+      const state = globalThis.__regressionComputerUsePermissionProbe
+      if (!state) return false
+      if (state.service !== application.get('ComputerUseService'))
+        throw new Error('Owned ComputerUseService changed while instrumented')
+      const restore = name => {
+        const captured = state[name]
+        if (captured.own) state.service[name] = captured.original
+        else delete state.service[name]
+      }
+      restore('getPermissionStatus')
+      restore('requestPermissions')
+      delete globalThis.__regressionComputerUsePermissionProbe
+      return true
+    })()`
+  )
+}
+
+/** The owned tray's current context menu, or null while the profile keeps the tray icon off. */
+export async function inspectOwnedTrayMenu(record: AppRecord): Promise<OwnedTrayMenuItem[] | null> {
+  assertOwnedProcess(record, record.electronPid, 'electron')
+  return evaluateCdpExpression(
+    await ownedMainInspectorUrl(record),
+    `(() => {
+      const service = ${OWNED_APPLICATION_EXPRESSION}.get('TrayService')
+      const tray = service.tray
+      const menu = service.contextMenu
+      if (!tray || tray.isDestroyed() || !menu) return null
+      const describe = items =>
+        items.map(item => ({
+          label: item.type === 'separator' ? null : String(item.label ?? ''),
+          enabled: item.type !== 'separator' && item.enabled !== false,
+          submenu: item.submenu ? describe(item.submenu.items) : null
+        }))
+      return describe(menu.items)
+    })()`
+  )
+}
+
 export async function assertOwnedAppIsolation(record: AppRecord, homeDirectory: string): Promise<void> {
   assertOwnedProcess(record, record.electronPid, 'electron')
   const directories = await evaluateCdpExpression<Record<string, string | undefined>>(

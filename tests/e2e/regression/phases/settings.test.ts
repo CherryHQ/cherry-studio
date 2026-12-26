@@ -26,12 +26,15 @@ import { selectVisibleModel } from '../helpers/models'
 import { selectSidebarApp, dismissOnboarding, openHelpMenu } from '../helpers/navigation'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
+import { contextCompressModelWarning } from '../scenarios/contextCompressModelWarning'
+import { contextCompressNonChatModelWarning } from '../scenarios/contextCompressNonChatModelWarning'
 import { ctrlWheelZoom } from '../scenarios/ctrlWheelZoom'
 import { feishuChannelSettings } from '../scenarios/feishuChannelSettings'
 import { fontsAndZoom } from '../scenarios/fontsAndZoom'
 import { longUserMessageExpansion } from '../scenarios/longUserMessageExpansion'
 import { networkProxySettings } from '../scenarios/networkProxySettings'
 import { notificationSettings } from '../scenarios/notificationSettings'
+import { providerApiHostValidation } from '../scenarios/providerApiHostValidation'
 import { providerLifecycle } from '../scenarios/providerLifecycle'
 import { settingsPersistence } from '../scenarios/settingsPersistence'
 
@@ -1366,4 +1369,16 @@ test(...caseDefinition('MP-03'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-06'), async ({ app, mainWindow }, testInfo) => {
   await settingsPersistence(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-177'), async ({ app, mainWindow }, testInfo) => {
+  await contextCompressModelWarning(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-191'), async ({ app, mainWindow }, testInfo) => {
+  await providerApiHostValidation(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-193'), async ({ app, mainWindow }, testInfo) => {
+  await contextCompressNonChatModelWarning(app, mainWindow, testInfo)
 })

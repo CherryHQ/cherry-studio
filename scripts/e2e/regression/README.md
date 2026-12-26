@@ -28,6 +28,7 @@ The separate [on-demand QA controller](../ondemand/README.md) reuses the ref, in
 
 Dependencies flow from CLI and E2E fixtures into these modules. The controller does not import E2E scenarios or production services.
 The debug bridge may inspect the owned main process; it must never manufacture a successful product result.
+It may only inject a failure, to read a page's failure contract without a native permission flow, and must restore the service afterwards.
 Native save helpers are asynchronous so fixture HTTP servers keep serving while the application prepares an export.
 The macOS save driver scopes accessibility controls to the owned PID, waits for folder navigation and filename
 readback, then presses Save. Panel inspection skips file lists and web content. Native Swift scratch files

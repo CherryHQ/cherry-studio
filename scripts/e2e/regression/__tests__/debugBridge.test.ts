@@ -7,9 +7,13 @@ import { afterEach, vi } from 'vitest'
 import {
   assertOwnedAppIsolation,
   inspectOwnedNotificationHistory,
+  inspectOwnedTrayMenu,
   inspectOwnedWindowsByUrl,
+  instrumentOwnedComputerUsePermissions,
   isOwnedGlobalShortcutRegistered,
   prepareOwnedWindowsNotifications,
+  readOwnedComputerUsePermissionProbe,
+  restoreOwnedComputerUsePermissions,
   setOwnedMainWindowFocus
 } from '../debugBridge'
 import type { AppRecord } from '../lifecycle'
@@ -284,4 +288,131 @@ describe('owned application debug bridge', () => {
       expect(evaluateCdpExpressionMock).not.toHaveBeenCalled()
     }
   )
+
+  function ownedServices(trayEnabled: boolean) {
+    // The helpers read instance state, so a wrapper that loses `this` cannot pass as a pass-through.
+    class ComputerUseService {
+      platform = 'darwin'
+
+      async getPermissionStatus(request?: string) {
+        return { platform: this.platform, permissions: request ? [{ id: request }] : [] }
+      }
+
+      async requestPermissions(ids: [string, ...string[]]) {
+        return `requested:${ids.join(',')}@${this.platform}`
+      }
+    }
+    const computerUse = new ComputerUseService()
+    const trayService = {
+      tray: trayEnabled ? { isDestroyed: () => false } : null,
+      contextMenu: trayEnabled
+        ? {
+            items: [
+              { type: 'normal', label: 'Show Window', enabled: true },
+              { type: 'separator' },
+              { type: 'submenu', label: 'Desktop control', enabled: true, submenu: { items: [] } }
+            ]
+          }
+        : null
+    }
+    const context = createVmContext({
+      process: {
+        platform: 'darwin',
+        mainModule: {
+          require(name: string) {
+            if (name === 'node:module') {
+              return {
+                _cache: {
+                  application: {
+                    exports: {
+                      application: {
+                        getPath() {},
+                        get(service: string) {
+                          if (service === 'ComputerUseService') return computerUse
+                          if (service === 'TrayService') return trayService
+                          throw new Error(`Unexpected service: ${service}`)
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            throw new Error(`Unexpected module: ${name}`)
+          }
+        }
+      }
+    })
+    evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+      runInContext(expression, context)
+    )
+    vi.stubGlobal('fetch', async () =>
+      Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
+    )
+    return { computerUse, record: ownedApp('macos') }
+  }
+
+  it('counts the Computer Use permission calls it passes through unchanged', async () => {
+    const { computerUse, record } = ownedServices(true)
+    await instrumentOwnedComputerUsePermissions(record, 'count')
+    expect(await computerUse.getPermissionStatus('Accessibility')).toEqual({
+      platform: 'darwin',
+      permissions: [{ id: 'Accessibility' }]
+    })
+    expect(await computerUse.getPermissionStatus()).toEqual({ platform: 'darwin', permissions: [] })
+    expect(await computerUse.requestPermissions(['screenRecording', 'accessibility'])).toBe(
+      'requested:screenRecording,accessibility@darwin'
+    )
+    expect(await computerUse.requestPermissions(['accessibility'])).toBe('requested:accessibility@darwin')
+    expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({
+      queries: 2,
+      requests: [['screenRecording', 'accessibility'], ['accessibility']]
+    })
+    await restoreOwnedComputerUsePermissions(record)
+    expect(Object.prototype.hasOwnProperty.call(computerUse, 'getPermissionStatus')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(computerUse, 'requestPermissions')).toBe(false)
+    await expect(readOwnedComputerUsePermissionProbe(record)).rejects.toThrow('not instrumented')
+  })
+
+  it('rejects Computer Use permission queries in fail-query mode until the helpers are restored', async () => {
+    const { computerUse, record } = ownedServices(true)
+    await instrumentOwnedComputerUsePermissions(record, 'fail-query')
+    await expect(computerUse.getPermissionStatus()).rejects.toThrow('Regression injected permission helper failure')
+    expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({ queries: 1, requests: [] })
+    expect(await computerUse.requestPermissions(['accessibility'])).toBe('requested:accessibility@darwin')
+    expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({ queries: 1, requests: [['accessibility']] })
+    await restoreOwnedComputerUsePermissions(record)
+    await expect(computerUse.getPermissionStatus()).resolves.toEqual({
+      platform: 'darwin',
+      permissions: []
+    })
+  })
+
+  it('rejects Computer Use permission requests in fail-request mode while queries still pass through', async () => {
+    const { computerUse, record } = ownedServices(true)
+    await instrumentOwnedComputerUsePermissions(record, 'fail-request')
+    await expect(computerUse.requestPermissions(['screenRecording'])).rejects.toThrow(
+      'Regression injected permission helper failure'
+    )
+    expect(await computerUse.getPermissionStatus()).toEqual({ platform: 'darwin', permissions: [] })
+    expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({
+      queries: 1,
+      requests: [['screenRecording']]
+    })
+  })
+
+  it.each([
+    [
+      true,
+      [
+        { label: 'Show Window', enabled: true, submenu: null },
+        { label: null, enabled: false, submenu: null },
+        { label: 'Desktop control', enabled: true, submenu: [] }
+      ]
+    ],
+    [false, null]
+  ] as const)('describes the owned tray menu when the tray icon is %s', async (trayEnabled, expected) => {
+    const { record } = ownedServices(trayEnabled)
+    expect(await inspectOwnedTrayMenu(record)).toEqual(expected)
+  })
 })

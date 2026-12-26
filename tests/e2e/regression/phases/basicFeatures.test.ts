@@ -1,6 +1,7 @@
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { expect, test } from '../fixture'
 import { dismissOnboarding, openLaunchpad, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
+import { launchpadTileFocusTooltip } from '../scenarios/launchpadTileFocusTooltip'
 import { marketplaceNavigation } from '../scenarios/marketplaceNavigation'
 import { miniAppPinning } from '../scenarios/miniAppPinning'
 
@@ -64,4 +65,8 @@ test(...caseDefinition('MP-103'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MARKET-01'), async ({ mainWindow: page }) => {
   await marketplaceNavigation(page)
+})
+
+test(...caseDefinition('MP-179'), async ({ mainWindow: page }, testInfo) => {
+  await launchpadTileFocusTooltip(page, testInfo)
 })

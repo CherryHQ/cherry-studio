@@ -35,6 +35,7 @@ import { EMBEDDING_PROVIDER, ensureEmbeddingProvider, ensureKnowledgeBase, knowl
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
+import { knowledgeDirectoryEdgeWhitespace } from '../scenarios/knowledgeDirectoryEdgeWhitespace'
 import { knowledgeNotes } from '../scenarios/knowledgeNotes'
 import { knowledgeOfficeDocuments } from '../scenarios/knowledgeOfficeDocuments'
 import { knowledgeSourceConflicts } from '../scenarios/knowledgeSourceConflicts'
@@ -1041,4 +1042,8 @@ test(...caseDefinition('MP-67'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-176'), async ({ app, mainWindow }, testInfo) => {
   await knowledgeOfficeDocuments(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-178'), async ({ app, mainWindow }, testInfo) => {
+  await knowledgeDirectoryEdgeWhitespace(app, mainWindow, testInfo)
 })

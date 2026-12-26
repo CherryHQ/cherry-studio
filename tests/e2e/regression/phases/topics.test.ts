@@ -21,6 +21,7 @@ import {
   selectSidebarApp
 } from '../helpers/navigation'
 import { collectVirtualizedText, revealVirtualized } from '../helpers/virtualList'
+import { customGroupRenameLimit } from '../scenarios/customGroupRenameLimit'
 import { exportTopicFiles } from '../scenarios/exportTopicFiles'
 import { topicListGrouping } from '../scenarios/topicListGrouping'
 
@@ -1255,4 +1256,8 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
       { assistantId, providerId, namingEnabled }
     )
   }
+})
+
+test(...caseDefinition('MP-194'), async ({ app, mainWindow: page }, testInfo) => {
+  await customGroupRenameLimit(app, page, testInfo)
 })

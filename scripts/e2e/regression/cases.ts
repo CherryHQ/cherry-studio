@@ -816,6 +816,174 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1219', 'daily-20261219'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-49',
+    title: 'Create an Agent with a work directory that persists across restart',
+    tasks: ['agents', 'daily-1220', 'daily-20261220'],
+    phase: 'agentRuntimes',
+    capabilities: ['systemFilePicker']
+  },
+  {
+    id: 'MP-140',
+    title: 'Computer Use permissions and desktop control toggle',
+    tasks: ['system-integration', 'daily-1220', 'daily-20261220'],
+    phase: 'system',
+    capabilities: []
+  },
+  {
+    id: 'MP-145',
+    title:
+      'Scheduled task created through an Agent conversation (Create with Agent draft, task card, view, run, delete)',
+    tasks: ['agents', 'scheduled-tasks', 'daily-1220', 'daily-20261220'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-56',
+    title: 'Stopping a running Agent task cleans up its background process and keeps the session usable',
+    tasks: ['agents', 'daily-1220', 'daily-20261220'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-177',
+    title: 'Context management flags a saved compression model that no longer exists',
+    tasks: ['settings', 'daily-1221', 'daily-20261221'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-178',
+    title: 'Mark edge Unicode whitespace in knowledge directory titles',
+    tasks: ['knowledge', 'daily-1221', 'daily-20261221'],
+    phase: 'knowledge',
+    capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-179',
+    title: 'Launchpad app tile shows its full name on the first keyboard focus',
+    tasks: ['mini-app', 'daily-1221', 'daily-20261221'],
+    phase: 'basicFeatures',
+    capabilities: []
+  },
+  {
+    id: 'MP-180',
+    title: 'Chat links to app routes keep their authored text and navigate buttons show readable labels',
+    tasks: ['chat-core', 'daily-1221', 'daily-20261221'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-57',
+    title:
+      'Agent memory written by the Memory tool is refreshed on the Memory page, injected into new sessions and listed under context categories, and the tool is no longer discoverable once disabled',
+    tasks: ['agents', 'daily-1221', 'daily-20261221'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-183',
+    title: 'Dropped unsupported files use the singular or plural rejection by count',
+    tasks: ['chat-core', 'daily-1222', 'daily-20261222'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-182',
+    title: 'MCP JSON import trust confirmation shows the working directory of each stdio server',
+    tasks: ['mcp-skills', 'daily-1222', 'daily-20261222'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-186',
+    title: 'Manually added models keep their catalog classification until the user edits it',
+    tasks: ['settings', 'daily-1222', 'daily-20261222'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
+  },
+  {
+    id: 'MP-185',
+    title:
+      'Agent workbench New tab launcher restores keyboard focus despite closed dialogs and menus, so tool quick keys work',
+    tasks: ['agents', 'daily-1222', 'daily-20261222'],
+    phase: 'agentRuntimes',
+    capabilities: ['systemFilePicker']
+  },
+  {
+    id: 'MP-184',
+    title: 'Dedicated GPT-6 model icons match only at delimiter boundaries of the model id',
+    tasks: ['settings', 'daily-1222', 'daily-20261222'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
+  },
+  {
+    id: 'MP-188',
+    title:
+      'Chat links labeled with their own encoded address show the localized page name and navigate with the decoded query',
+    tasks: ['chat-core', 'daily-1223', 'daily-20261223'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-191',
+    title:
+      'Provider API Host rejects malformed address prefixes without persisting them and still saves a valid address',
+    tasks: ['settings', 'daily-1223', 'daily-20261223'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-187',
+    title: 'Model selector detail card shows all seven reasoning effort levels without truncation',
+    tasks: ['settings', 'daily-1223', 'daily-20261223'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
+  },
+  {
+    id: 'MP-189',
+    title: 'Archive and delete dialogs show bound scheduled task and conversation names verbatim',
+    tasks: ['agents', 'scheduled-tasks', 'daily-1223', 'daily-20261223'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-190',
+    title: 'MCP JSON import dialog keeps its action buttons reachable when many validation errors are shown',
+    tasks: ['mcp-skills', 'daily-1223', 'daily-20261223'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-192',
+    title:
+      'MCP JSON import rejects a whole batch that repeats an existing server without partial imports and still imports a batch of new servers',
+    tasks: ['mcp-skills', 'daily-1224', 'daily-20261224'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-193',
+    title: 'Context management flags a saved compression model that exists but cannot chat',
+    tasks: ['settings', 'daily-1224', 'daily-20261224'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-195',
+    title: 'Notes titles that already end in .md keep a single Markdown extension',
+    tasks: ['notes', 'daily-1224', 'daily-20261224'],
+    phase: 'notes',
+    capabilities: []
+  },
+  {
+    id: 'MP-194',
+    title:
+      'Rename custom conversation groups: reject names over the shared limit and keep the dialog open when saving fails',
+    tasks: ['topics', 'daily-1224', 'daily-20261224'],
+    phase: 'topics',
+    capabilities: []
   }
 ] as const
 
