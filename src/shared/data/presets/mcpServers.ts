@@ -51,6 +51,19 @@ const klingManualApprovalTools = [
   'voice_delete'
 ] as const
 
+// Every EvoLink tool that can spend the user's balance. Model search, quotes and task status stay on auto-approve.
+const evolinkManualApprovalTools = [
+  'generate_image',
+  'generate_video',
+  'generate_audio',
+  'generate_workflow_media',
+  'analyze_video',
+  'ad_clone_generate',
+  'ad_clone_resume',
+  'ad_refresh_generate',
+  'ad_refresh_resume'
+] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -204,6 +217,18 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(klingManualApprovalTools),
     isActive: false,
     provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.evolink,
+    reference: 'https://evolink.ai/mcp',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.evolink.ai/mcp',
+    headers: { APP: 'Cherry Studio' },
+    toolSettings: requireApproval(evolinkManualApprovalTools),
+    isActive: false,
+    provider: 'EvoLink',
     installSource: 'builtin',
     isTrusted: true
   }

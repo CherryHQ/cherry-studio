@@ -6359,6 +6359,7 @@
   "settings.mcp.builtinServersDescriptions.browser": "Procházení stránek pomocí snímků, klikání a psaní do prvků, přepínání karet a zpracování dialogů. Ve výchozím nastavení běží na pozadí.",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "Server DiDi MCP poskytující služby objednávek jízd včetně vyhledávání na mapě, odhadu ceny, správy objednávek a sledování řidiče. Dostupné pouze v pevninské Číně. Vyžaduje nastavení proměnné prostředí DIDI_API_KEY",
   "settings.mcp.builtinServersDescriptions.dify_knowledge": "Implementace serveru MCP od Difyho poskytuje jednoduché API pro práci s Dify. Vyžaduje nastavení klíče Dify Key",
+  "settings.mcp.builtinServersDescriptions.evolink": "Připojte se k EvoLink a generujte obrázky, videa, hudbu a řeč pomocí více než 150 modelů AI. Vyhledávání modelů, ceny a cenové odhady jsou zdarma, generování se účtuje z vašeho zůstatku EvoLink. Vyžaduje autorizaci účtu EvoLink.",
   "settings.mcp.builtinServersDescriptions.fetch": "Server MCP pro načítání webového obsahu z URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Server v Node.js implementující Model Context Protocol (MCP) pro operace se souborovým systémem. Vyžaduje nastavení adresářů, ke kterým je povolen přístup.",
   "settings.mcp.builtinServersDescriptions.flomo": "Připojení k flomo pro rychlé zaznamenávání poznámek a nápadů pomocí AI. Vyžaduje autorizaci účtu flomo.",

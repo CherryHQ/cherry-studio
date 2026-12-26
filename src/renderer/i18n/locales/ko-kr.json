@@ -6354,6 +6354,7 @@
   "settings.mcp.builtinServersDescriptions.browser": "스냅샷으로 페이지를 탐색하고 요소를 클릭하거나 입력하며, 탭을 이동하고 대화 상자를 처리합니다. 기본적으로 백그라운드에서 실행됩니다.",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "지도 검색, 요금 예상, 주문 관리, 기사 위치 추적 등 차량 호출 서비스를 제공하는 DiDi MCP 서버입니다. 중국 본토에서만 사용할 수 있습니다. DIDI_API_KEY 환경 변수를 설정해야 합니다",
   "settings.mcp.builtinServersDescriptions.dify_knowledge": "Dify와 상호작용할 수 있는 간단한 API를 제공하는 Dify MCP 서버 구현입니다. Dify Key를 설정해야 합니다",
+  "settings.mcp.builtinServersDescriptions.evolink": "EvoLink에 연결하여 150개 이상의 AI 모델로 이미지, 동영상, 음악, 음성을 생성합니다. 모델 검색, 가격 확인, 견적은 무료이며, 생성 비용은 EvoLink 잔액에서 차감됩니다. EvoLink 계정 인증이 필요합니다.",
   "settings.mcp.builtinServersDescriptions.fetch": "URL의 웹 콘텐츠를 가져오는 MCP 서버",
   "settings.mcp.builtinServersDescriptions.filesystem": "파일 시스템 작업용 Model Context Protocol(MCP)을 구현한 Node.js 서버입니다. 접근을 허용할 디렉터리를 설정해야 합니다.",
   "settings.mcp.builtinServersDescriptions.flomo": "flomo에 연결하여 AI로 메모와 아이디어를 빠르게 기록합니다. flomo 계정 인증이 필요합니다.",

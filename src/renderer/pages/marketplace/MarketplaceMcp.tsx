@@ -64,6 +64,7 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.qveris]: SearchCode,
   [BuiltinMcpServerNames.kling]: Film,
   [BuiltinMcpServerNames.klingCn]: Film,
+  [BuiltinMcpServerNames.evolink]: Film,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
   [BuiltinMcpServerNames.sequentialThinking]: Workflow,
   [BuiltinMcpServerNames.fetch]: Globe,
@@ -84,6 +85,7 @@ const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = 
 
 const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
   [BuiltinMcpServerNames.flomo]: 'flomoapp.com',
+  [BuiltinMcpServerNames.evolink]: 'evolink.ai',
   [BuiltinMcpServerNames.nowledgeMem]: 'mem.nowledge.co'
 }
 

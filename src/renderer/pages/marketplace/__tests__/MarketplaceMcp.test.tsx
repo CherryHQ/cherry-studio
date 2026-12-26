@@ -102,6 +102,7 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
   const targetNames = new Set<string>([
     BuiltinMcpServerNames.flomo,
     BuiltinMcpServerNames.nowledgeMem,
+    BuiltinMcpServerNames.evolink,
     BuiltinMcpServerNames.qveris,
     BuiltinMcpServerNames.braveSearch,
     BuiltinMcpServerNames.difyKnowledge,
@@ -112,6 +113,7 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
 
   expect(screen.getByTestId('favicon-flomoapp.com')).toHaveAttribute('data-full-bleed', 'true')
   expect(screen.getByTestId('favicon-mem.nowledge.co')).toHaveAttribute('data-full-bleed', 'true')
+  expect(screen.getByTestId('favicon-evolink.ai')).toHaveAttribute('data-full-bleed', 'true')
   expect(screen.queryByTestId('favicon-qveris.ai')).not.toBeInTheDocument()
   expect(screen.queryByTestId('favicon-brave.com')).not.toBeInTheDocument()
   expect(screen.queryByTestId('favicon-didichuxing.com')).not.toBeInTheDocument()

@@ -77,6 +77,30 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   )
 
+  it('signs in to EvoLink with OAuth, stays opt-in and prompts before every tool that can spend the balance', () => {
+    const server = preset(BuiltinMcpServerNames.evolink)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://mcp.evolink.ai/mcp', isActive: false })
+    // A preset Authorization header would replace the OAuth sign-in this endpoint expects.
+    expect(Object.keys(server.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('authorization')
+    const installed = { ...server, id: 'evolink', isActive: true }
+    for (const tool of [
+      'generate_image',
+      'generate_video',
+      'generate_audio',
+      'generate_workflow_media',
+      'analyze_video',
+      'ad_clone_generate',
+      'ad_clone_resume',
+      'ad_refresh_generate',
+      'ad_refresh_resume'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['search_models', 'estimate_cost', 'get_task', 'check_balance']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.
