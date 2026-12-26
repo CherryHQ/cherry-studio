@@ -38,7 +38,7 @@ An accepted open settles docked, even if another pane was maximised. Routing use
 
 Close uses the existing shell action, which clears open/maximise intent and reports closed (`src/renderer/components/chat/panes/Shell/RightPanel.tsx:294`). It neither remembers nor restores a previously selected panel. It must not call the browser runtime's `close()`: the retained guest, navigation history and page state survive closing and reopening the pane while the topic remains owned.
 
-This proposal preserves [Bind right-panel presentation to its instance](../../implemented/bug-fix/2026-10-31-right-panel-presentation-identity.md): there is no automatic fallback to another panel when a panel identity becomes unavailable, and no per-session remembered-open map. Falling back to the existing URL opener for an unaccepted activation is distinct from selecting another panel to preserve an open layout.
+This proposal preserves [Bind right-panel presentation to its instance](../../archived/bug-fix/2026-10-31-right-panel-presentation-identity.md): there is no automatic fallback to another panel when a panel identity becomes unavailable, and no per-session remembered-open map. Falling back to the existing URL opener for an unaccepted activation is distinct from selecting another panel to preserve an open layout.
 
 Back, forward and reload reuse the existing topic browser chrome through `SessionBrowserView` (`src/renderer/components/SessionBrowserView.tsx:70`); close reuses the shell action above. No new browser chrome, webview or navigation IPC is introduced.
 
