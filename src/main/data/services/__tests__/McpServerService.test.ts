@@ -1061,8 +1061,9 @@ describe('McpServerService', () => {
         params: {} as never,
         body: undefined
       })
-      expect(response.total).toBe(2)
-      expect(response.items.map((s) => s.id).sort()).toEqual(['corrupt-1', 'healthy-1'])
+      const payload = 'data' in response ? response.data : response
+      expect(payload.total).toBe(2)
+      expect(payload.items.map((s) => s.id).sort()).toEqual(['corrupt-1', 'healthy-1'])
     })
 
     it('allows getById(), update() repair, and delete() on a row with unparseable JSON columns', async () => {
