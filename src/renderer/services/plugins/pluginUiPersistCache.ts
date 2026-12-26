@@ -496,11 +496,9 @@ function removeLegacyBucketDirectlyFromStorage(storage: Storage | null, pluginId
 }
 
 function retireLegacyPluginBucket(pluginId: string, options?: { readonly syncFlush?: boolean }): void {
-  let removedFromMemory = false
   try {
     cacheService.setPersist(LEGACY_CACHE_KEY, (prev) => {
       if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
-      removedFromMemory = true
       const next = { ...prev }
       delete next[pluginId]
       return next
@@ -509,14 +507,8 @@ function retireLegacyPluginBucket(pluginId: string, options?: { readonly syncFlu
     // Best-effort legacy bucket cleanup in CacheService.
   }
   if (!options?.syncFlush) return
-  if (removedFromMemory) {
-    try {
-      const flushed = cacheService.flushPersistNow?.() === true
-      if (flushed) return
-    } catch {
-      // Fall back to direct surgical removal on disk below.
-    }
-  }
+  // Directly shrink the persisted cs_cache_persist JSON without flushing unrelated pending CacheService writes
+  // so clear metadata retains maximum remaining storage quota.
   removeLegacyBucketDirectlyFromStorage(getStorage(), pluginId)
 }
 

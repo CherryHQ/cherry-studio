@@ -145,7 +145,8 @@ export class PluginQueryHostManager {
   readonly cache: PartitionedPluginSwrCache
   private readonly keyControllers = new Map<string, Set<AbortController>>()
   private readonly pluginControllers = new Map<string, Set<AbortController>>()
-  private readonly pendingForceKeys = new Set<string>()
+  private readonly pendingForceKeysByPlugin = new Map<string, LRUCache<string, true>>()
+  private readonly retainedForceDepKeysByPlugin = new Map<string, LRUCache<string, true>>()
   private readonly scheduledEventMutates = new Map<string, { trigger: (force: boolean) => void; force: boolean }>()
   private readonly failureCounts = new Map<string, number>()
   private readonly updatedAtMap = new Map<string, number>()
@@ -162,11 +163,40 @@ export class PluginQueryHostManager {
 
   constructor(
     private readonly registry: UiPluginRegistry,
-    maxInactivePerPlugin = PLUGIN_QUERY_MAX_INACTIVE_ENTRIES
+    private readonly maxInactivePerPlugin = PLUGIN_QUERY_MAX_INACTIVE_ENTRIES
   ) {
     this.cache = new PartitionedPluginSwrCache(maxInactivePerPlugin, (evictedKey) => {
       this.evictInactiveKey(evictedKey)
     })
+  }
+
+  private ensurePendingForceCache(pluginId: string): LRUCache<string, true> {
+    let bucket = this.pendingForceKeysByPlugin.get(pluginId)
+    if (!bucket) {
+      bucket = new LRUCache<string, true>({ max: this.maxInactivePerPlugin })
+      this.pendingForceKeysByPlugin.set(pluginId, bucket)
+    }
+    return bucket
+  }
+
+  private ensureRetainedForceDepCache(pluginId: string): LRUCache<string, true> {
+    let bucket = this.retainedForceDepKeysByPlugin.get(pluginId)
+    if (!bucket) {
+      bucket = new LRUCache<string, true>({
+        max: this.maxInactivePerPlugin,
+        dispose: (_value, evictedKey, reason) => {
+          if (reason === 'evict' && !this.cache.isKeyActive(evictedKey) && !this.hasCachedData(evictedKey)) {
+            this.setIndexedEventsForKey(evictedKey, new Map())
+          }
+        }
+      })
+      this.retainedForceDepKeysByPlugin.set(pluginId, bucket)
+    }
+    return bucket
+  }
+
+  private hasRetainedForceDeps(swrKey: string): boolean {
+    return this.retainedForceDepKeysByPlugin.get(extractPluginId(swrKey))?.has(swrKey) ?? false
   }
 
   private clearRecentlySettledTimer(swrKey: string): void {
@@ -198,7 +228,9 @@ export class PluginQueryHostManager {
           this.staleInFlightKeys.delete(swrKey)
           if (!this.cache.isKeyActive(swrKey) && !this.hasCachedData(swrKey)) {
             this.flightSeqs.delete(swrKey)
-            this.setIndexedEventsForKey(swrKey, new Map())
+            if (!this.hasRetainedForceDeps(swrKey)) {
+              this.setIndexedEventsForKey(swrKey, new Map())
+            }
           }
         }, 0)
         this.recentlySettledTimers.set(swrKey, timer)
@@ -235,7 +267,9 @@ export class PluginQueryHostManager {
   private evictInactiveKey(swrKey: string): void {
     this.updatedAtMap.delete(swrKey)
     this.failureCounts.delete(swrKey)
-    this.pendingForceKeys.delete(swrKey)
+    const pluginId = extractPluginId(swrKey)
+    this.pendingForceKeysByPlugin.get(pluginId)?.delete(swrKey)
+    this.retainedForceDepKeysByPlugin.get(pluginId)?.delete(swrKey)
     if (this.hasInFlight(swrKey) || this.recentlySettledTokens.has(swrKey)) {
       this.abortKey(swrKey)
       this.bumpFlight(swrKey)
@@ -276,9 +310,8 @@ export class PluginQueryHostManager {
     for (const key of [...this.keyControllers.keys()]) {
       if (key.startsWith(prefix)) this.keyControllers.delete(key)
     }
-    for (const key of [...this.pendingForceKeys]) {
-      if (key.startsWith(prefix)) this.pendingForceKeys.delete(key)
-    }
+    this.pendingForceKeysByPlugin.delete(pluginId)
+    this.retainedForceDepKeysByPlugin.delete(pluginId)
     for (const key of [...this.scheduledEventMutates.keys()]) {
       if (key.startsWith(prefix)) this.scheduledEventMutates.delete(key)
     }
@@ -392,6 +425,24 @@ export class PluginQueryHostManager {
     return { matched, force }
   }
 
+  private extractForceOnlyDeps(swrKey: string): Map<string, Set<QueryEventDependency>> {
+    const existing = this.swrKeyToEventDeps.get(swrKey)
+    const forceOnly = new Map<string, Set<QueryEventDependency>>()
+    if (!existing) return forceOnly
+    for (const [eventKey, deps] of existing.entries()) {
+      for (const dep of deps) {
+        if (!dep.force) continue
+        let bucket = forceOnly.get(eventKey)
+        if (!bucket) {
+          bucket = new Set()
+          forceOnly.set(eventKey, bucket)
+        }
+        bucket.add(dep)
+      }
+    }
+    return forceOnly
+  }
+
   /** Evicts inactive cached queries and fences lingering in-flight requests so remounts always fetch fresh data. */
   handleEvent(pluginId: string, event: string, visibility?: 'private' | 'public', payload?: unknown): void {
     const eventKey = `${pluginId}:${event}`
@@ -403,10 +454,15 @@ export class PluginQueryHostManager {
       if (this.cache.isKeyActive(swrKey)) continue
       const matchResult = this.matchesInactiveEvent(swrKey, eventKey, payload)
       if (!matchResult.matched) continue
+      const retainedForceDeps = matchResult.force ? null : this.extractForceOnlyDeps(swrKey)
       this.cache.delete(swrKey)
       this.evictInactiveKey(swrKey)
       if (matchResult.force) {
         this.markForce(swrKey)
+      } else if (retainedForceDeps && retainedForceDeps.size > 0) {
+        // Keep bounded forced-event rules alive after an ordinary eviction so a subsequent forced event still upgrades remounts.
+        this.setIndexedEventsForKey(swrKey, retainedForceDeps)
+        this.ensureRetainedForceDepCache(ownerPluginId).set(swrKey, true)
       }
     }
   }
@@ -420,6 +476,7 @@ export class PluginQueryHostManager {
   }
 
   acquireKey(swrKey: string): () => void {
+    this.retainedForceDepKeysByPlugin.get(extractPluginId(swrKey))?.delete(swrKey)
     const releaseCache = this.cache.acquire(swrKey)
     return () => {
       releaseCache()
@@ -485,7 +542,7 @@ export class PluginQueryHostManager {
   }
 
   markForce(swrKey: string): void {
-    this.pendingForceKeys.add(swrKey)
+    this.ensurePendingForceCache(extractPluginId(swrKey)).set(swrKey, true)
   }
 
   /** Coalesces synchronous multi-observer event triggers for the same key into one revalidation (upgrading force). */
@@ -512,8 +569,9 @@ export class PluginQueryHostManager {
   }
 
   consumeForce(swrKey: string): boolean {
-    if (!this.pendingForceKeys.has(swrKey)) return false
-    this.pendingForceKeys.delete(swrKey)
+    const bucket = this.pendingForceKeysByPlugin.get(extractPluginId(swrKey))
+    if (!bucket?.has(swrKey)) return false
+    bucket.delete(swrKey)
     return true
   }
 
@@ -549,7 +607,8 @@ export class PluginQueryHostManager {
     }
     this.pluginControllers.clear()
     this.keyControllers.clear()
-    this.pendingForceKeys.clear()
+    this.pendingForceKeysByPlugin.clear()
+    this.retainedForceDepKeysByPlugin.clear()
     this.scheduledEventMutates.clear()
     this.failureCounts.clear()
     this.updatedAtMap.clear()

@@ -270,23 +270,41 @@ export function useHostPluginQuery<T>(
   }, [manager, mutate, refreshOnFocus, refreshOnOnline, refreshOnVisible, swrKey])
 
   const normalizedEventsSnapshot = (options.events ?? []).map(normalizeEventSubscription)
-  const latestEventMatchesRef = useRef<readonly (((payload: any) => boolean) | undefined)[]>([])
-  latestEventMatchesRef.current = normalizedEventsSnapshot.map((rule) => rule.match)
-
   const eventsKey = normalizedEventsSnapshot
     .map((normalized) => `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`)
     .join('\u0001')
 
+  // Scope mutable match predicates to the active (swrKey, eventsKey) registration so switching keys
+  // freezes the prior key's retained inactive predicates instead of overwriting them with the new key's rules.
+  const activeEventMatchesBoxRef = useRef<{
+    readonly swrKey: string
+    readonly eventsKey: string
+    matches: readonly (((payload: any) => boolean) | undefined)[]
+  } | null>(null)
+  if (
+    activeEventMatchesBoxRef.current &&
+    activeEventMatchesBoxRef.current.swrKey === swrKey &&
+    activeEventMatchesBoxRef.current.eventsKey === eventsKey
+  ) {
+    activeEventMatchesBoxRef.current.matches = normalizedEventsSnapshot.map((rule) => rule.match)
+  }
+
   useEffect(() => {
     if (!swrKey) return
     const normalizedEvents = (optionsRef.current.events ?? []).map(normalizeEventSubscription)
+    const registrationBox = {
+      swrKey,
+      eventsKey,
+      matches: normalizedEvents.map((rule) => rule.match)
+    }
+    activeEventMatchesBoxRef.current = registrationBox
     const unsubscribers: Array<() => void> = []
     let unregisterDeps: (() => void) | undefined
     try {
       for (let index = 0; index < normalizedEvents.length; index += 1) {
         const rule = normalizedEvents[index]
         const unsub = subscribeEvent(rule.token, (payload) => {
-          const latestMatch = latestEventMatchesRef.current[index]
+          const latestMatch = registrationBox.matches[index]
           if (latestMatch && !latestMatch(payload)) return
           manager.scheduleEventRevalidate(
             swrKey,
@@ -310,17 +328,19 @@ export function useHostPluginQuery<T>(
           token: rule.token,
           force: rule.force,
           match: (payload) => {
-            const latestMatch = latestEventMatchesRef.current[index]
+            const latestMatch = registrationBox.matches[index]
             return latestMatch ? latestMatch(payload) : true
           }
         }))
       )
     } catch (error) {
+      if (activeEventMatchesBoxRef.current === registrationBox) activeEventMatchesBoxRef.current = null
       unregisterDeps?.()
       for (const unsub of unsubscribers) unsub()
       throw error
     }
     return () => {
+      if (activeEventMatchesBoxRef.current === registrationBox) activeEventMatchesBoxRef.current = null
       unregisterDeps?.()
       for (const unsub of unsubscribers) unsub()
     }

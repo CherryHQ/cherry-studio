@@ -983,4 +983,68 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
     await waitFor(() => expect(screen.getByTestId('pred-val').textContent).toBe('pr-v2'))
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+
+  it('freezes prior key inactive predicates when a mounted observer switches keys and preserves forced rules after ordinary events', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const prUpdated = defineEvent<{ readonly workspacePath: string }>(pluginId, 'pr.updated')
+    const targetChanged = defineEvent<{ readonly workspacePath: string; readonly target: string }>(
+      pluginId,
+      'vcs.target_changed'
+    )
+    const serverState: Record<string, string> = { '/ws-a': 'main-a', '/ws-b': 'main-b' }
+    const fetcher = vi.fn(async (ws: string, { force }: { readonly force: boolean }) =>
+      force ? serverState[ws] : `cached-${ws}`
+    )
+
+    function WorkspacePanel({ ws }: { readonly ws: string }) {
+      const q = usePluginQuery({
+        key: `ws:${ws}`,
+        fetcher: (ctx) => fetcher(ws, ctx),
+        events: [
+          { token: prUpdated, match: (p) => p.workspacePath === ws },
+          { token: targetChanged, force: true, match: (p) => p.workspacePath === ws }
+        ],
+        staleTimeMs: 60_000
+      })
+      return <output data-testid="switch-val">{q.data ?? 'loading'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <WorkspacePanel ws="/ws-a" />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('switch-val').textContent).toBe('cached-/ws-a'))
+
+    // Switch the SAME mounted observer from /ws-a to /ws-b -> /ws-a moves to inactive cache with FROZEN /ws-a predicates.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <WorkspacePanel ws="/ws-b" />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('switch-val').textContent).toBe('cached-/ws-b'))
+
+    // 1. Ordinary event for /ws-a fires while /ws-a is inactive (evicts /ws-a cache, MUST retain forced rule for /ws-a).
+    serverState['/ws-a'] = 'release-a'
+    act(() => emitEvent('pr.updated', { workspacePath: '/ws-a' }))
+
+    // 2. Forced target-branch event for /ws-a fires AFTER the ordinary event -> MUST still match /ws-a's frozen predicate & markForce!
+    act(() => emitEvent('vcs.target_changed', { workspacePath: '/ws-a', target: 'release-a' }))
+
+    // 3. Switch back to /ws-a within 60s staleTimeMs -> MUST NOT reuse cached-/ws-a and MUST call fetcher with force: true!
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <WorkspacePanel ws="/ws-a" />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('switch-val').textContent).toBe('release-a'))
+    expect(fetcher).toHaveBeenLastCalledWith('/ws-a', expect.objectContaining({ force: true }))
+  })
 })

@@ -59,7 +59,11 @@ export class UiPluginRegistry {
   private readonly barrierListeners = new Map<string, Set<(barrier: PluginBarrierSnapshot) => void>>()
   private readonly barrierSnapshots = new Map<string, PluginBarrierSnapshot>()
   private readonly cacheEpochs = new Map<string, number>()
-  private readonly appliedClearTokens = new Map<string, { readonly bootId: string; readonly cacheEpoch: number }>()
+  private readonly appliedScopeClearTokens = new Map<string, { readonly bootId: string; readonly cacheEpoch: number }>()
+  private readonly appliedBarrierClearTokens = new Map<
+    string,
+    { readonly bootId: string; readonly cacheEpoch: number }
+  >()
   private readonly revisions = new Map<string, { revision: number }>()
 
   constructor(
@@ -162,17 +166,29 @@ export class UiPluginRegistry {
   }
 
   /**
-   * Deduplicates full window-local clear operations by `(bootId, cacheEpoch)` so
-   * duplicate deliveries (broadcast + Settings IPC response) do not advance the barrier twice.
+   * Deduplicates window-local clear deliveries per `(pluginId, scope, bootId, cacheEpoch)`:
+   * - Duplicate delivery of the same `(scope, bootId, cacheEpoch)` returns `'skip'`.
+   * - A distinct scope whose epoch is already covered by a newer clear returns `'notify-only'`
+   *   so scope listeners still fire without re-wiping newer writes or double-advancing the barrier.
    */
-  claimClearToken(id: string, clearToken?: { readonly bootId?: string; readonly cacheEpoch?: number }): boolean {
-    if (clearToken?.bootId === undefined || clearToken.cacheEpoch === undefined) return true
-    const prev = this.appliedClearTokens.get(id)
-    if (prev && prev.bootId === clearToken.bootId && prev.cacheEpoch >= clearToken.cacheEpoch) {
-      return false
+  claimClearOperation(
+    id: string,
+    scope: 'cache' | 'data',
+    clearToken?: { readonly bootId?: string; readonly cacheEpoch?: number }
+  ): 'full' | 'notify-only' | 'skip' {
+    if (clearToken?.bootId === undefined || clearToken.cacheEpoch === undefined) return 'full'
+    const scopeKey = `${id}\0${scope}`
+    const prevScope = this.appliedScopeClearTokens.get(scopeKey)
+    if (prevScope && prevScope.bootId === clearToken.bootId && prevScope.cacheEpoch >= clearToken.cacheEpoch) {
+      return 'skip'
     }
-    this.appliedClearTokens.set(id, { bootId: clearToken.bootId, cacheEpoch: clearToken.cacheEpoch })
-    return true
+    this.appliedScopeClearTokens.set(scopeKey, { bootId: clearToken.bootId, cacheEpoch: clearToken.cacheEpoch })
+    const prevBarrier = this.appliedBarrierClearTokens.get(id)
+    if (prevBarrier && prevBarrier.bootId === clearToken.bootId && prevBarrier.cacheEpoch >= clearToken.cacheEpoch) {
+      return 'notify-only'
+    }
+    this.appliedBarrierClearTokens.set(id, { bootId: clearToken.bootId, cacheEpoch: clearToken.cacheEpoch })
+    return 'full'
   }
 
   advanceCacheEpoch(id: string, incomingEpoch?: number): number {
@@ -183,8 +199,7 @@ export class UiPluginRegistry {
     return next
   }
 
-  notifyStorageCleared(id: string, scope: 'cache' | 'data' = 'cache', cacheEpoch?: number): void {
-    this.advanceCacheEpoch(id, cacheEpoch)
+  notifyStorageClearedListeners(id: string, scope: 'cache' | 'data' = 'cache'): void {
     const listeners = this.modules.get(id)?.active?.cacheClearListeners
     if (!listeners) return
     for (const listener of [...listeners]) {
@@ -194,6 +209,11 @@ export class UiPluginRegistry {
         // Isolate listener failures so one subscriber cannot block other cleanup handlers.
       }
     }
+  }
+
+  notifyStorageCleared(id: string, scope: 'cache' | 'data' = 'cache', cacheEpoch?: number): void {
+    this.advanceCacheEpoch(id, cacheEpoch)
+    this.notifyStorageClearedListeners(id, scope)
   }
 
   onI18nChange(listener: (event: PluginI18nChangeEvent) => void) {
@@ -347,7 +367,12 @@ export function clearPluginUiCaches(
     readonly clearToken?: { readonly bootId?: string; readonly cacheEpoch?: number }
   }
 ): void {
-  if (!registry.claimClearToken(pluginId, options?.clearToken)) return
+  const action = registry.claimClearOperation(pluginId, scope, options?.clearToken)
+  if (action === 'skip') return
+  if (action === 'notify-only') {
+    registry.notifyStorageClearedListeners(pluginId, scope)
+    return
+  }
   clearIsolatedPluginUiPersistCache(pluginId, options)
   clearPluginUiSharedCache(pluginId, options)
   registry.notifyStorageCleared(pluginId, scope, cacheEpoch)

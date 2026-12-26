@@ -10,6 +10,7 @@ import {
   clearPluginUiPersistCache,
   pluginUiPersistCacheEntryStorageKey,
   pluginUiPersistCacheStorageKey,
+  readPluginUiPersistCacheEpoch,
   readPluginUiPersistCacheValue,
   resetPluginUiPersistCacheForTests,
   setPluginUiPersistCacheValue
@@ -722,6 +723,94 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
       }
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('reserves quota for clear metadata instead of flushing unrelated pending writes and keeps overlapping data/cache clear scopes distinct', () => {
+    installHostApiMocks()
+    const registry = new UiPluginRegistry()
+    const pluginId = 'fixture.persist-reserve-meta'
+    const clearedScopes: Array<'cache' | 'data'> = []
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.onCacheCleared((scope) => clearedScopes.push(scope))
+        }
+      })
+    )
+
+    // 1. Seed a legacy bucket on disk, then stage an unrelated pending write that WOULD fit on disk
+    //    if flushed, leaving insufficient quota for the new epoch metadata.
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { legacyPref: 'x'.repeat(200) }
+    })
+    expect(cacheService.flushPersistNow()).toBe(true)
+
+    cacheService.setPersist('plugin.ui_persist_cache', (prev) => ({
+      ...prev,
+      'fixture.unrelated': { filler: 'y'.repeat(180) }
+    }))
+
+    // Cap total localStorage bytes right above initialDiskSize so shrinking frees room for meta,
+    // whereas flushing the unrelated pending write first would eat the freed space and block meta!
+    const originalSetItem = Storage.prototype.setItem
+    const currentTotalBytes = () => {
+      let sum = 0
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i)!
+        sum += k.length + (window.localStorage.getItem(k)?.length ?? 0)
+      }
+      return sum
+    }
+    const maxBytes = currentTotalBytes() + 20
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      const existing = this.getItem(key)
+      const delta = value.length - (existing ? existing.length : -key.length)
+      if (currentTotalBytes() + delta > maxBytes) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return originalSetItem.call(this, key, value)
+    })
+
+    try {
+      // Clear Cache (epoch 6) runs first: directly shrinks cs_cache_persist WITHOUT flushing unrelated write -> meta fits!
+      clearPluginUiCaches(pluginId, 'cache', registry, 6, {
+        broadcast: false,
+        clearToken: { bootId: 'boot-overlap', cacheEpoch: 6 }
+      })
+      expect(registry.getBarrier(pluginId).cacheEpoch).toBe(6)
+      expect(readPluginUiPersistCacheEpoch(pluginId)).toBe(1)
+
+      // Release tight quota before testing post-clear write survival across overlapping Clear Data.
+      spy.mockRestore()
+
+      // Fresh write arrives after Clear Cache (epoch 6).
+      setPluginUiPersistCacheValue(pluginId, 'afterCache', 'keep-me')
+      expect(readPluginUiPersistCacheValue(pluginId, 'afterCache')).toBe('keep-me')
+
+      // Overlapping Clear Data (captured earlier at epoch 5) finishes after Clear Cache (epoch 6):
+      // MUST still notify 'data' listeners without wiping post-epoch-6 writes or bumping cacheEpoch to 7!
+      clearPluginUiCaches(pluginId, 'data', registry, 5, {
+        broadcast: false,
+        clearToken: { bootId: 'boot-overlap', cacheEpoch: 5 }
+      })
+      expect(registry.getBarrier(pluginId).cacheEpoch).toBe(6)
+      expect(readPluginUiPersistCacheValue(pluginId, 'afterCache')).toBe('keep-me')
+      expect(clearedScopes).toEqual(['cache', 'data'])
+
+      // Duplicate delivery of Clear Data (epoch 5) is skipped.
+      clearPluginUiCaches(pluginId, 'data', registry, 5, {
+        broadcast: false,
+        clearToken: { bootId: 'boot-overlap', cacheEpoch: 5 }
+      })
+      expect(clearedScopes).toEqual(['cache', 'data'])
+    } finally {
+      spy.mockRestore()
     }
   })
 })

@@ -435,12 +435,19 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           }
         ]
       }
+      if (route === 'plugin.clear_cache') {
+        return { bootId: 'boot-settings-e2e', cacheEpoch: 1 }
+      }
       return undefined
     })
 
     try {
       const user = userEvent.setup()
-      const { unmount } = render(<PluginSettingsDetail pluginId="fixture.meta" registry={registry} />)
+      const { unmount } = render(
+        <CherryPluginUiHostProvider registry={registry} getBuiltins={() => []}>
+          <PluginSettingsDetail pluginId="fixture.meta" registry={registry} />
+        </CherryPluginUiHostProvider>
+      )
 
       expect(await screen.findByText('Clear cache only plugin')).toBeInTheDocument()
       expect(screen.queryByText('Plugin not found.')).not.toBeInTheDocument()
@@ -451,9 +458,24 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       await user.click(clearItem)
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_cache', { pluginId: 'fixture.meta' })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
         'fixture.other': { draft: 'keep' }
       })
+
+      // Duplicate broadcast of the SAME (bootId, cacheEpoch) arriving via CherryPluginUiHostProvider
+      // MUST NOT advance the renderer barrier a second time.
+      act(() => {
+        for (const listener of listeners.get('plugin.storage_cleared') ?? []) {
+          listener({
+            pluginId: 'fixture.meta',
+            scope: 'cache',
+            bootId: 'boot-settings-e2e',
+            cacheEpoch: 1
+          })
+        }
+      })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
 
       unmount()
 

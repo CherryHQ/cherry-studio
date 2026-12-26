@@ -272,7 +272,7 @@ export class PluginRegistryService extends BaseService {
     }
   }
 
-  clearPluginCache(pluginId: string): void {
+  clearPluginCache(pluginId: string): { readonly bootId: string; readonly cacheEpoch: number } {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
@@ -284,6 +284,7 @@ export class PluginRegistryService extends BaseService {
     } finally {
       this.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
     }
+    return { bootId: this.bootId, cacheEpoch }
   }
 
   /**
@@ -342,13 +343,16 @@ export class PluginRegistryService extends BaseService {
   }
 
   /** Manager serializes the purge and any subsequent restart under its per-plugin lock. */
-  async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
+  async clearPluginData(
+    pluginId: string,
+    options?: { readonly includeSecrets?: boolean }
+  ): Promise<{ readonly bootId: string; readonly cacheEpoch: number }> {
     const record = this.plugins.get(pluginId)
     if (!record) throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     await this.deactivatePlugin(pluginId)
     const dirErrors: Error[] = []
     const protectedDataPaths = this.getProtectedDataPaths(pluginId)
-    this.clearPluginCacheStorage(pluginId)
+    const cacheEpoch = this.clearPluginCacheStorage(pluginId)
     const generation = this.purgePluginStorage(pluginId, options?.includeSecrets === true)
     try {
       this.purgePluginCacheDirectory(pluginId)
@@ -360,14 +364,15 @@ export class PluginRegistryService extends BaseService {
     } catch (err) {
       dirErrors.push(toLogError(err))
     }
-    // Broadcast right after database purge commits so UI reloads cleared state even if folder removal fails.
-    this.broadcastStorageCleared({ pluginId, scope: 'data', generation })
+    // Broadcast with this clear operation's own captured cacheEpoch so overlapping clear_cache cannot alias it.
+    this.broadcastStorageCleared({ pluginId, scope: 'data', generation, cacheEpoch })
     if (dirErrors.length > 0) {
       throw new IpcError(
         IpcErrorCode.INTERNAL,
         `Plugin database storage was cleared; failed to clear plugin directory: ${dirErrors.map((err) => err.message).join('; ')}`
       )
     }
+    return { bootId: this.bootId, cacheEpoch }
   }
 
   getProvider<TProvider>(token: ProviderToken<TProvider>, id: string, pluginId?: string): TProvider | undefined {
