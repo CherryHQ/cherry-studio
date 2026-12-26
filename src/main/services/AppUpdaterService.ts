@@ -1,7 +1,7 @@
 import type { ProgressInfo, UpdateInfo } from 'builder-util-runtime'
 import { CancellationError, CancellationToken, HttpError } from 'builder-util-runtime'
 import { eq } from 'drizzle-orm'
-import { app, net } from 'electron'
+import { app, autoUpdater as nativeUpdater, net } from 'electron'
 import type { Logger, NsisUpdater, UpdateCheckResult } from 'electron-updater'
 import { AppUpdater, autoUpdater } from 'electron-updater'
 import semver from 'semver'
@@ -12,7 +12,7 @@ import { loggerService } from '@logger'
 import { computeBackoff } from '@main/core/job/runtime/backoff'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { logFailure } from '@main/core/logger/logFailure'
-import { isWin } from '@main/core/platform'
+import { isLinux, isWin } from '@main/core/platform'
 import { WindowType } from '@main/core/window/types'
 import { getAppLanguage, t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
@@ -135,6 +135,7 @@ const CHECK_RETRY_POLICY: RetryPolicy = {
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['WindowManager', 'SchedulerService', 'NotificationService'])
 export class AppUpdaterService extends BaseService {
+  private isInstalling = false
   private readonly pendingReleaseNotifications = new Set<string>()
   private cancellationToken: CancellationToken = new CancellationToken()
   private updateCheckResult: UpdateCheckResult | null = null
@@ -152,7 +153,17 @@ export class AppUpdaterService extends BaseService {
     // corruption if system shuts down during install, or app uninstall on force shutdown
     autoUpdater.autoInstallOnAppQuit = false
 
+    if (
+      isLinux &&
+      app.isPackaged &&
+      !process.env.APPIMAGE &&
+      'setRelaunchHandler' in autoUpdater &&
+      typeof autoUpdater.setRelaunchHandler === 'function'
+    ) {
+      autoUpdater.setRelaunchHandler(() => application.scheduleRelaunch())
+    }
     this.registerAutoUpdaterListeners()
+    this.registerDisposable(() => nativeUpdater.removeListener('before-quit-for-update', this.beforeQuitForUpdate))
 
     if (isWin) {
       ;(autoUpdater as NsisUpdater).installDirectory = application.getPath('app.install')
@@ -231,10 +242,7 @@ export class AppUpdaterService extends BaseService {
   }
 
   private registerAutoUpdaterListeners(): void {
-    const onError = (error: Error) => {
-      logFailure(logger, 'update error', error, 'update.run', classifyUpdateFailure(error))
-      application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.error', error)
-    }
+    const onError = (error: Error) => this.reportError(error)
     autoUpdater.on('error', onError)
     this.registerDisposable(() => autoUpdater.removeListener('error', onError))
 
@@ -519,9 +527,36 @@ export class AppUpdaterService extends BaseService {
     return Math.round(CHECK_INTERVAL_MS * (1 + (Math.random() * 2 - 1) * CHECK_JITTER_RATIO))
   }
 
-  public quitAndInstall() {
+  private readonly beforeQuitForUpdate = () => {
+    this.isInstalling = false
     application.markQuitting()
-    setImmediate(() => autoUpdater.quitAndInstall(true, true))
+  }
+
+  private reportError(error: Error) {
+    const stage = this.isInstalling ? 'install' : undefined
+    if (this.isInstalling) {
+      this.isInstalling = false
+      nativeUpdater.removeListener('before-quit-for-update', this.beforeQuitForUpdate)
+    }
+    logFailure(logger, 'update error', error, 'update.run', classifyUpdateFailure(error))
+    const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined
+    application
+      .get('IpcApiService')
+      .broadcastToType(WindowType.Main, 'app.updater.error', { message: error.message, code, stage })
+  }
+
+  public quitAndInstall() {
+    if (this.isInstalling) return
+    setImmediate(() => {
+      if (this.isInstalling) return
+      this.isInstalling = true
+      nativeUpdater.once('before-quit-for-update', this.beforeQuitForUpdate)
+      try {
+        autoUpdater.quitAndInstall(true, true)
+      } catch (error) {
+        this.reportError(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
   }
 
   /**

@@ -29,6 +29,7 @@ vi.mock('@data/PreferenceService', async () => {
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const result = mockApplicationFactory()
+  Object.assign(result.application, { scheduleRelaunch: vi.fn() })
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
     if (name === 'AnalyticsService') {
@@ -40,7 +41,9 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@main/core/lifecycle', () => {
-  class MockBaseService {}
+  class MockBaseService {
+    registerDisposable = vi.fn()
+  }
   return {
     BaseService: MockBaseService,
     Injectable: () => (target: unknown) => target,
@@ -51,6 +54,7 @@ vi.mock('@main/core/lifecycle', () => {
 })
 
 vi.mock('@main/core/platform', () => ({
+  isLinux: true,
   isWin: false
 }))
 
@@ -63,7 +67,8 @@ vi.mock('@main/utils/systemInfo', () => ({
   getClientId: vi.fn(() => 'test-client-id')
 }))
 
-vi.mock('electron', () => ({
+vi.mock('electron', async () => ({
+  autoUpdater: new (await import('node:events')).EventEmitter(),
   app: {
     isPackaged: true,
     getVersion: vi.fn(() => '1.0.0'),
@@ -98,6 +103,7 @@ vi.mock('electron-updater', () => {
       autoDownload: false,
       autoInstallOnAppQuit: false,
       requestHeaders: {},
+      setRelaunchHandler: vi.fn(),
       on: vi.fn(),
       removeListener: vi.fn(),
       checkForUpdates: vi.fn(),
@@ -115,7 +121,7 @@ vi.mock('electron-updater', () => {
 })
 
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { app, net } from 'electron'
+import { app, net, autoUpdater as nativeUpdater } from 'electron'
 import { autoUpdater } from 'electron-updater'
 
 import { application } from '@application'
@@ -148,6 +154,46 @@ describe('AppUpdaterService', () => {
     appUpdater = new AppUpdaterService()
   })
 
+  it.each(['emit', 'throw'])('keeps the app usable on install failure via %s and supports retry', async (mode) => {
+    await appUpdater['onInit']()
+    const onError = vi.mocked(autoUpdater.on).mock.calls.find(([event]) => String(event) === 'error')![1] as (
+      error: Error
+    ) => void
+    const failure = Object.assign(new Error('pkexec failed'), { code: '127', uncloneable: () => {} })
+    vi.mocked(autoUpdater.quitAndInstall).mockImplementationOnce(() => {
+      if (mode === 'throw') throw failure
+      onError(failure)
+    })
+    vi.useFakeTimers({ toFake: ['setImmediate'] })
+    try {
+      appUpdater.quitAndInstall()
+      vi.runAllTimers()
+      expect(application.markQuitting).not.toHaveBeenCalled()
+      expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
+        expect.anything(),
+        'app.updater.error',
+        { message: 'pkexec failed', stage: 'install', code: '127' }
+      )
+      onError(new Error('background'))
+      expect(application.get('IpcApiService').broadcastToType).toHaveBeenLastCalledWith(
+        expect.anything(),
+        'app.updater.error',
+        expect.not.objectContaining({ stage: 'install' })
+      )
+      appUpdater.quitAndInstall()
+      vi.runAllTimers()
+      nativeUpdater.emit('before-quit-for-update')
+      expect(application.markQuitting).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('routes Linux updater relaunch through the shared launcher', async () => {
+    await appUpdater['onInit']()
+    const updater = autoUpdater as typeof autoUpdater & { setRelaunchHandler: ReturnType<typeof vi.fn> }
+    updater.setRelaunchHandler.mock.calls[0][0]()
+    expect(application.scheduleRelaunch).toHaveBeenCalledOnce()
+  })
   describe('upgrade release notes', () => {
     const notes = '<!--LANG:en-->Notes<!--LANG:zh-CN-->说明<!--LANG:END-->'
 

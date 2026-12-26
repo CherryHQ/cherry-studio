@@ -115,6 +115,20 @@ export function useAppUpdateHandler() {
   })
 
   useIpcOn('app.updater.error', (error) => {
+    if (error?.stage === 'install') {
+      updateAppUpdateState({ checking: false, downloading: false, manualCheck: false })
+      const message = (error.message ?? '').trim()
+      const detail = isUnpublishedReleaseError(message)
+        ? t('settings.about.updateNotPublished')
+        : /https?:|http(?:error| error|\/)|<!doctype|<html\b|<body\b|<head\b|\b503\b/i.test(message)
+          ? t('settings.about.updateError')
+          : message.split(/[\r\n]/, 1)[0].slice(0, 320) || error.code
+      void popup.error({
+        title: t('update.installErrorTitle'),
+        content: [t('update.installErrorMessage'), detail].filter(Boolean).join(' ')
+      })
+      return
+    }
     updateAppUpdateState({
       checking: false,
       downloading: false,

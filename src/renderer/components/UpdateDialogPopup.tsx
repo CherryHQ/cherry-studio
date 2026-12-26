@@ -41,14 +41,12 @@ const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
   const handleInstall = async () => {
     setIsInstalling(true)
     try {
-      // [v2] Removed: Redux persistor flush is no longer needed after v2 data refactoring
-      // await handleSaveData()
       await ipcApi.request('app.updater.quit_and_install')
       resolve({})
     } catch (error) {
-      logger.error('Failed to save data before update', error as Error)
+      logger.error('Failed to request update installation', error as Error)
       setIsInstalling(false)
-      toast.error(t('update.saveDataError'))
+      toast.error(t('update.installErrorMessage'))
     }
   }
 

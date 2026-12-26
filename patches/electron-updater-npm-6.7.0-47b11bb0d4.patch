@@ -424,3 +424,48 @@ index 9294ffd6ca8f02c2e0f90c663e7e9cdc02c1ac37..f52107493e2995320ee4efd0eb2a8c9b
      }
      return result;
  }
+diff --git a/out/LinuxUpdater.js b/out/LinuxUpdater.js
+--- a/out/LinuxUpdater.js
++++ b/out/LinuxUpdater.js
+@@ -5,6 +5,9 @@
+ class LinuxUpdater extends BaseUpdater_1.BaseUpdater {
+     constructor(options, app) {
+         super(options, app);
++    }
++    setRelaunchHandler(handler) {
++        this.app.relaunch = handler;
+     }
+     /**
+      * Returns true if the current process is running as root.
+diff --git a/out/BaseUpdater.js b/out/BaseUpdater.js
+--- a/out/BaseUpdater.js
++++ b/out/BaseUpdater.js
+@@ -99,9 +99,11 @@
+             this._logger.error(stderr);
+             throw error;
+         }
+-        else if (status != null && status !== 0) {
++        else if (status !== 0) {
+             this._logger.error(stderr);
+-            throw new Error(`Command ${cmd} exited with code ${status}`);
++            const detail = stderr?.trim().slice(0, 1024);
++            const reason = response.signal ? `signal ${response.signal}` : `code ${status}`;
++            throw Object.assign(new Error(`Command ${cmd} exited with ${reason}${detail ? ": " + detail : ""}`), { status, stderr });
+         }
+         return stdout.trim();
+     }
+diff --git a/out/DebUpdater.js b/out/DebUpdater.js
+--- a/out/DebUpdater.js
++++ b/out/DebUpdater.js
+@@ -56,6 +56,10 @@
+-                commandRunner(["dpkg", "-i", installerPath]);
++                commandRunner(["env", "LC_ALL=C", "dpkg", "-i", installerPath]);
+             }
+             catch (error) {
++                // A successful repair cannot prove installation after cancelled authorization or a failed unpack.
++                if (error.status !== 1 || !/^dpkg: dependency problems prevent configuration of /m.test(error.stderr)) {
++                    throw error;
++                }
+                 // Handle missing dependencies via apt-get
+                 logger.warn((_a = error.message) !== null && _a !== void 0 ? _a : error);
+                 logger.warn("dpkg installation failed, trying to fix broken dependencies with apt-get");
