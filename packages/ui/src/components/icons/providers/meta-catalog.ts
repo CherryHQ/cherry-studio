@@ -172,6 +172,7 @@ import { meta as upstageMeta } from './upstage/meta'
 import { meta as vercelMeta } from './vercel/meta'
 import { meta as vertexaiMeta } from './vertexai/meta'
 import { meta as viduMeta } from './vidu/meta'
+import { meta as voightMeta } from './voight/meta'
 import { meta as volcengineMeta } from './volcengine/meta'
 import { meta as voyageMeta } from './voyage/meta'
 import { meta as wenxinMeta } from './wenxin/meta'
@@ -353,6 +354,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   vercel: vercelMeta,
   vertexai: vertexaiMeta,
   vidu: viduMeta,
+  voight: voightMeta,
   volcengine: volcengineMeta,
   voyage: voyageMeta,
   wenxin: wenxinMeta,

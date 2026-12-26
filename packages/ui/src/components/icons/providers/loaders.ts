@@ -175,6 +175,7 @@ export const PROVIDER_ICON_LOADERS = {
   vercel: () => import('./vercel').then(({ VercelIcon }) => VercelIcon),
   vertexai: () => import('./vertexai').then(({ VertexaiIcon }) => VertexaiIcon),
   vidu: () => import('./vidu').then(({ ViduIcon }) => ViduIcon),
+  voight: () => import('./voight').then(({ VoightIcon }) => VoightIcon),
   volcengine: () => import('./volcengine').then(({ VolcengineIcon }) => VolcengineIcon),
   voyage: () => import('./voyage').then(({ VoyageIcon }) => VoyageIcon),
   wenxin: () => import('./wenxin').then(({ WenxinIcon }) => WenxinIcon),

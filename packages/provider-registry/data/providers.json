@@ -3107,7 +3107,28 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Voight - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://gateway.voight.xyz/v1"
+        }
+      },
+      "id": "voight",
+      "metadata": {
+        "website": {
+          "apiKey": "https://dashboard.voight.xyz/keys",
+          "docs": "https://docs.voight.xyz/gateway/introduction",
+          "models": "https://voight.xyz/models",
+          "official": "https://voight.xyz"
+        }
+      },
+      "name": "Voight"
     }
   ],
-  "version": "58f620cbc1caf47f"
+  "version": "27eec8b434c3117f"
 }
