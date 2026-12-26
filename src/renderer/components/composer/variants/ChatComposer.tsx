@@ -122,6 +122,7 @@ import {
   getEditableKnowledgeBases,
   replaceEditedMessageParts
 } from './chat/messageEditingDraft'
+import { resolveAttachmentsForValidation } from './chat/retainedAttachmentSize'
 import { useChatMentionedModels } from './chat/useChatMentionedModels'
 import { useNoteReferenceMentionItems } from './chat/useNoteReferenceMentionItems'
 import {
@@ -1963,7 +1964,7 @@ const ChatComposerInner = ({
   )
 
   const buildEditedMessageParts = useCallback(
-    async (draft: ComposerSerializedDraft, validateRetained: boolean) => {
+    async (draft: ComposerSerializedDraft, validateRetained: boolean, editingSessionId: number) => {
       const normalizedDraft = trimComposerDraftBoundaryBlankLines(draft)
       const tokenIds = getComposerTokenIds(normalizedDraft.tokens)
       const payloadFiles = files.filter((file) => tokenIds.has(chatComposerTokenId.file(file)))
@@ -1972,7 +1973,11 @@ const ChatComposerInner = ({
       const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
-      if (!validateAttachments(validateRetained ? payloadFiles : newFiles)) return null
+      const filesToValidate = validateRetained
+        ? await resolveAttachmentsForValidation(payloadFiles, originalFilePartsByTokenId, acceptsFile)
+        : newFiles
+      if (editingMessageForCurrentTopicRef.current?.editingSessionId !== editingSessionId) return null
+      if (!validateAttachments(filesToValidate)) return null
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -1998,7 +2003,7 @@ const ChatComposerInner = ({
         .map((base) => base.id)
       return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
     },
-    [files, selectedKnowledgeBasesInScope, validateAttachments]
+    [acceptsFile, editingMessageForCurrentTopicRef, files, selectedKnowledgeBasesInScope, validateAttachments]
   )
 
   /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */
@@ -2023,7 +2028,7 @@ const ChatComposerInner = ({
       editSaveInFlightSessionIdRef.current = editingSessionId
       setSavingEditingSessionId(editingSessionId)
       try {
-        const edited = await buildEditedMessageParts(draft, resend && !isAssistantReply)
+        const edited = await buildEditedMessageParts(draft, resend && !isAssistantReply, editingSessionId)
         if (!edited) return
 
         // Compare and persist the raw text: trimming would rewrite Markdown

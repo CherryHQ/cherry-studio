@@ -6336,7 +6336,7 @@ describe('ChatComposer', () => {
     const gateway: Model = { ...direct, id: 'provider::gpt-6.3-astra', providerId: 'provider' }
     mocks.providerPreset = 'aihubmix'
     mocks.model = original === 'openai' ? gateway : direct
-    mocks.historicalModel = original === 'openai' ? direct : gateway
+    mocks.historicalModel = original === 'non-astra' ? model : original === 'openai' ? direct : gateway
     const editTopic = reopened === 'assistant' ? topic : unlinkedTopic
     if (reopened) {
       mocks.assistant = editTopic.assistantId ? { ...mocks.assistant, modelId: mocks.model.id } : undefined
@@ -6375,25 +6375,35 @@ describe('ChatComposer', () => {
     {
       audio = false,
       snapshot = false,
+      size = 1024,
+      entryId = 'entry-1',
+      url,
       reopened
-    }: { audio?: boolean; snapshot?: boolean; reopened?: ReopenedTopic } = {}
+    }: {
+      audio?: boolean
+      snapshot?: boolean
+      size?: number
+      entryId?: string | null
+      url?: string
+      reopened?: ReopenedTopic
+    } = {}
   ) {
     const ext = audio ? '.wav' : '.mp4'
     const filename = 'clip' + ext
     const file = {
       type: 'file',
       filename,
-      url: 'file:///tmp/' + filename,
+      url: url ?? 'file:///tmp/' + filename,
       mediaType: audio ? 'audio/wav' : 'video/mp4',
-      providerMetadata: { cherry: { fileEntryId: 'entry-1' } }
+      providerMetadata: entryId ? { cherry: { fileEntryId: entryId } } : undefined
     }
     const token = {
-      id: 'file:entry-1',
+      id: 'file:' + entryId,
       kind: 'file',
       label: filename,
       index: 0,
       textOffset: 0,
-      payload: { ext, size: 1024 }
+      payload: { ext, size }
     }
     const text = {
       type: 'text',
@@ -6461,6 +6471,125 @@ describe('ChatComposer', () => {
       await mocks.surfaceProps?.onSendDraft(draft)
     })
     expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+  })
+
+  const wavEntryId = '0fd40559-740b-4903-9267-ed3c9d57694e'
+  const entryHandle = { kind: 'entry', entryId: wavEntryId }
+  const pathHandle = { kind: 'path', path: '/tmp/clip.wav' }
+
+  function mockWavSize(size: number | Promise<number>) {
+    const fallback = ipcRequestMock.getMockImplementation()!
+    ipcRequestMock.mockImplementation(async (route, input) =>
+      route === 'file.get_metadata'
+        ? { kind: 'file', mime: 'audio/wav', size: await size, mtime: 0 }
+        : fallback(route, input)
+    )
+  }
+
+  it.each([
+    { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: undefined, handle: entryHandle },
+    { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: undefined, handle: entryHandle, inline: true },
+    { bytes: 39_321_577, entryId: null, snapshotSize: undefined, handle: pathHandle },
+    { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: 0, handle: entryHandle },
+    { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: 40_320_044, handle: undefined }
+  ])(
+    'keeps an edited Astra draft until the oversized WAV is removed ($bytes bytes, snapshot=$snapshotSize, inline=$inline)',
+    async ({ bytes, entryId, snapshotSize, handle, inline }) => {
+      mockWavSize(bytes)
+      const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', {
+        audio: true,
+        entryId,
+        snapshot: snapshotSize !== undefined,
+        url: inline ? 'data:audio/wav;base64,YQ==' : undefined,
+        size: snapshotSize
+      })
+      act(() => {
+        mocks.surfaceProps?.onTextChange(draft.text)
+      })
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft(draft)
+      })
+
+      expect(forkAndResend).not.toHaveBeenCalled()
+      expect(editMessage).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+      expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+      expect(mocks.surfaceProps?.text).toBe(draft.text)
+      expect(mocks.surfaceProps?.tokens).toContainEqual(
+        expect.objectContaining({ id: draft.tokens[0].id, label: 'clip.wav' })
+      )
+      if (handle) expect(ipcRequestMock).toHaveBeenCalledWith('file.get_metadata', handle)
+      else expect(ipcRequestMock).not.toHaveBeenCalledWith('file.get_metadata', expect.anything())
+
+      mocks.reconcileTokens.mockImplementationOnce(() => mocks.setFiles([]))
+      act(() => {
+        mocks.surfaceProps?.onTokensChange([])
+      })
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: draft.text, tokens: [] })
+      })
+      expect(forkAndResend.mock.calls[0]?.slice(0, 2)).toEqual(['old-turn', [{ type: 'text', text: draft.text }]])
+      expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    }
+  )
+
+  it.each([
+    { bytes: 1024, snapshot: false, original: 'aihubmix', save: false, lookup: true },
+    { bytes: 1024, snapshot: false, original: 'aihubmix', save: false, lookup: true, inline: true },
+    { bytes: 39_321_576, snapshot: false, original: 'aihubmix', save: false, lookup: true },
+    { bytes: 1024, snapshot: true, original: 'aihubmix', save: false, lookup: false },
+    { bytes: 40_320_044, snapshot: false, original: 'aihubmix', save: true, lookup: false },
+    { bytes: 40_320_044, snapshot: false, original: 'non-astra', save: false, lookup: false }
+  ])(
+    'allows retained WAV ($original, $bytes bytes, snapshot=$snapshot, save=$save, inline=$inline)',
+    async ({ bytes, snapshot, original, save, lookup, inline }) => {
+      mockWavSize(bytes)
+      const { forkAndResend, editMessage, draft, file } = await editRetainedMedia(original, {
+        audio: true,
+        entryId: wavEntryId,
+        snapshot,
+        url: inline ? 'data:audio/wav;base64,' + 'AAAA'.repeat(39_321_576 / 3 + 1) : undefined,
+        size: bytes
+      })
+      act(() => {
+        mocks.surfaceProps?.onTextChange(draft.text)
+      })
+      await act(async () => {
+        if (save) await mocks.surfaceProps?.editingState?.onSave?.(draft)
+        else await mocks.surfaceProps?.onSendDraft(draft)
+      })
+      expect(save ? editMessage : forkAndResend).toHaveBeenCalledTimes(1)
+      expect((save ? editMessage : forkAndResend).mock.calls[0]?.[1]).toMatchObject([
+        { type: 'text', text: draft.text },
+        file
+      ])
+      expect(save ? forkAndResend : editMessage).not.toHaveBeenCalled()
+      expect(toast.error).not.toHaveBeenCalled()
+      if (lookup) expect(ipcRequestMock).toHaveBeenCalledWith('file.get_metadata', entryHandle)
+      else expect(ipcRequestMock).not.toHaveBeenCalledWith('file.get_metadata', expect.anything())
+    }
+  )
+
+  it.each([1024, 40_320_044])('ignores a retained WAV size of %i after editing is cancelled', async (bytes) => {
+    const size = createDeferred<number>()
+    mockWavSize(size.promise)
+    const { forkAndResend, draft } = await editRetainedMedia('aihubmix', { audio: true, entryId: wavEntryId })
+    let pending: void | Promise<void>
+    act(() => {
+      pending = mocks.surfaceProps?.onSendDraft(draft)
+    })
+    expect(ipcRequestMock).toHaveBeenCalledWith('file.get_metadata', entryHandle)
+    act(() => {
+      mocks.surfaceProps?.editingState?.onCancel()
+    })
+    await act(async () => {
+      size.resolve(bytes)
+      await pending
+    })
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('saves retained AiHubMix Astra video in place without resending', async () => {
