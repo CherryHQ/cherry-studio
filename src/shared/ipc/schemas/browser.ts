@@ -118,6 +118,88 @@ export const BrowserDownloadApprovalRequestSchema = z.object({
   webContentsId: z.number().int().positive().optional()
 })
 
+export const BrowserExtensionActionStateSchema = z.object({
+  title: z.string(),
+  badgeText: z.string(),
+  badgeBgColor: z.string(),
+  badgeTextColor: z.string(),
+  enabled: z.boolean(),
+  popupUrl: z.string().optional(),
+  iconDataUrl: z.string().optional()
+})
+
+export const BrowserExtensionPermissionsSchema = z.object({
+  apis: z.array(z.string()),
+  hosts: z.array(z.string())
+})
+
+export const BrowserExtensionSummarySchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  version: z.string(),
+  enabled: z.boolean(),
+  permissions: BrowserExtensionPermissionsSchema,
+  action: BrowserExtensionActionStateSchema
+})
+
+export const BrowserCredentialSummarySchema = z.object({
+  id: z.string().min(1),
+  origin: z.string().min(1),
+  username: z.string(),
+  displayName: z.string().optional(),
+  createdAt: z.number(),
+  lastUsedAt: z.number().optional(),
+  blockedByUser: z.boolean()
+})
+
+export const BrowserPasswordSavePromptSchema = z.object({
+  promptId: z.string().min(1),
+  webviewId: z.number().int().positive(),
+  origin: z.string().min(1),
+  username: z.string(),
+  isUpdate: z.boolean()
+})
+
+export const BrowserAutofillBoundsSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number()
+})
+
+export const BrowserAutofillSuggestionItemSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  sublabel: z.string().optional(),
+  credentialId: z.string().optional()
+})
+
+export const BrowserAutofillSuggestionRequestSchema = z.object({
+  requestId: z.string().min(1),
+  webviewId: z.number().int().positive(),
+  frameId: z.number().int(),
+  processId: z.number().int().optional(),
+  origin: z.string().min(1),
+  bounds: BrowserAutofillBoundsSchema,
+  kind: z.enum(['username', 'password']),
+  items: z.array(BrowserAutofillSuggestionItemSchema)
+})
+
+export const BrowserPasswordImportResultSchema = z.object({
+  cancelled: z.boolean(),
+  imported: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative()
+})
+
+export const BrowserCredentialApprovalRequestSchema = z.object({
+  approvalId: z.string().min(1),
+  webviewId: z.number().int().positive(),
+  origin: z.string().min(1),
+  username: z.string().optional(),
+  credentialId: z.string().min(1)
+})
+
 export type BrowserSecurityState = z.infer<typeof BrowserSecurityStateSchema>
 export type BrowserDownloadSummary = z.infer<typeof BrowserDownloadSummarySchema>
 export type BrowserHistoryItem = z.infer<typeof BrowserHistoryItemSchema>
@@ -129,6 +211,16 @@ export type BrowserSitePermissionItem = z.infer<typeof BrowserSitePermissionItem
 export type BrowserSitePermissionsSummary = z.infer<typeof BrowserSitePermissionsSummarySchema>
 export type BrowserPermissionPrompt = z.infer<typeof BrowserPermissionPromptSchema>
 export type BrowserDownloadApprovalRequest = z.infer<typeof BrowserDownloadApprovalRequestSchema>
+export type BrowserExtensionActionState = z.infer<typeof BrowserExtensionActionStateSchema>
+export type BrowserExtensionPermissions = z.infer<typeof BrowserExtensionPermissionsSchema>
+export type BrowserExtensionSummary = z.infer<typeof BrowserExtensionSummarySchema>
+export type BrowserCredentialSummary = z.infer<typeof BrowserCredentialSummarySchema>
+export type BrowserPasswordSavePrompt = z.infer<typeof BrowserPasswordSavePromptSchema>
+export type BrowserAutofillBounds = z.infer<typeof BrowserAutofillBoundsSchema>
+export type BrowserAutofillSuggestionItem = z.infer<typeof BrowserAutofillSuggestionItemSchema>
+export type BrowserAutofillSuggestionRequest = z.infer<typeof BrowserAutofillSuggestionRequestSchema>
+export type BrowserPasswordImportResult = z.infer<typeof BrowserPasswordImportResultSchema>
+export type BrowserCredentialApprovalRequest = z.infer<typeof BrowserCredentialApprovalRequestSchema>
 
 export const browserRequestSchemas = {
   'browser.import.sources': defineRoute({ input: z.void(), output: z.array(BrowserImportSourceSchema) }),
@@ -259,6 +351,135 @@ export const browserRequestSchemas = {
       limit: z.number().int().min(1).max(50).optional()
     }),
     output: z.array(BrowserHistoryItemSchema)
+  }),
+  'browser.extensions.list': defineRoute({
+    input: z.strictObject({ webviewId: z.number().int().positive().optional() }),
+    output: z.strictObject({
+      supported: z.boolean(),
+      cleanMode: z.boolean(),
+      extensions: z.array(BrowserExtensionSummarySchema)
+    })
+  }),
+  'browser.extensions.set_clean_mode': defineRoute({
+    input: z.strictObject({ active: z.boolean() }),
+    output: z.strictObject({ cleanMode: z.boolean() })
+  }),
+  'browser.extensions.register_shell_tab': defineRoute({
+    input: z.strictObject({ shellTabId: z.string().min(1), webviewId: z.number().int().positive() }),
+    output: z.void()
+  }),
+  'browser.extensions.install_unpacked': defineRoute({
+    input: z.strictObject({ dirPath: z.string().min(1).optional() }),
+    output: z.strictObject({
+      cancelled: z.boolean().optional(),
+      extension: BrowserExtensionSummarySchema.optional()
+    })
+  }),
+  'browser.extensions.install_crx': defineRoute({
+    input: z.strictObject({ crxPath: z.string().min(1).optional() }),
+    output: z.strictObject({
+      cancelled: z.boolean().optional(),
+      extension: BrowserExtensionSummarySchema.optional()
+    })
+  }),
+  'browser.extensions.set_enabled': defineRoute({
+    input: z.strictObject({ extensionId: z.string().min(1), enabled: z.boolean() }),
+    output: z.strictObject({ enabled: z.boolean() })
+  }),
+  'browser.extensions.remove': defineRoute({
+    input: z.strictObject({ extensionId: z.string().min(1) }),
+    output: z.strictObject({ removed: z.boolean() })
+  }),
+  'browser.extensions.trigger_action': defineRoute({
+    input: z.strictObject({
+      extensionId: z.string().min(1),
+      webviewId: z.number().int().positive()
+    }),
+    output: z.strictObject({ popupUrl: z.string().optional() })
+  }),
+  'browser.extensions.tab_active': defineRoute({
+    input: z.strictObject({
+      webviewId: z.number().int().positive(),
+      index: z.number().int().nonnegative().optional()
+    }),
+    output: z.void()
+  }),
+  'browser.passwords.list': defineRoute({
+    input: z.strictObject({
+      origin: z.string().optional()
+    }),
+    output: z.strictObject({
+      supported: z.boolean(),
+      credentials: z.array(BrowserCredentialSummarySchema)
+    })
+  }),
+  'browser.passwords.save': defineRoute({
+    input: z.strictObject({
+      origin: z.string().min(1),
+      username: z.string(),
+      password: z.string().min(1),
+      displayName: z.string().optional()
+    }),
+    output: BrowserCredentialSummarySchema
+  }),
+  'browser.passwords.remove': defineRoute({
+    input: z.strictObject({
+      id: z.string().min(1)
+    }),
+    output: z.strictObject({
+      removed: z.boolean()
+    })
+  }),
+  'browser.passwords.reveal': defineRoute({
+    input: z.strictObject({
+      id: z.string().min(1)
+    }),
+    output: z.strictObject({
+      password: z.string().nullable(),
+      denied: z.boolean().optional(),
+      reauthUnavailable: z.boolean().optional()
+    })
+  }),
+  'browser.passwords.approvals.list': defineRoute({
+    input: z.void(),
+    output: z.array(BrowserCredentialApprovalRequestSchema)
+  }),
+  'browser.passwords.approvals.respond': defineRoute({
+    input: z.strictObject({ approvalId: z.string().min(1), approved: z.boolean() }),
+    output: z.strictObject({ handled: z.boolean() })
+  }),
+  'browser.passwords.generate': defineRoute({
+    input: z.strictObject({
+      length: z.number().int().min(12).max(64).optional()
+    }),
+    output: z.strictObject({
+      password: z.string()
+    })
+  }),
+  'browser.passwords.import_csv': defineRoute({
+    input: z.strictObject({
+      csvPath: z.string().min(1).optional()
+    }),
+    output: BrowserPasswordImportResultSchema
+  }),
+  'browser.passwords.save_prompt.respond': defineRoute({
+    input: z.strictObject({
+      promptId: z.string().min(1),
+      action: z.enum(['accept', 'reject', 'never'])
+    }),
+    output: z.strictObject({
+      handled: z.boolean()
+    })
+  }),
+  'browser.passwords.autofill.respond': defineRoute({
+    input: z.strictObject({
+      requestId: z.string().min(1),
+      action: z.enum(['select', 'dismiss']),
+      itemId: z.string().min(1).optional()
+    }),
+    output: z.strictObject({
+      handled: z.boolean()
+    })
   })
 }
 
@@ -292,6 +513,32 @@ export type BrowserEventSchemas = {
   }
   'browser.permissions.prompt': BrowserPermissionPrompt
   'browser.permissions.prompt_cleared': {
+    requestId: string
+    webviewId: number
+  }
+  'browser.extensions.updated': {
+    extensions: BrowserExtensionSummary[]
+    webviewId?: number
+    cleanMode: boolean
+  }
+  'browser.tab.action': {
+    action: 'close' | 'activate'
+    webviewId: number
+    shellTabId?: string
+    sessionId?: string
+    scope?: 'agent' | 'topic'
+    pageId?: string
+  }
+  'browser.passwords.approvals_changed': {
+    approvals: BrowserCredentialApprovalRequest[]
+  }
+  'browser.passwords.save_prompt': BrowserPasswordSavePrompt
+  'browser.passwords.save_prompt_cleared': {
+    promptId: string
+    webviewId: number
+  }
+  'browser.passwords.autofill_suggestions': BrowserAutofillSuggestionRequest
+  'browser.passwords.autofill_suggestions_cleared': {
     requestId: string
     webviewId: number
   }

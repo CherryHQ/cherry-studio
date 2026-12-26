@@ -120,4 +120,101 @@ describe('Browser Use securityState guards', () => {
     expect(wrongPartRes.isError).toBe(true)
     expect(JSON.parse((wrongPartRes.content[0] as { text: string }).text).error).toBe('not_allowed')
   })
+
+  it('routes automation listSavedCredentials and approval-gated fillCredential, and blocks evaluate while populated', async () => {
+    const { guest, mock } = createGuest(21)
+    let populated = false
+    Object.assign(mock, {
+      session: session.fromPartition('persist:agent-browser'),
+      getURL: () => 'https://app.example.com/login',
+      getSecurityState: vi.fn(() => ({
+        level: 'secure',
+        schemeIsCryptographic: true,
+        certStatus: [],
+        displayedMixedContent: false,
+        ranMixedContent: false,
+        maliciousContentStatus: 'none'
+      }))
+    })
+    const browserSession = {
+      guest,
+      pendingDialog: undefined,
+      takeEvents: () => ({}),
+      run: async <T>(fn: () => Promise<T>) => fn()
+    }
+    const passwordManager = {
+      isSupported: true,
+      listSummaries: vi.fn(async () => ({
+        supported: true,
+        credentials: [
+          {
+            id: 'cred-1',
+            origin: 'https://app.example.com',
+            username: 'alice',
+            createdAt: 100,
+            blockedByUser: false,
+            password: 'NEVER_EXPOSED_SECRET'
+          }
+        ]
+      })),
+      fillSavedCredentialForAgent: vi.fn(async () => {
+        populated = true
+        return { filled: true }
+      }),
+      isGuestCredentialPopulated: vi.fn(() => populated)
+    }
+    const requestCredentialApproval = vi.fn(async () => true)
+    const controller = {
+      getSession: vi.fn(async () => ({ tabId: 'tab-1', session: browserSession })),
+      takeNewTabId: vi.fn(async () => undefined),
+      execute: vi.fn(async () => 'ok'),
+      getPasswordManager: () => passwordManager,
+      requestCredentialApproval
+    } as unknown as BrowserController
+
+    const listed = await executeBrowserOperation(
+      controller,
+      'listSavedCredentials',
+      {},
+      'tab-1',
+      new AbortController().signal
+    )
+    expect(listed.value).toEqual({
+      supported: true,
+      credentials: [{ id: 'cred-1', origin: 'https://app.example.com', username: 'alice', createdAt: 100 }]
+    })
+    expect(JSON.stringify(listed.value)).not.toContain('NEVER_EXPOSED_SECRET')
+
+    // Denied approval rejects fail-closed with approval_required.
+    requestCredentialApproval.mockResolvedValueOnce(false)
+    await expect(
+      executeBrowserOperation(
+        controller,
+        'fillCredential',
+        { credentialId: 'cred-1' },
+        'tab-1',
+        new AbortController().signal
+      )
+    ).rejects.toThrow('approval_required')
+    expect(passwordManager.fillSavedCredentialForAgent).not.toHaveBeenCalled()
+
+    // Approved fill succeeds and then blocks evaluate on the credential-populated guest (P2).
+    const filled = await executeBrowserOperation(
+      controller,
+      'fillCredential',
+      { credentialId: 'cred-1', submit: true },
+      'tab-1',
+      new AbortController().signal
+    )
+    expect(filled.value).toEqual({ filled: true })
+    await expect(
+      executeBrowserOperation(
+        controller,
+        'evaluate',
+        { code: 'document.cookie' },
+        'tab-1',
+        new AbortController().signal
+      )
+    ).rejects.toThrow('not_allowed')
+  })
 })

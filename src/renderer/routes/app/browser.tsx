@@ -6,9 +6,17 @@ import { normalizeBrowserEntryUrl } from '@shared/utils/browserUrl'
 export const Route = createFileRoute('/app/browser')({
   validateSearch: (search): { url?: string } => {
     // TanStack merges validated search into raw params, so absence must override the raw URL.
-    if (typeof search.url !== 'string' || !search.url.trim()) return { url: undefined }
+    const trimmed = typeof search.url === 'string' ? search.url.trim() : ''
+    if (!trimmed) return { url: undefined }
+    if (trimmed === 'about:blank') return { url: 'about:blank' }
+    if (/^chrome-extension:\/\//i.test(trimmed)) {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol === 'chrome-extension:' && parsed.hostname) {
+        return { url: parsed.toString() }
+      }
+    }
     return {
-      url: search.url === 'about:blank' ? 'about:blank' : normalizeBrowserEntryUrl(search.url)
+      url: normalizeBrowserEntryUrl(trimmed)
     }
   },
   component: BrowserRoute
