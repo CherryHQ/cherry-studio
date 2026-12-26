@@ -12,6 +12,7 @@ import { CircleSlash, GripVertical, ListFilter, Star, Settings2 } from 'lucide-r
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEventHandler,
+  type PointerEventHandler,
   type ReactNode,
   startTransition,
   useCallback,
@@ -99,6 +100,12 @@ function getLeadingPinnedSectionHeight(items: readonly FlatListItem[]): number {
 
 const estimateModelSelectorItemSize = () => ITEM_HEIGHT
 type ModelSelectorScrollAlign = NonNullable<Parameters<DynamicVirtualListRef['scrollToIndex']>[1]>['align']
+
+type PointerPoint = { x: number; y: number }
+
+function isSamePointerPoint(pointer: PointerPoint | null, clientX: number, clientY: number) {
+  return pointer !== null && Math.abs(pointer.x - clientX) < 1 && Math.abs(pointer.y - clientY) < 1
+}
 
 function getModelSelectorOptionDomId(listboxId: string, itemKey: string) {
   return `${listboxId}-option-${encodeURIComponent(itemKey)}`
@@ -602,10 +609,12 @@ export function ModelSelector(props: ModelSelectorProps) {
   const [searchText, setSearchText] = useState('')
   const deferredSearchText = useDeferredValue(searchText)
   const [focusedItemKey, _setFocusedItemKey] = useState('')
+  const focusedItemKeyRef = useRef('')
   const [hasActivatedLazyData, setHasActivatedLazyData] = useState(openProp === true && mountStrategy === 'lazy-keep')
   // 用 startTransition 包裹：滚动时虚拟列表内部可能已进入 layout lifecycle（flushSync），
   // 此时 onMouseEnter 同步 setState 会与之冲突，转为 transition 避免竞争。
   const setFocusedItemKey = useCallback((key: string) => {
+    focusedItemKeyRef.current = key
     startTransition(() => _setFocusedItemKey(key))
   }, [])
   const inputRef = useRef<HTMLInputElement>(null)
@@ -634,7 +643,9 @@ export function ModelSelector(props: ModelSelectorProps) {
   const isScrollingRef = useRef(false)
   const scrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
+  const lastPointerRef = useRef<PointerPoint | null>(null)
+  const programmaticScrollPointerRef = useRef<PointerPoint | null>(null)
+  const pendingProgrammaticScrollTopRef = useRef<number | null>(null)
   const isProgrammaticScrollRef = useRef(false)
   const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const shouldSyncPointerOnScrollIdleRef = useRef(false)
@@ -645,7 +656,13 @@ export function ModelSelector(props: ModelSelectorProps) {
     isProgrammaticScrollRef.current = false
   }, [])
 
-  const markProgrammaticScroll = useCallback(() => {
+  const cancelProgrammaticScroll = useCallback(() => {
+    clearProgrammaticScroll()
+    programmaticScrollPointerRef.current = null
+    pendingProgrammaticScrollTopRef.current = null
+  }, [clearProgrammaticScroll])
+
+  const renewProgrammaticScroll = useCallback(() => {
     clearProgrammaticScroll()
     isProgrammaticScrollRef.current = true
     shouldSyncPointerOnScrollIdleRef.current = false
@@ -659,15 +676,21 @@ export function ModelSelector(props: ModelSelectorProps) {
     shouldSyncPointerOnScrollIdleRef.current = false
   }, [])
 
+  const markProgrammaticScroll = useCallback(() => {
+    endScroll()
+    programmaticScrollPointerRef.current = lastPointerRef.current
+    renewProgrammaticScroll()
+  }, [endScroll, renewProgrammaticScroll])
+
   const resetScroll = useCallback(() => {
     endScroll()
-    clearProgrammaticScroll()
+    cancelProgrammaticScroll()
     lastPointerRef.current = null
     if (focusScrollFrameRef.current !== null) {
       window.cancelAnimationFrame(focusScrollFrameRef.current)
       focusScrollFrameRef.current = null
     }
-  }, [clearProgrammaticScroll, endScroll])
+  }, [cancelProgrammaticScroll, endScroll])
 
   useEffect(() => {
     return () => {
@@ -846,14 +869,39 @@ export function ModelSelector(props: ModelSelectorProps) {
     return [...new Set([focusedListItemIndex, draggedIndex, targetIndex].filter((index) => index >= 0))]
   }, [focusedListItemIndex, draggedIndex, targetIndex])
 
+  const runProgrammaticScroll = useCallback(
+    (scroll: (scrollEl: HTMLElement | null) => void) => {
+      const scrollEl = virtualList?.scrollElement?.() ?? null
+      const prevScrollTop = scrollEl?.scrollTop
+      const wasScrolling = isScrollingRef.current
+      const hadPending = pendingProgrammaticScrollTopRef.current !== null
+      markProgrammaticScroll()
+      scroll(scrollEl)
+      if (!scrollEl) return
+      if (scrollEl.scrollTop === prevScrollTop) {
+        if (!wasScrolling && !hadPending) cancelProgrammaticScroll()
+      } else if (!isScrollingRef.current) {
+        // The scroll event can arrive after the initial idle window.
+        pendingProgrammaticScrollTopRef.current = scrollEl.scrollTop
+      }
+    },
+    [cancelProgrammaticScroll, markProgrammaticScroll, virtualList]
+  )
+
+  const scrollToItem = useCallback(
+    (index: number, align: ModelSelectorScrollAlign) => {
+      runProgrammaticScroll(() => virtualList?.scrollToIndex(index, { align }))
+    },
+    [runProgrammaticScroll, virtualList]
+  )
+
   const revealPin = useCallback(
     (id: UniqueModelId) => {
       const index = pinnedIndexes.get(id)
       if (index === undefined) return
-      markProgrammaticScroll()
-      virtualList?.scrollToIndex(index, { align: 'auto' })
+      scrollToItem(index, 'auto')
     },
-    [markProgrammaticScroll, pinnedIndexes, virtualList]
+    [pinnedIndexes, scrollToItem]
   )
 
   const handleDragStart = useCallback(
@@ -954,12 +1002,11 @@ export function ModelSelector(props: ModelSelectorProps) {
         markProgrammaticScroll()
         focusScrollFrameRef.current = window.requestAnimationFrame(() => {
           focusScrollFrameRef.current = null
-          markProgrammaticScroll()
-          virtualList?.scrollToIndex(index, { align })
+          scrollToItem(index, align)
         })
       }
     },
-    [markProgrammaticScroll, setFocusedItemKey, virtualList]
+    [markProgrammaticScroll, scrollToItem, setFocusedItemKey]
   )
 
   const focusItemBeforePaint = useCallback(
@@ -972,10 +1019,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         window.cancelAnimationFrame(focusScrollFrameRef.current)
         focusScrollFrameRef.current = null
       }
-      markProgrammaticScroll()
-      virtualList?.scrollToIndex(index, { align })
+      scrollToItem(index, align)
     },
-    [markProgrammaticScroll, setFocusedItemKey, virtualList]
+    [scrollToItem, setFocusedItemKey]
   )
 
   const handleSelectItem = useCallback(
@@ -1157,6 +1203,15 @@ export function ModelSelector(props: ModelSelectorProps) {
     [virtualList]
   )
 
+  const resolveTargetNavigableItemKey = useCallback((container: HTMLElement, target: EventTarget) => {
+    if (!(target instanceof Element) || !container.contains(target)) return null
+    const row = target.closest<HTMLElement>('[data-model-selector-item-key]')
+    if (!row || !container.contains(row)) return null
+    const key = row.dataset.modelSelectorItemKey
+    if (!key || key === focusedItemKeyRef.current) return null
+    return navigableItemsRef.current.some((item) => item.key === key) ? key : null
+  }, [])
+
   const resolvePointerNavigableItem = useCallback((): ModelSelectorNavigableItem | null => {
     const scrollEl = virtualList?.scrollElement?.()
     if (!scrollEl) return null
@@ -1181,9 +1236,44 @@ export function ModelSelector(props: ModelSelectorProps) {
     return isListItemIndexVisible(index) ? item : null
   }, [isListItemIndexVisible, virtualList])
 
+  const handleListboxPointerMove: PointerEventHandler<HTMLDivElement> = ({
+    clientX,
+    clientY,
+    currentTarget,
+    target
+  }) => {
+    if (isDraggingPinned) {
+      lastPointerRef.current = { x: clientX, y: clientY }
+      return
+    }
+    const prevPointer = lastPointerRef.current
+    const suppressedPointer = programmaticScrollPointerRef.current
+    const hasProgrammaticGuard = isProgrammaticScrollRef.current || pendingProgrammaticScrollTopRef.current !== null
+    if (suppressedPointer !== null) {
+      if (isSamePointerPoint(suppressedPointer, clientX, clientY)) return
+    } else if (!hasProgrammaticGuard && isSamePointerPoint(prevPointer, clientX, clientY)) {
+      return
+    }
+
+    lastPointerRef.current = { x: clientX, y: clientY }
+    if (suppressedPointer !== null || hasProgrammaticGuard) cancelProgrammaticScroll()
+    if (isScrollingRef.current) {
+      shouldSyncPointerOnScrollIdleRef.current = true
+      return
+    }
+    const key = resolveTargetNavigableItemKey(currentTarget, target)
+    if (key) setFocusedItemKey(key)
+  }
+
   const handleListScroll = useCallback(() => {
     isScrollingRef.current = true
-    if (!isProgrammaticScrollRef.current) {
+    const pendingTop = pendingProgrammaticScrollTopRef.current
+    const top = virtualList?.scrollElement?.()?.scrollTop
+    const matchesPending = pendingTop !== null && top !== undefined && Math.abs(top - pendingTop) <= 1
+    if (isProgrammaticScrollRef.current || matchesPending) {
+      pendingProgrammaticScrollTopRef.current = null
+      renewProgrammaticScroll()
+    } else {
       needsFocusScrollRef.current = false
       shouldSyncPointerOnScrollIdleRef.current = true
     }
@@ -1195,7 +1285,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       const hoveredItem = resolvePointerNavigableItem()
       if (hoveredItem) setFocusedItemKey(hoveredItem.key)
     }, SCROLL_IDLE_MS)
-  }, [endScroll, resolvePointerNavigableItem, setFocusedItemKey])
+  }, [endScroll, renewProgrammaticScroll, resolvePointerNavigableItem, setFocusedItemKey, virtualList])
 
   const handleKeyboardSelectItem = useCallback(
     (item: ModelSelectorNavigableItem) => {
@@ -1203,6 +1293,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         endScroll()
         const pointerItem = resolvePointerNavigableItem()
         if (pointerItem) {
+          focusedItemKeyRef.current = pointerItem.key
           _setFocusedItemKey(pointerItem.key)
           handleSelectItem(pointerItem)
           return
@@ -1367,11 +1458,10 @@ export function ModelSelector(props: ModelSelectorProps) {
         ? Math.max(0, nextVirtualRow.start - anchor.anchorViewportOffset)
         : Math.max(0, anchor.scrollTopBefore + heightDelta)
 
-    markProgrammaticScroll()
-    scrollEl.scrollTo({ top: targetScrollTop, behavior: 'auto' })
+    runProgrammaticScroll((el) => el?.scrollTo({ top: targetScrollTop, behavior: 'auto' }))
     setFocusedItemKey(anchor.anchorKey)
     pinScrollAnchorRef.current = null
-  }, [listItems, markProgrammaticScroll, open, setFocusedItemKey, virtualList])
+  }, [listItems, open, runProgrammaticScroll, setFocusedItemKey, virtualList])
 
   const rowRenderer = useCallback(
     (item: FlatListItem, index: number, detailPortalContainer?: SelectorLayout['portalContainer']) => {
@@ -1408,9 +1498,23 @@ export function ModelSelector(props: ModelSelectorProps) {
 
       const handleMouseEnter: MouseEventHandler<HTMLDivElement> = ({ clientX, clientY }) => {
         if (isDraggingPinned) return
-        if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
-        // 滚动期间延迟同步焦点，避免与 virtualizer flushSync 竞争。
-        if (!isScrollingRef.current) setFocusedItemKey(item.key)
+        const hasCoords = clientX !== 0 || clientY !== 0
+        const pointer = programmaticScrollPointerRef.current
+        // Chromium may dispatch mouseenter under a stationary pointer even after scroll idle.
+        if (pointer && (!hasCoords || isSamePointerPoint(pointer, clientX, clientY))) return
+        if (hasCoords) lastPointerRef.current = { x: clientX, y: clientY }
+        if (isScrollingRef.current) {
+          if (pointer !== null) {
+            cancelProgrammaticScroll()
+            shouldSyncPointerOnScrollIdleRef.current = true
+          }
+          return
+        }
+        if (pointer === null && (isProgrammaticScrollRef.current || pendingProgrammaticScrollTopRef.current !== null)) {
+          return
+        }
+        if (pointer !== null) cancelProgrammaticScroll()
+        setFocusedItemKey(item.key)
       }
 
       if (item.type === 'action') {
@@ -1487,6 +1591,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     },
     [
       canReorderPinned,
+      cancelProgrammaticScroll,
       draggedIndex,
       targetIndex,
       isDraggingPinned,
@@ -1607,7 +1712,10 @@ export function ModelSelector(props: ModelSelectorProps) {
           handleDragStart={handleDragStart}
           handleDragMove={handleDragMove}
           handleDragEnd={handleDragEnd}
-          clearProgrammaticScroll={clearProgrammaticScroll}
+          isDraggingPinned={isDraggingPinned}
+          cancelProgrammaticScroll={cancelProgrammaticScroll}
+          onListboxPointerMove={handleListboxPointerMove}
+          programmaticScrollPointerRef={programmaticScrollPointerRef}
           lastPointerRef={lastPointerRef}
           rowRenderer={rowRenderer}
         />
@@ -1698,7 +1806,10 @@ function ModelSelectorListBody({
   handleDragStart,
   handleDragMove,
   handleDragEnd,
-  clearProgrammaticScroll,
+  isDraggingPinned,
+  cancelProgrammaticScroll,
+  onListboxPointerMove,
+  programmaticScrollPointerRef,
   lastPointerRef,
   rowRenderer
 }: {
@@ -1722,8 +1833,11 @@ function ModelSelectorListBody({
   handleDragStart: (event: DragStartEvent) => void
   handleDragMove: (event: DragMoveEvent) => void
   handleDragEnd: (event: DragEndEvent) => void
-  clearProgrammaticScroll: () => void
-  lastPointerRef: React.RefObject<{ x: number; y: number } | null>
+  isDraggingPinned: boolean
+  cancelProgrammaticScroll: () => void
+  onListboxPointerMove: PointerEventHandler<HTMLDivElement>
+  programmaticScrollPointerRef: React.RefObject<PointerPoint | null>
+  lastPointerRef: React.RefObject<PointerPoint | null>
   rowRenderer: (
     item: FlatListItem,
     index: number,
@@ -1739,15 +1853,17 @@ function ModelSelectorListBody({
       id={listboxId}
       className="py-1"
       role="listbox"
-      onPointerMove={({ clientX, clientY }) => {
-        lastPointerRef.current = { x: clientX, y: clientY }
+      onPointerEnter={({ clientX, clientY }) => {
+        if (!isDraggingPinned && (clientX || clientY)) lastPointerRef.current = { x: clientX, y: clientY }
       }}
+      onPointerMove={onListboxPointerMove}
       onPointerLeave={() => {
         lastPointerRef.current = null
+        programmaticScrollPointerRef.current = null
       }}
-      onPointerDown={clearProgrammaticScroll}
+      onPointerDown={cancelProgrammaticScroll}
       onWheel={({ clientX, clientY }) => {
-        clearProgrammaticScroll()
+        cancelProgrammaticScroll()
         if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
       }}
       aria-multiselectable={multiple && multiSelectMode}
