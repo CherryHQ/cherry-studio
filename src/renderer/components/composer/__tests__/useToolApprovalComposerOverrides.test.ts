@@ -256,4 +256,25 @@ describe('AskUserQuestion draft settlement', () => {
     expect(readAskUserQuestionDraftCache('approval-ask')).toEqual(draft)
     expect(readAskUserQuestionDraftCache('approval-other')).toEqual(draft)
   })
+
+  it('routes AskUserQuestion tool calls carrying explicit permission options to permission approval instead of question composer', () => {
+    const permissionEncodedAsk = makeAskUserQuestionPart({
+      approval: { id: 'approval-perm-ask' },
+      callProviderMetadata: {
+        cherry: {
+          approval: {
+            options: [{ optionId: 'allow_once', decision: 'accept', label: 'allow_once', name: 'Allow once' }]
+          }
+        }
+      }
+    })
+    const { result } = renderHook(() =>
+      useToolApprovalComposerOverrides({
+        persistedPartsByMessageId: {},
+        partsByMessageId: { 'message-1': [permissionEncodedAsk] },
+        onRespond: vi.fn()
+      })
+    )
+    expect(result.current.map((override) => override.id)).toEqual(['tool-permission:approval-perm-ask'])
+  })
 })

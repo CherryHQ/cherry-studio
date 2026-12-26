@@ -23,6 +23,7 @@ import {
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import type { ProviderDisplayMetadata, ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { applyMoves, insertManyWithOrderKey, insertWithOrderKey } from '@data/services/utils/orderKey'
 import {
@@ -36,6 +37,7 @@ import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/e
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateProviderDto, ListProvidersQuery, UpdateProviderDto } from '@shared/data/api/schemas/providers'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import type { FileEntryId } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
 import type {
   ApiKeyEntry,
@@ -278,7 +280,11 @@ function projectEndpointConfigOverrides(
 /**
  * Convert database row to Provider entity
  */
-function rowToRuntimeProvider(row: UserProviderRow, metadata?: ProviderDisplayMetadata): Provider {
+function rowToRuntimeProvider(
+  row: UserProviderRow,
+  metadata?: ProviderDisplayMetadata,
+  preloadedLogoFileId?: FileEntryId | null
+): Provider {
   const providerRegistryService = getDataService('ProviderRegistryService')
   const presetMetadata =
     metadata ?? providerRegistryService.getProviderDisplayMetadata(row.providerId, row.presetProviderId)
@@ -304,7 +310,10 @@ function rowToRuntimeProvider(row: UserProviderRow, metadata?: ProviderDisplayMe
   // slot → no lookup. A present id is never dangling (the ref row's
   // `file_entry_id` FK is `on delete cascade`), so letting `getUrl` throw
   // surfaces a real invariant break instead of swallowing it.
-  const logoFileId = getSingleFileRefId(providerLogoFileRefTable, row.providerId)
+  const logoFileId =
+    preloadedLogoFileId !== undefined
+      ? preloadedLogoFileId
+      : getSingleFileRefId(providerLogoFileRefTable, row.providerId)
 
   return {
     id: row.providerId,
@@ -370,20 +379,26 @@ class ProviderService {
       conditions.push(eq(userProviderTable.isEnabled, query.enabled))
     }
 
+    const baseQuery = db
+      .select({
+        provider: userProviderTable,
+        logoFileId: providerLogoFileRefTable.fileEntryId
+      })
+      .from(userProviderTable)
+      .leftJoin(providerLogoFileRefTable, eq(providerLogoFileRefTable.sourceId, userProviderTable.providerId))
+
     const rows =
       conditions.length > 0
-        ? db
-            .select()
-            .from(userProviderTable)
+        ? baseQuery
             .where(and(...conditions))
             .orderBy(asc(userProviderTable.orderKey))
             .all()
-        : db.select().from(userProviderTable).orderBy(asc(userProviderTable.orderKey)).all()
+        : baseQuery.orderBy(asc(userProviderTable.orderKey)).all()
 
     const providers: Provider[] = []
-    for (const row of rows) {
-      const metadata = getAvailableProviderMetadata(row)
-      if (metadata) providers.push(rowToRuntimeProvider(row, metadata))
+    for (const { provider, logoFileId } of rows) {
+      const metadata = getAvailableProviderMetadata(provider)
+      if (metadata) providers.push(rowToRuntimeProvider(provider, metadata, logoFileId ?? null))
     }
     return providers
   }
@@ -462,11 +477,20 @@ class ProviderService {
    */
   getByProviderId(providerId: string): Provider {
     const db = application.get('DbService').getDb()
-    const [row] = db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).limit(1).all()
+    const [result] = db
+      .select({
+        provider: userProviderTable,
+        logoFileId: providerLogoFileRefTable.fileEntryId
+      })
+      .from(userProviderTable)
+      .leftJoin(providerLogoFileRefTable, eq(providerLogoFileRefTable.sourceId, userProviderTable.providerId))
+      .where(eq(userProviderTable.providerId, providerId))
+      .limit(1)
+      .all()
 
-    assertProviderAvailable(row, providerId)
+    assertProviderAvailable(result?.provider, providerId)
 
-    return rowToRuntimeProvider(row)
+    return rowToRuntimeProvider(result.provider, undefined, result.logoFileId ?? null)
   }
 
   /**
@@ -967,11 +991,8 @@ class ProviderService {
         .all()
 
       providerModelIds.push(...models.map((model) => model.id))
-      pinService.purgeForEntitiesTx(
-        tx,
-        'model',
-        models.map((model) => model.id)
-      )
+      pinService.purgeForEntitiesTx(tx, 'model', providerModelIds)
+      pluginStorageService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       // Read affected session overrides before the provider-row delete: the FK
       // cascade clears agent_session.model (via user_model) inside this same tx.
       affectedSessionIds = [

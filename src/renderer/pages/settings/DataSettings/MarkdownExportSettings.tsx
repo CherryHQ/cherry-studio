@@ -12,6 +12,7 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { ipcApi } from '@renderer/ipc'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
 
@@ -44,7 +45,7 @@ const MarkdownExportSettings: FC = () => {
   )
 
   const handleSelectFolder = async () => {
-    const path = await window.api.file.selectFolder()
+    const path = await ipcApi.request('file.select_folder', {})
     if (path) {
       void setmarkdownExportPath(path)
     }

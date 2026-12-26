@@ -19,13 +19,17 @@
 import { and, asc, eq } from 'drizzle-orm'
 
 import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { groupTable } from '@data/db/schemas/group'
+import { topicTable } from '@data/db/schemas/topic'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateGroupDto, UpdateGroupDto } from '@shared/data/api/schemas/groups'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { EntityType } from '@shared/data/types/entityType'
 import type { Group } from '@shared/data/types/group'
 
@@ -46,6 +50,51 @@ function rowToGroup(row: GroupRow): Group {
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
   }
+}
+
+function notifyGroupChange(
+  entityType: EntityType | undefined,
+  groupIds: readonly string[],
+  kind: 'membership' | 'projection' | 'order',
+  deleted = false,
+  affectedMemberIds: readonly string[] = []
+): void {
+  if (groupIds.length === 0) return
+
+  const uniqueIds = [...new Set(groupIds)]
+  const effects: DataApiDataChangeEffect[] = [
+    kind === 'order'
+      ? { endpoint: '/groups', kind: 'order', dimension: 'orderKey', entityIds: uniqueIds }
+      : { endpoint: '/groups', kind, entityIds: uniqueIds },
+    { endpoint: '/groups/:id', entityIds: uniqueIds }
+  ]
+
+  if (deleted) {
+    const memberIds = [...new Set(affectedMemberIds)]
+    if (entityType === 'topic') {
+      effects.push(
+        memberIds.length > 0
+          ? { endpoint: '/topics', kind: 'projection', entityIds: memberIds }
+          : { endpoint: '/topics', kind: 'projection' }
+      )
+      if (memberIds.length > 0) {
+        effects.push({ endpoint: '/topics/:id', entityIds: memberIds })
+      }
+    } else if (entityType === 'session') {
+      effects.push(
+        memberIds.length > 0
+          ? { endpoint: '/agent-sessions', kind: 'projection', entityIds: memberIds }
+          : { endpoint: '/agent-sessions', kind: 'projection' }
+      )
+      if (memberIds.length > 0) {
+        effects.push({ endpoint: '/agent-sessions/:sessionId', entityIds: memberIds })
+      }
+    } else if (entityType === 'assistant') {
+      effects.push({ endpoint: '/assistants', kind: 'projection' })
+    }
+  }
+
+  notifyDataApiDataChange(effects)
 }
 
 export class GroupService {
@@ -145,6 +194,7 @@ export class GroupService {
     )
 
     const mapped = rowToGroup(row as GroupRow)
+    notifyGroupChange(mapped.entityType, [mapped.id], 'membership')
     logger.info('Created group', { id: mapped.id, entityType: mapped.entityType })
     return mapped
   }
@@ -169,23 +219,45 @@ export class GroupService {
       throw DataApiErrorFactory.notFound('Group', id)
     }
 
+    const mapped = rowToGroup(row)
+    notifyGroupChange(mapped.entityType, [id], 'projection')
     logger.info('Updated group', { id, changes: Object.keys(dto) })
-    return rowToGroup(row)
+    return mapped
   }
 
   /**
    * Delete a group.
    */
   delete(id: string): void {
-    application.get('DbService').withWriteTx((tx) => {
-      const group = this.findByIdTx(tx, id)
-      if (!group) throw DataApiErrorFactory.notFound('Group', id)
-      if (group.entityType === 'knowledge') {
+    const { group, affectedMemberIds } = application.get('DbService').withWriteTx((tx) => {
+      const existing = this.findByIdTx(tx, id)
+      if (!existing) throw DataApiErrorFactory.notFound('Group', id)
+      let memberIds: string[] = []
+      if (existing.entityType === 'knowledge') {
         getDataService('KnowledgeBaseService').ungroupTx(tx, id)
+      } else if (existing.entityType === 'topic') {
+        // Explicit clear satisfies the ALTER TABLE FK constraint and ungroups all topics cleanly.
+        memberIds = tx
+          .update(topicTable)
+          .set({ groupId: null })
+          .where(eq(topicTable.groupId, id))
+          .returning({ id: topicTable.id })
+          .all()
+          .map((row) => row.id)
+      } else if (existing.entityType === 'session') {
+        memberIds = tx
+          .update(agentSessionTable)
+          .set({ groupId: null })
+          .where(eq(agentSessionTable.groupId, id))
+          .returning({ id: agentSessionTable.id })
+          .all()
+          .map((row) => row.id)
       }
       tx.delete(groupTable).where(eq(groupTable.id, id)).run()
+      return { group: existing, affectedMemberIds: memberIds }
     })
 
+    notifyGroupChange(group.entityType, [id], 'membership', true, affectedMemberIds)
     logger.info('Deleted group', { id })
   }
 
@@ -194,12 +266,14 @@ export class GroupService {
    * from the target row — callers do not pass scope.
    */
   reorder(id: string, anchor: OrderRequest): void {
-    this.db.transaction((tx) =>
+    const entityType = this.db.transaction((tx) => {
       applyScopedMoves(tx, groupTable, [{ id, anchor }], {
         pkColumn: groupTable.id,
         scopeColumn: groupTable.entityType
       })
-    )
+      return this.findByIdTx(tx, id)?.entityType
+    })
+    notifyGroupChange(entityType, [id], 'order')
   }
 
   /**
@@ -207,11 +281,18 @@ export class GroupService {
    * span multiple entityTypes with a VALIDATION_ERROR.
    */
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
-    this.db.transaction((tx) =>
+    if (moves.length === 0) return
+    const entityType = this.db.transaction((tx) => {
       applyScopedMoves(tx, groupTable, moves, {
         pkColumn: groupTable.id,
         scopeColumn: groupTable.entityType
       })
+      return this.findByIdTx(tx, moves[0].id)?.entityType
+    })
+    notifyGroupChange(
+      entityType,
+      moves.map((move) => move.id),
+      'order'
     )
   }
 }

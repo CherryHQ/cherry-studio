@@ -1,16 +1,13 @@
 import { createContext, use } from 'react'
 import type { RefObject } from 'react'
 
-import type { AgentDetailsMode } from './agentSessionDetailsLayout'
-
 export interface AgentSessionDetailsState {
-  mode: AgentDetailsMode
   available: boolean
-  inlineOpen: boolean
+  showProjectGuide?: boolean
   popupOpen: boolean
+  indicator?: 'warning' | 'active' | null
   triggerRef: RefObject<HTMLButtonElement | null>
   suppressCloseFocusRef: RefObject<boolean>
-  measure: (width: number, height: number) => void
   setOpen: (open: boolean) => void
   openDetails: () => void
   dismissPopup: () => void

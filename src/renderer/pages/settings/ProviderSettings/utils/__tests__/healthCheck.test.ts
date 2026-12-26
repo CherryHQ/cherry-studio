@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import i18n from '@renderer/i18n/resolver'
 import type { Model } from '@shared/data/types/model'
-import { MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import {
@@ -155,6 +155,12 @@ describe('resolveModelCheckCredentials', () => {
 })
 
 describe('getModelHealthCheckSkipReason', () => {
+  it('respects a chat veto even with a legacy chat endpoint', () => {
+    const model = { ...createModel('typesafe/jev-1.13', []), endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] }
+    expect(getModelHealthCheckSkipReason(model)).toBeNull()
+    expect(getModelHealthCheckSkipReason({ ...model, supportsChat: false })).toEqual({ kind: 'unsupported_probe' })
+  })
+
   it('skips generation and speech models with an explicit reason', () => {
     expect(getModelHealthCheckSkipReason(createModel('image', [MODEL_CAPABILITY.IMAGE_GENERATION]))).toEqual({
       kind: 'generation_cost',

@@ -932,6 +932,46 @@ describe('QuickPanelView', () => {
     }
   })
 
+  it('shows a short MCP title beside the settings actions in a read-only panel', async () => {
+    let panel: QuickPanelContextType | undefined
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(value) => (panel = value)} />
+        <QuickPanelView />
+      </QuickPanelProvider>
+    )
+
+    act(() => {
+      panel?.open({
+        symbol: 'mcp-status',
+        title: 'MCP / Auto',
+        footerTitle: 'MCP',
+        readOnly: true,
+        list: [{ id: 'server', label: 'filesystem', icon: 'mcp' }],
+        footerActions: [
+          {
+            id: 'configure',
+            label: 'Global',
+            ariaLabel: 'Manage global MCP servers',
+            icon: 'settings',
+            action: vi.fn()
+          }
+        ]
+      })
+    })
+
+    const footer = await screen.findByTestId('quick-panel-footer')
+    expect(within(footer).getByText('MCP', { exact: true })).toBeInTheDocument()
+    expect(within(footer).getByRole('button', { name: 'Manage global MCP servers' })).toBeInTheDocument()
+    expect(screen.getByText('MCP / Auto')).toBeInTheDocument()
+
+    act(() => {
+      panel?.open({ symbol: '/', title: 'Commands', list: [] })
+    })
+    expect(within(footer).getByText('Commands')).toBeInTheDocument()
+    expect(within(footer).queryByText('MCP', { exact: true })).not.toBeInTheDocument()
+  })
+
   it('renders read-only panels without row selection or confirm footer actions', async () => {
     const action = vi.fn()
     const captureDispatch = vi.fn()
@@ -1453,6 +1493,132 @@ describe('QuickPanelView', () => {
     }
   })
 
+  it.each(['Enter', 'Tab'])('accepts the first loaded row with %s when footer actions arrive earlier', async (key) => {
+    const select = vi.fn()
+    const add = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          items={[{ id: 'pending', label: 'Loading', icon: null, disabled: true }]}
+          trackInputQuery
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Loading')
+    act(() => {
+      quickPanel?.updateFooterActions([{ id: 'add', label: 'Add', ariaLabel: 'Add prompt', icon: '+', action: add }])
+    })
+    expect(await screen.findByRole('button', { name: 'Add prompt' })).not.toHaveAttribute('aria-current', 'true')
+
+    act(() => {
+      quickPanel?.updateList([{ id: 'phrase', label: 'Report', icon: null, action: select }])
+    })
+    await screen.findByText('Report')
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent(key).event)
+    })
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(add).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { noteCount: 1, confirmations: 1 },
+    { noteCount: 2, confirmations: 0 }
+  ])(
+    'confirms $confirmations notes on the first Tab after $noteCount notes load in mouse mode',
+    async ({ noteCount, confirmations }) => {
+      const user = userEvent.setup()
+      const attachNote = vi.fn()
+      const manageNotes = vi.fn()
+      let quickPanel: QuickPanelContextType | undefined
+
+      render(
+        <QuickPanelProvider>
+          <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+          <PanelHarness
+            captureDispatch={vi.fn()}
+            title="Reference Note"
+            items={[{ id: 'pending', label: 'Loading notes', icon: null, disabled: true }]}
+          />
+        </QuickPanelProvider>
+      )
+
+      await screen.findByText('Loading notes')
+      await user.hover(screen.getByTestId('quick-panel-body'))
+      act(() => {
+        quickPanel?.updateFooterActions([
+          { id: 'manage', label: 'Manage Notes', ariaLabel: 'Manage Notes', icon: null, action: manageNotes }
+        ])
+        quickPanel?.updateList(
+          Array.from({ length: noteCount }, (_, index) => ({
+            label: `Note ${index + 1}`,
+            icon: null,
+            action: attachNote
+          }))
+        )
+      })
+
+      await screen.findByRole('button', { name: 'Note 1' })
+      act(() => {
+        quickPanel?.dispatchKeyDown(createKeyDownEvent('Tab').event)
+      })
+
+      expect(attachNote).toHaveBeenCalledTimes(confirmations)
+      expect(manageNotes).not.toHaveBeenCalled()
+    }
+  )
+
+  it('leaves an MCP binding unchanged on the first Tab after its row loads in mouse mode', async () => {
+    const user = userEvent.setup()
+    const saveBinding = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          title="MCP / Manual"
+          items={[{ id: 'pending', label: 'Loading servers', icon: null, disabled: true }]}
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Loading servers')
+    await user.hover(screen.getByTestId('quick-panel-body'))
+    act(() => {
+      quickPanel?.updateList([
+        {
+          id: 'mcp-status:filesystem',
+          label: 'Filesystem',
+          icon: null,
+          isSelected: false,
+          keepOpenOnAction: true,
+          action: () => saveBinding('filesystem', true)
+        }
+      ])
+    })
+
+    await screen.findByRole('button', { name: 'Filesystem', pressed: false })
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent('Tab').event)
+    })
+
+    expect(saveBinding).not.toHaveBeenCalled()
+
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent('ArrowDown').event)
+    })
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent('Tab').event)
+    })
+    expect(saveBinding).toHaveBeenCalledExactlyOnceWith('filesystem', true)
+  })
+
   it('keeps the active footer action selected when results load', async () => {
     const footerAction = vi.fn()
     const rowAction = vi.fn()
@@ -1675,6 +1841,53 @@ describe('QuickPanelView', () => {
     expect(screen.getByRole('status', { name: 'Active tab' })).toHaveTextContent('source')
     expect(screen.queryByRole('button', { name: 'Open target tab' })).not.toBeInTheDocument()
     expect(onNavigate).toHaveBeenCalledTimes(1)
+  })
+
+  it('absorbs confirmation keys until the pending search resolves and activates the first match', async () => {
+    const action = vi.fn()
+    let panel: QuickPanelContextType
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel
+          onCapture={(context) => {
+            panel = context
+          }}
+        />
+        <QuickPanelView
+          inputAdapter={{
+            deleteTriggerRange: vi.fn(),
+            focus: vi.fn(),
+            getCursorOffset: () => 7,
+            getText: () => '/Zephyr',
+            insertText: vi.fn()
+          }}
+        />
+      </QuickPanelProvider>
+    )
+    act(() =>
+      panel.open({
+        symbol: '/',
+        list: [],
+        isLoading: true,
+        trackInputQuery: true,
+        triggerInfo: { type: 'input', position: 0, originalText: '/Zephyr' }
+      })
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading')
+    expect(screen.queryByText('No results')).toBeNull()
+    for (const key of ['Enter', 'Tab']) {
+      act(() => {
+        expect(panel.dispatchKeyDown(createKeyDownEvent(key).event)).toBe(true)
+      })
+    }
+    act(() => panel.updateList([]))
+    expect(await screen.findByText('No results')).toBeVisible()
+    act(() => panel.updateList([{ id: 'prompt', label: 'ZephyrUniqueMCV', icon: 'icon', action }]))
+    expect(await screen.findByText('ZephyrUniqueMCV')).toBeVisible()
+    act(() => {
+      panel.dispatchKeyDown(createKeyDownEvent('Enter').event)
+    })
+    expect(action).toHaveBeenCalledOnce()
   })
 
   it('does not select always-visible items with Tab when the panel is collapsed', async () => {

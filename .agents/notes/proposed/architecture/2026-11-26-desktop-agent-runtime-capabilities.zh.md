@@ -64,7 +64,7 @@ Pi Durable、内建 Pi、Claude 和 Codex 的既有原生能力走同一组桌�
 
 Agent 服务在同一事务中保存 Agent 和绑定，提交后发布类型化变更。启用只检查连通性，无需创建原生会话。[本机驱动](../../../../src/main/ai/runtime/LocalRuntimeDriver.ts) 从已有上下文的 backend 查找接入，再选择适配器。新连接在启动前读取 Agent 绑定，在首条输入时以事务[绑定上下文](../../../../src/main/ai/agentSession/localContext.ts)。生效的账号、启动配置、模型或浏览器策略变化后，下一条输入使用新的连接。禁用的 Agent 无法接收输入。已保存的上下文通过原 provider 的当前凭据恢复。适配器确认线程无法恢复时，打开新的原生线程。下一条输入将它绑定到同一个 Cherry 会话，并附上所选分支的已有消息作为参考历史。
 
-登录后在 provider 上记录已确认的方式、服务、地区及原生配置档案或凭据引用。写入事务会核对 provider 和保存的凭据仍与本次登录目标匹配。密钥留在 CLI、SDK 或现有凭据存储中。[LocalAgentAuthService](../../../../src/main/services/LocalAgentAuthService.ts) 按凭据所有者使旧账号查询失效，覆盖共用同一原生配置档案的 providers。适配器无法验证身份时，账号查询可以返回未知。
+登录后在 provider 上记录已确认的方式、服务、地区及原生配置档案或凭据引用。写入事务会核对 provider 和保存的凭据仍与本次登录目标匹配。密钥留在 CLI、SDK 或现有凭据存储中。[LocalAgentAuthService](../../../../src/main/services/localRuntime/LocalAgentAuthService.ts) 按凭据所有者使旧账号查询失效，覆盖共用同一原生配置档案的 providers。适配器无法验证身份时，账号查询可以返回未知。
 
 会话详情按当前会话实际使用的路由和账号查询额度。使用独立管理账号时，须明确关联该路由的凭据版本和已验证的账号或席位。适配器无法确认关联时，订阅额度不可用。发布结果前复核路由和账号。额度池由模型决定时，也复核当前模型。额度结果保存在内存中。
 

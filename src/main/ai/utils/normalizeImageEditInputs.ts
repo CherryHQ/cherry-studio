@@ -1,4 +1,4 @@
-const MAX_IMAGE_EDIT_INPUT_PIXELS = 100_000_000
+export const MAX_IMAGE_EDIT_INPUT_PIXELS = 100_000_000
 
 /** Prepare upload copies without changing stored originals or remote image URLs. */
 export async function normalizeImageEditInputs(
@@ -29,9 +29,12 @@ export async function normalizeImageEditInputs(
     const pipeline = sharp(bytes, { limitInputPixels: MAX_IMAGE_EDIT_INPUT_PIXELS })
     const metadata = await pipeline.metadata()
     signal?.throwIfAborted()
+    /**
+     * @quirk nano-banana-3-rgba-and-chromium-webp-exif: Flatten alpha on white for Nano Banana 3 masks and skip autoOrient for WebP
+     * @why Google rejects RGBA base images with 400 and Chromium ignores WebP EXIF orientation, so rotating WebP in Sharp misaligns BASE_IMAGE with MASK
+     * @revisit When Google accepts RGBA masked base images or Chromium applies EXIF orientation to WebP images
+     */
     if (inspectAlpha && metadata.hasAlpha) {
-      // Chromium ignores WebP EXIF orientation, so previews and masks use the original pixels.
-      // Sharp would reorient those pixels and misalign the base image with the mask.
       if (metadata.format !== 'webp') pipeline.autoOrient()
       const output = await pipeline.flatten({ background: '#ffffff' }).png().toBuffer()
       signal?.throwIfAborted()

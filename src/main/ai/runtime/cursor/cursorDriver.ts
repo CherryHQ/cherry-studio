@@ -9,7 +9,10 @@ import { listCursorSkillCommands } from './cursorSkillCommands'
 
 export function commands({ session }: RuntimeCommandContext) {
   return {
-    listOffline: () => (session.workspace?.path ? listCursorSkillCommands(session.workspace.path) : Promise.resolve([]))
+    listOffline: () => {
+      const cwd = session.environment?.path ?? session.workspace?.path
+      return cwd ? listCursorSkillCommands(cwd) : Promise.resolve([])
+    }
   }
 }
 

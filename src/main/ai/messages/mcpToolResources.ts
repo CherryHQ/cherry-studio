@@ -1,6 +1,7 @@
 import { EmbeddedResourceSchema } from '@modelcontextprotocol/core'
 import { isToolUIPart, type UIMessage } from 'ai'
 
+import { persistedToolResourceBlobSchema } from '@shared/ai/toolMediaRef'
 import type { McpResource } from '@shared/types/mcp'
 
 export function mcpToolResourceKey(serverId: string, uri: string): string {
@@ -16,12 +17,24 @@ export function registerMcpToolResources(
   if ('isError' in output && output.isError) return
   for (const item of output.content) {
     const parsed = EmbeddedResourceSchema.safeParse(item)
-    if (!parsed.success) continue
-    const resource = parsed.data.resource
-    resources.set(mcpToolResourceKey(source.serverId, resource.uri), {
-      ...resource,
+    if (parsed.success) {
+      const resource = parsed.data.resource
+      resources.set(mcpToolResourceKey(source.serverId, resource.uri), {
+        ...resource,
+        ...source,
+        name: resource.uri
+      })
+      continue
+    }
+    const persisted = persistedToolResourceBlobSchema.safeParse(item)
+    if (!persisted.success) continue
+    const { uri, mimeType, blobRef } = persisted.data.resource
+    resources.set(mcpToolResourceKey(source.serverId, uri), {
+      uri,
+      mimeType: mimeType ?? blobRef.mimeType,
+      blobRef,
       ...source,
-      name: resource.uri
+      name: uri
     })
   }
 }

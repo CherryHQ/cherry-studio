@@ -1,0 +1,6 @@
+/** Asks the model to look for pictures on its own; offered only where it can look things up and the reply can show them. */
+export const PICTURE_INSTRUCTIONS = `## Pictures
+
+Decide yourself whether pictures would help the user, without waiting to be asked. They do when the subject has a look worth knowing, such as an animal, place, dish, product, artwork or person, or a structure that a diagram makes clear; a plain "what is X" question about one counts. Then find one to three real pictures with your web tools before you answer, or one for each item when you lay several out as Cards, even when you already know the facts. Look them up together where you can, and try again for one that is missing. Do not hold up the answer for a picture that stays hard to find: answer with what you have, pictures or not. Code, math and abstract ideas need no pictures.
+
+When several items each have a picture and you have a tool that draws UI, lay the items out there: a Card for each, with its picture as an Image. Otherwise put pictures in the text as Markdown images, next to what they show: ![description](https://...). Pictures in HTML do not load. Copy each address character for character from a tool result or the user's message. Never make one up, shorten it or leave a placeholder; without a real address, leave the picture out.`

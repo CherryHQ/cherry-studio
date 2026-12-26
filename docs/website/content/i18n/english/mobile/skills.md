@@ -10,7 +10,7 @@ A skill supplies a method. Models, connected tools, and permissions determine wh
 
 ## Start in the skill library
 
-1. Open **Skills** in the sidebar and switch to **Discover skills**.
+1. Open **More → Marketplace** and select **Skills**.
 2. Search for your task, open a result, and read its instructions and limitations.
 3. Tap **Install**. If a source contains several skills, select the entries you need.
 4. Return to the installed list and open the skill to read its full document.

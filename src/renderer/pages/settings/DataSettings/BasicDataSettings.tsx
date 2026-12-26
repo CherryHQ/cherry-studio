@@ -70,9 +70,9 @@ const BasicDataSettings: React.FC = () => {
       return
     }
 
-    const newAppDataPath = await window.api.file.selectFolder({
+    const newAppDataPath = await ipcApi.request('file.select_folder', {
       title: t('settings.data.app_data.select_title'),
-      properties: ['openDirectory', 'createDirectory']
+      canCreateDirectory: true
     })
 
     if (!newAppDataPath) {
@@ -462,7 +462,7 @@ function DirectoryPath({
   return (
     <button
       type="button"
-      className="min-w-0 cursor-pointer truncate text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring"
+      className="min-w-0 cursor-pointer truncate rounded-sm text-start text-xs text-muted-foreground hover:text-foreground"
       title={path}
       onClick={() => onOpen(path)}>
       {displayPath}

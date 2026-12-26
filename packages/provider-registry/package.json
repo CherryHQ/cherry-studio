@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/provider-registry",
-  "version": "0.10.2",
+  "version": "0.13.5",
   "description": "Cross-platform AI provider and model catalogs, schemas, and lookup utilities",
   "homepage": "https://github.com/CherryHQ/cherry-studio#readme",
   "bugs": {
@@ -110,6 +110,8 @@
       },
       "default": "./dist/bundled-provider-models.mjs"
     },
+    "./data/local-runtimes.json": "./data/local-runtimes.json",
+    "./data/local-models.json": "./data/local-models.json",
     "./data/models.json": "./data/models.json",
     "./data/providers.json": "./data/providers.json",
     "./data/provider-models.json": "./data/provider-models.json"
@@ -124,13 +126,14 @@
     "compat:check": "tsx scripts/checkCatalogCompatibility.ts",
     "compat:policy": "tsx scripts/compatibilityPolicy.ts",
     "dev": "pnpm --workspace-root exec node ./node_modules/@typescript/native/bin/tsc -w -p packages/provider-registry/tsconfig.json",
-    "generate": "tsx scripts/generate-catalog.ts --write && pnpm --workspace-root exec oxfmt --write packages/provider-registry/data/models.json packages/provider-registry/data/provider-models.json packages/provider-registry/data/providers.json packages/provider-registry/src/patterns/reasoning-families.gen.ts packages/provider-registry/src/patterns/server-tool-models.gen.ts packages/provider-registry/src/patterns/server-tool-constraints.gen.ts",
+    "generate": "tsx scripts/generate-catalog.ts --write && pnpm generate:local && pnpm --workspace-root exec oxfmt --write packages/provider-registry/data/models.json packages/provider-registry/data/provider-models.json packages/provider-registry/data/providers.json packages/provider-registry/src/patterns/reasoning-families.gen.ts packages/provider-registry/src/patterns/server-tool-models.gen.ts packages/provider-registry/src/patterns/server-tool-constraints.gen.ts",
     "generate:check": "tsx scripts/generate-catalog.ts --report",
+    "generate:local": "tsx scripts/generate-local-models.ts && pnpm --workspace-root exec oxfmt --write packages/provider-registry/data/local-models.json packages/provider-registry/data/local-runtimes.json",
     "prepack": "pnpm build",
     "test": "vitest run",
     "test:package": "pnpm typecheck && pnpm build && node scripts/check-package.mjs",
     "test:watch": "vitest",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/provider-registry/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/provider-registry/tsconfig.json"
   },
   "dependencies": {
     "semver": "^7.7.1"
@@ -138,9 +141,9 @@
   "devDependencies": {
     "@ai-sdk/provider-utils": "^4.0.40",
     "@types/node": "^24.10.2",
-    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "@typescript/native": "npm:typescript@7.1.2",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2",
     "zod": "4.6.6"
   },

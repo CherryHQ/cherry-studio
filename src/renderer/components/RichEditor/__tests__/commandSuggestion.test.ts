@@ -35,4 +35,111 @@ describe('commandSuggestion render', () => {
       await i18n.changeLanguage(previousLanguage)
     }
   })
+
+  it.each([
+    ['italik', 'italic'],
+    ['İtalik', 'italic'],
+    ['İTALİK', 'italic'],
+    ['italic', 'italic'],
+    ['ITALIC', 'italic'],
+    ['inline code', 'inlineCode'],
+    ['ALINTI', 'blockquote']
+  ])('matches %s to %s in Turkish', async (query, commandId) => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('tr-TR')
+    try {
+      const items = (await commandSuggestion.items?.({ query } as never)) ?? []
+
+      expect(items.map((item) => item.id)).toContain(commandId)
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
+
+  it('ranks a Turkish title match before a description match', async () => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('tr-TR')
+    try {
+      const items = (await commandSuggestion.items?.({ query: 'İŞ' } as never)) ?? []
+      const ids = items.map((item) => item.id)
+
+      expect(ids[0]).toBe('bulletList')
+      expect(ids).toContain('bold')
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
+
+  it.each([
+    ['İtalik', 'italic'],
+    ['Satır İçi Kod', 'inlineCode']
+  ])('ranks %s first after default lowercasing in Turkish', async (title, commandId) => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('tr-TR')
+    try {
+      const items = (await commandSuggestion.items?.({ query: title.toLowerCase() } as never)) ?? []
+      const ids = items.map((item) => item.id)
+
+      expect(ids[0]).toBe(commandId)
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
+
+  it('matches İTALİK after default lowercasing introduces two combining dots', async () => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('tr-TR')
+    try {
+      const items = (await commandSuggestion.items?.({ query: 'İTALİK'.toLowerCase() } as never)) ?? []
+
+      expect(items.map((item) => item.id)).toContain('italic')
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
+
+  it('ranks a Turkish title match before a description match after default lowercasing of İŞ', async () => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('tr-TR')
+    try {
+      const items = (await commandSuggestion.items?.({ query: 'İŞ'.toLowerCase() } as never)) ?? []
+      const ids = items.map((item) => item.id)
+
+      expect(ids[0]).toBe('bulletList')
+      expect(ids).toContain('bold')
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
+
+  it('distinguishes i with a combining dot from plain i in English', async () => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('en-US')
+    try {
+      const dottedItems = (await commandSuggestion.items?.({ query: 'i\u0307talic' } as never)) ?? []
+      const plainItems = (await commandSuggestion.items?.({ query: 'italic' } as never)) ?? []
+
+      expect(dottedItems.map((item) => item.id)).toEqual([])
+      expect(plainItems.map((item) => item.id)).toContain('italic')
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
+
+  it('uses English command text after switching from Turkish to English', async () => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('tr-TR')
+    try {
+      const beforeSwitch = (await commandSuggestion.items?.({ query: 'italik' } as never)) ?? []
+      await i18n.changeLanguage('en-US')
+      const turkishItems = (await commandSuggestion.items?.({ query: 'italik' } as never)) ?? []
+      const englishItems = (await commandSuggestion.items?.({ query: 'italic' } as never)) ?? []
+
+      expect(beforeSwitch.map((item) => item.id)).toContain('italic')
+      expect(turkishItems).toEqual([])
+      expect(englishItems.map((item) => item.id)).toContain('italic')
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
 })

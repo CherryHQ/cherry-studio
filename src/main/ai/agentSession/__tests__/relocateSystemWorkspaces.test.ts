@@ -12,6 +12,7 @@ import {
   setupTestDatabase,
   seedSessionRoot
 } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,30 +27,25 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import * as workspaceStorage from '@main/ai/agents/agentWorkspaceStorage'
-import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { assertAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { runForkWorker } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { BaseService } from '@main/core/lifecycle/BaseService'
 
 import { AgentSessionMessageBackend } from '../persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from '../relocateSystemWorkspaces'
+
+let agentWorkspaceStorageService: AgentWorkspaceStorageService
 
 const workerMocks = vi.hoisted(() => ({
   source: undefined as string | undefined,
   keys: undefined as { oldKey: string; newKey: string } | undefined
 }))
 
-vi.mock('@application', async () => {
-  const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({
-    AgentSessionRuntimeService: {
-      cancelSessionForks: vi.fn().mockResolvedValue(undefined),
-      closeSessionForArchive: vi.fn().mockResolvedValue(undefined)
-    }
-  })
-})
+const quiesce = async () => {}
 
 // Keep filesystem publication and database recovery real; isolate only the native SDK worker.
 vi.mock('../../runtime/claudeCode/relocationWorker?nodeWorker', async () => {
@@ -80,6 +76,9 @@ describe('system workspace relocation', () => {
   let root: string
 
   beforeEach(async () => {
+    BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     registerRuntimeDrivers()
     workerMocks.source = undefined
     workerMocks.keys = undefined
@@ -332,7 +331,7 @@ describe('system workspace relocation', () => {
         .set({ deletedAt: 123 })
         .where(eq(agentSessionTable.id, workspace.sessionId))
         .run()
-      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath })
+      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath }, quiesce)
       const archive = `${workspace.newPath}.tar.gz`
       const archiveContents = await readFile(archive)
 
@@ -352,7 +351,8 @@ describe('system workspace relocation', () => {
             .set({ deletedAt: null })
             .where(eq(agentSessionTable.id, workspace.sessionId))
             .run()
-        }
+        },
+        quiesce
       )
       expect(await readFile(path.join(workspace.newPath, 'output.bin'))).toEqual(output)
       expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(nativeId)
@@ -446,7 +446,7 @@ describe('system workspace relocation', () => {
         .spyOn(workspaceStorage, 'packWorkspaceDirectory')
         .mockRejectedValueOnce(new Error('packing interrupted'))
       await expect(
-        agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath })
+        agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath }, quiesce)
       ).rejects.toThrow('packing interrupted')
       packing.mockRestore()
       if (phase === 'restoring') {
@@ -460,7 +460,8 @@ describe('system workspace relocation', () => {
         await expect(
           agentWorkspaceStorageService.restoreWorkspaces(
             [{ id: workspace.sessionId, path: workspace.newPath }],
-            () => undefined
+            () => undefined,
+            quiesce
           )
         ).rejects.toThrow('restore interrupted')
         restoring.mockRestore()
@@ -530,13 +531,17 @@ describe('system workspace relocation', () => {
       } else expect(await readFile(`${relocated}.storage.json`)).toEqual(journal)
       await expect(readdir(relocated)).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await relocateSystemWorkspaces()).toEqual(new Set())
-      await agentWorkspaceStorageService.restoreWorkspaces([{ id: workspace.sessionId, path: relocated }], () => {
-        dbh.db
-          .update(agentSessionTable)
-          .set({ deletedAt: null })
-          .where(eq(agentSessionTable.id, workspace.sessionId))
-          .run()
-      })
+      await agentWorkspaceStorageService.restoreWorkspaces(
+        [{ id: workspace.sessionId, path: relocated }],
+        () => {
+          dbh.db
+            .update(agentSessionTable)
+            .set({ deletedAt: null })
+            .where(eq(agentSessionTable.id, workspace.sessionId))
+            .run()
+        },
+        quiesce
+      )
       expect(await readFile(path.join(relocated, 'output.txt'), 'utf8')).toBe('recoverable output')
       expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(empty ? null : nativeId)
       await expect(readFile(`${relocated}.storage.json`)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -564,7 +569,7 @@ describe('system workspace relocation', () => {
         data: { parts: [] }
       })
       await writeFile(path.join(workspace.newPath, 'output.txt'), 'preserved')
-      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath })
+      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath }, quiesce)
       const archive = `${workspace.newPath}.tar.gz`
       if (scenario === 'missing') await rm(archive)
       if (scenario === 'corrupt') await writeFile(archive, 'invalid archive')
@@ -1083,5 +1088,94 @@ describe('system workspace relocation', () => {
     expect(JSON.parse(await readFile(configFile, 'utf8'))).toEqual({
       projects: { [first.newPath]: { allowedTools: ['Read'] }, [second.newPath]: { allowedTools: ['Edit'] } }
     })
+  })
+
+  it.each(['single', 'merge', 'rollback'] as const)(
+    'relocates Claude project history when old and new keys differ only in case: %s',
+    async (scenario) => {
+      const workspace = await createWorkspace('claude-code')
+      const oldKey = `D--Cherry-Studio-data-${workspace.id}`
+      const newKey = `D--Cherry-Studio-Data-${workspace.id}`
+      workerMocks.keys = { oldKey, newKey }
+
+      const primaryId = randomUUID()
+      const primaryFile = await writeHistory('claude-code', workspace.id, primaryId, oldKey)
+      const primaryContents = await readFile(primaryFile, 'utf8')
+      const oldConfigDir = path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
+      persistClaudeTurn(workspace.sessionId, primaryId, 'paused', oldConfigDir)
+
+      let extraId: string | undefined
+      let extraFile: string | undefined
+      let extraContents: string | undefined
+      if (scenario === 'merge') {
+        extraId = randomUUID()
+        extraFile = await writeHistory('claude-code', workspace.id, extraId, `canonical-${workspace.id}`)
+        extraContents = await readFile(extraFile, 'utf8')
+        persistClaudeTurn(workspace.sessionId, extraId, 'paused', oldConfigDir)
+      }
+
+      const configFile = path.join(root, '.claude', '.claude.json')
+      await writeFile(configFile, JSON.stringify({ projects: { [workspace.oldPath]: { allowedTools: ['Read'] } } }))
+
+      const txSpy =
+        scenario === 'rollback'
+          ? vi.spyOn(agentWorkspaceService, 'relocateSystemWorkspaceTx').mockImplementationOnce(() => {
+              throw new Error('Database transaction failed')
+            })
+          : undefined
+
+      const projectsDir = path.join(root, '.claude', 'projects')
+      const blocked = scenario === 'rollback'
+      expect(await relocateSystemWorkspaces()).toEqual(new Set(blocked ? [workspace.sessionId] : []))
+      if (txSpy) expect(txSpy).toHaveBeenCalledTimes(1)
+      expect(workspacePath(workspace.id)).toBe(blocked ? workspace.oldPath : workspace.newPath)
+
+      if (scenario === 'rollback') {
+        expect(await readdir(projectsDir)).toEqual([oldKey])
+        expect(await readFile(path.join(projectsDir, oldKey, `${primaryId}.jsonl`), 'utf8')).toBe(primaryContents)
+        expect(JSON.parse(await readFile(configFile, 'utf8'))).toEqual({
+          projects: { [workspace.oldPath]: { allowedTools: ['Read'] } }
+        })
+        expect(await relocateSystemWorkspaces()).toEqual(new Set())
+      }
+
+      expect(workspacePath(workspace.id)).toBe(workspace.newPath)
+      expect(await readdir(projectsDir)).toEqual([newKey])
+      expect(await readFile(path.join(projectsDir, newKey, `${primaryId}.jsonl`), 'utf8')).toBe(primaryContents)
+      if (extraId && extraFile && extraContents) {
+        expect(await readFile(path.join(projectsDir, newKey, `${extraId}.jsonl`), 'utf8')).toBe(extraContents)
+        await expect(readFile(extraFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+      }
+      expect(JSON.parse(await readFile(configFile, 'utf8'))).toEqual({
+        projects: { [workspace.newPath]: { allowedTools: ['Read'] } }
+      })
+      expect(await readdir(path.join(root, '.relocation'))).toEqual([])
+    }
+  )
+
+  it('still rejects relocation when a genuinely distinct target project directory already exists', async () => {
+    const workspace = await createWorkspace('claude-code')
+    const oldKey = `old-distinct-${workspace.id}`
+    const newKey = `new-distinct-${workspace.id}`
+    workerMocks.keys = { oldKey, newKey }
+
+    const nativeId = randomUUID()
+    const sourceFile = await writeHistory('claude-code', workspace.id, nativeId, oldKey)
+    const sourceContents = await readFile(sourceFile, 'utf8')
+    persistClaudeTurn(
+      workspace.sessionId,
+      nativeId,
+      'paused',
+      path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
+    )
+
+    const targetDir = path.join(root, '.claude', 'projects', newKey)
+    await mkdir(targetDir, { recursive: true })
+    await writeFile(path.join(targetDir, 'existing.txt'), 'do not overwrite')
+
+    expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
+    expect(workspacePath(workspace.id)).toBe(workspace.oldPath)
+    expect(await readFile(sourceFile, 'utf8')).toBe(sourceContents)
+    expect(await readFile(path.join(targetDir, 'existing.txt'), 'utf8')).toBe('do not overwrite')
   })
 })

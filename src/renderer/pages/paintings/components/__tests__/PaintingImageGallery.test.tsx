@@ -92,6 +92,7 @@ describe('PaintingImageAddButton', () => {
     render(<PaintingImageAddButton />)
 
     fireEvent.click(screen.getByRole('button', { name: 'paintings.add_image' }))
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.button.select.image' }))
 
     await waitFor(() => expect(setFiles).toHaveBeenCalled())
     // The picker filters to the composer's image extensions (leading dot stripped).

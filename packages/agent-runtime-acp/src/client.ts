@@ -19,6 +19,7 @@ import {
 import * as z from 'zod'
 
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
+import { isPlainRecord } from '@cherrystudio/agent-runtime/tools'
 
 import type {
   AcpAccountReader,
@@ -28,11 +29,17 @@ import type {
   AcpModelCatalogReader,
   AcpSubscriptionUsageReader
 } from './harness'
-import { deadline } from './result'
 import type { AcpClientCallbacks, AcpSessionConfiguration } from './types'
 import { readPromptUsage } from './usage'
 
 type WireMessage = Stream['readable'] extends ReadableStream<infer Message> ? Message : never
+
+function readSessionUpdateKind(params: unknown): string | undefined {
+  if (!params || typeof params !== 'object' || !('update' in params)) return undefined
+  const update = params.update
+  if (!update || typeof update !== 'object' || !('sessionUpdate' in update)) return undefined
+  return typeof update.sessionUpdate === 'string' ? update.sessionUpdate : undefined
+}
 
 const legacyModelsSchema = z.object({
   currentModelId: z.string(),
@@ -68,19 +75,9 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   let authenticating = false
   const orderedNotifications = new Map<string, (params: unknown) => void>()
   const orderedSessionUpdates = new Map<string, (params: unknown) => void>()
-  let hasOrderedInterceptors = false
-  let pendingUpdates = 0
-  let flushedUpdates: PromiseWithResolvers<void> | undefined
   const app = client({ name: options.clientInfo.name })
     .onNotification(methods.client.session.update, ({ params }) => {
-      try {
-        options.update(params)
-      } finally {
-        if (hasOrderedInterceptors && --pendingUpdates === 0) {
-          flushedUpdates?.resolve()
-          flushedUpdates = undefined
-        }
-      }
+      options.update(params)
     })
     .onNotification(methods.client.elicitation.complete, ({ params }) => {
       callbacks.elicitationComplete?.(params)
@@ -145,47 +142,62 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       orderedSessionUpdates.set(kind, (params) => handle(schema.parse(params)))
     }
   })
-  hasOrderedInterceptors = orderedNotifications.size > 0 || orderedSessionUpdates.size > 0
-  const readable = hasOrderedInterceptors
-    ? stream.readable.pipeThrough(
-        new TransformStream<WireMessage, WireMessage>({
-          async transform(message, controller) {
-            if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
-              const params = 'params' in message ? message.params : undefined
-              if (message.method === methods.client.session.update) {
-                const updateKind =
-                  params &&
-                  typeof params === 'object' &&
-                  'update' in params &&
-                  params.update &&
-                  typeof params.update === 'object' &&
-                  'sessionUpdate' in params.update
-                    ? params.update.sessionUpdate
-                    : undefined
-                const sessionUpdateHandler =
-                  typeof updateKind === 'string' ? orderedSessionUpdates.get(updateKind) : undefined
-                if (sessionUpdateHandler) {
-                  // Non-standard session updates bypass SDK schema validation after flushing prior updates.
-                  if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
-                  sessionUpdateHandler(params)
-                  return
-                }
-                pendingUpdates++
-              } else {
-                const receive = typeof message.method === 'string' && orderedNotifications.get(message.method)
-                if (receive) {
-                  // Private turn boundaries share wire order with validated ACP updates.
-                  if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
-                  receive(params)
-                  return
+  for (const [method, receive] of orderedNotifications) {
+    app.onNotification(
+      method,
+      (params) => params,
+      ({ params }) => receive(params)
+    )
+  }
+  const orderedSessionUpdateMethod =
+    orderedSessionUpdates.size > 0 ? `_cherry/ordered_session_update/${crypto.randomUUID()}` : undefined
+  if (orderedSessionUpdateMethod) {
+    app.onNotification(
+      orderedSessionUpdateMethod,
+      (params) => params,
+      ({ params }) => {
+        const updateKind = readSessionUpdateKind(params)
+        const receive = updateKind !== undefined ? orderedSessionUpdates.get(updateKind) : undefined
+        receive?.(params)
+      }
+    )
+  }
+  const fields = harness?.toolFields
+  const readable =
+    orderedSessionUpdateMethod || fields
+      ? stream.readable.pipeThrough(
+          new TransformStream<WireMessage, WireMessage>({
+            transform(message, controller) {
+              if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
+                if (orderedSessionUpdateMethod && message.method === orderedSessionUpdateMethod) return
+                if (message.method === methods.client.session.update) {
+                  const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
+                  if (
+                    fields &&
+                    (updateKind === 'tool_call' || updateKind === 'tool_call_update') &&
+                    'params' in message &&
+                    isPlainRecord(message.params) &&
+                    isPlainRecord(message.params.update)
+                  ) {
+                    const update = message.params.update
+                    if (fields.input && update.rawInput == null && fields.input in update)
+                      update.rawInput = update[fields.input]
+                    if (fields.output && update.rawOutput == null && fields.output in update)
+                      update.rawOutput = update[fields.output]
+                  }
+                  if (orderedSessionUpdateMethod && updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
+                    // Route non-standard session updates through SDK notification dispatch to preserve
+                    // wire order and isolate schema validation errors without a flush counter.
+                    controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
+                    return
+                  }
                 }
               }
+              controller.enqueue(message)
             }
-            controller.enqueue(message)
-          }
-        })
-      )
-    : stream.readable
+          })
+        )
+      : stream.readable
   const connection = app.connect({ readable, writable: stream.writable })
   const { agent } = connection
   const requestOptions = (signal?: AbortSignal) => (signal ? { cancellationSignal: signal } : undefined)

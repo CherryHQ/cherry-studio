@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/bug-fix/2026-12-14-remote-identity-recovery.md
+2026-12-14-remote-identity-recovery.md: 22795d0fbcfec1fdcc1e6fc54b785fd3dfacebaf
+2026-12-14-remote-identity-recovery.zh.md: 79e94d042694d824559dd8f4f2d48f1e30cb076b

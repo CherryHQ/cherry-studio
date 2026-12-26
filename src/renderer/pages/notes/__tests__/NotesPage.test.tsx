@@ -10,6 +10,7 @@ import {
   delNode,
   HiddenNoteNameError
 } from '@renderer/services/NotesService'
+import type * as NotesServiceModule from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
@@ -30,7 +31,9 @@ const mocks = vi.hoisted(() => {
   return {
     renameNote: undefined as RenameNote | undefined,
     deleteNode: undefined as ((nodeId: string) => Promise<void>) | undefined,
-    moveNote: undefined as ((source: string, target: string, position: 'inside') => Promise<void>) | undefined,
+    moveNote: undefined as
+      | ((source: string, target: string, position: 'before' | 'after' | 'inside') => Promise<void>)
+      | undefined,
     finishMutation: vi.fn(),
     prepareMutation: vi.fn(),
     renameEntry: vi.fn(),
@@ -297,8 +300,7 @@ vi.mock('@renderer/hooks/useFileEditSession', () => ({
 }))
 
 vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
-  HiddenNoteNameError: (await importOriginal<{ HiddenNoteNameError: typeof HiddenNoteNameError }>())
-    .HiddenNoteNameError,
+  ...(await importOriginal<typeof NotesServiceModule>()),
   projectNotesTree: vi.fn(() => mocks.projectedNodes),
   sortTree: mocks.sortTree,
   addDir: vi.fn(),
@@ -306,6 +308,7 @@ vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
   addNote: vi.fn(),
   addNoteInDirectory: vi.fn(),
   delNode: vi.fn(),
+  findNotesNeedingEncoding: vi.fn(async () => []),
   renameNode: mocks.renameEntry,
   resolveNotesPath: vi.fn(async (path: string) => ({ path, isFallback: false })),
   uploadNotes: vi.fn()
@@ -406,6 +409,8 @@ vi.mock('../NotesSidebar', () => ({
     mocks.renameNote = onRenameNode
     mocks.deleteNode = onDeleteNode
     mocks.moveNote = onMoveNode
+    const flattenFolders = (nodes: NotesTreeNode[]): NotesTreeNode[] =>
+      nodes.flatMap((node) => (node.type === 'folder' ? [node, ...flattenFolders(node.children ?? [])] : []))
     return (
       <>
         <button type="button" onClick={() => onCreateFolder('notes.untitled_folder')}>
@@ -414,22 +419,20 @@ vi.mock('../NotesSidebar', () => ({
         <button type="button" onClick={() => onCreateNote('notes.untitled_note')}>
           sidebar new note
         </button>
-        {notesTree
-          .filter((node) => node.type === 'folder')
-          .map((folder) => (
-            <div key={folder.id}>
-              <button
-                type="button"
-                aria-expanded={folder.expanded}
-                aria-pressed={selectedFolderId === folder.id}
-                onClick={() => onSelectNode(folder)}>
-                {folder.name}
-              </button>
-              <button type="button" onClick={() => onCreateFolder('notes.untitled_folder', folder.id)}>
-                {`new folder in ${folder.name}`}
-              </button>
-            </div>
-          ))}
+        {flattenFolders(notesTree).map((folder) => (
+          <div key={folder.id}>
+            <button
+              type="button"
+              aria-expanded={folder.expanded}
+              aria-pressed={selectedFolderId === folder.id}
+              onClick={() => onSelectNode(folder)}>
+              {folder.name}
+            </button>
+            <button type="button" onClick={() => onCreateFolder('notes.untitled_folder', folder.id)}>
+              {`new folder in ${folder.name}`}
+            </button>
+          </div>
+        ))}
         <button type="button" onClick={() => onSelectNode(mocks.noteNode)}>
           select current note
         </button>
@@ -520,7 +523,8 @@ describe('NotesPage print payloads', () => {
           checkFileName: vi.fn().mockResolvedValue({ safeName: 'note' }),
           write: vi.fn().mockResolvedValue(undefined),
           listDirectory: vi.fn().mockResolvedValue([]),
-          move: vi.fn().mockResolvedValue(undefined)
+          move: vi.fn().mockResolvedValue(undefined),
+          moveDir: vi.fn().mockResolvedValue(undefined)
         }
       }
     })
@@ -1121,6 +1125,164 @@ describe('NotesPage print payloads', () => {
     expect(addDir).not.toHaveBeenCalled()
   })
 
+  it('creates at the root after moving the selected folder until the moved folder is re-selected', async () => {
+    const archiveFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive',
+      name: 'Archive',
+      treePath: '/Archive',
+      externalPath: '/notes/Archive',
+      children: []
+    }
+    const movedProjects: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive/Projects',
+      treePath: '/Archive/Projects',
+      externalPath: '/notes/Archive/Projects',
+      children: []
+    }
+    const { user, rerender } = await selectProjectsFolder()
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, archiveFolder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects' })
+    await act(async () => {
+      await mocks.moveNote!(projectsFolder.id, archiveFolder.id, 'inside')
+    })
+    expect(window.api.file.moveDir).toHaveBeenCalledWith(projectsFolder.externalPath, movedProjects.externalPath)
+
+    mocks.projectedNodes = [mocks.noteNode, { ...archiveFolder, children: [movedProjects] }]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    const newFolderButton = screen.getByRole('button', { name: 'sidebar new folder' })
+    await user.click(newFolderButton)
+
+    expect(addDir).toHaveBeenCalledWith('notes.untitled_folder', '/notes')
+    expect(addDirInDirectory).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new note' }))
+
+    expect(addNote).toHaveBeenCalledWith('notes.untitled_note', '', '/notes')
+    expect(addNoteInDirectory).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    await user.click(newFolderButton)
+
+    expect(addDirInDirectory).toHaveBeenCalledWith('notes.untitled_folder', movedProjects.externalPath)
+  })
+
+  it('creates a root folder after moving an ancestor of the selected folder', async () => {
+    const subFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Projects/Sub',
+      name: 'Sub',
+      treePath: '/Projects/Sub',
+      externalPath: '/notes/Projects/Sub',
+      children: []
+    }
+    const projectsWithSub: NotesTreeNode = { ...projectsFolder, children: [subFolder] }
+    const archiveFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive',
+      name: 'Archive',
+      treePath: '/Archive',
+      externalPath: '/notes/Archive',
+      children: []
+    }
+    const movedSub: NotesTreeNode = {
+      ...subFolder,
+      id: '/notes/Archive/Projects/Sub',
+      treePath: '/Archive/Projects/Sub',
+      externalPath: '/notes/Archive/Projects/Sub'
+    }
+    const movedProjects: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive/Projects',
+      treePath: '/Archive/Projects',
+      externalPath: '/notes/Archive/Projects',
+      children: [movedSub]
+    }
+    mocks.showWorkspace = true
+    mocks.projectedNodes = [mocks.noteNode, projectsWithSub, archiveFolder]
+    mocks.patchNode.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    const { rerender } = await renderReadyNotesPage()
+
+    const subButton = await screen.findByRole('button', { name: 'Sub' })
+    await user.click(subButton)
+    expect(subButton).toHaveAttribute('aria-pressed', 'true')
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects' })
+    await act(async () => {
+      await mocks.moveNote!(projectsWithSub.id, archiveFolder.id, 'inside')
+    })
+
+    mocks.projectedNodes = [mocks.noteNode, { ...archiveFolder, children: [movedProjects] }]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new folder' }))
+
+    expect(addDir).toHaveBeenCalledWith('notes.untitled_folder', '/notes')
+    expect(addDirInDirectory).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('preserves the selected folder across a rolled-back move and an unrelated sibling move', async () => {
+    const siblingFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Projects2',
+      name: 'Projects2',
+      treePath: '/Projects2',
+      externalPath: '/notes/Projects2',
+      children: []
+    }
+    const archiveFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive',
+      name: 'Archive',
+      treePath: '/Archive',
+      externalPath: '/notes/Archive',
+      children: []
+    }
+    const movedSibling: NotesTreeNode = {
+      ...siblingFolder,
+      id: '/notes/Archive/Projects2',
+      treePath: '/Archive/Projects2',
+      externalPath: '/notes/Archive/Projects2'
+    }
+    const { user, rerender, folderButton } = await selectProjectsFolder()
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, siblingFolder, archiveFolder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects' })
+    mocks.rewritePath.mockRejectedValueOnce(new Error('metadata failed'))
+    await act(async () => {
+      await mocks.moveNote!(projectsFolder.id, archiveFolder.id, 'inside')
+    })
+    expect(toast.error).toHaveBeenCalledWith('notes.metadata_sync_failed')
+    expect(folderButton).toHaveAttribute('aria-pressed', 'true')
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects2' })
+    await act(async () => {
+      await mocks.moveNote!(siblingFolder.id, archiveFolder.id, 'inside')
+    })
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, { ...archiveFolder, children: [movedSibling] }]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(folderButton).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new folder' }))
+
+    expect(addDirInDirectory).toHaveBeenCalledWith('notes.untitled_folder', projectsFolder.externalPath)
+    expect(addDir).not.toHaveBeenCalled()
+  })
+
   // Exercise the page callback itself so failures cannot be hidden by the entry-point hooks.
   async function rename(newName = 'Roadmap', nodeId = mocks.noteNode.id) {
     mocks.showWorkspace = true
@@ -1169,6 +1331,63 @@ describe('NotesPage print payloads', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])(
+    'finishes an unchanged filename before reporting success (cleanup fails=%s)',
+    async (fails) => {
+      mocks.renameEntry.mockResolvedValue({ path: '/notes/note.md', name: 'note' })
+      let finish!: () => void
+      const cleanup = new Promise<void>((resolve, reject) => {
+        finish = () => (fails ? reject(new Error('cleanup failed')) : resolve())
+      })
+      mocks.finishMutation.mockReturnValue(cleanup)
+      mocks.showWorkspace = true
+      await renderReadyNotesPage()
+      let operation!: ReturnType<RenameNote>
+      let settled = false
+      await act(async () => {
+        operation = mocks.renameNote!(mocks.noteNode.id, 'note.md')
+        void operation.then(() => {
+          settled = true
+        })
+      })
+      expect(settled).toBe(false)
+      await act(async () => {
+        finish()
+        expect(await operation).toEqual(fails ? { ok: false, reason: 'failed' } : { ok: true, name: 'note' })
+      })
+      expect(mocks.rewritePath).not.toHaveBeenCalled()
+      expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.tree.rename')).toEqual([])
+      expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledTimes(fails ? 1 : 0)
+    }
+  )
+
+  it('reports a collision when an uppercase-extension note targets an existing lowercase filename', async () => {
+    const node = { ...mocks.noteNode, id: '/notes/Existing.MD', name: 'Existing', externalPath: '/notes/Existing.MD' }
+    mocks.projectedNodes = [
+      mocks.noteNode,
+      node,
+      { ...node, id: '/notes/Existing.md', externalPath: '/notes/Existing.md' }
+    ]
+    mocks.renameEntry.mockRejectedValue(new Error('Target name already exists: Existing'))
+    expect(await rename('Existing.md', node.id)).toEqual({ ok: false, reason: 'exists' })
+    expect(mocks.rewritePath).not.toHaveBeenCalled()
+  })
+
+  it('preserves a double-suffix note when its current title is entered through the header', async () => {
+    const node = { ...mocks.noteNode, id: '/notes/Guide.md.md', name: 'Guide.md', externalPath: '/notes/Guide.md.md' }
+    mocks.projectedNodes = [node]
+    mocks.activeFilePath = node.externalPath
+    render(<NotesPage />)
+    const input = await screen.findByDisplayValue('Guide')
+    const user = userEvent.setup()
+    await user.clear(input)
+    await user.type(input, 'Guide.md{Enter}')
+    expect(input).toHaveValue('Guide.md')
+    expect(mocks.renameEntry).not.toHaveBeenCalled()
+    expect(mocks.prepareMutation).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['missing', { ok: false, reason: 'failed' }, 'notes.rename_failed'],
     ['unchanged', { ok: true, name: 'note' }, null]
@@ -1180,13 +1399,14 @@ describe('NotesPage print payloads', () => {
     if (error) expect(toast.error).toHaveBeenCalledWith(error)
   })
 
-  it.each(['missing', 'unchanged', 'metadata', 'cleanup'])(
+  it.each(['missing', 'unchanged', 'metadata', 'cleanup', 'same-path', 'same-path cleanup'])(
     'releases rename suppression after %s so a watcher removal clears selection',
     async (path) => {
       mocks.showWorkspace = true
       const { rerender } = await renderReadyNotesPage()
       if (path === 'metadata') mocks.rewritePath.mockRejectedValue(new Error('metadata failed'))
-      if (path === 'cleanup') mocks.finishMutation.mockRejectedValue(new Error('cleanup failed'))
+      if (path.includes('same-path')) mocks.renameEntry.mockResolvedValue({ path: '/notes/note.md', name: 'note' })
+      if (path.includes('cleanup')) mocks.finishMutation.mockRejectedValue(new Error('cleanup failed'))
       await act(async () => {
         await mocks.renameNote!(
           path === 'missing' ? '/notes/missing.md' : mocks.noteNode.id,
@@ -1224,7 +1444,55 @@ describe('NotesPage print payloads', () => {
     await renderReadyNotesPage()
 
     await act(async () => mocks.moveNote!(source.id, parent.id, 'inside'))
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
     expect(window.api.file.checkFileName).not.toHaveBeenCalled()
+    expect(mocks.prepareMutation).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['inside', 'folder'],
+    ['before', 'folder'],
+    ['after', 'folder'],
+    ['before', 'file'],
+    ['after', 'file']
+  ] as const)('warns without moving a folder dropped %s a descendant %s', async (position, targetType) => {
+    const leaf = {
+      ...mocks.noteNode,
+      id: '/notes/projects/weekly/deep.md',
+      externalPath: '/notes/projects/weekly/deep.md',
+      treePath: '/projects/weekly/deep',
+      name: 'deep'
+    }
+    const nested = {
+      ...mocks.noteNode,
+      id: '/notes/projects/weekly',
+      externalPath: '/notes/projects/weekly',
+      treePath: '/projects/weekly',
+      name: 'weekly',
+      type: 'folder' as const,
+      children: [leaf]
+    }
+    const parent = {
+      ...nested,
+      id: '/notes/projects',
+      externalPath: '/notes/projects',
+      treePath: '/projects',
+      name: 'projects',
+      children: [nested]
+    }
+    mocks.projectedNodes = [parent, mocks.noteNode]
+    mocks.showWorkspace = true
+    await renderReadyNotesPage()
+    vi.mocked(window.api.file.moveDir).mockRejectedValueOnce(new Error('EINVAL'))
+
+    const target = targetType === 'folder' ? nested : leaf
+    await act(async () => mocks.moveNote!(parent.id, target.id, position))
+
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith('notes.move_into_subtree_rejected')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(window.api.file.checkFileName).not.toHaveBeenCalled()
+    expect(window.api.file.moveDir).not.toHaveBeenCalled()
     expect(mocks.prepareMutation).not.toHaveBeenCalled()
   })
 

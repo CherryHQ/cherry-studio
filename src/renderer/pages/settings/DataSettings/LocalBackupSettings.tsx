@@ -23,7 +23,7 @@ import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
 import { cn } from '@renderer/utils/style'
 
-import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsActionsClassName,
@@ -40,6 +40,7 @@ const LocalBackupSettings: React.FC = () => {
   const [localBackupMaxBackups, setLocalBackupMaxBackups] = usePreference('data.backup.local.max_backups')
   const [localBackupSkipBackupFile, setLocalBackupSkipBackupFile] = usePreference('data.backup.local.skip_backup_file')
   const [localBackupSyncInterval, setLocalBackupSyncInterval] = usePreference('data.backup.local.sync_interval')
+  const [localBackupSyncStart, setLocalBackupSyncStart] = usePreference('data.backup.local.sync_start')
 
   const [resolvedLocalBackupDir, setResolvedLocalBackupDir] = useState<string | undefined>(undefined)
   const [localBackupDirDraft, setLocalBackupDirDraft] = useState(localBackupDir)
@@ -53,7 +54,7 @@ const LocalBackupSettings: React.FC = () => {
 
   useEffect(() => {
     if (localBackupDir) {
-      void window.api.resolvePath(localBackupDir).then(setResolvedLocalBackupDir)
+      void ipcApi.request('app.path.resolve', localBackupDir).then(setResolvedLocalBackupDir)
     }
   }, [localBackupDir])
 
@@ -81,25 +82,25 @@ const LocalBackupSettings: React.FC = () => {
       return false
     }
 
-    const resolvedDir = await window.api.resolvePath(dir)
+    const resolvedDir = await ipcApi.request('app.path.resolve', dir)
     const info = appInfo ?? (await ipcApi.request('app.get_info'))
 
     // check new local backup dir is not in app data path
     // if is in app data path, show error
-    if (await window.api.isPathInside(resolvedDir, info.appDataPath)) {
+    if (await ipcApi.request('app.path.is_inside', { childPath: resolvedDir, parentPath: info.appDataPath })) {
       toast.error(t('settings.data.local.directory.select_error_app_data_path'))
       return false
     }
 
     // check new local backup dir is not in app install path
     // if is in app install path, show error
-    if (await window.api.isPathInside(resolvedDir, info.installPath)) {
+    if (await ipcApi.request('app.path.is_inside', { childPath: resolvedDir, parentPath: info.installPath })) {
       toast.error(t('settings.data.local.directory.select_error_in_app_install_path'))
       return false
     }
 
     // check new app data path has write permission
-    const hasWritePermission = await window.api.hasWritePermission(resolvedDir)
+    const hasWritePermission = await ipcApi.request('app.path.has_write_permission', resolvedDir)
     if (!hasWritePermission) {
       toast.error(t('settings.data.local.directory.select_error_write_permission'))
       return false
@@ -122,7 +123,7 @@ const LocalBackupSettings: React.FC = () => {
     if (await checkLocalBackupDirValid(value)) {
       await setLocalBackupDir(value)
       setLocalBackupDirDraft(value)
-      setResolvedLocalBackupDir(await window.api.resolvePath(value))
+      setResolvedLocalBackupDir(await ipcApi.request('app.path.resolve', value))
 
       await setLocalBackupAutoSync(true)
       return
@@ -137,9 +138,9 @@ const LocalBackupSettings: React.FC = () => {
 
   const handleBrowseDirectory = async () => {
     try {
-      const newLocalBackupDir = await window.api.select({
-        properties: ['openDirectory', 'createDirectory'],
-        title: t('settings.data.local.directory.select_title')
+      const newLocalBackupDir = await ipcApi.request('file.select_folder', {
+        title: t('settings.data.local.directory.select_title'),
+        canCreateDirectory: true
       })
 
       if (!newLocalBackupDir) {
@@ -240,6 +241,12 @@ const LocalBackupSettings: React.FC = () => {
           value={localBackupSyncInterval}
           onChange={onSyncIntervalChange}
           disabled={!localBackupDir}
+        />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupSyncStartRow
+          value={localBackupSyncStart}
+          onChange={(value) => void setLocalBackupSyncStart(value)}
+          disabled={!localBackupDir || localBackupSyncInterval === 0}
         />
         <SettingDivider className={settingsFlatDividerClassName} />
         <BackupRetentionRow

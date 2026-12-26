@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { FilePreviewLayout } from '@cherrystudio/file-preview/react'
 import { EmptyState } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { readTextFile } from '@renderer/utils/file'
 import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 
 import type { FilePreviewPluginProps } from '../../types'
@@ -83,9 +84,18 @@ interface TextPreviewContentProps {
   filePath: string
   loadState: TextFileLoadState
   onLineComment?: FilePreviewPluginProps['onLineComment']
+  committedComments?: FilePreviewPluginProps['committedComments']
+  onRemoveCommittedComment?: FilePreviewPluginProps['onRemoveCommittedComment']
 }
 
-function TextPreviewContent({ filePath, loadState, onLineComment, location }: TextPreviewContentProps): ReactNode {
+function TextPreviewContent({
+  filePath,
+  loadState,
+  onLineComment,
+  committedComments,
+  onRemoveCommittedComment,
+  location
+}: TextPreviewContentProps): ReactNode {
   if (loadState.status === 'loading') return <TextPreviewLoading />
   if (loadState.status === 'empty') return <TextPreviewEmpty />
   if (loadState.status === 'too_large') return <TextPreviewTooLarge />
@@ -102,6 +112,8 @@ function TextPreviewContent({ filePath, loadState, onLineComment, location }: Te
           expanded
           wrapLines
           onLineComment={onLineComment}
+          committedComments={committedComments}
+          onRemoveCommittedComment={onRemoveCommittedComment}
           className="min-w-0 flex-1"
         />
       </Suspense>
@@ -115,6 +127,8 @@ export default function TextFilePreview({
   metadataRequest,
   refreshKey,
   onLineComment,
+  committedComments,
+  onRemoveCommittedComment,
   location
 }: FilePreviewPluginProps) {
   const [loadState, setLoadState] = useState<TextFileLoadState>({ status: 'loading' })
@@ -143,7 +157,7 @@ export default function TextFilePreview({
           return
         }
 
-        const content = await window.api.fs.readText(filePath)
+        const content = await readTextFile(filePath, { detectEncoding: true })
         if (!cancelled) setLoadState({ status: 'ready', content })
       } catch (error) {
         if (cancelled) return
@@ -166,6 +180,8 @@ export default function TextFilePreview({
           filePath={filePath}
           loadState={loadState}
           onLineComment={onLineComment}
+          committedComments={committedComments}
+          onRemoveCommittedComment={onRemoveCommittedComment}
         />
       </FilePreviewLayout.Content>
     </FilePreviewLayout.Frame>

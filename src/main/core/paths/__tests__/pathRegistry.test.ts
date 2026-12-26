@@ -42,6 +42,20 @@ afterEach(() => {
 })
 
 describe('buildPathRegistry', () => {
+  it('keeps the terminal executable outside asar while reading WASM assets through Electron', () => {
+    getAppPathMock.mockReturnValue('/mock/app.asar')
+    const registry = buildPathRegistry()
+    expect(registry['feature.terminal.scope_helper_file']).toBe(
+      path.join(
+        '/mock/app.asar.unpacked/resources/binaries',
+        `${process.platform}-${process.arch}`,
+        process.platform === 'win32' ? 'terminal-scope.exe' : 'terminal-scope'
+      )
+    )
+    expect(registry['feature.terminal.ghostty']).toBe(path.join('/mock/app.asar/resources/terminal/ghostty'))
+    expect(shouldAutoEnsure('feature.terminal.scope_helper_file')).toBe(false)
+    expect(shouldAutoEnsure('feature.terminal.ghostty')).toBe(false)
+  })
   it('uses the installed native Computer Use runtime without a manual development binary', () => {
     getAppPathMock.mockReturnValue(path.resolve(import.meta.dirname, '../../../../..'))
     const runtime = buildPathRegistry()['feature.computer_use.runtime']
@@ -114,7 +128,7 @@ describe('buildPathRegistry', () => {
   it('leaves managed ACP materialization to the installation owner', () => {
     expect(shouldAutoEnsure('feature.acp.agents')).toBe(false)
   })
-  it.each(['feature.pdfjs.cmaps', 'feature.pdfjs.standard_fonts'] as const)(
+  it.each(['feature.terminal.integration', 'feature.pdfjs.cmaps', 'feature.pdfjs.standard_fonts'] as const)(
     'reads %s from the extraResources directory electron-builder ships',
     (key) => {
       const repoRoot = path.resolve(import.meta.dirname, '../../../../..')
@@ -364,13 +378,6 @@ describe('buildPathRegistry', () => {
     expect(registry['external.deepseek_harness.config']).toBe(path.join(os.homedir(), '.dsh'))
   })
 
-  it('registers standalone Pi settings as external data', () => {
-    expect(buildPathRegistry()['external.pi.settings_file']).toBe(
-      path.join(os.homedir(), '.pi', 'agent', 'settings.json')
-    )
-    expect(shouldAutoEnsure('external.pi.settings_file')).toBe(false)
-  })
-
   it('registers the platform-native default Hermes home as external data', () => {
     const registry = buildPathRegistry()
     const windowsBase = process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local')
@@ -427,6 +434,17 @@ describe('buildPathRegistry', () => {
       path.join(registry['feature.cli.antigravity.root'], 'antigravity-cli', 'settings.json')
     )
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
+  })
+
+  it('registers builtin plugin user asset roots under cherry.home without auto-creating them', () => {
+    const registry = buildPathRegistry()
+
+    expect(registry['feature.plugins.user_assets.worktrees']).toBe(path.join(registry['cherry.home'], 'worktrees'))
+    expect(registry['feature.plugins.user_assets.repos']).toBe(path.join(registry['cherry.home'], 'repos'))
+    expect(registry['feature.agents.projects']).toBe(path.join(registry['cherry.home'], 'projects'))
+    expect(shouldAutoEnsure('feature.plugins.user_assets.worktrees')).toBe(false)
+    expect(shouldAutoEnsure('feature.plugins.user_assets.repos')).toBe(false)
+    expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
   })
 })
 
@@ -554,8 +572,9 @@ describe('pathRegistry.shouldAutoEnsure', () => {
   })
 
   describe('NO_ENSURE exact keys — read-only build artifacts', () => {
-    it('returns false for the system-workspace root so DataApi can store paths without creating directories', () => {
+    it('returns false for the system-workspace and default-projects roots without creating directories', () => {
       expect(shouldAutoEnsure('feature.agents.system_workspaces')).toBe(false)
+      expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
     })
 
     it('returns false for app.exe_file', () => {

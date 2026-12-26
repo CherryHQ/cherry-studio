@@ -9,7 +9,7 @@ low or high risk depending on scope and impact.
 |------|------|----------|
 | Low | Only one reasonable fix exists | null check, fix incorrect comment, rename to match convention, remove redundant duplicate code, fix obvious off-by-one error, missing useEffect cleanup, missing i18n key, over-broad DataApi refresh with an obvious narrower key |
 | Medium | Multiple fixes possible, but no design decision or external contract involved | extracting shared logic across functions, removing unused internal methods, simplifying cross-function control flow, adjusting internal module boundaries, moving handler business logic into an existing service method, fixing unstable SWR keys or external-store snapshots |
-| High | Involves design decisions or external contracts | public API change (signature, behavior, deprecation), IpcApi contract change, architecture restructuring, algorithm replacement with multiple viable approaches, introducing a new dependency, changing data persistence/serialization format, performance optimization involving space-time trade-offs, user-facing behavior change beyond the stated bug scope, build system configuration change, new DataApi endpoint for non-SQLite side effects, new BootConfig key, cross-service transaction redesign, persistence migration |
+| High | Involves design decisions or external contracts | public API change (signature, behavior, deprecation), IpcApi contract change, architecture restructuring, algorithm replacement with multiple viable approaches, introducing a new dependency, changing data persistence/serialization format, performance optimization involving space-time trade-offs, user-facing behavior change beyond the stated bug scope, build system configuration change, new DataApi endpoint for non-SQLite side effects, new BootConfig key, cross-service transaction redesign, persistence migration, state-machine or concurrency ownership changes, cross-layer error contract changes, upstream dependency dist patches |
 
 ## Handling by Risk Level
 
@@ -87,6 +87,16 @@ defines **whether to fix** a discovered issue.
   leak subscriptions are worth reporting.
 - New BootConfig keys require explicit pre-lifecycle justification and tech-lead
   confirmation.
+- Symptom-masking guards, retries, or swallowed errors for illegitimate states:
+  always worth reporting at the producing fault's altitude
+  (`engineering-principles.md` § Fix Root Causes).
+- Cross-layer error-text regex parsing, `Object.assign` duck-typed Error
+  mutations, or unchecked `JSON.parse(...) as` casts at external boundaries:
+  always worth reporting.
+- Default-off user preferences or toggles for behavior the system should handle
+  automatically: always worth reporting as a consumer/experience defect.
+- Implementation-pinned or tautological tests: always worth flagging (flag-only
+  per B6; never auto-rewrite test baselines).
 
 ## Anti-patterns (Do NOT Fix)
 

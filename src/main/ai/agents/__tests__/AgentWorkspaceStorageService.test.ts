@@ -4,40 +4,147 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { create } from 'tar'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { BaseService } from '@main/core/lifecycle/BaseService'
 
 import * as storage from '../agentWorkspaceStorage'
-import { agentWorkspaceStorageService as service } from '../AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 
-const mocks = vi.hoisted(() => ({ close: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('@application', async () => {
-  const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({
-    AgentSessionRuntimeService: {
-      cancelSessionForks: async () => {},
-      closeSessionForArchive: mocks.close
-    }
-  })
-})
+const quiesce = async () => {}
+let service: AgentWorkspaceStorageService
 
 describe(`workspace storage protocol (${process.platform})`, () => {
   setupTestDatabase()
   let root: string
   let workspace: { id: string; path: string }
-  const archive = () => service.archiveWorkspace(workspace)
-  const restore = (activate: () => void = () => {}) => service.restoreWorkspaces([workspace], activate)
-  const reconcile = (state: 'active' | 'archived' = 'archived') => service.reconcileWorkspace(workspace, state)
+  const archive = () => service.archiveWorkspace(workspace, quiesce)
+  const restore = (activate: () => void = () => {}) => service.restoreWorkspaces([workspace], activate, quiesce)
+  const reconcile = (state: 'active' | 'archived' = 'archived') => service.reconcileWorkspace(workspace, state, quiesce)
   const record = () => readFile(`${workspace.path}.storage.json`, 'utf8').then(JSON.parse)
   const output = (suffix = '') => readFile(path.join(`${workspace.path}${suffix}`, 'result.txt'), 'utf8')
 
+  it('invalidates cleanup status on loss and confirmed release only once per transition', async () => {
+    const id = await service.acquireUsage({
+      sessionId: workspace.id,
+      cwd: root,
+      owner: { kind: 'terminal', resourceId: crypto.randomUUID(), generation: crypto.randomUUID() }
+    })
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    broadcast.mockClear()
+    service.markUsageUnconfirmed(id)
+    service.markUsageUnconfirmed(id)
+    expect(broadcast).toHaveBeenCalledExactlyOnceWith('agent.workspace.cleanup_changed', undefined)
+    expect(service.cleanupStatus()).toMatchObject({ count: 1 })
+    service.releaseUsage(id)
+    expect(broadcast).toHaveBeenCalledTimes(2)
+    expect(service.cleanupStatus()).toMatchObject({ count: 0 })
+  })
+
+  it('keeps the reservation during shutdown and rechecks eligibility before packing', async () => {
+    let archived = true
+    const result = await service.archiveWorkspace(
+      workspace,
+      async () => {
+        expect(await service.purgeWorkspace(workspace, quiesce)).toBe(false)
+        archived = false
+      },
+      () => archived
+    )
+    expect(result).toBe('skipped')
+    expect(await output()).toBe('recoverable output')
+  })
+
+  const sweep = () => service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
+  const hold = (cwd: string) =>
+    service.acquireUsage({ sessionId: workspace.id, cwd, owner: { kind: 'runtime', contextId: 'test' } })
+
+  it('reclaims an unrelated sibling even with an unconfirmed owner and a stale journal', async () => {
+    await writeFile(path.join(root, 'workspace-usage.json'), '{truncated')
+    const id = await hold(workspace.path + '-other')
+    service.markUsageUnconfirmed(id)
+    expect(await sweep()).toContain(workspace.path)
+    expect(service.listUnconfirmedUsage()).toMatchObject([{ id }])
+  })
+
+  it('protects independent owners through a directory alias until the last cleanup', async () => {
+    const alias = path.join(root, 'alias')
+    await symlink(workspace.path, alias, 'junction')
+    const first = await hold(workspace.path)
+    const second = await hold(path.join(alias, 'empty'))
+    service.markUsageUnconfirmed(second)
+    service.releaseUsage(first)
+    service.releaseUsage(first)
+    expect(await sweep()).toEqual([])
+    expect(await output()).toBe('recoverable output')
+    service.releaseUsage(second)
+    expect(await sweep()).toContain(workspace.path)
+    expect(existsSync(path.join(root, 'workspace-usage.json'))).toBe(false)
+  })
+
+  it('keeps both launch and observed shell directories protected, including during the process check', async () => {
+    const id = await hold(root)
+    const probe = async () => {
+      service.observeUsageCwd(id, workspace.path)
+      return []
+    }
+    expect(
+      await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60000, freshnessGateMs: 0 }, probe)
+    ).toEqual([])
+    expect(await output()).toBe('recoverable output')
+    service.releaseUsage(id)
+    await expect(
+      service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60000, freshnessGateMs: 0 }, async () => {
+        throw new Error('probe failed')
+      })
+    ).rejects.toThrow('probe failed')
+    expect(await output()).toBe('recoverable output')
+    expect(await sweep()).toContain(workspace.path)
+  })
+
+  it('refuses new storage use while destructive reclaim is underway', async () => {
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const remove = storage.removeWorkspaceArtifact
+    const deletion = vi.spyOn(storage, 'removeWorkspaceArtifact').mockImplementation(async (...args) => {
+      entered.resolve()
+      await finish.promise
+      return remove(...args)
+    })
+    const sweep = service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
+    await entered.promise
+    const recovery = service.acquireUsage(
+      { sessionId: workspace.id, cwd: workspace.path, owner: { kind: 'runtime', contextId: 'recovery' } },
+      { waitForReclaim: true }
+    )
+    try {
+      service.releaseUsage(await hold(workspace.path + '-other'))
+      await expect(
+        service.acquireUsage({
+          sessionId: workspace.id,
+          cwd: workspace.path,
+          owner: { kind: 'runtime', contextId: 'new' }
+        })
+      ).rejects.toThrow('reclaim is in progress')
+    } finally {
+      finish.resolve()
+    }
+    await sweep
+    deletion.mockRestore()
+    service.releaseUsage(await recovery)
+    expect(existsSync(workspace.path)).toBe(false)
+  })
+
   beforeEach(async () => {
+    BaseService.resetInstances()
+    service = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', service)
     root = await mkdtemp(path.join(os.tmpdir(), 'workspace-protocol-'))
     workspace = { id: 'session', path: path.join(root, '2026-10-14', 'session') }
-    vi.spyOn(application, 'getPath').mockReturnValue(root)
-    mocks.close.mockResolvedValue(undefined)
+    vi.spyOn(application, 'getPath').mockImplementation((_key, file) => (file ? path.join(root, file) : root))
     await mkdir(path.join(workspace.path, 'empty'), { recursive: true })
     await writeFile(path.join(workspace.path, 'result.txt'), 'recoverable output')
     await writeFile(path.join(workspace.path, '.hidden'), Buffer.from([0, 1, 255]))
@@ -71,7 +178,7 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     await expect(archive()).rejects.toThrow('interrupted')
     expect((await record()).operation).toBe('archive')
     vi.restoreAllMocks()
-    vi.spyOn(application, 'getPath').mockReturnValue(root)
+    vi.spyOn(application, 'getPath').mockImplementation((_key, file) => (file ? path.join(root, file) : root))
     await reconcile()
     expect(existsSync(workspace.path)).toBe(false)
     await restore()
@@ -266,7 +373,7 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     await writeFile(`${workspace.path}.tar.gz`, 'corrupt')
     await expect(restore()).rejects.toThrow()
     expect(existsSync(workspace.path)).toBe(false)
-    await service.purgeWorkspace(workspace)
+    await service.purgeWorkspace(workspace, quiesce)
     await mkdir(workspace.path)
     await writeFile(path.join(workspace.path, 'result.txt'), 'safe')
     await create({ cwd: workspace.path, file: `${workspace.path}.tar.gz`, gzip: true, prefix: '../escape' }, [
@@ -298,11 +405,12 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     expect(existsSync(`${workspace.path}.storage.json`)).toBe(false)
   })
 
-  it('retains purge intent when native shutdown fails and sweeps it as a group', async () => {
+  it('retains purge intent when storage deletion fails and sweeps it as a group', async () => {
     await archive()
     await writeFile(path.join(root, 'keep.txt'), 'keep')
-    mocks.close.mockRejectedValueOnce(new Error('native still open'))
-    await expect(service.purgeWorkspace(workspace)).rejects.toThrow('native still open')
+    const remove = vi.spyOn(storage, 'removeWorkspaceArtifact').mockRejectedValueOnce(new Error('storage busy'))
+    await expect(service.purgeWorkspace(workspace, quiesce)).rejects.toThrow('storage busy')
+    remove.mockRestore()
     expect((await record()).operation).toBe('purge')
     expect(existsSync(`${workspace.path}.tar.gz`)).toBe(true)
     await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
@@ -330,7 +438,7 @@ describe(`workspace storage protocol (${process.platform})`, () => {
         await remove(managedRoot, target, identity)
         if (target === `${workspace.path}.tar.gz`) throw new Error('interrupted deletion')
       })
-    await expect(service.purgeWorkspace(workspace)).rejects.toThrow('interrupted deletion')
+    await expect(service.purgeWorkspace(workspace, quiesce)).rejects.toThrow('interrupted deletion')
     expect((await record()).operation).toBe('purge')
     interruption.mockRestore()
     await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
@@ -338,8 +446,8 @@ describe(`workspace storage protocol (${process.platform})`, () => {
   })
 
   it('refuses root and outside paths', async () => {
-    await expect(service.archiveWorkspace({ id: 'root', path: root })).rejects.toThrow()
-    await expect(service.archiveWorkspace({ id: 'outside', path: path.dirname(root) })).rejects.toThrow()
+    await expect(service.archiveWorkspace({ id: 'root', path: root }, quiesce)).rejects.toThrow()
+    await expect(service.archiveWorkspace({ id: 'outside', path: path.dirname(root) }, quiesce)).rejects.toThrow()
     expect(await output()).toBe('recoverable output')
   })
 })

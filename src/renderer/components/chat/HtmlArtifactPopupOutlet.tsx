@@ -14,12 +14,10 @@ export function HtmlArtifactPopupOutlet() {
   const popupSession = popupContext.popupSession
   if (!popupSession) return null
 
-  // Opening the full-screen popup is the explicit viewing action, so it never renders a
-  // consent surface — active content (fragment or document) goes straight to the webview.
+  // Maximizing source grants no permission to run scripts. Use the popup's consent flow.
+  const fromPreview = popupSession.initialViewMode === 'preview'
   const requiresInteractivePreview = htmlArtifactPreviewRequiresInteractive(popupSession.html)
-  // Only a whole document may be promoted in the INLINE view after viewing, so the
-  // approve-on-close memory stays kind-gated (fragments remain script-less inline).
-  const approvesInlineInteractive = requiresInteractivePreview && popupSession.kind === 'document'
+  const approvesInlineInteractive = fromPreview && requiresInteractivePreview && popupSession.kind === 'document'
 
   return (
     <Suspense fallback={null}>
@@ -30,19 +28,22 @@ export function HtmlArtifactPopupOutlet() {
         html={popupSession.html}
         onSave={popupSession.onSave}
         editable={popupSession.editable}
-        // Maximize opens the interactive tier directly (upstream for documents, this
-        // PR's extension for active fragments); the card path defers to View webpage.
-        canCapturePreview={!requiresInteractivePreview}
-        renderPreview={(iframeRef) => (
-          <HtmlArtifactPreviewSurface
-            html={popupSession.html}
-            title={popupSession.title}
-            authorized
-            zoom={popupSession.zoom}
-            iframeRef={iframeRef}
-            forwardBoundaryWheel={false}
-          />
-        )}
+        initialViewMode={popupSession.initialViewMode}
+        canCapturePreview={!fromPreview || !requiresInteractivePreview}
+        renderPreview={
+          fromPreview
+            ? (iframeRef) => (
+                <HtmlArtifactPreviewSurface
+                  html={popupSession.html}
+                  title={popupSession.title}
+                  authorized
+                  zoom={popupSession.zoom}
+                  iframeRef={iframeRef}
+                  forwardBoundaryWheel={false}
+                />
+              )
+            : undefined
+        }
         onClose={() => {
           if (approvesInlineInteractive) {
             popupContext.approveInteractiveHtml(popupSession.artifactId, popupSession.html)

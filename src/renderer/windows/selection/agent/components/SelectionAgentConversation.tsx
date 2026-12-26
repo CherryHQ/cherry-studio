@@ -9,6 +9,10 @@ import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLa
 import { createComposerUserMessageParts } from '@renderer/components/composer/composerDraft'
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import {
+  AgentComposerStateProvider,
+  EMPTY_AGENT_COMPOSER_DELIVERIES
+} from '@renderer/components/composer/variants/agent/AgentComposerStateContext'
+import {
   getAgentDraftCacheKey,
   toConversationDraft
 } from '@renderer/components/composer/variants/agent/agentDraftCache'
@@ -64,7 +68,8 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const { session } = useSession(sessionId)
   const { agent, isLoading: agentLoading } = useAgent(session?.agentId ?? null)
   const { model, isLoading: modelLoading } = useModelById(session?.model ?? agent?.model)
-  const workspacePath = session?.workspace?.type === 'user' ? session.workspace.path : undefined
+  const workspacePath =
+    session?.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const runtime = useAgentChatRuntimeState({
     sessionId,
@@ -115,7 +120,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
     agent
       ? {
           agentName: agent.name,
-          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration),
+          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
           sessionTitle: session?.name || undefined,
           status: getSelectionAgentTurnStatus({ turnSeen, status, awaitingApproval, needsInput }),
           steps: countTurnSteps(runtime.uiMessages, runtime.partsByMessageId)
@@ -151,7 +156,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
                 alt=""
                 size={22}
                 className="rounded-sm object-cover"
-                fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               />
             ) : undefined
           }
@@ -188,26 +193,34 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
           </div>
         )}
         {session && (
-          <AgentComposerSlot
-            agentId={agent?.id}
-            activeAgent={agent}
-            activeModel={model}
-            workspaceWarning={workspaceWarning}
-            isMultiSelectMode={false}
-            session={session}
-            sessionId={runtime.sessionId}
-            sendMessage={runtime.sendMessage}
-            stop={runtime.stop}
-            isStreaming={runtime.isPending}
-            sendDisabled={!agent}
-            composerContext={runtime.composerContext}
-            editing={runtime.editing}
-            editBusy={runtime.editBusy}
-            cancelEditing={runtime.cancelEditing}
-            resendEditedMessage={runtime.resendEditedMessage}
-            providerQuotaExhausted={runtime.providerQuotaExhausted}
-            steerWhileBusy
-          />
+          <AgentComposerStateProvider
+            value={{
+              session,
+              activeAgent: agent,
+              activeModel: model,
+              workspaceWarning: workspaceWarning ?? null,
+              suggestSubscriptionModel: false,
+              providerQuotaExhausted: Boolean(runtime.providerQuotaExhausted),
+              queuedSessionDeliveries: EMPTY_AGENT_COMPOSER_DELIVERIES,
+              promptSuggestionMessages: undefined
+            }}>
+            <AgentComposerSlot
+              agentId={agent?.id}
+              agentType={agent?.type}
+              isMultiSelectMode={false}
+              sessionId={runtime.sessionId}
+              sendMessage={runtime.sendMessage}
+              stop={runtime.stop}
+              isStreaming={runtime.isPending}
+              sendDisabled={!agent}
+              composerContext={runtime.composerContext}
+              editing={runtime.editing}
+              editBusy={runtime.editBusy}
+              cancelEditing={runtime.cancelEditing}
+              resendEditedMessage={runtime.resendEditedMessage}
+              steerWhileBusy
+            />
+          </AgentComposerStateProvider>
         )}
       </div>
     </ChatSidePaddingProvider>

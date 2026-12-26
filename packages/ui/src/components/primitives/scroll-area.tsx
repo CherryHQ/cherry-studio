@@ -9,6 +9,11 @@ type ScrollAreaProps = ComponentProps<typeof ScrollAreaPrimitive.Root> & {
   contentProps?: ComponentProps<'div'>
 }
 
+/**
+ * @quirk radix-scroll-area-stable-wheel-listener: Rely on patched @radix-ui/react-scroll-area@1.4.0 storing maxScrollPos in a ref
+ * @why Unpatched ScrollAreaScrollbarImpl depends on maxScrollPos in its effect, tearing down and re-adding document wheel listeners on every streaming chunk
+ * @revisit When upstream @radix-ui/react-scroll-area removes maxScrollPos from the wheel listener effect deps
+ */
 function ScrollArea({
   className,
   children,
@@ -38,7 +43,8 @@ function ScrollArea({
         data-slot="scroll-area-viewport"
         {...viewportProps}
         disableImplicitContentElement
-        className={cn('min-h-0 min-w-0 [scrollbar-gutter:auto]!', viewportProps?.className)}>
+        // Scroll padding keeps a focus-scrolled item's halo inside the viewport.
+        className={cn('min-h-0 min-w-0 scroll-p-[3px] [scrollbar-gutter:auto]!', viewportProps?.className)}>
         <ScrollAreaPrimitive.Content
           {...contentProps}
           data-slot="scroll-area-content"

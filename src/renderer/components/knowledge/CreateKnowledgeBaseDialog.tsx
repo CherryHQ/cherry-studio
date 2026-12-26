@@ -194,6 +194,7 @@ const CreateKnowledgeBaseDialogRoot = ({
               <Label htmlFor="knowledge-create-name">{t('common.name')}</Label>
               <Input
                 id="knowledge-create-name"
+                className="h-8 text-[13px] md:text-[13px]"
                 value={values.name}
                 aria-invalid={hasAttemptedSubmit && !values.name.trim()}
                 placeholder={t('common.name')}

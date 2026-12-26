@@ -826,7 +826,7 @@ function isDollarDisplayMath(node: InlineMath, source: string, paragraph: Paragr
       quotes += 1
       index += 1
     } else {
-      const marker = startsParagraph && /^(?:[-*+]|\d{1,9}[.)]|\[[ x]\])(?=[\t ])/.exec(prefix.slice(index))
+      const marker = startsParagraph && /^(?:[-*+]|\d{1,9}[.)]|\[[\t xX]\])(?=[\t ])/.exec(prefix.slice(index))
       if (!marker) return false
       index += marker[0].length
     }

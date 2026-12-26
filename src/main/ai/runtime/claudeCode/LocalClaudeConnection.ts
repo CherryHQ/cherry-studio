@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
+import { lt, valid } from 'semver'
 
 import { application } from '@application'
 import {
@@ -13,16 +14,24 @@ import {
 } from '@cherrystudio/agent-runtime-claude-code'
 import { CLAUDE_PERMISSION_MODES } from '@cherrystudio/agent-runtime-claude-code/cli'
 import { localClaudeBuiltinCommands } from '@cherrystudio/agent-runtime-claude-code/commands'
+import { projectClaudeToolCall } from '@cherrystudio/agent-runtime-claude-code/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
+import { type CanonicalToolCall, type ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { t } from '@main/i18n'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
+import { executeCommand } from '@main/utils/processRunner'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
+import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
 import { localBindingMatches, localContext, type LocalLaunchTarget } from '../../agentSession/localContext'
 import {
@@ -114,6 +123,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private target: LocalLaunchTarget = this.input.localTarget
   private provisionalNativeConfirmed = false
   private promptSuggestionsEnabled = false
+  private taskRunResult = false
 
   get localRuntime(): LocalAgentRuntime {
     return this.config
@@ -222,14 +232,33 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       config: this.config,
       headless,
       signal,
-      isReadOnly: () => this.effectivePermissionMode === 'plan'
+      permissionMode: () => this.effectivePermissionMode
     })
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
+    const settingsEnv = launch.modelBinding?.settingsEnv
+    if (settingsEnv || this.browserLease) {
+      // The bundled installation reports the SDK package version. Check the selected executable itself.
+      const minimum = settingsEnv ? '2.1.327' : '2.1.326'
+      const version = await executeCommand(launch.installation.path, ['--version'], {
+        env: launch.env,
+        timeout: 3000,
+        maxOutputBytes: 4096
+      }).then(
+        (output) => valid(output.trim().split(/\s+/)[0]),
+        () => null
+      )
+      signal.throwIfAborted()
+      if (!version || lt(version, minimum)) {
+        throw new Error(t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum }))
+      }
+    }
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
     const promptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     this.promptSuggestionsEnabled = promptSuggestions
+    const taskRunResult = agentTaskRunService.isRunSession(sessionId)
+    this.taskRunResult = taskRunResult
     const options: Options = {
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
@@ -238,7 +267,16 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       ...(headless
         ? { permissionMode: 'dontAsk', tools: ['Read', 'Glob', 'Grep'], strictMcpConfig: true }
         : { allowDangerouslySkipPermissions: true }),
+      // A task run ends with a schema-checked result instead of free text.
+      ...(taskRunResult && {
+        outputFormat: {
+          type: 'json_schema' as const,
+          schema: TASK_RUN_RESULT_JSON_SCHEMA as Record<string, unknown>
+        }
+      }),
+      ...(settingsEnv && { settings: { env: settingsEnv }, settingsDelivery: 'initialize' }),
       ...(this.browserLease && {
+        mcpServersDelivery: 'initialize',
         mcpServers: {
           [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
             type: 'http',
@@ -273,12 +311,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           return { behavior: 'allow' as const, updatedInput: input }
         }
 
-        const answer = await this.approve(
-          options.toolUseID,
-          name,
-          {
-            ...input,
-            localPermissionOptions: [
+        const answer = await this.approve(options.toolUseID, name, input, options.signal, {
+          canonicalTool: projectBuiltinToolCall(name, input) ?? projectClaudeToolCall(name, input),
+          approval: {
+            acceptsDenialReason: true,
+            options: [
               { optionId: 'allow', decision: 'accept' as const, label: 'allow' as const, name: 'Allow' },
               {
                 optionId: 'allow_session',
@@ -288,9 +325,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
               },
               { optionId: 'deny', decision: 'decline' as const, label: 'deny' as const, name: 'Deny' }
             ]
-          },
-          options.signal
-        )
+          }
+        })
         if (!answer.approved) {
           return { behavior: 'deny' as const, message: answer.reason ?? 'Denied by user' }
         }
@@ -309,7 +345,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         return { behavior: 'allow' as const, updatedInput: input }
       }
     }
-    if (launch.modelBinding?.settingsEnv) options.settings = { env: launch.modelBinding.settingsEnv }
     const traceEnv = await this.prepareTraceEnv()
     options.env = { ...options.env, ...traceEnv, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
     const context = this.prepareContext(options.env, this.resumeToken, branchHead)
@@ -356,9 +391,19 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     toolCallId: string,
     toolName: string,
     input: Record<string, unknown>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    options?: {
+      approval?: ToolApprovalPrompt
+      canonicalTool?: CanonicalToolCall
+    }
   ): Promise<DispatchDecision> {
     const approvalId = randomUUID()
+    const canonicalTool =
+      options?.canonicalTool ?? projectBuiltinToolCall(toolName, input) ?? projectClaudeToolCall(toolName, input)
+    const providerMetadata = buildCherryProviderMetadata({
+      canonicalTool,
+      ...(options?.approval && { approval: options.approval })
+    })
     return new Promise((resolve) => {
       if (
         toolApprovalRegistry.register({
@@ -377,11 +422,19 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           toolName,
           input,
           providerExecuted: true,
-          dynamic: true
+          dynamic: true,
+          providerMetadata
         })
         this.eventQueue.push({
           type: 'tool-approval-request',
-          request: { approvalId, toolCallId, toolName, input, presentation: 'stream' }
+          request: {
+            approvalId,
+            toolCallId,
+            toolName,
+            input,
+            presentation: 'stream',
+            providerMetadata
+          }
         })
       }
     })
@@ -474,7 +527,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           nativeSessionId: message.session_id,
           model,
           reportedAt: Date.now(),
-          correlation: 'unknown',
+          correlation: this.modelBinding ? 'gateway' : 'unknown',
           usage: {
             inputTokens,
             outputTokens,
@@ -513,6 +566,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const wantPromptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
+    if (agentTaskRunService.isRunSession(this.input.sessionId) !== this.taskRunResult) return 'rebuild'
     return localBindingMatches(
       this.target,
       current,

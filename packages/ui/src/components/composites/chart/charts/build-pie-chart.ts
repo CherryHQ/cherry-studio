@@ -105,10 +105,16 @@ export function buildPieChart(
       itemWidth: 8,
       itemHeight: 8,
       itemGap: 16,
+      // Keep the scrolled legend in lockstep with the synchronous page indicator update (#27055).
+      animationDurationUpdate: 0,
       formatter: legend?.formatter,
-      // Long category names wrap instead of being clipped when the scroll
-      // legend paginates (#26923, #26900).
-      textStyle: { color: theme.mutedForeground, width: 240, overflow: 'break' },
+      // Long names truncate to one line so a wrapped name cannot grow over the sectors (#27054).
+      // The legend tooltip shows the full name, wrapped so it stays inside the viewport.
+      textStyle: { color: theme.mutedForeground, width: 240, overflow: 'truncate' },
+      tooltip: {
+        show: true,
+        extraCssText: 'max-width: 360px; white-space: normal; word-break: break-all;'
+      },
       pageIconColor: theme.mutedForeground,
       pageIconInactiveColor: theme.border,
       pageTextStyle: { color: theme.foregroundTertiary }

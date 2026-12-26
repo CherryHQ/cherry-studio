@@ -15,6 +15,7 @@ import { endpointImpliedCapability, MODALITY, VENDOR_PATTERNS } from '@cherrystu
 import { CHERRYAI_PROVIDER_ID, isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { Model, ParameterSupport, RuntimeParameterSupport } from '@shared/data/types/model'
 import { MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 /** Check if model has reasoning capability */
 export const isReasoningModel = (model: Model): boolean =>
@@ -86,6 +87,7 @@ export const isTextToImageModel = (model: Model): boolean =>
   !model.capabilities.includes(MODEL_CAPABILITY.REASONING)
 
 export const isNonChatModel = (model: Model): boolean =>
+  model.supportsChat === false ||
   endpointImpliedCapability(model.endpointTypes?.[0]) != null ||
   isEmbeddingModel(model) ||
   isRerankModel(model) ||
@@ -163,8 +165,8 @@ export const isSupportTopPModel = (model: Model): boolean =>
 /** Whether temperature and top_p are mutually exclusive for this model */
 export const isTemperatureTopPMutuallyExclusiveModel = (model: Model): boolean => {
   // Claude 4.5 reasoning models require this constraint
-  const id = getRawModelId(model)
-  return /claude-(sonnet|opus|haiku)-4(-|.)5(?:-[\w-]+)?$/i.test(getLowerBaseModelName(id, '/'))
+  const id = stripClaudeContextMarker(getRawModelId(model))
+  return /claude-(sonnet|opus|haiku)-4[.-]5(?:[@\-:][\w\-:]+)?$/i.test(getLowerBaseModelName(id, '/'))
 }
 
 /** Check if model has max temperature of 1 */
@@ -238,7 +240,7 @@ export const isGemini3Model = (model: Model): boolean => isGemini3ModelId(getRaw
 
 /** Gemini 4 uses level-based thinking and ignores sampling parameters. */
 export const isGemini4Model = (model: Model): boolean =>
-  /^gemini-4(?:[.-]|$)/.test(getLowerBaseModelName(getRawModelId(model)))
+  /^gemini-(?:4(?:[.-]|$)|helium(?:$|[ @:-]))/.test(getLowerBaseModelName(getRawModelId(model)))
 
 /** Check if model is a Grok model */
 export const isGrokModel = (model: Model): boolean =>
@@ -258,12 +260,19 @@ export const isOpenAILLMModel = (model: Model): boolean => {
 export const isQwenModel = (model: Model): boolean =>
   VENDOR_PATTERNS.qwen.test(getLowerBaseModelName(getRawModelId(model), '/'))
 
-/** Check if model is a DeepSeek model. */
-export const isDeepSeekModel = (model?: Model): boolean => {
+const DEEPSEEK_MODEL_PATTERN = /(?:^|[-_.:/])deepseek(?:[-_.:/\d]|$)/i
+
+/** Check if model is a DeepSeek model (including cloned DeepSeek providers and vendor-prefixed aliases). */
+export const isDeepSeekModel = (model?: Model, provider?: Pick<Provider, 'id' | 'presetProviderId'>): boolean => {
   if (!model) return false
-  if (VENDOR_PATTERNS.deepseek.test(getLowerBaseModelName(getRawModelId(model), '/'))) return true
-  if (model.providerId === 'deepseek') return true
-  return model.name ? VENDOR_PATTERNS.deepseek.test(model.name.toLowerCase()) : false
+  if (model.providerId === 'deepseek' || provider?.id === 'deepseek' || provider?.presetProviderId === 'deepseek') {
+    return true
+  }
+  const rawId = getRawModelId(model)
+  if (VENDOR_PATTERNS.deepseek.test(getLowerBaseModelName(rawId, '/')) || DEEPSEEK_MODEL_PATTERN.test(rawId)) {
+    return true
+  }
+  return model.name ? DEEPSEEK_MODEL_PATTERN.test(model.name) : false
 }
 
 /** Check if model supports web search in chat completion mode only */
@@ -321,19 +330,19 @@ export const isSupportedThinkingTokenClaudeModel = (model: Model): boolean =>
 
 /** Check if model is Claude 4 series */
 export const isClaude4SeriesModel = (model: Model): boolean => {
-  const id = getLowerBaseModelName(getRawModelId(model), '/')
+  const id = getLowerBaseModelName(stripClaudeContextMarker(getRawModelId(model)), '/')
   return /claude-(sonnet|opus|haiku)-4(?:[.-]\d+)?(?:[@\-:][\w\-:]+)?$/i.test(id)
 }
 
 /** Check if model is Claude 4.6 series */
 export const isClaude46SeriesModel = (model: Model): boolean => {
-  const id = getLowerBaseModelName(getRawModelId(model), '/')
+  const id = getLowerBaseModelName(stripClaudeContextMarker(getRawModelId(model)), '/')
   return /(?:anthropic\.)?claude-(?:opus|sonnet)-4[.-]6(?:[@\-:][\w\-:]+)?$/i.test(id)
 }
 
 /** Check if model is Claude Opus 4.7. Rejects temperature/top_p/top_k and natively supports xhigh reasoning effort. */
 export const isClaude47SeriesModel = (model: Model): boolean => {
-  const id = getLowerBaseModelName(getRawModelId(model), '/')
+  const id = getLowerBaseModelName(stripClaudeContextMarker(getRawModelId(model)), '/')
   return /(?:anthropic\.)?claude-opus-4[.-]7(?:[@\-:][\w\-:]+)?$/i.test(id)
 }
 
@@ -347,7 +356,7 @@ export const isClaudeFixedSamplingModel = (model: Model): boolean => {
 
 /** Check if model is Claude 4.5 reasoning */
 export const isClaude45ReasoningModel = (model: Model): boolean => {
-  const id = getLowerBaseModelName(getRawModelId(model), '/')
+  const id = getLowerBaseModelName(stripClaudeContextMarker(getRawModelId(model)), '/')
   return /claude-(sonnet|opus|haiku)-4(-|.)5(?:-[\w-]+)?$/i.test(id)
 }
 
@@ -446,9 +455,9 @@ export const getLowerBaseModelName = (id: string, delimiter: string = '/'): stri
     : id
 
   let baseModelName = getBaseModelName(normalizedId, delimiter).toLowerCase()
-  if (baseModelName.endsWith(':free')) baseModelName = baseModelName.replace(':free', '')
-  if (baseModelName.endsWith('(free)')) baseModelName = baseModelName.replace('(free)', '')
-  if (baseModelName.endsWith(':cloud')) baseModelName = baseModelName.replace(':cloud', '')
+  if (baseModelName.endsWith(':free')) baseModelName = baseModelName.slice(0, -':free'.length)
+  if (baseModelName.endsWith('(free)')) baseModelName = baseModelName.slice(0, -'(free)'.length)
+  if (baseModelName.endsWith(':cloud')) baseModelName = baseModelName.slice(0, -':cloud'.length)
   return baseModelName
 }
 

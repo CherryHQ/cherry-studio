@@ -4,6 +4,51 @@ import { HelpTooltip, PageHeader, ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 import type { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
+export function MetricSparkline({
+  values,
+  minRange = 0,
+  className
+}: {
+  values: number[]
+  minRange?: number
+  className?: string
+}) {
+  const recentValues = values.slice(-64)
+  const maxValue = Math.max(...recentValues, 0)
+  const minValue = Math.min(...recentValues, maxValue)
+  const range = Math.max(maxValue - minValue, minRange)
+  const center = (maxValue + minValue) / 2
+  const width = 48
+  const height = 32
+  const xStep = recentValues.length > 1 ? width / (recentValues.length - 1) : width
+
+  const points = recentValues
+    .map((value, index) => {
+      const ratio = range === 0 ? 0.5 : 0.5 + (value - center) / range
+      const x = index * xStep
+      const y = height - ratio * (height - 4) - 2
+
+      return `${x},${y}`
+    })
+    .join(' ')
+
+  return (
+    <div className={cn('flex h-8 w-12 shrink-0 items-center text-primary', className)} aria-hidden>
+      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-full w-full">
+        <polyline
+          points={points}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
+  )
+}
+
 export const SettingDivider = ({
   className,
   orientation = 'horizontal',
@@ -38,7 +83,7 @@ export const SettingsPageHeader = ({
 }) => (
   <div
     className={cn(
-      'mb-7 flex min-h-8 flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4',
+      'mb-5 flex min-h-8 flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 @2xl/settings:mb-6',
       actionLayout === 'toolbar' && 'items-center',
       className
     )}>
@@ -47,14 +92,15 @@ export const SettingsPageHeader = ({
         <PageHeader
           title={title}
           className="m-0 min-w-0 shrink p-0"
-          titleClassName="flex items-center gap-2 text-[22px] leading-7 font-semibold tracking-tight text-foreground"
+          titleClassName="flex items-center gap-2 text-xl leading-7 font-semibold tracking-tight text-foreground"
         />
         {help && <HelpTooltip content={help} />}
       </div>
       {description && <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">{description}</p>}
     </div>
     {action && (
-      <div className={cn('flex shrink-0 items-center gap-2', actionLayout === 'toolbar' && 'ml-auto max-w-full')}>
+      <div
+        className={cn('flex max-w-full min-w-0 flex-wrap items-center gap-2', actionLayout === 'toolbar' && 'ml-auto')}>
         {action}
       </div>
     )}
@@ -75,9 +121,12 @@ export const SettingContainer = ({
 
 export type SettingsContentWidth = 'form' | 'wide'
 
+const settingsContentPaddingClassName =
+  'px-2 py-4 @lg/settings:px-4 @lg/settings:py-5 @2xl/settings:px-6 @2xl/settings:py-6'
+
 const settingsContentWidthClassName: Record<SettingsContentWidth, string> = {
-  form: 'max-w-3xl',
-  wide: 'max-w-5xl'
+  form: 'max-w-[var(--settings-content-max-width,var(--container-3xl))]',
+  wide: 'max-w-[var(--settings-content-max-width,var(--container-5xl))]'
 }
 
 // Shared settings content column; pages with internal split layouts own their containers.
@@ -100,7 +149,7 @@ export const SettingsContentColumn = ({
     viewportProps={{ ...viewportProps, 'data-theme-mode': theme }}
     contentProps={{
       ...contentProps,
-      className: cn('px-4 py-5 @2xl/settings:px-8 @2xl/settings:py-7', contentProps?.className)
+      className: cn(settingsContentPaddingClassName, contentProps?.className)
     }}
     {...rest}>
     <div className={cn('mx-auto w-full shrink-0', settingsContentWidthClassName[width], innerClassName)}>
@@ -117,17 +166,12 @@ export const SettingsContentBody = ({
   children,
   ...rest
 }: React.ComponentPropsWithoutRef<'div'> & { width?: SettingsContentWidth; innerClassName?: string }) => (
-  <div
-    className={cn(
-      '@container/settings flex min-h-full w-full flex-col px-4 py-5 @2xl/settings:px-8 @2xl/settings:py-7',
-      className
-    )}
-    {...rest}>
+  <div className={cn('flex min-h-full min-w-0 w-full flex-col', settingsContentPaddingClassName, className)} {...rest}>
     <div className={cn('mx-auto w-full', settingsContentWidthClassName[width], innerClassName)}>{children}</div>
   </div>
 )
 
-export const SettingTitle = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
+export const SettingTitle = ({ className, ...props }: React.ComponentPropsWithRef<'div'>) => (
   <div
     className={cn(
       'flex items-center justify-between text-sm leading-5 font-semibold text-foreground select-none',
@@ -150,12 +194,18 @@ export const SettingDescription = ({ className, ...props }: React.ComponentProps
 )
 
 export const SettingRow = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('flex min-h-8 flex-wrap items-center justify-between gap-x-6 gap-y-2', className)} {...props} />
+  <div
+    className={cn(
+      'flex min-h-8 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 @xl/settings:gap-x-6',
+      className
+    )}
+    {...props}
+  />
 )
 
 export const SettingRowTitle = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div
-    className={cn('flex min-w-0 flex-wrap items-center gap-1.5 text-[13.5px] leading-5 text-foreground', className)}
+    className={cn('flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] leading-5 text-foreground', className)}
     {...props}
   />
 )
@@ -169,7 +219,13 @@ export const SettingHelpText = ({ className, ...props }: React.ComponentPropsWit
 )
 
 export const SettingHelpLink = ({ className, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
-  <a className={cn('cursor-pointer text-[11px] text-link hover:underline', className)} {...props} />
+  <a
+    className={cn(
+      'cursor-pointer text-[11px] text-link hover:underline focus-visible:underline focus-visible:outline-hidden',
+      className
+    )}
+    {...props}
+  />
 )
 
 export const SettingTitleExternalLink = ({

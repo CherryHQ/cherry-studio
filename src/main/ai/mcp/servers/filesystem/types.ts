@@ -20,13 +20,6 @@ export const RIPGREP_TIMEOUT_MS = 30_000
 const RIPGREP_STDERR_LIMIT = 8 * 1024
 
 // Common types
-export interface FileInfo {
-  path: string
-  type: 'file' | 'directory'
-  size?: number
-  modified?: Date
-}
-
 export interface GrepMatch {
   file: string
   line: number
@@ -608,10 +601,13 @@ export interface RipgrepStream {
   result: Promise<RipgrepStreamResult>
 }
 
-export async function streamRipgrep(args: string[], options: { timeoutMs: number }): Promise<RipgrepStream> {
+export async function streamRipgrep(
+  args: string[],
+  options: { timeoutMs: number; cwd?: string }
+): Promise<RipgrepStream> {
   const ripgrepBinaryPath = await getRipgrepBinaryPath()
   const child = spawn(ripgrepBinaryPath, args, {
-    cwd: process.cwd(),
+    cwd: options.cwd ?? process.cwd(),
     env: { ...process.env, ...getBinaryExecutionEnv() },
     stdio: ['ignore', 'pipe', 'pipe']
   })

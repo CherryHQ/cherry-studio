@@ -73,7 +73,7 @@ describe('logs-recent-findings', () => {
       actions: [
         { kind: 'report' },
         { kind: 'navigate', target: '/settings/provider' },
-        { kind: 'navigate', target: '/settings/mcp' }
+        { kind: 'navigate', target: '/app/marketplace/mcp' }
       ]
     })
     expect(JSON.stringify(result)).not.toContain('secret prompt text')

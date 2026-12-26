@@ -68,13 +68,13 @@ describe('useNotesMenu', () => {
     )
     const renameItem = result.current
       .getMenuItems(node)
-      .find((item) => item.type === 'item' && item.id === 'notes.rename')
+      .find((item) => item.type === 'command' && item.id === 'notes.rename')
 
-    if (!renameItem || renameItem.type !== 'item') {
+    if (!renameItem || renameItem.type !== 'command') {
       throw new Error('Rename menu item not found')
     }
 
-    act(() => renameItem.onSelect())
+    act(() => renameItem.run())
     expect(handleStartEdit).not.toHaveBeenCalled()
 
     act(() => frameCallback?.(0))

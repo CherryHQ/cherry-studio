@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { type VFSStorageAdapter } from '../offloader'
 import { type EntityToolOutputCodec, truncateToolResults } from '../truncator'
 
+const WELL_FORMED_UTF16 = /^(?:[^\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$/
+
 describe('truncateToolResults', () => {
   const makeToolPrompt = (output: string): LanguageModelV3Prompt => [
     {
@@ -123,6 +125,51 @@ describe('truncateToolResults', () => {
       if (part.type === 'tool-result' && part.output.type === 'text') {
         expect(part.output.value).toContain('HEAD_CONTENT')
         expect(part.output.value).toContain('TAIL_CONTENT')
+      }
+    }
+  })
+
+  it('keeps complete characters at head and tail truncation boundaries', async () => {
+    const output = `${'a'.repeat(11)}😀${'m'.repeat(100)}😀${'b'.repeat(11)}`
+    const result = await truncateToolResults(makeToolPrompt(output), {
+      threshold: 50,
+      headChars: 12,
+      tailChars: 12
+    })
+
+    if (result[0].role === 'tool') {
+      const part = result[0].content[0]
+      if (part.type === 'tool-result' && part.output.type === 'text') {
+        expect(part.output.value).toMatch(WELL_FORMED_UTF16)
+        expect(part.output.value.startsWith(`${'a'.repeat(11)}\n--- truncated`)).toBe(true)
+        expect(part.output.value.endsWith('b'.repeat(11))).toBe(true)
+      }
+    }
+  })
+
+  it('keeps complete characters in the persisted-output excerpt', async () => {
+    const stored: Record<string, string> = {}
+    const storage: VFSStorageAdapter = {
+      write(filename, content) {
+        stored[filename] = content
+      },
+      read(filename) {
+        return stored[filename] ?? null
+      }
+    }
+    const output = `${'a'.repeat(11)}😀${'m'.repeat(100)}😀${'b'.repeat(11)}`
+    const result = await truncateToolResults(makeToolPrompt(output), {
+      threshold: 50,
+      headChars: 12,
+      tailChars: 12,
+      storage
+    })
+
+    if (result[0].role === 'tool') {
+      const part = result[0].content[0]
+      if (part.type === 'tool-result' && part.output.type === 'text') {
+        expect(part.output.value).toContain('<persisted-output>')
+        expect(part.output.value).toMatch(WELL_FORMED_UTF16)
       }
     }
   })
@@ -399,6 +446,17 @@ describe('truncateToolResults — entity codec', () => {
     const part = msg.content[0]
     if (part.type !== 'tool-result' || part.output.type !== 'json') throw new Error('expected json output')
     expect((part.output.value as Array<{ content: string }>)[0].content).toBe(BIG)
+  })
+
+  it('keeps complete characters when inline-trimming entity content', async () => {
+    const value = [{ id: 'cite-0', content: `${'a'.repeat(29)}😀${'m'.repeat(200)}😀${'b'.repeat(39)}` }]
+    const [msg] = await truncateToolResults(entitiesPrompt(value), options(undefined))
+    if (msg.role !== 'tool') throw new Error('expected tool message')
+    const part = msg.content[0]
+    if (part.type !== 'tool-result' || part.output.type !== 'json') throw new Error('expected json output')
+    const content = (part.output.value as Array<{ content: string }>)[0].content
+    expect(content).toContain('--- truncated')
+    expect(content).toMatch(WELL_FORMED_UTF16)
   })
 
   it('without storage falls back to inline per-entity truncation', async () => {

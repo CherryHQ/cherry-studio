@@ -433,6 +433,10 @@
   /* ==================== */
   --animate-checkbox-bounce: checkbox-bounce 300ms cubic-bezier(0.4, 0, 0.2, 1);
   --animate-checkbox-icon-in: checkbox-icon-in 160ms ease-out both;
+  --animate-selector-content-in: selector-content-fade-in 150ms ease-out both;
+  --animate-selector-content-out: selector-content-fade-out 120ms ease-in both;
+  --animate-selector-panel-in: selector-panel-enter 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-selector-panel-out: selector-panel-exit 120ms ease-in both;
 
   @keyframes checkbox-bounce {
     0%,
@@ -456,11 +460,60 @@
       transform: scale(1);
     }
   }
+
+  @keyframes selector-content-fade-in {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes selector-content-fade-out {
+    from {
+      opacity: 1;
+    }
+
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes selector-panel-enter {
+    from {
+      transform: translate3d(var(--selector-enter-x, 0), var(--selector-enter-y, 0), 0) scale(0.95);
+    }
+
+    to {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes selector-panel-exit {
+    from {
+      transform: scale(1);
+    }
+
+    to {
+      transform: scale(0.95);
+    }
+  }
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring/40;
+  }
+
+  /* At 40% the halo fades into the dark background; at 70% the default theme color's halo reaches 3:1 on dark pages. */
+  .dark * {
+    @apply outline-ring/70;
+  }
+
+  :focus-visible {
+    @apply outline-3 outline-offset-0;
   }
 
   body {

@@ -39,6 +39,11 @@ function isOutsideCodeViewport(virtualizer: {
   return offset + (virtualizer.scrollRect?.height ?? 0) < margin || offset > margin + virtualizer.getTotalSize()
 }
 
+/**
+ * @quirk tanstack-virtual-visibility-boundary: Wrap element/window offset observers to trigger React re-render whenever viewport visibility flips
+ * @why TanStack Virtual skips React notifications during ongoing scroll when a short block's [0, 0] range stays unchanged across viewport re-entry
+ * @revisit Remove wrapper if TanStack Virtual exposes visibility-change notifications independent of virtual row range deltas
+ */
 function observeCodeViewportOffset<TScroll extends Element | Window, TItem extends Element>(
   instance: Virtualizer<TScroll, TItem>,
   callback: (offset: number, isScrolling: boolean) => void
@@ -601,6 +606,11 @@ const CodeViewer = ({
 
   // measure() drops every cached size and mounted rows never re-run measureElement, so seed
   // the rebuild from the DOM. Real deltas apply first; after measure() they are estimate error.
+  /**
+   * @quirk tanstack-virtual-measure-reseed: Observe a zero-height width probe and synchronously reseed mounted row offsetHeights after virtualizer.measure()
+   * @why TanStack measure() drops cached sizes without re-measuring mounted rows, causing CJK wrap underestimates, scrollbar oscillation, and ResizeObserver loops
+   * @revisit Remove manual DOM reseed if TanStack Virtual preserves or re-measures mounted row sizes synchronously during measure()
+   */
   const remeasureRows = useCallback(() => {
     const scroller = scrollerRef.current
     if (!scroller || capture) return
@@ -970,6 +980,8 @@ const VirtualizedRow = memo(
         )}
         style={{
           contain: wrapped ? 'content' : 'none',
+          // Paint containment clips to the line box; the margin keeps the fold button's focus halo whole.
+          overflowClipMargin: 3,
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
         }}>
         {showLineNumbers && (
@@ -987,7 +999,8 @@ const VirtualizedRow = memo(
               size="icon-sm"
               aria-label={foldLabel}
               aria-expanded={!folded}
-              className="h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
+              // Positioned so its halo paints above the next token's forced-colors text backplate.
+              className="relative h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
               onClick={() => onToggleFold(index)}>
               {folded ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
             </Button>

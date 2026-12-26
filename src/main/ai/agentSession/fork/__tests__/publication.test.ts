@@ -1,32 +1,49 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
 
 import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { type AgentWorkspaceProvisioner, agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
+import { pluginTable } from '@data/db/schemas/plugin'
+import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as fileUtils from '@main/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { AgentSessionForkOperations } from '../AgentSessionForkOperations'
+import { forkDirectoryIdentity } from '../environment'
+import { forkFileIdentity } from '../files'
+import { findTaskRunForkPoint } from '../readHistoryActions'
 import { readForkResources, writeForkResources } from '../resources'
 
 // Catch publication without durable file ownership, partial DB commits and cleanup of a live fork.
@@ -143,6 +160,453 @@ describe('Agent fork publication', () => {
     if (previous) runtimeDriverRegistry.register(previous)
     vi.restoreAllMocks()
     await rm(directory, { recursive: true, force: true })
+  })
+
+  describe('workspace targets', () => {
+    const target = {
+      kind: 'provision',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'child' }
+    } as const
+    let registry: PluginRegistryService
+    let provider: AgentWorkspaceProvisioner<{ label: string }, { source: string }>
+    let childPath: string
+    let workspaceId: string
+    const register = () => {
+      dbh.db
+        .insert(pluginTable)
+        .values({ id: target.pluginId, source: 'local', enabled: true })
+        .onConflictDoNothing()
+        .run()
+      return registry.registerPlugin(
+        defineServerPlugin({
+          id: target.pluginId,
+          setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provider)
+        })
+      )
+    }
+    const attachSource = async () => {
+      const sourcePath = path.join(directory, 'source')
+      await mkdir(sourcePath)
+      const environment = dbh.db.transaction((tx) =>
+        agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId,
+          path: sourcePath,
+          pluginId: target.pluginId,
+          provisionerId: target.provisionerId,
+          provisionerStateJson: JSON.stringify({ source: 'original' })
+        })
+      )
+      dbh.db
+        .update(agentSessionTable)
+        .set({ environmentId: environment.id })
+        .where(eq(agentSessionTable.id, sessionId))
+        .run()
+      return environment
+    }
+
+    beforeEach(() => {
+      BaseService.resetInstances()
+      registry = new PluginRegistryService()
+      MockApplicationUtils.setService('PluginRegistryService', registry)
+      MockApplicationUtils.setService('AgentWorkspaceStorageService', new AgentWorkspaceStorageService())
+      workspaceId = dbh.db.select().from(agentSessionTable).get()!.workspaceId!
+      childPath = path.join(directory, 'child')
+      provider = {
+        id: target.provisionerId,
+        labelKey: 'copy.label',
+        optionsSchema: z.object({ label: z.string().min(1) }),
+        stateSchema: z.object({ source: z.string() }),
+        isApplicable: async () => true,
+        provision: vi.fn<AgentWorkspaceProvisioner<{ label: string }, { source: string }>['provision']>(
+          async ({ options, source, onProgress }) => {
+            await source!.prepareDirectory(childPath, { source: source!.workingDirectory })
+            onProgress({ stageKey: 'copy.created' })
+            return {
+              path: childPath,
+              name: options.label,
+              state: { source: source!.workingDirectory },
+              entityWrites: [{ target: 'created-session', namespace: 'binding', key: 'label', value: options.label }]
+            }
+          }
+        ),
+        rollback: vi.fn(async ({ path: directoryToRemove }, ctx) => {
+          ctx.signal.throwIfAborted()
+          await rm(directoryToRemove, { recursive: true, force: true })
+        }),
+        inspectRelease: async () => ({ risks: [], options: [] }),
+        release: async () => {}
+      }
+    })
+    afterEach(() => MockApplicationUtils.resetServices())
+
+    it('journals a provisioned directory before native history, then atomically binds the child and plugin state', async () => {
+      await register()
+      const source = await attachSource()
+      const operationId = randomUUID()
+      beforeForkResult = async ({ targetCwd }) => {
+        expect(targetCwd).toBe(childPath)
+        expect((await readForkResources())[0].provisionedEnvironment).toEqual({
+          pluginId: target.pluginId,
+          provisionerId: target.provisionerId,
+          path: childPath,
+          identity: forkDirectoryIdentity(childPath),
+          state: { source: source.path }
+        })
+        expect(agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId)).toHaveLength(1)
+      }
+      const childId = await new AgentSessionForkOperations().fork(sessionId, messageId, target, operationId)
+      expect(provider.provision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: expect.objectContaining({
+            kind: 'fork',
+            workingDirectory: source.path,
+            environmentState: { source: 'original' }
+          })
+        }),
+        expect.anything()
+      )
+      expect(application.get('IpcApiService').broadcast).toHaveBeenCalledWith('agent.workspace.environment.progress', {
+        operationId,
+        progress: { stageKey: 'copy.created' }
+      })
+      expect(application.get('IpcApiService').broadcast).toHaveBeenCalledWith('agent.workspace.environment.changed', {
+        workspaceId
+      })
+      const child = agentSessionService.getById(childId)
+      expect(child.environment?.path).toBe(childPath)
+      expect(agentWorkspaceEnvironmentService.getProvisionerState(child.environmentId!)).toEqual({
+        source: source.path
+      })
+      expect(pluginStorageService.getEntity(target.pluginId, 'session', childId, 'binding', 'label')?.value).toBe(
+        'child'
+      )
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe('native-child')
+      dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, childId)).run()
+      await new AgentSessionForkOperations().recover()
+      expect(await readdir(childPath)).toEqual([])
+      expect(provider.rollback).not.toHaveBeenCalled()
+    })
+
+    it('uses the same normalized provider path in native history, the journal and SQLite', async () => {
+      await register()
+      vi.mocked(provider.provision).mockImplementationOnce(async ({ source }) => {
+        await source!.prepareDirectory(childPath, { source: directory })
+        return {
+          path: childPath.replaceAll('\\', '/') + '/./',
+          name: 'child',
+          state: { source: directory }
+        }
+      })
+      beforeForkResult = async ({ targetCwd }) => {
+        expect(targetCwd).toBe(childPath)
+        expect((await readForkResources())[0].provisionedEnvironment?.path).toBe(childPath)
+      }
+      const child = await new AgentSessionForkOperations().fork(sessionId, messageId, target)
+      expect(agentSessionService.getById(child).environment?.path).toBe(childPath)
+    })
+
+    it('blocks workspace registration through native preparation and compensation, then releases the directory', async () => {
+      await register()
+      const storage = application.get('AgentWorkspaceStorageService')
+      const nested = path.join(childPath, 'nested')
+      const registration = () => storage.registerWorkspace(nested)
+      beforeForkResult = async () => {
+        expect(registration).toThrow('Workspace storage is in use')
+        expect(() => storage.reserveEnvironmentPath(nested)).toThrow('Workspace storage is in use')
+        throw new Error('native failure')
+      }
+      vi.mocked(provider.rollback).mockImplementationOnce(async () => {
+        expect(registration).toThrow('Workspace storage is in use')
+        await rm(childPath, { recursive: true })
+      })
+      await expect(new AgentSessionForkOperations().fork(sessionId, messageId, target)).rejects.toThrow(
+        'native failure'
+      )
+      expect(await readForkResources()).toEqual([])
+      expect(() => storage.assertWorkspacePathRegistrable(nested)).not.toThrow()
+    })
+
+    it('uses the inherited environment directory for both history and the new session', async () => {
+      const source = await attachSource()
+      beforeForkResult = async ({ targetCwd }) => {
+        expect(targetCwd).toBe(source.path)
+      }
+      const childId = await new AgentSessionForkOperations().fork(sessionId, messageId, { kind: 'inherit' })
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, childId)).get()?.environmentId
+      ).toBe(source.id)
+      expect(agentSessionService.getById(sessionId).environmentId).toBe(source.id)
+    })
+
+    it('deduplicates the same fork without merging a concurrent invalid target into it', async () => {
+      await register()
+      const operations = new AgentSessionForkOperations()
+      const pending = operations.fork(sessionId, messageId, target)
+      const duplicate = operations.fork(sessionId, messageId, target)
+      const invalid = operations.fork(sessionId, messageId, { ...target, options: { label: '' } })
+      await expect(invalid).rejects.toThrow()
+      const [first, second] = await Promise.all([pending, duplicate])
+      expect(first).toBe(second)
+      expect(provider.provision).toHaveBeenCalledOnce()
+    })
+
+    it('selects the requested plugin when providers share a local id', async () => {
+      const otherProvision = vi.fn<typeof provider.provision>((input, ctx) => provider.provision(input, ctx))
+      await registry.registerPlugin(
+        defineServerPlugin({
+          id: 'fixture.other',
+          setup: (ctx) =>
+            void ctx.registerProvider(agentWorkspaceProvisionerToken, { ...provider, provision: otherProvision })
+        })
+      )
+      await register()
+      const childId = await new AgentSessionForkOperations().fork(sessionId, messageId, target)
+      expect(otherProvision).not.toHaveBeenCalled()
+      expect(agentSessionService.getById(childId).environment).toMatchObject({
+        pluginId: target.pluginId,
+        provisionerId: target.provisionerId,
+        path: childPath
+      })
+    })
+
+    it('compensates with the provider that created the directory even after its registration is replaced', async () => {
+      const replacementRollback = vi.fn(async () => {})
+      let replaceProvider!: () => void
+      await registry.registerPlugin(
+        defineServerPlugin({
+          id: target.pluginId,
+          setup(ctx) {
+            const registration = ctx.registerProvider(agentWorkspaceProvisionerToken, provider)
+            replaceProvider = () => {
+              registration.dispose()
+              ctx.registerProvider(agentWorkspaceProvisionerToken, { ...provider, rollback: replacementRollback })
+            }
+          }
+        })
+      )
+      beforeForkResult = async () => {
+        replaceProvider()
+        throw new Error('native history failed')
+      }
+
+      await expect(new AgentSessionForkOperations().fork(sessionId, messageId, target)).rejects.toThrow(
+        'native history failed'
+      )
+      expect(replacementRollback).not.toHaveBeenCalled()
+      expect(provider.rollback).toHaveBeenCalledOnce()
+      await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readForkResources()).toEqual([])
+    })
+
+    it('rejects invalid options before allocating a provider directory', async () => {
+      await register()
+      await expect(
+        new AgentSessionForkOperations().fork(sessionId, messageId, { ...target, options: { label: '' } })
+      ).rejects.toMatchObject({ reason: 'operation_failed' })
+      expect(provider.provision).not.toHaveBeenCalled()
+      expect(await readForkResources()).toEqual([])
+    })
+
+    it.each(['insert', 'cancel', 'disable', 'source changed'] as const)(
+      'rolls back plugin, history and environment together on %s',
+      async (failure) => {
+        await register()
+        const operationId = randomUUID()
+        const operations = new AgentSessionForkOperations()
+        const entered = Promise.withResolvers<void>()
+        beforeForkResult = async ({ signal }) => {
+          if (failure === 'insert')
+            dbh.sqlite.exec(
+              `CREATE TRIGGER reject_fork_messages BEFORE INSERT ON agent_session_message BEGIN SELECT RAISE(ABORT, 'reject'); END`
+            )
+          if (failure === 'source changed')
+            dbh.db
+              .update(agentWorkspaceTable)
+              .set({ path: path.join(directory, 'changed') })
+              .where(eq(agentWorkspaceTable.id, workspaceId))
+              .run()
+          if (failure === 'cancel' || failure === 'disable') {
+            entered.resolve()
+            await once(signal, 'abort')
+            signal.throwIfAborted()
+          }
+        }
+        const result = operations.fork(sessionId, messageId, target, operationId)
+        const rejected =
+          failure === 'cancel' || failure === 'disable'
+            ? expect(result).rejects.toMatchObject({ reason: 'cancelled' })
+            : expect(result).rejects.toThrow()
+        if (failure === 'cancel' || failure === 'disable') {
+          await entered.promise
+          if (failure === 'disable') await registry.deactivatePlugin(target.pluginId)
+          else expect(operations.cancelOperation(operationId)).toBe(true)
+        }
+        await rejected
+        expect(provider.rollback).toHaveBeenCalledOnce()
+        expect(agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId)).toEqual([])
+        expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+        expect(dbh.db.select().from(pluginEntityStateTable).all()).toEqual([])
+        await expect(readFile(publishedFile)).rejects.toMatchObject({ code: 'ENOENT' })
+        await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await readForkResources()).toEqual([])
+      }
+    )
+
+    it('journals rollback state and exclusive ownership while provisioning is still pending', async () => {
+      await register()
+      vi.mocked(provider.provision).mockImplementationOnce(async ({ source }) => {
+        const state = { source: source!.workingDirectory }
+        await source!.prepareDirectory(childPath, state)
+        await writeFile(path.join(childPath, 'partial'), 'interrupted copy')
+        expect((await readForkResources())[0].provisionedEnvironment).toEqual({
+          pluginId: target.pluginId,
+          provisionerId: target.provisionerId,
+          path: childPath,
+          identity: forkDirectoryIdentity(childPath),
+          state
+        })
+        throw new Error('interrupted before returning')
+      })
+      await expect(new AgentSessionForkOperations().fork(sessionId, messageId, target)).rejects.toThrow(
+        'interrupted before returning'
+      )
+      expect(provider.rollback).toHaveBeenCalledOnce()
+      await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readForkResources()).toEqual([])
+    })
+
+    it('retries checkpointed provider cleanup after rollback removed only the directory', async () => {
+      await register()
+      const resource = path.join(directory, 'provider-resource')
+      vi.mocked(provider.provision).mockImplementationOnce(async ({ source }) => {
+        const journal = await source!.prepareDirectory(childPath, { source: '' })
+        await writeFile(resource, 'pending')
+        await journal.checkpoint({ source: resource })
+        throw new Error('checkout failed')
+      })
+      vi.mocked(provider.rollback)
+        .mockImplementationOnce(async ({ path }) => {
+          await rm(path, { recursive: true })
+          throw new Error('interrupted rollback')
+        })
+        .mockImplementationOnce(async ({ state }) => rm(state.source))
+
+      await expect(new AgentSessionForkOperations().fork(sessionId, messageId, target)).rejects.toThrow(
+        'checkout failed'
+      )
+      expect((await readForkResources())[0].provisionedEnvironment?.state).toEqual({ source: resource })
+      await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      await new AgentSessionForkOperations().recover()
+      expect(provider.rollback).toHaveBeenLastCalledWith(
+        { path: childPath, state: { source: resource }, directoryMissing: true },
+        expect.anything()
+      )
+      await expect(readFile(resource)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readForkResources()).toEqual([])
+    })
+
+    it.each(['replaced', 'missing identity', 'invalid state', 'migrated state'] as const)(
+      'recovers only a verified environment with current provider state (%s)',
+      async (scenario) => {
+        await mkdir(childPath)
+        await mkdir(forkRoot)
+        const operationId = randomUUID()
+        const journal = {
+          version: 1 as const,
+          operationId,
+          targetSessionId: randomUUID(),
+          createdAt: Date.now(),
+          artifactDirectory: path.join(forkRoot, operationId),
+          published: [],
+          provisionedEnvironment: {
+            pluginId: target.pluginId,
+            provisionerId: target.provisionerId,
+            path: AbsoluteFilePathSchema.parse(childPath),
+            identity: scenario === 'missing identity' ? undefined : forkDirectoryIdentity(childPath),
+            state: scenario === 'invalid state' ? null : { source: directory }
+          }
+        }
+        await writeForkResources(journal)
+        const operations = new AgentSessionForkOperations()
+        await operations.recover()
+        if (scenario === 'replaced') {
+          await rename(childPath, childPath + '-original')
+          await mkdir(childPath)
+        }
+        await writeFile(path.join(childPath, 'contents'), 'must survive unverified rollback')
+        provider = {
+          ...provider,
+          stateSchema: z.object({ source: z.string() }).transform(({ source }) => ({ source: source + '-migrated' }))
+        }
+        await register()
+        await operations.recoverForPlugin(target.pluginId)
+        if (scenario === 'migrated state') {
+          expect(provider.rollback).toHaveBeenCalledWith(
+            { path: childPath, state: { source: directory + '-migrated' } },
+            expect.anything()
+          )
+          expect(await readForkResources()).toEqual([])
+        } else {
+          expect(provider.rollback).not.toHaveBeenCalled()
+          expect(await readFile(path.join(childPath, 'contents'), 'utf8')).toBe('must survive unverified rollback')
+          expect(await readForkResources()).toEqual([journal])
+        }
+      }
+    )
+
+    it.each(['after', 'during'] as const)(
+      'recovers when the owner activates %s an unavailable rollback attempt',
+      async (timing) => {
+        await mkdir(childPath)
+        await mkdir(forkRoot)
+        const operationId = randomUUID()
+        const journal = {
+          version: 1 as const,
+          operationId,
+          targetSessionId: randomUUID(),
+          createdAt: Date.now(),
+          artifactDirectory: path.join(forkRoot, operationId),
+          published: [],
+          provisionedEnvironment: {
+            pluginId: target.pluginId,
+            provisionerId: target.provisionerId,
+            path: AbsoluteFilePathSchema.parse(childPath),
+            identity: forkDirectoryIdentity(childPath),
+            state: { source: directory }
+          }
+        }
+        await writeForkResources(journal)
+        const operations = new AgentSessionForkOperations()
+        let recovery: Promise<void> | undefined
+        registry.onDidActivate((id) => {
+          recovery = operations.recoverForPlugin(id)
+        })
+        if (timing === 'during') {
+          // Complete activation between the registry refusing admission and recovery observing that failure.
+          const attempt = registry.runPluginOperation.bind(registry)
+          vi.spyOn(registry, 'runPluginOperation').mockImplementationOnce(async (pluginId, run, signal) => {
+            try {
+              return await attempt(pluginId, run, signal)
+            } catch (error) {
+              await register()
+              throw error
+            }
+          })
+        }
+        await operations.recover()
+        if (timing === 'after') {
+          expect(await readForkResources()).toEqual([journal])
+          expect(await readdir(childPath)).toEqual([])
+          await register()
+        }
+        await recovery
+        expect(provider.rollback).toHaveBeenCalledOnce()
+        await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await readForkResources()).toEqual([])
+      }
+    )
   })
 
   it('rejects unsupported runtimes without blaming missing checkpoints or changing history', async () => {
@@ -390,6 +854,104 @@ describe('Agent fork publication', () => {
     await expect(readFile(publishedFile)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  // AC2: catches a task run fork copying the workspace, sharing another fork's session, or surfacing as a conversation.
+  it('forks a task run into a background session of the task that works in the source workspace', async () => {
+    dbh.db.update(agentWorkspaceTable).set({ type: 'system' }).run()
+    const source = agentSessionService.getById(sessionId)
+    const taskId = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'Daily digest',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    }).id
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
+    const cwds = new Map<string, string>()
+    runtimeDriverRegistry.register({
+      ...driver,
+      async fork(input): Promise<RuntimeForkResult> {
+        cwds.set(input.targetSessionId, input.targetCwd)
+        return {
+          resumeToken: `native-${input.targetSessionId}`,
+          publish: [],
+          checkpoints: input.checkpoints.map((checkpoint) => ({ ...checkpoint, backendId: CHILD_BACKEND_ID }))
+        }
+      }
+    })
+    const operations = new AgentSessionForkOperations()
+
+    const [runId, otherRunId] = await Promise.all([
+      operations.fork(sessionId, messageId, { taskId, name: 'Daily digest' }),
+      operations.fork(sessionId, messageId, { taskId, name: 'Daily digest' })
+    ])
+
+    expect(runId).not.toBe(otherRunId)
+    expect(agentSessionService.getById(runId)).toMatchObject({
+      name: 'Daily digest',
+      workspaceId: source.workspaceId,
+      workspace: { path: directory }
+    })
+    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, runId)).get()).toMatchObject({
+      type: 'background',
+      taskId
+    })
+    expect(agentSessionMessageService.listSessionMessages(runId).items[0].data.parts?.[0]).toEqual({
+      type: 'text',
+      text: 'Preserved answer'
+    })
+    expect([...cwds.values()]).toEqual([directory, directory])
+    expect(dbh.db.select().from(agentWorkspaceTable).all()).toHaveLength(1)
+  })
+
+  // AC2/AC3: catches a run forking an unsettled or checkpoint-less reply instead of the newest forkable one.
+  it('finds the newest forkable reply for a task run', () => {
+    const contextId = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .get()!.id
+    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ messageId })
+
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Again' }] } }
+    })
+    const later = agentSessionMessageService.saveMessage({
+      sessionId,
+      nativeContextId: contextId,
+      nativeThreadId: 'native-parent',
+      runtimeAnchor: { checkpoint: durableCheckpoint('2') },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Later' }] } }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Once more' }] } }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'assistant', status: 'error', data: { parts: [{ type: 'text', text: 'Failed' }] } }
+    })
+    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ messageId: later.id })
+
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
+    runtimeDriverRegistry.register({ ...driver, fork: undefined })
+    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ reason: 'runtime-unsupported' })
+    expect(findTaskRunForkPoint(sessionId, 'claude-code')).toEqual({ reason: 'runtime-unsupported' })
+  })
+
+  it('reports a conversation without a forkable reply', () => {
+    const empty = agentSessionService.create(
+      { agentId: agentSessionService.getById(sessionId).agentId!, name: 'Empty', workspace: { type: 'system' } },
+      'conversation'
+    )
+    agentSessionMessageService.saveMessage({
+      sessionId: empty.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Hi' }] } }
+    })
+
+    expect(findTaskRunForkPoint(empty.id, 'pi-durable')).toEqual({ reason: 'no-forkable-reply' })
+  })
+
   it('cancels a prepared native fork without publishing a child or retaining owned resources', async () => {
     const prepared = Promise.withResolvers<void>()
     beforeForkResult = async (input) => {
@@ -451,6 +1013,54 @@ describe('Agent fork publication', () => {
       { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
     ])
     expect(agentSessionMessageService.getSessionMessage(sessionId, messageId).data.parts).toEqual(parts)
+  })
+
+  // Catches a forked conversation losing a task run's report part once its delivery envelope is dropped.
+  it('keeps the report marker part of a relayed task run report in the forked copy', async () => {
+    const scheduledRun = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const reportPart = {
+      type: 'data-scheduled-run-report' as const,
+      data: { ...scheduledRun, report: 'PR #12 needs review.' }
+    }
+    const report = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [reportPart] } }
+    })
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({
+        delivery: {
+          version: 1,
+          scheduledRun,
+          sender: { agentId: 'agent', sessionId: 'run-session' },
+          receiver: { agentId: 'agent', sessionId },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'success',
+          error: null,
+          statusAt: new Date().toISOString()
+        },
+        deliveryStatus: 'consumed'
+      })
+      .where(eq(agentSessionMessageTable.id, report.id))
+      .run()
+    const relay = agentSessionMessageService.saveMessage({
+      sessionId,
+      nativeContextId: dbh.db
+        .select()
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, messageId))
+        .get()!.contextId!,
+      nativeThreadId: 'native-parent',
+      runtimeAnchor: { checkpoint: durableCheckpoint('2') },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Relayed' }] } }
+    })
+
+    const childId = await new AgentSessionForkOperations().fork(sessionId, relay.id)
+
+    const copy = agentSessionMessageService.listSessionMessages(childId).items.find((item) => item.role === 'user')!
+    expect(copy.delivery).toBeNull()
+    expect(copy.data.parts).toEqual([reportPart])
   })
 
   // Editing must never append the replacement to the old native prompt or partially delete a turn.
@@ -742,7 +1352,6 @@ describe('Agent fork publication', () => {
     const operationId = randomUUID()
     const artifactDirectory = path.join(forkRoot, operationId)
     await mkdir(artifactDirectory, { recursive: true })
-    const { forkFileIdentity } = await import('../files')
     const resources = {
       version: 1 as const,
       operationId,
@@ -757,5 +1366,27 @@ describe('Agent fork publication', () => {
     await new AgentSessionForkOperations().recover()
     expect(await readdir(forkRoot)).toEqual([])
     expect(dbh.db.select().from(appStateTable).all()).toEqual([])
+  })
+
+  it('aborts a task-run fork when the caller signal aborts before publication', async () => {
+    const entered = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    beforeForkResult = async (input) => {
+      entered.resolve()
+      await new Promise<void>((resolve) => input.signal.addEventListener('abort', () => resolve(), { once: true }))
+    }
+
+    const pending = new AgentSessionForkOperations().fork(
+      sessionId,
+      messageId,
+      { taskId: 'task-1', name: 'Digest' },
+      controller.signal
+    )
+    await entered.promise
+    controller.abort(new Error('task timed out'))
+
+    await expect(pending).rejects.toThrow('task timed out')
+    expect(dbh.db.select({ id: agentSessionTable.id }).from(agentSessionTable).all()).toEqual([{ id: sessionId }])
+    expect(await readForkResources()).toEqual([])
   })
 })

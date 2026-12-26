@@ -72,19 +72,18 @@ const KEY_LABELS: Record<CanonicalParamKey, { title: string; tooltip?: string }>
  * Canonical key → per-option-value i18n label key. The parallel of
  * `KEY_LABELS`, but for the *options* of enum/chip controls. Values not listed
  * here fall back to the raw option value — correct for literal enums (`size`,
- * `aspectRatio`, `imageResolution`, `outputFormat`, language codes) whose
+ * `aspectRatio`, `imageResolution`, `resolution`, `outputFormat`, language codes) whose
  * options are already human-readable, apart from their shared `auto` value
  * (below), which localizes so chips and the artboard prompt bar read e.g.
  * `自动` instead of the raw enum.
  */
-// The one size-series option value that isn't already human-readable. Shared by
-// the three size-bearing keys so a `size`/`aspectRatio`/`imageResolution` field
-// that offers `auto` localizes it consistently across chips and the prompt bar.
+// Localize auto consistently across all size fields in chips and the prompt bar.
 const SIZE_AUTO_OPTION = { auto: 'paintings.image_size_options.auto' }
 const OPTION_LABELS: Partial<Record<CanonicalParamKey, Record<string, string>>> = {
   size: SIZE_AUTO_OPTION,
   aspectRatio: SIZE_AUTO_OPTION,
   imageResolution: SIZE_AUTO_OPTION,
+  resolution: SIZE_AUTO_OPTION,
   complexity: {
     low: 'paintings.quality_options.low',
     medium: 'paintings.quality_options.medium',
@@ -200,6 +199,7 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
     }
     case 'enum': {
       const renderAsChips = spec.render === 'chips'
+      const initialValue = key === 'size' && spec.options.includes('auto') ? 'auto' : spec.default
       // A sibling `size`-type spec lets the user pick arbitrary width × height.
       // Append the `'custom'` chip to whichever enum that widget gates on —
       // its `pairedEnumKey` (default `'size'`), the same key the size arm reads.
@@ -219,11 +219,11 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
           key,
           ...labels,
           options,
-          initialValue: spec.default,
+          initialValue,
           columns: spec.columns ?? 3
         }
       }
-      return { type: 'select', key, ...labels, options, initialValue: spec.default }
+      return { type: 'select', key, ...labels, options, initialValue }
     }
     case 'size': {
       const pairedKey = spec.pairedEnumKey

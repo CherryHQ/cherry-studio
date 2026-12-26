@@ -1,4 +1,4 @@
-import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { MockCacheUtils, mockCacheService } from '@test-mocks/renderer/CacheService'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -38,11 +38,11 @@ beforeEach(() => {
     .mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect')
         return [{ presetId: 'codex', source: 'system', path: '/bin/codex' }] as never
-      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade } as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade }
       if (route === 'ai.local_agents.install')
         return new Promise((resolve) => {
           finishInstall = resolve
-        }) as never
+        })
       throw new Error(`Unexpected route: ${route}`)
     })
 })
@@ -67,6 +67,17 @@ it('keeps the upgrade available after a failed install and displays its reason',
   expect(screen.getByRole('button', { name: 'Codex CLI · 升级至 2.0.0' })).toBeEnabled()
 })
 
+it.each([
+  ['package_resolution', 'npm error code ETARGET', /包版本.*ETARGET/],
+  ['incompatible_runtime', 'npm error code EBADENGINE', /运行时.*EBADENGINE/]
+] as const)('shows %s alongside the installer detail', async (reason, detail, message) => {
+  const user = userEvent.setup()
+  render(<AgentErrorUpgrade agentId="codex" />)
+  await user.click(await screen.findByRole('button', { name: 'Codex CLI · 升级至 2.0.0' }))
+  await act(async () => finishInstall({ ok: false, reason, detail }))
+  expect(screen.getByRole('alert')).toHaveTextContent(message)
+})
+
 it('does not offer an upgrade when the installed version is current', async () => {
   canUpgrade = false
   render(<AgentErrorUpgrade agentId="codex" />)
@@ -85,4 +96,26 @@ it('does not offer to upgrade the default install when the agent uses an executa
   await act(async () => {})
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
   expect(ipcApi.request).not.toHaveBeenCalled()
+})
+
+it('reflects background upgrades from feature.local_agent.installing without requesting autoUpgrade on mount', async () => {
+  mockCacheService.setShared('feature.local_agent.installing', {
+    codex: { targetVersion: '2.0.0' }
+  })
+  render(<AgentErrorUpgrade agentId="codex" />)
+  const button = await screen.findByRole('button', { name: 'Codex CLI · 正在升级至 2.0.0…' })
+  expect(button).toBeDisabled()
+  expect(button).toHaveAttribute('aria-busy', 'true')
+  await waitFor(() =>
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'codex', latest: true })
+  )
+  expect(ipcApi.request).not.toHaveBeenCalledWith(
+    'ai.local_agents.version',
+    expect.objectContaining({ autoUpgrade: true })
+  )
+
+  act(() => {
+    mockCacheService.setShared('feature.local_agent.installing', {})
+  })
+  expect(await screen.findByRole('button', { name: 'Codex CLI · 升级至 2.0.0' })).toBeEnabled()
 })

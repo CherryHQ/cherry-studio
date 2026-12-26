@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from 'lucide-react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
@@ -73,6 +73,7 @@ const Selector = <V extends string | number>({
   multiple = false
 }: SelectorProps<V>) => {
   const [open, setOpen] = useState(false)
+  const listboxRef = useRef<HTMLDivElement | null>(null)
   const { t } = useTranslation()
   const popoverPlacement = placementMap[placement]
 
@@ -116,7 +117,55 @@ const Selector = <V extends string | number>({
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       setOpen((currentOpen) => !currentOpen)
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setOpen(true)
     }
+  }
+
+  const getEnabledOptions = useCallback(
+    () => Array.from(listboxRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)') ?? []),
+    []
+  )
+
+  // Stable callback ref: it runs once when the popover content mounts (not on every re-render), before the popover's
+  // own focus handling, so the selected (or first) option takes focus and is scrolled into view.
+  const setListboxNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      listboxRef.current = node
+      if (!node) return
+      const enabled = getEnabledOptions()
+      const target = enabled.find((el) => el.getAttribute('aria-selected') === 'true') ?? enabled[0]
+      target?.focus({ preventScroll: true })
+      // The popover is still being positioned on mount, so reveal the row once layout has settled.
+      requestAnimationFrame(() => target?.scrollIntoView?.({ block: 'nearest' }))
+    },
+    [getEnabledOptions]
+  )
+
+  const handleListboxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const enabled = getEnabledOptions()
+    if (enabled.length === 0) return
+    const current = enabled.indexOf(document.activeElement as HTMLElement)
+    let next: number
+    switch (event.key) {
+      case 'ArrowDown':
+        next = current < 0 ? 0 : Math.min(current + 1, enabled.length - 1)
+        break
+      case 'ArrowUp':
+        next = current < 0 ? enabled.length - 1 : Math.max(current - 1, 0)
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = enabled.length - 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    enabled[next]?.focus()
   }
 
   const handleOptionSelect = (option: SelectorOption<V>) => {
@@ -155,6 +204,7 @@ const Selector = <V extends string | number>({
           type="button"
           role="option"
           aria-selected={isSelected}
+          tabIndex={-1}
           disabled={disabled || option.disabled}
           className={cn(
             'flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-[color]',
@@ -202,7 +252,12 @@ const Selector = <V extends string | number>({
         <ScrollArea
           type="auto"
           className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-0.5rem))]"
-          viewportProps={{ role: 'listbox', 'aria-multiselectable': multiple || undefined }}>
+          viewportProps={{
+            ref: setListboxNode,
+            role: 'listbox',
+            'aria-multiselectable': multiple || undefined,
+            onKeyDown: handleListboxKeyDown
+          }}>
           {renderOptions(options)}
         </ScrollArea>
       </PopoverContent>

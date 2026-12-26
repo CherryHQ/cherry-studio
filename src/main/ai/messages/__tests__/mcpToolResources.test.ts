@@ -42,6 +42,22 @@ describe('MCP tool resource read-back', () => {
     expect(collectMcpToolResources([{ ...messages[0], role: 'user' }]).size).toBe(0)
   })
 
+  it('restores externalized resource.blobRef entries from assistant history', () => {
+    const persisted = {
+      uri: 'memory://externalized.pdf',
+      mimeType: 'application/pdf',
+      blobRef: { fileEntryId: 'fe-pdf-1', mimeType: 'application/pdf', bytes: 2048 }
+    }
+    const resources = new Map()
+    registerMcpToolResources(resources, { content: [{ type: 'resource', resource: persisted }] }, server)
+    expect(resources.get(mcpToolResourceKey(server.serverId, persisted.uri))).toMatchObject({
+      uri: persisted.uri,
+      mimeType: persisted.mimeType,
+      blobRef: persisted.blobRef,
+      ...server
+    })
+  })
+
   it('does not grant a read for errors, invalid resources or arbitrary resource links', () => {
     const resources = new Map()
     registerMcpToolResources(resources, { isError: true, content: [{ type: 'resource', resource }] }, server)
