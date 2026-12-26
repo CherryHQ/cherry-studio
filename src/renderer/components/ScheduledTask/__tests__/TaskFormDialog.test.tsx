@@ -115,6 +115,59 @@ const boundTask: ScheduledTaskEntity = {
   updatedAt: '2026-12-01T00:00:00.000Z'
 }
 
+it('distinguishes same-named conversations by directory before selection and saves the chosen session', async () => {
+  const original = data.byEndpoint['/agent-sessions'].items
+  const north = {
+    ...conversation,
+    name: 'Daily summary',
+    workspace: { ...conversation.workspace, path: '/projects/North' }
+  }
+  const south = {
+    ...north,
+    id: 'conversation-south',
+    workspaceId: 'workspace-2',
+    workspace: { ...north.workspace, path: '/logical/South' },
+    environment: { path: '/projects/South' }
+  }
+  data.byEndpoint['/agent-sessions'].items = [north, south]
+  try {
+    const user = userEvent.setup()
+    const onUpdate = vi.fn(async () => true)
+    const view = render(
+      <TaskFormDialog
+        open
+        task={boundTask}
+        agents={[{ id: 'agent-1', name: 'Agent' }]}
+        onOpenChange={vi.fn()}
+        onUpdate={onUpdate}
+      />
+    )
+    await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
+    expect(screen.getByRole('option', { name: 'Daily summary /projects/North' })).toBeVisible()
+    await user.click(screen.getByRole('option', { name: 'Daily summary /projects/South' }))
+    await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+    expect(onUpdate).toHaveBeenCalledWith({
+      reuseSessionId: south.id,
+      workspace: { type: 'user', workspaceId: 'workspace-2' }
+    })
+    view.unmount()
+    render(
+      <TaskFormDialog
+        open
+        task={{ ...boundTask, reuseSessionId: south.id }}
+        agents={[{ id: 'agent-1', name: 'Agent' }]}
+        onOpenChange={vi.fn()}
+        onUpdate={onUpdate}
+      />
+    )
+    expect(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' })).toHaveTextContent(
+      'Daily summary/projects/South'
+    )
+  } finally {
+    data.byEndpoint['/agent-sessions'].items = original
+  }
+})
+
 describe('TaskFormDialog run mode', () => {
   // Catches an unbroken, valid title expanding the list beyond the window or losing its text.
   it('keeps a maximum-length conversation title readable and selectable within the picker width', async () => {
