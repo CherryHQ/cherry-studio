@@ -4,7 +4,8 @@ import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
-  isAutoToolChoiceUnsupported
+  isAutoToolChoiceUnsupported,
+  isCompactionContentFilterError
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -324,6 +325,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
 
   const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (isCompactionContentFilterError(error) || (providerError && isCompactionContentFilterError(providerError))) {
+    return {
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    }
+  }
   if (
     providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
     readStructuredStatus(providerError) === 422 &&

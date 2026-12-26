@@ -2949,4 +2949,56 @@ required service tier.`
       expect(screen.queryByText('error.diagnosis.provider_unavailable')).not.toBeInTheDocument()
     }
   )
+
+  it.each<{ label: string; error: SerializedError }>([
+    {
+      label: 'fresh tagged error',
+      error: {
+        name: 'Error',
+        message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+        stack: null,
+        i18nKey: 'compaction_content_filtered'
+      }
+    },
+    {
+      label: 'historical persisted error',
+      error: {
+        name: 'Error',
+        message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+        stack: null
+      }
+    }
+  ])('renders compaction content filter heading, raw detail, and recovery actions ($label)', ({ error }) => {
+    const renderCompactionRecoveryActions = vi.fn(() => <div data-testid="recovery-actions">Recovery</div>)
+    mocks.actions = { renderCompactionRecoveryActions }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+
+    render(<ErrorBlock partId="compaction-part" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.compaction_content_filtered'])).toBeInTheDocument()
+    expect(screen.getByText(error.message!)).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.content'])).not.toBeInTheDocument()
+    expect(renderCompactionRecoveryActions).toHaveBeenCalledExactlyOnceWith(message)
+    expect(screen.getByTestId('recovery-actions')).toBeInTheDocument()
+  })
+
+  it('does not render compaction recovery actions for ordinary content_filter errors', () => {
+    const renderCompactionRecoveryActions = vi.fn(() => <div data-testid="recovery-actions">Recovery</div>)
+    mocks.actions = { renderCompactionRecoveryActions }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+
+    render(
+      <ErrorBlock
+        partId="content-part"
+        error={{ name: 'Error', message: 'Provider finish_reason: content_filter', stack: null }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.content'])).toBeInTheDocument()
+    expect(renderCompactionRecoveryActions).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('recovery-actions')).not.toBeInTheDocument()
+  })
 })

@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "セッションの分岐中は、このコマンドを実行できません。",
   "common.agent_compaction_background": "バックグラウンド処理が完了するまで待ってから圧縮してください。",
   "common.agent_compaction_busy": "現在の実行が終了するまで待ってから圧縮してください。",
+  "common.agent_compaction_content_filtered": "コンテキスト圧縮の要約がプロバイダーのコンテンツフィルターにブロックされました。モデルの切り替え、メッセージの短縮、または再試行をお試しください。",
   "common.agent_compaction_empty": "このセッションには圧縮できるメッセージがありません。",
   "common.agent_compaction_failed": "圧縮に失敗しました。",
   "common.agent_compaction_reconnected": "エージェントが再接続されました。/compact をもう一度実行してください。",

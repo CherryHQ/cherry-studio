@@ -116,6 +116,7 @@ import {
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
@@ -4464,7 +4465,9 @@ export class AgentSessionRuntimeService extends BaseService {
       case 'failed':
         return {
           severity: 'error',
-          title: t('common.agent_compaction_failed'),
+          title: isCompactionContentFilterError(error, true)
+            ? t('common.agent_compaction_content_filtered')
+            : t('common.agent_compaction_failed'),
           ...(error ? { description: error } : {})
         }
     }

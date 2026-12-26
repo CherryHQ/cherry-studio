@@ -13,10 +13,14 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 import { toProviderTransportError } from '@main/ai/utils/customFetch'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
+// Cross-IPC classification tag only; intentionally omitted from renderer `error.*` locales
+// so ErrorBlock shows the diagnosis title while keeping the raw provider message as detail.
+const compactionContentFiltered = { i18nKey: 'compaction_content_filtered' }
 
 export function normalizeWorkOutputTruncationError(error: unknown): unknown {
   if (!isIncompleteMaxOutputTokensError(error) || ('i18nKey' in error && error.i18nKey)) return error
@@ -29,6 +33,29 @@ export function normalizeWorkOutputTruncationError(error: unknown): unknown {
     reason: 'reason' in error && error.reason != null ? error.reason : 'output-truncated'
   })
   if (hasReportingOwner(error)) markReportingHandled(copy)
+  return copy
+}
+
+export function normalizeCompactionContentFilterError(error: unknown, compactionError = false): unknown {
+  if (typeof error === 'object' && error !== null && 'i18nKey' in error && error.i18nKey) return error
+  if (!isCompactionContentFilterError(error, compactionError)) return error
+  const message =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error || (typeof error === 'object' && error !== null && 'message' in error)
+        ? String((error as { message?: unknown }).message ?? '')
+        : String(error)
+  const cause = typeof error === 'object' && error !== null && 'cause' in error ? error.cause : undefined
+  const copy = new Error(message, { cause })
+  if (error instanceof Error) {
+    copy.name = error.name
+    copy.stack = error.stack
+  }
+  if (typeof error === 'object' && error !== null) {
+    Object.assign(copy, error)
+    if (hasReportingOwner(error)) markReportingHandled(copy)
+  }
+  Object.assign(copy, compactionContentFiltered)
   return copy
 }
 
@@ -94,15 +121,17 @@ export function nativeOutcomeTerminal(
     case 'failed':
     case 'unanswered': {
       const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
-      const transport = outputLimited ? undefined : toProviderTransportError(failure)
+      const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
       return {
         status: 'error',
         error:
           transport ??
           Object.assign(failure, {
             reason: input.error?.code,
-            ...(outputLimited && outputLimit)
+            ...(outputLimited && outputLimit),
+            ...(compactionFiltered && compactionContentFiltered)
           })
       }
     }

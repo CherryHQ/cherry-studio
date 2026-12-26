@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Нельзя выполнить эту команду, пока создаётся ответвление сеанса.",
   "common.agent_compaction_background": "Дождитесь завершения фоновой работы, затем повторите сжатие.",
   "common.agent_compaction_busy": "Дождитесь завершения текущего запуска, затем повторите сжатие.",
+  "common.agent_compaction_content_filtered": "Сводка сжатия контекста заблокирована фильтром содержимого провайдера. Попробуйте сменить модель, сократить сообщение или повторить попытку.",
   "common.agent_compaction_empty": "В этом сеансе нет сообщений для сжатия.",
   "common.agent_compaction_failed": "Не удалось сжать.",
   "common.agent_compaction_reconnected": "Агент переподключился. Снова выполните /compact.",

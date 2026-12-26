@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { nativeOutcomeTerminal } from '../nativeSubmission'
+import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
 
 describe('nativeOutcomeTerminal', () => {
   it.each([
@@ -44,5 +44,51 @@ describe('nativeOutcomeTerminal', () => {
       status: 'error',
       error: { reason: 'output-truncated', finishReason: 'length', i18nKey: 'output_token_limit_reached' }
     })
+  })
+
+  it('tags compaction content_filter failures while preserving the raw error message', () => {
+    const message = 'Compaction failed: Summarization failed: Provider finish_reason: content_filter'
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message }
+    })
+    expect(terminal).toMatchObject({
+      status: 'error',
+      error: { name: 'Error', message, reason: 'model-error', i18nKey: 'compaction_content_filtered' }
+    })
+
+    const normalContentFilter = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message: 'Provider finish_reason: content_filter' }
+    })
+    if (normalContentFilter?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(normalContentFilter.error).not.toHaveProperty('i18nKey')
+  })
+})
+
+describe('normalizeCompactionContentFilterError', () => {
+  it('tags unprefixed content_filter errors when compactionError is true', () => {
+    const message = 'Provider finish_reason: content_filter'
+    const normalized = normalizeCompactionContentFilterError(new Error(message), true)
+    expect(normalized).toMatchObject({
+      name: 'Error',
+      message,
+      i18nKey: 'compaction_content_filtered'
+    })
+  })
+
+  it('returns non-content errors unchanged when compactionError is true', () => {
+    const error = new Error('429: CONCURRENCY_LIMITED')
+    expect(normalizeCompactionContentFilterError(error, true)).toBe(error)
+  })
+
+  it('returns errors that already carry an i18nKey unchanged', () => {
+    const error = Object.assign(
+      new Error('Compaction failed: Summarization failed: Provider finish_reason: content_filter'),
+      {
+        i18nKey: 'custom_key'
+      }
+    )
+    expect(normalizeCompactionContentFilterError(error, true)).toBe(error)
   })
 })

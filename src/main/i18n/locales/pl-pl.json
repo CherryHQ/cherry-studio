@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Nie można wykonać tego polecenia, gdy trwa rozgałęzianie sesji.",
   "common.agent_compaction_background": "Poczekaj na zakończenie pracy w tle, a następnie spróbuj ponownie.",
   "common.agent_compaction_busy": "Poczekaj na zakończenie bieżącego uruchomienia, a następnie spróbuj ponownie.",
+  "common.agent_compaction_content_filtered": "Podsumowanie kompresji kontekstu zostało zablokowane przez filtr treści dostawcy. Spróbuj zmienić model, skrócić wiadomość lub ponowić próbę.",
   "common.agent_compaction_empty": "W tej sesji nie ma wiadomości do skompaktowania.",
   "common.agent_compaction_failed": "Kompaktowanie nie powiodło się.",
   "common.agent_compaction_reconnected": "Agent połączył się ponownie. Uruchom /compact jeszcze raz.",

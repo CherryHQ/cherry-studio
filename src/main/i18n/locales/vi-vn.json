@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Không thể chạy lệnh này khi phiên đang được tách nhánh.",
   "common.agent_compaction_background": "Hãy đợi công việc nền kết thúc rồi thử lại.",
   "common.agent_compaction_busy": "Hãy đợi lượt chạy hiện tại kết thúc rồi thử lại.",
+  "common.agent_compaction_content_filtered": "Bản tóm tắt nén ngữ cảnh đã bị bộ lọc nội dung của nhà cung cấp chặn. Hãy thử đổi mô hình, rút gọn tin nhắn hoặc thử lại.",
   "common.agent_compaction_empty": "Phiên này không có tin nhắn để nén.",
   "common.agent_compaction_failed": "Nén thất bại.",
   "common.agent_compaction_reconnected": "Agent đã kết nối lại. Hãy chạy lại /compact.",

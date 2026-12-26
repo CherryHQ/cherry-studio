@@ -198,6 +198,23 @@ vi.mock('@renderer/services/ExportService', () => ({
   messagesToMarkdown: vi.fn(async () => 'markdown')
 }))
 
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
+  CherryCloudModelSelector: ({
+    trigger,
+    onSelect
+  }: {
+    trigger?: React.ReactNode
+    onSelect?: (model: { id: string; name: string; providerId: string }) => void
+  }) => (
+    <div data-testid="mock-model-selector">
+      {trigger}
+      <button type="button" onClick={() => onSelect?.({ id: 'p2::m2', name: 'Recovery Model', providerId: 'p2' })}>
+        Pick recovery model
+      </button>
+    </div>
+  )
+}))
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key
@@ -1528,6 +1545,171 @@ describe('useAgentMessageListProviderValue', () => {
       } finally {
         release()
       }
+    })
+  })
+
+  describe('renderCompactionRecoveryActions', () => {
+    const topic = { id: 'agent-session:session-compact', name: 'Session', messages: [] } as unknown as Topic
+    const userMessage: CherryUIMessage = {
+      id: 'user-long',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Very long prompt' }]
+    }
+    const assistantMessage: CherryUIMessage = {
+      id: 'assistant-failed',
+      role: 'assistant',
+      parts: [],
+      metadata: { status: 'error', parentId: 'user-long' }
+    }
+    const assistantItem = {
+      id: 'assistant-failed:slice',
+      sourceMessageId: 'assistant-failed',
+      parentId: null,
+      role: 'assistant',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error'
+    } as MessageListItem
+
+    it('wires retry, edit & trim, and switch model and stops click propagation', async () => {
+      const startEditing = vi.fn(async () => {})
+      const retryMessage = vi.fn(async () => true)
+      const onModelSelect = vi.fn(async () => {})
+      const parentClick = vi.fn()
+
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: { 'user-long': { edit: null, fork: 'not_turn_boundary' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          startEditing,
+          retryMessage,
+          onModelSelect
+        })
+      )
+
+      render(<div onClick={parentClick}>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</div>)
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'agent.compaction_recovery.retry' }).click()
+      })
+      expect(retryMessage).toHaveBeenCalledExactlyOnceWith('user-long', 'assistant-failed')
+      expect(parentClick).not.toHaveBeenCalled()
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'agent.compaction_recovery.edit_trim' }).click()
+      })
+      expect(startEditing).toHaveBeenCalledExactlyOnceWith('user-long')
+      expect(parentClick).not.toHaveBeenCalled()
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'Pick recovery model' }).click()
+      })
+      expect(onModelSelect).toHaveBeenCalledExactlyOnceWith({ id: 'p2::m2', name: 'Recovery Model', providerId: 'p2' })
+      expect(parentClick).not.toHaveBeenCalled()
+    })
+
+    it('keeps retry and edit buttons visible and disabled without clear hint when editBusy is true', () => {
+      const startEditing = vi.fn(async () => {})
+      const retryMessage = vi.fn(async () => true)
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: { 'user-long': { edit: null, fork: 'not_turn_boundary' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          editBusy: true,
+          startEditing,
+          retryMessage,
+          onModelSelect: vi.fn(async () => {})
+        })
+      )
+
+      render(<>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</>)
+
+      const retryButton = screen.getByRole('button', { name: 'agent.compaction_recovery.retry' })
+      const editButton = screen.getByRole('button', { name: 'agent.compaction_recovery.edit_trim' })
+      const switchModelButton = screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })
+
+      expect(retryButton).toBeDisabled()
+      expect(editButton).toBeDisabled()
+      expect(switchModelButton).toBeDisabled()
+      expect(screen.queryByText('agent.compaction_recovery.clear_hint')).not.toBeInTheDocument()
+
+      retryButton.click()
+      editButton.click()
+      expect(retryMessage).not.toHaveBeenCalled()
+      expect(startEditing).not.toHaveBeenCalled()
+    })
+
+    it('disables all recovery actions while actively editing even when editBusy is false', () => {
+      const startEditing = vi.fn(async () => {})
+      const retryMessage = vi.fn(async () => true)
+      const onModelSelect = vi.fn(async () => {})
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: { 'user-long': { edit: null, fork: 'not_turn_boundary' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          editBusy: false,
+          isEditing: true,
+          startEditing,
+          retryMessage,
+          onModelSelect
+        })
+      )
+
+      render(<>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</>)
+
+      const retryButton = screen.getByRole('button', { name: 'agent.compaction_recovery.retry' })
+      const editButton = screen.getByRole('button', { name: 'agent.compaction_recovery.edit_trim' })
+      const switchModelButton = screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })
+
+      expect(retryButton).toBeDisabled()
+      expect(editButton).toBeDisabled()
+      expect(switchModelButton).toBeDisabled()
+      expect(screen.queryByText('agent.compaction_recovery.clear_hint')).not.toBeInTheDocument()
+
+      retryButton.click()
+      editButton.click()
+      screen.getByRole('button', { name: 'Pick recovery model' }).click()
+      expect(retryMessage).not.toHaveBeenCalled()
+      expect(startEditing).not.toHaveBeenCalled()
+      expect(onModelSelect).not.toHaveBeenCalled()
+    })
+
+    it('hides retry and edit buttons and shows clear hint when edit is unavailable', () => {
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: {
+            'user-long': { edit: 'checkpoint_unsupported', fork: 'unsupported_checkpoint' }
+          },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          editBusy: false,
+          startEditing: vi.fn(async () => {}),
+          retryMessage: vi.fn(async () => true),
+          onModelSelect: vi.fn(async () => {})
+        })
+      )
+
+      render(<>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</>)
+
+      expect(screen.queryByRole('button', { name: 'agent.compaction_recovery.retry' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'agent.compaction_recovery.edit_trim' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })).toBeEnabled()
+      expect(screen.getByText('agent.compaction_recovery.clear_hint')).toBeInTheDocument()
     })
   })
 })

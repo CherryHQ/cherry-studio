@@ -31,6 +31,7 @@ import { bindCaptureMessageImageRuntime } from '@renderer/components/chat/messag
 import { getMessageListItemModel, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import type { DiagnosticReportConfig } from '@renderer/components/ErrorDetailModal'
+import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
 import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
@@ -49,6 +50,7 @@ import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { Model } from '@shared/data/types/model'
 import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
@@ -58,6 +60,7 @@ import { createFilePathHandle } from '@shared/utils/file'
 import type { ForkSource } from '../contributions/forkSession'
 import { useForkTargets } from '../contributions/forkTargets'
 import { SessionChangesContext, useChangedTurnIds } from '../diff/useSessionChanges'
+import { AgentCompactionRecoveryActions } from './AgentCompactionRecoveryActions'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
@@ -127,6 +130,24 @@ class AgentMessagePermissions {
 }
 
 const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+
+function findTriggerUserMessageId(messages: readonly CherryUIMessage[], item: MessageListItem): string | undefined {
+  const sourceId = item.sourceMessageId ?? item.id
+  const sourceIndex = messages.findIndex((message) => message.id === sourceId)
+  if (sourceIndex < 0) return undefined
+  const sourceMessage = messages[sourceIndex]
+  const parentId = sourceMessage.metadata?.parentId
+  if (parentId) {
+    const parent = messages.find((message) => message.id === parentId)
+    if (parent?.role === 'user') return parent.id
+  }
+  for (let index = sourceIndex - 1; index >= 0; index -= 1) {
+    const candidate = messages[index]
+    if (candidate.role === 'user') return candidate.id
+    if (candidate.role === 'assistant') return undefined
+  }
+  return undefined
+}
 
 const legacySetupHeaders = new Map([
   ['claude-code', /^\[Historical local command(?: output)?\]\r?\n/],
@@ -230,8 +251,13 @@ interface AgentMessageListParams {
   setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage?: MessageListActions['deleteMessage']
   startEditing?: (messageId: string) => Promise<void>
+  retryMessage?: (messageId: string, failedAssistantMessageId?: string) => Promise<boolean>
+  activeModel?: Model
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
+  modelFilter?: ModelSelectorFilter
   supportsNativeFork?: boolean
   editBusy?: boolean
+  isEditing?: boolean
   respondToolApproval?: MessageListActions['respondToolApproval']
   navigateToForkSource?: NavigateToForkSource
   imageActionConsumer?: 'capture'
@@ -310,7 +336,12 @@ export function useAgentMessageListProviderValue({
   getMessageSiblings,
   setActiveBranch,
   startEditing,
+  retryMessage,
+  activeModel,
+  onModelSelect,
+  modelFilter,
   editBusy,
+  isEditing = false,
   respondToolApproval,
   navigateToForkSource,
   imageActionConsumer,
@@ -842,6 +873,32 @@ export function useAgentMessageListProviderValue({
         normalInteractionsEnabled && resolvedAgentId
           ? () => <AgentErrorUpgrade agentId={resolvedAgentId} />
           : undefined,
+      renderCompactionRecoveryActions: normalInteractionsEnabled
+        ? (message) => {
+            const triggerUserMessageId = findTriggerUserMessageId(messages, message)
+            const failedAssistantMessageId = message.sourceMessageId ?? message.id
+            const canEditAndRetry = Boolean(
+              triggerUserMessageId && historyActions?.[triggerUserMessageId]?.edit === null
+            )
+            return (
+              <AgentCompactionRecoveryActions
+                canEditAndRetry={canEditAndRetry}
+                disabled={Boolean(editBusy) || Boolean(isEditing)}
+                onEditAndResend={
+                  triggerUserMessageId && startEditing ? () => startEditing(triggerUserMessageId) : undefined
+                }
+                onRetry={
+                  triggerUserMessageId && retryMessage
+                    ? () => retryMessage(triggerUserMessageId, failedAssistantMessageId)
+                    : undefined
+                }
+                activeModel={activeModel}
+                onModelSelect={onModelSelect}
+                modelFilter={modelFilter}
+              />
+            )
+          }
+        : undefined,
       navigateErrorTarget: providerErrorSettingsPath ? navigateErrorTarget : errorActions.navigateErrorTarget,
       ...pickMessageLeafActions(leafCapabilities),
       openBrowserUrl,
@@ -897,6 +954,15 @@ export function useAgentMessageListProviderValue({
       locateMessage,
       messageUiStateCache.updateMessageUiState,
       normalInteractionsEnabled,
+      messages,
+      historyActions,
+      editBusy,
+      isEditing,
+      startEditing,
+      retryMessage,
+      activeModel,
+      onModelSelect,
+      modelFilter,
       openCitationsPanel,
       openArtifactFile,
       previewInputFile,
