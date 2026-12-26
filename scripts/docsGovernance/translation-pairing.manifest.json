@@ -2,6 +2,9 @@
   "roots": [
     ".agents/notes",
     "CONTRIBUTING.md",
+    "docs/dev/contrib/branching-strategy.md",
+    "docs/dev/contrib/development.md",
+    "docs/dev/contrib/test-plan.md",
     "docs/dev/glossary.md",
     "docs/dev/guidelines",
     "docs/dev/i18n",
