@@ -100,6 +100,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useAgent: () => null,
   usePluginApi: () => null,
+  usePluginEvent: () => {},
   useWindow: () => ({ notify: mockNotify, openExternalUrl: mockOpenExternalUrl }),
   usePersistCache: <T,>(key: string, initialValue: T) => {
     const [val, setVal] = useState<T>(() => (persistStore.has(key) ? (persistStore.get(key) as T) : initialValue))

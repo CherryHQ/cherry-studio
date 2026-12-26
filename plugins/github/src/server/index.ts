@@ -2,7 +2,7 @@ import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/p
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { gitProviderId, vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
 
-import { GITHUB_CLONE_PROGRESS_EVENT } from '../events'
+import { GITHUB_CLONE_PROGRESS_EVENT, githubEvents } from '../events'
 import { pluginIdentity } from '../identity'
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
@@ -26,6 +26,8 @@ export const githubServerPlugin = defineServerPlugin({
       getVcsProvider: () =>
         ctx.getProviders(vcsProviderToken).find((provider) => provider.id === gitProviderId) ?? null,
       getSettings,
+      cache: ctx.cache,
+      events: ctx.events,
       memoryCache: ctx.memoryCache,
       persistCache: ctx.persistCache,
       dataDir: ctx.paths.data,
@@ -50,7 +52,8 @@ export const githubServerPlugin = defineServerPlugin({
         detail: os.pr.detail.handler(({ input, context }) =>
           adapter.getPullRequestDetail(input.workspacePath, input.number, context.signal, {
             sessionId: input.sessionId,
-            expectedRepo: input.expectedRepo
+            expectedRepo: input.expectedRepo,
+            force: input.force
           })
         ),
         artifactCredential: os.pr.artifactCredential.handler(({ input, context }) =>
@@ -74,10 +77,24 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal,
             input.expectedRepo
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            workspacePath: input.workspacePath,
+            host: input.expectedRepo?.host,
+            owner: input.expectedRepo?.owner,
+            repo: input.expectedRepo?.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         comment: os.pr.comment.handler(async ({ input, context }) => {
           await adapter.addComment(input.workspacePath, input.number, input.body, context.signal, input.expectedRepo)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            workspacePath: input.workspacePath,
+            host: input.expectedRepo?.host,
+            owner: input.expectedRepo?.owner,
+            repo: input.expectedRepo?.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         replyThread: os.pr.replyThread.handler(async ({ input, context }) => {
@@ -89,6 +106,13 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal,
             input.expectedRepo
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            workspacePath: input.workspacePath,
+            host: input.expectedRepo?.host,
+            owner: input.expectedRepo?.owner,
+            repo: input.expectedRepo?.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         resolveThread: os.pr.resolveThread.handler(async ({ input, context }) => {
@@ -99,10 +123,16 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal,
             input.expectedRepo
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            workspacePath: input.workspacePath,
+            host: input.expectedRepo?.host,
+            owner: input.expectedRepo?.owner,
+            repo: input.expectedRepo?.repo
+          })
           return { ok: true }
         }),
-        merge: os.pr.merge.handler(({ input, context }) =>
-          adapter.mergePullRequest(
+        merge: os.pr.merge.handler(async ({ input, context }) => {
+          const result = await adapter.mergePullRequest(
             input.workspacePath,
             input.number,
             input.method,
@@ -111,15 +141,37 @@ export const githubServerPlugin = defineServerPlugin({
             input.expectedRepo,
             input.bypassBranchProtection
           )
-        )
+          githubEvents.emit(ctx.events, 'github.pr.merged', {
+            workspacePath: input.workspacePath,
+            host: input.expectedRepo?.host,
+            owner: input.expectedRepo?.owner,
+            repo: input.expectedRepo?.repo,
+            number: input.number
+          })
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            workspacePath: input.workspacePath,
+            host: input.expectedRepo?.host,
+            owner: input.expectedRepo?.owner,
+            repo: input.expectedRepo?.repo,
+            number: input.number
+          })
+          return result
+        })
       },
       action: {
-        runStacked: os.action.runStacked.handler(({ input, context }) =>
-          adapter.runStackedAction(input, context.signal)
-        ),
-        pull: os.action.pull.handler(({ input, context }) =>
-          adapter.pullCurrentBranch(input.workspacePath, context.signal)
-        )
+        runStacked: os.action.runStacked.handler(async ({ input, context }) => {
+          const result = await adapter.runStackedAction(input, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            workspacePath: input.workspacePath,
+            ...(result.prNumber ? { number: result.prNumber } : {})
+          })
+          return result
+        }),
+        pull: os.action.pull.handler(async ({ input, context }) => {
+          const result = await adapter.pullCurrentBranch(input.workspacePath, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', { workspacePath: input.workspacePath })
+          return result
+        })
       },
       inbox: {
         list: os.inbox.list.handler(({ input, context }) => adapter.listAccountPullRequests(input, context.signal)),
@@ -155,10 +207,22 @@ export const githubServerPlugin = defineServerPlugin({
             { comments: input.comments, commitId: input.commitId },
             input.host
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            host: input.host,
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         comment: os.inbox.comment.handler(async ({ input, context }) => {
           await adapter.addRepoComment(input.owner, input.repo, input.number, input.body, context.signal, input.host)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            host: input.host,
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         replyThread: os.inbox.replyThread.handler(async ({ input, context }) => {
@@ -171,14 +235,21 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal,
             input.host
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            host: input.host,
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         resolveThread: os.inbox.resolveThread.handler(async ({ input, context }) => {
           await adapter.setRepoReviewThreadResolved(input.threadId, input.resolved, context.signal, input.host)
+          githubEvents.emit(ctx.events, 'github.pr.updated', { host: input.host })
           return { ok: true }
         }),
-        merge: os.inbox.merge.handler(({ input, context }) =>
-          adapter.mergeRepoPullRequest(
+        merge: os.inbox.merge.handler(async ({ input, context }) => {
+          const result = await adapter.mergeRepoPullRequest(
             input.owner,
             input.repo,
             input.number,
@@ -190,9 +261,27 @@ export const githubServerPlugin = defineServerPlugin({
             input.host,
             input.bypassBranchProtection
           )
-        ),
+          githubEvents.emit(ctx.events, 'github.pr.merged', {
+            host: input.host,
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            host: input.host,
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
+          return result
+        }),
         setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {
           await adapter.setRepoPullRequestDraft(input.owner, input.repo, input.number, input.draft, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         setState: os.inbox.setState.handler(async ({ input, context }) => {
@@ -204,18 +293,38 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal,
             input.comment
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         update: os.inbox.update.handler(async ({ input, context }) => {
           await adapter.updateRepoPullRequest(input, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         setReviewer: os.inbox.setReviewer.handler(async ({ input, context }) => {
           await adapter.setRepoPullRequestReviewer(input, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         setLabel: os.inbox.setLabel.handler(async ({ input, context }) => {
           await adapter.setRepoPullRequestLabel(input, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         reviewerCandidates: os.inbox.reviewerCandidates.handler(({ input, context }) =>
@@ -226,6 +335,11 @@ export const githubServerPlugin = defineServerPlugin({
         ),
         updateBranch: os.inbox.updateBranch.handler(async ({ input, context }) => {
           await adapter.updateRepoPullRequestBranch(input.owner, input.repo, input.number, input.method, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         setAutoMerge: os.inbox.setAutoMerge.handler(async ({ input, context }) => {
@@ -237,21 +351,35 @@ export const githubServerPlugin = defineServerPlugin({
             input.method,
             context.signal
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
-        revert: os.inbox.revert.handler(({ input, context }) =>
-          adapter.revertRepoPullRequest(input.owner, input.repo, input.number, context.signal)
-        ),
+        revert: os.inbox.revert.handler(async ({ input, context }) => {
+          const result = await adapter.revertRepoPullRequest(input.owner, input.repo, input.number, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
+          return result
+        }),
         deleteBranch: os.inbox.deleteBranch.handler(async ({ input, context }) => {
           await adapter.deleteRepoBranch(input.owner, input.repo, input.headRefName, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', { owner: input.owner, repo: input.repo })
           return { ok: true }
         }),
         editComment: os.inbox.editComment.handler(async ({ input, context }) => {
           await adapter.editRepoComment(input.commentId, input.kind, input.body, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {})
           return { ok: true }
         }),
         react: os.inbox.react.handler(async ({ input, context }) => {
           await adapter.setReaction(input.subjectId, input.content, input.add, context.signal)
+          githubEvents.emit(ctx.events, 'github.pr.updated', {})
           return { ok: true }
         }),
         setFileViewed: os.inbox.setFileViewed.handler(async ({ input, context }) => {
@@ -263,13 +391,18 @@ export const githubServerPlugin = defineServerPlugin({
             input.viewed,
             context.signal
           )
+          githubEvents.emit(ctx.events, 'github.pr.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         matchLocalWorkspaces: os.inbox.matchLocalWorkspaces.handler(async ({ input, context }) => ({
           matches: await adapter.matchLocalWorkspaces(input.owner, input.repo, input.workspacePaths, context.signal)
         })),
-        cloneRepo: os.inbox.cloneRepo.handler(({ input, context }) =>
-          adapter.cloneRepo(input.owner, input.repo, context.signal, {
+        cloneRepo: os.inbox.cloneRepo.handler(async ({ input, context }) => {
+          const result = await adapter.cloneRepo(input.owner, input.repo, context.signal, {
             onProgress: input.operationId
               ? (update) => {
                   ctx.events.emit(
@@ -283,15 +416,17 @@ export const githubServerPlugin = defineServerPlugin({
                 }
               : undefined
           })
-        )
+          githubEvents.emit(ctx.events, 'github.repo_list.updated', {})
+          return result
+        })
       },
       repos: {
         list: os.repos.list.handler(({ input, context }) => adapter.listAccountRepos(input, context.signal)),
         preflightClone: os.repos.preflightClone.handler(({ input, context }) =>
           adapter.preflightCloneRepo(input.owner, input.repo, context.signal)
         ),
-        clone: os.repos.clone.handler(({ input, context }) =>
-          adapter.cloneRepo(input.owner, input.repo, context.signal, {
+        clone: os.repos.clone.handler(async ({ input, context }) => {
+          const result = await adapter.cloneRepo(input.owner, input.repo, context.signal, {
             onProgress: input.operationId
               ? (update) => {
                   ctx.events.emit(
@@ -305,7 +440,9 @@ export const githubServerPlugin = defineServerPlugin({
                 }
               : undefined
           })
-        )
+          githubEvents.emit(ctx.events, 'github.repo_list.updated', {})
+          return result
+        })
       },
       issues: {
         list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
@@ -314,6 +451,11 @@ export const githubServerPlugin = defineServerPlugin({
         ),
         comment: os.issues.comment.handler(async ({ input, context }) => {
           await adapter.addRepoIssueComment(input.owner, input.repo, input.number, input.body, context.signal)
+          githubEvents.emit(ctx.events, 'github.issue.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         setState: os.issues.setState.handler(async ({ input, context }) => {
@@ -325,6 +467,11 @@ export const githubServerPlugin = defineServerPlugin({
             input.reason,
             context.signal
           )
+          githubEvents.emit(ctx.events, 'github.issue.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         toggleAssignee: os.issues.toggleAssignee.handler(async ({ input, context }) => {
@@ -336,6 +483,11 @@ export const githubServerPlugin = defineServerPlugin({
             input.assigned,
             context.signal
           )
+          githubEvents.emit(ctx.events, 'github.issue.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         }),
         toggleLabel: os.issues.toggleLabel.handler(async ({ input, context }) => {
@@ -347,6 +499,11 @@ export const githubServerPlugin = defineServerPlugin({
             input.added,
             context.signal
           )
+          githubEvents.emit(ctx.events, 'github.issue.updated', {
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number
+          })
           return { ok: true }
         })
       }
