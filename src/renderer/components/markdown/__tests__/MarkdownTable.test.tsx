@@ -179,3 +179,33 @@ it('preserves alignment and escaped pipes in later rows when streaming finishes'
   expect(screen.getAllByRole('row').at(-1)).toBe(row)
   expect(screen.getAllByRole('columnheader')).toHaveLength(2)
 })
+
+it.each([383, 384])('exports the trailing amount after a row span with a final span of %i', async (span) => {
+  const user = userEvent.setup()
+  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+  const cells = '<td rowspan="2" colspan="1000">Item</td>'.repeat(16)
+  const first = `${cells}<td rowspan="2" colspan="${span}">Total</td>`
+  render(
+    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+      <AppMarkdown>{`<table><tbody><tr>${first}</tr><tr><td>42</td></tr></tbody></table>`}</AppMarkdown>
+    </MarkdownHostProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+  const [labels, amounts] = exportTableAsExcel.mock.calls[0][0]
+  expect(labels).toHaveLength(span === 383 ? 16383 : 17)
+  expect(amounts).toHaveLength(span === 383 ? 16384 : 1)
+  expect(amounts.at(-1)).toBe('42')
+})
+
+it('keeps the final amount when column spans would push it beyond XFD', async () => {
+  const user = userEvent.setup()
+  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+  const cells = '<td colspan="1000">Item</td>'.repeat(16)
+  render(
+    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+      <AppMarkdown>{`<table><tr>${cells}<td colspan="384">Total</td><td>42</td></tr></table>`}</AppMarkdown>
+    </MarkdownHostProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+  expect(exportTableAsExcel).toHaveBeenCalledWith([[...Array(16).fill('Item'), 'Total', '42']])
+})

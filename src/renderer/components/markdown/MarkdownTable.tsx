@@ -43,9 +43,15 @@ function cellText(node: Node): string {
   return text
 }
 
+const MAX_EXCEL_COLUMNS = 16384
+
 function extractTableDataFromElement(table: HTMLTableElement): string[][] {
   const occupiedUntil: number[] = []
-  return Array.from(table.rows, (row) => {
+  const rows = Array.from(table.rows)
+  if (rows.some((row) => row.cells.length > MAX_EXCEL_COLUMNS)) return []
+
+  const data: string[][] = []
+  for (const row of rows) {
     const index = row.sectionRowIndex
     // Row spans stop at the section boundary, including rowspan="0" (all remaining rows).
     if (index === 0) occupiedUntil.length = 0
@@ -53,14 +59,19 @@ function extractTableDataFromElement(table: HTMLTableElement): string[][] {
     const values: string[] = []
     for (const cell of row.cells) {
       while (occupiedUntil[values.length] > index) values.push('')
+      // If span padding would push data past XFD, export the whole table in source order.
+      if (values.length + cell.colSpan > MAX_EXCEL_COLUMNS) {
+        return rows.map((sourceRow) => Array.from(sourceRow.cells, (sourceCell) => cellText(sourceCell).trim()))
+      }
       const end = cell.rowSpan === 0 ? Infinity : index + cell.rowSpan
       for (let offset = 0; offset < cell.colSpan; offset++) {
         occupiedUntil[values.length] = end
         values.push(offset === 0 ? cellText(cell).trim() : '')
       }
     }
-    return values
-  })
+    data.push(values)
+  }
+  return data
 }
 
 /**
