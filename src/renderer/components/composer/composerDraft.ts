@@ -248,11 +248,13 @@ export function serializeComposerDocument(source: ComposerSerializableSource): C
  * telling the model a base is attached after the chip, and with it the scope part, is gone.
  *
  * The separator space the editor inserts after a chip is swallowed along with the sentence, so a
- * pick-only draft collapses back to empty rather than to whitespace.
+ * pick-only draft collapses back to empty rather than to whitespace. `keepSeparatorSpace` leaves
+ * that space in place for callers comparing against an editor that kept it.
  */
 export function excludeComposerDraftTokens(
   draft: ComposerSerializedDraft,
-  shouldExclude: (token: ComposerSerializedToken) => boolean
+  shouldExclude: (token: ComposerSerializedToken) => boolean,
+  options: { keepSeparatorSpace?: boolean } = {}
 ): ComposerSerializedDraft {
   if (!draft.tokens.some(shouldExclude)) return draft
 
@@ -268,7 +270,7 @@ export function excludeComposerDraftTokens(
       // drop the token and leave the prose alone rather than slicing through what they wrote.
       if (!promptText || !draft.text.startsWith(promptText, start)) return { start, end: start }
       const end = start + promptText.length
-      return { start, end: draft.text[end] === ' ' ? end + 1 : end }
+      return { start, end: draft.text[end] === ' ' && !options.keepSeparatorSpace ? end + 1 : end }
     })
     .filter((cut) => cut.end > cut.start)
     .sort((first, second) => first.start - second.start)
