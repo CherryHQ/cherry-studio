@@ -94,6 +94,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const [route, setRoute] = useState<MiniRoute>('home')
   const [isFirstMessage, setIsFirstMessage] = useState(true)
   const [userInputText, setUserInputText] = useState('')
+  const [translationText, setTranslationText] = useState('')
   const [clipboardText, setClipboardText] = useState('')
   const [isPinned, setIsPinnedState] = useState(false)
 
@@ -106,7 +107,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   )
 
   const viewRef = useRef<HTMLDivElement>(null)
-  const lastClipboardTextRef = useRef<string | null>(null)
+  const clipboardReadId = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const featureMenusRef = useRef<FeatureMenusRef>(null)
 
@@ -358,26 +359,27 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [])
 
   const readClipboard = useCallback(async () => {
-    if (!readClipboardAtStartup || !document.hasFocus()) return
-
-    try {
-      const text = await navigator.clipboard.readText()
-      if (text && text !== lastClipboardTextRef.current) {
-        lastClipboardTextRef.current = text
-        setClipboardText(text.trim())
+    const readId = ++clipboardReadId.current
+    let text = ''
+    if (readClipboardAtStartup && document.hasFocus()) {
+      try {
+        text = await navigator.clipboard.readText()
+      } catch (clipboardError) {
+        logger.warn('Failed to read clipboard:', clipboardError as Error)
       }
-    } catch (clipboardError) {
-      logger.warn('Failed to read clipboard:', clipboardError as Error)
     }
+    if (readId === clipboardReadId.current) setClipboardText(text.trim())
   }, [readClipboardAtStartup])
 
   const clearClipboard = useCallback(async () => {
+    clipboardReadId.current++
     setClipboardText('')
-    lastClipboardTextRef.current = null
     focusInput()
   }, [focusInput])
 
   const onWindowShow = useEffectEvent(async () => {
+    // Home actions can submit before the new clipboard read settles.
+    if (route === 'home') setClipboardText('')
     await readClipboard()
     focusInput()
   })
@@ -612,7 +614,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           className={containerClassName(draggable)}
           style={{ backgroundColor }}>
           <Suspense fallback={<LazyBranchFallback />}>
-            <TranslateWindow text={requestText} />
+            <TranslateWindow text={translationText} />
           </Suspense>
           <Separator className="my-2.5" />
           <Footer key="footer" {...baseFooterProps} />
@@ -643,7 +645,11 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           {/* Padding keeps the feature rows' halos inside this clip; the margin cancels it. */}
           <main className="-m-[3px] flex flex-1 flex-col overflow-hidden p-[3px]">
             <FeatureMenus
-              setRoute={setRoute}
+              setRoute={(nextRoute) => {
+                // A pending clipboard refresh must not change an already submitted translation.
+                if (nextRoute === 'translate') setTranslationText(requestText)
+                setRoute(nextRoute)
+              }}
               onSendMessage={handleSendMessage}
               text={requestText}
               ref={featureMenusRef}
