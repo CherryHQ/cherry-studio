@@ -5278,6 +5278,8 @@
   "settings.browser.names.opera": "Opera",
   "settings.browser.names.vivaldi": "Vivaldi",
   "settings.browser.noResults": "일치하는 페이지가 없습니다. 다른 검색어를 사용하세요.",
+  "settings.browser.openChatLinks": "채팅 링크를 오른쪽 패널에서 열기",
+  "settings.browser.openChatLinksHelp": "채팅 메시지의 링크를 토픽 브라우저 패널에서 엽니다. 끄면 기본 링크 열기 방식으로 돌아갑니다.",
   "settings.browser.openLinks": "웹사이트 링크를 내장 브라우저에서 열기",
   "settings.browser.openLinksHelp": "웹사이트 데이터를 공유하는 브라우저 탭에서 링크를 엽니다.",
   "settings.browser.profile": "프로필",

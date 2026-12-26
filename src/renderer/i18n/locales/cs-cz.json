@@ -5283,6 +5283,8 @@
   "settings.browser.names.opera": "Opera",
   "settings.browser.names.vivaldi": "Vivaldi",
   "settings.browser.noResults": "Nebyly nalezeny žádné odpovídající stránky. Zkuste jiné hledání.",
+  "settings.browser.openChatLinks": "Otevírat odkazy z chatu v pravém panelu",
+  "settings.browser.openChatLinksHelp": "Otevírat odkazy ze zpráv chatu v panelu prohlížeče tématu. Vypnutím obnovíte běžné otevírání odkazů.",
   "settings.browser.openLinks": "Otevírat odkazy na weby ve vestavěném prohlížeči",
   "settings.browser.openLinksHelp": "Odkazy na weby se budou otevírat na kartách prohlížeče, které sdílejí vaše data webů.",
   "settings.browser.profile": "Profil",
