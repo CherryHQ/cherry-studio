@@ -190,20 +190,6 @@ export async function builtinDefaultAvatars(app: RegressionApp, page: Page, test
     'agent.session.display_mode': await window.api.preference.get('agent.session.display_mode'),
     'agent.session.position': await window.api.preference.get('agent.session.position')
   }))
-  await page.evaluate(() =>
-    window.api.preference.setMultiple({
-      'assistant.icon_type': 'emoji',
-      'agent.icon_type': 'emoji',
-      'topic.tab.display_mode': 'assistant',
-      'agent.session.display_mode': 'agent',
-      'agent.session.position': 'right'
-    })
-  )
-  // `agent-entity-rail` mounts only in the classic layout with the list on the right; the shipped default
-  // position is 'left', which mounts the session-grouped side panel that never lists agents without sessions.
-  await page.reload()
-  await dismissOnboarding(page)
-
   const info = (await page.evaluate(() => window.api.ipcApi.request('app.get_info'))) as IpcResult<
     OutputFor<'app.get_info'>
   >
@@ -275,6 +261,19 @@ export async function builtinDefaultAvatars(app: RegressionApp, page: Page, test
   let ordinaryAssistantId: string | undefined
   let bodyFailure: unknown
   try {
+    // The classic layout with the session list on the right shows agents without sessions in the rail.
+    await page.evaluate(() =>
+      window.api.preference.setMultiple({
+        'assistant.icon_type': 'emoji',
+        'agent.icon_type': 'emoji',
+        'topic.tab.display_mode': 'assistant',
+        'agent.session.display_mode': 'agent',
+        'agent.session.position': 'right'
+      })
+    )
+    await page.reload()
+    await dismissOnboarding(page)
+
     // 1. Fresh profile: the stored avatars are the Cherry IP presets shipped with the product.
     expect(chat.emoji).toBe(tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT))
     expect(chat.avatarSrc).toBeUndefined()
@@ -390,6 +389,11 @@ export async function builtinDefaultAvatars(app: RegressionApp, page: Page, test
     const failures: string[] = []
     try {
       const current = await app.mainWindow()
+      await current
+        .evaluate((preferences) => window.api.preference.setMultiple(preferences), previousPreferences)
+        .catch((error) => {
+          failures.push(`restore preferences: ${String(error)}`)
+        })
       if (chatArchived) {
         const restored = await current.evaluate(
           (id) =>
@@ -428,7 +432,6 @@ export async function builtinDefaultAvatars(app: RegressionApp, page: Page, test
         )) as IpcResult<unknown>
         if (!deleted.ok) failures.push(`delete ordinary assistant: ${deleted.error.message}`)
       }
-      await current.evaluate((preferences) => window.api.preference.setMultiple(preferences), previousPreferences)
     } catch (error) {
       failures.push(String(error))
     }

@@ -22,7 +22,7 @@ import type { RegressionApp } from '../RegressionApp'
 /** `cherry-ip:<outfit>:<color>` renders the Cherry IP avatar; any other text renders as an emoji avatar. */
 const CHERRY_IP_AVATAR = 'cherry-ip:fox:pink'
 const EMOJI_AVATAR = '🦢'
-/** SessionItem renders the per-row Agent logo in a fixed 16px box (SESSION_AGENT_ICON_SIZE). */
+/** The per-row Agent avatar should render at 16px. */
 const ROW_LOGO_SIZE_PX = 16
 
 interface LogoSignature {
@@ -105,9 +105,11 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
     const slot = leadingSlot(row(name))
     await expect(slot, `${name}: the leading slot must exist`).toHaveCount(1)
     await expect(slot, `${name}: the leading slot must not stay empty`).not.toHaveAttribute('aria-hidden', 'true')
-    const logo = agentLogo(row(name))
-    await expect(logo, `${name}: the Agent logo must be visible`).toBeVisible()
-    const box = await logo.boundingBox()
+    const avatar = agentLogo(slot).locator(
+      signature.cherryIpOutfit ? '[data-cherry-ip-outfit]' : '[data-slot="emoji-icon"]'
+    )
+    await expect(avatar, `${name}: the Agent logo must be visible`).toBeVisible()
+    const box = await avatar.boundingBox()
     expect(box, `${name}: the Agent logo must be laid out`).not.toBeNull()
     expect(Math.round(box!.width), `${name}: logo width`).toBe(ROW_LOGO_SIZE_PX)
     expect(Math.round(box!.height), `${name}: logo height`).toBe(ROW_LOGO_SIZE_PX)

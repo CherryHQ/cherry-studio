@@ -157,7 +157,9 @@ export async function htmlArtifactDefaultView(app: RegressionApp, page: Page, te
   const topicName = app.resourceName('HTML artifact default view')
   const assistantName = app.resourceName('HTML artifact default view assistant')
   let assistantId: string | undefined
+  let providerCreated = false
   let previewObserver: Awaited<ReturnType<Page['addInitScript']>> | undefined
+  let bodyFailed = false
   const readClipboard = async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')
   const readPreference = () => page.evaluate(() => window.api.preference.get('chat.code.html_artifact.default_view'))
   const previewMounts = () =>
@@ -303,6 +305,7 @@ export async function htmlArtifactDefaultView(app: RegressionApp, page: Page, te
         }),
       { providerId, baseUrl: server.baseUrl }
     )
+    providerCreated = provider.status === 201
     expect(provider.status).toBe(201)
     const enabled = await page.evaluate(
       (providerId) =>
@@ -500,39 +503,66 @@ export async function htmlArtifactDefaultView(app: RegressionApp, page: Page, te
       expect(mounts.frames, 'the static preview mounted on request').toBeGreaterThanOrEqual(1)
       expect(mounts.webviews, 'the interactive preview mounted on request').toBe(1)
     })
+  } catch (error) {
+    bodyFailed = true
+    throw error
   } finally {
-    if (previewObserver) {
+    const cleanupErrors: unknown[] = []
+    const attemptCleanup = async (action: () => Promise<unknown>) => {
       try {
-        await previewObserver.dispose()
-      } catch {
-        // The page may already be closed.
+        await action()
+      } catch (error) {
+        cleanupErrors.push(error)
       }
     }
-    await server.close()
-    if (page.isClosed()) return
-    await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
-        await window.api.preference.setMultiple({
-          'topic.naming.enabled': preferences.namingEnabled,
-          'menu.presentation_mode': preferences.menuMode,
-          'chat.code.fancy_block': preferences.fancyBlock,
-          'chat.code.html_artifact.default_view': preferences.defaultView
+    const observer = previewObserver
+    if (observer && !page.isClosed()) await attemptCleanup(() => observer.dispose())
+    await attemptCleanup(async () => {
+      const current = page.isClosed() ? await app.mainWindow() : page
+      await attemptCleanup(() =>
+        current.evaluate(
+          (preferences) =>
+            window.api.preference.setMultiple({
+              'topic.naming.enabled': preferences.namingEnabled,
+              'menu.presentation_mode': preferences.menuMode,
+              'chat.code.fancy_block': preferences.fancyBlock,
+              'chat.code.html_artifact.default_view': preferences.defaultView
+            }),
+          preferences
+        )
+      )
+      if (assistantId) {
+        await attemptCleanup(async () => {
+          const deleted = (await current.evaluate(
+            (assistantId) =>
+              window.api.ipcApi.request('trash.assistant.delete_permanently', { assistantId, deleteTopics: true }),
+            assistantId
+          )) as IpcResult<{ deleted: boolean }>
+          expect(deleted.ok && deleted.data.deleted, 'cleanup must permanently delete the case assistant').toBe(true)
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
-        await window.api.dataApi.request({
-          id: `${providerId}-delete`,
-          method: 'DELETE',
-          path: `/providers/${providerId}`
-        })
-      },
-      { assistantId, providerId, preferences }
-    )
+      }
+      await attemptCleanup(async () => {
+        const deleted = await current.evaluate(
+          (providerId) =>
+            window.api.dataApi.request({
+              id: `${providerId}-delete`,
+              method: 'DELETE',
+              path: `/providers/${providerId}`
+            }),
+          providerId
+        )
+        // A failed setup may have left no provider to delete.
+        if (!providerCreated && deleted.status === 404) return
+        expect(deleted.status, `cleanup must delete the case provider: ${deleted.error?.message ?? providerId}`).toBe(
+          204
+        )
+      })
+    })
+    await attemptCleanup(() => server.close())
+    if (cleanupErrors.length) {
+      const description = `cleanup failed: ${cleanupErrors.map(String).join('; ')}`
+      if (!bodyFailed) throw new AggregateError(cleanupErrors, description)
+      testInfo.annotations.push({ type: 'cleanup', description })
+    }
   }
 }

@@ -321,9 +321,20 @@ export async function queuedTaskRunStatus(app: RegressionApp, page: Page, testIn
     const taskRow = (section: Locator, name: string) =>
       section.locator('div.space-y-1').filter({ has: page.locator(`span[title="${name}"]`) })
     const subtitleOf = (row: Locator) => row.locator('p[title]')
+    const expectVisibleStatusPart = async (part: Locator) => {
+      await expect(part).toBeVisible()
+      // Playwright's visibility check allows opacity: 0 on an element or its ancestors.
+      await expect
+        .poll(() =>
+          part.evaluate((element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+        )
+        .toBe(true)
+    }
     const expectQueuedStatus = async (status: Locator) => {
       await expect(status).toHaveText(QUEUED)
       await expect(status.locator(CLOCK_ICON)).toHaveCount(1)
+      await expectVisibleStatusPart(status.getByText(QUEUED, { exact: true }))
+      await expectVisibleStatusPart(status.locator(CLOCK_ICON))
       await expect(status.locator(SPINNER_ICON)).toHaveCount(0)
       await expect(status.locator(SPINNING)).toHaveCount(0)
       expect(await status.locator('svg').evaluate((icon) => getComputedStyle(icon).animationName)).toBe('none')
@@ -331,6 +342,8 @@ export async function queuedTaskRunStatus(app: RegressionApp, page: Page, testIn
     const expectRunningStatus = async (status: Locator) => {
       await expect(status).toHaveText(RUNNING)
       await expect(status.locator(SPINNER_ICON)).toHaveCount(1)
+      await expectVisibleStatusPart(status.getByText(RUNNING, { exact: true }))
+      await expectVisibleStatusPart(status.locator(SPINNER_ICON))
       await expect(status.locator(SPINNING)).toHaveCount(1)
       await expect(status.locator(CLOCK_ICON)).toHaveCount(0)
     }
@@ -365,11 +378,17 @@ export async function queuedTaskRunStatus(app: RegressionApp, page: Page, testIn
     await revealRow(queuedHubId)
     await parkPointer()
     await expectQueuedStatus(statusOf(queuedHubId))
+    await rowFor(queuedHubId).hover()
+    await parkPointer()
+    await expectQueuedStatus(statusOf(queuedHubId))
     await expect(statusOf(queuedHubId)).not.toContainText(RUNNING)
     await screenshot('MP-198 queued conversation row')
 
     // Step 5: with three runs really running, the row shows "Running" and the queued sibling does not override it.
     await revealRow(runningHubId)
+    await parkPointer()
+    await expectRunningStatus(statusOf(runningHubId))
+    await rowFor(runningHubId).hover()
     await parkPointer()
     await expectRunningStatus(statusOf(runningHubId))
     await expect(statusOf(runningHubId)).not.toContainText(QUEUED)
