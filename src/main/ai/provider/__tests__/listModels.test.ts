@@ -368,7 +368,7 @@ describe('listModels — Uttapen model kinds', () => {
         id: 'copied-provider',
         presetProviderId: 'uttapen',
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.uttapen.ir/v1' } }
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.uttapen.com/v1' } }
       })
     )
 
@@ -382,7 +382,7 @@ describe('listModels — Uttapen model kinds', () => {
     ])
     expect(models[0]).toMatchObject({ name: 'Uttapen Tuta 1.1', contextWindow: 1000000 })
     expect(excludedModelIds).toEqual(['google/lyria-4'])
-    expect((aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }).url).toBe('https://api.uttapen.ir/v1/models')
+    expect((aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }).url).toBe('https://api.uttapen.com/v1/models')
   })
 })
 

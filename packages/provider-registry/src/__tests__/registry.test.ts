@@ -81,18 +81,18 @@ describe('portable registry', () => {
       endpointConfigs: {
         'openai-chat-completions': {
           adapterFamily: 'openai-compatible',
-          baseUrl: 'https://api.uttapen.ir/v1',
-          modelsApiUrls: { default: 'https://api.uttapen.ir/v1/models' }
+          baseUrl: 'https://api.uttapen.com/v1',
+          modelsApiUrls: { default: 'https://api.uttapen.com/v1/models' }
         },
-        'openai-embeddings': { adapterFamily: 'openai-compatible', baseUrl: 'https://api.uttapen.ir/v1' },
-        'openai-image-generation': { adapterFamily: 'openai-compatible', baseUrl: 'https://api.uttapen.ir/v1' }
+        'openai-embeddings': { adapterFamily: 'openai-compatible', baseUrl: 'https://api.uttapen.com/v1' },
+        'openai-image-generation': { adapterFamily: 'openai-compatible', baseUrl: 'https://api.uttapen.com/v1' }
       },
       metadata: {
         website: {
-          apiKey: 'https://uttapen.ir/en/dashboard/keys',
-          docs: 'https://uttapen.ir/en/docs',
-          models: 'https://uttapen.ir/en/models',
-          official: 'https://uttapen.ir/en'
+          apiKey: 'https://uttapen.com/en/dashboard/keys',
+          docs: 'https://uttapen.com/en/docs',
+          models: 'https://uttapen.com/en/models',
+          official: 'https://uttapen.com/en'
         }
       }
     })
