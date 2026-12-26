@@ -3,7 +3,7 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
-import { applyTableRules } from '@main/utils/htmlToMarkdown'
+import { applyPageRules } from '@main/utils/htmlToMarkdown'
 import { fetchRemoteText } from '@main/utils/remoteFetch'
 
 const requestPayloadSchema = (urlDescription: string) =>
@@ -51,7 +51,7 @@ async function htmlToText(html: string): Promise<string> {
 
 async function htmlToMarkdown(html: string): Promise<string> {
   const { default: TurndownService } = await import('turndown')
-  const turndownService = applyTableRules(new TurndownService())
+  const turndownService = applyPageRules(new TurndownService())
   return turndownService.turndown(html)
 }
 
