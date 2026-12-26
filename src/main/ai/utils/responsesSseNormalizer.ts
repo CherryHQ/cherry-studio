@@ -1,12 +1,36 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 
 const KEEPALIVE_MARKER = ': keepalive'
+
+export interface ResponsesStoreObserver {
+  responseStore: boolean | undefined
+}
+
+const responsesStoreStorage = new AsyncLocalStorage<ResponsesStoreObserver>()
+
+/**
+ * Run a Responses model call while capturing response-level `store` flags from
+ * SSE lifecycle events observed in `withResponsesSseNormalizer`.
+ */
+export function runWithResponsesStoreObserver<T>(observer: ResponsesStoreObserver, fn: () => T): T {
+  return responsesStoreStorage.run(observer, fn)
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function normalizeSseBlock(block: string): string | null {
+function recordObservedStore(parsed: unknown, observer: ResponsesStoreObserver | undefined): void {
+  if (!observer || !isPlainObject(parsed)) return
+  const response = parsed.response
+  if (isPlainObject(response) && typeof response.store === 'boolean') {
+    observer.responseStore = response.store
+  }
+}
+
+function normalizeSseBlock(block: string, observer: ResponsesStoreObserver | undefined): string | null {
   const lines = block.split(/\r\n|\r|\n/)
   let eventName: string | undefined
   const dataLines: string[] = []
@@ -32,12 +56,15 @@ function normalizeSseBlock(block: string): string | null {
   if (trimmed === '') return null
   if (trimmed === '[DONE]' || trimmed === KEEPALIVE_MARKER) return block
 
-  if (!eventName || eventName === 'message') return block
+  const shouldObserveStore = observer !== undefined && payload.includes('"store"')
+  const shouldBackfillType = Boolean(eventName && eventName !== 'message')
+  if (!shouldObserveStore && !shouldBackfillType) return block
 
-  // Backfill `type` from SSE `event:` when proxies omit it from the JSON body (#20940).
   try {
     const parsed: unknown = JSON.parse(payload)
-    if (!isPlainObject(parsed) || typeof parsed.type === 'string') return block
+    if (shouldObserveStore) recordObservedStore(parsed, observer)
+    if (!shouldBackfillType || !isPlainObject(parsed) || typeof parsed.type === 'string') return block
+    // Backfill `type` from SSE `event:` when proxies omit it from the JSON body (#20940).
     const patched = JSON.stringify({ type: eventName, ...parsed })
     const outLines: string[] = []
     let emittedData = false
@@ -57,7 +84,7 @@ function normalizeSseBlock(block: string): string | null {
   }
 }
 
-function responsesSseTransform(): TransformStream<Uint8Array, Uint8Array> {
+function responsesSseTransform(observer: ResponsesStoreObserver | undefined): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   let buffer = ''
@@ -68,7 +95,7 @@ function responsesSseTransform(): TransformStream<Uint8Array, Uint8Array> {
     let match: RegExpExecArray | null
     while ((match = delimiter.exec(buffer)) !== null) {
       const block = buffer.slice(lastIndex, match.index)
-      const normalized = normalizeSseBlock(block)
+      const normalized = normalizeSseBlock(block, observer)
       if (normalized !== null) {
         controller.enqueue(encoder.encode(`${normalized}${match[0]}`))
       }
@@ -76,7 +103,7 @@ function responsesSseTransform(): TransformStream<Uint8Array, Uint8Array> {
     }
     buffer = buffer.slice(lastIndex)
     if (flushAll && buffer.length > 0) {
-      const normalized = normalizeSseBlock(buffer)
+      const normalized = normalizeSseBlock(buffer, observer)
       if (normalized !== null) {
         controller.enqueue(encoder.encode(normalized))
       }
@@ -107,6 +134,7 @@ function responsesSseTransform(): TransformStream<Uint8Array, Uint8Array> {
  */
 export function withResponsesSseNormalizer(baseFetch: FetchFunction): FetchFunction {
   return async (input, init) => {
+    const observer = responsesStoreStorage.getStore()
     const response = await baseFetch(input, init)
     const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
     if (!response.ok || !response.body || mediaType !== 'text/event-stream') return response
@@ -114,7 +142,7 @@ export function withResponsesSseNormalizer(baseFetch: FetchFunction): FetchFunct
     const headers = new Headers(response.headers)
     headers.delete('content-length')
     headers.delete('content-encoding')
-    return new Response(response.body.pipeThrough(responsesSseTransform()), {
+    return new Response(response.body.pipeThrough(responsesSseTransform(observer)), {
       status: response.status,
       statusText: response.statusText,
       headers
