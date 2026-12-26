@@ -28,6 +28,7 @@ import {
   getAiUsageRecordTotalTokens
 } from '@shared/data/types/aiUsageRecord'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { getPromptCacheUsage } from '@shared/utils/promptCacheUsage'
 import { isFreeUsageRecord } from '@shared/utils/usagePricing'
 
 import { displayModelId } from './usageAnalytics'
@@ -100,6 +101,10 @@ export function UsageEntriesTable({
   const locale = i18n.resolvedLanguage
   const durationFormatter = useMemo(() => createDurationFormatter(locale), [locale])
   const integerFormatter = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
+  const percentFormatter = useMemo(
+    () => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }),
+    [locale]
+  )
   const isInitialLoading = isLoading && entries.length === 0
   const loadMoreRef = useLoadMoreSentinel({
     hasNextPage,
@@ -196,15 +201,16 @@ export function UsageEntriesTable({
         ) : entries.length > 0 ? (
           <>
             <div className="overflow-x-auto">
-              <Table className="min-w-[760px] table-fixed">
+              <Table className="min-w-[920px] table-fixed">
                 <colgroup>
-                  <col className="w-[27%]" />
-                  <col className="w-[17%]" />
+                  <col className="w-[24%]" />
                   <col className="w-[15%]" />
                   <col className="w-[14%]" />
-                  <col className="w-[11%]" />
-                  <col className="w-[8%]" />
-                  <col className="w-[8%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[7%]" />
+                  <col className="w-[7%]" />
                 </colgroup>
                 <TableHeader>
                   <TableRow className="bg-muted/20 hover:bg-muted/20">
@@ -216,6 +222,7 @@ export function UsageEntriesTable({
                     <TableHead className="text-right" aria-sort={getAriaSort('totalTokens')}>
                       {renderSortHeader('totalTokens', t('settings.usage.table.tokens'), 'right')}
                     </TableHead>
+                    <TableHead className="text-right text-xs">{t('settings.usage.table.cacheRate')}</TableHead>
                     <TableHead className="text-right" aria-sort={getAriaSort('cost')}>
                       {renderSortHeader('cost', t('settings.usage.table.cost'), 'right')}
                     </TableHead>
@@ -229,6 +236,10 @@ export function UsageEntriesTable({
                 </TableHeader>
                 <TableBody className="divide-y divide-border-subtle">
                   {entries.map((entry) => {
+                    const cacheUsage =
+                      entry.recordKind === 'invocation' && entry.modality === 'language'
+                        ? getPromptCacheUsage(entry)
+                        : null
                     const tps = getGenerationTokensPerSecond(entry)
                     const totalTokens = getAiUsageRecordTotalTokens(entry)
                     const tokenDisplay =
@@ -313,6 +324,13 @@ export function UsageEntriesTable({
                               ) : null}
                             </div>
                           )}
+                        </TableCell>
+                        <TableCell
+                          className={cn(
+                            'py-3 text-right text-xs whitespace-nowrap tabular-nums',
+                            cacheUsage ? 'text-muted-foreground' : 'text-foreground-disabled'
+                          )}>
+                          {cacheUsage ? percentFormatter.format(cacheUsage.hitRate) : '—'}
                         </TableCell>
                         <TableCell className="py-3 text-right whitespace-nowrap tabular-nums">
                           {isFree ? (

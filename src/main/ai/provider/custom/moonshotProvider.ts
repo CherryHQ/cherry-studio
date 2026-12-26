@@ -4,6 +4,8 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 import { jsonSchema, tool } from 'ai'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
+
 export const MOONSHOT_PROVIDER_NAME = 'moonshot' as const
 
 /**
@@ -135,7 +137,8 @@ export function createMoonshotProvider(settings: MoonshotProviderSettings = {}):
       url,
       headers,
       fetch: customFetch,
-      includeUsage: settings.includeUsage
+      includeUsage: settings.includeUsage,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const createEmbeddingModel = (modelId: string) =>

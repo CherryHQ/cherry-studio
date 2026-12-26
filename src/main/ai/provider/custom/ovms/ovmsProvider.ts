@@ -3,6 +3,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
+
 import { createImageGenerationModel } from '../imageGenerationModel'
 import { createOvmsTransport, DEFAULT_OVMS_BASE_URL } from './ovmsTransport'
 
@@ -53,7 +55,8 @@ export function createOvmsProvider(settings: OvmsProviderSettings = {}): OvmsPro
       provider: `${OVMS_PROVIDER_NAME}.chat`,
       url,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: customFetch,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const transport = createOvmsTransport({

@@ -232,7 +232,7 @@ describe('provider billing through AiService and the real SDK', () => {
       expect(rows).toHaveLength(2)
       expect(rows[0]).toMatchObject({
         noCacheTokens: 8,
-        cacheReadTokens: 0,
+        cacheReadTokens: null,
         cacheWriteTokens: 155712,
         cost: expect.closeTo(0.389416, 12),
         costCurrency: 'USD',
@@ -316,6 +316,234 @@ describe('provider billing through AiService and the real SDK', () => {
         completedAt: Date.now()
       })
       expect(dbh.db.select().from(aiUsageRecordTable).all()).toEqual(rows)
+    }
+  )
+
+  it.each(['generate', 'stream'] as const)(
+    'distinguishes omitted cache details from explicit zero cached_tokens through %s',
+    async (mode) => {
+      vi.setSystemTime(new Date('2026-11-16T12:00:00Z'))
+      providerService.update('billing-group', {
+        providerSettings: { billing: { defaultMultiplier: 1, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+      })
+      const service = new (AiService as unknown as new () => AiService)()
+      const runCall = async (usage: Record<string, unknown>) => {
+        transport.mockImplementationOnce(async () => cacheCompletion(usage, mode))
+        if (mode === 'generate') {
+          expect((await service.generateText(request)).text).toBe('ok')
+          return
+        }
+        const result = await service.streamText({
+          ...request,
+          trigger: 'submit-message',
+          conversation: { id: 'missing-cache-topic', topicId: 'missing-cache-topic' },
+          messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Return ok' }] }],
+          requestOptions: { maxRetries: 0, signal: new AbortController().signal }
+        })
+        if (result.kind !== 'chunks') throw new Error('Expected provider chunks')
+        const chunks: UIMessageChunk[] = []
+        for await (const chunk of result.stream) chunks.push(chunk)
+        expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'ok' }))
+      }
+
+      await runCall({ prompt_tokens: 100, completion_tokens: 10 })
+      const afterMissing = dbh.db.select().from(aiUsageRecordTable).all()
+      expect(afterMissing).toHaveLength(1)
+      expect(afterMissing[0]).toMatchObject({
+        inputTokens: 100,
+        noCacheTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        cost: expect.closeTo(0.00026, 12),
+        costCurrency: 'USD',
+        costSource: 'computed'
+      })
+      const missingRates = aiUsageRecordService.cacheRates({ groupLimit: 8, limitPerGroup: 10 })
+      expect(missingRates.groups).toHaveLength(1)
+      expect(missingRates.groups[0]).toMatchObject({
+        requestCount: 1,
+        availableRequestCount: 0,
+        zeroHitRequestCount: 0,
+        averageHitRate: null,
+        averageHitRateExcludingZeroHit: null,
+        requests: [
+          expect.objectContaining({ inputTokens: 100, noCacheTokens: null, cacheReadTokens: null, hitRate: null })
+        ]
+      })
+
+      vi.setSystemTime(new Date('2026-11-16T12:00:01Z'))
+      await runCall({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 0 } })
+      const afterZero = dbh.db.select().from(aiUsageRecordTable).all()
+      expect(afterZero).toHaveLength(2)
+      expect(afterZero[1]).toMatchObject({
+        inputTokens: 100,
+        noCacheTokens: 100,
+        cacheReadTokens: 0,
+        cacheWriteTokens: null
+      })
+      const combinedRates = aiUsageRecordService.cacheRates({ groupLimit: 8, limitPerGroup: 10 })
+      expect(combinedRates.groups).toHaveLength(1)
+      expect(combinedRates.groups[0]).toMatchObject({
+        requestCount: 2,
+        availableRequestCount: 1,
+        zeroHitRequestCount: 1,
+        averageHitRate: 0,
+        averageHitRateExcludingZeroHit: null,
+        requests: [
+          expect.objectContaining({ inputTokens: 100, noCacheTokens: 100, cacheReadTokens: 0, hitRate: 0 }),
+          expect.objectContaining({ inputTokens: 100, noCacheTokens: null, cacheReadTokens: null, hitRate: null })
+        ]
+      })
+    }
+  )
+
+  it.each(['generate', 'stream'] as const)(
+    'drops contradictory compatible cached_tokens > prompt_tokens without corrupting billing or analytics (%s)',
+    async (mode) => {
+      vi.setSystemTime(new Date('2026-11-16T12:00:00Z'))
+      providerService.update('billing-group', {
+        providerSettings: { billing: { defaultMultiplier: 1, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+      })
+      const service = new (AiService as unknown as new () => AiService)()
+      transport.mockImplementationOnce(async () =>
+        cacheCompletion(
+          { prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 120 } },
+          mode
+        )
+      )
+      if (mode === 'generate') {
+        expect((await service.generateText(request)).text).toBe('ok')
+      } else {
+        const result = await service.streamText({
+          ...request,
+          trigger: 'submit-message',
+          conversation: { id: 'contradictory-cache-topic', topicId: 'contradictory-cache-topic' },
+          messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Return ok' }] }],
+          requestOptions: { maxRetries: 0, signal: new AbortController().signal }
+        })
+        if (result.kind !== 'chunks') throw new Error('Expected provider chunks')
+        const chunks: UIMessageChunk[] = []
+        for await (const chunk of result.stream) chunks.push(chunk)
+        expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'ok' }))
+      }
+
+      const rows = dbh.db.select().from(aiUsageRecordTable).all()
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
+        inputTokens: 100,
+        noCacheTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        cost: expect.closeTo(0.00026, 12),
+        costCurrency: 'USD',
+        costSource: 'computed'
+      })
+      const rates = aiUsageRecordService.cacheRates({ groupLimit: 8, limitPerGroup: 10 })
+      expect(rates.groups[0]).toMatchObject({
+        requestCount: 1,
+        availableRequestCount: 0,
+        zeroHitRequestCount: 0,
+        averageHitRate: null,
+        requests: [
+          expect.objectContaining({ inputTokens: 100, noCacheTokens: null, cacheReadTokens: null, hitRate: null })
+        ]
+      })
+      const statsResult = await aiUsageRecordHandlers['/ai-usage-records/stats'].GET({
+        query: {
+          from: Date.now() - 1000,
+          to: Date.now() + 1000,
+          metric: 'cost',
+          currency: 'USD',
+          groupBy: 'provider',
+          limit: 10
+        }
+      })
+      const stats = 'data' in statsResult ? statsResult.data : statsResult
+      expect(stats.totals.totalCacheReadTokens).toBe(0)
+    }
+  )
+
+  it.each(['generate', 'stream'] as const)(
+    'normalizes DMXAPI gpt-4o omitted cache details while preserving explicit zero (%s)',
+    async (mode) => {
+      vi.setSystemTime(new Date('2026-11-16T12:00:00Z'))
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'dmxapi-cache',
+          presetProviderId: 'dmxapi',
+          name: 'DMXAPI Cache',
+          orderKey: 'a2',
+          isEnabled: true,
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://www.dmxapi.cn/v1' } },
+          providerSettings: { billing: { defaultMultiplier: 1, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+        })
+        .run()
+      const uniqueModelId = 'dmxapi-cache::gpt-4o' as const
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: uniqueModelId,
+          providerId: 'dmxapi-cache',
+          modelId: 'gpt-4o',
+          name: 'GPT-4o',
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+          supportsStreaming: true,
+          isEnabled: true,
+          pricing,
+          orderKey: 'a2'
+        })
+        .run()
+
+      const service = new (AiService as unknown as new () => AiService)()
+      const runCall = async (usage: Record<string, unknown>) => {
+        transport.mockImplementationOnce(async () => cacheCompletion(usage, mode))
+        if (mode === 'generate') {
+          expect((await service.generateText({ ...request, uniqueModelId })).text).toBe('ok')
+          return
+        }
+        const result = await service.streamText({
+          ...request,
+          uniqueModelId,
+          trigger: 'submit-message',
+          conversation: { id: 'dmxapi-cache-topic', topicId: 'dmxapi-cache-topic' },
+          messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Return ok' }] }],
+          requestOptions: { maxRetries: 0, signal: new AbortController().signal }
+        })
+        if (result.kind !== 'chunks') throw new Error('Expected provider chunks')
+        const chunks: UIMessageChunk[] = []
+        for await (const chunk of result.stream) chunks.push(chunk)
+        expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'ok' }))
+      }
+
+      await runCall({ prompt_tokens: 100, completion_tokens: 10 })
+      const missingRow = dbh.db.select().from(aiUsageRecordTable).get()
+      expect(missingRow).toMatchObject({
+        inputTokens: 100,
+        noCacheTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null
+      })
+      const missingRates = aiUsageRecordService.cacheRates({ groupLimit: 8, limitPerGroup: 10 })
+      expect(missingRates.groups[0]).toMatchObject({
+        requestCount: 1,
+        availableRequestCount: 0,
+        zeroHitRequestCount: 0,
+        averageHitRate: null,
+        averageHitRateExcludingZeroHit: null
+      })
+
+      vi.setSystemTime(new Date('2026-11-16T12:00:01Z'))
+      await runCall({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 0 } })
+      const combinedRates = aiUsageRecordService.cacheRates({ groupLimit: 8, limitPerGroup: 10 })
+      expect(combinedRates.groups[0]).toMatchObject({
+        requestCount: 2,
+        availableRequestCount: 1,
+        zeroHitRequestCount: 1,
+        averageHitRate: 0,
+        averageHitRateExcludingZeroHit: null
+      })
     }
   )
 

@@ -74,6 +74,40 @@ describe('UsageEntriesTable', () => {
     HTMLElement.prototype.scrollIntoView = () => {}
   })
 
+  it('distinguishes zero cache hits from missing data and legacy aggregates', () => {
+    const entries: AiUsageRecordEntry[] = [
+      { ...entry, id: 'zero', modelName: 'Zero', inputTokens: 10, cacheReadTokens: 0 },
+      { ...entry, id: 'missing', modelName: 'Missing', inputTokens: 10 },
+      {
+        ...entry,
+        id: 'legacy',
+        modelName: 'Legacy',
+        recordKind: 'legacy-aggregate',
+        inputTokens: 10,
+        cacheReadTokens: 0
+      }
+    ]
+    render(
+      <UsageEntriesTable
+        entries={entries}
+        entryTotal={3}
+        isLoading={false}
+        isRefreshing={false}
+        hasNextPage={false}
+        sortBy="createdAt"
+        sortOrder="desc"
+        onSort={vi.fn()}
+        onLoadNext={vi.fn()}
+        getProviderInfo={() => ({ id: 'minimax', name: 'MiniMax' })}
+        dateFormatter={formatter('date')}
+        timeFormatter={formatter('time')}
+      />
+    )
+    expect(within(screen.getByText('Zero').closest('tr')!).getByText('0%')).toBeInTheDocument()
+    expect(within(screen.getByText('Missing').closest('tr')!).getByText('—')).toBeInTheDocument()
+    expect(within(screen.getByText('Legacy').closest('tr')!).getByText('—')).toBeInTheDocument()
+  })
+
   it('labels computed positive and zero costs while keeping provider and unpriced amounts distinct', () => {
     const entries = [
       {
