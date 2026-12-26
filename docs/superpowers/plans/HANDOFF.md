@@ -103,7 +103,7 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 
 按双语 Spec 核对 AC1–26。桌面回归包含证据冲突、忙时改口、跨项目接手、多窗口响应、两次压缩后重启、前缀和撤权。真实模型用 DeepSeek 验证批量派工、按需递归、历史回查和自然收尾，单独记录供应商缓存统计。分别保留工具受理、执行、最终用户可见结果和防重复证据。发布前同步底层提案、PR 描述、CI 和跨平台结果。
 
-按[Workspace 与按需项目配置](2026-12-16-personal-assistant-technical-design.md#pa-workspace-lifecycle)推进。Work 负责工作区管理，全局 PA 只使用一份系统工作区，不提供选址或改绑。取消手动启用的流程已确定，自动创建配置的接线和删除策略核验尚未完成。对话式项目管理、M4B 多目录和新增交付渠道单独排期，不阻塞主线集成。不引入 PA 总停用开关、自动轮换主会话或第二份权限与记忆系统。
+按[Workspace 与按需项目配置](2026-12-16-personal-assistant-technical-design.md#pa-workspace-lifecycle)推进。Work 负责工作区管理，全局 PA 只使用一份系统工作区，不提供选址或改绑。项目配置按需创建。删除复用 Work 的确认与取消流程，按归属清理 PA 记录，归档仍可恢复。上轮发现无项目配置的已完成 Worker 也能阻止删除，验收必须对照复用已有会话与新建 Worker 两条路径。对话式项目管理、M4B 多目录和新增交付渠道单独排期，不阻塞主线集成。不引入 PA 总停用开关、自动轮换主会话或第二份权限与记忆系统。
 
 ### 其他上游跟踪项
 
@@ -114,7 +114,9 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 
 ## 当前 UI 边界
 
-**最新桌面回归。** 基于 `8de91eab05` 和本轮测试修订，在 macOS 的隔离 Electron 上使用本地脚本模型验证了 [10 项项目委派与设置](../../../tests/e2e/smoke/personalAssistantProjects.test.ts)、[7 项项目归属与恢复](../../../tests/e2e/smoke/projects.test.ts)和[4 项计划行为](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts)。旧用例会等待已移除的启动台 Projects 或 Project scope。新版经 Work 创建工作区并改名，经全局 PA 交办。部分用例通过 IPC 或 DataApi 准备项目配置、动态文件来源或变更项目状态。没有验证尚未接入的自动创建或项目管理 UI。
+**工作区回归。** [项目测试](../../../tests/e2e/smoke/projects.test.ts)覆盖从 Work 保存首条指令、跨窗改名、暂停和恢复、首次项目计划、按需派发、删除确认与重启。直派到普通工作区不建立项目配置。删除后用户可打开全局已交付的文件，不能向已删除的执行会话追发。归档保留原绑定，删除不会将项目计划改投全局。
+
+**上轮桌面回归。** 基于 `8de91eab05` 和本轮测试修订，在 macOS 的隔离 Electron 上使用本地脚本模型验证了 [10 项项目委派与设置](../../../tests/e2e/smoke/personalAssistantProjects.test.ts)、[7 项项目归属与恢复](../../../tests/e2e/smoke/projects.test.ts)和[4 项计划行为](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts)。旧用例会等待已移除的启动台 Projects 或 Project scope。新版经 Work 创建工作区并改名，经全局 PA 交办。部分用例通过 IPC 或 DataApi 准备项目配置、动态文件来源或变更项目状态。没有验证尚未接入的自动创建或项目管理 UI。
 
 | 路径 | 现有实现 |
 | --- | --- |

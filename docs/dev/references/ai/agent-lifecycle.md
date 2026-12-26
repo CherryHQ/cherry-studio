@@ -305,11 +305,24 @@ driver orphan sweep, post-cutover scoped autoGC, and active context/runtime toke
 
 ## Project workspaces
 
-An enabled Personal Assistant project keeps a reference to its user workspace even
-when archived. Workspace deletion must reject that reference before cancelling
-work. While deletion owns the workspace, a concurrent enable request cannot attach
-a project. The database transaction checks again before deleting any rows. Removing
-the last ordinary session leaves the project and its files intact.
+Archiving a project preserves its workspace, sessions and history. Removing the
+last ordinary session leaves the project and files intact. Deleting the entire
+workspace is a separate operation. Work previews affected PA work and plans
+alongside ordinary references, then asks for confirmation once.
+
+Before stopping work, Main checks the scope, coordinator, workers and child
+sessions. A conflicting binding, a child in another workspace, a receipt being
+processed by global PA or a plan actively executing outside the workspace can
+block deletion. The same guard prevents new admissions during the drain.
+A failed drain leaves the database records intact. An interrupted action outside
+the database cannot be rolled back.
+
+The existing workspace transaction retires related plans, closes open project
+assignments, and removes the configuration, owned sessions and dedicated project
+Agent. Standalone session operations still protect internal sessions. Original
+workspace files remain on disk. Global PA keeps the outcomes and files it received
+even when the original worker can no longer accept revisions. Worktree release
+continues to follow the environment policy below.
 
 The `feature.personal_assistant.project_workspaces` root stores directories allocated
 for named projects. These are persistent user workspaces with opaque directory

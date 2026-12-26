@@ -245,17 +245,24 @@ by role or recency.
 
 ### Project configuration
 
-`GET /pa/scopes` lists the project settings attached to user workspaces. Enabling
-an existing workspace with `POST /pa/projects` is idempotent and leaves its sessions
-alone. Creating a named project uses the [desktop command](./ipc-transport.md#personal-assistant).
-Neither operation starts a model or allocates the project coordinator.
+Work manages workspace names and directories. `GET /pa/scopes` lists saved
+settings. Reading that list or dispatching directly into a user workspace
+does not create an `assistant_project` row. An accepted project assignment
+or a project-owned plan can create the configuration and fixed coordinator
+in its own transaction. Failed admission rolls back first use.
 
-The name belongs to the workspace. Instructions, state, revision and the optional
-coordinator binding belong to `assistant_project`. A settings change through
-`PUT /pa/projects/:workspaceId` must supply the last read revision. A rename through
-the ordinary workspace endpoint also advances that revision in the same transaction.
-Re-enabling an archived project keeps it archived. All windows can refresh their
-project list after the write commits.
+The first `PUT /pa/projects/:workspaceId` from Project settings uses
+`expectedRevision: 0` and nonblank instructions. It can include a new name,
+but cannot set a lifecycle state or overwrite a concurrent creation.
+Saving instructions alone does not create a coordinator. Subsequent edits
+must supply the last read revision. Renaming a workspace also advances the
+project revision in the same transaction. A paused or archived project
+requires explicit resumption or restoration.
+
+The idempotent `POST /pa/projects` remains available to existing callers.
+The [named-project command](./ipc-transport.md#personal-assistant) allocates a
+managed directory. See [workspace deletion](./agent-lifecycle.md#project-workspaces)
+for ownership checks and the history kept by global PA.
 
 `POST /pa/scopes/ensure` with a `workspaceId` opens an enabled project's
 fixed coordinator. Missing or mismatched bindings are reported for repair.
@@ -273,8 +280,8 @@ access and model availability. The change leaves the Agent's default and
 the recorded reply intact. A project delegation, its child workers and
 ordinary sessions are read-only through this endpoint.
 
-A project selection in the global composer stays with that input. A Steer
-can carry another selection. The original `workspace_id` and revision
+An explicit project scope, when present, belongs to that input. The global
+composer requires no project selection. The original `workspace_id` and revision
 remain stable in reminders. `list_work` returns current instructions and
 authorized destinations. Main rechecks the workspace on acceptance.
 `GET /pa/works` and `GET /pa/works/:id` accept a `workspaceId` query to
@@ -1614,6 +1621,11 @@ deleted Sessions' runtimes before kicking only those returned result rows. A cal
 been deleted cannot receive a result; that terminal routing failure is recorded rather than retried.
 
 ### Recovery
+
+When pending reply recovery or startup recovery finishes, the runtime
+re-evaluates any existing activity hold. An empty scan does not acquire one.
+A completed recovery cannot keep the application waiting to quit.
+
 
 During lifecycle initialization the delivery owner scans `accepted` and `delivering` rows in
 `(createdAt, id)` order. Accepted rows already are the queue and remain untouched until the
