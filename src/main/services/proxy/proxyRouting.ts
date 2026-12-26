@@ -17,6 +17,16 @@ export type ProxyEndpoint =
       displayOrigin: string
     }
 
+// `new URL()` accepts a raw `%` in userinfo, which `decodeURIComponent` rejects; keep it literal.
+function decodeCredential(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 /** Normalize the configured proxy once in main before any runtime-local adapter consumes it. */
 export function normalizeProxyEndpoint(proxyUrl: string | undefined): ProxyEndpoint | null {
   if (!proxyUrl) return null
@@ -39,8 +49,8 @@ export function normalizeProxyEndpoint(proxyUrl: string | undefined): ProxyEndpo
     version: url.protocol === 'socks4:' ? 4 : 5,
     host: url.hostname,
     port,
-    userId: url.username ? decodeURIComponent(url.username) : undefined,
-    password: url.password ? decodeURIComponent(url.password) : undefined,
+    userId: decodeCredential(url.username),
+    password: decodeCredential(url.password),
     displayOrigin
   }
 }
