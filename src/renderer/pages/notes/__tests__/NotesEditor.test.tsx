@@ -108,6 +108,32 @@ describe('NotesEditor focus behavior', () => {
     expect(mocks.codeEditorEvaluations).toBe(1)
   })
 
+  it('applies a changed default editor mode after text composition ends', async () => {
+    const props = {
+      activeNodeId: '/notes/example.md',
+      currentContent: 'note',
+      tokenCount: 4,
+      editorRef: { current: null },
+      codeEditorRef: { current: null },
+      onMarkdownChange: vi.fn()
+    }
+    const view = render(<NotesEditor {...props} />)
+    const editor = await screen.findByTestId('rich-editor')
+    fireEvent.compositionStart(editor)
+
+    try {
+      mocks.settings.defaultEditMode = 'source'
+      view.rerender(<NotesEditor {...props} tokenCount={5} />)
+      expect(screen.getByTestId('rich-editor')).toBeVisible()
+      expect(screen.queryByTestId('code-editor')).not.toBeInTheDocument()
+
+      fireEvent.compositionEnd(editor)
+      expect(await screen.findByTestId('code-editor')).toBeVisible()
+    } finally {
+      mocks.settings.defaultEditMode = 'preview'
+    }
+  })
+
   it('marks the active note surface with its node id', async () => {
     render(
       <NotesEditor
