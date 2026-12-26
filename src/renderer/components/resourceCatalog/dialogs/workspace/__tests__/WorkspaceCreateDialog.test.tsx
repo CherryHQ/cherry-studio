@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -71,7 +71,7 @@ it('preserves the Git URL and branch when switching project sources', async () =
 })
 
 it.each(['qa-release', 'qa-annotated', 'missing'])(
-  'shows a Chinese rejection for %s on every attempt and accepts a branch',
+  'keeps the rejection for %s in the current language and accepts a branch',
   async (branch) => {
     await i18n.changeLanguage('zh-CN')
     const user = userEvent.setup()
@@ -120,6 +120,16 @@ it.each(['qa-release', 'qa-annotated', 'missing'])(
       await user.click(submit)
       const alert = await screen.findByRole('alert')
       expect(alert.textContent).toBe(
+        missing ? '未找到远程分支“missing”。' : `“${branch}”是 Git 标签，不是分支。请填写远程分支名。`
+      )
+      await act(() => i18n.changeLanguage('en-US'))
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        missing
+          ? 'Remote branch "missing" was not found.'
+          : `"${branch}" is a Git tag, not a branch. Enter a remote branch name.`
+      )
+      await act(() => i18n.changeLanguage('zh-CN'))
+      expect(screen.getByRole('alert')).toHaveTextContent(
         missing ? '未找到远程分支“missing”。' : `“${branch}”是 Git 标签，不是分支。请填写远程分支名。`
       )
       expect(preflight).toHaveBeenCalledTimes(attempt)
