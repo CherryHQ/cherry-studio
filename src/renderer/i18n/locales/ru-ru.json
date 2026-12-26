@@ -4687,6 +4687,7 @@
   "provider.rapid-mlx": "Rapid-MLX",
   "provider.silicon": "SiliconFlow",
   "provider.sophnet": "SophNet",
+  "provider.steadyrouter": "SteadyRouter",
   "provider.stepfun": "StepFun",
   "provider.system": "Системное OCR",
   "provider.tencent-cloud-ti": "Tencent Cloud TI",

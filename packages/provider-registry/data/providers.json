@@ -834,6 +834,47 @@
       "name": "TokenDance"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "SteadyRouter - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.steadyrouter.com"
+        },
+        "google-generate-content": {
+          "adapterFamily": "google",
+          "baseUrl": "https://api.steadyrouter.com"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.steadyrouter.com/v1"
+        },
+        "openai-embeddings": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.steadyrouter.com/v1"
+        },
+        "openai-image-generation": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.steadyrouter.com/v1"
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.steadyrouter.com/v1"
+        }
+      },
+      "id": "steadyrouter",
+      "metadata": {
+        "website": {
+          "apiKey": "https://www.steadyrouter.com/dashboard",
+          "docs": "https://www.steadyrouter.com/site/docs.html",
+          "models": "https://www.steadyrouter.com/pricing",
+          "official": "https://www.steadyrouter.com"
+        }
+      },
+      "name": "SteadyRouter"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "description": "New API - AI model provider",
       "endpointConfigs": {
@@ -3109,5 +3150,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "58f620cbc1caf47f"
+  "version": "94bbb72877d50365"
 }
