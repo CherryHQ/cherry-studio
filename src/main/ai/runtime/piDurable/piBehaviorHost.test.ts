@@ -3,11 +3,13 @@ import {
   assistantReply,
   callKeyOf,
   createTestBinding,
+  MODEL,
   respondingModel,
   scriptedModel
 } from '@test-helpers/piTestSupport'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -357,11 +359,13 @@ describe('Pi goal verifier output budget', () => {
       .run()
   })
 
-  async function verifierMaxTokens(maxTokens: number) {
+  async function createVerifierHost(script: ReturnType<typeof respondingModel>, options: { maxTokens?: number } = {}) {
     const rootModel = modelService.list({ enabled: true }).find((model) => model.id === 'anthropic::sonnet')!
-    const script = respondingModel(() => assistantReply('{"verdict":"met","reason":"all checks passed"}'))
     const baseBinding = await createTestBinding({ stream: script.model })
-    const binding = { ...baseBinding, model: { ...baseBinding.model, maxTokens } }
+    const binding = {
+      ...baseBinding,
+      model: { ...baseBinding.model, maxTokens: options.maxTokens ?? MODEL.maxTokens }
+    }
     const { host } = createPiBehaviorHost({
       input: { sessionId: 'session', agentId: 'agent', modelId: rootModel.id },
       root: () => root,
@@ -382,11 +386,20 @@ describe('Pi goal verifier output budget', () => {
       emit: () => {},
       observe: () => {}
     })
-    const verdict = await host.verifier.verify(
+    return { host, script }
+  }
+
+  function verifyWith(host: Awaited<ReturnType<typeof createVerifierHost>>['host']) {
+    return host.verifier.verify(
       { thread: root, objective: 'Ship the change', claim: { evidence: 'tests passed' }, context: [] },
       new AbortController().signal
     )
-    expect(verdict).toEqual({ verdict: 'met', reason: 'all checks passed' })
+  }
+
+  async function verifierMaxTokens(maxTokens: number) {
+    const script = respondingModel(() => assistantReply('{"verdict":"met","reason":"all checks passed"}'))
+    const { host } = await createVerifierHost(script, { maxTokens })
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'all checks passed' })
     return script.calls[0].maxTokens
   }
 
@@ -400,5 +413,119 @@ describe('Pi goal verifier output budget', () => {
 
   it('caps the verifier budget at 60,000 when the model allows more', async () => {
     expect(await verifierMaxTokens(393_216)).toBe(60_000)
+  })
+
+  it('finds the verdict after an earlier non-JSON brace span', async () => {
+    const script = respondingModel(() =>
+      assistantReply('Preamble {not json} and then {"verdict":"not_met","reason":"missing evidence"}')
+    )
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'missing evidence' })
+  })
+
+  it('parses a verdict wrapped in a markdown fence and prose', async () => {
+    const script = respondingModel(() =>
+      assistantReply('Here is my verdict:\n```json\n{"verdict":"met","reason":"tests passed"}\n```')
+    )
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'tests passed' })
+  })
+
+  it('reads a verdict from the thinking block when the text block is empty', async () => {
+    const script = respondingModel(() =>
+      assistantReply([
+        { type: 'thinking', thinking: 'Checks passed: {"verdict":"met","reason":"all good"}' },
+        { type: 'text', text: '' }
+      ])
+    )
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'all good' })
+  })
+
+  it('takes the last verdict when the reply corrects an earlier one', async () => {
+    const script = respondingModel(() =>
+      assistantReply(
+        'Initially {"verdict":"met","reason":"tests passed"}. Correction: {"verdict":"not_met","reason":"integration tests failed"}'
+      )
+    )
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'integration tests failed' })
+  })
+
+  it('does not let a thinking-block verdict override an explicit rejection in the text', async () => {
+    const script = scriptedModel([
+      assistantReply([
+        {
+          type: 'thinking',
+          thinking: 'I considered {"verdict":"met","reason":"checks passed"}, but an integration test is missing.'
+        },
+        { type: 'text', text: 'The objective is not met because the integration test is missing.' }
+      ]),
+      assistantReply('{"verdict":"not_met","reason":"integration test missing"}')
+    ])
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'integration test missing' })
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it('retries once when the reply has no JSON and returns the retry verdict', async () => {
+    const script = scriptedModel([
+      assistantReply('prologue with no braces at all'),
+      assistantReply('{"verdict":"met","reason":"checked"}')
+    ])
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'checked' })
+    expect(script.calls).toHaveLength(2)
+    const retryRequest = JSON.stringify(script.calls[1].messages)
+    expect(retryRequest).toContain('[previous reply was not valid JSON]')
+    expect(retryRequest).toContain('prologue with no braces at all')
+  })
+
+  it('fails with the reply excerpt when both attempts have no JSON', async () => {
+    const script = scriptedModel([assistantReply('first non-json'), assistantReply('second non-json')])
+    const { host } = await createVerifierHost(script)
+    await expect(verifyWith(host)).rejects.toThrow(/not a JSON verdict/i)
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it('keeps the usage capture alive across the retry call', async () => {
+    let captureAlive = true
+    let releaseCalls = 0
+    const spy = vi.spyOn(application.get('ApiGatewayService'), 'captureAgentSessionUsage').mockReturnValue({
+      headers: { 'x-capture': '1' },
+      release: () => {
+        releaseCalls++
+        captureAlive = false
+      }
+    })
+    const aliveAtCall: boolean[] = []
+    const script = respondingModel(() => {
+      aliveAtCall.push(captureAlive)
+      return aliveAtCall.length === 1
+        ? assistantReply('prologue with no braces')
+        : assistantReply('{"verdict":"met","reason":"checked"}')
+    })
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'checked' })
+    expect(aliveAtCall).toEqual([true, true])
+    expect(releaseCalls).toBe(1)
+    expect(script.calls[1].headers).toEqual({ 'x-capture': '1' })
+    spy.mockRestore()
+  })
+
+  it('truncates a long conversation context to the most recent tail', async () => {
+    const script = respondingModel(() => assistantReply('{"verdict":"met","reason":"ok"}'))
+    const { host } = await createVerifierHost(script)
+    const context = [{ role: 'user' as const, content: `${'a'.repeat(100_000)}${'b'.repeat(700_000)}` }]
+    const verdict = await host.verifier.verify(
+      { thread: root, objective: 'Ship the change', claim: { evidence: 'tests passed' }, context },
+      new AbortController().signal
+    )
+    expect(verdict).toEqual({ verdict: 'met', reason: 'ok' })
+    const sent = JSON.stringify(script.calls[0].messages)
+    expect(sent).toContain('Ship the change')
+    expect(sent.length).toBeLessThan(510_000)
+    expect(sent).toContain('b'.repeat(1_000))
+    expect(sent).not.toContain('a'.repeat(1_000))
   })
 })
