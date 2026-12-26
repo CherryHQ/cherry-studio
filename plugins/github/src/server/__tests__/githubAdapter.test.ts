@@ -4356,6 +4356,24 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     expect(listAttempts).toBe(2)
   })
 
+  it('reports the rate limit once when loading or retrying the GitHub repository list', async () => {
+    const message = 'API rate limit exceeded for 192.0.2.1. (Authenticated requests get a higher rate limit.)'
+    const stderr = `gh: ${message} (HTTP 403)`
+    const stdout = JSON.stringify({
+      message,
+      documentation_url: 'https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api'
+    })
+    const { runner } = createMockGh((args) => new CliCommandError('gh', args, 1, stdout, `${stderr}\n`))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null, reposDir: tmpdir() })
+
+    for (const force of [false, true]) {
+      await expect(adapter.listAccountRepos({ limit: 50, force })).rejects.toMatchObject({
+        code: PluginErrorCode.INTERNAL,
+        message: stderr
+      })
+    }
+  })
+
   it('lists account repos under reposDir, checks live .git state, filters queries, and reuses cache across queries', async () => {
     const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repos-list-'))
     const reposDir = path.join(tempDir, 'repos')
