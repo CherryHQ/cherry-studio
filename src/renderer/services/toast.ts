@@ -2,7 +2,7 @@ import { getToastUtilities, type ToastLabels } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import { getCherryCloudErrorPresentation } from '@renderer/utils/cherryCloudErrorPresentation'
 import { isAbortError, providerErrorText } from '@renderer/utils/error'
-import { classifyError, type ErrorCategory } from '@renderer/utils/errorClassifier'
+import { classifyError, type ErrorCategory, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import {
   type ErrorToastAction,
   type ErrorToastPresentation,
@@ -61,10 +61,13 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
+  const authenticationProvider = getProviderAuthenticationFailure(serialized)?.providerId
   const configure = provider
     ? () =>
         openSettingsTab(
-          opensAccountSettings ? '/settings/profile' : `/settings/provider?id=${encodeURIComponent(provider.id)}`
+          opensAccountSettings
+            ? '/settings/profile'
+            : `/settings/provider?id=${encodeURIComponent(authenticationProvider ?? provider.id)}`
         )
     : undefined
   const billing = provider?.websites?.billing

@@ -443,6 +443,99 @@ describe('classifyError', () => {
     })
   })
 
+  it.each([
+    [oauth.message, 'error.chat.provider_sign_in_required', 'openai-codex'],
+    ['Invalid API key', 'error.diagnosis.auth', 'aimock']
+  ])('uses the current failure after a historical Pi refusal: %s', (current, i18nKey, provider) => {
+    const detail = `Previous error: ${piRefusal}: downstream invalid api key\nCurrent failure: ${current}`
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+    for (const error of [apiError, makeCopiedRetry(detail, [apiError])]) {
+      expect(classifyError(error, 'aimock')).toEqual({
+        category: 'auth',
+        i18nKey,
+        navTarget: `/settings/provider?id=${provider}`
+      })
+    }
+  })
+
+  it.each([false, true])('uses the current API-key failure in a generic envelope (long: %s)', (long) => {
+    const detail = `Previous error: ${piRefusal}\nCurrent failure: ${long ? 'diagnostic '.repeat(70) : ''}Invalid API key`
+    const error = long
+      ? serializeError(
+          new APICallError({
+            message: 'Bad Request',
+            url: 'https://fixture.invalid',
+            requestBodyValues: {},
+            statusCode: 400,
+            responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: detail } })
+          })
+        )
+      : makeError({ message: '400: ' + JSON.stringify({ error: { type: 'invalid_request_error', message: detail } }) })
+    expect(classifyError(error, 'aimock')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth',
+      navTarget: '/settings/provider?id=aimock'
+    })
+  })
+
+  it.each(['downstream invalid api key', oauth.message])(
+    'keeps parameter recovery when the authentication failure is historical: %s',
+    (historical) => {
+      const error = serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({
+            error: {
+              message: `Previous error: ${piRefusal}: ${historical}\nCurrent failure: unsupported request parameter`
+            }
+          })
+        })
+      )
+      for (const source of [error, makeCopiedRetry(error.message ?? '', [error])]) {
+        expect(classifyError(source, 'aimock')).toEqual({
+          category: 'bad_request',
+          i18nKey: 'error.diagnosis.bad_request',
+          navTarget: '/settings/provider?id=aimock'
+        })
+      }
+    }
+  )
+
+  it.each([
+    `${piRefusal}: downstream invalid api key`,
+    `${piRefusal}: downstream rate limit exceeded`,
+    `${piRefusal}: downstream connection reset`
+  ])('keeps HTTP 400 recovery for the current rejected request: %s', (current) => {
+    const detail = `Previous error: ${piRefusal}\nCurrent failure: ${current}`
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+    for (const source of [error, makeCopiedRetry(detail, [error])]) {
+      expect.soft(classifyError(source, 'aimock')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.bad_request',
+        navTarget: '/settings/provider?id=aimock'
+      })
+    }
+  })
+
   it('keeps the reporting provider key failure before a quoted Pi OAuth error', () => {
     const error = makeError({
       statusCode: 400,

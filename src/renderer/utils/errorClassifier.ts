@@ -224,7 +224,7 @@ export function getProviderAuthenticationFailure(error?: SerializedError): { pro
     return { providerId: error.providerId }
   }
   // ACP agents may preserve only the gateway's error text when wrapping an HTTP response.
-  const text = getSafeProviderErrorMessage(error)
+  const text = getCurrentPiGatewayFailure(getSafeProviderErrorMessage(error))
   const match = PROVIDER_AUTH_REQUIRED_PATTERN.exec(text)
   if (match) {
     const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(text)
@@ -283,8 +283,17 @@ function getStructuredProviderErrorCategory(error: SerializedError): ErrorCatego
   return category === 'unknown' ? undefined : category
 }
 
-function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
-  const detail = getSafeProviderErrorMessage(error)
+function getCurrentPiGatewayFailure(detail: string): string {
+  const previous = /\bPrevious error:/i.exec(detail)
+  const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
+  const current = /\bCurrent failure:/i.exec(detail)
+  if (previous && refusal && current && previous.index < refusal.index && refusal.index < current.index) {
+    return detail.slice(current.index + current[0].length)
+  }
+  return detail
+}
+
+function isPiGatewayRelay(detail: string, category: 'auth' | 'rate_limit'): boolean {
   const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
   if (!refusal) return false
 
@@ -438,10 +447,22 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
 
   const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
-    if (!isProviderBadRequest(source)) return category
+    const detail = getSafeProviderErrorMessage(source)
+    const current = getCurrentPiGatewayFailure(detail)
+    const hasCurrentFailure = current !== detail && isProviderBadRequestOrRetry(source)
+    if (!hasCurrentFailure && !isProviderBadRequest(source)) return category
+    const structuredCodeCategory = getStructuredProviderErrorCategory(source)
+    if (hasCurrentFailure) {
+      const currentCategory = classifyErrorCategory({ text: current, status: 400 })
+      category =
+        structuredCodeCategory && structuredCodeCategory !== 'bad_request'
+          ? structuredCodeCategory
+          : detail.endsWith('…') && currentCategory === 'bad_request'
+            ? category
+            : currentCategory
+    }
     if (category === 'stream') return 'bad_request'
-    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) {
-      const structuredCodeCategory = getStructuredProviderErrorCategory(source)
+    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(current, category)) {
       return structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
         ? structuredCodeCategory
         : 'bad_request'
