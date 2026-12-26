@@ -1,3 +1,6 @@
+import { readdir } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
+
 import { dialog } from 'electron'
 
 import { application } from '@application'
@@ -296,6 +299,7 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       getClipboardCopyStatus
     )
   },
+  'file.has_exact_entry': async (path) => (await readdir(dirname(path))).includes(basename(path)),
   'file.validate_notes_directory': async (path) => validateNotesDirectory(path),
   'file.tree.create': async ({ rootPath, options, refresh }, { senderId }) => {
     try {
