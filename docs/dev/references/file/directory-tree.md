@@ -92,9 +92,9 @@ the baseline. Changes during scan enumeration are reconciled before the initial 
 | Option | Default | Behavior |
 |---|---|---|
 | `extensions` | all files | Case-insensitive allowlist; values with or without a leading dot are accepted |
-| `respectGitignore` | `true` | Loads the root `.gitignore` for the builder's post-scan and watcher predicates |
+| `respectGitignore` | `true` | Default exclusions apply in both modes. Loads root `.gitignore` rules only when `true`. |
 | `includeHidden` | `false` | Includes dotfiles/directories when enabled |
-| `withStats` | `false` | Adds `mtime` and `birthtime` to scanned/watched child nodes; file `change` then emits `updated` |
+| `withStats` | `false` | Adds `mtime` and `birthtime` to child nodes and enables `updated` on indexed file changes. A `change` that discovers a file emits `added` in either mode. |
 | `maxDepth` | unlimited | Limits initial scan and watcher recursion |
 | `watchMissingRoot` | `false` | Represents an absent root as empty and watches its nearest existing ancestor for creation |
 

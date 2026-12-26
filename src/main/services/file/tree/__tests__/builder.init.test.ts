@@ -26,6 +26,7 @@ function deferred<T>() {
 describe('createDirectoryTree initialization failure cleanup', () => {
   let root: string
   let pauseClose: boolean
+  let watcherRegistered: ReturnType<typeof deferred<void>>
   const watchers: Array<{
     ready: boolean
     closing: boolean
@@ -39,6 +40,7 @@ describe('createDirectoryTree initialization failure cleanup', () => {
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'cherry-tree-init-'))
     pauseClose = false
+    watcherRegistered = deferred<void>()
     watchers.length = 0
     scan.mockReset().mockResolvedValue([])
     const createWatcher = watcherModule.createDirectoryWatcher
@@ -77,6 +79,7 @@ describe('createDirectoryTree initialization failure cleanup', () => {
         await close()
         control.closed = true
       })
+      watcherRegistered.resolve()
       return watcher
     })
   })
@@ -135,6 +138,7 @@ describe('createDirectoryTree initialization failure cleanup', () => {
     scan.mockReturnValueOnce(pendingScan.promise)
     const failure = new Error('watcher startup failed')
     const result = createDirectoryTree(root, { respectGitignore: false }).catch((error) => error)
+    await watcherRegistered.promise
     watchers[0].emit({ kind: 'error', error: failure })
     expect(await result).toBe(failure)
     expect(watchers[0].closed).toBe(true)
