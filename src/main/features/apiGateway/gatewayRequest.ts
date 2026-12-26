@@ -4,6 +4,7 @@ import { CHERRY_FAST_MODE_HEADER, CHERRY_REASONING_EFFORT_HEADER, CHERRY_SERVICE
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import type { RoutingAttempt } from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import type { ReplayToolSignature } from '@main/ai/runtime/piDurable/replayHistory'
 import type { InProcessUsageContext } from '@main/ai/types'
 import {
   ENDPOINT_TYPE,
@@ -28,9 +29,9 @@ export interface AgentGatewayContext {
   agentContextId?: string
   cacheSessionId?: string
   agentSessionId: string
-  readOnlyFork?: boolean
   replayRouteId?: string
   omitGeminiSignaturesFor?: ReadonlySet<number>
+  geminiToolSignatures?: ReadonlyMap<number, ReplayToolSignature>
   reasoningEffort: ReasoningEffortOption
   serviceTier?: ServiceTierSelection
   fastMode: boolean

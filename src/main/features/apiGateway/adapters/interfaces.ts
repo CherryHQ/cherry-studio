@@ -116,14 +116,6 @@ export interface IStreamAdapter<TOutputEvent = unknown> {
   setInputTokens(count: number): void
 }
 
-export interface OpenAiToolThoughtSignatureEvent {
-  index: number
-  toolCallId: string
-  toolName: string
-  input: unknown
-  thoughtSignature: string
-}
-
 /**
  * Options for creating stream adapters
  */
@@ -140,7 +132,6 @@ export interface StreamAdapterOptions {
   /** Restore a client tool call's name and optional namespace (OpenAI Responses MCP namespace tools). */
   resolveClientToolCall?: (toolName: string) => { name: string; namespace?: string }
   captureReplay?: (blocks: readonly ClaudeCodeReplayBlock[]) => void
-  onToolThoughtSignature?: (event: OpenAiToolThoughtSignatureEvent) => void
 }
 
 /**

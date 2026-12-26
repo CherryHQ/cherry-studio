@@ -11,6 +11,7 @@ import { advertisedEndpointSchema } from '@cherrystudio/remote-protocol'
 import { loggerService } from '@logger'
 import type { RoutingAttempt } from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import type { ReplayToolSignature } from '@main/ai/runtime/piDurable/replayHistory'
 import type { InProcessUsageContext } from '@main/ai/types'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -610,9 +611,9 @@ export class ApiGatewayService extends BaseService implements Activatable {
     agentContextId?: string
     cacheSessionId?: string
     sessionId: string
-    readOnlyFork?: boolean
     replayRouteId?: string
     omitGeminiSignaturesFor?: ReadonlySet<number>
+    geminiToolSignatures?: ReadonlyMap<number, ReplayToolSignature>
     headers?: ProviderHeaders
     reasoningEffort?: ReasoningEffortOption
     serviceTier?: ServiceTierSelection
@@ -635,9 +636,9 @@ export class ApiGatewayService extends BaseService implements Activatable {
         agentSessionId: sessionId,
         agentContextId: input.agentContextId,
         cacheSessionId: input.cacheSessionId,
-        readOnlyFork: input.readOnlyFork,
         replayRouteId: input.replayRouteId,
         omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
+        geminiToolSignatures: input.geminiToolSignatures,
         onRetryEvent: input.onRetryEvent,
         onModelTransportFailure: input.onModelTransportFailure,
         routingAttempt: input.routingAttempt,

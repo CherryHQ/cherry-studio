@@ -24,7 +24,7 @@ import { getRawModelId } from '@shared/utils/model'
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
 import { createPiGatewayModelBinding, PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
-import type { ReplayAssistantMessage } from './replayHistory'
+import { getSameRoutePiToolSignatures, type ReplayAssistantMessage, type ReplayToolSignature } from './replayHistory'
 
 const dbh = setupTestDatabase()
 
@@ -67,6 +67,7 @@ const gateway = vi.hoisted(() => ({
     body: unknown
     cacheSessionId?: string
     omitGeminiSignaturesFor?: ReadonlySet<number>
+    geminiToolSignatures?: ReadonlyMap<number, ReplayToolSignature>
   }[],
   /** Scripts a transport answer in place of the local HTTP server. */
   respond: undefined as ((input: Record<string, unknown>, body: unknown) => Promise<unknown>) | undefined
@@ -80,6 +81,7 @@ vi.mock('@application', async () => {
       createAgentObjectTransports: (input: {
         cacheSessionId?: string
         omitGeminiSignaturesFor?: ReadonlySet<number>
+        geminiToolSignatures?: ReadonlyMap<number, ReplayToolSignature>
         headers?: Record<string, string | null>
         reasoningEffort?: string
       }) =>
@@ -91,7 +93,8 @@ vi.mock('@application', async () => {
                 api,
                 body,
                 cacheSessionId: input.cacheSessionId,
-                omitGeminiSignaturesFor: input.omitGeminiSignaturesFor
+                omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
+                geminiToolSignatures: input.geminiToolSignatures
               })
               if (gateway.respond) return gateway.respond(input, body)
               if (!gateway.baseUrl) throw new Error('request capture')
@@ -1422,6 +1425,273 @@ it('passes foreign tool ordinals to omitGeminiSignaturesFor on openai-completion
   expect(gateway.requests).toHaveLength(1)
   expect(gateway.requests[0].api).toBe('openai-completions')
   expect(gateway.requests[0].omitGeminiSignaturesFor).toEqual(new Set([0]))
+})
+
+it('extracts same-route thought signatures while ignoring foreign and aborted turns', () => {
+  const usage = {
+    input: 1,
+    output: 1,
+    totalTokens: 2,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
+  }
+  const context = normalizeContext({
+    messages: [
+      { role: 'user', content: 'Turn 1', timestamp: 1 },
+      {
+        role: 'assistant',
+        api: 'openai-completions',
+        provider: 'moonshot',
+        model: 'moonshot:other',
+        cherryReplayRouteId: 'foreign-route',
+        stopReason: 'toolUse',
+        timestamp: 2,
+        usage,
+        content: [{ type: 'toolCall', id: 'c0', name: 'read', arguments: {}, thoughtSignature: 'sig-foreign' }]
+      } as ReplayAssistantMessage,
+      {
+        role: 'assistant',
+        api: 'openai-completions',
+        provider: 'moonshot',
+        model: 'moonshot:gemini-4-carbon',
+        cherryReplayRouteId: 'target-route',
+        stopReason: 'error',
+        timestamp: 3,
+        usage,
+        content: [{ type: 'toolCall', id: 'c1', name: 'read', arguments: {}, thoughtSignature: 'sig-error' }]
+      } as ReplayAssistantMessage,
+      {
+        role: 'assistant',
+        api: 'openai-completions',
+        provider: 'moonshot',
+        model: 'moonshot:gemini-4-carbon',
+        cherryReplayRouteId: 'target-route',
+        stopReason: 'aborted',
+        timestamp: 4,
+        usage,
+        content: [{ type: 'toolCall', id: 'c2', name: 'read', arguments: {}, thoughtSignature: 'sig-aborted' }]
+      } as ReplayAssistantMessage,
+      {
+        role: 'assistant',
+        api: 'openai-completions',
+        provider: 'moonshot',
+        model: 'moonshot:gemini-4-carbon',
+        cherryReplayRouteId: 'target-route',
+        stopReason: 'toolUse',
+        timestamp: 5,
+        usage,
+        content: [
+          { type: 'toolCall', id: 'c3', name: ' read ', arguments: {}, thoughtSignature: 'sig-same' },
+          { type: 'toolCall', id: 'c4', name: 'read', arguments: {} }
+        ]
+      } as ReplayAssistantMessage
+    ]
+  })
+  const signatures = getSameRoutePiToolSignatures(context, 'target-route')
+  expect(Array.from(signatures.entries())).toEqual([
+    [1, { toolCallId: 'c3', toolName: 'read', thoughtSignature: 'sig-same' }]
+  ])
+})
+
+it('persists OpenAI extra_content thought_signature on done and drops it on error/abort', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'moonshot',
+    name: 'Moonshot',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://moonshot.invalid/v1'
+      }
+    }
+  })
+  const geminiModel = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'moonshot::gemini-4-carbon',
+    providerId: provider.id,
+    name: 'Gemini 4 Carbon',
+    apiModelId: 'gemini-4-carbon',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+  })
+  registerGatewayModels(provider, [geminiModel])
+  const routeId = await resolveReplayRouteId(provider, geminiModel, resolveEffectiveEndpoint(provider, geminiModel))
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-openai-sig-capture' }, provider, geminiModel)
+
+  // Incremental tool call chunk carrying extra_content on the follow-up chunk -> done
+  gateway.respond = async () => ({
+    status: 200,
+    headers: new Headers(),
+    events: (async function* () {
+      yield {
+        id: 'c1',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'gemini-4-carbon',
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: 'assistant',
+              tool_calls: [{ index: 0, id: 'call_inc', type: 'function', function: { name: 'read', arguments: '{' } }]
+            },
+            finish_reason: null
+          }
+        ]
+      }
+      yield {
+        id: 'c1',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'gemini-4-carbon',
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  function: { arguments: '}' },
+                  extra_content: { google: { thought_signature: 'sig-inc-done' } }
+                }
+              ]
+            },
+            finish_reason: null
+          }
+        ]
+      }
+      yield {
+        id: 'c1',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'gemini-4-carbon',
+        choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }]
+      }
+    })()
+  })
+
+  const observer = vi.fn()
+  const doneReply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'Run read', timestamp: 1 }] }),
+    { onProviderStreamEvent: observer }
+  )
+  expect(doneReply.stopReason).toBe('toolUse')
+  expect(observer).toHaveBeenCalledTimes(3)
+  expect(doneReply.content).toMatchObject([
+    { type: 'toolCall', id: 'call_inc', name: 'read', arguments: {}, thoughtSignature: 'sig-inc-done' }
+  ])
+
+  // Subsequent request passes the persisted ToolCall signature into geminiToolSignatures
+  gateway.requests.length = 0
+  await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({
+      messages: [
+        { role: 'user', content: 'Run read', timestamp: 1 },
+        { ...doneReply, cherryReplayRouteId: routeId } as ReplayAssistantMessage,
+        {
+          role: 'toolResult',
+          toolCallId: 'call_inc',
+          toolName: 'read',
+          content: [{ type: 'text', text: 'ok' }],
+          isError: false,
+          timestamp: 2
+        }
+      ]
+    })
+  )
+  expect(Array.from(gateway.requests[0].geminiToolSignatures?.entries() ?? [])).toEqual([
+    [0, { toolCallId: 'call_inc', toolName: 'read', thoughtSignature: 'sig-inc-done' }]
+  ])
+
+  // Signed chunk followed by stream error before done -> signature not attached
+  gateway.respond = async () => ({
+    status: 200,
+    headers: new Headers(),
+    events: (async function* () {
+      yield {
+        id: 'c2',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'gemini-4-carbon',
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_err',
+                  type: 'function',
+                  function: { name: 'read', arguments: '{}' },
+                  extra_content: { google: { thought_signature: 'sig-must-drop' } }
+                }
+              ]
+            },
+            finish_reason: null
+          }
+        ]
+      }
+      throw new Error('stream dropped')
+    })()
+  })
+  const errorReply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'Fail', timestamp: 3 }] })
+  )
+  expect(errorReply.stopReason).toBe('error')
+  expect(JSON.stringify(errorReply)).not.toContain('sig-must-drop')
+
+  // Signed chunk followed by abort before done -> signature not attached
+  const controller = new AbortController()
+  gateway.respond = async () => ({
+    status: 200,
+    headers: new Headers(),
+    events: (async function* () {
+      yield {
+        id: 'c3',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'gemini-4-carbon',
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_abort',
+                  type: 'function',
+                  function: { name: 'read', arguments: '{}' },
+                  extra_content: { google: { thought_signature: 'sig-must-drop-abort' } }
+                }
+              ]
+            },
+            finish_reason: null
+          }
+        ]
+      }
+      controller.abort()
+    })()
+  })
+  const abortedReply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'Abort', timestamp: 4 }] }),
+    { signal: controller.signal }
+  )
+  expect(abortedReply.stopReason).toBe('aborted')
+  expect(JSON.stringify(abortedReply)).not.toContain('sig-must-drop-abort')
 })
 
 describe('Cherry Cloud Auto', () => {

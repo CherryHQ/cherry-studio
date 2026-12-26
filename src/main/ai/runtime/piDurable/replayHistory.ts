@@ -46,6 +46,12 @@ export function getPendingPiReplay(
   return decision.kind === 'pin-origin' ? decision.target : undefined
 }
 
+export interface ReplayToolSignature {
+  toolCallId: string
+  toolName: string
+  thoughtSignature: string
+}
+
 export function getForeignPiToolOrdinals(context: TranscriptContext, routeId: string): ReadonlySet<number> {
   const ordinals = new Set<number>()
   let ordinal = 0
@@ -59,6 +65,30 @@ export function getForeignPiToolOrdinals(context: TranscriptContext, routeId: st
     }
   }
   return ordinals
+}
+
+export function getSameRoutePiToolSignatures(
+  context: TranscriptContext,
+  routeId: string
+): ReadonlyMap<number, ReplayToolSignature> {
+  const signatures = new Map<number, ReplayToolSignature>()
+  let ordinal = 0
+  for (const message of context.messages) {
+    if (message.role !== 'assistant' || message.stopReason === 'error' || message.stopReason === 'aborted') continue
+    const source = (message as ReplayAssistantMessage).cherryReplayRouteId
+    for (const part of message.content) {
+      if (part.type !== 'toolCall') continue
+      if (source === routeId && typeof part.thoughtSignature === 'string' && part.thoughtSignature.trim()) {
+        signatures.set(ordinal, {
+          toolCallId: part.id,
+          toolName: part.name.trim(),
+          thoughtSignature: part.thoughtSignature
+        })
+      }
+      ordinal++
+    }
+  }
+  return signatures
 }
 
 function sanitizeNullBytes(text: string): string {

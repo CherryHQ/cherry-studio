@@ -37,9 +37,51 @@ import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
 import {
   getForeignPiToolOrdinals,
   getPendingPiReplay,
+  getSameRoutePiToolSignatures,
   preparePiReplay,
   type ReplayAssistantMessage
 } from './replayHistory'
+
+type CapturedOpenAiToolSignature = { id?: string; thoughtSignature?: string }
+
+function captureOpenAiToolSignatures(chunk: unknown, captured: Map<number, CapturedOpenAiToolSignature>): void {
+  if (!chunk || typeof chunk !== 'object') return
+  const choices = (chunk as { choices?: unknown }).choices
+  if (!Array.isArray(choices) || !choices[0] || typeof choices[0] !== 'object') return
+  const delta = (choices[0] as { delta?: unknown }).delta
+  if (!delta || typeof delta !== 'object') return
+  const toolCalls = (delta as { tool_calls?: unknown }).tool_calls
+  if (!Array.isArray(toolCalls)) return
+  for (const toolCall of toolCalls) {
+    if (!toolCall || typeof toolCall !== 'object') continue
+    const record = toolCall as {
+      index?: unknown
+      id?: unknown
+      extra_content?: { google?: { thought_signature?: unknown } }
+    }
+    if (typeof record.index !== 'number') continue
+    const entry = captured.get(record.index) ?? {}
+    if (typeof record.id === 'string' && record.id) entry.id = record.id
+    const signature = record.extra_content?.google?.thought_signature
+    if (typeof signature === 'string' && signature.trim()) entry.thoughtSignature = signature
+    if (entry.id || entry.thoughtSignature) captured.set(record.index, entry)
+  }
+}
+
+function applyCapturedOpenAiToolSignatures(
+  message: AssistantMessage,
+  captured: ReadonlyMap<number, CapturedOpenAiToolSignature>
+): void {
+  if (captured.size === 0) return
+  let toolIndex = 0
+  for (const part of message.content) {
+    if (part.type !== 'toolCall') continue
+    const entry = captured.get(toolIndex++)
+    if (!entry?.thoughtSignature || part.thoughtSignature) continue
+    if (entry.id && entry.id !== part.id) continue
+    part.thoughtSignature = entry.thoughtSignature
+  }
+}
 
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 
@@ -232,19 +274,29 @@ export async function createPiGatewayModelBinding(
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
+          const capturedToolSignatures =
+            model.api === 'openai-completions' ? new Map<number, CapturedOpenAiToolSignature>() : undefined
           const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
             ...options,
             // Anthropic Messages requires a request budget even when the model ceiling is unknown.
             maxTokens:
               options?.maxTokens ?? (model.api === 'anthropic-messages' && model.maxTokens === 0 ? 8_192 : undefined),
+            ...(capturedToolSignatures && {
+              onProviderStreamEvent: async (chunk, streamModel) => {
+                captureOpenAiToolSignatures(chunk, capturedToolSignatures)
+                await options?.onProviderStreamEvent?.(chunk, streamModel)
+              }
+            }),
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
               cacheSessionId: options?.sessionId,
-              ...(options?.readOnlyFork && { readOnlyFork: true }),
               replayRouteId: routeId,
               routingAttempt: routingAttemptScope.getStore(),
               ...((model.api === 'google-generative-ai' || model.api === 'openai-completions') && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
+              }),
+              ...(model.api === 'openai-completions' && {
+                geminiToolSignatures: getSameRoutePiToolSignatures(context, routeId)
               }),
               headers: options?.headers,
               traceContext: getPiTraceContext(options?.telemetry),
@@ -266,6 +318,9 @@ export async function createPiGatewayModelBinding(
             if (event.type === 'done') {
               const message = event.message as ReplayAssistantMessage
               message.cherryReplayRouteId = routeId
+              if (capturedToolSignatures && message.stopReason !== 'error' && message.stopReason !== 'aborted') {
+                applyCapturedOpenAiToolSignatures(message, capturedToolSignatures)
+              }
               if (needsPlainToolReasoning(endpoint.endpointType, current.model, current.provider))
                 message.cherryRequiresToolReasoning = true
             }

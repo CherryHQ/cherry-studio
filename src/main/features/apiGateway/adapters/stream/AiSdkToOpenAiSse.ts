@@ -53,14 +53,6 @@ function extractToolThoughtSignature(metadata: SharedV3ProviderMetadata | undefi
   return typeof nested === 'string' && nested.trim() ? nested : undefined
 }
 
-function parseToolCallArguments(raw: string): unknown {
-  try {
-    return raw ? JSON.parse(raw) : {}
-  } catch {
-    return { raw }
-  }
-}
-
 /**
  * Extended delta type with reasoning_content support (DeepSeek-style)
  */
@@ -138,7 +130,6 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   private encryptedContent?: string
   private createdTimestamp: number
   private readonly includeUsage: boolean
-  private readonly onToolThoughtSignature?: StreamAdapterOptions['onToolThoughtSignature']
   private toolCalls: Map<string, ToolCallState> = new Map()
   private currentToolCallIndex = 0
   private finishReason: OpenAiFinishReason = null
@@ -151,7 +142,6 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   constructor(options: StreamAdapterOptions) {
     super(options)
     this.includeUsage = options.includeUsage === true
-    this.onToolThoughtSignature = options.onToolThoughtSignature
     this.createdTimestamp = Math.floor(Date.now() / 1000)
   }
 
@@ -394,15 +384,6 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         thoughtSignature
       )
       call.completed = true
-      if (thoughtSignature) {
-        this.onToolThoughtSignature?.({
-          index: call.index,
-          toolCallId: call.id,
-          toolName: call.name.trim(),
-          input: parseToolCallArguments(call.arguments),
-          thoughtSignature
-        })
-      }
       this.finishReason = 'tool_calls'
       return
     }
@@ -435,15 +416,6 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       )
     }
     existing.completed = true
-    if (thoughtSignature) {
-      this.onToolThoughtSignature?.({
-        index: existing.index,
-        toolCallId: existing.id,
-        toolName: existing.name.trim(),
-        input: parseToolCallArguments(existing.arguments),
-        thoughtSignature
-      })
-    }
     this.finishReason = 'tool_calls'
   }
 

@@ -16,8 +16,8 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
-import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import { type InputState, type RuntimeMessage, runtimeId } from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime, type PiDurableThreadHandle } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
@@ -78,9 +78,9 @@ vi.mock('@application', async () => {
             agentSessionId: input.sessionId || mocks.sessionId,
             agentContextId: input.agentContextId,
             cacheSessionId: input.cacheSessionId,
-            readOnlyFork: input.readOnlyFork,
             replayRouteId: input.replayRouteId,
             omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
+            geminiToolSignatures: input.geminiToolSignatures,
             reasoningEffort: input.reasoningEffort ?? 'default',
             serviceTier: input.serviceTier,
             fastMode: input.fastMode === true,
@@ -2314,14 +2314,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       })
     }
 
-    async function observeInputs(
-      handle: Awaited<ReturnType<Awaited<ReturnType<typeof createPiDurableRuntime>>['value']['create']>> extends {
-        status: 'confirmed'
-        value: infer H
-      }
-        ? H
-        : never
-    ) {
+    async function observeInputs(handle: PiDurableThreadHandle) {
       const inputs = new Map<string, InputState>()
       const observed = await handle.observe((event) => {
         if (event.type === 'snapshot') {
@@ -2332,12 +2325,10 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       return { inputs, drain: () => observed.value.drain() }
     }
 
-    function assistantTexts(
-      messages: Array<{ role: string; parts: Array<{ type: string; text?: string }> }>
-    ): string[] {
+    function assistantTexts(messages: readonly RuntimeMessage[]): string[] {
       return messages
         .filter((message) => message.role === 'assistant')
-        .flatMap((message) => message.parts.filter((part) => part.type === 'text').map((part) => part.text ?? ''))
+        .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])))
     }
 
     beforeEach(() => {
@@ -3216,6 +3207,281 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       }
     })
 
+    it('does not restore a compacted signed call_0 signature onto a later unsigned call_0', async () => {
+      const { provider, models } = seedMoonshotProvider(['gemini-4-carbon'])
+      const model = models['gemini-4-carbon']
+      type OutboundReq = {
+        messages: Array<{
+          role: string
+          tool_call_id?: string
+          tool_calls?: Array<{ id: string; extra_content?: { google?: { thought_signature?: string } } }>
+        }>
+      }
+      const upstreamRequests: OutboundReq[] = []
+
+      mocks.transport.mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as OutboundReq
+        upstreamRequests.push(body)
+        if (upstreamRequests.length === 1) {
+          return openAiSse('gemini-4-carbon', 'cmpl-cmp-1', [
+            {
+              delta: {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_0',
+                    type: 'function',
+                    function: { name: 'read', arguments: '{}' },
+                    extra_content: { google: { thought_signature: 'sig-before-compact' } }
+                  }
+                ]
+              },
+              finish_reason: null
+            },
+            { delta: {}, finish_reason: 'tool_calls' }
+          ])
+        }
+        if (upstreamRequests.length === 2) {
+          return openAiSse('gemini-4-carbon', 'cmpl-cmp-2', [
+            { delta: { role: 'assistant', content: 'Turn 1 done' }, finish_reason: 'stop' }
+          ])
+        }
+        if (upstreamRequests.length === 3) {
+          return openAiSse('gemini-4-carbon', 'cmpl-cmp-sum', [
+            { delta: { role: 'assistant', content: '## Goal\nSummarized earlier read.' }, finish_reason: 'stop' }
+          ])
+        }
+        if (upstreamRequests.length === 4) {
+          return openAiSse('gemini-4-carbon', 'cmpl-cmp-3', [
+            {
+              delta: {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_0',
+                    type: 'function',
+                    function: { name: 'read', arguments: '{}' }
+                  }
+                ]
+              },
+              finish_reason: null
+            },
+            { delta: {}, finish_reason: 'tool_calls' }
+          ])
+        }
+        return openAiSse('gemini-4-carbon', 'cmpl-cmp-4', [
+          { delta: { role: 'assistant', content: 'Turn 2 done' }, finish_reason: 'stop' }
+        ])
+      })
+
+      const binding = await createPiGatewayModelBinding({ sessionId: 'session-30136-compact' }, provider, model)
+      const readTool = defineTool({
+        name: 'read',
+        description: 'Read a file',
+        parameters: obj({}),
+        async execute() {
+          return { output: [{ type: 'text', text: 'file contents' }] }
+        }
+      })
+      const registry = createRegistry()
+      registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+      const created = await createPiDurableRuntime({
+        backendId: runtimeId('gateway-30136-compact'),
+        openStorage: async () => new MemoryStorage(),
+        harness: {
+          models: binding.modelRuntime,
+          registry,
+          settings: { retry: { enabled: false }, compaction: { keepRecentTokens: 1 } },
+          onReport: () => {}
+        },
+        behavior: createTestBehavior(binding.model)
+      })
+      if (created.status !== 'confirmed') throw new Error(created.error.message)
+      const runtime = created.value
+      try {
+        const opened = await runtime.create({
+          ownership: { kind: 'ownerless' },
+          agent: {
+            model: { provider: binding.model.provider, modelId: binding.model.id },
+            instructions: 'You are Cherry.',
+            cwd: tempDir('30136-compact')
+          }
+        })
+        if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+        const handle = opened.value
+        const observer = await observeInputs(handle)
+
+        const firstId = runtimeId<'input'>('compact-in-1')
+        const first = await handle.input.submit!({ inputId: firstId, text: 'Turn 1' })
+        if (first.status !== 'acknowledged') throw new Error(first.error.message)
+        await runtime.settled()
+
+        const compacted = await handle.durable.compact()
+        expect(compacted.status).toBe('confirmed')
+        await runtime.settled()
+
+        const secondId = runtimeId<'input'>('compact-in-2')
+        const second = await handle.input.submit!({ inputId: secondId, text: 'Turn 2' })
+        if (second.status !== 'acknowledged') throw new Error(second.error.message)
+        await runtime.settled()
+        await observer.drain()
+        const archived = await handle.archive()
+        if (archived.status !== 'confirmed') throw new Error(archived.error.message)
+
+        expect(upstreamRequests).toHaveLength(5)
+        expect(upstreamRequests[1].messages[2].tool_calls?.[0]?.extra_content?.google?.thought_signature).toBe(
+          'sig-before-compact'
+        )
+        expect(upstreamRequests[3].messages.some((m) => m.role === 'tool')).toBe(false)
+        const turn2Assistant = upstreamRequests[4].messages.find((m) => m.role === 'assistant' && m.tool_calls?.length)
+        expect(turn2Assistant?.tool_calls?.[0]?.id).toBe('call_0')
+        expect(turn2Assistant?.tool_calls?.[0]).not.toHaveProperty('extra_content')
+        expect(JSON.stringify(upstreamRequests[4])).not.toContain('sig-before-compact')
+        expect(JSON.stringify(upstreamRequests[4])).not.toContain('skip_thought_signature_validator')
+        expect(observer.inputs.get(firstId)?.outcome).toBe('completed')
+        expect(observer.inputs.get(secondId)?.outcome).toBe('completed')
+        expect(assistantTexts(archived.value.messages)).toContain('Turn 2 done')
+      } finally {
+        await runtime.shutdown()
+      }
+    })
+
+    it('does not leak a thought_signature from an interrupted signed response onto a subsequent unsigned call_0', async () => {
+      const { provider, models } = seedMoonshotProvider(['gemini-4-carbon'])
+      const model = models['gemini-4-carbon']
+      type OutboundReq = {
+        messages: Array<{
+          role: string
+          tool_call_id?: string
+          tool_calls?: Array<{ id: string; extra_content?: { google?: { thought_signature?: string } } }>
+        }>
+      }
+      const upstreamRequests: OutboundReq[] = []
+
+      mocks.transport.mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as OutboundReq
+        upstreamRequests.push(body)
+        if (upstreamRequests.length === 1) {
+          const toolChunk = {
+            id: 'cmpl-abort-1',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'gemini-4-carbon',
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: 'assistant',
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_0',
+                      type: 'function',
+                      function: { name: 'read', arguments: '{}' },
+                      extra_content: { google: { thought_signature: 'sig-aborted' } }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          }
+          const sse = `data: ${JSON.stringify(toolChunk)}\n\n`
+          return new Response(sse, {
+            headers: { 'content-type': 'text/event-stream' }
+          })
+        }
+        if (upstreamRequests.length === 2) {
+          return openAiSse('gemini-4-carbon', 'cmpl-abort-2', [
+            {
+              delta: {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_0',
+                    type: 'function',
+                    function: { name: 'read', arguments: '{}' }
+                  }
+                ]
+              },
+              finish_reason: null
+            },
+            { delta: {}, finish_reason: 'tool_calls' }
+          ])
+        }
+        return openAiSse('gemini-4-carbon', 'cmpl-abort-3', [
+          { delta: { role: 'assistant', content: 'Turn 2 after error ok' }, finish_reason: 'stop' }
+        ])
+      })
+
+      const binding = await createPiGatewayModelBinding({ sessionId: 'session-30136-aborted' }, provider, model)
+      const readTool = defineTool({
+        name: 'read',
+        description: 'Read a file',
+        parameters: obj({}),
+        async execute() {
+          return { output: [{ type: 'text', text: 'file contents' }] }
+        }
+      })
+      const registry = createRegistry()
+      registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+      const created = await createPiDurableRuntime({
+        backendId: runtimeId('gateway-30136-aborted'),
+        openStorage: async () => new MemoryStorage(),
+        harness: {
+          models: binding.modelRuntime,
+          registry,
+          settings: { retry: { enabled: false } },
+          onReport: () => {}
+        },
+        behavior: createTestBehavior(binding.model)
+      })
+      if (created.status !== 'confirmed') throw new Error(created.error.message)
+      const runtime = created.value
+      try {
+        const opened = await runtime.create({
+          ownership: { kind: 'ownerless' },
+          agent: {
+            model: { provider: binding.model.provider, modelId: binding.model.id },
+            instructions: 'You are Cherry.',
+            cwd: tempDir('30136-aborted')
+          }
+        })
+        if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+        const handle = opened.value
+        const observer = await observeInputs(handle)
+
+        const firstId = runtimeId<'input'>('abort-in-1')
+        const first = await handle.input.submit!({ inputId: firstId, text: 'Turn 1' })
+        if (first.status !== 'acknowledged') throw new Error(first.error.message)
+        await runtime.settled()
+        await observer.drain()
+        expect(observer.inputs.get(firstId)?.outcome).toBe('failed')
+
+        const secondId = runtimeId<'input'>('abort-in-2')
+        const second = await handle.input.submit!({ inputId: secondId, text: 'Turn 2' })
+        if (second.status !== 'acknowledged') throw new Error(second.error.message)
+        await runtime.settled()
+        await observer.drain()
+        const archived = await handle.archive()
+        if (archived.status !== 'confirmed') throw new Error(archived.error.message)
+
+        expect(upstreamRequests).toHaveLength(3)
+        const turn2Assistant = upstreamRequests[2].messages.find((m) => m.role === 'assistant' && m.tool_calls?.length)
+        expect(turn2Assistant?.tool_calls?.[0]?.id).toBe('call_0')
+        expect(turn2Assistant?.tool_calls?.[0]).not.toHaveProperty('extra_content')
+        expect(JSON.stringify(upstreamRequests[2])).not.toContain('sig-aborted')
+        expect(JSON.stringify(upstreamRequests[2])).not.toContain('skip_thought_signature_validator')
+        expect(observer.inputs.get(secondId)?.outcome).toBe('completed')
+        expect(assistantTexts(archived.value.messages)).toContain('Turn 2 after error ok')
+      } finally {
+        await runtime.shutdown()
+      }
+    })
+
     it('preserves HTTP 400 status, provider explanation, and bad_request category when upstream rejects tool replay', async () => {
       const { provider, models } = seedMoonshotProvider(['gemini-4-carbon'])
       const model = models['gemini-4-carbon']
@@ -3305,12 +3571,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         expect(terminal?.status).toBe('error')
         if (terminal?.status !== 'error') throw new Error('Expected error terminal')
         const serialized = serializeError(terminal.error)
-        expect(serialized.statusCode).toBe(400)
+        const status = typeof serialized.statusCode === 'number' ? serialized.statusCode : undefined
+        expect(status).toBe(400)
         expect(serialized.message).toContain(providerMessage)
         expect(
           classifyErrorCategory({
             text: serialized.message ?? '',
-            status: serialized.statusCode ?? undefined
+            status
           })
         ).toBe('bad_request')
       } finally {

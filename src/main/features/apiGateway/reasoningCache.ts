@@ -5,8 +5,6 @@
  * This includes Google Gemini's thought signatures and OpenRouter's reasoning details.
  */
 
-import { createHash } from 'node:crypto'
-
 import type { JSONArray } from '@ai-sdk/provider'
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources/messages'
 import type { ProviderMetadata } from 'ai'
@@ -55,43 +53,6 @@ export const openRouterReasoningCache: IReasoningCache<JSONArray> = {
     application.get('CacheService').set(`openrouter-reasoning:${key}`, snapshot, REASONING_CACHE_DURATION)
   },
   get: (key) => application.get('CacheService').get<JSONArray>(`openrouter-reasoning:${key}`)
-}
-
-export interface OpenAiThoughtSignatureKeyInput {
-  replayRouteId: string
-  agentSessionId: string
-  agentContextId?: string
-  cacheSessionId?: string
-  ordinal: number
-  toolCallId: string
-  toolName: string
-  input: unknown
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, current: unknown) =>
-    current && typeof current === 'object' && !Array.isArray(current)
-      ? Object.fromEntries(
-          Object.keys(current)
-            .sort()
-            .map((key) => [key, (current as Record<string, unknown>)[key]])
-        )
-      : current
-  )
-}
-
-export function openaiThoughtSignatureCacheKey(input: OpenAiThoughtSignatureKeyInput): string {
-  const canonical = canonicalJson([
-    input.replayRouteId,
-    input.agentSessionId,
-    input.agentContextId ?? '',
-    input.cacheSessionId ?? '',
-    input.ordinal,
-    input.toolCallId,
-    input.toolName.trim(),
-    input.input ?? null
-  ])
-  return `openai-${createHash('sha256').update(canonical).digest('hex')}`
 }
 
 export interface ReasoningCacheReaders {
