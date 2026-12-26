@@ -8,24 +8,32 @@ import { StringDecoder } from 'node:string_decoder'
 import { parse, type Program, tokTypes } from 'acorn'
 import { parse as parseCss } from 'postcss'
 
+import * as sdk from '@cherrystudio/plugin-sdk'
+import * as api from '@cherrystudio/plugin-sdk/api'
 import { allowedImports, type HostModules, pluginCssPrefix, type PluginSide } from '@cherrystudio/plugin-sdk/build'
+import * as server from '@cherrystudio/plugin-sdk/server'
+import * as agent from '@cherrystudio/plugin-sdk/server/agent'
 
 import { compilePluginFactory, type LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
 import { namespace } from './contracts'
 import type { parseOfficialManifest } from './manifest'
 
-/** The linker and server loader must expose exactly the same Node exports. */
-export const serverNodeModules = {
+/** The linker and server loader must expose exactly the same host modules and exports. */
+export const serverHostModules = {
+  '@cherrystudio/plugin-sdk': sdk,
+  '@cherrystudio/plugin-sdk/api': api,
+  '@cherrystudio/plugin-sdk/server': server,
+  '@cherrystudio/plugin-sdk/server/agent': agent,
   'node:child_process': child,
   'node:crypto': { randomUUID },
   'node:fs': { existsSync },
   'node:fs/promises': fs,
   'node:string_decoder': { StringDecoder },
   'node:path': path
-} satisfies Record<Extract<keyof HostModules<'server'>, `node:${string}`>, object>
+} satisfies HostModules<'server'>
 
-const nodeExportsByModule = new Map<string, Set<string>>(
-  Object.entries(serverNodeModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
+const exportsByModule = new Map<string, Set<string>>(
+  Object.entries(serverHostModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
 )
 
 // A synchronous Function can reinterpret module syntax like `await (value)` as an ordinary call.
@@ -53,11 +61,7 @@ function rejectTopLevelAwait(program: Program) {
 }
 
 /** Link only the flat ESM subset emitted by the builder. Never resolve a path or invoke a global module loader. */
-export function linkPluginEntry(
-  source: string,
-  side: PluginSide,
-  hostModules?: ReadonlyMap<string, object>
-): LinkedPluginModule {
+export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginModule {
   const allowed = allowedImports(side)
   const imports = new Set<number>()
   const program = parse(source, {
@@ -78,8 +82,7 @@ export function linkPluginEntry(
       const from = node.source.value
       if (typeof from !== 'string' || !allowed.has(from) || node.attributes.length || !node.specifiers.length)
         throw new Error(`Unexpected external import: ${from}`)
-      const hostMod = hostModules?.get(from)
-      const names = hostMod ? new Set(Object.getOwnPropertyNames(hostMod)) : nodeExportsByModule.get(from)
+      const names = exportsByModule.get(from)
       for (const spec of node.specifiers) {
         const name =
           spec.type === 'ImportNamespaceSpecifier'

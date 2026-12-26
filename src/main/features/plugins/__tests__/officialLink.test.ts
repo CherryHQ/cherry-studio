@@ -8,7 +8,7 @@ import { linkPluginEntry } from '../package/official/link'
 it('uses the host SDK and resolves all bindings before evaluating an entry', () => {
   const from = '@cherrystudio/plugin-sdk/server'
   const host = new Map([[from, sdk]])
-  const link = (text: string) => linkPluginEntry(text, 'server', host)
+  const link = (text: string) => linkPluginEntry(text, 'server')
   const entry = link(`import {defineServerPlugin as define} from "${from}";
     const plugin = define({ id: "cherry.test", execution: "trusted-worker" });
     export { plugin, plugin as default };`)

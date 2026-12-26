@@ -87,6 +87,19 @@ describe('package directory', () => {
     expect(() => verifyPackage(path)).toThrow(reason)
   })
 
+  it('rejects missing server SDK exports at both package boundaries', async () => {
+    const { build, out, root, independentArchive } = fixture()
+    writeFileSync(
+      join(root, 'server/index.mjs'),
+      'import { absent } from "@cherrystudio/plugin-sdk/server"; export default absent'
+    )
+    await expect(packageDirectory(build, out)).rejects.toThrow('Missing host export')
+    expect(existsSync(out)).toBe(false)
+
+    const path = independentArchive()
+    expect(() => verifyPackage(path)).toThrow('Missing host export')
+  })
+
   const scope = '@scope ([data-cherry-plugin="cherry.github"])'
   it.each([
     `${scope} { @property --app-user-font-family { syntax: "*"; inherits: true; initial-value: serif; } }`,
