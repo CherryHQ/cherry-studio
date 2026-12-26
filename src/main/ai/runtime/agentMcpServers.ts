@@ -107,7 +107,8 @@ export function buildAgentMcpServers(
   resolvedGuidance?: string,
   builtin?: BuiltinMcpContext,
   authorizeCall?: McpToolCallAuthorizer,
-  resolvedGuidanceByServer?: Readonly<Record<string, string>>
+  resolvedGuidanceByServer?: Readonly<Record<string, string>>,
+  mcpInstructionSnapshots?: ReadonlyMap<string, string>
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -156,7 +157,12 @@ export function buildAgentMcpServers(
         name: mcpId,
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(
-          () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' }),
+          () =>
+            createMcpBridgeServer(mcpId, legacyServer, {
+              interactionContext,
+              audience: 'model',
+              ...(mcpInstructionSnapshots ? { instructions: mcpInstructionSnapshots.get(legacyServer.id) ?? null } : {})
+            }),
           legacyServer.id,
           authorizeCall
         )

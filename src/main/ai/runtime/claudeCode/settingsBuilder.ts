@@ -134,6 +134,7 @@ export interface ClaudeCodeSessionOptions {
   /** Model-declared output reservation, subtracted from the window to get the usable input budget. */
   /** MCP rows captured by the request builder; keeps bridge materialization on that same snapshot. */
   mcpServerSnapshots?: McpServerSnapshotMap
+  captureMcpInstructions?: () => ReadonlyMap<string, string>
   /** Channel binding captured by the request builder; `null` means the session was local. */
   linkedChannelSnapshot?: LinkedChannelSnapshot
   /** Turn-local notification authority captured by the request builder. */
@@ -294,7 +295,8 @@ export async function buildClaudeCodeSessionSettings(
     mcpInstructions,
     builtin,
     authorizeMcpCall,
-    mcpInstructionsByServer
+    mcpInstructionsByServer,
+    options?.captureMcpInstructions?.()
   )
   let mcpToolMetadata = await buildMcpToolMetadata(agent)
   if (agent.mcps?.length) mcpToolMetadata ??= {}
