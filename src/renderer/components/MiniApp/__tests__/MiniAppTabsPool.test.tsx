@@ -10,10 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { cacheService } from '@renderer/data/CacheService'
-import { createMiniApp } from '@renderer/hooks/__tests__/fixtures/miniApp'
+import { createMiniApp, createPresetMiniApp } from '@renderer/hooks/__tests__/fixtures/miniApp'
 import { useTabs } from '@renderer/hooks/tab'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useMiniAppRuntime } from '@renderer/hooks/useMiniAppRuntime'
+import { __resetRegionDetectionForTesting } from '@renderer/hooks/useMiniApps'
 import MiniAppPane from '@renderer/pages/miniApps/components/MiniAppPane'
 import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
 
@@ -21,7 +22,10 @@ import MiniAppTabsPool from '../MiniAppTabsPool'
 
 vi.unmock('@renderer/data/hooks/useCache')
 
-const ipc = vi.hoisted(() => ({ request: vi.fn(async () => true), events: new Map<string, (payload: any) => void>() }))
+const ipc = vi.hoisted(() => ({
+  request: vi.fn<(route?: string) => Promise<unknown>>(async () => true),
+  events: new Map<string, (payload: any) => void>()
+}))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipc.request },
   useIpcOn: (name: string, fn: (payload: any) => void) => {
@@ -136,6 +140,7 @@ function Controls() {
 }
 
 beforeEach(() => {
+  __resetRegionDetectionForTesting()
   MockCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
   MockUsePreferenceUtils.resetMocks()
@@ -153,6 +158,92 @@ const mount = () =>
   )
 
 describe('MiniApp guest ownership', () => {
+  it('waits for Auto region detection before restoring a regional guest', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'auto')
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...createPresetMiniApp('kling'), appId: 'a' }])
+    const detection = Promise.withResolvers<string>()
+    ipc.request.mockImplementation((route) =>
+      route === 'system.get_ip_country' ? detection.promise : Promise.resolve(true)
+    )
+    const user = userEvent.setup()
+    mount()
+    await user.click(screen.getByText('Open A'))
+    expect(queryGuest('a')).toBeNull()
+    await act(async () => {
+      detection.resolve('US')
+      await detection.promise
+    })
+    expect(getGuest('a')).toHaveAttribute('src', 'https://kling.ai/app/')
+  })
+
+  it.each([
+    ['Global', 'kling', 'https://kling.ai/app/'],
+    ['CN', 'kling', 'https://app.klingai.com/'],
+    ['Global', null, 'https://app.klingai.com/']
+  ] as const)('opens the %s guest for preset %s at %s', async (region, presetMiniAppId, url) => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', region)
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...createPresetMiniApp('kling'), appId: 'a', presetMiniAppId }])
+    const user = userEvent.setup()
+    mount()
+    await user.click(screen.getByText('Open A'))
+
+    expect(getGuest('a')).toHaveAttribute('src', url)
+  })
+
+  it.each([
+    ['Global', 'CN', 'https://kling.ai/app/work/123', 'https://app.klingai.com/', false],
+    ['Global', 'CN', 'https://kling.ai/app/work/123', 'https://app.klingai.com/', true],
+    ['CN', 'Global', 'https://klingai.com/app/work/123', 'https://kling.ai/app/', false],
+    ['CN', 'Global', 'https://klingai.com/app/work/123', 'https://kling.ai/app/', true]
+  ] as const)(
+    'retains a navigated Kling guest from %s to %s at %s (reopen: %s, hidden: %s)',
+    async (from, to, navigatedUrl, reopenedUrl, hidden) => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', from)
+      MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...createPresetMiniApp('kling'), appId: 'a' }])
+      const user = userEvent.setup()
+      const view = mount()
+      await user.click(screen.getByText('Open A'))
+      const guest = getGuest('a')
+      guest.setAttribute('src', navigatedUrl)
+      if (hidden) await user.click(screen.getByText('Show home'))
+
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', to)
+      view.rerender(
+        <TabsProvider>
+          <Controls />
+        </TabsProvider>
+      )
+
+      expect(getGuest('a')).toBe(guest)
+      expect(guest).toHaveAttribute('src', navigatedUrl)
+      await user.click(screen.getByText('Show A'))
+      expect(guest).toHaveAttribute('src', navigatedUrl)
+      await user.click(screen.getByText('Close A'))
+      await user.click(screen.getByText('Open A'))
+      expect(getGuest('a')).not.toBe(guest)
+      expect(getGuest('a')).toHaveAttribute('src', reopenedUrl)
+    }
+  )
+
+  it('updates an open custom site when its configured URL changes', async () => {
+    const app = createMiniApp('a', { presetMiniAppId: null })
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [app])
+    const user = userEvent.setup()
+    const view = mount()
+    await user.click(screen.getByText('Open A'))
+    const guest = getGuest('a')
+
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...app, url: 'https://updated.example' }])
+    view.rerender(
+      <TabsProvider>
+        <Controls />
+      </TabsProvider>
+    )
+
+    expect(getGuest('a')).toBe(guest)
+    expect(guest).toHaveAttribute('src', 'https://updated.example')
+  })
+
   it.each([false, true])('restarts only the requested guest from its configured URL (ready: %s)', async (ready) => {
     const user = userEvent.setup()
     mount()

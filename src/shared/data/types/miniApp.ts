@@ -62,6 +62,7 @@ export const SiteMiniAppSchema = MiniAppBaseSchema.extend({
   kind: z.literal('site'),
   presetMiniAppId: z.string().nullable(),
   supportedRegions: z.array(MiniAppRegionSchema).optional(),
+  regionalUrls: z.partialRecord(MiniAppRegionSchema, z.string().url()).optional(),
   configuration: z.unknown().optional()
 })
 

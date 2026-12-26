@@ -7,11 +7,13 @@ import { application } from '@application'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { miniAppLogoFileRefTable } from '@data/db/schemas/fileRelations'
 import { miniAppInstallationTable, miniAppTable } from '@data/db/schemas/miniApp'
+import { MiniAppSeeder } from '@data/db/seeding/seeders/miniAppSeeder'
 import { miniAppService } from '@data/services/MiniAppService'
 import { ErrorCode } from '@shared/data/api/errors'
 import type { CreateMiniAppDto, UpdateMiniAppDto } from '@shared/data/api/schemas/miniApps'
 import type { LanguageVarious } from '@shared/data/preference/preferenceTypes'
 import { PRESETS_MINI_APPS } from '@shared/data/presets/miniApps'
+import { MiniAppSchema } from '@shared/data/types/miniApp'
 import type { MiniApp, SiteMiniApp } from '@shared/data/types/miniApp'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { MiniAppManifest } from '@shared/types/miniAppManifest'
@@ -73,6 +75,22 @@ describe('MiniAppService', () => {
     await dbh.db.insert(miniAppTable).values(values)
     return values
   }
+
+  it('returns regional destinations from the seeded Kling preset without changing user settings', () => {
+    new MiniAppSeeder().run(dbh.db)
+    miniAppService.update('kling', { status: 'pinned' })
+    const app = expectSite(MiniAppSchema.parse(miniAppService.getByAppId('kling')))
+    expect(app.url).toBe('https://app.klingai.com/')
+    expect(app).toMatchObject({
+      presetMiniAppId: 'kling',
+      status: 'pinned',
+      regionalUrls: { Global: 'https://kling.ai/app/' }
+    })
+    expect(miniAppService.list().filter((item) => item.presetMiniAppId === 'kling')).toEqual([app])
+    expect(
+      miniAppService.create({ appId: 'my-kling', name: 'Kling AI', url: 'https://custom.example' })
+    ).not.toHaveProperty('regionalUrls')
+  })
 
   describe('getByAppId', () => {
     it('should return a custom miniapp', async () => {

@@ -1,19 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
-import { useCache } from '@data/hooks/useCache'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
-import { usePreference } from '@data/hooks/usePreference'
 import { useReorder } from '@data/hooks/useReorder'
 import { loggerService } from '@logger'
 import { computeMinimalMoves } from '@renderer/data/utils/reorder'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
+import { resolveMiniAppForRegion, useMiniAppRegion } from '@renderer/hooks/useMiniAppRegion'
 import { useMiniAppRuntime } from '@renderer/hooks/useMiniAppRuntime'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import i18n from '@renderer/i18n/resolver'
-import { ipcApi } from '@renderer/ipc'
 import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
 import { miniAppIdFromTabUrl, miniAppResourceKey } from '@renderer/utils/miniAppKeepAlive'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
@@ -21,7 +19,7 @@ import { DataApiErrorFactory, isDataApiError, toDataApiError } from '@shared/dat
 import type { CreateMiniAppDto, UpdateMiniAppDto } from '@shared/data/api/schemas/miniApps'
 import type { MiniApp, MiniAppRegion, MiniAppStatus } from '@shared/data/types/miniApp'
 import { resolveLocalizedText } from '@shared/types/miniAppManifest'
-import { AsyncInitializer } from '@shared/utils/async'
+export { __resetRegionDetectionForTesting } from './useMiniAppRegion'
 
 /**
  * Data Flow Design:
@@ -66,34 +64,6 @@ const filterByRegion = (apps: MiniApp[], region: MiniAppRegion): MiniApp[] => {
   return apps.filter((app) => isVisibleForRegion(app, region))
 }
 
-const loadUserRegion = async (): Promise<MiniAppRegion> => {
-  try {
-    const country = await ipcApi.request('system.get_ip_country')
-    return country.toUpperCase() === 'CN' ? 'CN' : 'Global'
-  } catch (err) {
-    // Default to CN so mainland China users — the primary audience — never
-    // silently lose access to region-restricted apps they expect.
-    const error = err as Error
-    loggerService.withContext('detectUserRegion').error('Region detection failed, falling back to CN', {
-      error: error.message,
-      stack: error.stack,
-      fallback: 'CN'
-    })
-    return 'CN'
-  }
-}
-
-let regionDetection = new AsyncInitializer(loadUserRegion)
-
-/**
- * @only_for_testing - Reset module-level region detection state between tests
- */
-export const __resetRegionDetectionForTesting = () => {
-  regionDetection = new AsyncInitializer(loadUserRegion)
-}
-
-const detectUserRegion = async (): Promise<MiniAppRegion> => regionDetection.get()
-
 /**
  * V2 useMiniApps hook — DataApi + Preference + Cache
  */
@@ -136,14 +106,17 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const { data, isLoading, error, mutate: refetch } = useQuery('/mini-apps', { enabled: queryEnabled })
   const { i18n: i18nInstance } = useTranslation()
   const language = i18nInstance.language
+  const { effectiveRegion } = useMiniAppRegion(queryEnabled)
   // Main resolved `name` for the language at query time and the query is cached; a
   // language switch would otherwise leave every installed app under its old name.
   const rawApps: MiniApp[] = useMemo(
     () =>
       (data ?? []).map((app) =>
-        app.kind === 'app' ? { ...app, name: resolveLocalizedText(app.nameI18n, language) } : app
+        app.kind === 'app'
+          ? { ...app, name: resolveLocalizedText(app.nameI18n, language) }
+          : resolveMiniAppForRegion(app, effectiveRegion)
       ),
-    [data, language]
+    [data, language, effectiveRegion]
   )
 
   // Partition by status in single pass (js-combine-iterations)
@@ -160,35 +133,6 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     }
     return { allApps: all, enabled: ena, disabled: dis, pinned: pin }
   }, [rawApps])
-
-  // === Region (Preference + Cache) ===
-  const [miniAppRegionSetting] = usePreference('feature.mini_app.region')
-  const [detectedRegion, setDetectedRegion] = useCache('mini_app.detected_region')
-
-  const effectiveRegion: MiniAppRegion =
-    miniAppRegionSetting === 'auto' ? (detectedRegion ?? 'CN') : miniAppRegionSetting === 'Global' ? 'Global' : 'CN'
-
-  // Auto-detect region once per session
-  useEffect(() => {
-    if (!queryEnabled || miniAppRegionSetting !== 'auto' || detectedRegion) return
-    let cancelled = false
-    detectUserRegion()
-      .then((region) => {
-        if (!cancelled) setDetectedRegion(region)
-      })
-      .catch((err) => {
-        const error = err as Error
-        loggerService.withContext('useMiniApps').error('Region detection failed in effect, falling back to CN', {
-          error: error.message,
-          stack: error.stack,
-          fallback: 'CN'
-        })
-        if (!cancelled) setDetectedRegion('CN')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [detectedRegion, miniAppRegionSetting, queryEnabled, setDetectedRegion])
 
   // === Region-filtered views ===
   // Include pinned apps so they remain visible in the grid when pinned to launchpad/sidebar
