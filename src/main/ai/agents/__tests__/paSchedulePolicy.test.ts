@@ -100,6 +100,37 @@ describe('Personal Assistant schedule policy', () => {
     expect(scheduler.has('schedule:' + saved.id)).toBe(true)
   })
 
+  it('creates the project and its binding only with the accepted plan', async () => {
+    const request = host.next('first-project-plan', 'Prepare the weekly report.')
+    const { id: workspaceId } = agentWorkspaceService.findOrCreateByPath('/tmp/first-project-plan')
+    const input: PlanInput = { ...planInput(), owner: 'project', workspaceId, execution: 'coordinate' }
+    const before = dbh.db.select().from(agentSessionTable).all()
+    expect(() => service.savePlan(request, { ...input, trigger: { kind: 'cron', expr: 'bad cron' } })).toThrow(
+      /invalid trigger/i
+    )
+    expect(pa.listProjects()).toEqual([])
+    expect(dbh.db.select().from(agentSessionTable).all()).toEqual(before)
+    await agentWorkspaceService.withWorkspaceDeletion(workspaceId, async () => {
+      expect(() => service.savePlan(request, input)).toThrow(expect.objectContaining({ code: 'RESOURCE_LOCKED' }))
+    })
+    const card = service.savePlan(request, input)
+    const binding = pa.getScopeBindingTx(dbh.db, workspaceId)
+    expect(binding).toBeDefined()
+    expect(readPaPlan(jobScheduleService.getById(card.id)!.metadata)).toMatchObject({
+      ownerSessionId: binding!.mainSessionId,
+      targetSessionId: binding!.mainSessionId,
+      workspaceId
+    })
+    expect(service.savePlan(request, input).id).toEqual(card.id)
+    await agentWorkspaceService.withWorkspaceDeletion(workspaceId, async () => {
+      expect(() =>
+        service.savePlan(request, { ...input, item: 2, target: { kind: 'coordinator', workspaceId } })
+      ).toThrow(expect.objectContaining({ code: 'RESOURCE_LOCKED' }))
+    })
+    expect(jobScheduleService.listAll()).toHaveLength(1)
+    expect(pa.listProjects()).toHaveLength(1)
+  })
+
   it('rejects an invalid calendar before persistence and arms only the accepted plan', () => {
     const request = host.next('calendar', 'Prepare the weekly report.')
     const weekly = { ...planInput(), trigger: { kind: 'cron' as const, expr: '0 9 * * 5' } }
@@ -795,6 +826,28 @@ describe('Personal Assistant schedule policy', () => {
     expect((await create(2)).isError).toBe(true)
     expect((await create(1, 2)).isError).toBe(true)
     expect(jobScheduleService.listAll()).toHaveLength(1)
+  })
+
+  it('suspends a work-owned reminder when its ordinary workspace later becomes a paused project', async () => {
+    const request = host.next('before-project', 'Prepare the weekly report.')
+    const { id } = agentWorkspaceService.findOrCreateByPath('/tmp/pa-reminder-before-project')
+    const work = await dispatchWork(request, {
+      target_agent_id: AGENT_ID,
+      workspace_id: id,
+      message: 'Prepare the weekly report.'
+    })
+    const plan = service.savePlan(request, { ...planInput(), owner: 'work', ownerWorkRef: work.workRef })
+    expect(pa.listProjects()).toEqual([])
+    const timer = 'schedule:' + plan.id
+    expect(scheduler.has(timer)).toBe(true)
+    pa.updateProject(id, { expectedRevision: 0, instructions: 'Use the current release.' })
+    pa.updateProject(id, { expectedRevision: 1, state: 'paused' })
+    expect(scheduler.has(timer)).toBe(false)
+    expect(service.listPaPlans()).toMatchObject([{ id: plan.id, state: 'paused' }])
+    pa.updateProject(id, { expectedRevision: 2, state: 'active' })
+    expect(scheduler.has(timer)).toBe(true)
+    expect(service.listPaPlans()).toMatchObject([{ id: plan.id, state: 'active' }])
+    expect(pa.resolveProject(id).binding).toBe('unbound')
   })
 
   it('binds three plan owners and keeps fixed execution separate from a shared report destination', async () => {

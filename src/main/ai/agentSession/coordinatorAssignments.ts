@@ -6,7 +6,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { readAssignmentTx } from '@data/services/assistantAssignments'
-import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
+import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import {
@@ -45,13 +45,6 @@ function conflict(): never {
   throw DataApiErrorFactory.conflict('Refresh the assignment and its original project.', 'Project assignment')
 }
 
-export function assertProjectActive(tx: DbOrTx, workspaceId: string, expectedRevision: number) {
-  const project = readProjectTx(tx, workspaceId)
-  assertProjectWorkAllowedTx(tx, workspaceId)
-  if (project.revision !== expectedRevision) conflict()
-  return project
-}
-
 function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
   const { project, workRef, expectedRevision } = input
   const message = input.message?.trim()
@@ -78,6 +71,7 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
     }
     const scope = selectedProjectTx(tx, origin)
     if (scope && scope !== project) conflict()
+    return scope
   }
   function existing(tx: DbOrTx) {
     assertScope(tx)
@@ -88,7 +82,7 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
     return row
   }
   function check(tx: DbOrTx) {
-    assertScope(tx)
+    const selected = assertScope(tx)
     assertProjectWorkAllowedTx(tx, project)
     assertSelectedWork(tx, origin, workRef, expectedRevision)
     const prior = workRef ? works.currentTx(tx, workRef) : undefined
@@ -103,7 +97,11 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
         conflict()
       works.verifyTx(tx, prior, origin.sessionId, prior.sessionId)
     }
-    return { prior, record: readProjectTx(tx, project) }
+    workspaces.assertNotDeleting(project)
+    const workspace = workspaces.getByIdTx(tx, project)
+    const record = findProjectTx(tx, project)
+    if (!record && (prior || origin.scheduledRun || selected)) conflict()
+    return { prior, record, workspace }
   }
   return { existing, check, selection, title, fingerprint, acceptance }
 }
@@ -127,14 +125,13 @@ export function describeProjectAssignment(origin: TrustedTurn, input: Coordinate
       preview: { kind: 'work-receipt' as const },
       identity: digest(['work-receipt', origin.turnRef, accepted.deliveryId, accepted.fingerprint])
     }
-  const { prior, record } = entry.check(tx)
+  const { prior, record, workspace } = entry.check(tx)
   const material = describeSelectedMaterials(origin, entry.selection)
-  const workspace = workspaces.getById(record.workspaceId)
   const preview: Extract<PersonalAssistantApprovalPreview, { kind: 'dispatch-work' }> = {
     kind: 'dispatch-work',
     effect: 'coordinate-project',
     scope: 'workspace',
-    agentName: record.scope.name,
+    agentName: workspace.name,
     workTitle: entry.title,
     ...(prior && { revision: prior.revision, workRef: prior.workRef }),
     workingDirectory: workspace.path,
@@ -149,9 +146,9 @@ export function describeProjectAssignment(origin: TrustedTurn, input: Coordinate
       entry.fingerprint,
       origin.sourceRef,
       origin.turnRef,
-      record.revision,
-      record.mainSessionId,
-      record.agentId,
+      record?.revision,
+      record?.mainSessionId,
+      record?.agentId,
       material.materialIdentity
     ])
   }
@@ -177,20 +174,18 @@ export async function coordinateProject(
   const duplicate = entry.existing(db.getDb())
   if (duplicate) return workReceipt(duplicate)
   if (approvedIdentity && describeProjectAssignment(origin, input).identity !== approvedIdentity) conflict()
-  assertProjectActive(db.getDb(), input.project, initial.revision)
-  const binding = pa.ensureProjectCoordinator(input.project)
   const result = db.withWriteTx((tx) => {
     assertAvailable(origin)
     const replay = entry.existing(tx)
     if (replay) return { row: replay }
-    const { prior, record } = entry.check(tx)
+    const { prior, record: current } = entry.check(tx)
+    // Another first use may have provisioned the empty project while materials were prepared.
+    if (initial && current?.revision !== initial.revision) conflict()
+    if (!initial && current && (current.revision !== 1 || current.instructions)) conflict()
+    const { binding, notifyCreated } = pa.ensureProjectCoordinatorTx(tx, input.project)
     const { agentId, mainSessionId } = binding
-    if (
-      record.revision !== initial.revision ||
-      record.mainSessionId !== mainSessionId ||
-      record.agentId !== agentId ||
-      record.scope.binding !== 'bound'
-    )
+    const record = readProjectTx(tx, input.project)
+    if (record.mainSessionId !== mainSessionId || record.agentId !== agentId || record.scope.binding !== 'bound')
       conflict()
     if (application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(mainSessionId)) conflict()
     if (input.attachments?.length) assertMaterialReader(mainSessionId, agentId)
@@ -223,9 +218,10 @@ export async function coordinateProject(
       })
       .run()
     bindMaterialsTx(tx, request.id, materials)
-    return { row, request }
+    return { row, request, notifyCreated }
   })
   if (result.request) {
+    result.notifyCreated()
     messages.publishDeliveryChanges([result.request])
     publishCoordinatorDelivery('input', result.request)
   }

@@ -63,6 +63,7 @@ vi.mock('@main/ai/agentSession/recoverSessionDeliveries', () => ({
 
 vi.mock('@application', () => ({
   application: {
+    getExisting: () => undefined,
     get: vi.fn((name: string) => {
       if (name === 'AgentSessionRuntimeService') {
         return {

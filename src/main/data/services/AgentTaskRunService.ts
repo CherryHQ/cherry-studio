@@ -572,6 +572,22 @@ export class AgentTaskRunService {
     )
   }
 
+  cancelRemovedPlanRunsTx(tx: DbOrTx, taskId: string, now: number, includeRunning: boolean) {
+    // Workspace deletion has drained its sessions. A normal plan edit leaves the current turn alone.
+    tx.update(agentTaskRunTable)
+      .set({ status: 'cancelled', reasonCode: 'plan-removed', finishedAt: now })
+      .where(
+        and(
+          eq(agentTaskRunTable.taskId, taskId),
+          isNotNull(agentTaskRunTable.planRevision),
+          includeRunning
+            ? inArray(agentTaskRunTable.status, ['queued', 'running'])
+            : eq(agentTaskRunTable.status, 'queued')
+        )
+      )
+      .run()
+  }
+
   finishManagedRunTx(
     tx: DbOrTx,
     run: AgentTaskRunRow,

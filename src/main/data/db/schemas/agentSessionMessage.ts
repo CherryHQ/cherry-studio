@@ -146,6 +146,8 @@ export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   /** Main-rendered facts only. An empty string commits the absence of a reminder. */
   paReminder?: string
   paCorrected?: true
+  /** Read-only receipt history after the workspace containing the original delivery is deleted. */
+  retiredWorkOutcome?: 'success' | 'failed' | 'interrupted' | 'partial' | 'cancelled' | null
   /** Pre-declaration releases only. New turns store content in Pi parts. */
   paHistorical?: readonly {
     id: string

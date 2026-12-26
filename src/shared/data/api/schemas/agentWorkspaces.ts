@@ -177,6 +177,7 @@ export interface AgentWorkspaceReferenceList {
 }
 
 export interface AgentWorkspaceReferences {
+  personalAssistant?: { workCount: number; planCount: number; hasProject: boolean }
   sessions: AgentWorkspaceReferenceList
   channels: AgentWorkspaceReferenceList
   tasks: AgentWorkspaceReferenceList

@@ -71,7 +71,7 @@ function normalizeWorkspaceName(rawName: string): string {
 export class AgentWorkspaceService {
   private readonly deletingWorkspaceIds = new Set<string>()
 
-  assertWorkspaceCanEnableProject(id: string): void {
+  assertNotDeleting(id: string): void {
     if (this.deletingWorkspaceIds.has(id)) {
       throw DataApiErrorFactory.resourceLocked('Workspace', id, 'workspace deletion')
     }
@@ -80,8 +80,7 @@ export class AgentWorkspaceService {
   async withWorkspaceDeletion<T>(id: string, run: () => Promise<T>): Promise<T> {
     const db = application.get('DbService').getDb()
     this.getRowByIdTx(db, id)
-    this.assertWorkspaceNotProjectTx(db, id)
-    this.assertWorkspaceCanEnableProject(id)
+    this.assertNotDeleting(id)
     this.deletingWorkspaceIds.add(id)
     try {
       return await run()
@@ -221,6 +220,11 @@ export class AgentWorkspaceService {
   getByIdTx(tx: DbOrTx, id: string, options: AgentWorkspaceLookupOptions = {}): AgentWorkspaceEntity {
     const row = this.getRowByIdTx(tx, id, options)
     return rowToAgentWorkspace(row)
+  }
+
+  getRowForSessionTx(tx: DbOrTx, id: string, options: AgentWorkspaceLookupOptions = {}) {
+    this.assertNotDeleting(id)
+    return this.getRowByIdTx(tx, id, options)
   }
 
   getRowByIdTx(tx: DbOrTx, id: string, options: AgentWorkspaceLookupOptions = {}): AgentWorkspaceRow {
@@ -388,6 +392,7 @@ export class AgentWorkspaceService {
   }
 
   updateTx(tx: DbOrTx, id: string, dto: UpdateAgentWorkspaceDto) {
+    this.assertNotDeleting(id)
     const patch: { name?: string; icon?: string | null } = {}
     if (dto.name !== undefined) patch.name = normalizeWorkspaceName(dto.name)
     if (dto.icon !== undefined) patch.icon = dto.icon

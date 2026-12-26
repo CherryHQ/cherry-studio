@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { DbOrTx } from '@data/db/types'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
 import { projectWorkTitleTx } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
@@ -136,7 +137,12 @@ export function resolveOwnersTx(tx: DbOrTx, origin: TrustedTurn, input: PlanInpu
     unavailable()
   const ownerSessionId =
     ownerWork?.sessionId ?? (workspaceId ? activeProject(tx, workspaceId).mainSessionId : global.mainSessionId)
-  return { workspaceId, ownerSessionId, reportSessionId: origin.sessionId, ownerWorkRevision: ownerWork?.revision }
+  return {
+    workspaceId,
+    ownerSessionId,
+    reportSessionId: origin.sessionId,
+    ownerWorkRevision: ownerWork?.revision
+  }
 }
 
 export function planTargetTx(
@@ -168,8 +174,15 @@ export function assertPaPlanScopeTx(tx: DbOrTx, plan: PaPlan): void {
     unavailable()
   if (plan.execution === 'remind' && plan.delivery === 'conditional') unavailable()
   if (plan.observeOnCreate && !plan.sources.length) unavailable()
+  if (plan.workspaceId) agentWorkspaceService.getRowForSessionTx(tx, plan.workspaceId, { includeSystem: true })
+  if (plan.targetWorkspaceId && plan.targetWorkspaceId !== plan.workspaceId)
+    agentWorkspaceService.getRowForSessionTx(tx, plan.targetWorkspaceId, { includeSystem: true })
   if (plan.ownerWorkRef) {
     const work = currentWork(tx, plan.ownerWorkRef, plan.targetAuthoritySessionId, plan.workspaceId)
+    if (!plan.workspaceId) {
+      agentWorkspaceService.getRowForSessionTx(tx, work.workspaceId, { includeSystem: true })
+      assertProjectWorkAllowedTx(tx, work.workspaceId)
+    }
     if (
       work.sessionId !== plan.ownerSessionId ||
       (plan.workspaceId && workspaceFor(tx, work.workspaceId) !== plan.workspaceId)

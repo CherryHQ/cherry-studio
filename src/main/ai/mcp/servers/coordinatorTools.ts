@@ -228,7 +228,7 @@ const projectRequest = dispatch
     environment_id: true
   })
   .extend({
-    workspace_id: id.describe('An active project workspace ID from list_work.'),
+    workspace_id: id.describe('Workspace ID from list_work. An ordinary workspace can be coordinated on first use.'),
     message: dispatch.shape.message
       .optional()
       .describe(
@@ -383,7 +383,9 @@ const createSchedule = z.strictObject({
   input_id,
   item: scheduleFields.item,
   owner: scheduleFields.owner,
-  workspace_id: id.optional().describe('Workspace ID when a project owns the plan.'),
+  workspace_id: id
+    .optional()
+    .describe('For owner=project, use a workspace ID from list_work, including an ordinary workspace on first use.'),
   owner_work_id: id.optional().describe('Work ID when work owns the plan.'),
   owner_work_revision: z.int().positive().optional(),
   execution: scheduleFields.execution.describe(

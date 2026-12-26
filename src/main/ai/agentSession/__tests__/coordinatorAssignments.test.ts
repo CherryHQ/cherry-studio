@@ -71,6 +71,58 @@ describe('project assignment admission', () => {
     })
   }
 
+  it('rolls back the first project and coordinator when assignment admission fails', async () => {
+    const origin = host.next('rollback', text)
+    const workspace = workspaces.findOrCreateByPath(path.join(root, 'rollback'))
+    const pending = coordinateProject(origin, { ...reserve(), project: workspace.id })
+    replaceAgentSessionMessagePartsTx(dbh.db, {
+      sessionId: origin.sessionId,
+      messageId: origin.sourceRef,
+      timestampMs: Date.now(),
+      parts: [{ type: 'text', text: 'Updated' }]
+    })
+    await expect(pending).rejects.toThrow('Selected work material')
+    expect(pa.listProjects().map((scope) => scope.workspaceId)).toEqual([project])
+    expect(pa.listCoordinatorSessionIds()).toEqual([host.sessionId])
+    expect(all()).toHaveLength(0)
+    expect(host.kick).not.toHaveBeenCalled()
+  })
+
+  it('reuses a concurrent first binding but rejects settings changed during preparation', async () => {
+    const origin = host.next('race', text)
+    const a = workspaces.findOrCreateByPath(path.join(root, 'a'))
+    const b = workspaces.findOrCreateByPath(path.join(root, 'b'))
+    const pending = coordinateProject(origin, { ...reserve(), project: b.id })
+    pa.updateProject(b.id, { expectedRevision: 0, instructions: 'Use source citations.' })
+    await expect(pending).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(pa.resolveProject(b.id).binding).toBe('unbound')
+    const results = await Promise.all(
+      ['Costs', 'Risks'].map((title) => coordinateProject(origin, { ...reserve(title), project: a.id }))
+    )
+    expect(results[0].sessionId).toEqual(results[1].sessionId)
+    expect(results[0].deliveryId).not.toEqual(results[1].deliveryId)
+    expect(pa.listCoordinatorSessionIds()).toHaveLength(2)
+  })
+
+  it('rejects coordination and new direct work while a workspace is being deleted', async () => {
+    const origin = host.next('locked', text)
+    const workspace = workspaces.findOrCreateByPath(path.join(root, 'locked'))
+    await workspaces.withWorkspaceDeletion(workspace.id, async () => {
+      await expect(coordinateProject(origin, { ...reserve(), project: workspace.id })).rejects.toMatchObject({
+        code: 'RESOURCE_LOCKED'
+      })
+      await expect(dispatchWork(origin, { workspace_id: workspace.id, message: text })).rejects.toMatchObject({
+        code: 'RESOURCE_LOCKED'
+      })
+    })
+    pa.ensureProjectCoordinator(project)
+    await workspaces.withWorkspaceDeletion(project, async () => {
+      await expect(coordinateProject(origin, reserve())).rejects.toMatchObject({ code: 'RESOURCE_LOCKED' })
+    })
+    expect(all()).toHaveLength(0)
+    expect(pa.listProjects().map((scope) => scope.workspaceId)).toEqual([project])
+  })
+
   it('delivers the current request intact and separates the assignment and acceptance in preview and storage', async () => {
     host.next('earlier', 'Private history')
     const origin = host.next('current')

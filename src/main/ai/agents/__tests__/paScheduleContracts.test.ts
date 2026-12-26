@@ -558,13 +558,11 @@ describe('PA schedule contracts', () => {
     'binds a discovered project once for $execution (executor: $executor)',
     async ({ execution, target, executor }) => {
       const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-discovered')
-      personalAssistantService.enableProject({ workspaceId: workspace.id })
       const origin = seedCoordinatorTurn(fixture.db).next('discover-project', instruction)
       const listed = await scheduleTool('list_work').execute(origin, {}, signal)
       const { workspaces } = JSON.parse(listed.output)
-      const [{ workspace_id }] = workspaces.filter(({ project }: { project?: string }) => project === 'active')
-      expect(workspace_id).toBe(workspace.id)
-      expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+      const { workspace_id } = workspaces.find((item: { workspace_id: string }) => item.workspace_id === workspace.id)
+      expect(personalAssistantService.listProjects()).toEqual([])
 
       const request = { ...input, owner: 'project', workspace_id, execution, target }
       const result = await create(origin, request)

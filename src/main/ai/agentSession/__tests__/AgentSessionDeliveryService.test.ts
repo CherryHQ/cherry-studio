@@ -2,7 +2,9 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import type { agentService } from '@data/services/AgentService'
 import type { agentSessionService } from '@data/services/AgentSessionService'
@@ -210,6 +212,7 @@ const manager = {
 vi.mock('@application', () => ({
   application: {
     isReady: () => false,
+    getExisting: (name: string) => (name === 'AgentLifecycleService' ? lifecycleOwner : undefined),
     getPath: mocks.getPath,
     get: (name: string) => {
       if (name === 'TerminalService')
@@ -259,6 +262,7 @@ vi.mock('@application', () => ({
 const { AgentSessionDeliveryService } = await import('../AgentSessionDeliveryService')
 const { AgentLifecycleService } = await import('../../agents/AgentLifecycleService')
 let deliveryOwner: InstanceType<typeof AgentSessionDeliveryService>
+let lifecycleOwner: InstanceType<typeof AgentLifecycleService> | undefined
 
 const now = new Date().toISOString()
 const accepted = {
@@ -299,6 +303,7 @@ describe('AgentSessionDeliveryService', () => {
   const dbh = setupTestDatabase()
   beforeEach(() => {
     BaseService.resetInstances()
+    lifecycleOwner = undefined
     vi.clearAllMocks()
     mocks.terminalListeners.clear()
     mocks.idleListeners.clear()
@@ -1566,6 +1571,72 @@ describe('AgentSessionDeliveryService', () => {
     expect(mocks.closeSession).toHaveBeenCalledWith('session-1')
     expect(mocks.closeSession).toHaveBeenCalledWith('session-not-loaded')
     expect(mocks.closeSession).not.toHaveBeenCalledWith('managed-worker')
+  })
+
+  it.each(['commit', 'rollback'])('defers the next delivery during workspace deletion (%s)', async (outcome) => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({
+        id: 'workspace',
+        name: 'workspace',
+        path: '/workspace',
+        type: 'user',
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'target',
+        name: 'target',
+        workspaceId: 'workspace',
+        orderKey: 'a0'
+      })
+      .run()
+    const delivery = new AgentSessionDeliveryService()
+    deliveryOwner = delivery
+    const lifecycle = new AgentLifecycleService()
+    lifecycleOwner = lifecycle
+    await delivery._doInit()
+    const locks = new KeyedMutex()
+    mocks.withDispatchLock.mockImplementation((topic: string, fn: () => Promise<unknown>) =>
+      locks.runExclusive(topic, fn)
+    )
+    const queued = { ...accepted, id: 'work-B' }
+    const other = { ...accepted, id: 'other', sessionId: 'elsewhere' }
+    const pending = new Map([
+      ['target', queued],
+      ['elsewhere', other]
+    ])
+    mocks.listAccepted.mockImplementation((id: string) => (pending.has(id) ? [pending.get(id)] : []))
+    mocks.getMessage.mockImplementation((id: string) => pending.get(id))
+    mocks.claim.mockImplementation((_tx, id: string) => {
+      const item = pending.get(id)
+      pending.delete(id)
+      return item
+    })
+    mocks.abortAndDrain.mockImplementationOnce((topic: string) =>
+      locks.runExclusive(topic, async () => {
+        for (const listener of mocks.terminalListeners)
+          listener({ sessionId: 'target', assistantMessageId: 'work-A', status: 'paused' })
+        delivery.kick('elsewhere')
+        await delivery.drainSessionQueues(['elsewhere'])
+      })
+    )
+    const admissions: string[][] = []
+    mocks.deleteWorkspace.mockImplementationOnce(() => {
+      admissions.push(mocks.claim.mock.calls.map((call) => call[1]))
+      if (outcome === 'rollback') throw new Error('workspace transaction failed')
+      return { deletedIds: ['target'], taskScheduleIds: [], deliveryResults: [] }
+    })
+    const deletion = lifecycle.deleteWorkspace('workspace')
+    if (outcome === 'rollback') await expect(deletion).rejects.toThrow('workspace transaction failed')
+    else await expect(deletion).resolves.toEqual({ deletedIds: ['target'] })
+    await delivery.drainSessionQueues(['target'])
+    expect(admissions).toEqual([['elsewhere']])
+    expect(mocks.claim.mock.calls.map((call) => call[1])).toEqual(
+      outcome === 'rollback' ? ['elsewhere', 'target'] : ['elsewhere']
+    )
   })
 
   it('closes deleted workspace runtimes through the delivery owner', async () => {

@@ -13,10 +13,12 @@ import {
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assertNoOpenAssignmentSessionsTx } from '@data/services/assistantAssignmentAnchors'
+import { inspectWorkspaceDeletionTx } from '@data/services/assistantWorkspaceDeletion'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
+import { closeWorkspaceAssignmentTx } from '@main/ai/agentSession/coordinatorReply'
 import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -78,7 +80,7 @@ export class AgentSessionArchiveBusyError extends Error {
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
   private readonly sessionLocks = new KeyedMutex()
-  private readonly assignmentTargetsLocked = new Set<string>()
+  private readonly assignmentTargetsLocked = new Map<string, 'protect' | 'cancel'>()
   private readonly ingressHolds = new Set<symbol>()
   private readonly inFlight = new Map<Promise<unknown>, string>()
   private isShuttingDown = false
@@ -595,9 +597,16 @@ export class AgentLifecycleService extends BaseService {
     return this.assignmentTargetsLocked.has(sessionId)
   }
 
-  private holdAssignmentTargets(sessionIds: readonly string[]): Disposable {
-    assertNoOpenAssignmentSessionsTx(application.get('DbService').getDb(), sessionIds)
-    for (const id of sessionIds) this.assignmentTargetsLocked.add(id)
+  isDeletingWorkspaceSession(sessionId: string): boolean {
+    return this.assignmentTargetsLocked.get(sessionId) === 'cancel'
+  }
+
+  private holdAssignmentTargets(
+    sessionIds: readonly string[],
+    assignments: 'protect' | 'cancel' = 'protect'
+  ): Disposable {
+    if (assignments === 'protect') assertNoOpenAssignmentSessionsTx(application.get('DbService').getDb(), sessionIds)
+    for (const id of sessionIds) this.assignmentTargetsLocked.set(id, assignments)
     return {
       dispose: () => {
         for (const id of sessionIds) this.assignmentTargetsLocked.delete(id)
@@ -607,13 +616,21 @@ export class AgentLifecycleService extends BaseService {
 
   private async withAssignmentTargetLocks<T>(
     sessionIds: readonly string[],
-    operation: () => T | Promise<T>
+    operation: () => T | Promise<T>,
+    assignments: 'protect' | 'cancel' = 'protect'
   ): Promise<T> {
-    const hold = this.holdAssignmentTargets(sessionIds)
+    const hold = this.holdAssignmentTargets(sessionIds, assignments)
+    let completed = false
     try {
-      return await operation()
+      const result = await operation()
+      completed = true
+      return result
     } finally {
       hold.dispose()
+      if (!completed && assignments === 'cancel') {
+        const delivery = application.get('AgentSessionDeliveryService')
+        for (const id of sessionIds) delivery.kick(id)
+      }
     }
   }
 
@@ -1039,22 +1056,22 @@ export class AgentLifecycleService extends BaseService {
 
   private async deleteWorkspaceInternal(workspaceId: string): Promise<{ deletedIds: string[] }> {
     return this.withStableSessions(
-      () => {
-        const ids = agentSessionService.listIdsByWorkspace(workspaceId)
-        agentSessionService.assertUnmanagedSessions(ids)
-        return ids
-      },
-      async () => {
-        await application
-          .get('AgentDelegationService')
-          .cancelOwnedBy(agentSessionService.listIdsByWorkspace(workspaceId))
+      () => inspectWorkspaceDeletionTx(application.get('DbService').getDb(), workspaceId).ids,
+      async (sessionIds) => {
+        await application.get('AgentDelegationService').cancelOwnedBy(sessionIds)
+        this.assertSessionsSettled(sessionIds)
         const workspaceEnvIds = agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId).map((env) => env.id)
-        const result = agentSessionService.deleteWorkspaceCascadeWithImpact(workspaceId)
+        const result = agentSessionService.deleteWorkspaceCascadeWithImpact(workspaceId, {
+          sessionIds,
+          closeAssignmentTx: closeWorkspaceAssignmentTx,
+          deleteAgentTx: (tx, id) => agentService.deleteAgentTx(tx, id)
+        })
         await this.finishDeletion(result.deletedIds, result.deliveryResults)
         if (workspaceEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(workspaceEnvIds)
         return { deletedIds: result.deletedIds }
       },
-      true
+      true,
+      'cancel'
     )
   }
 
@@ -1112,18 +1129,23 @@ export class AgentLifecycleService extends BaseService {
   private async withStableSessions<T>(
     readIds: () => string[],
     operation: (sessionIds: string[]) => T | Promise<T>,
-    permanent: boolean
+    permanent: boolean,
+    assignments: 'protect' | 'cancel' = 'protect'
   ): Promise<T> {
     for (;;) {
       const sessionIds = readIds()
       const apply = () =>
-        this.withAssignmentTargetLocks<T | typeof RETRY_AGENT_SESSION_ARCHIVE>(sessionIds, async () => {
-          if (!this.sameIds(sessionIds, readIds())) return RETRY_AGENT_SESSION_ARCHIVE
-          if (permanent) await this.drainSessions(sessionIds)
-          if (!this.sameIds(sessionIds, readIds())) return RETRY_AGENT_SESSION_ARCHIVE
-          if (!permanent) this.assertSessionsSettled(sessionIds)
-          return operation(sessionIds)
-        })
+        this.withAssignmentTargetLocks<T | typeof RETRY_AGENT_SESSION_ARCHIVE>(
+          sessionIds,
+          async () => {
+            if (!this.sameIds(sessionIds, readIds())) return RETRY_AGENT_SESSION_ARCHIVE
+            if (permanent) await this.drainSessions(sessionIds)
+            if (!this.sameIds(sessionIds, readIds())) return RETRY_AGENT_SESSION_ARCHIVE
+            if (!permanent) this.assertSessionsSettled(sessionIds)
+            return operation(sessionIds)
+          },
+          assignments
+        )
       const result = await (permanent
         ? this.withOperationLocks(sessionIds, apply)
         : this.withSessionLocks(sessionIds, apply))

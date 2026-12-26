@@ -1,19 +1,19 @@
-import { and, eq, isNotNull, or, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, sql } from 'drizzle-orm'
 
 import { application } from '@application'
+import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messageRows } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
-import { jobScheduleTable as schedulesTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { findProjectTx } from '@data/services/assistantProjects'
+import { removePaPlanTx, workspacePlansTx } from '@data/services/assistantWorkspacePlans'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
-import { retireManagedScheduleContextsTx } from '@data/services/managedScheduleContext'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { JobScheduleSnapshot, TimeTrigger } from '@shared/data/api/schemas/jobs'
-import { PA_PLAN_METADATA_KEY, type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
+import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 
 import { notifyPaPlanCards } from './paScheduleNotifications'
@@ -39,7 +39,13 @@ export function readPaPlanProjectSuspension(
   plan: PaPlan,
   previous?: { workspaceId: string; state: ProjectState }
 ): 'project-paused' | 'project-archived' | undefined {
-  for (const workspaceId of new Set([plan.workspaceId, plan.targetWorkspaceId])) {
+  // A work-owned plan can predate the workspace's first PA configuration.
+  const ownerWorkspace =
+    plan.workspaceId ??
+    (plan.ownerWorkRef
+      ? tx.select({ id: sessions.workspaceId }).from(sessions).where(eq(sessions.id, plan.ownerSessionId)).get()?.id
+      : undefined)
+  for (const workspaceId of new Set([ownerWorkspace, plan.targetWorkspaceId])) {
     if (!workspaceId) continue
     const state = previous?.workspaceId === workspaceId ? previous.state : findProjectTx(tx, workspaceId)?.state
     if (state === 'archived') return 'project-archived'
@@ -186,23 +192,6 @@ export function accountBlockedPaFire(schedule: JobScheduleSnapshot, now: number)
   if (changed) notifyPaPlanCards(schedule.id)
 }
 
-function relatedPlanIdsTx(tx: DbOrTx, workspaceId: string): string[] {
-  return tx
-    .select({ id: schedulesTable.id })
-    .from(schedulesTable)
-    .where(
-      and(
-        eq(schedulesTable.type, 'agent.task'),
-        or(
-          sql`json_extract(${schedulesTable.metadata}, '$.paPlan.workspaceId') = ${workspaceId}`,
-          sql`json_extract(${schedulesTable.metadata}, '$.paPlan.targetWorkspaceId') = ${workspaceId}`
-        )
-      )
-    )
-    .all()
-    .map(({ id }) => id)
-}
-
 /** Apply state in the project writer's transaction, without adopting another owner's enabled flag. */
 export function updateProjectPlanTimersTx(
   tx: DbOrTx,
@@ -212,7 +201,7 @@ export function updateProjectPlanTimersTx(
   now: number
 ): string[] {
   if (previous === next) return []
-  const ids = relatedPlanIdsTx(tx, workspaceId)
+  const ids = workspacePlansTx(tx, workspaceId).map(({ schedule }) => schedule.id)
   for (const id of ids) {
     const row = protectedSchedule(tx, id)
     if (!row?.schedule.enabled) continue
@@ -355,17 +344,7 @@ export function changePaScheduleTx(
   if (plan.revision !== input.expectedRevision)
     throw DataApiErrorFactory.conflict('Refresh the plan and retry the intended change.', 'Plan')
   if (input.action === 'remove') {
-    for (const id of new Set([plan.targetSessionId, plan.ownerSessionId])) {
-      if (id) retireManagedScheduleContextsTx(tx, id, schedule.id)
-    }
-    schedules.updateTx(tx, schedule.id, {
-      enabled: false,
-      metadata: { ...schedule.metadata, [PA_PLAN_METADATA_KEY]: { ...plan, removed: true } }
-    })
-    tx.update(runs)
-      .set({ status: 'cancelled', reasonCode: 'plan-removed', finishedAt: now })
-      .where(and(eq(runs.taskId, schedule.id), eq(runs.status, 'queued'), isNotNull(runs.planRevision)))
-      .run()
+    removePaPlanTx(tx, schedule, plan, now)
     return
   }
   if (input.action === 'pause') {

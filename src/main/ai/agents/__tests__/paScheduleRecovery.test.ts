@@ -3,12 +3,14 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { agentWorkspaceHandlers } from '@data/api/handlers/agentWorkspaces'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { assertWorkspacePlanTargetsTx, retireWorkspacePlansTx } from '@data/services/assistantWorkspacePlans'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
@@ -98,8 +100,95 @@ describe('managed schedule recovery', () => {
       })
     const find = (id: string) => jobScheduleService.getById(id)!
     const audit = (id: string) => dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.taskId, id)).all()
-    return { clock, local, make, state, find, audit }
+    return { clock, local, make, state, find, audit, workspaceId }
   }
+
+  it('shows the schedules affected by deleting a workspace, excluding previously removed plans', async () => {
+    const { make, workspaceId } = managedFixture()
+    const once = { kind: 'once', at: saturday } as const
+    make('targets this project', once, saturday)
+    const removed = make('removed', once, saturday)
+    dbh.db.transaction((tx) =>
+      changePaScheduleTx(tx, { id: removed.id, expectedRevision: 1, action: 'remove' }, () => true, friday)
+    )
+    await expect(
+      agentWorkspaceHandlers['/agent-workspaces/:workspaceId/references'].GET({ params: { workspaceId } })
+    ).resolves.toMatchObject({ personalAssistant: { hasProject: true, workCount: 0, planCount: 1 } })
+  })
+
+  it('does not cancel a running global turn when deleting its project, and closes only affected runs after drain', () => {
+    const { make, workspaceId, find, audit, local } = managedFixture()
+    const global = pa.ensureGlobal()
+    const trigger = { kind: 'once', at: saturday } as const
+    const localPlan = make('work-owned reminder', trigger, saturday)
+    const globalPlan = make('coordinate on global', trigger, saturday)
+    const other = make('unrelated', trigger, saturday)
+    const update = (id: string, plan: PaPlan) => jobScheduleService.setMetadataTx(dbh.db, id, { paPlan: plan })
+    update(localPlan.id, {
+      ...localPlan.plan,
+      owner: 'work',
+      ownerSessionId: local.mainSessionId,
+      execution: 'remind',
+      targetSessionId: undefined,
+      targetWorkspaceId: undefined,
+      targetAgentId: undefined
+    })
+    update(globalPlan.id, {
+      ...globalPlan.plan,
+      owner: 'project',
+      workspaceId,
+      ownerSessionId: local.mainSessionId,
+      targetWorkspaceId: undefined,
+      targetSessionId: global.mainSessionId,
+      targetAgentId: global.agentId
+    })
+    update(other.id, {
+      ...other.plan,
+      targetWorkspaceId: undefined,
+      targetSessionId: global.mainSessionId,
+      targetAgentId: global.agentId
+    })
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        {
+          id: 'future',
+          taskId: localPlan.id,
+          agentId: global.agentId,
+          trigger: 'schedule',
+          status: 'queued',
+          scheduledAt: saturday,
+          planRevision: 1,
+          targetSessionId: global.mainSessionId
+        },
+        {
+          id: 'busy',
+          taskId: globalPlan.id,
+          agentId: global.agentId,
+          trigger: 'schedule',
+          status: 'running',
+          scheduledAt: friday,
+          planRevision: 1,
+          targetSessionId: global.mainSessionId
+        }
+      ])
+      .run()
+    expect(() => assertWorkspacePlanTargetsTx(dbh.db, workspaceId)).toThrow(
+      expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+    )
+    expect(audit(globalPlan.id)[0].status).toBe('running')
+    agentTaskRunService.finishManagedRunTx(dbh.db, audit(globalPlan.id)[0], 'completed')
+    const removed = dbh.db.transaction((tx) => {
+      assertWorkspacePlanTargetsTx(tx, workspaceId)
+      return retireWorkspacePlansTx(tx, workspaceId)
+    })
+    expect(removed.sort()).toEqual([localPlan.id, globalPlan.id].sort())
+    expect(audit(localPlan.id)).toMatchObject([{ status: 'cancelled', reasonCode: 'plan-removed' }])
+    expect(audit(globalPlan.id)[0].status).toBe('completed')
+    expect(find(other.id).enabled).toBe(true)
+    expect(recoverPaSchedule(find(localPlan.id), monday)).toBe(false)
+    expect(recoverPaSchedule(find(globalPlan.id), monday)).toBe(false)
+  })
 
   it('accounts for two missed Shanghai daily occurrences and the expired weekend once without jobs', () => {
     const { clock, make, state, find, audit } = managedFixture()

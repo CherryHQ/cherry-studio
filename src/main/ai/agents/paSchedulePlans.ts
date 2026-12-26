@@ -215,9 +215,9 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
       !existing &&
       project !== undefined &&
       input.workspaceId === project &&
-      ((input.owner === 'project' && !fixedCoordinator) || (input.execution === 'coordinate' && !input.target)) &&
-      readProjectTx(tx, project).scope.binding === 'unbound'
-        ? pa.ensureProjectCoordinatorTx(tx, project)
+      ((input.owner === 'project' && !fixedCoordinator) ||
+        (input.execution === 'coordinate' && !input.target && readProjectTx(tx, project).scope.binding === 'unbound'))
+        ? pa.ensureProjectCoordinatorTx(tx, project).notifyCreated
         : undefined
     const { ownerWorkRevision, ...owners } = resolveOwnersTx(tx, origin, input, selected)
     if (existing) {

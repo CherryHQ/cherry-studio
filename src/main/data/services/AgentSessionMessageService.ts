@@ -23,6 +23,7 @@ import {
   type SQL,
   sql
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/sqlite-core'
 import { chunk } from 'es-toolkit'
 import { v4 as uuidv4, v7 as uuidv7, validate as isUuid } from 'uuid'
 
@@ -53,6 +54,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { assistantWorkTable, assistantAssignmentTable } from '@data/db/schemas/personalAssistant'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -876,6 +878,7 @@ function coordinatedTerminalResultData(
 function stripAssistantMetadata(data: AgentSessionMessageRow['data']) {
   delete data.paInput
   delete data.paReminder
+  delete data.retiredWorkOutcome
   delete data.paCorrected
   delete data.paHistorical
   delete data.coordinatorArtifacts
@@ -884,6 +887,7 @@ function stripAssistantMetadata(data: AgentSessionMessageRow['data']) {
 function retainAssistantMetadata(data: AgentSessionMessageRow['data'], stored: AgentSessionMessageRow['data']) {
   if (stored.paInput) data.paInput = stored.paInput
   if (stored.paReminder !== undefined) data.paReminder = stored.paReminder
+  if (stored.retiredWorkOutcome) data.retiredWorkOutcome = stored.retiredWorkOutcome
   if (stored.paCorrected) data.paCorrected = true
   if (stored.paHistorical) data.paHistorical = stored.paHistorical
   if (stored.coordinatorArtifacts) data.coordinatorArtifacts = stored.coordinatorArtifacts
@@ -6436,6 +6440,72 @@ export class AgentSessionMessageService {
       agentTaskRunService.notifyRunChange(failed.scheduledRun.taskId, failed.scheduledRun.runId, 'projection')
     }
     return failed.result
+  }
+
+  /** A receipt can outlive its worker. Preserve the execution outcome, not the later outcome of reading the receipt. */
+  retireWorkspaceReceiptsTx(tx: DbOrTx, workspaceId: string): void {
+    const global = personalAssistantService.getGlobalBindingTx(tx, 'empty')
+    if (!global) return
+    const receipt = sessionMessagesTable
+    const request = alias(sessionMessagesTable, 'retiring_request')
+    const rows = tx
+      .select({
+        id: receipt.id,
+        status: receipt.deliveryStatus,
+        result: receipt.delivery,
+        original: request.delivery,
+        assignment: assistantAssignmentTable.outcome,
+        finalId: assistantAssignmentTable.finalDeliveryId
+      })
+      .from(assistantWorkTable)
+      .innerJoin(
+        request,
+        and(eq(request.id, assistantWorkTable.deliveryId), eq(request.sessionId, assistantWorkTable.sessionId))
+      )
+      .innerJoin(
+        receipt,
+        and(
+          eq(receipt.deliveryInReplyTo, request.id),
+          eq(receipt.deliverySenderSessionId, request.sessionId),
+          eq(receipt.sessionId, assistantWorkTable.ownerSessionId),
+          coordinatedDeliverySql(receipt.delivery)
+        )
+      )
+      .leftJoin(assistantAssignmentTable, eq(assistantAssignmentTable.deliveryId, request.id))
+      .where(
+        and(
+          eq(assistantWorkTable.workspaceId, workspaceId),
+          eq(assistantWorkTable.ownerSessionId, global.mainSessionId)
+        )
+      )
+      .all()
+
+    for (const { id, status, result, original, assignment, finalId } of rows) {
+      if (status === 'delivering')
+        throw DataApiErrorFactory.resourceLocked('Workspace', workspaceId, 'a coordinator processing a result')
+      if (
+        !original?.coordinated ||
+        original.sender.sessionId !== global.mainSessionId ||
+        result?.receiver.sessionId !== global.mainSessionId ||
+        result.sender.sessionId !== original.receiver.sessionId ||
+        (result.projectEvent && finalId !== id)
+      )
+        continue
+      const outcome =
+        assignment ??
+        (original.error?.code === 'EXTERNAL_OUTCOME_UNKNOWN'
+          ? null
+          : original.error?.code === 'CANCELLED'
+            ? 'interrupted'
+            : original.outcome)
+      tx.update(receipt)
+        .set({
+          ...(status === 'accepted' && { deliveryStatus: 'consumed' as const }),
+          data: sql`json_set(${receipt.data}, '$.retiredWorkOutcome', ${outcome ?? null})`
+        })
+        .where(eq(receipt.id, id))
+        .run()
+    }
   }
 
   prepareSessionDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {

@@ -25,12 +25,16 @@ export type CreateManagedProject = z.infer<typeof CreateManagedProjectSchema>
 export type EnableProject = z.infer<typeof EnableProjectSchema>
 export const UpdateProjectSchema = z
   .strictObject({
-    expectedRevision: z.int().positive(),
+    expectedRevision: z.int().nonnegative(),
     name: AgentWorkspaceNameSchema.optional(),
     instructions: z.string().optional(),
     state: ProjectStateSchema.optional()
   })
-  .refine(({ name, instructions, state }) => name !== undefined || instructions !== undefined || state !== undefined)
+  .refine(({ expectedRevision, name, instructions, state }) =>
+    expectedRevision === 0
+      ? !!instructions?.trim() && state === undefined
+      : name !== undefined || instructions !== undefined || state !== undefined
+  )
 export type UpdateProject = z.infer<typeof UpdateProjectSchema>
 
 export const ProjectQuerySchema = EnableProjectSchema.partial()

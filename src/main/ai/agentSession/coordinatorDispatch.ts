@@ -233,7 +233,10 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
 
   if (prior) works.verifyTx(tx, prior, origin.sessionId, prior.sessionId)
   const destination = target?.workspaceId ?? input.workspace_id
-  if (destination) assertProjectWorkAllowedTx(tx, destination)
+  if (destination) {
+    agentWorkspaceService.assertNotDeleting(destination)
+    assertProjectWorkAllowedTx(tx, destination)
+  }
   const agentId = target?.agentId ?? input.target_agent_id
   if (agentId && isCoordinatorAgentTx(tx, agentId)) conflict()
   const agent = agentId
@@ -438,6 +441,7 @@ export async function dispatchWork(
         conflict()
 
       if (target.purpose === 'ordinary' || (!existingId && input.target_agent_id)) assertSessionModel(tx, target)
+      agentWorkspaceService.assertNotDeleting(target.workspaceId)
       assertProjectWorkAllowedTx(tx, target.workspaceId)
       if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
       const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)

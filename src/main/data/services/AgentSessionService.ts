@@ -41,7 +41,12 @@ import {
   agentWorkspaceEnvironmentTable
 } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { artifactTable } from '@data/db/schemas/artifact'
-import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import {
+  assistantProjectTable,
+  personalAssistantTable,
+  type AssistantWorkRow,
+  type AssistantAssignmentRow
+} from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -94,6 +99,8 @@ import { createNameComparator } from '@shared/utils/nameOrdering'
 import { ensureAgentSessionRootTx } from './agentSessionMessageTree'
 import { evictAgentWorkbenchTabGroups } from './agentWorkbenchTabGroupsStore'
 import { assertNoOpenAssignmentSessionsTx } from './assistantAssignmentAnchors'
+import { inspectWorkspaceDeletionTx } from './assistantWorkspaceDeletion'
+import { retireWorkspacePlansTx, syncRetiredWorkspacePlans } from './assistantWorkspacePlans'
 import { hasRunningCoordinatedDeliveryTx } from './coordinatedMessageVisibility'
 import {
   deleteImportedHistoryTx,
@@ -547,7 +554,9 @@ export class AgentSessionService {
     let workspaceId: string
     switch (dto.workspace.type) {
       case AGENT_WORKSPACE_TYPE.USER: {
-        const workspace = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true })
+        const workspace = agentWorkspaceService.getRowForSessionTx(tx, dto.workspace.workspaceId, {
+          includeSystem: true
+        })
         if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
           throw DataApiErrorFactory.invalidOperation(
             'create session',
@@ -562,7 +571,9 @@ export class AgentSessionService {
         break
       }
       case 'shared': {
-        workspaceId = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true }).id
+        workspaceId = agentWorkspaceService.getRowForSessionTx(tx, dto.workspace.workspaceId, {
+          includeSystem: true
+        }).id
         break
       }
       default: {
@@ -1114,7 +1125,9 @@ export class AgentSessionService {
               return eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
             }
 
-            const workspace = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true })
+            const workspace = agentWorkspaceService.getRowForSessionTx(tx, dto.workspace.workspaceId, {
+              includeSystem: true
+            })
             if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
               throw DataApiErrorFactory.invalidOperation(
                 'reuse or create session',
@@ -1658,7 +1671,7 @@ export class AgentSessionService {
     this.assertSessionHasNoMessagesTx(tx, id)
 
     if (source.type === AGENT_WORKSPACE_TYPE.USER) {
-      const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
+      const workspace = agentWorkspaceService.getRowForSessionTx(tx, source.workspaceId)
       if (workspace.id === current.session.workspaceId) return
       // Repoint first, then drop the old system workspace so the session FK never dangles.
       tx.update(sessionsTable)
@@ -2151,25 +2164,63 @@ export class AgentSessionService {
     return { deletedIds: result.deletedIds }
   }
 
-  deleteWorkspaceCascadeWithImpact(workspaceId: string): AgentSessionDeletionOutcome {
+  deleteWorkspaceCascadeWithImpact(
+    workspaceId: string,
+    admission?: {
+      sessionIds: readonly string[]
+      closeAssignmentTx: (tx: DbOrTx, work: AssistantWorkRow, assignment: AssistantAssignmentRow) => void
+      deleteAgentTx: (tx: DbOrTx, agentId: string) => void
+    }
+  ): AgentSessionDeletionOutcome {
     const result = application.get('DbService').withWriteTx((tx) => {
       agentWorkspaceService.getRowByIdTx(tx, workspaceId)
-      agentWorkspaceService.assertWorkspaceNotProjectTx(tx, workspaceId)
+      const { ids: sessionIds, project, open } = inspectWorkspaceDeletionTx(tx, workspaceId)
+      if (admission) {
+        if (
+          sessionIds.length !== admission.sessionIds.length ||
+          sessionIds.some((id, i) => id !== admission.sessionIds[i])
+        )
+          throw DataApiErrorFactory.conflict('The workspace session list has changed.', 'Workspace')
+      } else {
+        agentWorkspaceService.assertWorkspaceNotProjectTx(tx, workspaceId)
+        this.assertUnmanagedSessionsTx(tx, sessionIds)
+      }
+      const retiredPlans = retireWorkspacePlansTx(tx, workspaceId)
+      if (admission) {
+        for (const { work, assignment } of open) admission.closeAssignmentTx(tx, work, assignment)
+      }
       const channelReferences = agentChannelService.resetWorkspaceReferencesTx(tx, workspaceId)
       const taskReferences = getDataService('AgentTaskService').resetWorkspaceReferencesTx(tx, workspaceId)
       const taskScheduleIds = this.getTaskScheduleIdsForWorkspaceTx(tx, workspaceId)
-      const sessionIds = tx
-        .select({ id: sessionsTable.id })
-        .from(sessionsTable)
-        .where(eq(sessionsTable.workspaceId, workspaceId))
-        .all()
-        .map((session) => session.id)
-      const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(tx, sessionIds)
+      const messages = getDataService('AgentSessionMessageService')
+      const deliveryResults = messages.prepareSessionDeletionTx(tx, sessionIds)
+      messages.retireWorkspaceReceiptsTx(tx, workspaceId)
       const touchedRunReports = this.linkedToRunsTx(tx, sessionIds)
-      const deletedIds = this.deleteByWorkspaceTx(tx, workspaceId)
+      if (project) tx.delete(assistantProjectTable).where(eq(assistantProjectTable.workspaceId, workspaceId)).run()
+      tx.delete(sessionsTable).where(eq(sessionsTable.workspaceId, workspaceId)).run()
+      deleteImportedHistoryTx(tx, sessionIds)
+      pinService.purgeForEntitiesTx(tx, 'session', sessionIds)
+      pluginStorageService.purgeForEntitiesTx(tx, 'session', sessionIds)
+      if (project?.agentId && admission) admission.deleteAgentTx(tx, project.agentId)
       agentWorkspaceService.deleteByIdTx(tx, workspaceId)
-      return { deletedIds, taskScheduleIds, channelReferences, taskReferences, deliveryResults, touchedRunReports }
+      return {
+        deletedIds: sessionIds,
+        taskScheduleIds,
+        channelReferences,
+        taskReferences,
+        deliveryResults,
+        touchedRunReports,
+        retiredPlans
+      }
     })
+    syncRetiredWorkspacePlans(result.retiredPlans)
+    notifyDataApiDataChange([
+      { endpoint: '/pa/scopes', kind: 'membership' },
+      { endpoint: '/pa/scopes/binding-status' },
+      { endpoint: '/pa/conversation' },
+      { endpoint: '/pa/works', kind: 'membership' },
+      { endpoint: '/pa/works/:id' }
+    ])
     publishTaskReadModelChanges([...result.taskScheduleIds, ...result.taskReferences.map((task) => task.id)])
     this.notifyReadModelChange(result.deletedIds, 'membership', undefined, {
       touchedRunReports: result.touchedRunReports
@@ -2186,28 +2237,9 @@ export class AgentSessionService {
     return {
       deletedIds: result.deletedIds,
       taskScheduleIds: result.taskScheduleIds,
-      deliveryResults: result.deliveryResults
+      // Retired coordinator receipts are history. Only ordinary callers need a delivery wake-up.
+      deliveryResults: result.deliveryResults.filter((result) => !result.delivery?.coordinated)
     }
-  }
-
-  deleteByWorkspaceTx(tx: DbOrTx, workspaceId: string): string[] {
-    const workspaceSessionIds = tx
-      .select({ id: sessionsTable.id })
-      .from(sessionsTable)
-      .where(eq(sessionsTable.workspaceId, workspaceId))
-      .all()
-      .map((session) => session.id)
-    if (workspaceSessionIds.length === 0) return []
-
-    // Collect pre-delete session IDs and descendants before DELETE because FK cascades can omit child rows from RETURNING.
-    const descendantIds = this.collectDescendantSessionIdsTx(tx, workspaceSessionIds)
-    const allSessionIds = Array.from(new Set([...workspaceSessionIds, ...descendantIds]))
-    this.assertUnmanagedSessionsTx(tx, allSessionIds)
-    tx.delete(sessionsTable).where(eq(sessionsTable.workspaceId, workspaceId)).run()
-    deleteImportedHistoryTx(tx, allSessionIds)
-    pinService.purgeForEntitiesTx(tx, 'session', allSessionIds)
-    pluginStorageService.purgeForEntitiesTx(tx, 'session', allSessionIds)
-    return allSessionIds
   }
 
   deleteByAgentId(agentId: string, options: { permanent?: boolean } = {}): DeleteAgentSessionsResult {

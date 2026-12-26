@@ -139,22 +139,34 @@ class PersonalAssistantService {
     return readProjectTx(application.get('DbService').getDb(), workspaceId).scope
   }
 
+  private insertProjectTx(tx: DbOrTx, workspaceId: string, instructions?: string) {
+    workspaces.getRowByIdTx(tx, workspaceId)
+    workspaces.assertNotDeleting(workspaceId)
+    return (
+      tx
+        .insert(projects)
+        .values({ workspaceId, instructions })
+        .onConflictDoNothing({ target: projects.workspaceId })
+        .run().changes > 0
+    )
+  }
+
+  private notifyProjectCreated(effects: DataApiDataChangeEffect[] = []) {
+    notifyDataApiDataChange([
+      { endpoint: '/pa/scopes', kind: 'membership' },
+      { endpoint: '/pa/conversation' },
+      { endpoint: '/pa/works', kind: 'membership' },
+      { endpoint: '/pa/works/:id' },
+      ...effects
+    ])
+  }
+
   enableProject({ workspaceId }: EnableProject): ProjectScope {
     const result = application.get('DbService').withWriteTx((tx) => {
-      workspaces.getRowByIdTx(tx, workspaceId)
-      workspaces.assertWorkspaceCanEnableProject(workspaceId)
-      const created =
-        tx.insert(projects).values({ workspaceId }).onConflictDoNothing({ target: projects.workspaceId }).run()
-          .changes > 0
+      const created = this.insertProjectTx(tx, workspaceId)
       return { created, scope: readProjectTx(tx, workspaceId).scope }
     })
-    if (result.created)
-      notifyDataApiDataChange([
-        { endpoint: '/pa/scopes', kind: 'membership' },
-        { endpoint: '/pa/conversation' },
-        { endpoint: '/pa/works', kind: 'membership' },
-        { endpoint: '/pa/works/:id' }
-      ])
+    if (result.created) this.notifyProjectCreated()
     return result.scope
   }
 
@@ -167,8 +179,21 @@ class PersonalAssistantService {
   }
 
   updateProject(workspaceId: string, input: UpdateProject): ProjectScope {
+    if (input.expectedRevision === 0) {
+      const { scope, effects } = application.get('DbService').withWriteTx((tx) => {
+        if (!input.instructions?.trim() || input.state !== undefined)
+          throw DataApiErrorFactory.validation({ instructions: ['Provide instructions to create a project.'] })
+        if (!this.insertProjectTx(tx, workspaceId, input.instructions))
+          throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
+        const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
+        return { scope: readProjectTx(tx, workspaceId).scope, effects: update?.effects }
+      })
+      this.notifyProjectCreated(effects)
+      return scope
+    }
     const jobs = application.getExisting('AgentJobsService')
     const { scope, update, resumed, scheduleIds } = application.get('DbService').withWriteTx((tx) => {
+      workspaces.assertNotDeleting(workspaceId)
       const current = readProjectTx(tx, workspaceId)
       if (input.expectedRevision !== current.revision)
         throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
@@ -251,10 +276,18 @@ class PersonalAssistantService {
     return this.ensureCoordinator(workspaceId)
   }
 
-  /** The plan writer provisions the same M2 identity in its own transaction. */
+  /** Provision only inside the accepting assignment or plan transaction. */
   ensureProjectCoordinatorTx(tx: DbOrTx, workspaceId: string) {
+    const created = this.insertProjectTx(tx, workspaceId)
+    assertProjectWorkAllowedTx(tx, workspaceId)
     const result = this.ensureCoordinatorTx(tx, workspaceId)
-    return () => this.notifyCoordinatorCreated(result, workspaceId)
+    return {
+      binding: result.binding,
+      notifyCreated: () => {
+        this.notifyCoordinatorCreated(result, created ? undefined : workspaceId)
+        if (created) this.notifyProjectCreated()
+      }
+    }
   }
 
   private ensureCoordinator(workspaceId?: string): PersonalAssistantBinding {
@@ -273,13 +306,13 @@ class PersonalAssistantService {
       const existing = this.getGlobalBindingTx(tx)
       if (existing) return { binding: existing }
     } else {
+      workspaces.assertNotDeleting(workspaceId)
       const project = readProjectTx(tx, workspaceId)
       if (project.scope.binding === 'needs_repair')
         throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Project')
       if (project.agentId && project.mainSessionId)
         return { binding: { agentId: project.agentId, mainSessionId: project.mainSessionId } }
       if (project.state !== 'active') throw DataApiErrorFactory.resourceLocked('Project', workspaceId, project.state)
-      workspaces.assertWorkspaceCanEnableProject(workspaceId)
     }
     const { agent } = agentService.ensureBuiltinAgentTx(tx, ensureInput, { createScopedIdentity: true })
     const mainSessionId = uuidv4()

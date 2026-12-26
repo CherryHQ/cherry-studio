@@ -123,6 +123,22 @@ function receiptTx(tx: DbOrTx, work: AssistantWorkRow) {
     .get()
 }
 
+// The deleted session cannot authorize new work. Only its persisted receipt can describe an earlier delivery.
+function retiredReceiptTx(tx: DbOrTx, work: AssistantWorkRow) {
+  return tx
+    .select({ id: messages.id, data: messages.data })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.sessionId, work.ownerSessionId),
+        eq(messages.deliveryInReplyTo, work.deliveryId),
+        eq(messages.deliverySenderSessionId, work.sessionId),
+        sql`json_type(${messages.data}, '$.retiredWorkOutcome') = 'text'`
+      )
+    )
+    .get()
+}
+
 function verifiedReceiptTx(tx: DbOrTx, work: AssistantWorkRow) {
   const receipt = receiptTx(tx, work)
   if (!receipt) return
@@ -262,6 +278,10 @@ function currentCardTx(tx: DbOrTx, facts: WorkFacts, projectId?: string | null):
     }
   } catch (error) {
     if (!isDataApiError(error)) throw error
+    const outcome = retiredReceiptTx(tx, work)?.data.retiredWorkOutcome
+    if (outcome === 'success') card.status = 'completed'
+    else if (outcome === 'cancelled' || outcome === 'interrupted') card.status = 'cancelled'
+    else if (outcome === 'failed') card.status = 'failed'
     return { ...card, blocker: 'unavailable' }
   }
 }
@@ -595,6 +615,12 @@ class AssistantPublicationService {
       }
       entries.push(entry)
     }
+    const retiredDelivery = memoize((id: string) => {
+      const target = works.byDeliveryTx(tx, id)
+      if (target?.ownerSessionId !== sessionId) return
+      const receipt = retiredReceiptTx(tx, target)
+      return receipt ? { target, receipt } : undefined
+    })
     let group: { sourceId: string; first: AssistantEntry } | undefined
     for (const row of declared) {
       const { id, kind, text, workRef, revision, sourceId, genUi, navigation } = row
@@ -604,13 +630,20 @@ class AssistantPublicationService {
         return member?.ownerSessionId === sessionId ? [member] : []
       }) ?? [{ workRef, revision }]
       const attachments = (row.files ?? []).flatMap(({ fileEntryId: fid, deliveryId }) => {
-        const admitted =
+        let admitted =
           (!deliveryId && ownsFile(sourceId, fid)) ||
           work.some(
             (card) =>
               attached.some((m) => card.workRef === m.workRef && card.revision === m.revision) &&
               card.artifacts.some((a) => a.fileEntryId === fid)
           )
+        if (!admitted && deliveryId) {
+          const retired = retiredDelivery(deliveryId)
+          admitted =
+            !!retired &&
+            attached.some((m) => m.workRef === retired.target.workRef && m.revision === retired.target.revision) &&
+            hasMaterialFileRefTx(tx, retired.receipt.id, fid)
+        }
         const f = admitted && fileTx(tx, fid)
         return f ? [f] : []
       })

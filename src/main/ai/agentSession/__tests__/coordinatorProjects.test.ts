@@ -67,6 +67,50 @@ describe('project scopes', () => {
 
   const create = (name = 'Team') => createManagedProject({ name, operationKey: randomUUID() })
 
+  it('discovers an ordinary workspace and creates one coordinator only on approved admission', async () => {
+    const origin = seedCoordinatorTurn(dbh.db).next('first', 'Prepare reports.')
+    const workspace = workspaces.findOrCreateByPath(root)
+    const tools = createCoordinatorTools()
+    const signal = new AbortController().signal
+    const result = await tools.find((t) => t.name === 'list_work')!.execute(origin, {}, signal)
+    expect(JSON.parse(result.output).workspaces).toContainEqual(expect.objectContaining({ workspace_id: workspace.id }))
+    const tool = tools.find((t) => t.name === 'coordinate_project')!
+    const args = { title: 'Reports', workspace_id: workspace.id, acceptance: 'Include risks.' }
+    const view = tool.describeApproval!(origin, args)
+    expect(pa.listProjects()).toEqual([])
+    const [first, replay] = await Promise.all([
+      tool.execute(origin, args, signal, view.identity),
+      tool.execute(origin, args, signal, view.identity)
+    ])
+    expect(first.isError, first.output).toBeFalsy()
+    expect(replay.output).toBe(first.output)
+    expect(pa.listProjects()).toMatchObject([{ workspaceId: workspace.id, binding: 'bound', revision: 1 }])
+    const session = pa.getScopeBindingTx(dbh.db, workspace.id)!.mainSessionId
+    expect(messages.listAcceptedSessionDeliveries(session)).toHaveLength(1)
+  })
+
+  it('creates settings only for a first instruction save and rejects stale overwrites', async () => {
+    const { id: workspaceId } = workspaces.findOrCreateByPath(root)
+    const save = (instructions: string, name?: string) =>
+      handlers['/pa/projects/:workspaceId'].PUT({
+        params: { workspaceId },
+        body: { expectedRevision: 0, instructions, name }
+      })
+    await expect(save('  ', 'Unwanted')).rejects.toThrow()
+    expect(pa.listProjects()).toEqual([])
+    const first = await save('Keep citations.', 'Research')
+    expect(first).toMatchObject({
+      workspaceId,
+      name: 'Research',
+      revision: 1,
+      binding: 'unbound',
+      instructions: 'Keep citations.'
+    })
+    await expect(save('Changed.', 'Stale')).rejects.toMatchObject({ code: ErrorCode.CONFLICT })
+    expect(pa.listProjects()).toEqual([first])
+    expect(dbh.db.select().from(agentSessionTable).all()).toEqual([])
+  })
+
   it('refreshes project order across windows for single and batched workspace moves without rewriting settings', () => {
     const a = create('A')
     const b = create('B')
@@ -189,6 +233,7 @@ describe('project scopes', () => {
     expect(publications.work(third.workRef).title).toBe('Write')
     expect(publications.work(first.workRef).workspaceId).toBeUndefined()
     expect(publications.work(first.workRef).title).toContain('Private salary.')
+    expect(pa.listProjects()).toEqual([])
     pa.enableProject({ workspaceId: workdir.id })
     const summary = readProjectBrief(turn, workdir.id)
     expect(summary.map((card) => card.title)).toEqual(['Write report.', 'Write report.', 'Write report.'])

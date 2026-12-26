@@ -339,9 +339,14 @@ export class AgentSessionDeliveryService extends BaseService {
     }
   }
 
+  // A terminal event can kick the next delivery while deletion waits for the topic lock to drain.
+  private deletingSession(sessionId: string): boolean {
+    return application.getExisting('AgentLifecycleService')?.isDeletingWorkspaceSession(sessionId) === true
+  }
+
   private async runSessionQueue(sessionId: string): Promise<void> {
     let revalidatedRequestId: string | undefined
-    while (!this.isShuttingDown && !this.isWriteQuiesced) {
+    while (!this.isShuttingDown && !this.isWriteQuiesced && !this.deletingSession(sessionId)) {
       const manager = application.get('AiStreamManager')
       const runtime = application.get('AgentSessionRuntimeService')
       if (manager.isWriteQuiesced) {
@@ -353,21 +358,24 @@ export class AgentSessionDeliveryService extends BaseService {
         if (!runtime.isSessionBusy(sessionId) && !manager.hasLiveStream(buildAgentSessionTopicId(sessionId))) {
           await registerDueForScheduleTarget(sessionId)
         }
+        if (this.deletingSession(sessionId)) return
         settleReadyPaReminder(sessionId)
         flushScheduledPublications(sessionId)
       }
-      if (await this.reconcileCompletedDelivery(sessionId)) return
+      if ((await this.reconcileCompletedDelivery(sessionId)) || this.deletingSession(sessionId)) return
       const subscriber = new AgentSessionDeliverySubscriber(sessionId)
       if (schedulesReady) {
         const canReplay = (tx: DbOrTx) =>
           !this.isShuttingDown &&
           !this.isWriteQuiesced &&
           !manager.isWriteQuiesced &&
+          !this.deletingSession(sessionId) &&
           !coordinatorService.hasPriorityUserTx(tx, sessionId)
         if (await reconcileManagedScheduleTurn(sessionId, subscriber, canReplay)) return
         if (await reconcileOwnerScheduleWake(sessionId, subscriber, canReplay)) return
+        if (this.deletingSession(sessionId)) return
       }
-      if (await coordinatorService.recover(sessionId, subscriber)) return
+      if ((await coordinatorService.recover(sessionId, subscriber)) || this.deletingSession(sessionId)) return
       const db = application.get('DbService').getDb()
       const next = this.nextAcceptedDeliveryTx(db, sessionId)
       const choice = coordinatorService.nextBackgroundInputTx(db, sessionId, next)
@@ -378,7 +386,13 @@ export class AgentSessionDeliveryService extends BaseService {
           runId: choice.ref,
           subscriber: new AgentSessionDeliverySubscriber(choice.ref),
           stillNext: (tx) => {
-            if (this.isShuttingDown || this.isWriteQuiesced || manager.isWriteQuiesced) return false
+            if (
+              this.isShuttingDown ||
+              this.isWriteQuiesced ||
+              manager.isWriteQuiesced ||
+              this.deletingSession(sessionId)
+            )
+              return false
             const current = coordinatorService.nextBackgroundInputTx(
               tx,
               sessionId,
@@ -430,21 +444,25 @@ export class AgentSessionDeliveryService extends BaseService {
     const topicId = buildAgentSessionTopicId(message.sessionId)
     let outcome: 'blocked' | 'started' | 'settled' | 'revalidate' | 'stale' = 'stale'
 
+    const canDispatch = () => {
+      if (this.deletingSession(message.sessionId)) return false
+      if (this.isShuttingDown || this.isWriteQuiesced || manager.isWriteQuiesced) {
+        this.suppressedSessionIds.add(message.sessionId)
+        return false
+      }
+      return (
+        !manager.hasLiveStream(topicId) &&
+        !runtime.isSessionBusy(message.sessionId) &&
+        !this.hasRunnableComposerFollowups(message.sessionId)
+      )
+    }
+
     await manager.withDispatchLock(topicId, async () => {
       // The idle kick lands mid-dispatch; admitting before it settles evicts the stream and skips
       // its terminal lifecycle (see startAgentSessionRun).
       await manager.whenTerminalDispatchSettled(topicId)
 
-      if (this.isShuttingDown || this.isWriteQuiesced || manager.isWriteQuiesced) {
-        this.suppressedSessionIds.add(message.sessionId)
-        outcome = 'blocked'
-        return
-      }
-      if (
-        manager.hasLiveStream(topicId) ||
-        runtime.isSessionBusy(message.sessionId) ||
-        this.hasRunnableComposerFollowups(message.sessionId)
-      ) {
+      if (!canDispatch()) {
         outcome = 'blocked'
         return
       }
@@ -492,16 +510,7 @@ export class AgentSessionDeliveryService extends BaseService {
 
       // Validation crosses an async boundary. Backup pause, lifecycle stop, or another writer may
       // have changed admission state while the driver was validating the target.
-      if (this.isShuttingDown || this.isWriteQuiesced || manager.isWriteQuiesced) {
-        this.suppressedSessionIds.add(message.sessionId)
-        outcome = 'blocked'
-        return
-      }
-      if (
-        manager.hasLiveStream(topicId) ||
-        runtime.isSessionBusy(message.sessionId) ||
-        this.hasRunnableComposerFollowups(message.sessionId)
-      ) {
+      if (!canDispatch()) {
         outcome = 'blocked'
         return
       }
@@ -525,16 +534,7 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'settled'
         return
       }
-      if (this.isShuttingDown || this.isWriteQuiesced || manager.isWriteQuiesced) {
-        this.suppressedSessionIds.add(message.sessionId)
-        outcome = 'blocked'
-        return
-      }
-      if (
-        manager.hasLiveStream(topicId) ||
-        runtime.isSessionBusy(message.sessionId) ||
-        this.hasRunnableComposerFollowups(message.sessionId)
-      ) {
+      if (!canDispatch()) {
         outcome = 'blocked'
         return
       }

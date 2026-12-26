@@ -400,6 +400,14 @@ export function closeExpiredScheduleAssignmentTx(
   })
 }
 
+export function closeWorkspaceAssignmentTx(tx: DbOrTx, work: AssistantWorkRow, assignment: AssistantAssignmentRow) {
+  reportTx(tx, work, assignment, work.deliveryId, work.deliveryId, {
+    final: true,
+    outcome: 'cancelled',
+    message: 'The workspace was deleted before the project assignment finished.'
+  })
+}
+
 export function closeCancelledAssignment(origin: TrustedTurn, work: AssistantWorkRow) {
   const report = application.get('DbService').withWriteTx((tx) => {
     assertCoordinatorTurn(origin, { interactiveOnly: true })
