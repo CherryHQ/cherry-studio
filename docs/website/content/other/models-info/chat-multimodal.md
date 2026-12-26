@@ -4,7 +4,7 @@
 
 上下文长度与最大输出以 K / M 缩写并四舍五入（1K 约为 1,000～1,024 tokens，1M 约为 100 万 tokens），例如 131,072 与 128,000 均写作 128K。悬停可查看完整数值，精确限制请以模型服务商为准。
 
-> **数据更新时间**: 2026-12-16 18:47:19 UTC / 2026-12-17 02:47:19 CST (北京时间)
+> **数据更新时间**: 2026-12-24 15:34:04 UTC / 2026-12-24 23:34:04 CST (北京时间)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:函数调用,推理,识图,语音识别,视频理解,结构化输出,文件输入,电脑操作,文件检索;in:5:文本输入=文本,图片输入=图片,音频输入=音频,视频输入=视频">
 
@@ -83,11 +83,13 @@
 | Claude Opus 5 (Fast)<br><code>claude-opus-5-fast</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 函数调用、推理、识图、文件输入 | 文本、图片 | 文本 |
 | Claude Opus 5.5<br><code>claude-opus-5-5</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 推理、函数调用、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Claude Opus 5.5 (Fast)<br><code>claude-opus-5-5-fast</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 函数调用、推理、识图、文件输入 | 文本、图片 | 文本 |
+| Claude Opus 5.6<br><code>claude-opus-5-6</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 推理、函数调用、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Claude Sonnet 4<br><code>claude-sonnet-4</code> | anthropic | <span title="200,000">200K</span> | <span title="64,000">64K</span> | 函数调用、推理、识图、文件输入 | 文本、图片 | 文本 |
 | Claude Sonnet 4.5<br><code>claude-sonnet-4-5</code> | anthropic | <span title="1,000,000">1M</span> | <span title="64,000">64K</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Claude Sonnet 4.6<br><code>claude-sonnet-4-6</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Claude Sonnet 5<br><code>claude-sonnet-5</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Claude Sonnet 5.5<br><code>claude-sonnet-5-5</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 推理、函数调用、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
+| Claude Sonnet 5.6<br><code>claude-sonnet-5-6</code> | anthropic | <span title="1,000,000">1M</span> | <span title="128,000">128K</span> | 推理、函数调用、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Baidu: ERNIE 4.5 VL 424B A47B <br><code>ernie-4-5-vl-424b-a47b</code> | baidu | <span title="123,000">123K</span> | - | 推理、识图 | 文本、图片 | 文本 |
 | ERNIE 4.5 Turbo VL<br><code>ernie-4-5-turbo-vl</code> | baidu | <span title="32,768">32K</span> | - | 函数调用、识图 | 文本、图片 | - |
 | ERNIE 4.5 VL A3B<br><code>ernie-4-5-vl-a3b</code> | baidu | <span title="32,768">32K</span> | - | 推理、识图 | 文本、图片 | - |
@@ -148,6 +150,7 @@
 | Gemini 4 Neon (Fast)<br><code>gemini-4-neon-fast</code> | google | <span title="1,000,000">1M</span> | <span title="65,536">64K</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Gemini Flash Latest<br><code>gemini-flash-latest</code> | google | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | 函数调用、推理、识图、语音识别、视频理解、结构化输出、文件输入 | 文本、图片、音频、视频 | 文本 |
 | Gemini Flash-Lite Latest<br><code>gemini-flash-lite-latest</code> | google | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | 函数调用、推理、识图、语音识别、视频理解、结构化输出、文件输入 | 文本、图片、音频、视频 | 文本 |
+| Gemini Helium<br><code>gemini-helium</code> | google | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | 推理、函数调用、识图、语音识别、视频理解、结构化输出、文件输入 | 文本、图片、音频、视频 | 文本 |
 | Gemini Pro Latest<br><code>gemini-pro-latest</code> | google | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | 函数调用、推理、识图、语音识别、视频理解、结构化输出、文件输入 | 文本、图片、音频、视频 | 文本 |
 | Gemma 3 12B IT<br><code>gemma-3-12b-it</code> | google | <span title="131,072">128K</span> | <span title="8,192">8K</span> | 函数调用、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Gemma 3 27B IT<br><code>gemma-3-27b-it</code> | google | <span title="131,072">128K</span> | <span title="8,192">8K</span> | 函数调用、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
@@ -223,6 +226,7 @@
 | Kimi K3.1 Pro Highspeed<br><code>kimi-k3-1-pro-highspeed</code> | moonshot | <span title="1,048,576">1.05M</span> | <span title="1,048,576">1.05M</span> | 推理、函数调用、识图、视频理解、结构化输出 | 文本、图片、视频 | 文本 |
 | Kimi K3.1 Pro Highspeed (US)<br><code>kimi-k3-1</code> | moonshot | <span title="1,048,576">1.05M</span> | <span title="1,048,576">1.05M</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Kimi K3.1 Pro Prime<br><code>kimi-k3-1-pro-prime</code> | moonshot | <span title="1,048,576">1.05M</span> | <span title="1,048,576">1.05M</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
+| Kimi K3.2 Flash<br><code>k3-2-flash</code> | moonshot | <span title="1,048,576">1.05M</span> | - | 推理、函数调用、识图、视频理解 | 文本、图片、视频 | 文本 |
 | MoonshotAI: Kimi Latest<br><code>kimi-latest</code> | moonshot | <span title="1,048,576">1.05M</span> | - | 函数调用、推理、识图、视频理解、结构化输出 | 文本、图片、视频 | 文本 |
 | MoonshotAI: Kimi Pro Latest<br><code>kimi-pro-latest</code> | moonshot | <span title="1,048,576">1.05M</span> | - | 函数调用、推理、识图、视频理解、结构化输出 | 文本、图片、视频 | 文本 |
 | Active Speaker Detection<br><code>active-speaker-detection</code> | nvidia | - | <span title="4,096">4K</span> | 视频理解、文件输入 | 视频 | 文本 |
@@ -324,6 +328,7 @@
 | StepAudio 2.5 Chat<br><code>stepaudio-2-5-chat</code> | stepfun | - | - | 语音识别、文件输入 | 文本、音频 | 文本 |
 | Hunyuan 4<br><code>hy4</code> | tencent | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | 推理、函数调用、结构化输出、识图 | 文本、图片 | 文本 |
 | Hunyuan 4 Flash<br><code>hy4-flash</code> | tencent | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | 推理、函数调用、结构化输出、识图 | 文本、图片 | 文本 |
+| Hunyuan 4.1 Flash<br><code>hy4-1-flash</code> | tencent | <span title="1,048,576">1.05M</span> | - | 推理、函数调用、结构化输出、识图 | 文本、图片 | 文本 |
 | Inkling<br><code>inkling</code> | thinkingmachines | <span title="1,048,576">1.05M</span> | <span title="256,000">256K</span> | 函数调用、推理、识图、结构化输出、文件输入、语音识别 | 文本、图片、音频 | 文本 |
 | Inkling 2 Mini<br><code>inkling-2-mini</code> | thinkingmachines | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
 | Inkling 2 Small<br><code>inkling-2-small</code> | thinkingmachines | <span title="1,048,576">1.05M</span> | <span title="262,144">256K</span> | 函数调用、推理、识图、结构化输出、文件输入 | 文本、图片 | 文本 |
