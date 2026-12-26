@@ -517,7 +517,10 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
           </DialogDescription>
         </DialogHeader>
         {data ? (
-          <ol className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text">
+          <ol
+            tabIndex={lines.length > 0 ? 0 : undefined}
+            aria-label={t('scheduledTasks.process.title')}
+            className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text focus-visible:border-ring">
             {lines.map((line, index) => (
               <li
                 key={index}

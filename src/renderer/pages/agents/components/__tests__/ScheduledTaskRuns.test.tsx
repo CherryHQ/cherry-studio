@@ -295,6 +295,46 @@ it('shows the full retained reply between the tool call and the run error', () =
   expect(items[2]).toHaveClass('wrap-anywhere', 'whitespace-pre-wrap')
 })
 
+it('cycles keyboard focus through the reply and both close buttons for a short task name', async () => {
+  const user = userEvent.setup()
+  const onClose = vi.fn()
+  const taskName = 'QA Single Unbroken Output'
+  const reply = 'x'.repeat(4000) + 'END-OF-REPLY'
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: { steps: [{ kind: 'text', text: reply }], clearsAt: null }
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={run('failed', { taskName, status: 'failed', error: 'Timed out' })} onClose={onClose} />
+    </I18nextProvider>
+  )
+
+  const [close, dismiss] = screen.getAllByRole('button', { name: en['common.close'] })
+  const list = screen.getByRole('list')
+  expect(screen.getByText(taskName)).not.toHaveAttribute('tabindex')
+  expect(close).toHaveFocus()
+  await user.tab()
+  expect(dismiss).toHaveFocus()
+  await user.tab()
+  expect(list).toHaveFocus()
+  expect(list).toHaveAccessibleName(en['scheduledTasks.process.title'])
+  // Native keyboard scrolling and the visible focus border depend on these styles.
+  expect(list).toHaveClass('overflow-y-auto', 'focus-visible:border-ring')
+  await user.tab()
+  expect(close).toHaveFocus()
+
+  await user.tab({ shift: true })
+  expect(list).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(dismiss).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(close).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(list).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
 it('refreshes the run process once when an open running run settles', () => {
   const refetch = vi.fn().mockResolvedValue(undefined)
   MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
@@ -365,13 +405,18 @@ it('reveals the full clipped run process task name on hover and keyboard focus',
   await user.pointer({ target: heading, coords: { clientX: 100, clientY: 100 } })
   await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
   await user.tab({ shift: true })
+  expect(screen.getByRole('list')).toHaveFocus()
+  await user.tab({ shift: true })
   expect(name).toHaveFocus()
   expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
 })
 
-it('keeps a fitting run process task name out of the tab order and skips the tooltip', async () => {
+it('keeps a fitting task name and an empty process out of the tab order', async () => {
   const user = userEvent.setup()
   const item = run('short', { taskName: 'Digest' })
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: { steps: [], clearsAt: null }
+  })
   using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
   using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
   width.mockReturnValue(200)
@@ -384,6 +429,7 @@ it('keeps a fitting run process task name out of the tab order and skips the too
 
   const name = screen.getByText(item.taskName)
   expect(name).not.toHaveAttribute('tabindex')
+  expect(screen.getByRole('list')).not.toHaveAttribute('tabindex')
   await user.hover(name)
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 })
