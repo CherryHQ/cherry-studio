@@ -2770,6 +2770,8 @@
   "library.assistant_catalog.preview_description": "概要",
   "library.assistant_catalog.preview_prompt": "プロンプト",
   "library.assistant_catalog.title": "アシスタントライブラリ",
+  "library.config.agent.field.auto_compact_pct.help": "コンテキスト使用量が自動圧縮ウィンドウのこの割合に達したときに会話を圧縮します。自動圧縮ウィンドウはモデルの全ウィンドウより小さくなります。値が低いほど早く圧縮されます。最大値は 80 です。環境変数で明示的に設定した CLAUDE_AUTOCOMPACT_PCT_OVERRIDE が優先されます。",
+  "library.config.agent.field.auto_compact_pct.label": "自動圧縮のトリガー (%)",
   "library.config.agent.field.description.hint": "このエージェントの用途を識別するのに役立ちます",
   "library.config.agent.field.description.label": "説明",
   "library.config.agent.field.description.placeholder": "このエージェントの目的…",

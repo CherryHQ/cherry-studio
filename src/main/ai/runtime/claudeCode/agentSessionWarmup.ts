@@ -36,6 +36,7 @@ import {
   mergeAgentLoopbackProxyBypass
 } from '@main/services/proxy/agentProxyEnvironment'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
+import { DEFAULT_AUTO_COMPACT_TRIGGER_PCT, normalizeAutoCompactTriggerPct } from '@shared/ai/agentAutoCompact'
 import { EDITABLE_PROMPT_SECTIONS } from '@shared/ai/agentPromptSections'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -439,6 +440,9 @@ async function deriveConnectionConfigFromSnapshot(
   const proxyEnvironmentFingerprint =
     materialized?.proxyEnvironmentFingerprint ?? (await deriveAgentProxyEnvironmentFingerprint(agent, routeFacts))
   const knowledgeBaseIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
+  const autoCompactEnvOverride = typeof agent.configuration?.env_vars?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === 'string'
+  const explicitAutoCompactPct = agent.configuration?.auto_compact_pct
+  const autoCompactOverridden = autoCompactEnvOverride || explicitAutoCompactPct !== undefined
   const rebuildFacts = {
     promptSuggestions: !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled'),
     modelId: uniqueModelId,
@@ -462,7 +466,13 @@ async function deriveConnectionConfigFromSnapshot(
     nativePromptEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,
     // Persistent variable inputs rebuild the connection. Date/time variables intentionally remain
     // connection snapshots instead of invalidating this signature every turn.
-    compactionPercent: materialized ? materialized.compactionPercent : taskCompactionPercent(session),
+    // Rebuild fact: the task compaction percent only matters when no explicit agent value or env
+    // override decides the trigger; otherwise a preference edit would rebuild with an identical env.
+    compactionPercent: autoCompactOverridden
+      ? undefined
+      : materialized
+        ? materialized.compactionPercent
+        : taskCompactionPercent(session),
     taskRunResult: agentTaskRunService.isRunSession(session.id),
     promptUserName: application.get('PreferenceService').get('app.user.name') || 'Unknown Username',
     promptModelName:
@@ -477,6 +487,21 @@ async function deriveConnectionConfigFromSnapshot(
     envVars: Object.entries(agent.configuration?.env_vars ?? {})
       .filter(([key]) => !isAgentProxyEnvironmentKey(key))
       .sort(([a], [b]) => a.localeCompare(b)),
+    // Rebuild fact: the settings builder bakes the auto-compact trigger percentage into the
+    // spawned subprocess env. An explicit `env_vars` entry wins there and `envVars` already
+    // covers it, so report null under an active override - a percentage edit that cannot take
+    // effect must not force a rebuild. Otherwise fingerprint the EFFECTIVE value the builder
+    // resolves: an explicit agent percentage, else the task compaction percentage, else the
+    // default. Fingerprinting the normalized stored value alone would miss an unset -> 80 edit
+    // while the task preference drives a different effective percentage on the warm process.
+    autoCompactPct: autoCompactEnvOverride
+      ? null
+      : explicitAutoCompactPct !== undefined
+        ? normalizeAutoCompactTriggerPct(explicitAutoCompactPct)
+        : contextWindow !== null
+          ? null // A declared window lets the builder translate the inherited task threshold into CLI units.
+          : ((materialized ? materialized.compactionPercent : taskCompactionPercent(session)) ??
+            DEFAULT_AUTO_COMPACT_TRIGGER_PCT),
     proxyEnvironment: proxyEnvironmentFingerprint,
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
