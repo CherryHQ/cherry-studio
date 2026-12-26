@@ -46,12 +46,19 @@ import {
   settingsControlClasses,
   settingsFlatDividerClassName,
   settingsFlatFieldClassName,
-  settingsFlatGroupClassName
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
 } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { isValidProxyUrl } from '@renderer/utils/url'
+import {
+  APPROVAL_IDLE_TIMEOUT_PRESET_MINUTES,
+  normalizeApprovalIdleTimeoutMinutes,
+  normalizeStreamIdleTimeoutMinutes,
+  STREAM_IDLE_TIMEOUT_PRESET_MINUTES
+} from '@shared/ai/streamTimeouts'
 import { CHERRY_CLOUD_AUTO_MODEL_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
@@ -108,6 +115,10 @@ const GeneralSettings: FC = () => {
   const [trayPreferences, setTrayPreferences] = useMultiplePreferences(TRAY_PREFERENCE_KEYS)
   const { enabled: tray, onClose: trayOnClose, onLaunch: launchToTray } = trayPreferences
   const [preventSleepWhenBusy, setPreventSleepWhenBusy] = usePreference('app.power.prevent_sleep_when_busy')
+  const [approvalIdleTimeoutMinutes, setApprovalIdleTimeoutMinutes] = usePreference(
+    'chat.stream.approval_idle_timeout_minutes'
+  )
+  const [streamIdleTimeoutMinutes, setStreamIdleTimeoutMinutes] = usePreference('chat.stream.idle_timeout_minutes')
   const [allowPrivateNetworkFetch, setAllowPrivateNetworkFetch] = usePreference('app.fetch.allow_private_network')
   const [promptSuggestions, setPromptSuggestions] = usePreference('agent.input.suggestions.enabled')
   const [commitAttribution, setCommitAttribution] = usePreference('agent.commit_attribution.enabled')
@@ -193,6 +204,51 @@ const GeneralSettings: FC = () => {
     { value: 'custom', label: t('settings.proxy.mode.custom') },
     { value: 'none', label: t('settings.proxy.mode.none') }
   ]
+
+  const formatTimeoutMinutesLabel = (minutes: number): string => {
+    switch (minutes) {
+      case 0:
+        return t('settings.runtime.timeout.no_timeout')
+      case 30:
+        return t('settings.runtime.timeout.minutes_30')
+      case 60:
+        return t('settings.runtime.timeout.hours_1')
+      case 120:
+        return t('settings.runtime.timeout.hours_2_default')
+      case 240:
+        return t('settings.runtime.timeout.hours_4')
+      case 480:
+        return t('settings.runtime.timeout.hours_8')
+      case 1440:
+        return t('settings.runtime.timeout.hours_24')
+      default:
+        return t('settings.runtime.timeout.custom_minutes', { minutes })
+    }
+  }
+
+  const normalizedApprovalTimeout = normalizeApprovalIdleTimeoutMinutes(approvalIdleTimeoutMinutes)
+  const approvalTimeoutOptions = (
+    APPROVAL_IDLE_TIMEOUT_PRESET_MINUTES.includes(
+      normalizedApprovalTimeout as (typeof APPROVAL_IDLE_TIMEOUT_PRESET_MINUTES)[number]
+    )
+      ? [...APPROVAL_IDLE_TIMEOUT_PRESET_MINUTES]
+      : [normalizedApprovalTimeout, ...APPROVAL_IDLE_TIMEOUT_PRESET_MINUTES]
+  ).map((minutes) => ({
+    value: String(minutes),
+    label: formatTimeoutMinutesLabel(minutes)
+  }))
+
+  const normalizedStreamIdleTimeout = normalizeStreamIdleTimeoutMinutes(streamIdleTimeoutMinutes)
+  const streamIdleTimeoutOptions = (
+    STREAM_IDLE_TIMEOUT_PRESET_MINUTES.includes(
+      normalizedStreamIdleTimeout as (typeof STREAM_IDLE_TIMEOUT_PRESET_MINUTES)[number]
+    )
+      ? [...STREAM_IDLE_TIMEOUT_PRESET_MINUTES]
+      : [normalizedStreamIdleTimeout, ...STREAM_IDLE_TIMEOUT_PRESET_MINUTES]
+  ).map((minutes) => ({
+    value: String(minutes),
+    label: formatTimeoutMinutesLabel(minutes)
+  }))
 
   const updateTray = (isShowTray: boolean) => {
     void setTrayPreferences(
@@ -591,6 +647,70 @@ const GeneralSettings: FC = () => {
             checked={preventSleepWhenBusy}
             onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)}
           />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-general-tool-approval-timeout" className="scroll-mt-6 items-start gap-6">
+          <div className="min-w-0 flex-1">
+            <SettingRowTitle>{t('settings.runtime.approval_timeout.label')}</SettingRowTitle>
+            <SettingDescription className="mt-1.5 leading-5">
+              {t('settings.runtime.approval_timeout.description')}
+            </SettingDescription>
+          </div>
+          <Select
+            value={String(normalizedApprovalTimeout)}
+            onValueChange={(value) => {
+              const parsed = Number.parseInt(value, 10)
+              if (Number.isNaN(parsed)) return
+              void setApprovalIdleTimeoutMinutes(normalizeApprovalIdleTimeoutMinutes(parsed)).catch((error) => {
+                toast.error(formatErrorMessage(error))
+              })
+            }}>
+            <SelectTrigger
+              size="sm"
+              className={cn(settingsFlatFieldClassName, 'shrink-0')}
+              aria-label={t('settings.runtime.approval_timeout.label')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end" className={settingsSelectContentClassName}>
+              {approvalTimeoutOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-general-stream-idle-timeout" className="scroll-mt-6 items-start gap-6">
+          <div className="min-w-0 flex-1">
+            <SettingRowTitle>{t('settings.runtime.stream_idle_timeout.label')}</SettingRowTitle>
+            <SettingDescription className="mt-1.5 leading-5">
+              {t('settings.runtime.stream_idle_timeout.description')}
+            </SettingDescription>
+          </div>
+          <Select
+            value={String(normalizedStreamIdleTimeout)}
+            onValueChange={(value) => {
+              const parsed = Number.parseInt(value, 10)
+              if (Number.isNaN(parsed)) return
+              void setStreamIdleTimeoutMinutes(normalizeStreamIdleTimeoutMinutes(parsed)).catch((error) => {
+                toast.error(formatErrorMessage(error))
+              })
+            }}>
+            <SelectTrigger
+              size="sm"
+              className={cn(settingsFlatFieldClassName, 'shrink-0')}
+              aria-label={t('settings.runtime.stream_idle_timeout.label')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end" className={settingsSelectContentClassName}>
+              {streamIdleTimeoutOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>

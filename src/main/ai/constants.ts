@@ -1,9 +1,9 @@
 export const DEFAULT_TIMEOUT = 30 * 1000 * 60
 
 /**
- * @quirk sse-heartbeat-parse-idle-timeout: Use 120-minute CHAT_STREAM_IDLE_TIMEOUT_MS fallback for chat execution instead of 30-minute DEFAULT_TIMEOUT
+ * @quirk sse-heartbeat-parse-idle-timeout: Use 120-minute CHAT_STREAM_IDLE_TIMEOUT_MS fallback for `chat.stream.idle_timeout_minutes` instead of 30-minute DEFAULT_TIMEOUT
  * @why Provider SSE comment heartbeats are dropped before AI SDK UI chunk emission, so silent reasoning phases exceed a 30-minute chunk-idle bound
- * @revisit Tighten once stream idle detection resets on raw SSE transport activity/heartbeats or user-configurable timeouts ship (#16659)
+ * @revisit Tighten the default once stream idle detection resets on raw SSE transport activity/heartbeats (#16659)
  */
 export const CHAT_STREAM_IDLE_TIMEOUT_MS = 120 * 1000 * 60
 
