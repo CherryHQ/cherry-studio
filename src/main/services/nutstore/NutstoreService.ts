@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import { net } from 'electron'
-import { isNil, partial } from 'es-toolkit/compat'
+import { isNil } from 'es-toolkit/compat'
 import { XMLParser } from 'fast-xml-parser'
 import { type FileStat } from 'webdav'
 
@@ -18,21 +18,27 @@ interface OAuthResponse {
   access_token: string
 }
 
+interface WebDAVProp {
+  displayname?: string
+  resourcetype?: { collection?: unknown }
+  getlastmodified?: string
+  getcontentlength?: string | number
+  getcontenttype?: string
+}
+
+interface WebDAVPropstat {
+  prop?: WebDAVProp
+  status?: string
+}
+
+interface WebDAVEntry {
+  href: string
+  propstat?: WebDAVPropstat | WebDAVPropstat[]
+}
+
 interface WebDAVResponse {
-  multistatus: {
-    response: Array<{
-      href: string
-      propstat: {
-        prop: {
-          displayname: string
-          resourcetype: { collection?: any }
-          getlastmodified?: string
-          getcontentlength?: string
-          getcontenttype?: string
-        }
-        status: string
-      }
-    }>
+  multistatus?: {
+    response?: WebDAVEntry | WebDAVEntry[]
   }
 }
 
@@ -61,7 +67,9 @@ export async function getDirectoryContents(token: string, target: string): Promi
     target = '/' + target
   }
 
+  const allowedOrigin = new URL(NUTSTORE_HOST).origin
   let currentUrl = `${NUTSTORE_HOST}${target}`
+  const visitedUrls = new Set<string>([new URL(currentUrl).toString()])
 
   while (true) {
     const response = await net.fetch(currentUrl, {
@@ -83,15 +91,26 @@ export async function getDirectoryContents(token: string, target: string): Promi
         </propfind>`
     })
 
+    if (!response.ok) {
+      throw new Error(`Nutstore PROPFIND request failed with status ${response.status}`)
+    }
+
     const text = await response.text()
 
     const result = parseXml<WebDAVResponse>(text)
-    const items = Array.isArray(result.multistatus.response)
-      ? result.multistatus.response
-      : [result.multistatus.response]
+    if (result?.multistatus == null) {
+      throw new Error('Invalid Nutstore PROPFIND response: missing multistatus')
+    }
+    const rawResponses = result.multistatus.response
+    const items = rawResponses ? (Array.isArray(rawResponses) ? rawResponses : [rawResponses]) : []
 
     // 跳过第一个条目（当前目录）
-    contents.push(...items.slice(1).map(partial(convertToFileStat, '/dav')))
+    for (const item of items.slice(1)) {
+      const stat = convertToFileStat('/dav', item)
+      if (stat) {
+        contents.push(stat)
+      }
+    }
 
     const linkHeader = response.headers.get('link')
     if (!linkHeader) {
@@ -103,7 +122,14 @@ export async function getDirectoryContents(token: string, target: string): Promi
       break
     }
 
-    currentUrl = decodeURI(nextLink)
+    const nextUrl = resolveNextLink(nextLink, currentUrl, allowedOrigin)
+    if (visitedUrls.has(nextUrl)) {
+      logger.warn('Detected cyclic Nutstore pagination link, stopping pagination', { nextUrl })
+      break
+    }
+
+    visitedUrls.add(nextUrl)
+    currentUrl = nextUrl
   }
 
   return contents
@@ -114,17 +140,76 @@ function extractNextLink(linkHeader: string): string | null {
   return matches ? matches[1] : null
 }
 
-function convertToFileStat(serverBase: string, item: WebDAVResponse['multistatus']['response'][number]): FileStat {
-  const props = item.propstat.prop
+function resolveNextLink(nextLink: string, currentUrl: string, allowedOrigin: string): string {
+  let resolved: URL
+  try {
+    resolved = new URL(nextLink, currentUrl)
+  } catch {
+    throw new Error('Invalid Nutstore pagination link')
+  }
+
+  if (resolved.origin !== allowedOrigin) {
+    throw new Error('Refused to follow cross-origin Nutstore pagination link')
+  }
+
+  return resolved.toString()
+}
+
+function getOkProps(propstat: WebDAVEntry['propstat']): WebDAVProp | undefined {
+  if (!propstat) {
+    return undefined
+  }
+  const propstats = Array.isArray(propstat) ? propstat : [propstat]
+  let props: WebDAVProp | undefined
+  for (const entry of propstats) {
+    if (entry?.prop && /^HTTP\/\d+(?:\.\d+)?\s+2\d{2}(?:\s|$)/i.test(entry.status ?? '')) {
+      props = { ...props, ...entry.prop }
+    }
+  }
+  return props ?? propstats.find((entry) => entry?.prop)?.prop
+}
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function stripServerBase(href: string, serverBase: string): string {
+  if (serverBase === '/') {
+    return href
+  }
+  const normalizedBase = serverBase.endsWith('/') ? serverBase.slice(0, -1) : serverBase
+  if (href === normalizedBase) {
+    return '/'
+  }
+  if (href.startsWith(`${normalizedBase}/`)) {
+    return href.slice(normalizedBase.length)
+  }
+  return href
+}
+
+function convertToFileStat(serverBase: string, item: WebDAVEntry): FileStat | null {
+  const props = getOkProps(item?.propstat)
+  if (!props || !item.href) {
+    return null
+  }
   const isDir = !isNil(props.resourcetype?.collection)
-  const href = decodeURIComponent(item.href)
-  const filename = serverBase === '/' ? href : path.posix.join('/', href.replace(serverBase, ''))
+  const href = safeDecodeURIComponent(item.href)
+  const rawFilename = path.posix.join('/', stripServerBase(href, serverBase))
+  const filename = rawFilename.length > 1 && rawFilename.endsWith('/') ? rawFilename.slice(0, -1) : rawFilename
+  const parsedSize =
+    props.getcontentlength !== undefined && props.getcontentlength !== ''
+      ? Number.parseInt(String(props.getcontentlength), 10)
+      : 0
 
   return {
-    filename: filename.endsWith('/') ? filename.slice(0, -1) : filename,
-    basename: path.basename(filename),
+    filename,
+    basename: path.posix.basename(filename),
     lastmod: props.getlastmodified || '',
-    size: props.getcontentlength ? parseInt(props.getcontentlength, 10) : 0,
+    size: Number.isNaN(parsedSize) ? 0 : parsedSize,
     type: isDir ? 'directory' : 'file',
     etag: null,
     mime: props.getcontenttype
