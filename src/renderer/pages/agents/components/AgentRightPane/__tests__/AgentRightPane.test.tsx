@@ -60,6 +60,7 @@ const {
   desktopState,
   backgroundTasksState,
   buildAgentToolFlowProjectionMock,
+  findAgentToolFlowMetaMock,
   fileSessionDiscardMock,
   fileSessionFlushMock,
   fileSessionState,
@@ -84,6 +85,7 @@ const {
   },
   backgroundTasksState: { value: [] as AgentSessionBackgroundTask[] },
   buildAgentToolFlowProjectionMock: vi.fn(),
+  findAgentToolFlowMetaMock: vi.fn(),
   fileSessionDiscardMock: vi.fn(),
   fileSessionFlushMock: vi.fn().mockResolvedValue(undefined),
   fileSessionState: {
@@ -127,6 +129,10 @@ vi.mock('../agentRightPaneProjection', async (importActual) => {
     buildAgentToolFlowProjection: (...args: Parameters<typeof actual.buildAgentToolFlowProjection>) => {
       buildAgentToolFlowProjectionMock(...args)
       return actual.buildAgentToolFlowProjection(...args)
+    },
+    findAgentToolFlowMeta: (...args: Parameters<typeof actual.findAgentToolFlowMeta>) => {
+      findAgentToolFlowMetaMock(...args)
+      return actual.findAgentToolFlowMeta(...args)
     }
   }
 })
@@ -3300,7 +3306,8 @@ describe('AgentRightPane', () => {
     ] as CherryUIMessage[]
 
     try {
-      render(
+      findAgentToolFlowMetaMock.mockClear()
+      const view = render(
         <TestAgentRightPane
           sessionId="session-a"
           workspacePath="/workspace"
@@ -3316,10 +3323,32 @@ describe('AgentRightPane', () => {
       const configuredAvatar = activeWorkbenchTab().querySelector('[data-cherry-ip-outfit]')
       expect(configuredAvatar).toHaveAttribute('data-cherry-ip-outfit', 'fox')
       expect(configuredAvatar).toHaveAttribute('data-cherry-ip-color', 'emerald')
+      expect(findAgentToolFlowMetaMock).toHaveBeenCalledTimes(1)
+
+      // Streaming updates while the flow tab stays open must not rescan conversation parts.
+      const streamedParts = [...messages[0].parts, { type: 'text', text: 'chunk 1' } as CherryMessagePart]
+      const streamedMessages = [{ ...messages[0], parts: streamedParts }] as CherryUIMessage[]
+      view.rerender(
+        <TestAgentRightPane
+          sessionId="session-a"
+          workspacePath="/workspace"
+          messages={streamedMessages}
+          partsByMessageId={{ m1: streamedParts }}>
+          <OpenFlowButton label="open configured" title="Shared Module Reviewer" toolCallId="spawn-configured" />
+          <OpenFlowButton label="open shell" title="pnpm test" toolCallId="shell-run-1" />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+      expect(findAgentToolFlowMetaMock).toHaveBeenCalledTimes(1)
+      expect(activeWorkbenchTab().querySelector('[data-cherry-ip-outfit]')).toHaveAttribute(
+        'data-cherry-ip-outfit',
+        'fox'
+      )
 
       fireEvent.click(screen.getByRole('button', { name: 'open shell' }))
       expect(activeWorkbenchTab()).toHaveTextContent('pnpm test')
       expect(activeWorkbenchTab().querySelector('[data-cherry-ip-outfit]')).toBeNull()
+      expect(findAgentToolFlowMetaMock).toHaveBeenCalledTimes(2)
     } finally {
       MockUseDataApiUtils.resetMocks()
     }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
+import { PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import {
@@ -1389,5 +1390,28 @@ describe('findAgentToolFlowMeta', () => {
       isShell: true
     })
     expect(findAgentToolFlowMeta([message('m1', [shellPart])], { m1: [shellPart] }, 'missing')).toEqual({})
+  })
+
+  it('hits live PartOverrides without reading historical parts', () => {
+    const guardedHistoryPart = Object.defineProperty({}, 'type', {
+      get() {
+        throw new Error('should not inspect historical parts when live override matches')
+      }
+    }) as unknown as CherryMessagePart
+    const liveSubagentPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'spawn-live',
+      toolName: 'Agent',
+      state: 'input-available',
+      input: { agent_id: 'agent-live' }
+    } as unknown as CherryMessagePart
+    const rows = new PartOverrides({ m1: [guardedHistoryPart] }, new Map([['m2', [liveSubagentPart]]]))
+
+    expect(findAgentToolFlowMeta([message('m1', [guardedHistoryPart]), message('m2', [])], rows, 'spawn-live')).toEqual(
+      {
+        agentId: 'agent-live',
+        role: undefined
+      }
+    )
   })
 })
