@@ -11,7 +11,7 @@ const PLACEHOLDER_ORPHAN_REMOVED = '[Conversation continues]'
  * Fixes three classes of problems:
  *
  * 1. **Orphan tool results** — a `role: 'tool'` message whose `tool_call_id`
- *    has no matching `tool_calls` entry in a preceding assistant message.
+ *    has no unmatched `tool_calls` entry in the current assistant turn.
  *    These are removed (or replaced with a placeholder if removal would
  *    leave the history empty).
  *
@@ -47,27 +47,22 @@ export function ensureValidHistory(history: ContextMessage[]): ContextMessage[] 
 }
 
 /**
- * Remove tool messages whose tool_call_id has no matching assistant tool_calls.
+ * Keep at most one result per call before the next user or assistant message.
  */
 function fixOrphanToolResults(messages: ContextMessage[]): ContextMessage[] {
   const result: ContextMessage[] = []
-  const knownToolCallIds = new Set<string>()
+  const pendingToolCallIds = new Set<string>()
 
-  for (let i = 0; i < messages.length; i++) {
-    const msg = messages[i]
-
-    // Track tool_call ids as we encounter assistant messages
-    if (msg.role === 'assistant' && msg.tool_calls) {
-      for (const tc of msg.tool_calls) {
-        knownToolCallIds.add(tc.id)
+  for (const msg of messages) {
+    if (msg.role === 'user' || msg.role === 'assistant') {
+      pendingToolCallIds.clear()
+      if (msg.role === 'assistant') {
+        for (const call of msg.tool_calls ?? []) pendingToolCallIds.add(call.id)
       }
     }
 
-    if (msg.role === 'tool' && msg.tool_call_id) {
-      if (!knownToolCallIds.has(msg.tool_call_id)) {
-        // Orphan — skip it
-        continue
-      }
+    if (msg.role === 'tool' && (!msg.tool_call_id || !pendingToolCallIds.delete(msg.tool_call_id))) {
+      continue
     }
 
     result.push(msg)

@@ -1,8 +1,56 @@
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { describe, expect, it } from 'vitest'
 
 import { fromAISDK, toAISDK } from '../adapter'
 import type { ContextMessage } from '../types'
+
+it('serializes one Gemini function response per call after replaying duplicated results', async () => {
+  const result = (toolCallId: string, toolName: string, value: string) =>
+    ({ type: 'tool-result', toolCallId, toolName, output: { type: 'text', value } }) as const
+  const history: LanguageModelV3Prompt = [
+    { role: 'user', content: [{ type: 'text', text: 'Look up both results' }] },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', toolCallId: 'one', toolName: 'first', input: {} },
+        { type: 'tool-call', toolCallId: 'two', toolName: 'second', input: {} }
+      ]
+    },
+    {
+      role: 'tool',
+      content: [
+        result('one', 'first', 'original'),
+        result('one', 'first', 'duplicate'),
+        result('two', 'second', 'second result')
+      ]
+    }
+  ]
+  let request: { contents: { role: string; parts: Record<string, unknown>[] }[] } | undefined
+  const model = createGoogleGenerativeAI({
+    apiKey: 'test-key',
+    fetch: async (_input, init) => {
+      request = JSON.parse(String(init?.body))
+      throw new Error('request captured')
+    }
+  })('gemini-3-flash-preview')
+
+  await expect(model.doGenerate({ prompt: toAISDK(fromAISDK(history)) })).rejects.toThrow('request captured')
+
+  expect(request?.contents.map(({ role }) => role)).toEqual(['user', 'model', 'user'])
+  expect(request?.contents[1].parts.map(({ functionCall }) => functionCall)).toEqual([
+    expect.objectContaining({ id: 'one', name: 'first' }),
+    expect.objectContaining({ id: 'two', name: 'second' })
+  ])
+  expect(request?.contents[2].parts.map(({ functionResponse }) => functionResponse)).toEqual([
+    expect.objectContaining({ id: 'one', name: 'first', response: expect.objectContaining({ content: 'original' }) }),
+    expect.objectContaining({
+      id: 'two',
+      name: 'second',
+      response: expect.objectContaining({ content: 'second result' })
+    })
+  ])
+})
 
 describe('fromAISDK', () => {
   it('converts system messages', () => {
