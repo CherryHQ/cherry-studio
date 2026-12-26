@@ -7,7 +7,7 @@ import {
   isLineInFileDiff,
   isTestFilePath,
   parseUnifiedDiffFiles
-} from '../diffFileTreeModel'
+} from '../../diffFileTreeModel'
 
 describe('diffFileTreeModel', () => {
   it('compacts single-child directory chains and sorts folders before files', () => {

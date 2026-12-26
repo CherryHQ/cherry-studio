@@ -131,6 +131,82 @@
         border-top: 1px solid var(--rule);
         padding-block: 5px;
       }
+      .toolbar {
+        position: sticky;
+        top: 0;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 0;
+        background: var(--bg);
+        z-index: 1;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 4em 4em 1fr;
+        padding: 0 6px 0 0;
+      }
+      .row button {
+        font: inherit;
+        color: var(--dim);
+        padding: 0 6px;
+        text-align: right;
+        border: 0;
+        background: transparent;
+        border-radius: 0;
+        user-select: none;
+      }
+      .row button:hover,
+      .row button[aria-pressed='true'] {
+        color: var(--accent);
+        background: rgb(39 120 244 / 0.14);
+      }
+      .chosen {
+        background: rgb(39 120 244 / 0.16);
+      }
+      .action {
+        background: var(--accent);
+        color: var(--bg);
+        border-color: transparent;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      summary {
+        padding: 8px 0;
+        cursor: pointer;
+        font-weight: 550;
+      }
+      details {
+        border-top: 1px solid var(--rule);
+      }
+      form button {
+        display: block;
+        margin-top: 14px;
+      }
+      .check {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 6px 0;
+      }
+      .check b {
+        font-weight: 500;
+        font-size: 12px;
+      }
+      .failure,
+      .cancelled {
+        color: light-dark(#b42318, #ff9288);
+      }
+      .success {
+        color: light-dark(#167044, #72d6a0);
+      }
+      .pending {
+        color: light-dark(#905800, #f9c56b);
+      }
     </style>
   </head>
   <body>
@@ -194,30 +270,142 @@
         root.append(search, result)
         show(data)
       }
-      function detail(data) {
+      async function propose(button, modelId, intent) {
+        button.disabled = true
+        try {
+          const response = await fetch('/intent', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ modelId, intent })
+          })
+          if (!response.ok) throw new Error()
+        } catch {
+          button.textContent = button.dataset.retry
+        } finally {
+          button.disabled = false
+        }
+      }
+      function detail(data, modelId) {
+        const { labels } = data
         root.append(el('code', data.baseRefOid.slice(0, 8) + ' … ' + data.headRefOid.slice(0, 8)))
         if (data.body) root.append(el('p', data.body))
-        if (data.truncated) root.append(el('p', data.labels['inbox.diff_truncated']))
-        if (!data.diff) return root.append(el('p', data.labels['inbox.no_diff']))
-        const diff = el('pre')
-        for (const line of data.diff.split('\n')) {
-          const kind = line.startsWith('diff --git')
-            ? 'path'
-            : line.startsWith('@@')
-              ? 'hunk'
-              : line.startsWith('+')
-                ? 'add'
-                : line.startsWith('-')
-                  ? 'remove'
-                  : ''
-          diff.append(el('span', line, kind))
+        if (data.checks.length) {
+          const checks = el('details')
+          checks.append(el('summary', labels['pr.checks.section_title'] + ' · ' + data.checks.length))
+          for (const check of data.checks) {
+            const row = el('div', null, 'check')
+            const state = check.normalizedState.toLowerCase()
+            row.append(
+              el('span', check.name),
+              el('b', labels['pr.checks.state.' + state] ?? check.normalizedState, state)
+            )
+            checks.append(row)
+          }
+          root.append(checks)
         }
-        root.append(diff)
+        if (data.truncated) root.append(el('p', labels['inbox.diff_truncated']))
+        if (!data.files.length) return root.append(el('p', labels['inbox.no_diff']))
+        const toolbar = el('div', null, 'toolbar')
+        const caption = el('small')
+        const quote = el('button', labels['inbox.code.quote'], 'action')
+        quote.dataset.retry = labels['common.retry']
+        quote.disabled = true
+        toolbar.append(caption, quote)
+        root.append(toolbar)
+        let selected
+        let anchor
+        const controls = []
+        const select = (file, side, line, extend) => {
+          if (!extend || selected?.file !== file || selected.side !== side) anchor = line
+          const start = Math.min(line, anchor),
+            end = Math.max(line, anchor)
+          selected = { file, side, start, end }
+          let count = 0
+          for (const item of controls) {
+            const chosen = item.file === file && item.side === side && item.line >= start && item.line <= end
+            item.button.setAttribute('aria-pressed', String(chosen))
+            if (chosen) count++
+          }
+          for (const item of controls)
+            item.row.classList.toggle('chosen', !!item.row.querySelector('[aria-pressed=true]'))
+          quote.disabled = count !== end - start + 1 || count > 100
+          quote.textContent = labels['inbox.code.quote']
+          caption.textContent = (side === 'left' ? '−' : '+') + ' L' + start + (end === start ? '' : '–' + end)
+        }
+        quote.onclick = () => propose(quote, modelId, selected)
+        data.files.forEach(({ path, lines }, file) => {
+          const section = el('details')
+          section.append(el('summary', path))
+          const render = () => {
+            const diff = el('pre')
+            for (const { text, left, right } of lines) {
+              if (!left && !right) {
+                diff.append(el('span', text, 'hunk'))
+                continue
+              }
+              const row = el('span', null, 'row ' + (!left ? 'add' : !right ? 'remove' : ''))
+              for (const [side, line] of [
+                ['left', left],
+                ['right', right]
+              ]) {
+                if (!line) {
+                  row.append(el('i'))
+                  continue
+                }
+                const button = el('button', line)
+                button.setAttribute('aria-label', (side === 'left' ? '−' : '+') + ' L' + line)
+                button.setAttribute('aria-pressed', 'false')
+                button.onclick = (event) => select(file, side, line, event.shiftKey)
+                controls.push({ button, row, file, side, line })
+                row.append(button)
+              }
+              row.append(document.createTextNode(text))
+              diff.append(row)
+            }
+            section.append(diff)
+          }
+          if (file === 0) {
+            section.open = true
+            render()
+          } else section.addEventListener('toggle', render, { once: true })
+          root.append(section)
+        })
+      }
+      function create(data, modelId) {
+        const { labels } = data
+        if (!data.ready) return root.append(el('p', labels['dialog.create_pr.sync']))
+        root.append(el('code', data.branch + ' → ' + data.targetBranch))
+        const form = el('form')
+        function field(tag, key, max) {
+          const label = el('label', labels['dialog.pr_' + key + '_label'])
+          const input = el(tag)
+          input.maxLength = max
+          input.placeholder = labels['dialog.pr_' + key + '_placeholder']
+          label.append(input)
+          form.append(label)
+          return input
+        }
+        const title = field('input', 'title', 256)
+        title.required = true
+        const body = field('textarea', 'body', 6000)
+        const draft = el('input')
+        draft.type = 'checkbox'
+        draft.checked = !!data.prDefaultDraft
+        const label = el('label', labels['dialog.pr_draft_label'])
+        label.prepend(draft)
+        const submit = el('button', labels['dialog.create_pr.submit'], 'action')
+        submit.dataset.retry = labels['common.retry']
+        form.append(label, submit)
+        form.onsubmit = (event) => {
+          event.preventDefault()
+          void propose(submit, modelId, { title: title.value, body: body.value, draft: draft.checked })
+        }
+        root.append(form)
       }
       async function load() {
         root.replaceChildren(el('progress'))
         try {
-          const { route, locale, dark, data } = await readModel()
+          const { route, locale, dark, data, modelId } = await readModel()
           document.documentElement.lang = locale
           document.documentElement.classList.toggle('dark', dark)
           const { labels } = data
@@ -234,9 +422,8 @@
                 : labels[route === 'create' ? 'dialog.create_pr.title' : route + '.sidebar.title']
             )
           )
-          if (route === 'detail') detail(data)
-          else if (route === 'create')
-            root.append(el('code', (data.branch ?? '—') + ' → ' + (data.targetBranch ?? '—')))
+          if (route === 'detail') detail(data, modelId)
+          else if (route === 'create') create(data, modelId)
           else list(route, data, refresh)
         } catch {
           const retry = el('button', '↻ GitHub')

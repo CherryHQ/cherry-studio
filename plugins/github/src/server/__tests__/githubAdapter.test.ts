@@ -497,6 +497,46 @@ describe('createGhCliGitHubAdapter', () => {
     expect(getArgValue(gqlCall!, '--hostname')).toBe('github.com')
   })
 
+  it('creates a PR for the reviewed upstream without staging, committing or pushing local work', async () => {
+    const vcs = createMockVcs()
+    const status = await vcs.provider.getStatus('/repo')
+    vi.mocked(vcs.provider.getStatus).mockResolvedValue({ ...status, ahead: 0, behind: 0 })
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'api' && args.includes('graphql'))
+        return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [] } } } }) }
+      if (args[0] === 'pr' && args[1] === 'create')
+        return { stdout: 'https://github.com/CherryHQ/cherry-studio/pull/99\n' }
+      throw new Error('Unexpected command')
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs.provider })
+    const input = {
+      workspacePath: '/repo',
+      action: 'create_pr' as const,
+      expectedRepo: { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' },
+      expectedBranch: 'feat/test-pr',
+      baseBranch: 'main',
+      prTitle: 'Fix CI',
+      prBody: 'Read only',
+      draft: true
+    }
+    await expect(adapter.runStackedAction(input)).resolves.toMatchObject({ prNumber: 99 })
+    const create = calls.find((args) => args[0] === 'pr')!
+    expect(getArgValue(create, '--head')).toBe('feat/test-pr')
+    expect(getArgValue(create, '--base')).toBe('main')
+    expect(create).toContain('--draft')
+    await expect(
+      adapter.runStackedAction({ ...input, expectedRepo: { ...input.expectedRepo, repo: 'other' } })
+    ).rejects.toThrow()
+    await expect(adapter.runStackedAction({ ...input, expectedBranch: 'changed' })).rejects.toThrow()
+    vi.mocked(vcs.provider.getStatus).mockResolvedValue(status)
+    await expect(adapter.runStackedAction(input)).rejects.toThrow()
+    expect(calls.filter((args) => args[0] === 'pr')).toHaveLength(1)
+    expect(vcs.stage).not.toHaveBeenCalled()
+    expect(vcs.commit).not.toHaveBeenCalled()
+    expect(vcs.checkoutBranch).not.toHaveBeenCalled()
+    expect(vcs.push).not.toHaveBeenCalled()
+  })
+
   it('delegates checkout, commit, and push to VcsProvider before running gh pr create', async () => {
     const vcs = createMockVcs({ branch: 'main', dirtyCount: 1 })
     const { runner, calls } = createMockGh((args) => {

@@ -86,7 +86,8 @@ export interface GitHubRemoteInfo {
 export interface StackedActionInput {
   readonly workspacePath: string
   readonly sessionId?: string
-  readonly action: 'commit' | 'push' | 'commit_push' | 'commit_push_pr'
+  readonly action: 'commit' | 'push' | 'commit_push' | 'commit_push_pr' | 'create_pr'
+  readonly expectedRepo?: GitHubRemoteInfo
   readonly expectedBranch?: string
   readonly commitMessage?: string
   readonly prTitle?: string
@@ -4031,6 +4032,31 @@ export function createGhCliGitHubAdapter(
         )
       }
 
+      if (input.action === 'create_pr') {
+        const expected = input.expectedRepo
+        if (
+          !expected ||
+          !repo.remote ||
+          !input.expectedBranch ||
+          input.featureBranch ||
+          !repo.hasUpstream ||
+          repo.ahead ||
+          repo.behind ||
+          repo.isDefaultBranch ||
+          (repo.headBranch && repo.headBranch !== repo.branch) ||
+          (repo.headOwner && repo.headOwner !== expected.owner) ||
+          !input.baseBranch ||
+          input.baseBranch !== (repo.targetBranch || repo.defaultBranch)
+        ) {
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            'Refresh the published branch before creating the pull request',
+            { outcome: 'not-dispatched' }
+          )
+        }
+        assertExpectedRepo(repo.remote, expected)
+      }
+
       const willPush = input.action === 'push' || input.action === 'commit_push' || input.action === 'commit_push_pr'
       if (willPush && !repo.branch && !input.featureBranch) {
         throw new PluginError('GIT_DETACHED_HEAD', 'Cannot push from a detached HEAD', {
@@ -4077,7 +4103,7 @@ export function createGhCliGitHubAdapter(
         }
 
         let committed = false
-        if (input.action !== 'push' && repo.dirtyCount > 0) {
+        if (input.action !== 'push' && input.action !== 'create_pr' && repo.dirtyCount > 0) {
           const message = input.commitMessage?.trim() || input.prTitle?.trim() || 'chore: save changes'
           await vcs.stage(repo.root, [], { signal })
           await vcs.commit(repo.root, { message }, { signal })
@@ -4102,7 +4128,7 @@ export function createGhCliGitHubAdapter(
 
         let prUrl: string | undefined
         let prNumber: number | undefined
-        if (input.action === 'commit_push_pr') {
+        if (input.action === 'commit_push_pr' || input.action === 'create_pr') {
           const remote = repo.remote
           if (!remote) {
             throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
