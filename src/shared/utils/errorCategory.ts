@@ -759,6 +759,8 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     contentMsg.includes('"safety"') ||
     contentMsg.includes('recitation') ||
     contentMsg.includes('blocked by safety') ||
+    /\bblocked by (?:an? |the )?(?:upstream )?moderation (?:rules?|policy)\b/.test(contentMsg) ||
+    /(?:审核|審核)(?:规则|規則|策略)(?:拦截|攔截|阻止)/.test(contentMsg) ||
     contentMsg.includes('inappropriate input/output rejected for security reasons') ||
     /\bcontent exists risk\b/.test(contentMsg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(contentMsg)
