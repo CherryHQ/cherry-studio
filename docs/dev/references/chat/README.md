@@ -78,3 +78,9 @@ Chat and Agent conversation lists save independent Group by and Sort by choices 
 | [Message Tree](./message-tree.md) | Topic message-tree model: adjacency list, virtual root, sibling groups, invariants, delete semantics, and consumer contract |
 | [AI Reference](../ai/README.md) | `AiStreamManager`, agent-session runtimes, tool approval, and stream persistence |
 | [Data System Reference](../data/README.md) | Preferences (`chat.context_settings.*`), DataApi topic/message persistence, and composer draft cache keys |
+
+## Default MCP servers for new assistants
+
+In Settings > General, choose **Default MCP servers for new assistants**. The default is empty. New assistant creation includes an MCP Servers step showing the inherited selection before saving. Change or clear that selection for just the new assistant; it does not change the global default.
+
+Only existing active servers are inherited. Deleted, inactive and browser-only servers are skipped without changing the saved preference. A failed preference read blocks creation until retry, rather than silently creating with an empty set. The reviewed selection is stable if another window changes the default while the wizard is open, and active state is checked again at creation. Existing assistants, copies and imports are unchanged.

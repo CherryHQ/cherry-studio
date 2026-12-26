@@ -59,6 +59,7 @@ import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
 import { ContextManagementSettings } from './ContextManagementSettings'
+import { DefaultMcpServersSettings } from './DefaultMcpServersSettings'
 
 function getRetryFallbackModelsTriggerLabel(
   rawFallbackModelIds: readonly UniqueModelId[],
@@ -595,6 +596,7 @@ const GeneralSettings: FC = () => {
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <ContextManagementSettings />
+      <DefaultMcpServersSettings />
       <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
         <SettingTitle role="heading" aria-level={2} className="justify-start gap-1.5">
           {t('settings.general.sections.retry')} <HelpTooltip content={t('settings.models.retry.description')} />
