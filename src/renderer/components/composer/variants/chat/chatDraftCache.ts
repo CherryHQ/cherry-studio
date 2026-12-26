@@ -70,7 +70,9 @@ export function isSameChatDraftCache(left: ChatComposerDraftCache, right: ChatCo
   ) {
     return false
   }
-  if (!isSameComposerSerializedDraft({ text: left.text, tokens: left.tokens }, { text: right.text, tokens: right.tokens })) {
+  if (
+    !isSameComposerSerializedDraft({ text: left.text, tokens: left.tokens }, { text: right.text, tokens: right.tokens })
+  ) {
     return false
   }
   if (left.knowledgeBaseIds.some((id, index) => id !== right.knowledgeBaseIds[index])) return false
