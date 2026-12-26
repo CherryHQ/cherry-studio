@@ -475,8 +475,13 @@ The renderer reports two different rates:
 
 ```text
 model TPS = SUM(measured output tokens) / SUM(measured generation duration)
-end-to-end throughput = whole-message output tokens / wall-clock message duration
+end-to-end throughput = measured output tokens during the timed attempt / wall-clock attempt duration
 ```
+
+An in-place retry restarts the clock and saves any positive cumulative output
+count in the message-owned `priorAttemptOutputTokens` field. The renderer
+subtracts this baseline only for end-to-end throughput and omits the rate
+when no positive measured output remains. Usage and billing stay cumulative.
 
 Tool and approval time is excluded from model TPS and included in end-to-end
 throughput. Parallel intervals remain overlapping on the Model, Tool,

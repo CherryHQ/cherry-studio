@@ -81,6 +81,20 @@ async function getGatewayUsageNormalizeMiddleware(): Promise<LanguageModelMiddle
 describe('AiUsageRecordService', () => {
   const dbh = setupTestDatabase()
 
+  it('keeps the retry baseline through timing and usage updates in either order', () => {
+    const projection = {
+      outputTokens: 120,
+      requestCount: 2,
+      costs: [{ currency: 'USD' as const, amount: 0.01, computedRequestCount: 2, providerReportedRequestCount: 0 }],
+      providerPerformance: { measuredOutputTokens: 120, generationDurationMs: 500 }
+    }
+    const initial = { priorAttemptOutputTokens: 100, outputTokens: 100 }
+    const timing = { runtimeTiming: { startedAt: 10000, completedAt: 12000, spans: [] } }
+    const expected = { ...projection, ...timing, priorAttemptOutputTokens: 100 }
+    expect(mergeMessageUsageProjection(mergeMessageRuntimeStats(initial, timing), projection)).toEqual(expected)
+    expect(mergeMessageRuntimeStats(mergeMessageUsageProjection(initial, projection), timing)).toEqual(expected)
+  })
+
   it('replaces projection fields while preserving message-owned stats', () => {
     expect(
       mergeMessageUsageProjection(

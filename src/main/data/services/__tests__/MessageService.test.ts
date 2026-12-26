@@ -12,6 +12,7 @@ import { messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
@@ -24,12 +25,14 @@ vi.mock('@data/dataApiDataChange', () => ({
   notifyDataApiDataChange: notifyDataApiDataChangeMock
 }))
 
+import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMessageSchema } from '@shared/data/api/schemas/messages'
 import {
   type CherryMessagePart,
   type MessageData,
   type MessageRole,
+  MessageStatsSchema,
   toContentRole,
   TREE_OFF_PATH_DEPTH_LIMIT
 } from '@shared/data/types/message'
@@ -596,6 +599,59 @@ describe('MessageService', () => {
   }
 
   describe('resetAssistantForRetry', () => {
+    it.each([
+      { outputTokens: 20, cumulative: 120, status: 'success' },
+      { outputTokens: 0, cumulative: 100, status: 'success' },
+      { outputTokens: undefined, cumulative: 100, status: 'success' },
+      { outputTokens: 20, cumulative: 120, status: 'paused' }
+    ] as const)(
+      'tracks cumulative output across retries with $outputTokens new output tokens and $status',
+      async ({ outputTokens, cumulative, status }) => {
+        await seedMultiModelTree()
+        const id = 'm-a1'
+        const context = createAiUsageCaptureContext({
+          providerId: 'provider-a',
+          modelId: 'model-A',
+          messageRef: { kind: 'chat', id }
+        })
+        aiUsageRecordService.recordInvocation({
+          requestId: 'first',
+          context,
+          modality: 'language',
+          usage: { outputTokens: 100 },
+          completedAt: 9000
+        })
+        messageService.finalizeAssistantMessage(id, { status: 'error', data: mainText('failed') })
+        if (status === 'paused') {
+          dbh.db.update(messageTable).set({ stats: null }).where(eq(messageTable.id, id)).run()
+        }
+        expect(messageService.resetAssistantForRetry(id).stats?.priorAttemptOutputTokens).toBe(100)
+
+        aiUsageRecordService.recordInvocation({
+          requestId: 'retry',
+          context,
+          modality: 'language',
+          usage: { inputTokens: 1, outputTokens },
+          completedAt: 12000
+        })
+        const runtimeTiming = { startedAt: 10000, completedAt: 12000, spans: [] }
+        messageService.finalizeAssistantMessage(id, {
+          status,
+          data: mainText('done'),
+          runtimeStats: { runtimeTiming }
+        })
+        expect(MessageStatsSchema.parse(messageService.getById(id).stats)).toMatchObject({
+          outputTokens: cumulative,
+          priorAttemptOutputTokens: 100,
+          requestCount: 2,
+          runtimeTiming
+        })
+        if (status === 'paused') {
+          expect(messageService.resetAssistantForRetry(id).stats?.priorAttemptOutputTokens).toBe(120)
+        }
+      }
+    )
+
     it('preserves sibling order, descendants, and active branch while resetting only attempt state', async () => {
       await seedMultiModelTree()
       await dbh.db.insert(messageTable).values([

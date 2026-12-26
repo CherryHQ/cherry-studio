@@ -1590,7 +1590,15 @@ export class MessageService {
         throw DataApiErrorFactory.invalidOperation('retry message', 'the assistant message is not failed')
       }
 
-      const stats: MessageStats | null = row.stats ? { ...row.stats } : null
+      const priorOutputTokens =
+        aiUsageRecordService.getMessageOutputTokensTx(tx, { kind: 'chat', id }) ?? row.stats?.outputTokens
+      let stats: MessageStats | null = row.stats ? { ...row.stats } : null
+      if (priorOutputTokens !== undefined && Number.isFinite(priorOutputTokens) && priorOutputTokens > 0) {
+        stats ??= {}
+        stats.priorAttemptOutputTokens = priorOutputTokens
+      } else if (stats) {
+        delete stats.priorAttemptOutputTokens
+      }
       if (stats) {
         delete stats.runtimeTiming
         delete stats.contextTokens

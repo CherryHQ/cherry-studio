@@ -2054,6 +2054,9 @@ export function mergeMessageUsageProjection(
   const normalizedMessageOwned: MessageOwnedStats = messageOwned.runtimeTiming
     ? {
         runtimeTiming: messageOwned.runtimeTiming,
+        ...(messageOwned.priorAttemptOutputTokens !== undefined
+          ? { priorAttemptOutputTokens: messageOwned.priorAttemptOutputTokens }
+          : {}),
         ...(messageOwned.contextTokens !== undefined ? { contextTokens: messageOwned.contextTokens } : {})
       }
     : messageOwned
@@ -2544,6 +2547,15 @@ export class AiUsageRecordService {
     } catch (err) {
       logger.error('recordInvocations failed', err as Error, { requestIds: inputs.map((input) => input.requestId) })
     }
+  }
+
+  getMessageOutputTokensTx(db: DbOrTx, ref: MessageRef): number | undefined {
+    const row = db
+      .select({ outputTokens: sql<number | null>`sum(${aiUsageRecordTable.outputTokens})` })
+      .from(aiUsageRecordTable)
+      .where(and(eq(aiUsageRecordTable.messageKind, ref.kind), eq(aiUsageRecordTable.messageId, ref.id)))
+      .get()
+    return row?.outputTokens ?? undefined
   }
 
   getMessageUsageProjection(ref: MessageRef): MessageUsageProjection {
