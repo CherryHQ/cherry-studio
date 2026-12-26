@@ -272,6 +272,54 @@ describe('Archive domain batch adapters', () => {
     )
   })
 
+  it.each([
+    ['codebuddy-code', 'Codebuddy Code', 'WorkBuddy Code'],
+    ['codebuddy-code', 'CodeBuddy Code', 'WorkBuddy Code'],
+    ['codebuddy-code', 'My WorkBuddy', 'My WorkBuddy'],
+    ['qoder', 'Qoder', 'Qoder CN'],
+    ['qoder-global', 'Qoder CN', 'Qoder'],
+    ['qoder', 'My Qoder', 'My Qoder'],
+    [undefined, 'Codebuddy Code', 'Codebuddy Code']
+  ])('labels the archived %s agent saved as %s with %s', (presetId, name, expected) => {
+    mocks.paginatedItemsByPath.set('/agents', [
+      { id: 'agent-1', type: 'local', name, localRuntime: { presetId }, deletedAt: '2026-08-01T00:00:00.000Z' }
+    ])
+    render(<AgentArchiveSection retentionDays={30} isBatchMode isPermanentDeleting={false} onRequestDelete={vi.fn()} />)
+    expect(screen.getByText(expected)).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: `Select ${expected}` })).toBeVisible()
+    if (name !== expected) expect(screen.queryByText(name)).not.toBeInTheDocument()
+  })
+
+  it('uses the preset label for deletion and the stored agent ID for restore', async () => {
+    const user = userEvent.setup()
+    const onRequestDelete = vi.fn()
+    mocks.paginatedItemsByPath.set('/agents', [
+      {
+        id: 'agent-1',
+        type: 'local',
+        name: 'Codebuddy Code',
+        localRuntime: { presetId: 'codebuddy-code' },
+        deletedAt: '2026-08-01T00:00:00.000Z'
+      }
+    ])
+    render(
+      <AgentArchiveSection
+        retentionDays={30}
+        isBatchMode={false}
+        isPermanentDeleting={false}
+        onRequestDelete={onRequestDelete}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+    expect(onRequestDelete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [expect.objectContaining({ id: 'agent-1', name: 'WorkBuddy Code' })]
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('ai.agent.restore', { agentId: 'agent-1' })
+  })
+
   it('restores an Agent through lifecycle IPC and refreshes its resources', async () => {
     const user = userEvent.setup()
     mocks.paginatedItemsByPath.set('/agents', [

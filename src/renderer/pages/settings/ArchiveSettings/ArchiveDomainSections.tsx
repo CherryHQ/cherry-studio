@@ -16,6 +16,7 @@ import {
   usePaginatedQuery
 } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
+import { resolveLocalAgentDisplayName } from '@shared/ai/localAgent'
 import { toFileUrl } from '@shared/utils/file'
 
 import type { ArchiveItem } from './archive'
@@ -117,7 +118,7 @@ export const AgentArchiveSection: FC<ArchiveDomainSectionProps> = ({
     () =>
       agents.map((agent) => ({
         id: agent.id,
-        name: agent.name ?? '',
+        name: resolveLocalAgentDisplayName(agent.localRuntime?.presetId, agent.name),
         deletedAt: toEpochMs(agent.deletedAt),
         icon: renderAgentEntityIcon(iconType, agent, defaultModelId, 36)
       })),
