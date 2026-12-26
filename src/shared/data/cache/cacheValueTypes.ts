@@ -16,7 +16,8 @@ import type { AgentSessionReadinessSnapshot } from '../../ai/agentSessionReadine
 import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
-import type { UniqueModelId } from '../types/model'
+import type { CherryMessagePart, MessageRole } from '../types/message'
+import type { Model, UniqueModelId } from '../types/model'
 import type { ComposerMessageTokenKind } from '../types/uiParts'
 import type { WebSearchStatus } from '../types/webSearch'
 
@@ -162,6 +163,7 @@ export interface CacheComposerAttachment {
   /** In-memory attachment; shared by drafts, undo history and queued sends. */
   blob?: Blob
   path?: AbsoluteFilePath
+  previewUrl?: string
   name: string
   origin_name: string
   ext: string
@@ -182,6 +184,22 @@ export interface CacheChatComposerDraft extends CacheComposerDraftBase {
   mentionedModelIds: UniqueModelId[]
   /** Selection behavior cannot be inferred when zero or one models remain selected. */
   modelMultiSelectMode: boolean
+}
+
+export interface CacheChatMessageEditTarget {
+  id: string
+  topicId: string
+  role: Exclude<MessageRole, 'root'>
+}
+
+export interface CacheChatMessageEditDraft extends CacheComposerDraftBase {
+  message: CacheChatMessageEditTarget
+  parts: CherryMessagePart[]
+  lockedMentionedModels?: Model[]
+  /** Edited reasoning text for single-reasoning assistant messages. */
+  reasoningText?: string
+  /** Original file parts keyed by file token id so restored attachments re-send verbatim. */
+  originalFilePartsByTokenId?: Record<string, Extract<CherryMessagePart, { type: 'file' }>>
 }
 
 export interface CacheAgentComposerDraft extends CacheComposerDraftBase {

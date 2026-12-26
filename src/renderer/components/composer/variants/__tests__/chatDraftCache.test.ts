@@ -1,7 +1,8 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
+import { clearChatMessageEditDraft, writeChatMessageEditDraft } from '@renderer/services/chatMessageEditCache'
 
 import type { ComposerSerializedToken } from '../../tokens'
 import {
@@ -10,6 +11,7 @@ import {
   readChatDraftCache,
   readChatDraftPresence,
   registerChatDraftPresence,
+  subscribeChatDraftCache,
   writeChatDraftCache
 } from '../chat/chatDraftCache'
 
@@ -142,5 +144,30 @@ describe('chatDraftCache', () => {
     expect(hasChatDraftContent({ ...emptyDraft, knowledgeBaseIds: ['base-1'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, mentionedModelIds: ['provider::model-a'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, modelMultiSelectMode: true })).toBe(false)
+  })
+
+  it('reports draft presence and notifies subscribers when a topic has a cached message edit draft', () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeChatDraftCache('topic-a', listener)
+    try {
+      expect(readChatDraftPresence('topic-a')).toBe(false)
+
+      writeChatMessageEditDraft('topic-a', {
+        message: { id: 'message-1', topicId: 'topic-a', role: 'user' },
+        parts: [{ type: 'text', text: 'original' }],
+        text: 'unsent edit',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: []
+      })
+      expect(readChatDraftPresence('topic-a')).toBe(true)
+      expect(listener).toHaveBeenCalledTimes(1)
+
+      clearChatMessageEditDraft('topic-a')
+      expect(readChatDraftPresence('topic-a')).toBe(false)
+      expect(listener).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
   })
 })

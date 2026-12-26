@@ -1,4 +1,5 @@
 import { cacheService } from '@data/CacheService'
+import { readChatMessageEditDraft, subscribeChatMessageEditDraft } from '@renderer/services/chatMessageEditCache'
 import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import { isUniqueModelId } from '@shared/data/types/model'
 
@@ -52,11 +53,19 @@ export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
 export const registerChatDraftPresence = chatDraftPresenceManager.register
 
 export function readChatDraftPresence(topicId: string): boolean {
-  return chatDraftPresenceManager.read(topicId) ?? hasChatDraftContent(readChatDraftCache(topicId))
+  return (
+    chatDraftPresenceManager.read(topicId) ??
+    (hasChatDraftContent(readChatDraftCache(topicId)) || readChatMessageEditDraft(topicId) !== null)
+  )
 }
 
 export function subscribeChatDraftCache(topicId: string, listener: () => void): () => void {
-  return cacheService.subscribe(getChatDraftCacheKey(topicId), listener)
+  const unsubscribeDraft = cacheService.subscribe(getChatDraftCacheKey(topicId), listener)
+  const unsubscribeEditDraft = subscribeChatMessageEditDraft(topicId, listener)
+  return () => {
+    unsubscribeDraft()
+    unsubscribeEditDraft()
+  }
 }
 
 export function writeChatDraftCache(topicId: string, draft: ChatComposerDraftCache) {

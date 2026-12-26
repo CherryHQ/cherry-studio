@@ -156,6 +156,8 @@ export type UseCacheSchema = {
   'chat.web_search.searching': boolean
   // Per-topic composer draft. Renderer memory only; app restart discards it.
   'chat.composer_draft.${topicId}': CacheValueTypes.CacheChatComposerDraft
+  // Per-topic unsent message-edit session and draft. Renderer memory only; app restart discards it.
+  'chat.message_edit_draft.${topicId}': CacheValueTypes.CacheChatMessageEditDraft | null
   // Unsent field values of a render_ui call, keyed by message and tool call. Renderer memory only; restart discards them.
   'chat.gen_ui.draft.${messageId}.${toolCallId}': Record<string, unknown> | null
   // Message-list scroll position memory, keyed per topic / agent session.
@@ -278,6 +280,7 @@ export const DefaultUseCache: UseCacheSchema = {
     mentionedModelIds: [],
     modelMultiSelectMode: false
   },
+  'chat.message_edit_draft.${topicId}': null,
   'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
   'chat.scroll_anchor.${topicId}': null,
   'agent.resource_tabs.${sessionId}': {

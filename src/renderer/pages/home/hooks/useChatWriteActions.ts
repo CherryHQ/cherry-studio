@@ -7,6 +7,7 @@ import { loggerService } from '@logger'
 import type { ChatWriteActions } from '@renderer/hooks/chat/ChatWriteContext'
 import { ipcApi } from '@renderer/ipc'
 import { getStreamBlockedMessage } from '@renderer/services/aiTransport'
+import { clearChatMessageEditDraftForMessages } from '@renderer/services/chatMessageEditCache'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
@@ -243,13 +244,14 @@ export function useChatWriteActions(params: Params): Result {
       try {
         await deleteMessageTrigger({ params: { id }, query: { cascade: false } })
         invalidateCachedMessageUiStates([id])
+        clearChatMessageEditDraftForMessages(topic.id, [id])
       } catch (err: unknown) {
         await rollbackBranch()
         throw err
       }
       logger.info('Deleted message', { id })
     },
-    [deleteMessageTrigger, getMessageDeleteAvailability, rollbackBranch]
+    [deleteMessageTrigger, getMessageDeleteAvailability, rollbackBranch, topic.id]
   )
 
   const handleDeleteMessageGroup = useCallback<ChatWriteActions['deleteMessageGroup']>(
@@ -268,13 +270,21 @@ export function useChatWriteActions(params: Params): Result {
         const result = await deleteMessageGroupTrigger({ params: { id: uniqueMessageIds[0] } })
         await seedOptimisticBranch((prev) => branchWithoutIds(prev, new Set(result.deletedIds)))
         invalidateCachedMessageUiStates(result.deletedIds)
+        clearChatMessageEditDraftForMessages(topic.id, result.deletedIds)
         logger.info('Deleted message group', { count: result.deletedIds.length })
       } catch (err) {
         await rollbackBranch()
         throw err
       }
     },
-    [branchWithoutIds, deleteMessageGroupTrigger, getMessageDeleteAvailability, rollbackBranch, seedOptimisticBranch]
+    [
+      branchWithoutIds,
+      deleteMessageGroupTrigger,
+      getMessageDeleteAvailability,
+      rollbackBranch,
+      seedOptimisticBranch,
+      topic.id
+    ]
   )
 
   const handleEditMessage = useCallback<ChatWriteActions['editMessage']>(

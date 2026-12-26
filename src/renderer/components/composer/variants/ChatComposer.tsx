@@ -6,7 +6,11 @@ import { useTranslation } from 'react-i18next'
 import { Alert, Button, NormalTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ContextUsageMeter, ContextUsageSummary } from '@renderer/components/chat/contextUsage'
-import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
+import {
+  type EditingMessageSnapshot,
+  MessageEditingProvider,
+  useMessageEditing
+} from '@renderer/components/chat/editing/MessageEditingContext'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { replaceReasoningPartText } from '@renderer/components/chat/messages/blocks/reasoningEditing'
 import { useConversationTopBarPortalLayout } from '@renderer/components/chat/shell/ConversationTopBarPortal'
@@ -45,6 +49,13 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { useTopicMutations } from '@renderer/hooks/useTopic'
 import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
+import {
+  type ChatMessageEditDraftCache,
+  clearChatMessageEditDraft,
+  clearChatMessageEditDraftForMessages,
+  readChatMessageEditDraft,
+  writeChatMessageEditDraft
+} from '@renderer/services/chatMessageEditCache'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
@@ -393,21 +404,31 @@ const ChatComposerRoot = ({
   // Snapshot the topic draft before mounting its tool provider: files seed the provider synchronously so
   // the surface's managed-token sync does not strip restored file tokens, and the same snapshot
   // feeds text/draftTokens in ChatComposerInner so files and tokens stay consistent.
-  const initialDraftRef = useRef<{ scopeKey: string; draft: ChatComposerDraftCache } | null>(null)
+  const initialDraftRef = useRef<{
+    scopeKey: string
+    draft: ChatComposerDraftCache
+    editFiles: ComposerAttachment[] | null
+  } | null>(null)
   if (initialDraftRef.current?.scopeKey !== draftCacheScopeKey) {
-    initialDraftRef.current = { scopeKey: draftCacheScopeKey, draft: readChatDraftCache(draftCacheScopeKey) }
+    const editDraft = readChatMessageEditDraft(draftCacheScopeKey)
+    initialDraftRef.current = {
+      scopeKey: draftCacheScopeKey,
+      draft: readChatDraftCache(draftCacheScopeKey),
+      editFiles: editDraft && editDraft.message.topicId === draftCacheScopeKey ? editDraft.files : null
+    }
   }
   const initialDraft = initialDraftRef.current.draft
+  const initialFiles = initialDraftRef.current.editFiles ?? initialDraft.files
   const initialState = useMemo(
     () => ({
-      files: initialDraft.files,
+      files: initialFiles,
       mentionedModels: [] as Model[],
       selectedKnowledgeBases: [] as KnowledgeBase[],
       isExpanded: false,
       couldAddImageFile: false,
       extensions: [] as string[]
     }),
-    [initialDraft]
+    [initialFiles]
   )
 
   return (
@@ -580,10 +601,18 @@ const ChatComposerInner = ({
     if (part.type !== 'reasoning') return undefined
     return { index, text: part.text ?? '' }
   }, [editingMessageForCurrentTopic])
-  const [reasoningDraft, setReasoningDraft] = useState('')
+  const [reasoningDraft, setReasoningDraft] = useState(
+    () => editingMessageForCurrentTopic?.restoredDraft?.reasoningText ?? editingReasoning?.text ?? ''
+  )
+  const reasoningDraftRef = useLatest(reasoningDraft)
   useEffect(() => {
-    setReasoningDraft(editingReasoning?.text ?? '')
-  }, [editingMessageForCurrentTopic?.editingSessionId, editingReasoning?.index, editingReasoning?.text])
+    setReasoningDraft(editingMessageForCurrentTopic?.restoredDraft?.reasoningText ?? editingReasoning?.text ?? '')
+  }, [
+    editingMessageForCurrentTopic?.editingSessionId,
+    editingMessageForCurrentTopic?.restoredDraft?.reasoningText,
+    editingReasoning?.index,
+    editingReasoning?.text
+  ])
   const { isPending } = useTopicStreamStatus(streamScopeKey)
   const [sendingScopeKeys, setSendingScopeKeys] = useState<string[]>([])
   const [directSendingScopeKeys, setDirectSendingScopeKeys] = useState<string[]>([])
@@ -689,6 +718,7 @@ const ChatComposerInner = ({
     [resetHistoryIndex]
   )
   const savedDraftBeforeEditingRef = useRef<SavedComposerDraft | null>(null)
+  const activeEditingSessionRef = useRef<EditingMessageSnapshot | null>(null)
   const editSaveInFlightSessionIdRef = useRef<number | null>(null)
   const editingOriginalFilePartsByTokenIdRef = useRef(new Map<string, ComposerFilePart>())
   const restoredEditingSessionIdRef = useRef<number | null>(null)
@@ -859,7 +889,8 @@ const ChatComposerInner = ({
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
     knowledgeBaseRetrievalLabel,
-    initialKnowledgeBaseIds: initialDraft.knowledgeBaseIds
+    initialKnowledgeBaseIds:
+      editingMessageForCurrentTopic?.restoredDraft?.knowledgeBaseIds ?? initialDraft.knowledgeBaseIds
   })
 
   const exitInputHistoryPreview = useCallback(() => {
@@ -966,6 +997,7 @@ const ChatComposerInner = ({
       ? mentionedModelSelectorValue
       : mentionedModels
   const { models: queueModels, isLoading: areModelsLoading } = useModels()
+  const queueModelsRef = useLatest(queueModels)
   const isEditingUserMessage = editingMessageForCurrentTopic?.message.role === 'user'
   const membershipIds =
     isEditingUserMessage && editingMessageForCurrentTopic
@@ -1199,9 +1231,63 @@ const ChatComposerInner = ({
     text
   ])
 
+  const buildEditDraftSnapshot = useCallback(
+    (session: EditingMessageSnapshot, liveDraft: ComposerSerializedDraft): ChatMessageEditDraftCache => {
+      const originalFilePartsByTokenId: Record<string, ComposerFilePart> = {}
+      for (const [tokenId, part] of editingOriginalFilePartsByTokenIdRef.current.entries()) {
+        originalFilePartsByTokenId[tokenId] = part
+      }
+      const hasSingleReasoning =
+        session.message.role === 'assistant' && session.parts.filter((part) => part.type === 'reasoning').length === 1
+      return {
+        message: {
+          id: session.message.id,
+          topicId: session.message.topicId,
+          role: session.message.role
+        },
+        parts: session.parts,
+        ...(session.lockedMentionedModels && { lockedMentionedModels: session.lockedMentionedModels }),
+        text: liveDraft.text,
+        tokens: liveDraft.tokens,
+        files: filesRef.current,
+        knowledgeBaseIds: knowledgeBaseIdsRef.current,
+        ...(hasSingleReasoning && { reasoningText: reasoningDraftRef.current }),
+        ...(Object.keys(originalFilePartsByTokenId).length > 0 && { originalFilePartsByTokenId })
+      }
+    },
+    [filesRef, knowledgeBaseIdsRef, reasoningDraftRef]
+  )
+
+  useEffect(() => {
+    if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
+    if (isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
+    if (!editingMessageForCurrentTopic) return
+    if (restoredEditingSessionIdRef.current !== editingMessageForCurrentTopic.editingSessionId) return
+    if (skipDraftCacheWriteForHistoryPreviewRef.current) {
+      skipDraftCacheWriteForHistoryPreviewRef.current = false
+      return
+    }
+    syncKnowledgeBaseIds()
+    const liveDraft = actionsRef.current.getDraft()
+    writeChatMessageEditDraft(draftCacheScopeKey, buildEditDraftSnapshot(editingMessageForCurrentTopic, liveDraft))
+  }, [
+    actionsRef,
+    buildEditDraftSnapshot,
+    draftCacheScopeKey,
+    draftTokenRevision,
+    editingMessageForCurrentTopic,
+    files,
+    isInputHistoryActive,
+    isKnowledgeBaseDraftHydrated,
+    reasoningDraft,
+    syncKnowledgeBaseIds,
+    text
+  ])
+
   const readMountedDraftPresenceRef = useLatest(() => {
     const savedDraft = savedDraftBeforeEditingRef.current
     return (
+      Boolean(editingMessageForCurrentTopic) ||
       hasChatDraftContent({
         text,
         tokens: surfaceGetDraftRef.current().tokens,
@@ -1227,7 +1313,23 @@ const ChatComposerInner = ({
 
   const persistFinalDraft = useEffectEvent((targetScopeKey: string) => {
     if (isInputHistoryActive) return
+    const activeEditSession = activeEditingSessionRef.current
     const savedDraft = savedDraftBeforeEditingRef.current
+    if (activeEditSession && activeEditSession.message.topicId === targetScopeKey) {
+      if (savedDraft) {
+        writeChatDraftCache(targetScopeKey, {
+          text: savedDraft.text,
+          tokens: savedDraft.draftTokens,
+          files: savedDraft.files,
+          knowledgeBaseIds: savedDraft.knowledgeBaseIds,
+          mentionedModelIds: savedDraft.mentionedModels.map((model) => model.id),
+          modelMultiSelectMode: savedDraft.mentionedModelMultiSelectMode
+        })
+      }
+      syncKnowledgeBaseIds()
+      writeChatMessageEditDraft(targetScopeKey, buildEditDraftSnapshot(activeEditSession, surfaceGetDraftRef.current()))
+      return
+    }
     if (editingMessage && !savedDraft) return
     const draft = savedDraft ? { text: savedDraft.text, tokens: savedDraft.draftTokens } : surfaceGetDraftRef.current()
     writeChatDraftCache(targetScopeKey, {
@@ -1262,15 +1364,22 @@ const ChatComposerInner = ({
     inputHistoryToolsRef.current = null
     skipDraftCacheWriteForHistoryPreviewRef.current = false
     savedDraftBeforeEditingRef.current = null
+    activeEditingSessionRef.current = null
     editSaveInFlightSessionIdRef.current = null
     editingOriginalFilePartsByTokenIdRef.current = new Map()
     restoredEditingSessionIdRef.current = null
     setSavingEditingSessionId(null)
+    setReasoningDraft('')
     setIsExpanded(false)
     setFastMode(false)
 
     const nextDraft = readChatDraftCache(nextScopeKey)
-    resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
+    const nextEditDraft = readChatMessageEditDraft(nextScopeKey)
+    resetKnowledgeBaseDraftScope(
+      nextEditDraft && nextEditDraft.message.topicId === nextScopeKey
+        ? nextEditDraft.knowledgeBaseIds
+        : nextDraft.knowledgeBaseIds
+    )
     mentionedModelDraftRef.current = {
       mentionedModelIds: [...nextDraft.mentionedModelIds],
       modelMultiSelectMode: nextDraft.modelMultiSelectMode
@@ -1298,39 +1407,81 @@ const ChatComposerInner = ({
     const savedDraft = savedDraftBeforeEditingRef.current
     savedDraftBeforeEditingRef.current = null
 
-    if (!savedDraft) return
+    if (savedDraft) {
+      releaseFollowupEditRef.current()
+      exitInputHistoryPreview()
+      actionsRef.current.replaceDraft({ text: savedDraft.text, tokens: savedDraft.draftTokens })
+      setText(savedDraft.text)
+      setDraftTokens(savedDraft.draftTokens)
+      setFiles(savedDraft.files)
+      const restoredSelectorModels =
+        savedDraft.mentionedModelSelectionWasPending && savedDraft.mentionedModelSelectorValue.length === 0
+          ? runtimeModelRef.current
+            ? [runtimeModelRef.current]
+            : []
+          : savedDraft.mentionedModelSelectorValue
+      restoreMentionedModelSelection(
+        restoredSelectorModels,
+        savedDraft.mentionedModels,
+        savedDraft.mentionedModelMultiSelectMode
+      )
+      resetKnowledgeBaseDraftScope(savedDraft.knowledgeBaseIds)
+      setSelectedKnowledgeBases(savedDraft.selectedKnowledgeBases)
+      return
+    }
 
+    // Resumed edit session: recover the topic's pre-edit ordinary draft from cache.
+    const cachedOrdinary = readChatDraftCache(draftCacheScopeKeyRef.current)
     releaseFollowupEditRef.current()
     exitInputHistoryPreview()
-    actionsRef.current.replaceDraft({ text: savedDraft.text, tokens: savedDraft.draftTokens })
-    setText(savedDraft.text)
-    setDraftTokens(savedDraft.draftTokens)
-    setFiles(savedDraft.files)
-    const restoredSelectorModels =
-      savedDraft.mentionedModelSelectionWasPending && savedDraft.mentionedModelSelectorValue.length === 0
-        ? runtimeModelRef.current
-          ? [runtimeModelRef.current]
-          : []
-        : savedDraft.mentionedModelSelectorValue
-    restoreMentionedModelSelection(
-      restoredSelectorModels,
-      savedDraft.mentionedModels,
-      savedDraft.mentionedModelMultiSelectMode
-    )
-    setSelectedKnowledgeBases(savedDraft.selectedKnowledgeBases)
+    actionsRef.current.replaceDraft({ text: cachedOrdinary.text, tokens: cachedOrdinary.tokens })
+    setText(cachedOrdinary.text)
+    setDraftTokens(cachedOrdinary.tokens.length ? [...cachedOrdinary.tokens] : undefined)
+    setFiles(cachedOrdinary.files)
+    resetKnowledgeBaseDraftScope(cachedOrdinary.knowledgeBaseIds)
+    restoreKnowledgeBaseSelection(cachedOrdinary.knowledgeBaseIds)
+    if (useMentionedModelSelector) {
+      mentionedModelDraftRef.current = {
+        mentionedModelIds: [...cachedOrdinary.mentionedModelIds],
+        modelMultiSelectMode: cachedOrdinary.modelMultiSelectMode
+      }
+      if (cachedOrdinary.mentionedModelIds.length === 0 && !cachedOrdinary.modelMultiSelectMode) {
+        restoreMentionedModelSelector()
+      } else {
+        const modelById = new Map(queueModelsRef.current.map((candidate) => [candidate.id, candidate]))
+        const restoredModels = cachedOrdinary.mentionedModelIds.flatMap((id) => {
+          const candidate = modelById.get(id)
+          return candidate ? [candidate] : []
+        })
+        if (cachedOrdinary.mentionedModelIds.length > 0 && restoredModels.length === 0) {
+          restoreMentionedModelSelector()
+        } else {
+          restoreMentionedModelDraft(restoredModels, cachedOrdinary.modelMultiSelectMode)
+        }
+      }
+    }
   }, [
     actionsRef,
+    draftCacheScopeKeyRef,
     exitInputHistoryPreview,
+    queueModelsRef,
+    resetKnowledgeBaseDraftScope,
+    restoreKnowledgeBaseSelection,
+    restoreMentionedModelDraft,
     restoreMentionedModelSelection,
+    restoreMentionedModelSelector,
     runtimeModelRef,
     setFiles,
-    setSelectedKnowledgeBases
+    setSelectedKnowledgeBases,
+    useMentionedModelSelector
   ])
 
   const handleCancelEditing = useCallback(() => {
+    activeEditingSessionRef.current = null
+    clearChatMessageEditDraft(draftCacheScopeKey)
     restoreSavedDraft()
     cancelEditing()
-  }, [cancelEditing, restoreSavedDraft])
+  }, [cancelEditing, draftCacheScopeKey, restoreSavedDraft])
   const editingMessageId = editingMessageForCurrentTopic?.message.id
   const handleLocateEditingMessage = useCallback(() => {
     if (!editingMessageId) return
@@ -1339,6 +1490,21 @@ const ChatComposerInner = ({
 
   const restoreEditableMessageDraft = useEffectEvent((nextEditingMessage: NonNullable<typeof editingMessage>) => {
     releaseFollowupEditRef.current()
+    const restoredDraft = nextEditingMessage.restoredDraft
+    if (restoredDraft) {
+      editingOriginalFilePartsByTokenIdRef.current = new Map(
+        Object.entries(restoredDraft.originalFilePartsByTokenId ?? {})
+      )
+      actionsRef.current.replaceDraft({ text: restoredDraft.text, tokens: restoredDraft.tokens })
+      setText(restoredDraft.text)
+      setDraftTokens(restoredDraft.tokens.length ? [...restoredDraft.tokens] : undefined)
+      setFiles(restoredDraft.files)
+      resetKnowledgeBaseDraftScope(restoredDraft.knowledgeBaseIds)
+      restoreKnowledgeBaseSelection(restoredDraft.knowledgeBaseIds)
+      setReasoningDraft(restoredDraft.reasoningText ?? editingReasoning?.text ?? '')
+      return
+    }
+
     const editableDraft = createEditableMessageDraft(nextEditingMessage.parts, nextEditingMessage.message.id)
     const originalFilePartsByTokenId = new Map<string, ComposerFilePart>()
     const originalFileParts = nextEditingMessage.parts.filter(
@@ -1353,19 +1519,29 @@ const ChatComposerInner = ({
     setText(editableDraft.text)
     setDraftTokens(editableDraft.draftTokens)
     setFiles(editableDraft.files)
-    setSelectedKnowledgeBases(getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases))
+    const editableKnowledgeBases = getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases)
+    resetKnowledgeBaseDraftScope(editableKnowledgeBases.map((base) => base.id))
+    setSelectedKnowledgeBases(editableKnowledgeBases)
+    setReasoningDraft(editingReasoning?.text ?? '')
   })
 
   useLayoutEffect(() => {
     if (!editingMessageForCurrentTopic) {
+      const previousSession = activeEditingSessionRef.current
+      activeEditingSessionRef.current = null
       restoredEditingSessionIdRef.current = null
       editingOriginalFilePartsByTokenIdRef.current = new Map()
+      setReasoningDraft('')
+      if (previousSession && previousSession.message.topicId === draftCacheScopeKey) {
+        restoreSavedDraft()
+      }
       return
     }
     if (restoredEditingSessionIdRef.current === editingMessageForCurrentTopic.editingSessionId) return
     restoredEditingSessionIdRef.current = editingMessageForCurrentTopic.editingSessionId
+    activeEditingSessionRef.current = editingMessageForCurrentTopic
 
-    if (savedDraftBeforeEditingRef.current?.text === undefined) {
+    if (!editingMessageForCurrentTopic.restoredDraft && savedDraftBeforeEditingRef.current?.text === undefined) {
       const historyPreview = exitInputHistoryPreview()
       const currentDraft = historyPreview.draft ?? actionsRef.current.getDraft()
       const currentTools = historyPreview.tools
@@ -1388,17 +1564,19 @@ const ChatComposerInner = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `useEffectEvent` reads latest selectable knowledge bases; this effect is keyed by editingSessionId.
   }, [
     actionsRef,
+    draftCacheScopeKey,
     editingMessageForCurrentTopic,
     exitInputHistoryPreview,
     filesRef,
     knowledgeBaseIdsRef,
     mentionedModelsRef,
+    restoreSavedDraft,
     selectedKnowledgeBasesRef
   ])
 
   useEffect(() => {
     if (!staleEditingMessage) return
-    restoreSavedDraft()
+    if (savedDraftBeforeEditingRef.current) restoreSavedDraft()
     stopEditing()
   }, [restoreSavedDraft, staleEditingMessage, stopEditing])
 
@@ -2064,7 +2242,11 @@ const ChatComposerInner = ({
           await chatWrite.forkAndResend(editingMessageForCurrentTopic.message.id, savedParts, editedTurnOptions)
         }
         if (reasoningChanged) toast.success(t('message.reasoning.saved'))
+        clearChatMessageEditDraftForMessages(editingMessageForCurrentTopic.message.topicId, [
+          editingMessageForCurrentTopic.message.id
+        ])
         if (editingMessageForCurrentTopicRef.current?.editingSessionId === editingSessionId) {
+          activeEditingSessionRef.current = null
           restoreSavedDraft()
           stopEditing()
         }
@@ -2112,7 +2294,7 @@ const ChatComposerInner = ({
       if (inFlightDirectSendScopeKeysRef.current.has(sendScopeKey)) return
 
       if (staleEditingMessage) {
-        restoreSavedDraft()
+        if (savedDraftBeforeEditingRef.current) restoreSavedDraft()
         stopEditing()
         return
       }

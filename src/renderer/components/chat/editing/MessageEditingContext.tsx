@@ -1,16 +1,26 @@
 import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useMemo, useRef, useState } from 'react'
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import {
+  type ChatMessageEditDraftCache,
+  clearChatMessageEditDraft,
+  readChatMessageEditDraft,
+  subscribeChatMessageEditDraft
+} from '@renderer/services/chatMessageEditCache'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
 import type { MessageListItem } from '../messages/types'
 
+export type EditingMessageTarget = Pick<MessageListItem, 'id' | 'topicId' | 'role'>
+
 export interface EditingMessageSnapshot {
-  message: MessageListItem
+  message: EditingMessageTarget
   parts: CherryMessagePart[]
   lockedMentionedModels?: Model[]
   editingSessionId: number
+  /** Cached draft payload when resuming an active edit session across switches or remounts. */
+  restoredDraft?: ChatMessageEditDraftCache
 }
 
 interface MessageEditingContextType {
@@ -35,22 +45,60 @@ const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
   stopEditing: () => {}
 }
 
+function createRestoredSnapshot(cached: ChatMessageEditDraftCache, editingSessionId: number): EditingMessageSnapshot {
+  return {
+    message: cached.message,
+    parts: cached.parts,
+    lockedMentionedModels: cached.lockedMentionedModels,
+    editingSessionId,
+    restoredDraft: cached
+  }
+}
+
 export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
   const parent = use(MessageEditingContext)
+  const editingSessionIdRef = useRef(0)
+  const scopeKeyRef = useRef(scopeKey)
+  scopeKeyRef.current = scopeKey
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey)
   const [editingState, setEditingState] = useState<{
     scopeKey?: string
     snapshot: EditingMessageSnapshot
-  } | null>(null)
-  const editingSessionIdRef = useRef(0)
-  const scopeKeyRef = useRef(scopeKey)
-  scopeKeyRef.current = scopeKey
+  } | null>(() => {
+    if (!scopeKey) return null
+    const cached = readChatMessageEditDraft(scopeKey)
+    if (!cached || cached.message.topicId !== scopeKey) return null
+    editingSessionIdRef.current += 1
+    return {
+      scopeKey,
+      snapshot: createRestoredSnapshot(cached, editingSessionIdRef.current)
+    }
+  })
+  const editingStateRef = useRef(editingState)
+  editingStateRef.current = editingState
+
   if (prevScopeKey !== scopeKey) {
     setPrevScopeKey(scopeKey)
-    if (editingState !== null) {
+    const cached = scopeKey ? readChatMessageEditDraft(scopeKey) : null
+    if (cached && cached.message.topicId === scopeKey) {
+      editingSessionIdRef.current += 1
+      setEditingState({
+        scopeKey,
+        snapshot: createRestoredSnapshot(cached, editingSessionIdRef.current)
+      })
+    } else if (editingState !== null) {
       setEditingState(null)
     }
   }
+
+  useEffect(() => {
+    if (parent || !scopeKey) return
+    return subscribeChatMessageEditDraft(scopeKey, () => {
+      if (readChatMessageEditDraft(scopeKey) !== null) return
+      setEditingState((current) => (current?.scopeKey === scopeKey ? null : current))
+    })
+  }, [parent, scopeKey])
+
   const editingMessage = editingState && editingState.scopeKey === scopeKey ? editingState.snapshot : null
 
   const startEditing = useCallback(
@@ -73,15 +121,21 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
     setEditingState(null)
   }, [])
 
+  const cancelEditing = useCallback(() => {
+    const activeTopicId = editingStateRef.current?.snapshot.message.topicId ?? scopeKeyRef.current
+    if (activeTopicId) clearChatMessageEditDraft(activeTopicId)
+    setEditingState(null)
+  }, [])
+
   const value = useMemo<MessageEditingContextType>(
     () => ({
       editingMessageId: editingMessage?.message.id ?? null,
       editingMessage,
       startEditing,
-      cancelEditing: stopEditing,
+      cancelEditing,
       stopEditing
     }),
-    [editingMessage, startEditing, stopEditing]
+    [cancelEditing, editingMessage, startEditing, stopEditing]
   )
 
   if (parent) return <>{children}</>

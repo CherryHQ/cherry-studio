@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { invalidateMessages, loggerError, streamOpen } = vi.hoisted(() => ({
+const { clearEditDraftForMessages, invalidateMessages, loggerError, streamOpen } = vi.hoisted(() => ({
+  clearEditDraftForMessages: vi.fn(),
   invalidateMessages: vi.fn(),
   loggerError: vi.fn(),
   streamOpen: vi.fn()
@@ -16,6 +17,9 @@ vi.mock('@renderer/ipc', () => ({
 }))
 vi.mock('@renderer/hooks/useAssistant', () => ({
   useAssistant: () => ({ assistant: { settings: {} } })
+}))
+vi.mock('@renderer/services/chatMessageEditCache', () => ({
+  clearChatMessageEditDraftForMessages: clearEditDraftForMessages
 }))
 vi.mock('@renderer/services/messageUiStateCache', () => ({
   invalidateCachedMessageUiStates: invalidateMessages
@@ -350,6 +354,7 @@ describe('useChatWriteActions — first-turn delete', () => {
     expect(actions.getMessageDeleteAvailability('u1')).toEqual({ enabled: true })
     await actions.deleteMessage('u1')
     expect(cache.deleteMessageTrigger).toHaveBeenCalledWith({ params: { id: 'u1' }, query: { cascade: false } })
+    expect(clearEditDraftForMessages).toHaveBeenCalledWith('t1', ['u1'])
   })
 
   it('rejects group deletion when any reply is outside the loaded page', async () => {
@@ -377,6 +382,7 @@ describe('useChatWriteActions — first-turn delete', () => {
 
     expect(cache.deleteMessageTrigger).not.toHaveBeenCalled()
     expect(invalidateMessages).toHaveBeenCalledWith(['a1', 'a2'])
+    expect(clearEditDraftForMessages).toHaveBeenCalledWith('t1', ['a1', 'a2'])
   })
 
   it('reconciles optimistic state with the authoritative deleted ids', async () => {
