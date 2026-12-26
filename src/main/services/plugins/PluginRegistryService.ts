@@ -119,6 +119,7 @@ export class PluginRegistryService extends BaseService {
   private readonly hostApiDispatcher = createHostApiDispatcher()
   private readonly settingsGenerations = new Map<string, number>()
   private readonly cacheEpochs = new Map<string, number>()
+  private readonly bootId = randomUUID()
   private readonly persistCacheStore = new PluginPersistCacheStore((pluginId) =>
     path.join(application.getPath('feature.plugins.cache', pluginId), PLUGIN_PERSIST_CACHE_FILE)
   )
@@ -1012,7 +1013,18 @@ export class PluginRegistryService extends BaseService {
   }
 
   broadcastStorageCleared(event: PluginStorageClearedEvent): void {
-    application.get('IpcApiService').broadcast('plugin.storage_cleared', event)
+    const enriched: PluginStorageClearedEvent =
+      event.scope === 'data'
+        ? {
+            ...event,
+            cacheEpoch: event.cacheEpoch ?? this.getPluginCacheEpoch(event.pluginId),
+            bootId: event.bootId ?? this.bootId
+          }
+        : {
+            ...event,
+            bootId: event.bootId ?? this.bootId
+          }
+    application.get('IpcApiService').broadcast('plugin.storage_cleared', enriched)
   }
 
   private resolveMaybeRealpath(targetPath: string): string {

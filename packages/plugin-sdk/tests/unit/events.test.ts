@@ -147,7 +147,7 @@ describe('defineEvents and cloneability validation', () => {
     }
   })
 
-  it('keeps legacy schema-less defineEvent tokens compatible including BigInt and rejects Proxies or uncloneable Error causes', () => {
+  it('keeps legacy schema-less defineEvent tokens compatible including BigInt and rejects Proxies, Error, and File', () => {
     const legacy = defineEvent<{ count: number | bigint }>('fixture.events', 'legacy')
     expect(hasPluginEventSchema(legacy)).toBe(false)
     expect(validatePluginEventPayload(legacy, { count: 7 })).toEqual({ count: 7 })
@@ -158,8 +158,14 @@ describe('defineEvents and cloneability validation', () => {
     expect(() => assertPluginValueCloneable(new Proxy({}, {}))).toThrowError(
       expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
     )
-    expect(() => assertPluginValueCloneable(new Error('boom', { cause: () => 1 }))).toThrowError(
+    // Electron contextBridge strips Error.cause and IPC rejects File; both are rejected before dispatch.
+    expect(() => assertPluginValueCloneable(new Error('boom', { cause: 'details' }))).toThrowError(
       expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
     )
+    if (typeof File === 'function') {
+      expect(() => assertPluginValueCloneable(new File(['hello'], 'a.txt'))).toThrowError(
+        expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+      )
+    }
   })
 })

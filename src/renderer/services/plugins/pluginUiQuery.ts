@@ -141,6 +141,8 @@ export class PluginQueryHostManager {
   private readonly failureCounts = new Map<string, number>()
   private readonly updatedAtMap = new Map<string, number>()
   private readonly flightSeqs = new Map<string, number>()
+  private readonly staleInFlightKeys = new Set<string>()
+  private readonly observerEventSets = new Map<string, Set<ReadonlySet<string>>>()
   private readonly eventKeyToSwrKeys = new Map<string, Set<string>>()
   private readonly swrKeyToEventKeys = new Map<string, Set<string>>()
   private readonly barrierUnsubs = new Map<string, () => void>()
@@ -151,24 +153,50 @@ export class PluginQueryHostManager {
     maxInactivePerPlugin = PLUGIN_QUERY_MAX_INACTIVE_ENTRIES
   ) {
     this.cache = new PartitionedPluginSwrCache(maxInactivePerPlugin, (evictedKey) => {
-      this.clearKeyMetadata(evictedKey)
+      this.evictInactiveKey(evictedKey)
     })
   }
 
-  private clearKeyMetadata(swrKey: string): void {
-    this.updatedAtMap.delete(swrKey)
-    this.failureCounts.delete(swrKey)
-    this.flightSeqs.delete(swrKey)
-    const eventKeys = this.swrKeyToEventKeys.get(swrKey)
-    if (eventKeys) {
-      for (const eventKey of eventKeys) {
+  private setIndexedEventsForKey(swrKey: string, nextEvents: ReadonlySet<string>): void {
+    const prevEvents = this.swrKeyToEventKeys.get(swrKey)
+    if (prevEvents) {
+      for (const eventKey of prevEvents) {
+        if (nextEvents.has(eventKey)) continue
         const keys = this.eventKeyToSwrKeys.get(eventKey)
         if (!keys) continue
         keys.delete(swrKey)
         if (keys.size === 0) this.eventKeyToSwrKeys.delete(eventKey)
       }
-      this.swrKeyToEventKeys.delete(swrKey)
     }
+    if (nextEvents.size === 0) {
+      this.swrKeyToEventKeys.delete(swrKey)
+      return
+    }
+    const stored = new Set(nextEvents)
+    this.swrKeyToEventKeys.set(swrKey, stored)
+    for (const eventKey of stored) {
+      let keys = this.eventKeyToSwrKeys.get(eventKey)
+      if (!keys) {
+        keys = new Set()
+        this.eventKeyToSwrKeys.set(eventKey, keys)
+      }
+      keys.add(swrKey)
+    }
+  }
+
+  private evictInactiveKey(swrKey: string): void {
+    this.updatedAtMap.delete(swrKey)
+    this.failureCounts.delete(swrKey)
+    if (this.hasInFlight(swrKey)) {
+      this.abortKey(swrKey)
+      this.bumpFlight(swrKey)
+      this.staleInFlightKeys.add(swrKey)
+    } else {
+      this.flightSeqs.delete(swrKey)
+      this.staleInFlightKeys.delete(swrKey)
+    }
+    this.observerEventSets.delete(swrKey)
+    this.setIndexedEventsForKey(swrKey, new Set())
   }
 
   ensureBarrierSubscription(pluginId: string): void {
@@ -215,32 +243,58 @@ export class PluginQueryHostManager {
     for (const key of [...this.flightSeqs.keys()]) {
       if (key.startsWith(prefix)) this.flightSeqs.delete(key)
     }
+    for (const key of [...this.staleInFlightKeys]) {
+      if (key.startsWith(prefix)) this.staleInFlightKeys.delete(key)
+    }
+    for (const key of [...this.observerEventSets.keys()]) {
+      if (key.startsWith(prefix)) this.observerEventSets.delete(key)
+    }
     for (const key of [...this.swrKeyToEventKeys.keys()]) {
-      if (key.startsWith(prefix)) this.clearKeyMetadata(key)
+      if (key.startsWith(prefix)) this.setIndexedEventsForKey(key, new Set())
     }
     this.cache.clearPlugin(pluginId)
   }
 
-  /** Tracks event dependencies per key so inactive LRU entries are evicted when invalidating events arrive. */
-  registerQueryEvents(swrKey: string, eventKeys: readonly string[]): void {
-    if (eventKeys.length === 0) return
-    let trackedEvents = this.swrKeyToEventKeys.get(swrKey)
-    if (!trackedEvents) {
-      trackedEvents = new Set()
-      this.swrKeyToEventKeys.set(swrKey, trackedEvents)
+  private reconcileActiveEventDeps(swrKey: string): void {
+    const sets = this.observerEventSets.get(swrKey)
+    if (!sets || sets.size === 0) return
+    const union = new Set<string>()
+    for (const depSet of sets) {
+      for (const eventKey of depSet) union.add(eventKey)
     }
-    for (const eventKey of eventKeys) {
-      trackedEvents.add(eventKey)
-      let swrKeys = this.eventKeyToSwrKeys.get(eventKey)
-      if (!swrKeys) {
-        swrKeys = new Set()
-        this.eventKeyToSwrKeys.set(eventKey, swrKeys)
+    this.setIndexedEventsForKey(swrKey, union)
+  }
+
+  /** Tracks active observer event dependencies and preserves the final dependency set while cached inactive. */
+  registerQueryEvents(swrKey: string, eventKeys: readonly string[]): () => void {
+    const depSet: ReadonlySet<string> = new Set(eventKeys)
+    let sets = this.observerEventSets.get(swrKey)
+    if (!sets) {
+      sets = new Set()
+      this.observerEventSets.set(swrKey, sets)
+    }
+    sets.add(depSet)
+    this.reconcileActiveEventDeps(swrKey)
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      const current = this.observerEventSets.get(swrKey)
+      if (!current) return
+      current.delete(depSet)
+      if (current.size > 0) {
+        this.reconcileActiveEventDeps(swrKey)
+        return
       }
-      swrKeys.add(swrKey)
+      this.observerEventSets.delete(swrKey)
+      // Preserve only this last active dependency set while the key stays retained inactive or in-flight.
+      if (!this.hasCachedData(swrKey) && !this.hasInFlight(swrKey)) {
+        this.setIndexedEventsForKey(swrKey, new Set())
+      }
     }
   }
 
-  /** Evicts inactive cached queries subscribed to an arriving event so remounts never serve stale or cross-account data. */
+  /** Evicts inactive cached queries and fences lingering in-flight requests so remounts always fetch fresh data. */
   handleEvent(pluginId: string, event: string, visibility?: 'private' | 'public'): void {
     const eventKey = `${pluginId}:${event}`
     const swrKeys = this.eventKeyToSwrKeys.get(eventKey)
@@ -250,8 +304,16 @@ export class PluginQueryHostManager {
       if (ownerPluginId !== pluginId && visibility !== 'public') continue
       if (this.cache.isKeyActive(swrKey)) continue
       this.cache.delete(swrKey)
-      this.clearKeyMetadata(swrKey)
+      this.evictInactiveKey(swrKey)
     }
+  }
+
+  hasInFlight(swrKey: string): boolean {
+    return (this.keyControllers.get(swrKey)?.size ?? 0) > 0
+  }
+
+  consumeStaleInFlight(swrKey: string): boolean {
+    return this.staleInFlightKeys.delete(swrKey)
   }
 
   acquireKey(swrKey: string): () => void {
@@ -283,6 +345,14 @@ export class PluginQueryHostManager {
       keySet?.delete(controller)
       if (keySet && keySet.size === 0 && this.keyControllers.get(swrKey) === keySet) {
         this.keyControllers.delete(swrKey)
+        if (this.staleInFlightKeys.has(swrKey)) {
+          // Clear staleInFlight once SWR's FETCH[key] finishes unwinding in the next microtask.
+          queueMicrotask(() => {
+            if (!this.hasInFlight(swrKey)) {
+              this.staleInFlightKeys.delete(swrKey)
+            }
+          })
+        }
       }
       pluginSet?.delete(controller)
       if (pluginSet && pluginSet.size === 0 && this.pluginControllers.get(pluginId) === pluginSet) {
@@ -371,6 +441,8 @@ export class PluginQueryHostManager {
     this.failureCounts.clear()
     this.updatedAtMap.clear()
     this.flightSeqs.clear()
+    this.staleInFlightKeys.clear()
+    this.observerEventSets.clear()
     this.eventKeyToSwrKeys.clear()
     this.swrKeyToEventKeys.clear()
     this.cache.clearAll()

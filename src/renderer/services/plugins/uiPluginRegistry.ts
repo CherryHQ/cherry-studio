@@ -328,7 +328,10 @@ export function clearPluginUiCaches(
   scope: 'cache' | 'data' = 'cache',
   registry: UiPluginRegistry = uiPluginRegistry,
   cacheEpoch?: number,
-  options?: { readonly broadcast?: boolean }
+  options?: {
+    readonly broadcast?: boolean
+    readonly clearToken?: { readonly bootId?: string; readonly cacheEpoch?: number }
+  }
 ): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev

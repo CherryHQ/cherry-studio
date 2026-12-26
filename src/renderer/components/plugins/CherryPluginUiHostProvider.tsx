@@ -280,8 +280,12 @@ export function CherryPluginUiHostProvider({
 
   useIpcOn('plugin.storage_cleared', (event) => {
     // Main broadcast already reaches every window; clear local caches without rebroadcast loops.
-    clearPluginUiCaches(event.pluginId, event.scope, registry, event.scope === 'cache' ? event.cacheEpoch : undefined, {
-      broadcast: false
+    clearPluginUiCaches(event.pluginId, event.scope, registry, event.cacheEpoch, {
+      broadcast: false,
+      clearToken:
+        event.bootId !== undefined || event.cacheEpoch !== undefined
+          ? { bootId: event.bootId, cacheEpoch: event.cacheEpoch }
+          : undefined
     })
   })
 

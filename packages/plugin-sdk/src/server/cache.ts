@@ -145,6 +145,10 @@ function safeDeletePrefix(cache: PluginCacheHandle | undefined, prefix: string, 
     } catch {
       // Best-effort prefix clear.
     }
+    // Also remove tracked out-of-prefix persistKey aliases owned by this namespace.
+    for (const key of [...trackedKeys]) {
+      if (!key.startsWith(prefix)) safeDelete(cache, key)
+    }
     trackedKeys.clear()
     return
   }

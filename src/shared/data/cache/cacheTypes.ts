@@ -24,6 +24,7 @@ export interface CacheSyncMessage {
   value: any
   entryKey?: string
   deleted?: boolean
+  logicEpoch?: number
   expireAt?: number // Absolute Unix timestamp for precise cross-window sync
 }
 

@@ -221,7 +221,8 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
       type: 'plugin-persist',
       key: pluginUiPersistCacheStorageKey(pluginId),
       entryKey: 'draft',
-      value: 'next'
+      value: 'next',
+      logicEpoch: 0
     })
 
     // Same-value write short-circuits without redundant broadcast.
@@ -406,7 +407,7 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('plain-value')
   })
 
-  it('rejects uncloneable or non-JSON usePersistCache values before mutating state or notifying', () => {
+  it('rejects uncloneable or non-JSON usePersistCache values (including Date) before mutating state or notifying', () => {
     const { broadcastSync } = installHostApiMocks()
     const pluginId = 'fixture.persist-validate'
     setPluginUiPersistCacheValue(pluginId, 'pref', 'initial')
@@ -414,7 +415,142 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
 
     expect(() => setPluginUiPersistCacheValue(pluginId, 'pref', { fn: () => 1 })).toThrowError(PluginError)
     expect(() => setPluginUiPersistCacheValue(pluginId, 'pref', { count: 1n })).toThrowError(PluginError)
+    expect(() => setPluginUiPersistCacheValue(pluginId, 'pref', new Date('2026-12-27T00:00:00Z'))).toThrowError(
+      PluginError
+    )
+    expect(() => setPluginUiPersistCacheValue(pluginId, 'pref', Number.NaN)).toThrowError(PluginError)
     expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('initial')
     expect(broadcastSync).not.toHaveBeenCalled()
+  })
+
+  it('preserves newer-epoch persistent writes when a delayed clear arrives in another window', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-logic-epoch'
+    setPluginUiPersistCacheValue(pluginId, 'view', 'old-epoch-val')
+
+    // Window A processes Clear Cache (boot-1, cacheEpoch 1), advances logicEpoch, and writes a new preference.
+    clearPluginUiPersistCache(pluginId, {
+      broadcast: false,
+      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+    })
+    setPluginUiPersistCacheValue(pluginId, 'view', 'new-epoch-val')
+    expect(readPluginUiPersistCacheValue(pluginId, 'view')).toBe('new-epoch-val')
+
+    // Window B processes the SAME Clear Cache (boot-1, cacheEpoch 1) late -> MUST NOT delete Window A's write.
+    clearPluginUiPersistCache(pluginId, {
+      broadcast: false,
+      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+    })
+    expect(readPluginUiPersistCacheValue(pluginId, 'view')).toBe('new-epoch-val')
+
+    // Application restart still loads Window A's new-epoch write cleanly.
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'view')).toBe('new-epoch-val')
+  })
+
+  it('keeps undefined reset retryable when tombstone write hits QuotaExceededError', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-tombstone-retry'
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { big_pref: 'legacy-val' }
+    })
+
+    const originalSetItem = Storage.prototype.setItem
+    let failAllWrites = true
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      if (failAllWrites) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return originalSetItem.call(this, key, value)
+    })
+
+    // Initial migration fails under quota -> legacy value remains in memory and legacy bucket.
+    expect(readPluginUiPersistCacheValue(pluginId, 'big_pref')).toBe('legacy-val')
+
+    // Resetting to undefined while quota is still full MUST NOT suppress a subsequent retry.
+    setPluginUiPersistCacheValue(pluginId, 'big_pref', undefined)
+    expect(readPluginUiPersistCacheValue(pluginId, 'big_pref')).toBe('legacy-val')
+
+    // Space frees up -> retrying undefined succeeds and persists durable tombstone.
+    failAllWrites = false
+    setPluginUiPersistCacheValue(pluginId, 'big_pref', undefined)
+    expect(readPluginUiPersistCacheValue(pluginId, 'big_pref')).toBeUndefined()
+
+    // Restart migrates cleanly without resurrecting `big_pref`.
+    spy.mockRestore()
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'big_pref')).toBeUndefined()
+  })
+
+  it('prevents legacy resurrection after migration even if debounced CacheService has not flushed', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-sync-retire'
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { deleted_pref: 'legacy-deleted', kept_pref: 'legacy-kept' }
+    })
+
+    // First attempt hits quota on `kept_pref`, leaving legacy bucket active.
+    const originalSetItem = Storage.prototype.setItem
+    const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      if (value.includes('legacy-kept')) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return originalSetItem.call(this, key, value)
+    })
+
+    expect(readPluginUiPersistCacheValue(pluginId, 'deleted_pref')).toBe('legacy-deleted')
+    setPluginUiPersistCacheValue(pluginId, 'deleted_pref', undefined)
+    quotaSpy.mockRestore()
+
+    // Simulate migration completing while a second window / crash still sees stale `plugin.ui_persist_cache`
+    // because CacheService's debounced localStorage save has not flushed yet.
+    const setPersistSpy = vi.spyOn(cacheService, 'setPersist').mockImplementation(() => {})
+    try {
+      resetPluginUiPersistCacheForTests()
+      expect(readPluginUiPersistCacheValue(pluginId, 'kept_pref')).toBe('legacy-kept')
+      expect(readPluginUiPersistCacheValue(pluginId, 'deleted_pref')).toBeUndefined()
+
+      // Even though legacy `plugin.ui_persist_cache` was never flushed, durable `meta.r = 1` prevents resurrection.
+      resetPluginUiPersistCacheForTests()
+      expect(readPluginUiPersistCacheValue(pluginId, 'deleted_pref')).toBeUndefined()
+      expect(readPluginUiPersistCacheValue(pluginId, 'kept_pref')).toBe('legacy-kept')
+    } finally {
+      setPersistSpy.mockRestore()
+    }
+  })
+
+  it('rejects Electron-unsafe File and Error values in useSharedCache before mutating state', () => {
+    installHostApiMocks()
+    const registry = new UiPluginRegistry()
+    const pluginId = 'fixture.shared-electron-unsafe'
+    let setVal!: (next: unknown) => void
+
+    function SharedProbe() {
+      const [val, set] = useSharedCache<unknown>('upload', 'ok')
+      setVal = set
+      return <output data-testid="shared-unsafe">{String(val)}</output>
+    }
+
+    render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <SharedProbe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    expect(() => setVal(new Error('boom', { cause: 'details' }))).toThrowError(PluginError)
+    if (typeof File === 'function') {
+      expect(() => setVal(new File(['abc'], 'demo.txt'))).toThrowError(PluginError)
+    }
+    expect(screen.getByTestId('shared-unsafe').textContent).toBe('ok')
   })
 })
