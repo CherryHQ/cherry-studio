@@ -527,7 +527,7 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     }
   })
 
-  it('rejects Electron-unsafe File and Error values in useSharedCache before mutating state', () => {
+  it('rejects Electron-unsafe Blob, File, URL, and Error values in useSharedCache before mutating state', () => {
     installHostApiMocks()
     const registry = new UiPluginRegistry()
     const pluginId = 'fixture.shared-electron-unsafe'
@@ -548,9 +548,84 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     )
 
     expect(() => setVal(new Error('boom', { cause: 'details' }))).toThrowError(PluginError)
+    if (typeof Blob === 'function') {
+      expect(() => setVal(new Blob(['abc']))).toThrowError(PluginError)
+    }
     if (typeof File === 'function') {
       expect(() => setVal(new File(['abc'], 'demo.txt'))).toThrowError(PluginError)
     }
+    expect(() => setVal(new URL('https://example.com'))).toThrowError(PluginError)
     expect(screen.getByTestId('shared-unsafe').textContent).toBe('ok')
+  })
+
+  it('fences stale async usePersistCache setters captured before another window advances logicEpoch', () => {
+    installHostApiMocks()
+    const registryB = new UiPluginRegistry()
+    const pluginId = 'fixture.persist-stale-setter'
+    let capturedSetterB!: (next: string) => void
+
+    function WindowBProbe() {
+      const [val, set] = usePersistCache<string>('pref', 'init')
+      capturedSetterB = set
+      return <output data-testid="win-b-val">{val}</output>
+    }
+
+    render(
+      <CherryPluginUiHostProvider registry={registryB}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <WindowBProbe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Window A commits Clear Cache in shared localStorage before Window B receives IPC.
+    clearPluginUiPersistCache(pluginId, {
+      broadcast: false,
+      clearToken: { bootId: 'boot-a', cacheEpoch: 1 }
+    })
+
+    // Window B's pre-clear async callback invokes its captured setter -> MUST be dropped, never written into e1.
+    act(() => capturedSetterB('stale-pre-clear-value'))
+    expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBeUndefined()
+
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBeUndefined()
+  })
+
+  it('preserves clear token idempotency across provider event + settings completion and flushes legacy bucket synchronously', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-settings-idempotent'
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { legacyPref: 'old-legacy' }
+    })
+
+    // 1. Provider handles Main broadcast with (boot-1, cacheEpoch 1).
+    clearPluginUiPersistCache(pluginId, {
+      broadcast: false,
+      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+    })
+    // Legacy bucket was synchronously flushed to localStorage immediately (no 350ms debounce gap).
+    const rawPersist = JSON.parse(window.localStorage.getItem('cs_cache_persist') ?? '{}') as Record<string, unknown>
+    expect((rawPersist['plugin.ui_persist_cache'] as Record<string, unknown> | undefined)?.[pluginId]).toBeUndefined()
+
+    // 2. Settings completion handler applies the same clear token -> idempotent no-op.
+    clearPluginUiPersistCache(pluginId, {
+      broadcast: false,
+      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+    })
+
+    // 3. Window A writes a new preference under the cleared epoch.
+    setPluginUiPersistCacheValue(pluginId, 'pref', 'fresh-after-clear')
+
+    // 4. Window B processes the delayed original event (boot-1, cacheEpoch 1) -> MUST preserve Window A's write.
+    clearPluginUiPersistCache(pluginId, {
+      broadcast: false,
+      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+    })
+    expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('fresh-after-clear')
+
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('fresh-after-clear')
+    expect(readPluginUiPersistCacheValue(pluginId, 'legacyPref')).toBeUndefined()
   })
 })

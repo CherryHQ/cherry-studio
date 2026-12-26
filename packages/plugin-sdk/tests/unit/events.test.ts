@@ -158,10 +158,18 @@ describe('defineEvents and cloneability validation', () => {
     expect(() => assertPluginValueCloneable(new Proxy({}, {}))).toThrowError(
       expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
     )
-    // Electron contextBridge strips Error.cause and IPC rejects File; both are rejected before dispatch.
+    // Electron IPC rejects Blob/File/URL host wrappers and contextBridge strips Error.cause.
     expect(() => assertPluginValueCloneable(new Error('boom', { cause: 'details' }))).toThrowError(
       expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
     )
+    expect(() => assertPluginValueCloneable(new URL('https://example.com'))).toThrowError(
+      expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+    )
+    if (typeof Blob === 'function') {
+      expect(() => assertPluginValueCloneable(new Blob(['hello']))).toThrowError(
+        expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+      )
+    }
     if (typeof File === 'function') {
       expect(() => assertPluginValueCloneable(new File(['hello'], 'a.txt'))).toThrowError(
         expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })

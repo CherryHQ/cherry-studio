@@ -244,19 +244,19 @@ function isInstanceOfGlobal(value: object, globalName: string): boolean {
 function isCloneableLeafObject(value: object): boolean {
   if (value instanceof Date || value instanceof RegExp) return true
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return true
-  if (isInstanceOfGlobal(value, 'URL') || isInstanceOfGlobal(value, 'Blob')) return true
   return false
 }
 
 function isUncloneableObject(value: object): boolean {
-  // Reject values that cannot cross Electron IPC + contextBridge losslessly:
-  // Electron IPC excludes `File` (even though `File extends Blob`), and contextBridge
-  // reconstructs native `Error` instances from `.message` alone (dropping `cause`/fields).
+  // Match Electron 45 V8 ValueSerializer + contextBridge lossless subset:
+  // Electron IPC rejects Blob/File/URL host wrappers and contextBridge strips Error.cause.
   if (value instanceof Promise || value instanceof WeakMap || value instanceof WeakSet || value instanceof Error) {
     return true
   }
   if (
+    isInstanceOfGlobal(value, 'Blob') ||
     isInstanceOfGlobal(value, 'File') ||
+    isInstanceOfGlobal(value, 'URL') ||
     isInstanceOfGlobal(value, 'WeakRef') ||
     isInstanceOfGlobal(value, 'FinalizationRegistry') ||
     isInstanceOfGlobal(value, 'Node')

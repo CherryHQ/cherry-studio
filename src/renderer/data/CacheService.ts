@@ -1162,6 +1162,16 @@ export class CacheService {
     }
   }
 
+  /** Synchronously flushes any pending debounced persist save to localStorage. */
+  flushPersistNow(): void {
+    if (this.persistSaveTimer) {
+      clearTimeout(this.persistSaveTimer)
+      this.persistSaveTimer = undefined
+    }
+    this.savePersistCache()
+    this.persistDirty = false
+  }
+
   /**
    * Schedule persist cache save with 350ms debounce to avoid excessive writes
    */

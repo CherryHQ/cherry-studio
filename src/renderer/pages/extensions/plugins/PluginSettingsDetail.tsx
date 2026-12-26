@@ -467,7 +467,13 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
-    clearPluginUiCaches(pluginId, 'data', registry, undefined, { broadcast: false })
+    clearPluginUiCaches(pluginId, 'data', registry, event.cacheEpoch, {
+      broadcast: false,
+      clearToken:
+        event.bootId !== undefined || event.cacheEpoch !== undefined
+          ? { bootId: event.bootId, cacheEpoch: event.cacheEpoch }
+          : undefined
+    })
     updateSettings({ generation: event.generation, values: {} })
     markSettingsReady()
     void reloadSettings()
@@ -554,8 +560,11 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const handleClearCache = async () => {
     setClearingCache(true)
     try {
-      await ipcApi.request('plugin.clear_cache', { pluginId })
-      clearPluginUiCaches(pluginId, 'cache', registry)
+      const clearToken = await ipcApi.request('plugin.clear_cache', { pluginId })
+      clearPluginUiCaches(pluginId, 'cache', registry, clearToken?.cacheEpoch, {
+        broadcast: false,
+        clearToken: clearToken ? { bootId: clearToken.bootId, cacheEpoch: clearToken.cacheEpoch } : undefined
+      })
       toast.success({ title: t('settings.plugins.clearCacheSuccess', { name: title }) })
     } catch {
       toast.error({ title: t('settings.plugins.clearCacheFailed', { name: title }) })
@@ -567,8 +576,11 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const handleConfirmClearData = async () => {
     setClearingData(true)
     try {
-      await ipcApi.request('plugin.clear_data', { pluginId })
-      clearPluginUiCaches(pluginId, 'data', registry)
+      const clearToken = await ipcApi.request('plugin.clear_data', { pluginId })
+      clearPluginUiCaches(pluginId, 'data', registry, clearToken?.cacheEpoch, {
+        broadcast: false,
+        clearToken: clearToken ? { bootId: clearToken.bootId, cacheEpoch: clearToken.cacheEpoch } : undefined
+      })
       await reloadSettings()
       setSettingsRevision((rev) => rev + 1)
       setConfirmClearDataOpen(false)
@@ -584,11 +596,14 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const handleConfirmUninstall = async () => {
     setUninstalling(true)
     try {
-      await ipcApi.request(
+      const clearToken = await ipcApi.request(
         'plugin.uninstall',
         uninstallDialog === 'cleanup' ? { pluginId, cleanupOnly: true } : { pluginId }
       )
-      clearPluginUiCaches(pluginId, 'cache', registry)
+      clearPluginUiCaches(pluginId, 'cache', registry, clearToken?.cacheEpoch, {
+        broadcast: false,
+        clearToken: clearToken ? { bootId: clearToken.bootId, cacheEpoch: clearToken.cacheEpoch } : undefined
+      })
       syncCachedPlugin(pluginId, null)
       setUninstallDialog(null)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })

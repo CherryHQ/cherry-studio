@@ -22,6 +22,8 @@ import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } fro
 import type { PluginApi, PluginNotificationInput, WindowApi } from '../api'
 import type { Disposable, ExecutionProfile, PluginEventMeta, PluginEventToken } from '../shared'
 import {
+  type PluginQueryEventRule,
+  type PluginQueryEventSubscription,
   type PluginQueryFetcherContext,
   type PluginQueryOptions,
   type PluginQueryPollContext,
@@ -42,6 +44,8 @@ import {
 
 export { getPluginContextKey, usePluginQuery }
 export type {
+  PluginQueryEventRule,
+  PluginQueryEventSubscription,
   PluginQueryFetcherContext,
   PluginQueryOptions,
   PluginQueryPollContext,

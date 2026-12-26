@@ -128,6 +128,11 @@ export class PartitionedPluginSwrCache implements Cache<any> {
   }
 }
 
+export interface QueryEventDependency {
+  readonly eventKey: string
+  readonly match?: (payload: unknown) => boolean
+}
+
 /**
  * Window-scoped host manager bridging `usePluginQuery` onto the host's SWR runtime,
  * enforcing `(generation, cacheEpoch)` barrier aborts and per-plugin cache resets.
@@ -137,14 +142,14 @@ export class PluginQueryHostManager {
   private readonly keyControllers = new Map<string, Set<AbortController>>()
   private readonly pluginControllers = new Map<string, Set<AbortController>>()
   private readonly pendingForceKeys = new Set<string>()
-  private readonly scheduledEventMutates = new Set<string>()
+  private readonly scheduledEventMutates = new Map<string, { trigger: (force: boolean) => void; force: boolean }>()
   private readonly failureCounts = new Map<string, number>()
   private readonly updatedAtMap = new Map<string, number>()
   private readonly flightSeqs = new Map<string, number>()
   private readonly staleInFlightKeys = new Set<string>()
-  private readonly observerEventSets = new Map<string, Set<ReadonlySet<string>>>()
+  private readonly observerEventSets = new Map<string, Set<readonly QueryEventDependency[]>>()
   private readonly eventKeyToSwrKeys = new Map<string, Set<string>>()
-  private readonly swrKeyToEventKeys = new Map<string, Set<string>>()
+  private readonly swrKeyToEventMatchers = new Map<string, Map<string, Set<((payload: unknown) => boolean) | null>>>()
   private readonly barrierUnsubs = new Map<string, () => void>()
   private readonly lastBarriers = new Map<string, PluginBarrierSnapshot>()
 
@@ -157,24 +162,26 @@ export class PluginQueryHostManager {
     })
   }
 
-  private setIndexedEventsForKey(swrKey: string, nextEvents: ReadonlySet<string>): void {
-    const prevEvents = this.swrKeyToEventKeys.get(swrKey)
-    if (prevEvents) {
-      for (const eventKey of prevEvents) {
-        if (nextEvents.has(eventKey)) continue
+  private setIndexedEventsForKey(
+    swrKey: string,
+    nextMatchers: Map<string, Set<((payload: unknown) => boolean) | null>>
+  ): void {
+    const prevMatchers = this.swrKeyToEventMatchers.get(swrKey)
+    if (prevMatchers) {
+      for (const eventKey of prevMatchers.keys()) {
+        if (nextMatchers.has(eventKey)) continue
         const keys = this.eventKeyToSwrKeys.get(eventKey)
         if (!keys) continue
         keys.delete(swrKey)
         if (keys.size === 0) this.eventKeyToSwrKeys.delete(eventKey)
       }
     }
-    if (nextEvents.size === 0) {
-      this.swrKeyToEventKeys.delete(swrKey)
+    if (nextMatchers.size === 0) {
+      this.swrKeyToEventMatchers.delete(swrKey)
       return
     }
-    const stored = new Set(nextEvents)
-    this.swrKeyToEventKeys.set(swrKey, stored)
-    for (const eventKey of stored) {
+    this.swrKeyToEventMatchers.set(swrKey, nextMatchers)
+    for (const eventKey of nextMatchers.keys()) {
       let keys = this.eventKeyToSwrKeys.get(eventKey)
       if (!keys) {
         keys = new Set()
@@ -193,10 +200,9 @@ export class PluginQueryHostManager {
       this.staleInFlightKeys.add(swrKey)
     } else {
       this.flightSeqs.delete(swrKey)
-      this.staleInFlightKeys.delete(swrKey)
     }
     this.observerEventSets.delete(swrKey)
-    this.setIndexedEventsForKey(swrKey, new Set())
+    this.setIndexedEventsForKey(swrKey, new Map())
   }
 
   ensureBarrierSubscription(pluginId: string): void {
@@ -231,7 +237,7 @@ export class PluginQueryHostManager {
     for (const key of [...this.pendingForceKeys]) {
       if (key.startsWith(prefix)) this.pendingForceKeys.delete(key)
     }
-    for (const key of [...this.scheduledEventMutates]) {
+    for (const key of [...this.scheduledEventMutates.keys()]) {
       if (key.startsWith(prefix)) this.scheduledEventMutates.delete(key)
     }
     for (const key of [...this.failureCounts.keys()]) {
@@ -249,8 +255,8 @@ export class PluginQueryHostManager {
     for (const key of [...this.observerEventSets.keys()]) {
       if (key.startsWith(prefix)) this.observerEventSets.delete(key)
     }
-    for (const key of [...this.swrKeyToEventKeys.keys()]) {
-      if (key.startsWith(prefix)) this.setIndexedEventsForKey(key, new Set())
+    for (const key of [...this.swrKeyToEventMatchers.keys()]) {
+      if (key.startsWith(prefix)) this.setIndexedEventsForKey(key, new Map())
     }
     this.cache.clearPlugin(pluginId)
   }
@@ -258,22 +264,29 @@ export class PluginQueryHostManager {
   private reconcileActiveEventDeps(swrKey: string): void {
     const sets = this.observerEventSets.get(swrKey)
     if (!sets || sets.size === 0) return
-    const union = new Set<string>()
-    for (const depSet of sets) {
-      for (const eventKey of depSet) union.add(eventKey)
+    const nextMatchers = new Map<string, Set<((payload: unknown) => boolean) | null>>()
+    for (const deps of sets) {
+      for (const dep of deps) {
+        let matchers = nextMatchers.get(dep.eventKey)
+        if (!matchers) {
+          matchers = new Set()
+          nextMatchers.set(dep.eventKey, matchers)
+        }
+        matchers.add(dep.match ?? null)
+      }
     }
-    this.setIndexedEventsForKey(swrKey, union)
+    this.setIndexedEventsForKey(swrKey, nextMatchers)
   }
 
   /** Tracks active observer event dependencies and preserves the final dependency set while cached inactive. */
-  registerQueryEvents(swrKey: string, eventKeys: readonly string[]): () => void {
-    const depSet: ReadonlySet<string> = new Set(eventKeys)
+  registerQueryEvents(swrKey: string, deps: readonly QueryEventDependency[]): () => void {
+    const snapshot = [...deps]
     let sets = this.observerEventSets.get(swrKey)
     if (!sets) {
       sets = new Set()
       this.observerEventSets.set(swrKey, sets)
     }
-    sets.add(depSet)
+    sets.add(snapshot)
     this.reconcileActiveEventDeps(swrKey)
     let disposed = false
     return () => {
@@ -281,7 +294,7 @@ export class PluginQueryHostManager {
       disposed = true
       const current = this.observerEventSets.get(swrKey)
       if (!current) return
-      current.delete(depSet)
+      current.delete(snapshot)
       if (current.size > 0) {
         this.reconcileActiveEventDeps(swrKey)
         return
@@ -289,13 +302,27 @@ export class PluginQueryHostManager {
       this.observerEventSets.delete(swrKey)
       // Preserve only this last active dependency set while the key stays retained inactive or in-flight.
       if (!this.hasCachedData(swrKey) && !this.hasInFlight(swrKey)) {
-        this.setIndexedEventsForKey(swrKey, new Set())
+        this.setIndexedEventsForKey(swrKey, new Map())
       }
     }
   }
 
+  private matchesInactiveEvent(swrKey: string, eventKey: string, payload: unknown): boolean {
+    const matchers = this.swrKeyToEventMatchers.get(swrKey)?.get(eventKey)
+    if (!matchers || matchers.size === 0) return true
+    for (const match of matchers) {
+      if (match === null) return true
+      try {
+        if (match(payload)) return true
+      } catch {
+        return true
+      }
+    }
+    return false
+  }
+
   /** Evicts inactive cached queries and fences lingering in-flight requests so remounts always fetch fresh data. */
-  handleEvent(pluginId: string, event: string, visibility?: 'private' | 'public'): void {
+  handleEvent(pluginId: string, event: string, visibility?: 'private' | 'public', payload?: unknown): void {
     const eventKey = `${pluginId}:${event}`
     const swrKeys = this.eventKeyToSwrKeys.get(eventKey)
     if (!swrKeys) return
@@ -303,6 +330,7 @@ export class PluginQueryHostManager {
       const ownerPluginId = extractPluginId(swrKey)
       if (ownerPluginId !== pluginId && visibility !== 'public') continue
       if (this.cache.isKeyActive(swrKey)) continue
+      if (!this.matchesInactiveEvent(swrKey, eventKey, payload)) continue
       this.cache.delete(swrKey)
       this.evictInactiveKey(swrKey)
     }
@@ -345,14 +373,6 @@ export class PluginQueryHostManager {
       keySet?.delete(controller)
       if (keySet && keySet.size === 0 && this.keyControllers.get(swrKey) === keySet) {
         this.keyControllers.delete(swrKey)
-        if (this.staleInFlightKeys.has(swrKey)) {
-          // Clear staleInFlight once SWR's FETCH[key] finishes unwinding in the next microtask.
-          queueMicrotask(() => {
-            if (!this.hasInFlight(swrKey)) {
-              this.staleInFlightKeys.delete(swrKey)
-            }
-          })
-        }
       }
       pluginSet?.delete(controller)
       if (pluginSet && pluginSet.size === 0 && this.pluginControllers.get(pluginId) === pluginSet) {
@@ -370,6 +390,9 @@ export class PluginQueryHostManager {
   }
 
   beginFlight(swrKey: string): number {
+    // Clearing staleInFlight on the next flight start ensures SWR's macrotask FETCH[key] cleanup
+    // can never outlive the recovery marker while avoiding duplicate fetches on normal remounts.
+    this.staleInFlightKeys.delete(swrKey)
     const next = (this.flightSeqs.get(swrKey) ?? 0) + 1
     this.flightSeqs.set(swrKey, next)
     return next
@@ -387,14 +410,26 @@ export class PluginQueryHostManager {
     this.pendingForceKeys.add(swrKey)
   }
 
-  /** Coalesces synchronous multi-observer event triggers for the same key into one revalidation. */
-  scheduleEventRevalidate(swrKey: string, trigger: () => void): void {
-    if (this.scheduledEventMutates.has(swrKey)) return
-    this.scheduledEventMutates.add(swrKey)
+  /** Coalesces synchronous multi-observer event triggers for the same key into one revalidation (upgrading force). */
+  scheduleEventRevalidate(
+    swrKey: string,
+    trigger: (force: boolean) => void,
+    options?: { readonly force?: boolean }
+  ): void {
+    const force = Boolean(options?.force)
+    const existing = this.scheduledEventMutates.get(swrKey)
+    if (existing) {
+      existing.force = existing.force || force
+      existing.trigger = trigger
+      return
+    }
+    this.scheduledEventMutates.set(swrKey, { trigger, force })
     queueMicrotask(() => {
-      if (!this.scheduledEventMutates.delete(swrKey)) return
+      const pending = this.scheduledEventMutates.get(swrKey)
+      if (!pending) return
+      this.scheduledEventMutates.delete(swrKey)
       if (!this.cache.isKeyActive(swrKey)) return
-      trigger()
+      pending.trigger(pending.force)
     })
   }
 
@@ -444,7 +479,7 @@ export class PluginQueryHostManager {
     this.staleInFlightKeys.clear()
     this.observerEventSets.clear()
     this.eventKeyToSwrKeys.clear()
-    this.swrKeyToEventKeys.clear()
+    this.swrKeyToEventMatchers.clear()
     this.cache.clearAll()
   }
 }

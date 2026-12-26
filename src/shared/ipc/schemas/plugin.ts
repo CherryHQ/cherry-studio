@@ -151,6 +151,13 @@ const hostCallerSchema = z.discriminatedUnion('kind', [
 
 export type PluginHostCaller = z.infer<typeof hostCallerSchema>
 
+const pluginClearResultSchema = z
+  .object({
+    bootId: z.string().min(1),
+    cacheEpoch: z.number().int().nonnegative()
+  })
+  .strict()
+
 export const pluginRequestSchemas = {
   'plugin.host.call': defineRoute({
     input: z
@@ -222,7 +229,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.clear_cache': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
-    output: z.void()
+    output: pluginClearResultSchema
   }),
   'plugin.clear_data': defineRoute({
     input: z
@@ -231,7 +238,7 @@ export const pluginRequestSchemas = {
         includeSecrets: z.boolean().optional()
       })
       .strict(),
-    output: z.void()
+    output: pluginClearResultSchema
   }),
   'plugin.install.preview': defineRoute({
     input: pluginInstallSourceInputSchema,
@@ -251,7 +258,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.uninstall': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), cleanupOnly: z.literal(true).optional() }).strict(),
-    output: z.void()
+    output: pluginClearResultSchema
   }),
   'plugin.settings.get': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),

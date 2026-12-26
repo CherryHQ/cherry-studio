@@ -653,4 +653,140 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
     await waitFor(() => expect(screen.getByTestId('dyn-val').textContent).toBe('data-v2'))
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+
+  it('recovers when a passive observer remounts after stale settlement but before SWR macrotask FETCH cleanup runs', async () => {
+    vi.useFakeTimers()
+    try {
+      const { emitEvent } = installHostIpc()
+      const registry = new UiPluginRegistry()
+      const authChanged = defineEvent<{ user: string }>(pluginId, 'auth.changed')
+      const firstRequest = Promise.withResolvers<string>()
+      let callCount = 0
+      const fetcher = vi.fn(async () => {
+        callCount += 1
+        if (callCount === 1) return firstRequest.promise
+        return 'fresh-after-macrotask-gap'
+      })
+
+      function Panel() {
+        const q = usePluginQuery({
+          key: 'settle-before-timer',
+          fetcher,
+          events: [authChanged],
+          staleTimeMs: 60_000
+        })
+        return <output data-testid="timer-gap-val">{q.data ?? 'loading'}</output>
+      }
+
+      const view = render(
+        <CherryPluginUiHostProvider registry={registry}>
+          <PluginScopeProvider pluginId={pluginId}>
+            <Panel />
+          </PluginScopeProvider>
+        </CherryPluginUiHostProvider>
+      )
+
+      expect(fetcher).toHaveBeenCalledTimes(1)
+
+      // Unmount while Request A is pending, invalidate via event, then settle A WITHOUT advancing macrotask timers.
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registry}>
+          <PluginScopeProvider pluginId={pluginId}>
+            <div />
+          </PluginScopeProvider>
+        </CherryPluginUiHostProvider>
+      )
+      act(() => emitEvent('auth.changed', { user: 'bob' }))
+      await act(async () => {
+        firstRequest.resolve('stale-a')
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      // Remount BEFORE SWR's setTimeout(..., 0) clears FETCH[key] -> MUST still trigger fresh Request B.
+      await act(async () => {
+        view.rerender(
+          <CherryPluginUiHostProvider registry={registry}>
+            <PluginScopeProvider pluginId={pluginId}>
+              <Panel />
+            </PluginScopeProvider>
+          </CherryPluginUiHostProvider>
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(screen.getByTestId('timer-gap-val').textContent).toBe('fresh-after-macrotask-gap')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('supports forced and predicate-matched event rules across both active and inactive queries', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const targetChanged = defineEvent<{ workspacePath: string; target: string }>(pluginId, 'vcs.target_changed')
+    let serverTarget = 'main'
+    const fetcher = vi.fn(async ({ force }: { readonly force: boolean }) => (force ? serverTarget : 'stale-main'))
+
+    function WorkspacePanel() {
+      const q = usePluginQuery({
+        key: 'ws:/repo-a',
+        fetcher,
+        events: [
+          {
+            token: targetChanged,
+            force: true,
+            match: (payload) => payload.workspacePath === '/repo-a'
+          }
+        ],
+        staleTimeMs: 60_000
+      })
+      return <output data-testid="ws-target">{q.data ?? 'loading'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <WorkspacePanel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('ws-target').textContent).toBe('stale-main'))
+
+    // Non-matching workspace event is ignored.
+    serverTarget = 'release'
+    act(() => emitEvent('vcs.target_changed', { workspacePath: '/repo-other', target: 'release' }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    // Matching workspace event triggers ONE forced refresh.
+    act(() => emitEvent('vcs.target_changed', { workspacePath: '/repo-a', target: 'release' }))
+    await waitFor(() => expect(screen.getByTestId('ws-target').textContent).toBe('release'))
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ force: true }))
+
+    // Unmount panel, fire matching event -> inactive entry MUST be evicted so remount refetches.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <div />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    serverTarget = 'next'
+    act(() => emitEvent('vcs.target_changed', { workspacePath: '/repo-a', target: 'next' }))
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <WorkspacePanel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+  })
 })

@@ -180,14 +180,14 @@ export function createPluginCache(handles: PluginCacheHandles): PluginCacheFacto
   let lastObservedEpoch = currentEpoch()
 
   const namespaces = new Map<string, PluginCacheNamespace<any>>()
-  const namespaceEpochResets = new Set<() => void>()
+  const namespaceEpochResets = new Set<(persistCleared: boolean) => void>()
   const namespaceBeforeCleanups = new Set<(beforeSeq: number) => void>()
 
-  const syncEpoch = (): number => {
+  const syncEpoch = (persistCleared = true): number => {
     const epoch = currentEpoch()
     if (epoch !== lastObservedEpoch) {
       lastObservedEpoch = epoch
-      for (const reset of [...namespaceEpochResets]) reset()
+      for (const reset of [...namespaceEpochResets]) reset(persistCleared)
     }
     return epoch
   }
@@ -240,11 +240,13 @@ export function createPluginCache(handles: PluginCacheHandles): PluginCacheFacto
       activeFlights.clear()
     }
 
-    const resetLocal = (): void => {
+    const resetLocal = (persistCleared: boolean): void => {
       namespaceGeneration += 1
       invalidateAllFlights()
       keys.clear()
-      persistedKeys.clear()
+      if (persistCleared) {
+        persistedKeys.clear()
+      }
       inFlight.clear()
       inFlightForce.clear()
     }
@@ -564,10 +566,11 @@ export function createPluginCache(handles: PluginCacheHandles): PluginCacheFacto
       for (const cleanup of [...namespaceBeforeCleanups]) cleanup(beforeSeq)
     },
     invalidateAll: (options?: { readonly persist?: boolean }) => {
+      const clearPersistTier = options?.persist !== false
       localEpoch += 1
-      syncEpoch()
+      syncEpoch(clearPersistTier)
       memoryCache.clear()
-      if (options?.persist !== false && persistCache) {
+      if (clearPersistTier && persistCache) {
         try {
           persistCache.clear()
         } catch {

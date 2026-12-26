@@ -473,7 +473,7 @@ function hasPendingLegacySource(pluginId: string, state: PluginUiPersistState): 
   })
 }
 
-function retireLegacyPluginBucket(pluginId: string): void {
+function retireLegacyPluginBucket(pluginId: string, options?: { readonly syncFlush?: boolean }): void {
   try {
     cacheService.setPersist(LEGACY_CACHE_KEY, (prev) => {
       if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
@@ -481,8 +481,11 @@ function retireLegacyPluginBucket(pluginId: string): void {
       delete next[pluginId]
       return next
     })
+    if (options?.syncFlush) {
+      cacheService.flushPersistNow?.()
+    }
   } catch {
-    // Best-effort legacy bucket cleanup after durable `meta.r = 1` commit.
+    // Best-effort legacy bucket cleanup.
   }
 }
 
@@ -702,9 +705,27 @@ export function readPluginUiPersistCacheValue(pluginId: string, key: string): un
   return state.entries.has(key) ? state.entries.get(key) : undefined
 }
 
-export function setPluginUiPersistCacheValue(pluginId: string, key: string, value: unknown): void {
+export function readPluginUiPersistCacheEpoch(pluginId: string): number {
+  return ensureState(pluginId).meta.e
+}
+
+export function setPluginUiPersistCacheValue(
+  pluginId: string,
+  key: string,
+  value: unknown,
+  options?: { readonly expectedEpoch?: number }
+): void {
   const state = ensureState(pluginId)
   const storage = getStorage()
+  const diskMeta = readPluginMeta(storage, state.metaKey)
+  if (options?.expectedEpoch !== undefined && diskMeta.e > options.expectedEpoch) {
+    // Fence stale async setters captured before another window advanced the persistent logical epoch.
+    if (diskMeta.e > state.meta.e) {
+      hydrateStateForCurrentEpoch(storage, state, diskMeta)
+      notifyState(state)
+    }
+    return
+  }
   syncMetaIfAdvanced(storage, state)
 
   if (value === undefined) {
@@ -770,12 +791,18 @@ export function clearPluginUiPersistCache(pluginId: string, options?: ClearPlugi
 
   const prevEpoch = currentMeta.e
   const nextEpoch = prevEpoch + 1
+  const nextBootId = token?.bootId ?? currentMeta.b
+  const nextCacheEpoch = token?.cacheEpoch ?? currentMeta.c
   const nextMeta: PluginPersistMeta = {
     e: nextEpoch,
     r: 1,
-    ...(token?.bootId !== undefined ? { b: token.bootId } : {}),
-    ...(token?.cacheEpoch !== undefined ? { c: token.cacheEpoch } : {})
+    ...(nextBootId !== undefined ? { b: nextBootId } : {}),
+    ...(nextCacheEpoch !== undefined ? { c: nextCacheEpoch } : {})
   }
+
+  // Synchronously flush legacy bucket removal BEFORE writing meta so legacy-only plugins under full storage
+  // both shrink cs_cache_persist immediately (preventing resurrection on crash) and free bytes for meta.
+  retireLegacyPluginBucket(pluginId, { syncFlush: true })
 
   const metaSaved = savePluginMeta(storage, storageKey, metaKey, nextMeta, prevEpoch)
   const effectiveEpoch = metaSaved ? nextEpoch : prevEpoch
@@ -788,7 +815,6 @@ export function clearPluginUiPersistCache(pluginId: string, options?: ClearPlugi
   }
   // Only GC entries strictly older than the committed epoch; never touch entries at `>= effectiveEpoch`.
   gcOlderEpochEntries(storage, storageKey, effectiveEpoch)
-  retireLegacyPluginBucket(pluginId)
   if (options?.broadcast !== false) {
     broadcastClearSync(pluginId, effectiveEpoch)
   }

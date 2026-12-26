@@ -246,6 +246,10 @@ export class PluginRegistryService extends BaseService {
     return this.cacheEpochs.get(pluginId) ?? 0
   }
 
+  getClearToken(pluginId: string): { readonly bootId: string; readonly cacheEpoch: number } {
+    return { bootId: this.bootId, cacheEpoch: this.getPluginCacheEpoch(pluginId) }
+  }
+
   bumpPluginCacheEpoch(pluginId: string): number {
     const next = (this.cacheEpochs.get(pluginId) ?? 0) + 1
     this.cacheEpochs.set(pluginId, next)

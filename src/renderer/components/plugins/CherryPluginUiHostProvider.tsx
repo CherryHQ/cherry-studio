@@ -19,6 +19,7 @@ import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/ho
 import { useHostPluginQuery } from '@renderer/hooks/plugins/useHostPluginQuery'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
+  readPluginUiPersistCacheEpoch,
   readPluginUiPersistCacheValue,
   setPluginUiPersistCacheValue,
   subscribePluginUiPersistCache
@@ -57,12 +58,14 @@ function createPluginPersistCacheBridge(registry: UiPluginRegistry): PluginUiHos
     initialValue: T
   ): readonly [T, (next: T | ((prev: T) => T)) => void] {
     const capturedBarrier = usePluginBarrier(registry, pluginId)
-    const getSnapshot = useCallback(() => readPluginUiPersistCacheValue(pluginId, key), [key, pluginId])
-    const storedValue = useSyncExternalStore(
-      useCallback((listener) => subscribePluginUiPersistCache(pluginId, listener), [pluginId]),
-      getSnapshot,
-      getSnapshot
+    const subscribePersist = useCallback(
+      (listener: () => void) => subscribePluginUiPersistCache(pluginId, listener),
+      [pluginId]
     )
+    const getSnapshot = useCallback(() => readPluginUiPersistCacheValue(pluginId, key), [key, pluginId])
+    const getEpochSnapshot = useCallback(() => readPluginUiPersistCacheEpoch(pluginId), [pluginId])
+    const storedValue = useSyncExternalStore(subscribePersist, getSnapshot, getSnapshot)
+    const capturedLogicEpoch = useSyncExternalStore(subscribePersist, getEpochSnapshot, getEpochSnapshot)
     const value = (storedValue === undefined ? initialValue : storedValue) as T
 
     const setValue = useCallback(
@@ -71,9 +74,9 @@ function createPluginPersistCacheBridge(registry: UiPluginRegistry): PluginUiHos
         const currentRaw = readPluginUiPersistCacheValue(pluginId, key)
         const current = (currentRaw === undefined ? initialValue : currentRaw) as T
         const resolved = typeof next === 'function' ? (next as (prev: T) => T)(current) : next
-        setPluginUiPersistCacheValue(pluginId, key, resolved)
+        setPluginUiPersistCacheValue(pluginId, key, resolved, { expectedEpoch: capturedLogicEpoch })
       },
-      [capturedBarrier, initialValue, key, pluginId]
+      [capturedBarrier, capturedLogicEpoch, initialValue, key, pluginId]
     )
 
     return [value, setValue] as const
@@ -275,7 +278,7 @@ export function CherryPluginUiHostProvider({
   })
 
   useIpcOn('plugin.event', (envelope) => {
-    queryManager.handleEvent(envelope.pluginId, envelope.event, envelope.visibility)
+    queryManager.handleEvent(envelope.pluginId, envelope.event, envelope.visibility, envelope.payload)
   })
 
   useIpcOn('plugin.storage_cleared', (event) => {

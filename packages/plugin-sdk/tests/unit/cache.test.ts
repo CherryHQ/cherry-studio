@@ -210,13 +210,16 @@ describe('createPluginCache', () => {
     expect(basePersist.handle.get('quota:k2')).toBeUndefined()
   })
 
-  it('clears tracked out-of-prefix persistKey aliases on namespace.clear()', async () => {
+  it('clears tracked out-of-prefix persistKey aliases on namespace.clear() even after memory-only invalidateAll', async () => {
     const memory = createHandle()
     const persist = createHandle()
     const factory = createPluginCache({ memoryCache: memory.handle, persistCache: persist.handle })
     const ns = factory.namespace<string>('alias-ns', { persist: true, persistKeyPrefix: 'alias-ns:' })
 
     ns.set('k1', 'old-alias-value', { persistKey: 'custom.external.key' })
+    expect(persist.store.get('custom.external.key')).toBe('old-alias-value')
+
+    factory.invalidateAll({ persist: false })
     expect(persist.store.get('custom.external.key')).toBe('old-alias-value')
 
     ns.clear()

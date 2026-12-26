@@ -2,9 +2,25 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 
 import type { BoundPluginScope } from '@cherrystudio/plugin-sdk/host'
-import type { PluginQueryOptions, PluginQueryResult } from '@cherrystudio/plugin-sdk/ui'
+import type {
+  PluginEventToken,
+  PluginQueryEventSubscription,
+  PluginQueryOptions,
+  PluginQueryResult
+} from '@cherrystudio/plugin-sdk/ui'
 import type { PluginQueryHostManager } from '@renderer/services/plugins/pluginUiQuery'
 import type { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+
+function normalizeEventSubscription(sub: PluginQueryEventSubscription): {
+  readonly token: PluginEventToken<any>
+  readonly force: boolean
+  readonly match?: (payload: any) => boolean
+} {
+  if ('token' in sub) {
+    return { token: sub.token, force: Boolean(sub.force), match: sub.match }
+  }
+  return { token: sub, force: false }
+}
 
 const DEFAULT_STALE_TIME_MS = 30_000
 const DEFAULT_JITTER_RATIO = 0.15
@@ -253,25 +269,43 @@ export function useHostPluginQuery<T>(
     }
   }, [manager, mutate, refreshOnFocus, refreshOnOnline, refreshOnVisible, swrKey])
 
-  const eventsKey = (options.events ?? []).map((token) => `${token.pluginId}:${token.event}`).join('\u0001')
+  const eventsKey = (options.events ?? [])
+    .map((sub) => {
+      const normalized = normalizeEventSubscription(sub)
+      return `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`
+    })
+    .join('\u0001')
 
   useEffect(() => {
     if (!swrKey) return
-    const events = optionsRef.current.events ?? []
+    const normalizedEvents = (optionsRef.current.events ?? []).map(normalizeEventSubscription)
     const unsubscribers: Array<() => void> = []
     let unregisterDeps: (() => void) | undefined
     try {
-      for (const token of events) {
-        const unsub = subscribeEvent(token, () => {
-          manager.scheduleEventRevalidate(swrKey, () => {
-            void mutate(swrKey)
-          })
+      for (const rule of normalizedEvents) {
+        const unsub = subscribeEvent(rule.token, (payload) => {
+          if (rule.match && !rule.match(payload)) return
+          manager.scheduleEventRevalidate(
+            swrKey,
+            (force) => {
+              if (force) {
+                manager.bumpFlight(swrKey)
+                manager.abortKey(swrKey)
+                manager.markForce(swrKey)
+              }
+              void mutate(swrKey)
+            },
+            { force: rule.force }
+          )
         })
         unsubscribers.push(unsub)
       }
       unregisterDeps = manager.registerQueryEvents(
         swrKey,
-        events.map((token) => `${token.pluginId}:${token.event}`)
+        normalizedEvents.map((rule) => ({
+          eventKey: `${rule.token.pluginId}:${rule.token.event}`,
+          match: rule.match
+        }))
       )
     } catch (error) {
       unregisterDeps?.()
