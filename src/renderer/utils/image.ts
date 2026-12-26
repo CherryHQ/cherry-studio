@@ -280,8 +280,13 @@ export type ImageCropArea = { x: number; y: number; width: number; height: numbe
  */
 export async function prepareEntityImageBytes(file: File, area?: ImageCropArea): Promise<Uint8Array<ArrayBuffer>> {
   try {
-    const bitmap = await createImageBitmap(file)
+    // Chromium can preview an SVG in an image element but cannot decode its File with createImageBitmap.
+    const bitmap = file.type === 'image/svg+xml' ? new Image() : await createImageBitmap(file)
     try {
+      if (bitmap instanceof HTMLImageElement) {
+        bitmap.src = URL.createObjectURL(file)
+        await bitmap.decode()
+      }
       // Cover crop: sample the framed square, or the largest centered one, and scale it to 128×128.
       const side = area?.width ?? Math.min(bitmap.width, bitmap.height)
       const sx = area?.x ?? (bitmap.width - side) / 2
@@ -296,7 +301,8 @@ export async function prepareEntityImageBytes(file: File, area?: ImageCropArea):
       if (!blob) throw new Error('toBlob returned null')
       return new Uint8Array(await blob.arrayBuffer())
     } finally {
-      bitmap.close()
+      if (bitmap instanceof HTMLImageElement) URL.revokeObjectURL(bitmap.src)
+      else bitmap.close()
     }
   } catch (error) {
     logger.error('Failed to process entity image', error as Error)
