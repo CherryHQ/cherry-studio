@@ -194,6 +194,23 @@ describe('Link', () => {
     }
   )
 
+  it.each([
+    ['/settings/search?q=voice?model', { q: 'voice?model' }],
+    ['/settings/search?q=voice%3Fmodel', { q: 'voice?model' }],
+    ['/settings/search?q=a?b?c&source=chat?1', { q: 'a?b?c', source: 'chat?1' }],
+    ['/settings/search?q=voice?model#section', { q: 'voice?model' }],
+    ['/settings/search?', undefined],
+    ['/settings/search?&&', undefined]
+  ] as const)('preserves query values for internal navigation link %s', async (href, expectedQuery) => {
+    render(<Link href={href}>Search settings</Link>)
+
+    await userEvent.click(screen.getByRole('button', { name: /🔍 Search settings/ }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({
+      path: '/settings/search',
+      query: expectedQuery
+    })
+  })
+
   const taskPath = '/settings/scheduled-tasks/9cc7469d-1234-4567-89ab-cdef01234567'
 
   it.each([taskPath, '/settings/plugins/example', '/settings/prompts'])(
