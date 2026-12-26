@@ -90,10 +90,10 @@ flowchart LR
 | 插件权威持久业务数据与密钥 | `ctx.storage` / `ctx.secrets`（SQLite，见 [插件持久化方案](../../implemented/architecture/2026-12-03-plugin-persistence.md)） | 服务端插件处理程序 | `ctx.cache`、`usePersistCache`、`useSharedCache` |
 | 可重建的远端数据（GitHub 状态、PR、仓库列表） | Main `ctx.cache.namespace` | 渲染端 `usePluginQuery` 通过 RPC 获取投影 | 渲染端 `localStorage`（`usePersistCache`）、各 slot 本地 `useState` / 手写 `createSwrCache` |
 | 跨窗口临时 UI 状态 | 宿主 [CacheService](../../../../src/renderer/data/CacheService.ts)（按 `(pluginId, key)` 独立模板 key + 带围栏 setter） | 通过 `useSharedCacheValue` 消费的 `useSharedCache` 调用方 | 整桶 `Record<string, unknown>` 覆盖写；挂载反写默认值的可写 hook；窗口级 Error Boundary 卸载清理 |
-| 按插件持久化的 UI 偏好与草稿 | 按 `(pluginId, key)` 独立拆分的 `localStorage` 条目（`cherry.plugin.ui_persist_cache.<hexPluginId>.<hexKey>`），复用 `window.api.cache` 键级同步与 `useSyncExternalStore` | `usePersistCache` 消费方 | 全局共享 `plugin.ui_persist_cache` 桶（`cs_cache_persist`）；按插件整桶快照覆写 `localStorage` |
+| 按插件持久化的 UI 偏好与草稿 | 按插件持久化逻辑世代元信息（`cherry.plugin.ui_persist_meta.<hexPluginId>`）+ 按世代轮转的单键 `localStorage` 条目（`cherry.plugin.ui_persist_cache.<hexPluginId>.e<logicEpoch>.<hexKey>`），复用带世代标签的 `window.api.cache` 键级同步与 `useSyncExternalStore` | `usePersistCache` 消费方 | 全局共享 `plugin.ui_persist_cache` 桶（`cs_cache_persist`）；按插件整桶快照覆写 `localStorage`；无版本跨窗口前缀扫删 |
 | 事件 envelope 类型（`PluginEventSource`、`PluginEventMeta`） | `@cherrystudio/protocol`（零运行期共享契约） | `@cherrystudio/plugin-sdk`、`src/shared/ipc/schemas/plugin.ts` | 各包重复声明的联合类型 |
 | 事件运行期校验与广播 | `PluginRegistryService.events.emit`（发送端单次校验）+ `PluginScopeProvider`（接收端校验） | 插件服务端发送方与渲染端订阅方 | `defineEvents.emit` 辅助函数（不得在宿主发送前重复预校验） |
-| 渲染端查询缓存、轮询与事件刷新 | `CherryPluginUiHostProvider` 内的宿主 SWR 插件查询桥接（按插件 `LRUCache` SWR `Cache` + `PluginUiHostBridge`） | UI slot（`GitHubPrSidebarBadge`、`GitHubPrSummarySection`、`GitHubHeaderControl`、`GitHubPrRightPanel`、`GitHubPrInboxPage`）及第三方插件通过 `usePluginQuery` 消费 | `plugin-sdk` 内手写查询状态机；每个插件自行拼接 `SWRConfig` + `cacheEpoch` 样板；slot 内直接 `fetch` / `setInterval` / `useState` |
+| 渲染端查询缓存、轮询与事件刷新 | `CherryPluginUiHostProvider` 内的宿主 SWR 插件查询桥接（按插件 `LRUCache` SWR `Cache` + `PluginUiHostBridge`） | 四个 GitHub 会话 UI slot（`GitHubPrSidebarBadge`、`GitHubPrSummarySection`、`GitHubHeaderControl`、`GitHubPrRightPanel`）及第三方插件通过 `usePluginQuery` 消费（游标分页的 `GitHubPrInboxPage` 保留独立分页加载器并由带类型 `githubEvents` 驱动刷新） | `plugin-sdk` 内手写查询状态机；每个插件自行拼接 `SWRConfig` + `cacheEpoch` 样板；会话 slot 内直接 `fetch` / `setInterval` / `useState` |
 
 上述归属与 [插件归属与生命周期](../../implemented/architecture/2026-12-16-plugin-ownership-and-lifecycle.md) 保持一致：`PluginManagerService` 拥有安装与启用策略，`PluginRegistryService` 拥有运行期激活与存储/缓存屏障，`UiPluginRegistry` 拥有窗口级投影与销毁。平台级一致性原语（`usePluginQuery`、`useSharedCache`、`usePersistCache`、`defineEvents`）由宿主统一承载稳定性，让插件开发者只关心业务逻辑；局部纯 UI 工具库（虚拟列表、图标等）继续由插件自行声明。
 
@@ -102,9 +102,9 @@ flowchart LR
 - **I1（单一宿主屏障）**：`PluginRegistryService` 为每个插件在任何数据缓存 Map 之外维护唯一单调的 `(generation, cacheEpoch)`；`memoryCache` 的容量淘汰绝不会改变 `cacheEpoch`，每次缓存写入、在途提交或 setter 调用在修改状态前都必须检查该屏障。
 - **I2（命名空间单例与两层一致性）**：`ctx.cache.namespace(name)` 对同一 `(factory, name)` 返回唯一共享命名空间实例。在命名空间内，`set()` 必须同步更新或显式失效配对的 persist 条目，确保内存过期后绝不会复活磁盘旧值；`read()` 命中 persist 时回填内存；`clear()` 通过 `deletePrefix` 清除跨激活周期的全部命名空间前缀键。
 - **I3（强制刷新主导且无惊群）**：服务端强制读取（`force: true`）会围栏更早的在途请求（`seq < forceSeq`），防止较慢的旧响应覆盖更新的数据；同时，同一 `(key, epoch, namespaceGeneration)` 上的并发强制读取会合并，避免击穿上游 API。
-- **I4（精确磁盘配额与原子旧数据迁移）**：Main 侧 `persist-cache.json` 按最终落盘 JSON 文件的精确 UTF-8 字节长度（包含键名、语法字符与外层大括号）执行 `PLUGIN_PERSIST_CACHE_MAX_BYTES` 上限，使写端放行的任何文件在重启加载时都绝不会因超限被拒。Renderer 侧迁移旧 `plugin.ui_persist_cache` 时必须先逐键写入并确认全部新 `localStorage` 条目落盘成功（遇到 `QuotaExceededError` 时回滚已写入部分），再删除旧桶。
-- **I5（键级 UI 缓存隔离与只读挂载）**：`useSharedCache`（复用宿主 `CacheService` + `useSharedCacheValue`）与 `usePersistCache`（基于互不相交的按 `(pluginId, key)` `localStorage` 条目 + 键级 `window.api.cache` 同步）均按单键粒度读写、落盘与同步，确保不同窗口并发写不同 key 时在内存与 `localStorage` 中都能收敛而不互相覆盖；挂载消费方绝不写入或广播 `initialValue`，不可克隆值在修改本地状态前即同步拒绝，窗口级卸载清理绝不清空跨窗口共享状态。
-- **I6（单次传输事件校验与克隆安全）**：事件 schema 为幂等同步传输契约（`StandardSchemaV1<TPayload, TPayload>`）。发送端在宿主边界校验一次，对 **schema 输出结果**执行 O(N) DAG 遍查的 structured-clone 校验（使用 `visiting` + `visited`，遍历 `Array`、普通对象、`Map`、`Set`，拒绝 `Function`、`Symbol`、`Promise`、`WeakMap`、`WeakSet`、循环引用及深度 > 32），并在拒绝异步 schema 前挂载 `.catch(() => {})`。接收端在调用订阅方前校验，且订阅方执行严格位于校验 `try/catch` 之外。
+- **I4（精确磁盘配额与原子旧数据迁移）**：Main 侧 `persist-cache.json` 按最终落盘 JSON 文件的精确 UTF-8 字节长度（包含键名、语法字符与外层大括号）执行 `PLUGIN_PERSIST_CACHE_MAX_BYTES` 上限，使写端放行的任何文件在重启加载时都绝不会因超限被拒。Renderer 侧迁移旧 `plugin.ui_persist_cache` 仅在 `meta.e === 0 && !meta.r` 时执行，必须先逐键写入并确认全部缺失单键 `localStorage` 条目落盘成功（遇到 `QuotaExceededError` 时仅回滚本次新写入部分），并在清理墓碑或依赖防抖旧桶退场之前同步在 `localStorage` 写入 `meta.r = 1`。
+- **I5（键级 UI 缓存隔离、逻辑世代围栏与只读挂载）**：`useSharedCache`（临时共享层，复用宿主 `CacheService` + `useSharedCacheValue`）在活跃窗口间实现内存态按单键并发收敛且不跨重启持久化；`usePersistCache`（持久层，基于按插件持久化 `logicEpoch` 元信息 + 按世代轮转的单键 `localStorage` 条目 + 带世代标签的 `window.api.cache` 同步）在内存态与重启后均按单键并发收敛，执行 JSON-safe 先落盘后改内存（write-through）契约，并在收到 `(bootId, cacheEpoch)` 清理事件时幂等推进 `logicEpoch`，确保迟到清理仅 GC `entryEpoch < currentEpoch` 的旧条目、绝不误删新世代写入。挂载任一消费方绝不写入或广播 `initialValue`，非法/不可传输值在修改本地状态前即同步拒绝，窗口级卸载清理绝不清空跨窗口状态。
+- **I6（单次传输事件校验与跨桥克隆安全）**：事件 schema 为幂等同步传输契约（`StandardSchemaV1<TPayload, TPayload>`）。发送端在宿主边界校验一次，对 **schema 输出结果**执行符合 Electron IPC + `contextBridge` 无损传输子集的 O(N) DAG 遍查校验（使用 `visiting` + `visited`，遍历 `Array`、普通对象、`Map`、`Set`，拒绝 `Function`、`Symbol`、`Promise`、`WeakMap`、`WeakSet`、`File`、`Error`、循环引用及深度 > 32），并在拒绝异步 schema 前挂载 `.catch(() => {})`。接收端在调用订阅方前校验，且订阅方执行严格位于校验 `try/catch` 之外。
 - **I7（宿主托管 SWR 查询一致性与有界回收）**：`usePluginQuery` 运行在宿主渲染进程的 `swr` 运行时及按插件 `LRUCache` 有界 `Cache` Provider 之上。订阅事件结合宿主单调 flight 序列号围栏触发 SWR `mutate(key)`，确保事件前发出的在途请求无论是迟到成功还是迟到失败都绝不覆盖事件后状态；宿主侧观察者 hook 保持各自 `poll`/`refreshOn` 策略独立并在 fresh remount 时恢复轮询；合法假值结果（`false`、`0`、`''`、`null`）绝不误判为初始加载；同步 fetcher 抛错在异步宿主 fetcher 适配器内干净归一化恢复；宿主 `(generation, cacheEpoch)` 屏障触发时立即中止活跃 `AbortController` 并清空该插件的 SWR 缓存。
 - **I8（账号与跨插件隔离）**：任何插件不得读写、清理或发送属于其他插件命名空间、SWR 缓存或 token 的数据；多账号适配器（如 GitHub）在切换账号时必须在单一宿主屏障下失效或分区隔离内存与持久两层，确保账号 A 的数据绝不泄漏给账号 B。
 
@@ -112,13 +112,13 @@ flowchart LR
 
 | 触发条件 / 故障场景 | 必须保证的状态迁移与恢复行为 |
 | --- | --- |
-| **插件清除缓存（`plugin.clear_cache`）** | Main 递增 `cacheEpoch`，清空 `memoryCache`，删除 `{cacheDir}/persist-cache.json`，清理缓存目录，并广播携带 `{ pluginId, scope: 'cache', cacheEpoch }` 的 `plugin.storage_cleared`。Main 中源自旧 epoch 的在途 `ctx.cache` 读取完成时不得提交写入。每个窗口立即中止 `pluginId` 的活跃 `AbortController`，清空 `pluginId` 独立的 SWR `Cache`，删除按插件 UI 共享/持久键，并围栏此前捕获的全部 setter。 |
-| **插件禁用 / 卸载 / 清除数据** | Main 关闭新调用准入，递增 `generation` 与 `cacheEpoch`，中止已追踪调用并广播状态/存储变更。Renderer `UiPluginRegistry` **先围栏 setter 再销毁激活 store**（防止 `onDispose` 重新写入缓存），中止该 `pluginId` 的全部活跃 SWR 请求，清空其 SWR 缓存，并按范围重置渲染端共享/持久状态（`clear_data` 与 `uninstall` 清除持久缓存；`disable` 清理临时共享与查询状态而不抹除持久用户数据）。 |
+| **插件清除缓存（`plugin.clear_cache`）** | Main 递增 `cacheEpoch`，清空 `memoryCache`，删除 `{cacheDir}/persist-cache.json`，清理缓存目录，并广播携带 `{ pluginId, scope: 'cache', cacheEpoch, bootId }` 的 `plugin.storage_cleared`。Main 中源自旧 epoch 的在途 `ctx.cache` 读取完成时不得提交写入。每个窗口立即中止 `pluginId` 的活跃 `AbortController`，清空 `pluginId` 独立的 SWR `Cache`，清理临时共享键，围栏此前捕获的全部 setter，并将 `(bootId, cacheEpoch)` 幂等应用到 `cherry.plugin.ui_persist_meta.<hexPluginId>`（首个窗口将持久化 `logicEpoch` 从 `N` 推进到 `N+1` 并置 `r: 1`；迟到窗口发现该清理已应用时仅同步内存到 `N+1` 而不重复递增，GC 严格只删 `< logicEpoch` 的旧键，绝不触碰 `N+1` 新写入）。 |
+| **插件禁用 / 卸载 / 清除数据** | Main 关闭新调用准入，递增 `generation` 与 `cacheEpoch`，中止已追踪调用并广播状态/存储变更（存储清理事件携带 `bootId` 与 `cacheEpoch`）。Renderer `UiPluginRegistry` **先围栏 setter 再销毁激活 store**（防止 `onDispose` 重新写入缓存），中止该 `pluginId` 的全部活跃 SWR 请求，清空其 SWR 缓存，并按范围重置渲染端共享/持久状态（`clear_data` 与 `uninstall` 幂等推进持久化 `logicEpoch` 并 GC 旧持久条目；`disable` 清理临时共享与查询状态而不抹除持久用户数据）。 |
 | **子窗口崩溃 / Error Boundary 卸载** | 仅销毁本窗口的本地订阅、定时器、`AbortController` 与本窗口 SWR Provider 状态。在其他窗口仍活跃期间，**绝不**广播清空跨窗口 `useSharedCache` 或 `usePersistCache` 状态。 |
-| **多窗口并发写入不同 Key** | 窗口 A 写 `k1` 与窗口 B 写 `k2` 在收到对方 IPC 消息前同时发生。由于 `useSharedCache` 在 `CacheService` 上寻址独立单键，且 `usePersistCache` 将每个键落盘到彼此独立的 `localStorage` 条目（`cherry.plugin.ui_persist_cache.<hexPluginId>.<hexKey>`）并同步单键 IPC 通知，各窗口的内存态与持久化 `localStorage` 均会收敛为 `{ k1, k2 }`，重启应用后也不会丢失任一偏好。 |
+| **多窗口并发写入不同 Key** | 窗口 A 写 `k1` 与窗口 B 写 `k2` 在收到对方 IPC 消息前同时发生。临时层 `useSharedCache` 在 `CacheService` 上寻址独立单键，在活跃窗口间实现内存态收敛（重启不保留）。持久层 `usePersistCache` 将每个 JSON-safe 键落盘到按世代轮转的独立 `localStorage` 条目（`cherry.plugin.ui_persist_cache.<hexPluginId>.e<logicEpoch>.<hexKey>`）并同步带世代标签的单键 IPC 通知，各窗口内存态与重启后持久态均收敛为 `{ k1, k2 }`，同时自动丢弃迟到的旧世代通知。 |
 | **向 `useSharedCache` 或 `events.emit` 传入不可克隆值** | 在修改任何本地状态或调用 IPC **之前**同步抛出 `PluginError(INVALID_ARGUMENT, { outcome: 'not-dispatched' })`。已有 key 与后续合法写入不受影响。 |
 | **Main 持久缓存文件损坏或超配额** | 若单次 `set` 会使精确序列化文件字节超过 `PLUGIN_PERSIST_CACHE_MAX_BYTES`，干净拒绝写入且不修改内存态或破坏磁盘文件。若启动时磁盘文件 JSON 损坏或超限，Main 记录告警，删除/忽略该可丢弃缓存文件并从空状态启动。 |
-| **旧数据迁移期间 Renderer `localStorage` 触发 `QuotaExceededError`** | 任一单键 `setItem` 失败时仅回滚本次迁移新写入的键（不触碰已存在的单键条目）并返回 `false`；迁移中止且不删除 `plugin.ui_persist_cache[pluginId]`。即便用户在重启前又成功写入了某个较小的键，后续加载仍会合并尚未存在于单键 `localStorage` 中的其余旧键（新单键值优先），并在全部缺失旧键落盘（或显式清缓存/清数据）后再退场旧桶。 |
+| **旧数据迁移期间 Renderer `localStorage` 触发 `QuotaExceededError`** | 任一单键 `setItem` 失败时仅回滚本次迁移新写入的键（不触碰已存在的单键条目）并返回 `false`；迁移中止且不设置 `meta.r = 1`、不删除 `plugin.ui_persist_cache[pluginId]`。即便用户在重启前又成功写入了某个较小的键，后续加载仍会合并尚未存在于 `e0` 单键存储中的其余旧键（新单键值与先落盘墓碑优先），并在全部缺失旧键落盘后同步写入 `meta.r = 1`（或在显式清理时推进 `meta.e` 并同步置 `meta.r = 1`），彻底脱钩 `CacheService` 350ms 防抖落盘窗口。 |
 | **查询在途期间事件到达（迟到成功或迟到失败）** | 宿主 SWR 桥接层对匹配的已订阅 key 发起 `mutate(scopedKey)`，启动带有更高宿主 `flightSeq` 的新一轮重验证。旧在途请求若迟到成功，由 SWR 通过 `FETCH[key][1] !== startAt` 丢弃；若旧请求迟到**失败**，宿主 fetcher 适配器在进入 SWR `catch` 分支前通过 `isLatestFlight(key, flightSeq)` 抑制该陈旧拒绝，防止旧错误覆盖新成功结果。 |
 | **Query `fetcher` 同步抛错** | 在异步宿主 fetcher 适配器内捕获；干净转为 SWR 错误状态并触发宿主管理的有界指数退避，不会锁死该 key。 |
 | **Clear Cache 后切换 GitHub 账号** | 由于 `githubAdapter` 统一使用 `ctx.cache`（不再维护独立 `__cache_epoch__`），且将账号身份绑定到缓存键或调用统一的 `ctx.cache.invalidateAll()`，清缓存后在账号 A 下重新预热绝不会擦除身份历史或把账号 A 的仓库/PR 缓存泄漏给账号 B。 |
@@ -148,12 +148,12 @@ flowchart LR
 
 ### 1. 宿主屏障与协议基础层
 - 在 `@cherrystudio/protocol` 中新增 `PluginEventSource` 与 `PluginEventMeta`，由 `@cherrystudio/plugin-sdk` 与 `src/shared/ipc/schemas/plugin.ts` 统一复用。
-- 在 `PluginRegistryService` 的 `PluginRecord` 上新增单调 `cacheEpoch: number`，在 `PluginStorageClearedEvent`（`scope: 'cache'`）中透传 `cacheEpoch`，并在 `UiPluginRegistry` 中镜像 `(generation, cacheEpoch)` 与屏障订阅钩子。
+- 在 `PluginRegistryService` 的 `PluginRecord` 上新增单调 `cacheEpoch: number` 并为进程生成一次性 `bootId: string`，在 `PluginStorageClearedEvent` 中透传 `cacheEpoch` 与 `bootId`，并在 `UiPluginRegistry` 中镜像 `(generation, cacheEpoch)` 与屏障订阅钩子。
 
 ### 2. 键级插件 UI 共享缓存（复用 `CacheService`）与按插件隔离持久缓存
-- 通过 `BoundPluginScope` 暴露 `useSharedCache<T>(key, initialValue)`，底层复用宿主 `CacheService` 的键级模板 key（`plugin.ui_shared_cache.<encodedPluginAndKey>`），通过零副作用的 `useSharedCacheValue` 读取（挂载绝不写入 `initialValue`），并附带提交前 structured-clone 校验、`(generation, cacheEpoch)` setter 围栏，以及与窗口级 React 卸载清理隔离。
+- 通过 `BoundPluginScope` 暴露 `useSharedCache<T>(key, initialValue)`，底层复用宿主 `CacheService` 的键级模板 key（`plugin.ui_shared_cache.<encodedPluginAndKey>`），通过零副作用的 `useSharedCacheValue` 读取（挂载绝不写入 `initialValue`），并附带提交前 Electron IPC 可传输性校验（拒绝 `File`、`Error`、函数等）、`(generation, cacheEpoch)` setter 围栏，以及与窗口级 React 卸载清理隔离。
 - 用按插件独立的 `{cacheDir}/persist-cache.json` 取代 Main 全局 `plugin.persist_cache`，采用精确序列化 UTF-8 字节记账执行 `PLUGIN_PERSIST_CACHE_MAX_BYTES` 安全上限。
-- 用按 `(pluginId, key)` 拆分的独立 `localStorage` 条目（`cherry.plugin.ui_persist_cache.<hexPluginId>.<hexKey>`）取代 Renderer 全局 `plugin.ui_persist_cache`，内存使用 `Map`（免疫 `__proto__`）、复用 `window.api.cache` 键级同步与 `useSyncExternalStore`、同值短路、按前缀扫描清理插件数据，以及写后验证再删旧源（失败回滚）的原子迁移。
+- 用按插件持久化逻辑世代元信息（`cherry.plugin.ui_persist_meta.<hexPluginId>`，保存 `{ e, r?, b?, c? }`）加按世代轮转的单键 `localStorage` 条目（`cherry.plugin.ui_persist_cache.<hexPluginId>.e<e>.<hexKey>`）取代 Renderer 全局 `plugin.ui_persist_cache`，内存使用 `Map`（免疫 `__proto__`）、JSON-safe 先落盘后改内存（write-through）提交、带世代标签的 `window.api.cache` 键级同步与 `useSyncExternalStore`、幂等清理推进世代且仅 GC `< currentEpoch` 旧条目，以及写后验证并同步写 `meta.r = 1`（失败回滚）的原子迁移。
 
 ### 3. 统一服务端缓存原语（`ctx.cache`）
 - 在 `ServerPluginContext` 提供 `ctx.cache: PluginCacheFactory`，由 `createPluginCache({ memoryCache, persistCache, getEpoch, isActive })` 实现：
@@ -180,7 +180,7 @@ flowchart LR
 
 ## Compatibility and migration
 
-- **旧 Renderer `plugin.ui_persist_cache` 迁移**：首次访问 `pluginId` 时，先加载已存在的单键 `cherry.plugin.ui_persist_cache.<hexPluginId>.<hexKey>` 条目；之后只要 `plugin.ui_persist_cache[pluginId]`（或更早的单插件整桶 `localStorage` 键）仍然存在，就仅合并单键存储中尚未出现的键（确保较新的单键写入始终优先），逐键写入并验证全部缺失条目落盘成功（遇到 `QuotaExceededError` 时仅回滚本次新写入部分），**之后**再退场旧桶。遇到 `QuotaExceededError` 或存储受阻时完整保留旧桶，使重启前发生的较小单键写入绝不会阻塞释放空间后其余旧键的恢复；显式清除插件持久缓存时也同步退场未迁移旧桶，避免已清除数据在重启后复活。
+- **旧 Renderer `plugin.ui_persist_cache` 迁移**：首次访问 `pluginId` 时，先加载 `cherry.plugin.ui_persist_meta.<hexPluginId>`（默认 `{ e: 0 }`）以及已存在的 `e<e>` 单键条目；之后仅在 `e === 0 && !r` 且 `plugin.ui_persist_cache[pluginId]`（或更早的无版本/单插件整桶 `localStorage` 条目）仍存在时，合并尚未出现在 `e0` 单键存储中的键（确保较新的单键写入与先落盘墓碑始终优先），逐键写入并验证全部缺失 `e0` 条目落盘成功（遇到 `QuotaExceededError` 时仅回滚本次新写入部分），并在清理墓碑或退场旧桶**之前**同步持久化 `meta.r = 1`。遇到 `QuotaExceededError` 或存储受阻时保持 `meta.r` 未置位并完整保留旧桶，使重启前发生的较小单键写入绝不会阻塞释放空间后其余旧键的恢复；显式清理插件时同步幂等推进 `meta.e` 并置 `meta.r = 1`，即便 `CacheService` 防抖落盘尚未刷出，已清除旧数据也绝不会在重启后复活。
 - **取代 `2026-12-25-plugin-cache-events-query.md`**：在本 Spec 处于 `proposed` 阶段期间，`.agents/notes/implemented/architecture/2026-12-25-plugin-cache-events-query.{md,zh.md,i18n.yaml}` 保持不变；在最终实现层把本 Spec 迁移至 `implemented/` 时，通过 `pnpm agent-notes:archive --note .agents/notes/implemented/architecture/2026-12-25-plugin-cache-events-query.md --disposition superseded --successor ".agents/notes/implemented/architecture/2026-12-26-plugin-cache-consistency-model.md"` 归档旧记录，避免 `GitHubPrInboxPage` 与查询引擎存在两份相互冲突的生效契约。
 - **旧 Main `plugin.persist_cache` 退场**：Main 持久缓存条目均为可丢弃缓存；移除全局 `plugin.persist_cache` schema 键后，首次读取平滑冷启动重建到按插件 `persist-cache.json`，不造成任何持久业务数据丢失。
 - **旧 `defineEvent` 与字符串事件兼容**：既有 `defineEvent<TPayload>(pluginId, name)` 与字符串形式的 `usePluginEvent('event', handler)` 保持源码与运行期兼容；当 token 注册了 schema 时自动启用运行期校验。
@@ -188,8 +188,8 @@ flowchart LR
 
 ## Acceptance criteria
 
-- AC1 — 宿主在有界缓存 Map 之外维护单调的 `(generation, cacheEpoch)` 屏障并在 `plugin.storage_cleared` 中透传 `cacheEpoch`，在 Clear Cache、禁用与卸载时有效围栏迟到的服务端提交、渲染端缓存 setter 与在途查询 (verification: unit)
-- AC2 — `useSharedCache`（复用宿主 `CacheService` + `useSharedCacheValue`）与 `usePersistCache`（采用互不相交的按 `(pluginId, key)` `localStorage` 条目 + 键级 IPC 同步）实现按插件隔离与内存/持久化双层键级跨窗口收敛、只读默认挂载、提交前可克隆性拒绝、`__proto__` 安全存储、Main `persist-cache.json` 精确磁盘配额核算，以及在 `QuotaExceededError` 下自动回滚并保留旧数据、且在中间插入新单键写入后仍可在重启时恢复其余未迁移旧键的先写后删旧 UI 迁移 (verification: unit)
+- AC1 — 宿主在有界缓存 Map 之外维护单调的 `(generation, cacheEpoch)` 屏障并在 `plugin.storage_cleared` 中透传 `(bootId, cacheEpoch)`，在 Clear Cache、禁用与卸载时有效围栏迟到的服务端提交、渲染端缓存 setter 与在途查询 (verification: unit)
+- AC2 — 临时共享层 `useSharedCache`（复用宿主 `CacheService` + `useSharedCacheValue`）在活跃窗口间实现内存态键级并发收敛（不跨重启保留）；持久层 `usePersistCache`（采用按插件持久化 `logicEpoch` 元信息 + 按世代轮转的单键 `localStorage` 条目 + 带世代标签的键级 IPC 同步）在内存态与重启后均实现键级并发收敛、JSON-safe 先落盘后改内存提交、迟到清理仅 GC `entryEpoch < currentEpoch` 绝不误删新世代写入、只读默认挂载、提交前可传输性拒绝、`__proto__` 安全存储、Main `persist-cache.json` 精确磁盘配额核算，以及在 `QuotaExceededError` 下自动回滚并保留旧数据、迁移完成或清理时同步写 `meta.r = 1`、且在中间插入新单键写入后仍可在重启时恢复其余未迁移旧键的先写后删旧 UI 迁移 (verification: unit)
 - AC3 — `ctx.cache.namespace` 按名称返回单例命名空间，提供 L1/L2 内存-持久一致性、跨激活周期的 `deletePrefix` 清理、single-flight 合并、强制刷新主导顺序，且不受 FIFO/LRU 容量淘汰影响 (verification: unit)
 - AC4 — `defineEvents` 从 `@cherrystudio/protocol` 共享 `PluginEventMeta`/`PluginEventSource`，对幂等传输 schema 在 Main 发送端与 Renderer 接收端各校验一次（且隔离订阅方抛错），对容器与 DAG 执行 O(N) 的 schema 输出后克隆校验，并兼容旧字符串与无 schema 事件类型推断 (verification: unit)
 - AC5 — 宿主桥接的 `usePluginQuery` 运行在宿主 `swr` 运行时与按插件 `LRUCache` 有界回收之上，通过宿主 flight 序列号围栏与 `mutate()` 在在途请求期间同时保证迟到成功与迟到拒绝的因果顺序、在宿主侧 hook 中保持多观察者 `poll`/`refreshOn` 独立、在 fresh remount 时恢复轮询、正确处理假值结果与同步抛错、透传 `AbortSignal`/`force`，并在宿主 `(generation, cacheEpoch)` 屏障触发时立即中止并清空 (verification: renderer)
