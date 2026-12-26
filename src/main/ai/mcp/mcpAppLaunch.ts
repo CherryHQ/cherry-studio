@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { getToolName, isToolUIPart } from 'ai'
 import * as z from 'zod'
@@ -95,9 +97,31 @@ export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'m
       throw new Error('MCP App source is unavailable')
     }
     const partName = getToolName(part)
-    const wireName = partName === 'tool_invoke' ? appToolInputSchema.parse(part.input).name : partName
     const expected = buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: app.toolName })
-    if (wireName !== expected) throw new Error('MCP App tool identity changed')
+    if (partName === 'tool_invoke') {
+      if (appToolInputSchema.parse(part.input).name !== expected) throw new Error('MCP App tool identity changed')
+    } else if (partName === 'tool_exec') {
+      // `tool_exec` promotes a host-captured nested app result to the outer
+      // output's top level (see the exec adapter). The cell's input names no
+      // single tool, so identity is instead anchored on the nested result
+      // the cell returned: it must carry the same app reference (and invoke
+      // args) as the promoted top-level metadata. The live declaration,
+      // server-key and access checks above/below still apply.
+      const nested = (output as { result?: unknown }).result
+      const nestedMetadata =
+        typeof nested === 'object' && nested !== null && 'metadata' in nested
+          ? McpAppResultMetadataSchema.safeParse(nested.metadata)
+          : undefined
+      if (
+        !nestedMetadata?.success ||
+        !isDeepStrictEqual(nestedMetadata.data.app, app) ||
+        !isDeepStrictEqual(nestedMetadata.data.appInput, metadata.appInput)
+      ) {
+        throw new Error('MCP App tool identity changed')
+      }
+    } else if (partName !== expected) {
+      throw new Error('MCP App tool identity changed')
+    }
     return server
   }
 

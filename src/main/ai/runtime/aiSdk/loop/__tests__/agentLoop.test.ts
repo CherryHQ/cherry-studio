@@ -18,8 +18,12 @@ import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
-import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
-import { createToolCallLimitStopCondition, trackSteerYieldStopCondition } from '../toolLoopTermination'
+import { markTrustedLocalToolTerminalFailure, recordTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
+import {
+  createToolCallLimitStopCondition,
+  ToolLoopTerminalError,
+  trackSteerYieldStopCondition
+} from '../toolLoopTermination'
 import type { AgentLoopParams } from '../types'
 
 const mockCreateAgent = vi.fn()
@@ -815,6 +819,50 @@ describe('Agent', () => {
       value: '[Image: image/png, delivered to user]'
     })
     expect(JSON.stringify(modelMessages)).not.toContain(imageData)
+  })
+
+  it('stops prepareStep on a recorded terminal failure trailing the messages', async () => {
+    mockStream([])
+    const agent = await makeAgent({ options: { context: { requestId: 'req-prepare-guard' } } })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+    while (!(await reader.read()).done) {
+      /* drain to completion */
+    }
+
+    const prepareStep = mockCreateAgent.mock.calls[0][0].agentSettings.prepareStep as (options: {
+      messages: ModelMessage[]
+    }) => Promise<unknown>
+    const trailingToolResult = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'exec-1',
+            toolName: 'tool_exec',
+            output: { type: 'json', value: { result: 'swallowed' } }
+          }
+        ]
+      }
+    ] as ModelMessage[]
+
+    // No record yet: prepareStep proceeds normally.
+    const clean = (await prepareStep({ messages: trailingToolResult })) as { messages?: ModelMessage[] }
+    expect(clean?.messages?.map((message) => message.role)).toEqual(['tool'])
+
+    recordTrustedLocalToolTerminalFailure('req-prepare-guard', 'exec-1', {
+      error: 'web proxy unreachable',
+      userMessage: 'Check the proxy settings.',
+      i18nKey: 'web_fetch_proxy_error'
+    })
+    let thrown: unknown
+    try {
+      await prepareStep({ messages: trailingToolResult })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(ToolLoopTerminalError)
+    expect(thrown).toMatchObject({ message: 'Check the proxy settings.', i18nKey: 'web_fetch_proxy_error' })
   })
 
   it('relocates a new in-loop tool-result image before the next OpenAI-wire step', async () => {

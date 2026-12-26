@@ -1,5 +1,7 @@
 import { Worker } from 'node:worker_threads'
 
+import type { ToolResultOutput } from '@ai-sdk/provider-utils'
+
 import { loggerService } from '@logger'
 
 import { execWorkerSource } from './worker'
@@ -14,6 +16,40 @@ export interface ExecResult {
   logs?: string[]
   error?: string
   isError?: boolean
+  /**
+   * A trusted terminal failure captured on the host from a nested tool result
+   * (see `localToolTerminalOutcome`), which worker transfer would otherwise
+   * strip of its provenance brand. Set by the AI-SDK exec adapter, never by
+   * cell code.
+   */
+  terminalFailure?: { error: string; userMessage?: string; i18nKey?: string }
+  /**
+   * The model-visible projection of a nested tool result, computed on the
+   * host through that tool's own `toModelOutput` — present only when the
+   * cell returned that exact captured result unchanged. The AI-SDK exec
+   * adapter serves it from `tool_exec`'s `toModelOutput` instead of
+   * re-deriving a projection from the cell's return shape. Host-computed,
+   * never cell-authored.
+   */
+  modelOutput?: ToolResultOutput
+  /**
+   * An MCP App result captured on the host from a nested tool call — set
+   * only when the cell returned that exact captured result unchanged. The
+   * worker transfer buries its app metadata under the cell's return value,
+   * where the renderer's top-level app scan cannot see it, so the AI-SDK
+   * exec adapter re-promotes this captured copy onto the outer output. A
+   * cell that filters the App result down (count, picked fields) gets no
+   * promotion: the card's launch identity cannot be validated against a
+   * return value that no longer carries it. Host-captured, never
+   * cell-authored.
+   */
+  mcpApp?: {
+    toolName: string
+    metadata: unknown
+    content?: unknown
+    structuredContent?: unknown
+    _meta?: unknown
+  }
 }
 
 export interface ExecCodeContext {
@@ -48,8 +84,9 @@ interface WorkerErrorMessage {
 
 type WorkerMessage = WorkerCallToolMessage | WorkerLogMessage | WorkerResultMessage | WorkerErrorMessage
 
-/** Runtime-neutral worker orchestration; this is not a security sandbox. Replace the worker before
- * allowing untrusted code without an outer approval gate. */
+/** Runtime-neutral worker orchestration; this is not a security sandbox. Callers must gate
+ * untrusted code behind an outer approval (the AI-SDK `tool_exec` sets `needsApproval`, so the
+ * user approves each cell) or a confined replacement runtime. */
 export function runExecCode(code: string, ctx: ExecCodeContext): Promise<ExecResult> {
   return new Promise<ExecResult>((resolve) => {
     const logs: string[] = []

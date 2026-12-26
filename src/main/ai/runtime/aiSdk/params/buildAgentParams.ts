@@ -713,7 +713,10 @@ export async function resolveTools(
   // Meta-tools must see request-materialized entries rather than the process-wide static entries.
   const requestRegistry = new ToolRegistry()
   for (const entry of activeEntries) requestRegistry.register(entry)
-  const exposed = await applyDeferExposition(tools, requestRegistry, model.contextWindow)
+  // Opt-in Code Mode (issue #25379): per-assistant switch. Off by default to
+  // preserve the existing privilege surface; on forces deferral + `tool_exec`.
+  const codeModeEnabled = assistant?.settings?.enableCodeMode === true
+  const exposed = await applyDeferExposition(tools, requestRegistry, model.contextWindow, { codeModeEnabled })
   const citableTools = activeEntries.map((entry) => entry.name).filter((name) => citableToolNames.has(name))
   return {
     tools: exposed.tools,

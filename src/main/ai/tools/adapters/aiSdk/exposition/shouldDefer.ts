@@ -7,6 +7,7 @@
 import { countToolTokens } from '@main/ai/tokens/footprint'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
 
+import { DIRECT_ONLY_TOOL_NAMES } from '../meta/directOnlyTools'
 import { serializeToolSchema } from '../meta/schemaStub'
 import type { ToolEntry } from '../types'
 
@@ -24,17 +25,33 @@ export interface ShouldDeferResult {
   readonly threshold: number
 }
 
+export interface ShouldDeferOptions {
+  /**
+   * Opt-in Code Mode (issue #25379): defer every `auto` candidate regardless
+   * of the token threshold / minimum-count gates so the search + exec path is
+   * always available on small-context local models. `never` entries (notably
+   * approval-gated tools) are still never deferred.
+   */
+  readonly forceDeferAuto?: boolean
+}
+
 export async function shouldDefer(
   entries: readonly ToolEntry[],
-  contextWindow: number | undefined
+  contextWindow: number | undefined,
+  options?: ShouldDeferOptions
 ): Promise<ShouldDeferResult> {
   const ctx = contextWindow && contextWindow > 0 ? contextWindow : FALLBACK_CONTEXT_WINDOW
   const threshold = Math.floor(ctx * (DEFER_THRESHOLD_PCT / 100))
 
-  const alwaysDeferred = entries.filter((e) => e.defer === 'always')
-  const autoCandidates = entries.filter((e) => e.defer === 'auto')
+  // Direct-presentation tools (`render_ui`, `generate_image`) are never
+  // deferred in any mode: only a direct call emits their named part (inline
+  // form, image preview/export), and every indirect route (`tool_invoke`,
+  // `tool_exec`) refuses them. Deferring one would strand it behind a
+  // meta-tool that refuses to run it.
+  const alwaysDeferred = entries.filter((e) => e.defer === 'always' && !DIRECT_ONLY_TOOL_NAMES.has(e.name))
+  const autoCandidates = entries.filter((e) => e.defer === 'auto' && !DIRECT_ONLY_TOOL_NAMES.has(e.name))
 
-  const autoDeferred = await resolveAutoDeferred(autoCandidates, threshold)
+  const autoDeferred = await resolveAutoDeferred(autoCandidates, threshold, options?.forceDeferAuto === true)
   const deferredNames = new Set([...alwaysDeferred, ...autoDeferred].map((e) => e.name))
 
   return { deferredNames, threshold }
@@ -47,8 +64,15 @@ export async function shouldDefer(
  */
 async function resolveAutoDeferred(
   autoCandidates: readonly ToolEntry[],
-  threshold: number
+  threshold: number,
+  forceDeferAuto = false
 ): Promise<readonly ToolEntry[]> {
+  if (autoCandidates.length === 0) return []
+  // Code Mode opt-in: expose the search + exec path even for tiny pools where
+  // the meta-tools round-trip would otherwise cost more than inlining. The
+  // point is enabling single-cell fan-out on small-context local models.
+  // (Direct-presentation tools were already excluded from the candidates.)
+  if (forceDeferAuto) return autoCandidates
   if (autoCandidates.length < MIN_AUTO_DEFER_COUNT) return []
   const autoCost = await estimateAutoTokens(autoCandidates)
   return autoCost > threshold && autoCost > META_TOOLS_OVERHEAD_TOKENS ? autoCandidates : []

@@ -76,6 +76,14 @@ describe('initialAssistantFormState', () => {
 
     expect(initialAssistantFormState(assistant).mcpMode).toBe(DEFAULT_ASSISTANT_SETTINGS.mcpMode)
   })
+
+  it('defaults Code Mode off and round-trips an explicit opt-in', () => {
+    expect(initialAssistantFormState(createAssistant()).enableCodeMode).toBe(false)
+    const enabled = createAssistant({
+      settings: { ...DEFAULT_ASSISTANT_SETTINGS, enableCodeMode: true }
+    })
+    expect(initialAssistantFormState(enabled).enableCodeMode).toBe(true)
+  })
 })
 
 describe('diffAssistantUpdate', () => {
@@ -265,6 +273,16 @@ describe('diffAssistantUpdate', () => {
     // No column changed → settings should NOT be in the dto.
     expect(result?.dto.settings).toBeUndefined()
     expect(result?.dto.name).toBeUndefined()
+  })
+
+  it('emits only the Code Mode switch when toggled', () => {
+    const assistant = createAssistant()
+    const baseline = initialAssistantFormState(assistant)
+    const form = { ...baseline, enableCodeMode: true }
+
+    const result = diffAssistantUpdate(form, baseline, assistant)
+    expect(result?.dto).toEqual({ settings: { enableCodeMode: true } })
+    expect(UpdateAssistantSchema.safeParse(result?.dto).success).toBe(true)
   })
 })
 

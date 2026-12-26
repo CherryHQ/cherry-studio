@@ -1,6 +1,17 @@
-import { type FinishReason, stepCountIs, type StepResult, type StopCondition, type ToolSet } from 'ai'
+import {
+  type FinishReason,
+  type ModelMessage,
+  stepCountIs,
+  type StepResult,
+  type StopCondition,
+  type ToolSet
+} from 'ai'
 
-import { getTrustedLocalToolTerminalFailure, type TerminalToolFailure } from './localToolTerminalOutcome'
+import {
+  consumeRecordedTrustedLocalToolTerminalFailure,
+  getTrustedLocalToolTerminalFailure,
+  type TerminalToolFailure
+} from './localToolTerminalOutcome'
 
 export type { TerminalToolFailure } from './localToolTerminalOutcome'
 
@@ -63,17 +74,57 @@ function wasStopReasonTriggered(
   })
 }
 
+/**
+ * The most recent trusted terminal failure across every recorded step.
+ * Scanning only the last step misses failures whose step is followed by
+ * another provider step — exactly what an approval-resumed execution
+ * produces when the SDK records its tool calls ahead of the next model
+ * step. A terminal failure in any step ends the turn.
+ */
 export function getLastTerminalToolFailure(steps: Array<StepResult<ToolSet>>): TerminalToolFailure | undefined {
-  const lastStep = steps.at(-1)
-  if (!lastStep) return undefined
-
-  for (const result of lastStep.toolResults) {
-    if (result.providerExecuted) continue
-    const failure = getTrustedLocalToolTerminalFailure(result.output)
-    if (failure) return failure
+  for (let index = steps.length - 1; index >= 0; index--) {
+    for (const result of steps[index].toolResults) {
+      if (result.providerExecuted) continue
+      const failure = getTrustedLocalToolTerminalFailure(result.output)
+      if (failure) return failure
+    }
   }
 
   return undefined
+}
+
+/**
+ * Terminal failure recorded during this request for a tool result in the
+ * trailing tool message. Approval-resumed executions land there (initial
+ * response messages) without ever becoming a recorded step, so neither the
+ * stop condition nor the post-stream step scan can see them; `prepareStep`
+ * receives those exact messages before the next provider call and is the
+ * only hook that can still stop the loop in time. Only the trailing
+ * message is consulted: history tool results sit earlier and belong to
+ * prior requests (records are request-scoped regardless).
+ */
+export function getTrailingRecordedTerminalToolFailure(
+  requestId: string | undefined,
+  messages: readonly ModelMessage[]
+): TerminalToolFailure | undefined {
+  if (!requestId) return undefined
+  const last = messages.at(-1)
+  if (!last || last.role !== 'tool' || typeof last.content === 'string') return undefined
+  for (const part of last.content) {
+    if (part.type !== 'tool-result') continue
+    const failure = consumeRecordedTrustedLocalToolTerminalFailure(requestId, part.toolCallId)
+    if (failure) return failure
+  }
+  return undefined
+}
+
+/** Throw the terminal error when a recorded failure trails the current messages. */
+export function assertNoTrailingRecordedTerminalToolFailure(
+  requestId: string | undefined,
+  messages: readonly ModelMessage[]
+): void {
+  const failure = getTrailingRecordedTerminalToolFailure(requestId, messages)
+  if (failure) throw new ToolLoopTerminalError(failure.userMessage ?? failure.error, failure.i18nKey)
 }
 
 /** Stop at the step boundary immediately after a trusted local tool reports a terminal failure. */

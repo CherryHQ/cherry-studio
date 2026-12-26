@@ -1,6 +1,7 @@
 import { jsonSchema, type Tool, type ToolSet } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
+import { TOOL_EXEC_TOOL_NAME } from '../../meta/toolExec'
 import { TOOL_INSPECT_TOOL_NAME } from '../../meta/toolInspect'
 import { TOOL_INVOKE_TOOL_NAME } from '../../meta/toolInvoke'
 import { TOOL_SEARCH_TOOL_NAME } from '../../meta/toolSearch'
@@ -102,5 +103,96 @@ describe('applyDeferExposition', () => {
     const result = await applyDeferExposition(tools, registry, 32_000)
     expect(result.tools).toEqual(tools)
     expect(result.deferredEntries).toEqual([])
+  })
+
+  it('does not inject tool_exec by default', async () => {
+    const { registry, tools } = buildRegistryWith([
+      makeEntry('web_search', 'never'),
+      makeEntry('experimental', 'always')
+    ])
+    const { tools: result } = await applyDeferExposition(tools, registry, 32_000)
+    expect(result![TOOL_EXEC_TOOL_NAME]).toBeUndefined()
+  })
+
+  it('codeModeEnabled forces defer of a tiny auto pool and injects tool_exec', async () => {
+    // A single auto tool is below MIN_AUTO_DEFER_COUNT, so the default path inlines it.
+    const { registry, tools } = buildRegistryWith([makeEntry('web_search', 'never'), makeEntry('mcp__a__t', 'auto')])
+    const def = await applyDeferExposition(tools, registry, 32_000)
+    expect(def.tools).toEqual(tools)
+    expect(def.tools![TOOL_EXEC_TOOL_NAME]).toBeUndefined()
+
+    const { registry: registry2, tools: tools2 } = buildRegistryWith([
+      makeEntry('web_search', 'never'),
+      makeEntry('mcp__a__t', 'auto')
+    ])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools2, registry2, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries.map((e) => e.name)).toEqual(['mcp__a__t'])
+    expect(Object.keys(result!).sort()).toEqual(
+      [TOOL_INSPECT_TOOL_NAME, TOOL_INVOKE_TOOL_NAME, TOOL_SEARCH_TOOL_NAME, TOOL_EXEC_TOOL_NAME, 'web_search'].sort()
+    )
+    expect(result!['mcp__a__t']).toBeUndefined()
+  })
+
+  it('codeModeEnabled injects only tool_exec when nothing is deferred', async () => {
+    const { registry, tools } = buildRegistryWith([makeEntry('web_search', 'never')])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools, registry, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries).toEqual([])
+    expect(Object.keys(result!).sort()).toEqual(['web_search', TOOL_EXEC_TOOL_NAME].sort())
+  })
+
+  // An empty selection has no registry for a cell to call into, so Code Mode
+  // keeps the early return: no `tool_exec` is injected into an empty pool.
+  it('codeModeEnabled does not inject tool_exec into an empty tool pool', async () => {
+    const registry = new ToolRegistry()
+    expect(await applyDeferExposition(undefined, registry, 32_000, { codeModeEnabled: true })).toEqual({
+      tools: undefined,
+      deferredEntries: []
+    })
+    expect(await applyDeferExposition({}, registry, 32_000, { codeModeEnabled: true })).toEqual({
+      tools: {},
+      deferredEntries: []
+    })
+  })
+
+  // Mixed pool: Code Mode forces the MCP tool behind the meta-tools, but the
+  // direct-presentation tools stay inline — and `tool_invoke`/`tool_inspect`
+  // refuse them (covered in their own suites), so no indirect route can
+  // swallow their named part.
+  it('codeModeEnabled keeps direct-presentation tools inline in a mixed pool', async () => {
+    const { registry, tools } = buildRegistryWith([
+      makeEntry('mcp__a__t', 'auto'),
+      makeEntry('generate_image', 'auto'),
+      makeEntry('render_ui', 'never')
+    ])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools, registry, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries.map((e) => e.name)).toEqual(['mcp__a__t'])
+    expect(Object.keys(result!).sort()).toEqual(
+      [
+        'generate_image',
+        'render_ui',
+        TOOL_INSPECT_TOOL_NAME,
+        TOOL_INVOKE_TOOL_NAME,
+        TOOL_SEARCH_TOOL_NAME,
+        TOOL_EXEC_TOOL_NAME
+      ].sort()
+    )
+  })
+
+  // `generate_image` as the sole auto tool: forced deferral would replace its
+  // direct image part with the outer meta-tool part, losing inline preview
+  // and Markdown export. It stays inline; only `tool_exec` is added.
+  it('codeModeEnabled keeps a sole generate_image inline and adds only tool_exec', async () => {
+    const { registry, tools } = buildRegistryWith([makeEntry('generate_image', 'auto')])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools, registry, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries).toEqual([])
+    expect(Object.keys(result!).sort()).toEqual(['generate_image', TOOL_EXEC_TOOL_NAME].sort())
   })
 })

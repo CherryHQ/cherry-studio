@@ -4,9 +4,16 @@ import { loggerService } from '@logger'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import { redactToShape } from '@main/ai/utils/redactToShape'
 
+import { getTrustedLocalToolTerminalFailure, recordTrustedLocalToolTerminalFailure } from './localToolTerminalOutcome'
 import type { AgentLoopHooks, ToolExecutionStartEvent } from './types'
 
 export const logger = loggerService.withContext('agentLoop')
+
+function requestIdOf(context: unknown): string | undefined {
+  if (typeof context !== 'object' || context === null) return undefined
+  const requestId = (context as { requestId?: unknown }).requestId
+  return typeof requestId === 'string' ? requestId : undefined
+}
 
 /** Swallows throws with a warn log. Returns `undefined` if missing or threw. */
 export async function safeCall<F extends (...args: never[]) => unknown>(
@@ -63,6 +70,18 @@ export function wrapToolsWithExecutionHooks(tools: ToolSet | undefined, hooks: A
           // NB: AI SDK v6 allows `execute` to return AsyncIterable for preliminary results.
           // No current tool uses that; the end hook would fire prematurely if one did.
           const output = await originalExecute(input, options)
+          // Record trusted terminal failures against this request so an
+          // approval-resumed execution (which never becomes a recorded step)
+          // can still stop the loop from `prepareStep`. See
+          // `localToolTerminalOutcome`.
+          const terminalFailure = getTrustedLocalToolTerminalFailure(output)
+          if (terminalFailure) {
+            recordTrustedLocalToolTerminalFailure(
+              requestIdOf(options.experimental_context),
+              options.toolCallId,
+              terminalFailure
+            )
+          }
           const durationMs = performance.now() - startTime
           await safeCall('onToolExecutionEnd', hooks.onToolExecutionEnd, {
             ...startEvent,
