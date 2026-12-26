@@ -6354,6 +6354,7 @@
   "settings.mcp.builtinServers": "Yerleşik Sunucular",
   "settings.mcp.builtinServersDescriptions.brave_search": "Hem web hem de yerel arama işlevleri sunan, Brave Search API ile entegre bir MCP sunucu uygulaması. BRAVE_API_KEY ortam değişkeninin yapılandırılmasını gerektirir",
   "settings.mcp.builtinServersDescriptions.browser": "Sayfa anlık görüntüleriyle gezinin, öğelere tıklayıp metin girin, sekmeler arasında geçiş yapın ve iletişim kutularını yönetin. Varsayılan olarak arka planda çalışır.",
+  "settings.mcp.builtinServersDescriptions.cloudbase": "CloudBase MCP sunucusu: veritabanları, bulut işlevleri, nesne depolama, statik barındırma ve dağıtımlar. CloudBase hesabıyla oturum açmanız gerekir",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "Harita arama, fiyat tahmini, sipariş yönetimi ve sürücü takibi dâhil araç çağırma hizmetleri sunan DiDi MCP sunucusu. Yalnızca Çin ana karasında kullanılabilir. DIDI_API_KEY ortam değişkeninin yapılandırılması gerekir",
   "settings.mcp.builtinServersDescriptions.dify_knowledge": "Dify'ın MCP sunucusu uygulaması, Dify ile etkileşim kurmak için basit bir API sağlar. Dify Key'in yapılandırılması gerekir",
   "settings.mcp.builtinServersDescriptions.empiriolabs": "200'den fazla yapay zekâ modeliyle sohbet ve görsel, video, konuşma, müzik ve 3D üretimi, kaynak gösteren web araması, toplu ve eşzamansız işler, GPU Cloud ve barındırılan ajanlar için EmpirioLabs AI'ya bağlanır. EmpirioLabs AI hesabı yetkilendirmesi gerekir.",
