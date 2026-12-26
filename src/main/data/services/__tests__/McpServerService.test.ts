@@ -1021,4 +1021,74 @@ describe('McpServerService', () => {
       expect(backToRemote.baseUrl).toBe('https://example.com/v2/mcp')
     })
   })
+
+  describe('corrupt JSON column tolerance', () => {
+    it('does not fail GET /mcp-servers or list() when one row has empty or truncated JSON columns', async () => {
+      await seedServer({ id: 'healthy-1', name: 'healthy-server', args: ['-y', 'good'], env: { OK: '1' } })
+      await seedServer({ id: 'corrupt-1', name: 'corrupt-server' })
+
+      dbh.sqlite
+        .prepare(
+          `UPDATE mcp_server
+           SET args = '',
+               env = '{truncated',
+               headers = '   ',
+               tags = '[unterminated',
+               config_sample = '',
+               skill_permissions = '{bad'
+           WHERE id = ?`
+        )
+        .run('corrupt-1')
+
+      const listed = mcpServerService.list({})
+      expect(listed.total).toBe(2)
+      expect(listed.items.find((s) => s.id === 'healthy-1')).toMatchObject({
+        name: 'healthy-server',
+        args: ['-y', 'good'],
+        env: { OK: '1' }
+      })
+      const corrupt = listed.items.find((s) => s.id === 'corrupt-1')
+      expect(corrupt).toBeDefined()
+      expect(corrupt?.args).toBeUndefined()
+      expect(corrupt?.env).toBeUndefined()
+      expect(corrupt?.headers).toBeUndefined()
+      expect(corrupt?.tags).toBeUndefined()
+      expect(corrupt?.configSample).toBeUndefined()
+      expect(corrupt?.skillPermissions).toBeUndefined()
+
+      const response = await mcpServerHandlers['/mcp-servers'].GET({
+        query: {},
+        params: {} as never,
+        body: undefined
+      })
+      expect(response.total).toBe(2)
+      expect(response.items.map((s) => s.id).sort()).toEqual(['corrupt-1', 'healthy-1'])
+    })
+
+    it('allows getById(), update() repair, and delete() on a row with unparseable JSON columns', async () => {
+      await seedServer({ id: 'healthy-2', name: 'healthy-server' })
+      await seedServer({ id: 'corrupt-2', name: 'corrupt-server' })
+
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET args = '', env = '{broken', config_sample = '' WHERE id = ?`)
+        .run('corrupt-2')
+
+      const read = mcpServerService.getById('corrupt-2')
+      expect(read.id).toBe('corrupt-2')
+      expect(read.args).toBeUndefined()
+      expect(read.env).toBeUndefined()
+      expect(read.configSample).toBeUndefined()
+
+      const repaired = mcpServerService.update('corrupt-2', {
+        args: ['--repaired'],
+        env: { FIXED: 'true' }
+      })
+      expect(repaired.args).toEqual(['--repaired'])
+      expect(repaired.env).toEqual({ FIXED: 'true' })
+
+      dbh.sqlite.prepare(`UPDATE mcp_server SET headers = '{broken' WHERE id = ?`).run('corrupt-2')
+      expect(() => mcpServerService.delete('corrupt-2')).not.toThrow()
+      expect(mcpServerService.list({}).items.map((s) => s.id)).toEqual(['healthy-2'])
+    })
+  })
 })
