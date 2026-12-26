@@ -20,7 +20,12 @@ async function assertWithinAllowedBase(
 
   const canonicalBase = await canonicalizePathForContainment(allowedBasePath, { allowMissing: false })
   const canonicalTarget = await canonicalizePathForContainment(targetPath, { allowMissing })
-  if (!canonicalBase || !canonicalTarget || !isSameOrInside(canonicalTarget, canonicalBase)) {
+  // Compare canonical names exactly. Even path.relative folds case on Windows.
+  if (
+    !canonicalBase ||
+    !canonicalTarget ||
+    (canonicalTarget !== canonicalBase && !canonicalTarget.startsWith(path.join(canonicalBase, path.sep)))
+  ) {
     throw new Error(`${label} is outside allowed directory: ${targetPath}`)
   }
 }
@@ -110,16 +115,7 @@ export async function copyDirectoryRecursive(
       const destPath = path.join(destination, entry.name)
 
       // Use lstat to detect symlinks and prevent following them
-      let entryStats: fs.Stats
-      try {
-        entryStats = await fs.promises.lstat(sourcePath)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-          logger.warn('Entry disappeared during copy', { sourcePath })
-          continue
-        }
-        throw error
-      }
+      const entryStats = await fs.promises.lstat(sourcePath)
 
       if (entryStats.isSymbolicLink()) {
         logger.warn('Skipping symlink for security', { path: sourcePath })
@@ -130,21 +126,11 @@ export async function copyDirectoryRecursive(
         // Recursively copy subdirectory
         await copyDirectoryRecursive(sourcePath, destPath, options, depth + 1)
       } else if (entryStats.isFile()) {
-        // Copy file with error handling for race conditions
-        try {
-          await assertDestinationNotSymlink(destPath, false)
-          await fs.promises.copyFile(sourcePath, destPath)
-          // Preserve file permissions
-          await fs.promises.chmod(destPath, entryStats.mode)
-          logger.debug('Copied file', { from: sourcePath, to: destPath })
-        } catch (error) {
-          // Handle race condition where file was deleted during copy
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-            logger.warn('File disappeared during copy', { sourcePath })
-            continue
-          }
-          throw error
-        }
+        // Installers must not publish a partial copy if an entry disappears.
+        await assertDestinationNotSymlink(destPath, false)
+        await fs.promises.copyFile(sourcePath, destPath)
+        await fs.promises.chmod(destPath, entryStats.mode)
+        logger.debug('Copied file', { from: sourcePath, to: destPath })
       } else {
         // Skip special files (pipes, sockets, devices, etc.)
         logger.debug('Skipping special file', { path: sourcePath })

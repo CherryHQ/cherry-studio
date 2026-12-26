@@ -4,6 +4,8 @@ import * as path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as fileUtils from '@main/utils/file'
+
 import { copyDirectoryRecursive, deleteDirectoryRecursive, getDirectorySize } from '../fileOperations'
 
 const DIR_SYMLINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir'
@@ -74,9 +76,20 @@ describe('fileOperations', () => {
     ).rejects.toThrow(/outside allowed directory/i)
     expect(fs.existsSync(path.join(outsideVictim, 'secret.txt'))).toBe(true)
 
-    await expect(getDirectorySize(escapeLink, { allowedBasePath: allowedBase })).rejects.toThrow(
-      /outside allowed directory|not a directory/i
+    await expect(getDirectorySize(path.join(escapeLink, 'victim'), { allowedBasePath: allowedBase })).rejects.toThrow(
+      /outside allowed directory/i
     )
+    await expect(getDirectorySize(escapeLink)).rejects.toThrow(/not a directory/i)
+  })
+
+  it('keeps canonical siblings that differ only by case outside the allowed base', async () => {
+    const allowedBasePath = path.join(tempRoot, 'Allowed')
+    const sibling = path.join(tempRoot, 'allowed')
+    await fs.promises.mkdir(sibling)
+    // Simulate distinct real paths even when the test volume is case-insensitive.
+    vi.spyOn(fileUtils, 'canonicalizePathForContainment').mockImplementation(async (target) => target)
+
+    await expect(getDirectorySize(sibling, { allowedBasePath })).rejects.toThrow(/outside allowed directory/i)
   })
 
   it('refuses to follow a symlink at the destination path during copyDirectoryRecursive', async () => {
@@ -93,7 +106,7 @@ describe('fileOperations', () => {
     expect(fs.existsSync(path.join(outside, 'a.txt'))).toBe(false)
   })
 
-  it('skips entries that vanish with ENOENT during getDirectorySize', async () => {
+  it('skips vanished entries when measuring size but rejects incomplete copies', async () => {
     const dir = path.join(tempRoot, 'dir')
     const kept = path.join(dir, 'kept.txt')
     const vanished = path.join(dir, 'vanished.txt')
@@ -110,5 +123,15 @@ describe('fileOperations', () => {
     })
 
     await expect(getDirectorySize(dir)).resolves.toBe(5)
+    await expect(copyDirectoryRecursive(dir, path.join(tempRoot, 'dest'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each(['copyFile', 'chmod'] as const)('rejects a copy when %s reports ENOENT', async (operation) => {
+    const src = path.join(tempRoot, 'src')
+    await fs.promises.mkdir(src)
+    await fs.promises.writeFile(path.join(src, 'asset.txt'), 'payload')
+    vi.spyOn(fs.promises, operation).mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+
+    await expect(copyDirectoryRecursive(src, path.join(tempRoot, 'dest'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
