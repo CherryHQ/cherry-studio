@@ -8,7 +8,7 @@ English | [中文](2026-11-11-preboot-bridge-install.zh.md)
 
 The legacy upgrade gate correctly blocks normal startup for unmigrated profiles, but currently sends users to a browser to download and install 2.2.2. The intended experience is one action inside Cherry Studio that downloads, verifies, installs, and launches that migration-capable version.
 
-This proposal partially supersedes the browser-download interaction in [Retire v1 data migration](../../implemented/simplification/2026-11-09-retire-v1-data-migration.md). Its read-only detection, fixed 2.2.2 bridge, historical status consumers, and removal of conversion remain unchanged. Implementation is in progress in PR #23998; this note remains proposed until packaged acceptance is complete.
+This proposal partially supersedes the browser-download interaction in [Retire v1 data migration](../../archived/simplification/2026-11-09-retire-v1-data-migration.md). Its read-only detection, fixed 2.2.2 bridge, historical status consumers, and removal of conversion remain unchanged. Implementation is in progress in PR #23998; this note remains proposed until packaged acceptance is complete.
 
 ## Proposal
 

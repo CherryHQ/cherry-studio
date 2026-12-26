@@ -122,7 +122,7 @@ export async function agentRuntimeMessages(app: RegressionApp, page: Page, testI
       await expect(liveProcess).toBeVisible({ timeout: 60_000 })
       const command = liveProcess
         .getByTestId('live-tool-group-content')
-        .getByTestId('tool-command-preview')
+        .getByRole('code')
         .filter({ hasText: /^sleep 35$/ })
       await expect(command).toBeVisible({ timeout: 30_000 })
       await expect(view.getByRole('button', { name: 'Pause', exact: true })).toBeVisible({ timeout: 30_000 })

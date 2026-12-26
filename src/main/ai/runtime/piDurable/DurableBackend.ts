@@ -109,7 +109,7 @@ export class DurableBackend {
 
   static async readWork(backendId: string, storage: Storage) {
     const { readDurableWork } = await import('@cherrystudio/agent-runtime-pi-durable')
-    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root))
+    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root), 'resume')
   }
 
   static async open(
@@ -177,6 +177,11 @@ export class DurableBackend {
         openStorage: async () => root.storage,
         harness: {
           settings: {
+            /**
+             * @quirk pi-durable-separate-crash-recovery: Set retry.enabled=false with patched retry.resumeInterrupted=true
+             * @why Upstream @earendil-works/pi-durable couples crash recovery to provider retry; disabling provider retries for Cherry gateway also broke unclean-exit resume
+             * @revisit When @earendil-works/pi-durable natively separates host-exit recovery from upstream model retries
+             */
             retry: {
               enabled: false,
               resumeInterrupted: true,
@@ -227,6 +232,7 @@ export class DurableBackend {
               fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
             return {
               ...(inheritParentContext ? host.desktop.inheritAgentConfig : host.desktop.childAgentConfig),
+              compaction: binding.compaction,
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
@@ -328,7 +334,12 @@ export class DurableBackend {
     if (previous?.input === input) return previous
     const desktop = await prepareDurableDesktop(input, {
       contextId: context.id,
-      namespace: randomUUID()
+      namespace: randomUUID(),
+      getRootThreadId: () =>
+        this.roots.get(context.id)?.context.nativeThreadId ??
+        contexts.context(context.id)?.nativeThreadId ??
+        context.nativeThreadId ??
+        undefined
     })
     try {
       const bindModel = (model: Model, provider = providerService.getByProviderId(model.providerId)) => {
@@ -343,7 +354,7 @@ export class DurableBackend {
         const name = `cherry-gateway/${createHash('sha256').update(frozen).digest('hex')}`
         const aliases = checkpoints.filter((ref) => ref.modelId === modelId).map((ref) => ref.provider)
         return createPiGatewayModelBinding(
-          input,
+          { ...input, agentContextId: context.id },
           provider,
           model,
           (...args) => host.sink?.usage?.(...args),
@@ -375,6 +386,7 @@ export class DurableBackend {
         behavior,
         agent: {
           ...desktop.agentConfig,
+          compaction: binding.compaction,
           model: { provider: binding.model.provider, modelId: binding.model.id }
         }
       }
@@ -479,6 +491,8 @@ export class DurableBackend {
 
   registerRootThread(thread: ThreadId, contextId: string): void {
     this.nativeRoots.set(thread, contextId)
+    const root = this.roots.get(contextId)
+    if (root && !root.context.nativeThreadId) root.context = { ...root.context, nativeThreadId: thread }
   }
 
   retireRoot(root: DurableRoot): Promise<void> {

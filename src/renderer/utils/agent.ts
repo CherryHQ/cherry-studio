@@ -8,6 +8,7 @@ import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/
 import type { AgentConfiguration, AgentType } from '@shared/data/types/agent'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { deriveCherryIpAvatar, DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 export const DEFAULT_AGENT_AVATAR = '🤖'
 
@@ -15,11 +16,23 @@ export function getAgentAvatar(avatar?: unknown) {
   return typeof avatar === 'string' ? avatar.trim() || DEFAULT_AGENT_AVATAR : DEFAULT_AGENT_AVATAR
 }
 
+/** The avatar the create wizard gave every new Agent before it picked a random one. */
+const UNTOUCHED_DEFAULT_AGENT_AVATAR = tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT)
+
+/**
+ * An Agent's display avatar: `avatarSrc`, else its stored avatar.
+ * With `agentId`, a non-built-in Agent whose avatar is empty or the untouched default sprout shows
+ * a stable Cherry IP avatar derived from its ID instead, so such Agents stay distinguishable.
+ */
 export function getAgentAvatarFromConfiguration(
-  configuration?: Pick<AgentConfiguration, 'avatar'> | null,
-  avatarSrc?: string
+  configuration?: Pick<AgentConfiguration, 'avatar' | 'builtin_role'> | null,
+  avatarSrc?: string,
+  agentId?: string
 ) {
-  return avatarSrc || getAgentAvatar(configuration?.avatar)
+  if (avatarSrc) return avatarSrc
+  const stored = typeof configuration?.avatar === 'string' ? configuration.avatar.trim() : ''
+  const untouched = !stored || stored === UNTOUCHED_DEFAULT_AGENT_AVATAR
+  return agentId && untouched && !configuration?.builtin_role ? deriveCherryIpAvatar(agentId) : getAgentAvatar(stored)
 }
 
 export function getAgentDescriptionForDisplay(

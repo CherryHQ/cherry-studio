@@ -15,7 +15,7 @@ export function ToolIdentity({ identity, label }: { identity: ToolCallIdentity; 
       </span>
       {mcp ? (
         <span className="min-w-0 truncate" title={mcp.serverName + ' : ' + mcp.toolName}>
-          {mcp.serverName || mcp.serverId} : {mcp.toolName}
+          {mcp.serverName || mcp.serverId} : {label ?? mcp.toolName}
         </span>
       ) : (
         <span className="truncate">{label ?? displayName}</span>

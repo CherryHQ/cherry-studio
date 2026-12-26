@@ -79,6 +79,20 @@ describe('redactRecord', () => {
     expect(out.Api_Key).toBe(REDACTED)
     expect(out['X-Auth-Token']).toBe(REDACTED)
   })
+
+  it('keeps an own __proto__ key as a data property instead of routing it through the prototype setter', () => {
+    const record = JSON.parse('{"__proto__":"literal","MODEL":"gpt-4"}') as Record<string, string>
+    const out = redactRecord(record)
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')).toEqual({
+      value: 'literal',
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    expect(out.MODEL).toBe('gpt-4')
+    expect(JSON.parse(JSON.stringify(out))).toEqual(JSON.parse('{"__proto__":"literal","MODEL":"gpt-4"}'))
+  })
 })
 
 describe('redactDeep', () => {
@@ -145,6 +159,34 @@ describe('redactDeep', () => {
   it('leaves plain "code" keys intact (devtools body fidelity)', () => {
     const out = redactDeep({ code: 'print("hi")' }) as Record<string, string>
     expect(out.code).toBe('print("hi")')
+  })
+
+  it('keeps surrogate pairs intact when truncating a long string', () => {
+    const prefix = 'a'.repeat(299)
+    const out = redactDeep({ value: `${prefix}😀tail` }) as Record<string, string>
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+    expect(loneSurrogate.test(out.value)).toBe(false)
+    expect(out.value).toBe(`${prefix}…<6 more>`)
+  })
+
+  it('redacts and preserves an own __proto__ key without changing the result prototype', () => {
+    const input = JSON.parse('{"__proto__":{"token":"sk-live","name":"probe"},"keep":"ok"}')
+    const out = redactDeep(input) as Record<string, unknown>
+
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')).toEqual({
+      value: { token: REDACTED, name: 'probe' },
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    expect(Object.keys(out)).toEqual(['__proto__', 'keep'])
+    expect(out.token).toBeUndefined()
+    expect(out.keep).toBe('ok')
+    expect(JSON.parse(JSON.stringify(out))).toEqual(
+      JSON.parse(`{"__proto__":{"token":"${REDACTED}","name":"probe"},"keep":"ok"}`)
+    )
   })
 })
 
@@ -475,5 +517,28 @@ describe('maskSecretTokens', () => {
   it('still replaces whole tokens when given a string', () => {
     expect(redactSecretTokens(`key ${openai}`, '[hidden]')).toBe('key [hidden]')
     expect(redactSecretTokens(`Authorization: Basic ${basicPadded}`, '[hidden]')).toBe('Authorization: [hidden]')
+  })
+})
+
+describe.each([maskSecretTokens, redactSecretText])('%s serialized diagnostics', (redact) => {
+  it('keeps a plain endpoint and a separate email address intact', () => {
+    const line = '{"origin":"https://api.example.test","account":"alice@example.test","status":401}'
+    expect(redact(line)).toBe(line)
+  })
+
+  it.each(['p(ass)', "123'),x", 'p,account=foo', 'p"ass'])(
+    'masks a proxy password with punctuation (%s) only inside its field',
+    (password) => {
+      const line = JSON.stringify([
+        { proxy: 'http://alice:' + password + '@proxy.example:8080', account: 'a@example.test' }
+      ])
+      expect(redact(line)).toBe('[{"proxy":"http://<redacted>@proxy.example:8080","account":"a@example.test"}]')
+    }
+  )
+
+  it('keeps masking raw URLs in non-JSON diagnostics', () => {
+    expect(redact("{proxy='http://alice:123'),x@proxy.example:8080'}")).toBe(
+      "{proxy='http://<redacted>@proxy.example:8080'}"
+    )
   })
 })

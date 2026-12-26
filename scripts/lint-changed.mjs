@@ -1,16 +1,29 @@
 /** Lint the files that changed against a Git base instead of the whole repository. */
 import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
-import { extname, join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import { collectChangeScope } from './docsGovernance/change-scope.mjs'
 
 // Extensions oxlint reads; anything else in the change set is skipped.
-const LINT_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts'])
-// macOS ARG_MAX is 1 MiB, so every oxlint invocation stays comfortably below it.
-const MAX_BATCH_BYTES = 256 * 1024
+const LINT_EXTENSIONS = new Set([
+  '.js',
+  '.jsx',
+  '.ts',
+  '.tsx',
+  '.mjs',
+  '.cjs',
+  '.mts',
+  '.cts',
+  '.vue',
+  '.svelte',
+  '.astro'
+])
+// macOS ARG_MAX is 1 MiB; Windows CreateProcess caps a command line at 32,767 characters, so it gets a smaller budget.
+const defaultBatchBytes = () => (process.platform === 'win32' ? 16 * 1024 : 256 * 1024)
 
 function isFile(file) {
   try {
@@ -24,12 +37,13 @@ export function collectLintTargets(scope) {
   const { repositoryRoot, paths } = scope
   const changed = [...new Set([...paths.committed, ...paths.staged, ...paths.unstaged, ...paths.untracked])]
   return changed
-    .filter((file) => LINT_EXTENSIONS.has(extname(file)))
+    .filter((file) => LINT_EXTENSIONS.has(extname(file).toLowerCase()))
     .filter((file) => isFile(join(repositoryRoot, file)))
     .sort()
 }
 
-export function splitBatches(files, maxBytes = MAX_BATCH_BYTES) {
+export function splitBatches(files, maxBytes = defaultBatchBytes()) {
+  if (files.length === 0) return []
   const batches = [[]]
   let bytes = 0
   for (const file of files) {
@@ -44,33 +58,27 @@ export function splitBatches(files, maxBytes = MAX_BATCH_BYTES) {
   return batches
 }
 
-function run(command, args, cwd) {
-  const result = spawnSync(command, args, {
-    cwd,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    encoding: 'utf8',
-    shell: process.platform === 'win32'
-  })
-  if (result.error) throw new Error(`cannot run ${command}: ${result.error.message}`)
-  if (result.stdout) process.stdout.write(result.stdout)
-  if (result.stderr) process.stderr.write(result.stderr)
-  return { status: result.status ?? 1, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+function run(args, cwd) {
+  // Inherited stdio: output streams natively, so nothing here can drop, buffer, or misread a diagnostic.
+  const result = spawnSync(process.execPath, args, { cwd, stdio: 'inherit' })
+  if (result.error) throw new Error(`cannot run ${args[0]}: ${result.error.message}`)
+  return { status: result.status ?? 1 }
 }
 
-// oxlint exits 1 with this line first when every path of a batch is excluded by its ignore patterns; nothing was linted, so it is not a failure.
-// Only the first non-empty line counts: a diagnostic may echo a source line that contains this text.
-const NOTHING_TO_LINT = 'No files found to lint. Please check your paths and ignore patterns.'
-
-export function reportsNothingToLint(output) {
-  return (
-    output
-      .split(/\r?\n/u)
-      .find((line) => line.trim() !== '')
-      ?.trim() === NOTHING_TO_LINT
-  )
+// Both tools run through the Node that runs this script, so no platform needs a `.cmd` shim or a shell.
+export function resolveTools() {
+  const require = createRequire(import.meta.url)
+  const oxlint = join(dirname(require.resolve('oxlint/package.json')), 'bin', 'oxlint')
+  const tsx = require.resolve('tsx/cli')
+  return {
+    oxlint: (args, cwd) => run([oxlint, ...args], cwd),
+    // Same command as `check:case-collisions`: a whole-tree check that takes about a second.
+    caseCollisions: (cwd) =>
+      run([tsx, join(dirname(fileURLToPath(import.meta.url)), 'check-case-sensitive-collisions.ts')], cwd)
+  }
 }
 
-export function runLintChanged(args, cwd = process.cwd()) {
+export function runLintChanged(args, cwd = process.cwd(), tools = resolveTools()) {
   const { values } = parseArgs({
     args,
     allowPositionals: false,
@@ -90,29 +98,25 @@ export function runLintChanged(args, cwd = process.cwd()) {
   }
 
   // oxlint with no path argument lints the whole repository (about 4 GB with type-aware rules), which is the run this script exists to avoid.
-  // Targets are repository-root relative, so oxlint and pnpm run from there even when the caller is in a subdirectory.
+  // Targets are repository-root relative, so both tools run from there even when the caller is in a subdirectory.
   const batches = splitBatches(targets)
-  let skipped = 0
   for (const batch of batches) {
-    const { status, output } = run('oxlint', ['--deny-warnings', ...batch], scope.repositoryRoot)
-    if (status !== 0 && reportsNothingToLint(output)) {
-      skipped += 1
-      continue
-    }
-    result.oxlint = status
-    if (status !== 0) break
+    // `--` keeps a path that starts with `-` from becoming an oxlint option; the unmatched-pattern flag makes a
+    // batch that Oxlint's ignore patterns exclude entirely a clean exit instead of an error, with no output parsing.
+    result.oxlint = tools.oxlint(
+      ['--deny-warnings', '--no-error-on-unmatched-pattern', '--', ...batch],
+      scope.repositoryRoot
+    ).status
+    if (result.oxlint !== 0) break
   }
-  result.summary =
-    `lint:changed: ${targets.length} file(s) against ${values.base} in ${batches.length} oxlint batch(es)` +
-    (skipped > 0 ? `, ${skipped} skipped as ignored` : '')
+  result.summary = `lint:changed: ${targets.length} file(s) against ${values.base} in ${batches.length} oxlint batch(es)`
   if (result.oxlint !== 0) return result
-  // Same pairing as `pnpm lint`: case collisions are a whole-tree check, but it takes about a second.
-  result.caseCollisions = run('pnpm', ['run', 'check:case-collisions'], scope.repositoryRoot).status
+  result.caseCollisions = tools.caseCollisions(scope.repositoryRoot).status
   return result
 }
 
-export function lintChangedMain(args, cwd = process.cwd()) {
-  const result = runLintChanged(args, cwd)
+export function lintChangedMain(args, cwd = process.cwd(), tools = resolveTools()) {
+  const result = runLintChanged(args, cwd, tools)
   process.stdout.write(`${result.summary}\n`)
   return result.oxlint || result.caseCollisions
 }

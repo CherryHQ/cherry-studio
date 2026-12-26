@@ -80,6 +80,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
+      if (server.sourcePluginEnabled === false) return
       let serverForUpdate = server
       if (active) {
         const trustedServer = await ensureServerTrusted(server)
@@ -308,7 +309,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               aria-label={server.name}
               checked={server.isActive}
               key={server.id}
-              disabled={isLoading}
+              disabled={isLoading || server.sourcePluginEnabled === false}
               size="xs"
               onCheckedChange={handleToggleActive}
             />

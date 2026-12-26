@@ -30,10 +30,18 @@ function recallable(history: readonly HistoryEntry[]): Recalled[] {
 }
 
 const line = ({ index, label, text }: Recalled, snippet = text) => `#${index} [${label}] ${snippet}`
+function isSplitPair(text: string, index: number): boolean {
+  const high = text.charCodeAt(index - 1)
+  const low = text.charCodeAt(index)
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff
+}
 function clipAround(text: string, at: number): string {
-  const start = Math.max(0, Math.min(at - CLIP / 3, text.length - CLIP))
-  const clipped = text.slice(start, start + CLIP).replace(/\s+/g, ' ')
-  return `${start > 0 ? '…' : ''}${clipped}${start + CLIP < text.length ? '…' : ''}`
+  let start = Math.max(0, Math.min(at - CLIP / 3, text.length - CLIP))
+  if (isSplitPair(text, start)) start += 1
+  let end = start + CLIP
+  if (isSplitPair(text, end)) end -= 1
+  const clipped = text.slice(start, end).replace(/\s+/g, ' ')
+  return `${start > 0 ? '…' : ''}${clipped}${end < text.length ? '…' : ''}`
 }
 function page<T>(items: readonly T[], size: number, requested: number | undefined) {
   const pages = Math.max(1, Math.ceil(items.length / size))

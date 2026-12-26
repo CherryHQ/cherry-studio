@@ -15,11 +15,10 @@ import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/Agen
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
+import { registerSchedules } from '@main/ai/mcp/servers/registerSchedules'
 import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-
-import { registerAutonomyTools } from '../cherryAutonomyTools'
 
 vi.mock('@main/ai/agents/runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
@@ -33,8 +32,8 @@ const clients: Client[] = []
 
 async function createTools(agentId = AGENT_ID, channelIds: string[] = [], sessionId = 'cron-session') {
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, {
+    const server = new McpServer({ name: 'schedules', version: '1.0.0' })
+    registerSchedules(server, {
       agentId,
       sessionId,
       workspaceSource: { type: 'system' },
@@ -121,6 +120,49 @@ describe('cron tool persisted task contract', () => {
       ...overrides
     })
   }
+
+  it.each([
+    ['add', { timeoutMinutes: 15 }, 'timeoutMinutes'],
+    ['update', { prompt: 'v2'.repeat(1536) }, 'prompt'],
+    ['update', { prompt: 'v2'.repeat(4096), message: 'Valid new instructions' }, 'prompt'],
+    ['update', { timeoutMinutes: 15, timeout_minutes: 20 }, 'timeoutMinutes']
+  ])('rejects unknown keys on %s without changing saved tasks (%s)', async (action, patch, invalidKey) => {
+    const task = createTask()
+    const before = dbh.db.select().from(jobScheduleTable).all()
+    const args =
+      action === 'add'
+        ? { action, name: 'new-task', message: 'New instructions', every: '1h', ...patch }
+        : { action, id: task.id, ...patch }
+    const result = await (await createTools()).call('cron', args)
+
+    expect.soft(result.isError, resultText(result)).toBe(true)
+    expect.soft(resultText(result)).toContain(invalidKey)
+    expect(dbh.db.select().from(jobScheduleTable).all()).toEqual(before)
+  })
+
+  it('persists message and timeout_minutes on add and update with large instructions', async () => {
+    const { call } = await createTools()
+    const added = await call('cron', {
+      action: 'add',
+      name: 'new-task',
+      message: 'v1'.repeat(1536),
+      every: '1h',
+      timeout_minutes: 15
+    })
+    expect(added.isError, resultText(added)).not.toBe(true)
+    const list = await call('cron', { action: 'list' })
+    const task = JSON.parse(resultText(list)).find((item: { name: string }) => item.name === 'new-task')
+    expect(agentTaskService.getTask(AGENT_ID, task.id)).toMatchObject({
+      prompt: 'v1'.repeat(1536),
+      timeoutMinutes: 15
+    })
+
+    const message = 'v2'.repeat(4096)
+    const updated = await call('cron', { action: 'update', id: task.id, message, timeout_minutes: 20 })
+    expect(updated.isError, resultText(updated)).not.toBe(true)
+    expect(agentTaskService.getTask(AGENT_ID, task.id)).toMatchObject({ prompt: message, timeoutMinutes: 20 })
+    expect(resultText(updated)).toContain(message)
+  })
 
   it('advertises update, pause, resume, runs and reuse_session to the Agent', async () => {
     const { tools } = await (await createTools()).listTools()
