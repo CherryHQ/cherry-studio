@@ -105,17 +105,24 @@ export class OfficialActivation {
     if (!version || (change && (!row.version || !semver.gt(version, row.version) || row.digest !== change.base)))
       throw new Error('Invalid version transition')
     const payload = await readPayload(row.id, expected)
-    return this.client.withVerified(row.id, version, payload, (pkg) => {
-      if (
-        pkg.archive.digest !== expected ||
-        pkg.archive.manifest.extension.contributes ||
-        (change
-          ? change.grant !== pkg.release.capabilityDigest
-          : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
-      )
-        throw new Error('Invalid installed content or grant')
-      return fn(pkg)
-    })
+    const use = !change && row.installState === 'installed-enabled' ? 'resume' : 'admission'
+    return this.client.withVerified(
+      row.id,
+      version,
+      payload,
+      (pkg) => {
+        if (
+          pkg.archive.digest !== expected ||
+          pkg.archive.manifest.extension.contributes ||
+          (change
+            ? change.grant !== pkg.release.capabilityDigest
+            : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
+        )
+          throw new Error('Invalid installed content or grant')
+        return fn(pkg)
+      },
+      use
+    )
   }
 
   async revalidate(row: InstalledPlugin) {
@@ -137,16 +144,21 @@ export class OfficialActivation {
       return row
     }
     if (this.restartRequired.has(id)) throw new Error('Restart required after failed plugin trial')
-    const change = this.deferred.get(id)
-    if (change) {
-      await writePending(id, { ...change, phase: 'trial' })
-      this.deferred.delete(id)
-    }
+    let change: Pending | undefined
     let enteredTrial = false
     let prepared: PreparedOfficialPlugin | undefined
     let committed: InstalledPlugin | undefined
     try {
+      const pending = this.deferred.get(id)
+      if (pending && (await this.client.canStartTrial())) {
+        await writePending(id, { ...pending, phase: 'trial' })
+        change = pending
+        this.deferred.delete(id)
+      }
       const verified = await this.inspect(row, change, (pkg) => pkg)
+      this.client.signal.throwIfAborted()
+      // Once the base can execute, only a new process may retry the on-disk candidate.
+      if (pending && !change) this.deferred.delete(id)
       const generation = (this.generations.get(id) ?? 0) + 1
       this.generations.set(id, generation)
       enteredTrial = !!change

@@ -12,9 +12,12 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { Release } from './contracts'
 import {
   catalogUrl,
+  isCatalogExpired,
   maxCatalogBytes,
   pinnedCatalogKey,
+  readCatalogCheckpoint,
   type ReleaseRequest,
+  type ReleaseUse,
   selectRelease,
   verifyCatalog,
   verifyOfficialRelease
@@ -178,19 +181,26 @@ export class OfficialPluginClient {
     return Promise.race([transfer, cancelled.promise]).finally(() => signal.removeEventListener('abort', abort))
   }
 
+  // Leave a pending update intact until a trial can start. Admission still rechecks the catalog under the lock.
+  async canStartTrial() {
+    const cached = await readCheckpoint()
+    return !!cached && !isCatalogExpired(await readCatalogCheckpoint(cached.raw, this.key))
+  }
+
   // Keep checkpoint promotion out of the final verification and commit window.
   async withVerified<T>(
     pluginId: string,
     version: string,
     payload: OfficialPayload,
-    commit: (verified: VerifiedPackage) => T
+    commit: (verified: VerifiedPackage) => T,
+    use: ReleaseUse = 'admission'
   ) {
     const signal = this.signal
     return this.policy.runExclusive(async () => {
       const cached = await readCheckpoint()
       if (!cached) throw new Error('Missing catalog')
       const request = { ...this.host, pluginId, version }
-      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request })
+      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request }, use)
       signal.throwIfAborted()
       return commit({ ...payload, archive, release: archive.release })
     })
