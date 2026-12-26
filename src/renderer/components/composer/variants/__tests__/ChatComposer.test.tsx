@@ -6375,15 +6375,24 @@ describe('ChatComposer', () => {
     {
       audio = false,
       snapshot = false,
+      mismatched = false,
+      legacyFile,
       reopened
-    }: { audio?: boolean; snapshot?: boolean; reopened?: ReopenedTopic } = {}
+    }: {
+      audio?: boolean
+      snapshot?: boolean
+      mismatched?: boolean
+      legacyFile?: { type: 'file'; filename: string; url: string; mediaType: string }
+      reopened?: ReopenedTopic
+    } = {}
   ) {
     const ext = audio ? '.wav' : '.mp4'
-    const filename = 'clip' + ext
-    const file = {
+    const storedName = mismatched ? 'capture.mp4' : 'clip' + ext
+    const filename = mismatched ? 'capture.final' : storedName
+    const file = legacyFile ?? {
       type: 'file',
       filename,
-      url: 'file:///tmp/' + filename,
+      url: 'file:///tmp/' + storedName,
       mediaType: audio ? 'audio/wav' : 'video/mp4',
       providerMetadata: { cherry: { fileEntryId: 'entry-1' } }
     }
@@ -6393,7 +6402,7 @@ describe('ChatComposer', () => {
       label: filename,
       index: 0,
       textOffset: 0,
-      payload: { ext, size: 1024 }
+      payload: mismatched ? { name: filename, ext: '.final', type: 'other', size: 1024 } : { ext, size: 1024 }
     }
     const text = {
       type: 'text',
@@ -6430,8 +6439,24 @@ describe('ChatComposer', () => {
     }
   )
 
-  it.each([true, false])('blocks retained AiHubMix Astra video until removed (snapshot=%s)', async (snapshot) => {
-    const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', { snapshot })
+  it.each([
+    { snapshot: true, mismatched: false },
+    { snapshot: false, mismatched: false },
+    { snapshot: true, mismatched: true },
+    { snapshot: false, mismatched: true },
+    {
+      snapshot: false,
+      mismatched: true,
+      legacyFile: {
+        type: 'file' as const,
+        filename: 'capture.mp4',
+        url: 'file:///tmp/capture.m2ts',
+        mediaType: 'video/mp2t'
+      }
+    }
+  ])('blocks retained AiHubMix Astra video until removed %o', async (options) => {
+    const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', options)
+    act(() => mocks.surfaceProps?.onTextChange(draft.text))
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft(draft)
     })
@@ -6440,6 +6465,9 @@ describe('ChatComposer', () => {
     expect(onSend).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
     expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+
+    expect(mocks.surfaceProps?.text).toBe(draft.text)
+    expect(mocks.surfaceProps?.tokens).toContainEqual(expect.objectContaining({ id: draft.tokens[0].id }))
 
     mocks.reconcileTokens.mockImplementationOnce(() => mocks.setFiles([]))
     act(() => {
@@ -6453,24 +6481,31 @@ describe('ChatComposer', () => {
   })
 
   it.each([
-    { original: 'openai', audio: false },
-    { original: 'aihubmix', audio: true }
-  ])('resends retained $original Astra media (audio=$audio)', async ({ original, audio }) => {
-    const { forkAndResend, draft, file } = await editRetainedMedia(original, { audio })
-    await act(async () => {
-      await mocks.surfaceProps?.onSendDraft(draft)
-    })
-    expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
-  })
+    { original: 'openai', audio: false, mismatched: false },
+    { original: 'openai', audio: false, mismatched: true },
+    { original: 'aihubmix', audio: true, mismatched: false }
+  ])(
+    'resends retained $original Astra media (audio=$audio, mismatched=$mismatched)',
+    async ({ original, audio, mismatched }) => {
+      const { forkAndResend, draft, file } = await editRetainedMedia(original, { audio, mismatched })
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft(draft)
+      })
+      expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+    }
+  )
 
-  it('saves retained AiHubMix Astra video in place without resending', async () => {
-    const { forkAndResend, editMessage, draft, file } = await editRetainedMedia('aihubmix')
-    await act(async () => {
-      await mocks.surfaceProps?.editingState?.onSave?.(draft)
-    })
-    expect(editMessage.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
-    expect(forkAndResend).not.toHaveBeenCalled()
-  })
+  it.each([false, true])(
+    'saves retained AiHubMix Astra video without resending (mismatched=%s)',
+    async (mismatched) => {
+      const { forkAndResend, editMessage, draft, file } = await editRetainedMedia('aihubmix', { mismatched })
+      await act(async () => {
+        await mocks.surfaceProps?.editingState?.onSave?.(draft)
+      })
+      expect(editMessage.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+      expect(forkAndResend).not.toHaveBeenCalled()
+    }
+  )
 
   it.each(['openai', 'aihubmix'])(
     'uses the original Astra provider %s for video on assistant-free resends',

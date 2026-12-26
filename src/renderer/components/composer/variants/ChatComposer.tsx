@@ -74,6 +74,7 @@ import {
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { FILE_TYPE, type FileType } from '@shared/types/file'
 import { imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import { isNonChatModel, isVisionModel } from '@shared/utils/model'
@@ -1720,10 +1721,10 @@ const ChatComposerInner = ({
   })
 
   const validateAttachments = useCallback(
-    (attachments?: readonly { ext: string; size: number }[]) => {
+    (attachments?: readonly { ext: string; size: number; type?: FileType }[]) => {
       const rejected = attachments?.find((file) => !acceptsFile(file))
       if (!rejected) return true
-      const video = videoExts.includes(rejected.ext.toLowerCase())
+      const video = rejected.type === FILE_TYPE.VIDEO || videoExts.includes(rejected.ext.toLowerCase())
       toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
       return false
     },

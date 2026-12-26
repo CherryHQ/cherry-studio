@@ -8,6 +8,7 @@ import {
   usesOpenAIResponsesAudio
 } from '@shared/ai/nativeAudio'
 import type { Model } from '@shared/data/types/model'
+import { FILE_TYPE, type FileType } from '@shared/types/file'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 import { isAudioModel, isVideoModel } from '@shared/utils/model'
 
@@ -15,7 +16,7 @@ export interface ComposerFileCapabilities {
   canAddImageFile: boolean
   canAddTextFile: boolean
   supportedExts: string[]
-  acceptsFile: (file: { ext: string; size: number }) => boolean
+  acceptsFile: (file: { ext: string; size: number; type?: FileType }) => boolean
 }
 
 interface ComposerFileCapabilitiesArgs {
@@ -92,11 +93,16 @@ export function useComposerFileCapabilities(
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
     const video = !restrictedVideo && supports(MEDIA_INPUT_PREDICATES.video)
     return {
-      acceptsFile: (file) =>
-        !(restrictedVideo && videoExts.includes(file.ext.toLowerCase())) &&
-        (!restrictedAudio ||
-          !audioExts.includes(file.ext.toLowerCase()) ||
-          acceptsOpenAIResponsesAudioFile(file.ext, file.size)),
+      acceptsFile: (file) => {
+        if (!restrictedVideo && !restrictedAudio) return true
+        const ext = file.ext.toLowerCase()
+        const isVideo = file.type === FILE_TYPE.VIDEO || videoExts.includes(ext)
+        const isAudio = file.type === FILE_TYPE.AUDIO || audioExts.includes(ext)
+        return (
+          !(restrictedVideo && isVideo) &&
+          (!restrictedAudio || !isAudio || acceptsOpenAIResponsesAudioFile(ext, file.size))
+        )
+      },
       canAddImageFile: true,
       canAddTextFile: true,
       supportedExts: [

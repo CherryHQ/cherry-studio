@@ -76,6 +76,53 @@ describe('createEditableMessageDraft', () => {
     expect(draft.files[0]).toMatchObject({ ext: '.mp4', type: FILE_TYPE.VIDEO })
   })
 
+  it.each([
+    ['capture.final', 'capture.mp4', 'video/mp4', '.mp4', FILE_TYPE.VIDEO],
+    ['capture.final', 'attachment', 'video/mp4', '.mp4', FILE_TYPE.VIDEO],
+    ['capture.txt', 'capture.mp4', 'video/mp4', '.mp4', FILE_TYPE.VIDEO],
+    ['capture.mp4', 'capture.m2ts', 'video/mp2t', '.m2ts', FILE_TYPE.VIDEO],
+    ['capture.final', 'capture.m2ts', 'video/mp2t', '.m2ts', FILE_TYPE.VIDEO],
+    ['index.ts', 'capture.m2ts', 'video/mp2t', '.m2ts', FILE_TYPE.VIDEO],
+    ['clip', 'capture.m2t', 'video/mp2t', '.m2t', FILE_TYPE.VIDEO],
+    ['clip', 'attachment', 'video/mp2t', '', FILE_TYPE.VIDEO],
+    ['index.ts', 'index.ts', 'video/mp2t', '.ts', FILE_TYPE.TEXT],
+    ['index.ts', 'blob', 'video/mp2t', '.ts', FILE_TYPE.TEXT],
+    ['index.mts', 'index.mts', 'video/mp2t', '.mts', FILE_TYPE.TEXT],
+    ['capture.txt', 'capture.final', 'video/x-custom', '.final', FILE_TYPE.VIDEO],
+    ['sound.wav', 'attachment', 'audio/xm', '', FILE_TYPE.AUDIO],
+    ['archive.final', 'archive.final', 'application/octet-stream', '.final', FILE_TYPE.OTHER],
+    ['clip.mp4', 'blob', 'application/octet-stream', '.mp4', FILE_TYPE.VIDEO],
+    ['capture.final', 'capture.final', 'video/x-custom', '.final', FILE_TYPE.VIDEO],
+    ['capture.final', 'attachment', 'video/quicktime', '.mov', FILE_TYPE.VIDEO],
+    ['sound.final', 'attachment', 'Audio/MPEG; codecs=mp3', '.mp3', FILE_TYPE.AUDIO]
+  ])('restores %s from %s with %s', (filename, path, mediaType, ext, type) => {
+    const draft = draftFor(text('watch'), { type: 'file', filename, url: 'file:///tmp/' + path, mediaType })
+    expect(draft.files[0]).toMatchObject({ name: filename, origin_name: filename, ext, type })
+  })
+
+  it('recovers the stored MP4 despite a stale file token', () => {
+    const filename = 'capture.final'
+    const token = {
+      id: 'file:clip',
+      kind: 'file',
+      label: filename,
+      index: 0,
+      textOffset: 0,
+      payload: { name: filename, ext: '.final', type: FILE_TYPE.OTHER, size: 1024 }
+    }
+    const draft = draftFor(
+      { ...text('watch'), providerMetadata: { cherry: { composer: { version: 1, tokens: [token] } } } },
+      {
+        type: 'file',
+        filename,
+        url: 'file:///tmp/capture.mp4',
+        mediaType: 'video/mp4',
+        providerMetadata: { cherry: { fileTokenSourceId: 'clip' } }
+      }
+    )
+    expect(draft.files[0]).toMatchObject({ name: filename, ext: '.mp4', type: FILE_TYPE.VIDEO, size: 1024 })
+  })
+
   it('restores one editable attachment per stored file when composer metadata is incomplete', () => {
     const draft = createEditableMessageDraft(
       parts(
