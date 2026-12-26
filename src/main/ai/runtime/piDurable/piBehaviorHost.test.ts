@@ -442,6 +442,32 @@ describe('Pi goal verifier output budget', () => {
     expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'all good' })
   })
 
+  it('takes the last verdict when the reply corrects an earlier one', async () => {
+    const script = respondingModel(() =>
+      assistantReply(
+        'Initially {"verdict":"met","reason":"tests passed"}. Correction: {"verdict":"not_met","reason":"integration tests failed"}'
+      )
+    )
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'integration tests failed' })
+  })
+
+  it('does not let a thinking-block verdict override an explicit rejection in the text', async () => {
+    const script = scriptedModel([
+      assistantReply([
+        {
+          type: 'thinking',
+          thinking: 'I considered {"verdict":"met","reason":"checks passed"}, but an integration test is missing.'
+        },
+        { type: 'text', text: 'The objective is not met because the integration test is missing.' }
+      ]),
+      assistantReply('{"verdict":"not_met","reason":"integration test missing"}')
+    ])
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'integration test missing' })
+    expect(script.calls).toHaveLength(2)
+  })
+
   it('retries once when the reply has no JSON and returns the retry verdict', async () => {
     const script = scriptedModel([
       assistantReply('prologue with no braces at all'),

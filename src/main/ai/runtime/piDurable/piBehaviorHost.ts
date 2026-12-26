@@ -44,7 +44,8 @@ const VERIFIER_SYSTEM_PROMPT =
  * Extract a verdict from free-form model text. Models wrap the JSON in fences or prose, and a
  * provider may answer with tool-call-like markup instead of JSON; a plain first-brace/last-brace
  * slice turns that into an empty string. Try the outer span first, then scan balanced brace spans
- * (string-aware) for the first candidate that parses as a verdict.
+ * (string-aware); when several spans parse, the last one wins, so a corrected verdict later in
+ * the reply is not ignored in favour of the first one.
  */
 function findVerdict(text: string): Verdict | undefined {
   if (!text) return undefined
@@ -80,15 +81,25 @@ function findVerdict(text: string): Verdict | undefined {
       }
     }
   }
+  let found: Verdict | undefined
   for (const candidate of candidates) {
     try {
       const parsed = verdictSchema.safeParse(JSON.parse(candidate))
-      if (parsed.success) return parsed.data
+      if (parsed.success) found = parsed.data
     } catch {
       // Not JSON; try the next candidate.
     }
   }
-  return undefined
+  return found
+}
+
+/**
+ * A verdict in the thinking block is only a fallback for replies that carry no text at all.
+ * When the text says something (even without JSON), a provisional object in the reasoning must
+ * not override it: the text may be an explicit rejection.
+ */
+function verdictOf(reply: { text: string; thinking: string }): Verdict | undefined {
+  return findVerdict(reply.text) ?? (reply.text.trim() ? undefined : findVerdict(reply.thinking))
 }
 
 /** Desktop services for one root's behavior tree; no tool loop or policy decisions live here. */
@@ -169,7 +180,7 @@ export function createPiBehaviorHost(options: HostOptions): {
           }
 
           let reply = await complete()
-          let verdict = findVerdict(reply.text) ?? findVerdict(reply.thinking)
+          let verdict = verdictOf(reply)
           if (!verdict) {
             logger.debug('Goal verifier reply was not a JSON verdict; retrying once', {
               replyLength: reply.text.length,
@@ -177,7 +188,7 @@ export function createPiBehaviorHost(options: HostOptions): {
             })
             messages[0].content = `${prompt}\n\n[previous reply was not valid JSON]\n${reply.text.slice(0, 1_500)}\nDo not call tools or run commands. Reply now with ONLY one JSON object: {"verdict":"met"|"not_met"|"impossible","reason":"..."}`
             reply = await complete()
-            verdict = findVerdict(reply.text) ?? findVerdict(reply.thinking)
+            verdict = verdictOf(reply)
           }
           if (!verdict)
             throw new Error(`Goal verifier reply was not a JSON verdict: ${reply.text.slice(0, 200) || '(empty)'}`)
