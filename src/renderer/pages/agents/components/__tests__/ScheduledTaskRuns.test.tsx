@@ -215,6 +215,115 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   expect(item.result).toBe(summary)
 })
 
+// #28528: after retention deletes the run session, a failed run has no process to open, so the
+// clipped error on its row is the only place the full failure reason can be read. The failure
+// text must stay unrecognized by the error classifier: recognized causes are shown as a short
+// localized diagnosis instead, while unrecognized ones keep their verbatim text on the row.
+it('reveals a clipped long error on a failed run whose process was cleaned up', async () => {
+  const user = userEvent.setup()
+  const error =
+    'MCV audit example begins — the local work item stalled while waiting for its dependency to register. '.repeat(4) +
+    'Final cause: dependency database is locked.'
+  const item = run('failed-cleaned', { status: 'failed', result: null, error, sessionId: null })
+  const onViewConversation = vi.fn()
+  const onViewProcess = vi.fn()
+  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  height.mockReturnValue(40)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent === error ? 360 : 20
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <TaskRunList
+        runs={[
+          run('failed-short', {
+            status: 'failed',
+            result: null,
+            error: 'Dependency is locked.',
+            startedAt: '2026-01-02T00:01:00Z'
+          }),
+          item
+        ]}
+        showTask={false}
+        tasks={new Map()}
+        agentLabels={new Map()}
+        hasMore
+        loading={false}
+        onRetry={vi.fn()}
+        onLoadMore={vi.fn()}
+        onViewConversation={onViewConversation}
+        onViewProcess={onViewProcess}
+      />
+    </I18nextProvider>
+  )
+
+  await user.hover(screen.getByText('Dependency is locked.'))
+  // Tooltip opening is timer-driven, so give a wrongly enabled tooltip time to mount first.
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+  await user.tab()
+  expect((await screen.findByRole('tooltip')).textContent).toBe(error)
+  await user.tab()
+  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+  const detail = screen.getByText(error)
+  await user.hover(detail)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(error)
+  await user.click(detail)
+  expect(onViewConversation).not.toHaveBeenCalled()
+  expect(onViewProcess).not.toHaveBeenCalled()
+  expect(item.error).toBe(error)
+})
+
+it('reveals a horizontally clipped single-line identifier on hover and focus', async () => {
+  const user = userEvent.setup()
+  const identifier = 'archive-' + 'a'.repeat(300) + '-west-7391'
+  const item = run('silent-id', { result: identifier })
+  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+  using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+  height.mockReturnValue(20)
+  scroll.mockReturnValue(20)
+  width.mockReturnValue(674)
+  scrollWidth.mockImplementation(function (this: Element) {
+    return this.textContent === identifier ? 1323 : 674
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <TaskRunList
+        runs={[item]}
+        showTask={false}
+        tasks={new Map()}
+        agentLabels={new Map()}
+        hasMore
+        loading={false}
+        onRetry={vi.fn()}
+        onLoadMore={vi.fn()}
+        onViewConversation={vi.fn()}
+        onViewProcess={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  const detail = screen.getByText(identifier)
+  await user.tab()
+  const tooltip = await screen.findByRole('tooltip')
+  expect(tooltip.textContent).toBe(identifier)
+  expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveClass('wrap-anywhere', 'overflow-y-auto')
+
+  await user.tab()
+  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+  await user.hover(detail)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(identifier)
+  expect(item.result).toBe(identifier)
+})
+
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.
 it('takes one tab stop and moves between the runs that open something with arrow keys', async () => {
   const user = userEvent.setup()
