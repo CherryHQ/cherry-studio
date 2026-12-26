@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "未実行（{{count}} 回）",
   "scheduledTasks.run.relayFailed": "エージェントが返信できませんでした",
   "scheduledTasks.run.silent": "確認不要",
+  "scheduledTasks.run.timeoutReason": "最長実行時間（{{minutes}} 分）に達しました",
+  "scheduledTasks.run.timeoutReasonGeneric": "最長実行時間に達しました",
   "scheduledTasks.run.undelivered": "セッションに届きませんでした",
   "scheduledTasks.run.unread": "未読",
   "scheduledTasks.run.viewConversation": "セッションで表示",
