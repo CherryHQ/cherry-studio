@@ -678,6 +678,14 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'auth'
   }
 
+  if (
+    status === undefined &&
+    !msg.includes('model_not_found') &&
+    /\bupstream (?:model )?provider is temporarily unavailable\b/.test(msg)
+  ) {
+    return 'server'
+  }
+
   // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
