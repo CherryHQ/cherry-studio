@@ -1,6 +1,6 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { Activity, type ComponentProps, type ReactNode } from 'react'
@@ -15,6 +15,7 @@ import { useCommandRuntime } from '@renderer/hooks/command'
 import type * as TabHooks from '@renderer/hooks/tab'
 import { TabIdContext } from '@renderer/hooks/tab/useCurrentTab'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { toast } from '@renderer/services/toast'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
@@ -110,6 +111,12 @@ const queryData = new Map<string, unknown>()
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(dataApiService, 'get').mockImplementation(async (path) => queryData.get(path) as never)
+  vi.mocked(window.api.ipcApi.request)
+    .mockReset()
+    .mockImplementation(async (route) => ({
+      ok: true,
+      data: route === 'navigation.focus_existing_conversation' ? false : undefined
+    }))
   state.tabs = [{ id: 'task-tab', type: 'route', url: '/app/scheduled-tasks', title: 'Tasks' }]
   queryData.set('/agent-task-runs', { items: [], total: 0, page: 1 })
   queryData.set('/agent-task-runs/attention', { unread: [], running: [] })
@@ -419,12 +426,196 @@ it.each(['msg', null])(
     const tab = await clickRecentRun(messageId)
     const target = `conv/${messageId ?? 'latest'}`
     expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent(target)
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_existing_conversation', {
+      requestId: expect.any(String),
+      target: { conversationType: 'agent', conversationId: 'conv' },
+      title: 'Inbox check',
+      ...(messageId ? { messageId } : {})
+    })
     expectNoNewTab()
     tab.switchAwayAndBack()
     expect(screen.getByLabelText('Embedded conversation')).toHaveTextContent(target)
     expect(screen.getByRole('button', { name: i18next.t('common.back') })).toBeVisible()
   }
 )
+
+it('reuses a detached session window from a regular task tab without opening an inline copy', async () => {
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+    ok: true,
+    data: route === 'navigation.focus_existing_conversation'
+  }))
+  await clickRecentRun('msg')
+  await waitFor(() =>
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_existing_conversation', {
+      requestId: expect.any(String),
+      target: { conversationType: 'agent', conversationId: 'conv' },
+      title: 'Inbox check',
+      messageId: 'msg'
+    })
+  )
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  ).toBeVisible()
+  expectNoNewTab()
+})
+
+it('keeps the task tab and shows a localized error when detached window discovery times out', async () => {
+  const error = new Error('Timed out waiting for conversation owners: agent:conv')
+  vi.mocked(window.api.ipcApi.request).mockRejectedValueOnce(error)
+  await clickRecentRun('msg')
+  await waitFor(() =>
+    expect(toast.errorFromException).toHaveBeenCalledWith(error, { title: i18next.t('scheduledTasks.unavailable') })
+  )
+  expect(toast.error).not.toHaveBeenCalled()
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  ).toBeVisible()
+  expectNoNewTab()
+})
+
+function lastFocusRequestId(): string {
+  const call = vi
+    .mocked(window.api.ipcApi.request)
+    .mock.calls.findLast(([route]) => route === 'navigation.focus_existing_conversation')
+  const payload = call?.[1] as { requestId?: string } | undefined
+  if (!payload?.requestId) throw new Error('Expected focus_existing_conversation requestId')
+  return payload.requestId
+}
+
+it.each([
+  ['unbound', { reuseSession: false, reuseSessionId: null }],
+  ['bound to a different session', { reuseSessionId: 'other-session' }],
+  ['rebound to the same session', { reuseRevision: 1 }]
+] as const)('cancels pending focus when the task is %s', async (_, changes) => {
+  const user = userEvent.setup()
+  state.selectedTask = { ...task(), reuseSession: true, reuseSessionId: 'bound-session' }
+  const lookup = Promise.withResolvers<{ ok: true; data: boolean }>()
+  vi.mocked(window.api.ipcApi.request).mockReturnValueOnce(lookup.promise)
+  const tab = renderTaskTab()
+  await user.click(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') }))
+  const requestId = lastFocusRequestId()
+
+  tab.updateTask({ name: 'Renamed task' })
+  expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('navigation.cancel_focus_existing_conversation', {
+    requestId
+  })
+  tab.updateTask(changes)
+  expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.cancel_focus_existing_conversation', { requestId })
+
+  await act(async () => {
+    lookup.resolve({ ok: true, data: false })
+  })
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+})
+
+it('cancels an in-flight detached-window lookup when opening a newer report', async () => {
+  const user = userEvent.setup()
+  state.search = {}
+  queryData.set('/agent-task-runs', {
+    items: [
+      run({
+        id: 'run-a',
+        taskName: 'Report A',
+        report: 'relayed',
+        reportSessionId: 'conv-a',
+        reportMessageId: 'msg-a'
+      }),
+      run({ id: 'run-b', taskName: 'Report B', report: 'relayed', reportSessionId: 'conv-b', reportMessageId: 'msg-b' })
+    ],
+    total: 2,
+    page: 1
+  })
+  let resolveFirst!: (value: { ok: true; data: boolean }) => void
+  vi.mocked(window.api.ipcApi.request).mockImplementation((route, payload: any) => {
+    if (route === 'navigation.focus_existing_conversation' && payload?.target?.conversationId === 'conv-a') {
+      return new Promise((resolve) => {
+        resolveFirst = resolve
+      })
+    }
+    return Promise.resolve({
+      ok: true,
+      data: route === 'navigation.focus_existing_conversation' ? false : undefined
+    })
+  })
+
+  renderPage(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+
+  const reportButtons = await screen.findAllByRole('button', {
+    name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`)
+  })
+  await user.click(reportButtons[0])
+  const firstRequestId = lastFocusRequestId()
+
+  await user.click(reportButtons[1])
+  expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.cancel_focus_existing_conversation', {
+    requestId: firstRequestId
+  })
+  expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent('conv-b/msg-b')
+
+  await act(async () => {
+    resolveFirst({ ok: true, data: false })
+  })
+  expect(screen.getByLabelText('Embedded conversation')).toHaveTextContent('conv-b/msg-b')
+})
+
+it('cancels an in-flight detached-window lookup on route change and unmount', async () => {
+  const user = userEvent.setup()
+  state.search = {}
+  queryData.set('/agent-task-runs', {
+    items: [
+      run({ id: 'run-a', taskName: 'Report A', report: 'relayed', reportSessionId: 'conv-a', reportMessageId: 'msg-a' })
+    ],
+    total: 1,
+    page: 1
+  })
+  vi.mocked(window.api.ipcApi.request).mockImplementation((route) => {
+    if (route === 'navigation.focus_existing_conversation') return new Promise(() => {})
+    return Promise.resolve({ ok: true, data: undefined })
+  })
+
+  const view = renderPage(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  await user.click(
+    await screen.findByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  )
+  const firstRequestId = lastFocusRequestId()
+
+  state.search = { taskId: 'other-task' }
+  view.rerender(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.cancel_focus_existing_conversation', {
+    requestId: firstRequestId
+  })
+
+  // Start another in-flight request and verify unmount cancels it too.
+  state.search = {}
+  view.rerender(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  await user.click(
+    await screen.findByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  )
+  const secondRequestId = lastFocusRequestId()
+
+  view.unmount()
+  expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.cancel_focus_existing_conversation', {
+    requestId: secondRequestId
+  })
+})
 
 it('keeps pinned tasks in place even if the conversation is open elsewhere', async () => {
   state.tabs[0].isPinned = true

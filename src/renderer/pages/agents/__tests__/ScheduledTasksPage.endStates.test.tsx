@@ -285,6 +285,7 @@ it('keeps the open session title in sync across name-only edits and reopening', 
   const bound = { ...task('active'), reuseSession: true, reuseSessionId: 'bound-session' }
   const { tasks } = await openPage({ boundTask: bound })
   const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (channel, payload) => {
+    if (channel === 'navigation.focus_existing_conversation') return false
     if (channel !== 'ai.agent.task.update') throw new Error('Unexpected command: ' + channel)
     tasks[0] = { ...tasks[0], ...(payload as { patch: { name: string } }).patch }
     return tasks[0]

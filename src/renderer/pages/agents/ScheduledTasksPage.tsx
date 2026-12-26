@@ -1,9 +1,20 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { History, Plus } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
 import { MessageListInitialLoading } from '@renderer/components/chat/messages/layout/MessageListLoading'
 import { ScheduledRunNavigationContext } from '@renderer/components/chat/messages/ScheduledRunNavigationContext'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
@@ -19,16 +30,19 @@ import { TASKS_PAGE_LIMIT, useAllTasks, useCreateTask, useTask } from '@renderer
 import { useCommandHandler } from '@renderer/hooks/command'
 import { useIsActiveTab } from '@renderer/hooks/tab'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
+import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { isEmoji } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
-import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
+import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
 import { RunProcessDialog, TaskRunIndicator } from './components/ScheduledTaskRuns'
 import { ScheduledTaskGroup } from './components/ScheduledTaskSidebar'
 import { RecentRunsFilter, RecentRunsView, TaskDetailActions, TaskDetailView } from './components/ScheduledTaskViews'
 
+const logger = loggerService.withContext('ScheduledTasksPage')
 const AgentConversation = lazy(() => import('./AgentConversation'))
 const SelectableTaskFormDialog = lazy(() =>
   import('@renderer/components/ScheduledTask/SelectableTaskFormDialog').then((module) => ({
@@ -36,6 +50,26 @@ const SelectableTaskFormDialog = lazy(() =>
   }))
 )
 const routeApi = getRouteApi('/app/scheduled-tasks')
+let nextFocusRequestId = 0
+
+type TaskConversation = {
+  source: 'bound' | 'report'
+  reuseRevision?: number
+  sessionId: string
+  taskId: string
+  title: string
+  messageId?: string
+}
+
+function hasBindingChanged(target: TaskConversation | null, task: ScheduledTaskListItem | undefined) {
+  return (
+    target?.source === 'bound' &&
+    task !== undefined &&
+    (!task.reuseSession ||
+      task.reuseSessionId !== target.sessionId ||
+      (target.reuseRevision !== undefined && task.reuseRevision !== target.reuseRevision))
+  )
+}
 
 export default function ScheduledTasksPage() {
   const { t } = useTranslation()
@@ -100,41 +134,58 @@ export default function ScheduledTasksPage() {
     ? ([...recent.runs, ...taskRuns.runs].find((run) => run.id === clickedProcessRun.id) ?? clickedProcessRun)
     : null
   const isActiveTab = useIsActiveTab()
-  const [openedConversation, setConversation] = useState<{
-    source: 'bound' | 'report'
-    reuseRevision?: number
-    sessionId: string
-    taskId: string
-    title: string
-    messageId?: string
-  } | null>(null)
+  const [openedConversation, setConversation] = useState<TaskConversation | null>(null)
   const conversationTask = openedConversation ? tasksById.get(openedConversation.taskId) : undefined
-  const bindingChanged =
-    openedConversation?.source === 'bound' &&
-    conversationTask !== undefined &&
-    (!conversationTask.reuseSession ||
-      conversationTask.reuseSessionId !== openedConversation.sessionId ||
-      (openedConversation.reuseRevision !== undefined &&
-        conversationTask.reuseRevision !== openedConversation.reuseRevision))
+  const bindingChanged = hasBindingChanged(openedConversation, conversationTask)
   const conversation = bindingChanged ? null : openedConversation
-  // Rebinding the same session later should not reopen it.
-  useEffect(() => {
-    if (bindingChanged) setConversation(null)
-  }, [bindingChanged])
-
   const conversationTitle = conversation
     ? (conversationTask?.name ??
       [...recent.runs, ...taskRuns.runs].find((run) => run.scheduleId === conversation.taskId)?.taskName ??
       conversation.title)
     : undefined
   useMarkConversationRead('agent', isActiveTab ? conversation?.sessionId : undefined)
+  const mountedRef = useRef(true)
+  const openRequestSeqRef = useRef(0)
+  const pendingFocusRef = useRef<{ requestId: string; target: TaskConversation } | null>(null)
+  const cancelPendingFocus = useCallback(() => {
+    openRequestSeqRef.current += 1
+    const pending = pendingFocusRef.current
+    if (!pending) return
+    const { requestId } = pending
+    pendingFocusRef.current = null
+    void ipcApi.request('navigation.cancel_focus_existing_conversation', { requestId }).catch(() => undefined)
+  }, [])
+  // Cancel discovery as soon as a binding change commits, before a late response can open the old session.
+  useLayoutEffect(() => {
+    const target = pendingFocusRef.current?.target
+    if (target && hasBindingChanged(target, tasksById.get(target.taskId))) cancelPendingFocus()
+  }, [cancelPendingFocus, tasksById])
+  // Rebinding the same session later should not reopen it.
+  useEffect(() => {
+    if (bindingChanged) setConversation(null)
+  }, [bindingChanged])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      cancelPendingFocus()
+    }
+  }, [cancelPendingFocus])
+  const closeConversation = useCallback(() => {
+    cancelPendingFocus()
+    setConversation(null)
+  }, [cancelPendingFocus])
   // <Activity> re-runs effects when the tab returns, even without a route change.
   const conversationRouteRef = useRef({ taskId, runId })
   useEffect(() => {
     if (conversationRouteRef.current.taskId === taskId && conversationRouteRef.current.runId === runId) return
     conversationRouteRef.current = { taskId, runId }
+    cancelPendingFocus()
     setConversation(null)
-  }, [taskId, runId])
+  }, [cancelPendingFocus, taskId, runId])
+  useEffect(() => {
+    if (!isActiveTab) cancelPendingFocus()
+  }, [cancelPendingFocus, isActiveTab])
   const [paneOpen, setPaneOpen] = usePreference('topic.tab.show')
   const shell = useConversationShellPaneState({ persistedPaneOpen: paneOpen, setPersistedPaneOpen: setPaneOpen })
   useCommandHandler('app.sidebar.toggle', shell.toggleShellPane, { enabled: isActiveTab })
@@ -154,32 +205,66 @@ export default function ScheduledTasksPage() {
   })
 
   const showRecent = () => {
-    setConversation(null)
+    closeConversation()
     void navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
   }
   const selectTask = (id: string) => {
-    setConversation(null)
+    closeConversation()
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   }
   const [focusSequence, setFocusSequence] = useState(0)
   const viewRun = useCallback(
     (id: string, targetRunId: string) => {
       if (taskId === id && runId === targetRunId) setFocusSequence((sequence) => sequence + 1)
-      setConversation(null)
+      closeConversation()
       void navigate({ to: '/app/scheduled-tasks', search: { taskId: id, runId: targetRunId }, replace: true })
     },
-    [navigate, taskId, runId]
+    [closeConversation, navigate, taskId, runId]
   )
+  const openConversation = (
+    source: 'bound' | 'report',
+    sessionId: string,
+    taskId: string,
+    title: string,
+    messageId?: string | null,
+    reuseRevision?: number
+  ) => {
+    // Reuse an already-detached window before opening the conversation inline in this tab.
+    cancelPendingFocus()
+    const requestSeq = openRequestSeqRef.current
+    const requestId = `scheduled-task-focus:${++nextFocusRequestId}`
+    const target = { source, reuseRevision, sessionId, taskId, title, messageId: messageId ?? undefined }
+    pendingFocusRef.current = { requestId, target }
+    const locateArgs = messageId ? { messageId } : {}
+    void ipcApi
+      .request('navigation.focus_existing_conversation', {
+        requestId,
+        target: { conversationType: 'agent', conversationId: sessionId },
+        title,
+        ...locateArgs
+      })
+      .then((focused) => {
+        if (!mountedRef.current || openRequestSeqRef.current !== requestSeq) return
+        pendingFocusRef.current = null
+        if (!focused) setConversation(target)
+      })
+      .catch((error) => {
+        if (!mountedRef.current || openRequestSeqRef.current !== requestSeq) return
+        pendingFocusRef.current = null
+        logger.error('Failed to focus an existing scheduled task conversation', error as Error)
+        toast.errorFromException(error, { title: t('scheduledTasks.unavailable') })
+      })
+  }
   const viewConversation = (run: AgentTaskRunListItem, conversationId: string) => {
     const isReport = conversationId === run.reportSessionId
-    setConversation({
-      source: isReport ? 'report' : 'bound',
-      reuseRevision: tasksById.get(run.scheduleId)?.reuseRevision,
-      sessionId: conversationId,
-      taskId: run.scheduleId,
-      title: run.taskName,
-      messageId: isReport ? (run.reportMessageId ?? undefined) : undefined
-    })
+    openConversation(
+      isReport ? 'report' : 'bound',
+      conversationId,
+      run.scheduleId,
+      run.taskName,
+      isReport ? run.reportMessageId : null,
+      tasksById.get(run.scheduleId)?.reuseRevision
+    )
   }
   const handleTaskDeleted = async (id: string) => {
     if (taskId === id) await navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
@@ -312,13 +397,7 @@ export default function ScheduledTasksPage() {
         onRetry={() => void taskRuns.refetch()}
         onLoadMore={taskRuns.loadMore}
         onOpenConversation={(sessionId) =>
-          setConversation({
-            source: 'bound',
-            sessionId,
-            taskId: selectedTask.id,
-            title: selectedTask.name,
-            reuseRevision: selectedTask.reuseRevision
-          })
+          openConversation('bound', sessionId, selectedTask.id, selectedTask.name, null, selectedTask.reuseRevision)
         }
         {...listProps}
       />
@@ -349,7 +428,7 @@ export default function ScheduledTasksPage() {
           conversation ? (
             <div className={toolbarClass}>
               {toggle}
-              <ConversationBackButton onClick={() => setConversation(null)} />
+              <ConversationBackButton onClick={closeConversation} />
               <h1 className="min-w-0 truncate text-sm font-medium">{conversationTitle}</h1>
               <span className="text-muted-foreground">/</span>
               <span className="text-sm text-muted-foreground">{t('agent.tasks.runMode.conversation.label')}</span>
