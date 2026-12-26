@@ -185,6 +185,7 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
   '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
   '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+  '@cherrystudio/web-search/providers/serpapi': resolve('packages/web-search/src/providers/serpapi.ts'),
   '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
   '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
   '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
@@ -378,6 +379,8 @@ const allConfigs: UserConfig = {
             if (id.includes('/node_modules/@ai-sdk/openai/')) return 'ai-sdk-openai'
             return undefined
           },
+          // Keep function/class names under oxc minification for bundled Node deps that inspect constructor.name.
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined
         },
         onwarn(warning, warn) {
@@ -403,6 +406,11 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
+      /**
+       * @quirk electron-sandbox-preload-bundle: Enable isolatedEntries and disable externalization for preload bundles
+       * @why Sandboxed external-site webview preloads cannot require() externalized node_modules (such as zod) or shared chunks at runtime in Electron
+       * @revisit Permanent Electron sandboxed preload restriction; keep verified by preload-sandbox.test.ts
+       */
       externalizeDeps: false,
       isolatedEntries: true,
       minify: isProd ? 'oxc' : false,
@@ -423,6 +431,7 @@ const allConfigs: UserConfig = {
         },
         external: ['electron'],
         output: {
+          keepNames: true,
           entryFileNames: '[name].js',
           format: 'cjs'
         }
@@ -485,6 +494,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
         '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
         '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+        '@cherrystudio/web-search/providers/serpapi': resolve('packages/web-search/src/providers/serpapi.ts'),
         '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
         '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
         '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
@@ -509,7 +519,8 @@ const allConfigs: UserConfig = {
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
-        '@test-mocks': resolve('tests/__mocks__')
+        '@test-mocks': resolve('tests/__mocks__'),
+        '@test-helpers/renderer': resolve('tests/helpers/renderer')
       }
     },
     optimizeDeps: {
@@ -522,7 +533,11 @@ const allConfigs: UserConfig = {
       }
     },
     worker: {
-      format: 'es'
+      format: 'es',
+      // Vite bundles new Worker() entries separately. PDF.js checks Annotation by class name.
+      rolldownOptions: {
+        output: { keepNames: true }
+      }
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
@@ -540,6 +555,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         },
         output: {
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined,
           advancedChunks: {
             // Without this, groups recursively capture dependencies — React

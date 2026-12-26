@@ -8,7 +8,7 @@ Status: proposed
 
 Chat 和智能体在模型续聊或继续工具调用时会重放之前的响应。历史里可能包含带签名的正文、思考、多媒体和工具调用，也可能包含加密推理、续跑必需的明文思考或服务端续接引用。这些状态是否有效取决于生成它的路由和目标协议的规则。Chat 目前记录的是选中的模型，实际提供备用响应的模型可能不同。Pi 在 Gateway 收到请求前检查原生提供商、API 和模型。修改 Base URL 可能不会改变这三个值，Pi Durable 重新注册则可能在路由相同的情况下改变这些值。
 
-[Gemini Chat 修复](../../implemented/bug-fix/2026-11-25-gemini-chat-tool-signature-replay.md) 处理原生 Gemini Chat 请求中来源不同的正文和客户端工具签名。[Anthropic 前缀修复](../../implemented/bug-fix/2026-11-24-anthropic-thinking-prefix.md) 处理一部分前缀变化。还有一些状态在这两条重放规则执行前就已丢失。现有 OpenAI 兼容适配器可能丢掉独立的密文帧。OpenRouter 同时返回密文和普通正文时，密文可能只留在步骤元数据中，下一次请求不会读取。HTTP 请求成功只能证明服务接受了请求。
+[Gemini Chat 修复](../../archived/bug-fix/2026-11-25-gemini-chat-tool-signature-replay.md) 处理原生 Gemini Chat 请求中来源不同的正文和客户端工具签名。[Anthropic 前缀修复](../../archived/bug-fix/2026-11-24-anthropic-thinking-prefix.md) 处理一部分前缀变化。还有一些状态在这两条重放规则执行前就已丢失。现有 OpenAI 兼容适配器可能丢掉独立的密文帧。OpenRouter 同时返回密文和普通正文时，密文可能只留在步骤元数据中，下一次请求不会读取。HTTP 请求成功只能证明服务接受了请求。
 
 ## 方案
 

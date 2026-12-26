@@ -61,6 +61,7 @@ describe('mcpPackageManifest', () => {
 
     it('should reject path traversal, null bytes, non-array inputs, and non-string elements', () => {
       expect(() => validateArgs(['../../../etc/passwd'])).toThrow('path traversal detected')
+      expect(() => validateArgs(['..'])).toThrow('path traversal detected')
       expect(() => validateArgs(['--config', '../../secrets.json'])).toThrow('path traversal detected')
       expect(() => validateArgs(['..\\..\\Windows\\System32\\config'])).toThrow('path traversal detected')
       expect(() => validateArgs(['file\x00.txt'])).toThrow('null byte detected')

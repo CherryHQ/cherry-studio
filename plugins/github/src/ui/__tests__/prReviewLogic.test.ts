@@ -11,6 +11,8 @@ import {
   findMarkdownTaskCheckboxOffset,
   groupChecks,
   groupChecksByWorkflow,
+  canBypassMergeRequirements,
+  resolveMergeBlock,
   resolvePrimaryAction,
   selectionToDraftAnchor,
   toggleMarkdownTaskAtOffset
@@ -90,6 +92,41 @@ describe('resolvePrimaryAction', () => {
         checksSummary: { state: 'PENDING', total: 105, passed: 104, failed: 0, pending: 1, truncated: true }
       })
     ).toBe('enable-auto-merge')
+  })
+})
+
+describe('merge blockers and admin bypass', () => {
+  const detail: Parameters<typeof resolveMergeBlock>[0] = {
+    ...openPr,
+    allowedMergeMethods: ['squash'],
+    viewerIsAdmin: true
+  } satisfies Parameters<typeof resolveMergeBlock>[0]
+
+  it('classifies branch-protection requirements as bypassable only for admins', () => {
+    expect(resolveMergeBlock({ ...detail, mergeStateStatus: 'BLOCKED' })).toEqual({
+      kind: 'status',
+      reasonKey: 'pr.merge.blocked_status',
+      bypassable: true
+    })
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'BLOCKED' })).toBe(true)
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'BLOCKED', viewerIsAdmin: false })).toBe(false)
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'BEHIND' })).toBe(true)
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'CLEAN' })).toBe(false)
+  })
+
+  it('never allows bypassing draft, conflict, or disabled-method blockers', () => {
+    expect(resolveMergeBlock({ ...detail, isDraft: true })).toMatchObject({ kind: 'draft', bypassable: false })
+    expect(resolveMergeBlock({ ...detail, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })).toMatchObject({
+      kind: 'conflicts',
+      bypassable: false
+    })
+    expect(resolveMergeBlock({ ...detail, allowedMergeMethods: [] })).toMatchObject({
+      kind: 'no_methods',
+      bypassable: false
+    })
+    expect(canBypassMergeRequirements({ ...detail, isDraft: true })).toBe(false)
+    expect(canBypassMergeRequirements({ ...detail, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })).toBe(false)
+    expect(canBypassMergeRequirements({ ...detail, allowedMergeMethods: [] })).toBe(false)
   })
 })
 

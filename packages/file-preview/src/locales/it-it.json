@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Apri con l'app predefinita",
   "file_preview.unsupported.description": "L'anteprima di questo tipo di file non è ancora supportata.",
   "file_preview.unsupported.title": "Anteprima non disponibile",
+  "preview.dialog": "Apri finestra di anteprima",
   "preview.flip_horizontal": "Rifletti orizzontalmente",
   "preview.flip_vertical": "Rifletti verticalmente",
   "preview.label": "Anteprima",

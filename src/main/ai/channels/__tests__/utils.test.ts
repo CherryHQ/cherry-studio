@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import type { GrammyError as GrammyErrorType, HttpError as HttpErrorType } from 'grammy'
+import { describe, expect, it, vi } from 'vitest'
 
-import { splitMarkdownMessage, splitMessage } from '../utils'
+import { formatChannelError, redactChannelErrorText, splitMarkdownMessage, splitMessage } from '../utils'
 
 // Matches a lone surrogate: a high surrogate not followed by a low one, or a
 // low surrogate not preceded by a high one.
@@ -198,5 +199,96 @@ describe('splitMarkdownMessage', () => {
       expect(LONE_SURROGATE.test(chunk)).toBe(false)
     }
     expect(chunks.join('')).toBe(text)
+  })
+})
+
+describe('redactChannelErrorText and formatChannelError', () => {
+  it('redacts Telegram bot URL tokens, userinfo credentials, and known secret shapes', () => {
+    const raw =
+      'GET https://user:pass@api.telegram.org/file/bot123456:SECRET_TOKEN_abc/doc with Bearer sk-ant-1234567890123456789012345'
+    const redacted = redactChannelErrorText(raw)
+    expect(redacted).toContain('/file/bot<redacted>/doc')
+    expect(redacted).toContain('https://<redacted>@api.telegram.org')
+    expect(redacted).not.toContain('SECRET_TOKEN_abc')
+    expect(redacted).not.toContain('user:pass')
+    expect(redacted).not.toContain('1234567890123456789012345')
+  })
+
+  it('unwraps grammY HttpError and nested cause while preserving transport metadata', async () => {
+    const { HttpError } = await vi.importActual<{ HttpError: typeof HttpErrorType }>('grammy')
+    const socketErr = Object.assign(
+      new Error('connect ECONNRESET https://api.telegram.org/bot999:TOP_SECRET/setMyCommands'),
+      { code: 'ECONNRESET', errno: -54, syscall: 'read' }
+    )
+    const wrapped = new HttpError(
+      "Network request for 'setMyCommands' failed!",
+      new TypeError('fetch failed', { cause: socketErr })
+    )
+
+    const details = formatChannelError(wrapped)
+    expect(details.errorName).toBe('HttpError')
+    expect(details.errorCode).toBe('ECONNRESET')
+    expect(details.errno).toBe(-54)
+    expect(details.syscall).toBe('read')
+    expect(details.error).toContain('ECONNRESET')
+    expect(details.error).toContain('-54')
+    expect(details.error).toContain('/bot<redacted>')
+    expect(details.cause?.cause?.code).toBe('ECONNRESET')
+    expect(JSON.stringify(details)).not.toContain('TOP_SECRET')
+  })
+
+  it('unwraps AggregateError.errors from Node fetch dual-stack failures while redacting secrets', async () => {
+    const { HttpError } = await vi.importActual<{ HttpError: typeof HttpErrorType }>('grammy')
+    const socketErr = Object.assign(
+      new Error('connect ENETUNREACH https://api.telegram.org/bot999:TOP_SECRET/setMyCommands'),
+      { code: 'ENETUNREACH', errno: -51, syscall: 'connect' }
+    )
+    const aggregateErr = new AggregateError([socketErr], '')
+    const wrapped = new HttpError(
+      "Network request for 'setMyCommands' failed!",
+      new TypeError('fetch failed', { cause: aggregateErr })
+    )
+
+    const details = formatChannelError(wrapped)
+    expect(details.errorName).toBe('HttpError')
+    expect(details.errorCode).toBe('ENETUNREACH')
+    expect(details.errno).toBe(-51)
+    expect(details.syscall).toBe('connect')
+    expect(details.error).toContain('ENETUNREACH')
+    expect(details.error).toContain('-51')
+    expect(details.error).toContain('syscall=connect')
+    expect(details.error).toContain('/bot<redacted>')
+    expect(details.cause?.cause?.cause?.code).toBe('ENETUNREACH')
+    expect(JSON.stringify(details)).not.toContain('TOP_SECRET')
+  })
+
+  it('extracts error_code from GrammyError as statusCode', async () => {
+    const { GrammyError } = await vi.importActual<{ GrammyError: typeof GrammyErrorType }>('grammy')
+    const err = new GrammyError(
+      "Call to 'setMyCommands' failed!",
+      { ok: false, error_code: 401, description: 'Unauthorized' },
+      'setMyCommands',
+      {}
+    )
+    const details = formatChannelError(err)
+    expect(details.errorName).toBe('GrammyError')
+    expect(details.statusCode).toBe(401)
+    expect(details.error).toContain('status=401')
+  })
+
+  it('guards against circular causes and excessive nesting depth', () => {
+    const circular: Error & { cause?: unknown } = new Error('loop')
+    circular.cause = circular
+    const circularDetails = formatChannelError(circular)
+    expect(circularDetails.cause?.message).toBe('[Circular]')
+
+    let deep: Error & { cause?: unknown } = new Error('level-6')
+    for (let i = 5; i >= 0; i--) {
+      const parent: Error & { cause?: unknown } = new Error(`level-${i}`)
+      parent.cause = deep
+      deep = parent
+    }
+    const deepDetails = formatChannelError(deep)
+    expect(deepDetails.cause?.cause?.cause?.cause?.message).toBe('[Truncated]')
   })
 })

@@ -26,6 +26,7 @@ export interface DeepSeekHarnessProjection {
   model: Model
   modelId: string
   agentPreset: DeepSeekHarnessAgentPreset
+  supportsDeveloperRole?: boolean
 }
 
 interface FileSnapshot {
@@ -248,7 +249,10 @@ function projectReasoningEfforts(model: Model): false | Record<string, string | 
 
 function updateManagedModel(
   document: Document,
-  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'>,
+  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'> & {
+    protocol?: DeepSeekHarnessProtocol
+    supportsDeveloperRole?: boolean
+  },
   modelsPath: (string | number)[]
 ): void {
   if (!document.hasIn(modelsPath)) document.setIn(modelsPath, document.createNode([]))
@@ -274,6 +278,24 @@ function updateManagedModel(
   const reasoningEfforts = projectReasoningEfforts(projection.model)
   if (reasoningEfforts === undefined) model.delete('reasoningEfforts')
   else model.set('reasoningEfforts', reasoningEfforts)
+  const supportsOpenAiCompat =
+    projection.protocol === 'openai-completions' || projection.protocol === 'openai-responses'
+  if (supportsOpenAiCompat && projection.supportsDeveloperRole !== undefined) {
+    const existingCompat = model.get('compat', true)
+    if (isMap(existingCompat)) {
+      existingCompat.set('supportsDeveloperRole', projection.supportsDeveloperRole)
+    } else {
+      model.set('compat', document.createNode({ supportsDeveloperRole: projection.supportsDeveloperRole }))
+    }
+  } else {
+    const existingCompat = model.get('compat', true)
+    if (isMap(existingCompat)) {
+      existingCompat.delete('supportsDeveloperRole')
+      if (existingCompat.items.length === 0) model.delete('compat')
+    } else if (!supportsOpenAiCompat && projection.protocol !== undefined) {
+      model.delete('compat')
+    }
+  }
 }
 
 function updateManagedProvider(

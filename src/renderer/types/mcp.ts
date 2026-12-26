@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
-import { McpConfigSampleSchema } from '@shared/data/types/mcpServer'
+import { McpConfigSampleSchema, McpToolSettingsSchema, type McpToolSettings } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName, isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
 
 /**
@@ -171,6 +171,7 @@ export const McpServerConfigSchema = z
      * 禁用的工具列表
      * 可选。用于指定该服务器上禁用的工具。
      */
+    toolSettings: McpToolSettingsSchema.optional(),
     disabledTools: z.array(z.string()).optional().describe('List of disabled tools for this server'),
     /**
      * 禁用自动批准的工具列表
@@ -217,6 +218,14 @@ export const McpServerConfigSchema = z
       }
     }
     return schema
+  })
+  .transform(({ disabledTools, disabledAutoApproveTools, ...server }) => {
+    if (!disabledTools && !disabledAutoApproveTools) return server
+    const toolSettings: McpToolSettings = Object.assign(Object.create(null), server.toolSettings)
+    for (const name of disabledTools ?? []) toolSettings[name] = { ...toolSettings[name], enabled: false }
+    for (const name of disabledAutoApproveTools ?? [])
+      toolSettings[name] = { ...toolSettings[name], autoApprove: false }
+    return { ...server, toolSettings }
   })
 /**
  * 将服务器别名（字符串ID）映射到其配置的对象。

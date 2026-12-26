@@ -8,7 +8,7 @@ Status: proposed
 
 Pi 和 Pi Durable 负责压缩边界，但共享行为要求 Cherry 宿主生成每一份摘要。宿主将原生消息整体序列化为 JSON，可能发出超出窗口的摘要请求。Pi 的原生摘要器会限制工具结果摘录并省略思考内容。两个运行时都已提供原生摘要器，并通过 Cherry 网关路由模型调用。
 
-本提案获批准后将部分取代[与 harness 无关的行为包说明](../architecture/2026-10-18-agent-behavior-package.md)中关于摘要生成和必须接受摘要的决定。产品仍需要请求限制、goal 和子运行归属、持久用量记录以及压缩生命周期事实。
+本提案获批准后将部分取代[与 harness 无关的行为包说明](../../rejected/architecture/2026-10-18-agent-behavior-package.md)中关于摘要生成和必须接受摘要的决定。产品仍需要请求限制、goal 和子运行归属、持久用量记录以及压缩生命周期事实。
 
 ## Proposal
 

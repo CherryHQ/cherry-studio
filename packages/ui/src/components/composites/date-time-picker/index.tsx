@@ -1,4 +1,4 @@
-import { format as formatDate } from 'date-fns'
+import { format as formatDate, startOfToday } from 'date-fns'
 import { CalendarIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -8,7 +8,9 @@ import { Input } from '@cherrystudio/ui/components/primitives/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
-export type DateTimeGranularity = 'day' | 'hour' | 'minute' | 'second'
+import { type DateTimeGranularity, dateToWallClock, resolveWallClockDate, type WallClockParts } from './wall-clock'
+
+export type { DateTimeGranularity }
 
 export type DateTimePickerLabels = {
   hour?: string
@@ -87,6 +89,9 @@ function DateTimePicker({
   const isValueControlled = value !== undefined
   const [internalValue, setInternalValue] = React.useState<Date | undefined>(() => normalizeDate(defaultValue))
   const selectedDate = isValueControlled ? normalizeDate(value) : internalValue
+  const selectedTimestamp = selectedDate?.getTime()
+  const [pendingWallClock, setPendingWallClock] = React.useState<WallClockParts | null>(null)
+  const displayWallClock = pendingWallClock ?? (selectedDate ? dateToWallClock(selectedDate) : undefined)
   const [month, setMonth] = React.useState<Date>(() => {
     const initialDate = normalizeDate(value) ?? normalizeDate(defaultValue) ?? new Date()
     return getMonthDate(initialDate)
@@ -104,8 +109,17 @@ function DateTimePicker({
     setMonth(new Date(selectedYear, selectedMonth))
   }, [selectedMonth, selectedYear])
 
+  React.useEffect(() => {
+    setPendingWallClock(null)
+  }, [selectedTimestamp])
+
+  React.useEffect(() => {
+    if (!pickerOpen) setPendingWallClock(null)
+  }, [pickerOpen])
+
   const setPickerOpen = React.useCallback(
     (nextOpen: boolean) => {
+      if (!nextOpen) setPendingWallClock(null)
       if (!isOpenControlled) setInternalOpen(nextOpen)
       onOpenChange?.(nextOpen)
     },
@@ -120,35 +134,44 @@ function DateTimePicker({
     [isValueControlled, onChange]
   )
 
-  const handleSelectDate = React.useCallback(
-    (date: Date | undefined) => {
-      if (!date) {
-        commitDate(undefined)
-        return
-      }
+  function applyWallClock(parts: WallClockParts) {
+    const resolved = resolveWallClockDate(parts, granularity)
+    if (!resolved) {
+      setPendingWallClock(parts)
+      return
+    }
+    setPendingWallClock(null)
+    commitDate(resolved)
+  }
 
-      const nextDate = mergeDatePart(date, selectedDate)
-      setMonth(getMonthDate(nextDate))
-      commitDate(nextDate)
-      if (granularity === 'day') setPickerOpen(false)
-    },
-    [commitDate, granularity, selectedDate, setPickerOpen]
-  )
+  function handleSelectDate(date: Date | undefined) {
+    if (!date) {
+      setPendingWallClock(null)
+      commitDate(undefined)
+      return
+    }
 
-  const handleTimePartChange = React.useCallback(
-    (part: 'hours' | 'minutes' | 'seconds', rawValue: string) => {
-      const nextDate = selectedDate ? new Date(selectedDate) : new Date()
-      const max = part === 'hours' ? 23 : 59
-      const nextValue = clampTimeValue(rawValue, max)
+    setMonth(getMonthDate(date))
+    if (granularity === 'day') {
+      commitDate(date)
+      setPickerOpen(false)
+      return
+    }
 
-      if (part === 'hours') nextDate.setHours(nextValue)
-      if (part === 'minutes') nextDate.setMinutes(nextValue)
-      if (part === 'seconds') nextDate.setSeconds(nextValue)
+    applyWallClock({
+      ...(displayWallClock ?? dateToWallClock(date)),
+      year: date.getFullYear(),
+      month: date.getMonth(),
+      day: date.getDate()
+    })
+  }
 
-      commitDate(nextDate)
-    },
-    [commitDate, selectedDate]
-  )
+  function handleTimePartChange(part: 'hours' | 'minutes' | 'seconds', rawValue: string) {
+    applyWallClock({
+      ...(displayWallClock ?? dateToWallClock(startOfToday())),
+      [part]: clampTimeValue(rawValue, part === 'hours' ? 23 : 59)
+    })
+  }
 
   const formattedValue = selectedDate
     ? safeFormatDate(selectedDate, format ?? defaultFormatByGranularity[granularity])
@@ -175,7 +198,11 @@ function DateTimePicker({
           <Calendar
             {...calendarProps}
             mode="single"
-            selected={selectedDate}
+            selected={
+              pendingWallClock
+                ? new Date(pendingWallClock.year, pendingWallClock.month, pendingWallClock.day)
+                : selectedDate
+            }
             onSelect={handleSelectDate}
             month={month}
             onMonthChange={setMonth}
@@ -189,7 +216,7 @@ function DateTimePicker({
             <div className="grid grid-cols-3 gap-2 border-t border-border p-3">
               <TimeInput
                 label={mergedLabels.hour}
-                value={selectedDate?.getHours() ?? 0}
+                value={displayWallClock?.hours ?? 0}
                 max={23}
                 disabled={disabled}
                 onChange={(nextValue) => handleTimePartChange('hours', nextValue)}
@@ -197,7 +224,7 @@ function DateTimePicker({
               {(granularity === 'minute' || granularity === 'second') && (
                 <TimeInput
                   label={mergedLabels.minute}
-                  value={selectedDate?.getMinutes() ?? 0}
+                  value={displayWallClock?.minutes ?? 0}
                   max={59}
                   disabled={disabled}
                   onChange={(nextValue) => handleTimePartChange('minutes', nextValue)}
@@ -206,7 +233,7 @@ function DateTimePicker({
               {granularity === 'second' && (
                 <TimeInput
                   label={mergedLabels.second}
-                  value={selectedDate?.getSeconds() ?? 0}
+                  value={displayWallClock?.seconds ?? 0}
                   max={59}
                   disabled={disabled}
                   onChange={(nextValue) => handleTimePartChange('seconds', nextValue)}
@@ -257,16 +284,6 @@ function normalizeDate(date: Date | null | undefined) {
 
 function getMonthDate(date: Date) {
   return new Date(date.getFullYear(), date.getMonth())
-}
-
-function mergeDatePart(date: Date, current: Date | undefined) {
-  const nextDate = new Date(date)
-
-  if (current) {
-    nextDate.setHours(current.getHours(), current.getMinutes(), current.getSeconds(), current.getMilliseconds())
-  }
-
-  return nextDate
 }
 
 function clampTimeValue(value: string, max: number) {

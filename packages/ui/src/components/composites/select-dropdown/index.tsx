@@ -160,6 +160,11 @@ export function SelectDropdown<T extends { id: string }>({
 
   // Runs on mount and whenever `open` toggles (including reopens on a retained exiting node),
   // but stays stable across ordinary rerenders while open so focus never jumps back.
+  /**
+   * @quirk radix-popover-reopen-focus-race: Bind listbox ref to open state and cancel Radix onCloseAutoFocus
+   * @why Radix Presence reuses the exiting listbox node for 100ms while FocusScope restores trigger focus via setTimeout(0), racing quick reopen
+   * @revisit When Radix Popover cancels pending close autofocus on reopen and signals re-entry cleanly
+   */
   const setListNode = useCallback(
     (node: HTMLDivElement | null) => {
       observerRef.current?.disconnect()

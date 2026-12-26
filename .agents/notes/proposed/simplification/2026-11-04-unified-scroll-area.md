@@ -8,7 +8,7 @@ English | [中文](2026-11-04-unified-scroll-area.zh.md)
 
 The renderer-local `Scrollbar`, the UI-package `Scrollbar`, and `DynamicVirtualList` separately own native scrollbar styling and visibility timers. All can select platform-dependent gutters through standard scrollbar colors. The renderer-local component has 17 direct production importers, including editors, selectors, settings and horizontal containers, plus dedicated tests and mocks. UI Scrollbar consumers include message virtualization, thinking panels, file navigation, settings, knowledge and translation.
 
-The conversation-spacing repair introduces a Radix-backed UI `ScrollArea`, but only resource lists opt into it. Its fixed vertical scrollbar, scroll-only visibility, default `flex-1` root and viewport-oriented div props are insufficient for migrating the existing consumers unchanged. The existing repair note remains the owner of that scoped fix: [conversation scrollbar spacing](../../implemented/bug-fix/2026-11-04-conversation-scrollbar-spacing.md).
+The conversation-spacing repair introduces a Radix-backed UI `ScrollArea`, but only resource lists opt into it. Its fixed vertical scrollbar, scroll-only visibility, default `flex-1` root and viewport-oriented div props are insufficient for migrating the existing consumers unchanged. The existing repair note remains the owner of that scoped fix: [conversation scrollbar spacing](../../archived/bug-fix/2026-11-04-conversation-scrollbar-spacing.md).
 
 ## Proposal
 

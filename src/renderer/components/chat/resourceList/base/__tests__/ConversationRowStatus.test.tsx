@@ -28,4 +28,20 @@ describe('ConversationRowStatus', () => {
       'group-has-[[data-resource-list-item-actions][data-pinned=true]]:right-7'
     )
   })
+  it('renders an inline error as a labeled badge instead of an unlabeled icon', () => {
+    render(<ConversationRowStatus inline status="error" testId="row-status" />)
+
+    const badge = screen.getByTestId('row-status')
+    expect(badge).toHaveTextContent('message.tools.status.error')
+    expect(badge).toHaveAccessibleName('message.tools.status.error')
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('renders pending status with a static semantic indicator instead of an infinite spinner', () => {
+    const { container } = render(<ConversationRowStatus status="pending" testId="row-status" />)
+
+    expect(screen.getByTestId('row-status')).toHaveAccessibleName('message.tools.status.running')
+    expect(container.querySelector('svg.lucide-circle-dot')).toBeInTheDocument()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+  })
 })

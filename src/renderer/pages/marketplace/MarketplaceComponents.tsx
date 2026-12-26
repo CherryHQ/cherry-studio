@@ -17,6 +17,7 @@ import {
   Spinner,
   ScrollArea
 } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider } from '@renderer/components/SettingsPrimitives'
 import { cn } from '@renderer/utils/style'
@@ -108,9 +109,11 @@ export const MarketplaceCard = memo(function MarketplaceCard({
             aria-labelledby={`${nameId} ${descId}`}
             className="flex h-auto min-h-0 max-w-full justify-start p-0 text-left font-medium hover:bg-transparent focus-visible:bg-transparent focus-visible:outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
             onClick={onOpen}>
-            <span id={nameId} className="truncate text-sm" title={name}>
-              {name}
-            </span>
+            <OverflowTitle title={name}>
+              <span id={nameId} className="truncate text-sm">
+                {name}
+              </span>
+            </OverflowTitle>
           </Button>
           <p
             id={descId}
@@ -134,9 +137,9 @@ export const MarketplaceCard = memo(function MarketplaceCard({
         onClick={onOpen}>
         {icon}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium" title={name}>
-            {name}
-          </div>
+          <OverflowTitle title={name}>
+            <div className="truncate text-sm font-medium">{name}</div>
+          </OverflowTitle>
           <p className="text-muted-foreground mt-0.5 line-clamp-2 text-xs font-normal whitespace-normal break-words">
             {description}
           </p>
@@ -563,9 +566,9 @@ export function MarketplaceDetailHeader({
           {icon}
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-2">
-              <DialogTitle className="truncate" title={name}>
-                {name}
-              </DialogTitle>
+              <OverflowTitle title={name}>
+                <DialogTitle className="truncate">{name}</DialogTitle>
+              </OverflowTitle>
               <Badge variant="secondary" className="shrink-0">
                 {type}
               </Badge>
@@ -602,9 +605,9 @@ export function MarketplaceDetailProperties({ items }: { items: { label: string;
         .map(({ label, value }) => (
           <div key={label} className="min-w-0 rounded-lg bg-background-subtle px-3 py-2">
             <div className="text-muted-foreground text-xs">{label}</div>
-            <div className="mt-1 truncate text-sm font-medium" title={value}>
-              {value}
-            </div>
+            <OverflowTitle title={value}>
+              <div className="mt-1 truncate text-sm font-medium">{value}</div>
+            </OverflowTitle>
           </div>
         ))}
     </div>

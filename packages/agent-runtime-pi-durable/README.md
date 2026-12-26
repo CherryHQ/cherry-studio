@@ -143,10 +143,9 @@ Completion rides the update's last frame, or `activity.changed` when nothing els
 Slow observers retain terminal batches through bounded recovery; final persistence must
 await `Observation.drain()` after native production stops.
 `runtime.settled()` joins all admitted submissions, all native tasks including background work,
-and tracked relation delivery without closing storage. `runtime.settled('writes')` waits for the same
-work except for queued follow-ups whose IDs match their conversation's inbox and whose queue is
-paused (`followUpsPaused`) or deferred (`followUpsDeferred`) with an `editHold` on its first
-follow-up. Those submissions remain queued for the next user action. Shutdown completes admitted
+and tracked relation delivery without closing storage. `runtime.settled('writes')` joins native tasks
+and tracked operations. Submissions left queued after a failed run, pause, or edit hold can wait
+for future input without blocking the write drain. Shutdown completes admitted
 relation reads before closing storage and delivers their facts before closing feeds. The desktop backup barrier
 joins settlement before draining observation callbacks and writing archives.
 
@@ -202,6 +201,10 @@ Input deltas publish changed evidence only. Internal status reads do not emit an
 of polling retained inputs or deriving completion from idle activity.
 
 ## Shared behavior
+
+`readDurableWork` includes queued submissions in its default inventory. The desktop uses
+the `resume` scope to prepare hosts for live tasks, placed submissions, behavior recovery
+and pending archives. A queue alone stays in storage until its session opens.
 
 The optional [behavior configuration](src/behavior/README.md) supplies backend settings, output storage, a thread-to-host resolver and
 `configureChild({ thread, parent, modelKey, fork })`. Pi Durable binds the handlers from `createBehavior` to native
@@ -324,3 +327,7 @@ Prediction requires at least two assistant messages, a successful latest respons
 and documented uncached/cache-write token gates. The host owns turn-end scheduling,
 focus/Plan/preference gates and source-reply validation; renderer reads consume the
 existing ephemeral result without triggering another query.
+
+Placement defaults to `in-process`. Process placement requests return `unsupported`
+before storage opens. The runtime releases the native Harness after outstanding work
+and before registry teardown.

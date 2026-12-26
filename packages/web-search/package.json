@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/web-search",
-  "version": "0.9.3",
+  "version": "0.10.1",
   "description": "Portable web search provider protocols with host-owned transports and policies",
   "license": "MIT",
   "author": "Cherry Studio",
@@ -304,6 +304,21 @@
       },
       "default": "./dist/providers/desearch.mjs"
     },
+    "./providers/serpapi": {
+      "react-native": {
+        "types": "./dist/providers/serpapi.d.mts",
+        "default": "./dist/providers/serpapi.mjs"
+      },
+      "import": {
+        "types": "./dist/providers/serpapi.d.mts",
+        "default": "./dist/providers/serpapi.mjs"
+      },
+      "require": {
+        "types": "./dist/providers/serpapi.d.cts",
+        "default": "./dist/providers/serpapi.cjs"
+      },
+      "default": "./dist/providers/serpapi.mjs"
+    },
     "./providers/serpkite": {
       "react-native": {
         "types": "./dist/providers/serpkite.d.mts",
@@ -373,7 +388,7 @@
     "prepack": "pnpm build",
     "test": "vitest run --config vitest.config.ts",
     "test:package": "pnpm typecheck && pnpm build && node scripts/check-package.mjs",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/web-search/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/web-search/tsconfig.json"
   },
   "dependencies": {
     "eventsource-parser": "3.1.1",
@@ -384,7 +399,7 @@
   "devDependencies": {
     "@types/node": "^24.10.2",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   }
 }

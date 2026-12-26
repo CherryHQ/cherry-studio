@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
 import { serializeError } from '../../../main/ai/utils/serializeError'
 import { OAuthAuthenticationRequiredError } from '../../../main/services/oauth/errors'
@@ -341,14 +342,15 @@ describe('classifyError', () => {
 
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
-    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
+    ['codemode', '{"code":"console.log(123']
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -367,7 +369,7 @@ describe('classifyError', () => {
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -626,6 +628,18 @@ describe('classifyError', () => {
       i18nKey: 'error.diagnosis.bad_request',
       navTarget: '/settings/provider?id=custom'
     })
+  })
+
+  it('routes DeepSeek Harness route ownership errors to local configuration from a marked response stream', () => {
+    const message = 'DeepSeek Harness route cherry-studio-codemate-gateway is not owned by CodeMate'
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error, 'deepseek')).toEqual({
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
+    })
+    expect(classifyError({ ...error, statusCode: 503 }, 'deepseek').category).toBe('server')
   })
 
   it('leaves app-owned guidance in control of a marked unknown error', () => {
@@ -1673,4 +1687,34 @@ it('does not classify local agent session message part invariant errors as strea
   )
   expect(result.category).toBe('unknown')
   expect(result.i18nKey).toBe('error.diagnosis.unknown')
+})
+
+describe('classifyError local-llm provider errors', () => {
+  it('classifies local VRAM exhaustion as prefill_memory even during response-stream', () => {
+    const error = makeError({
+      message: 'A context size of 24 is too large for the available VRAM',
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(error, LOCAL_LLM_PROVIDER_ID)).toEqual({
+      category: 'prefill_memory',
+      i18nKey: 'error.diagnosis.prefill_memory',
+      navTarget: null
+    })
+  })
+
+  it('keeps unrecognized local-llm stream failures as unknown instead of network stream interruption', () => {
+    const message = 'Local multimodal runtime exited (1): segfault'
+    expect(classifyError(makeError({ message, streamStage: 'response-stream' }), LOCAL_LLM_PROVIDER_ID)).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+    expect(
+      classifyError(makeError({ message, streamStage: 'response-stream', providerId: LOCAL_LLM_PROVIDER_ID }))
+    ).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
 })

@@ -17,7 +17,7 @@ Source inspection at PR head `909ce14a6882b9ff6fe98ecfa12cc6b635bf3e7d` establis
 | Local runtime from #21221 | Configured executable, model, credentials, streaming tools, protocol approvals and cancellation | No complete host-owned delegation relationship is exposed to the originating conversation |
 | `SkillService.uninstallBuiltinSkill` | Namespace/source ownership checks protect user skills | CodeCliService still automatically reinstalls the three legacy skills |
 
-The existing [cross-Agent workspace decision](../../implemented/bug-fix/2026-10-20-cross-agent-session-workspace.md) deliberately preserves the target Agent's last workspace. It remains correct for ordinary session creation. A coding task for an explicitly selected project needs a distinct, explicit workspace binding rather than silently changing this default.
+The existing [cross-Agent workspace decision](../../archived/bug-fix/2026-10-20-cross-agent-session-workspace.md) deliberately preserves the target Agent's last workspace. It remains correct for ordinary session creation. A coding task for an explicitly selected project needs a distinct, explicit workspace binding rather than silently changing this default.
 
 The [subagent control design](../architecture/2026-10-18-agent-runtime-subagent-control.md) assigns host-created cross-runtime work to host orchestration. Native child relationships and ordinary cross-session messages must not be reclassified as host-owned delegations.
 

@@ -165,6 +165,15 @@ export type RefListResult = Readonly<z.infer<typeof RefListResult>>
 export type CurrentBranchInput = z.infer<typeof CurrentBranchInput>
 const OkOutput = z.object({ ok: z.literal(true) })
 
+const WorktreeProjectModeSchema = z.enum(['current', 'worktree'])
+export const WorktreeStartDefaultsSchema = z.object({
+  startFromRemote: z.boolean(),
+  preferRemote: z.boolean().optional(),
+  baseRef: z.string().optional(),
+  remote: z.object({ remote: z.string(), ref: z.string() }).nullable()
+})
+export type WorktreeStartDefaults = z.infer<typeof WorktreeStartDefaultsSchema>
+
 export const VcsEnvStatusSchema = z.object({
   installed: z.boolean(),
   reason: z.enum(['not_found', 'macos_clt_missing']).optional(),
@@ -203,7 +212,29 @@ export const vcsRpcContract = {
     listRefs: oc.input(ListRefsInput).output(BranchPage),
     getCurrentBranch: oc
       .input(CurrentBranchInput)
-      .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() }))
+      .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() })),
+    getBaseDefaults: oc
+      .input(z.object({ parentPath: z.string().min(1), workspaceId: z.string().min(1).optional() }))
+      .output(WorktreeStartDefaultsSchema),
+    setBaseDefault: oc
+      .input(
+        z.object({
+          workspaceId: z.string().min(1),
+          baseRef: z.string().trim().max(1024).optional(),
+          fetchRemote: z.string().trim().max(100).optional(),
+          fetchRef: z.string().trim().max(200).optional(),
+          preferRemote: z.boolean().optional()
+        })
+      )
+      .output(OkOutput)
+  },
+  project: {
+    getDefaultMode: oc
+      .input(z.object({ workspaceId: z.string().min(1) }))
+      .output(z.object({ mode: WorktreeProjectModeSchema })),
+    setDefaultMode: oc
+      .input(z.object({ workspaceId: z.string().min(1), mode: WorktreeProjectModeSchema }))
+      .output(z.object({ mode: WorktreeProjectModeSchema }))
   },
   branch: {
     inspectSwitch: oc.input(InspectSwitchInput).output(InspectSwitchResult),
@@ -268,7 +299,8 @@ export const vcsRpcContract = {
           setUpstream: z.boolean().optional()
         })
       )
-      .output(OkOutput)
+      .output(OkOutput),
+    pull: oc.input(WorkspacePathInput).output(OkOutput)
   }
 }
 
