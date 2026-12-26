@@ -165,10 +165,7 @@ describe('Pi Windows shell environment', () => {
     'launches $name in Pi powershell tool from effective child PATH regardless of host PATH',
     async ({ baseEnv, managedDirs, files, expectedShell, expectLegacyExitSuffix }) => {
       const normalized = new Set(files.map((file) => file.toLowerCase()))
-      const spawnSpy = vi.fn((shell: string, args: readonly string[], opts: unknown) => {
-        void shell
-        void args
-        void opts
+      const spawnSpy = vi.fn((_shell: string, _args: readonly string[], _opts: unknown) => {
         const child = new EventEmitter() as ChildProcess & {
           stdout: PassThrough
           stderr: PassThrough

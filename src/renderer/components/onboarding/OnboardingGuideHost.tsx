@@ -186,7 +186,16 @@ export function OnboardingGuideHost({ guides }: OnboardingGuideHostProps) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-ui', 'data-state', 'hidden', 'aria-hidden', 'role', 'aria-modal', 'style']
+      attributeFilter: [
+        'data-ui',
+        'data-onboarding-target',
+        'data-state',
+        'hidden',
+        'aria-hidden',
+        'role',
+        'aria-modal',
+        'style'
+      ]
     })
 
     return () => observer.disconnect()

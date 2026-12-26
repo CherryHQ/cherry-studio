@@ -36,6 +36,13 @@ export interface DurableObservation {
   readonly answers?: readonly AnswerPosition[]
   readonly resumedInput?: InputId
   readonly turnOrigin?: { readonly kind: 'goal-round'; readonly round: number }
+  readonly shellTaskNotification?: {
+    readonly submissionId: string
+    readonly batchId: string
+    readonly replyId?: string
+    readonly toolCallIds: readonly string[]
+    readonly executionIds: readonly string[]
+  }
   readonly completion?: {
     readonly inputs: readonly InputState[]
     readonly entryId?: string
@@ -61,6 +68,7 @@ export class DurableProjection {
   private readonly answers = new Map<InputId, string>()
   private answerChanges?: readonly AnswerPosition[]
   private turnOrigin?: DurableObservation['turnOrigin']
+  private shellTaskNotification?: DurableObservation['shellTaskNotification']
   private committed?: { readonly entries: readonly EntryRecord[]; readonly content: ContentProjection }
   private backgroundResults: DurableObservation['backgroundResults'] = immutable({
     status: 'confirmed',
@@ -87,6 +95,7 @@ export class DurableProjection {
     this.feed.close(reason)
     this.committed = undefined
     this.turnOrigin = undefined
+    this.shellTaskNotification = undefined
     this.answers.clear()
   }
 
@@ -140,6 +149,7 @@ export class DurableProjection {
           aliases,
           ...(delivery === 'baseline' && pending?.inputId && { resumedInput: pending.inputId }),
           ...(this.turnOrigin && { turnOrigin: this.turnOrigin }),
+          ...(this.shellTaskNotification && { shellTaskNotification: this.shellTaskNotification }),
           live: ids.filter((id) => (delivery === 'baseline' ? baseline.has(id) : !historical.has(id))),
           completion,
           ...(answers?.length && { answers }),
@@ -330,10 +340,20 @@ export class DurableProjection {
   update(
     view: ConversationView,
     publication?: InputPublication,
-    fold?: Pick<HistoryFold, 'history' | 'currentGoalRound'>
+    fold?: Pick<HistoryFold, 'history' | 'currentGoalRound' | 'currentShellTaskNotification'>
   ): void {
     const round = fold?.currentGoalRound
     this.turnOrigin = round && { kind: 'goal-round', round: round.round }
+    const shellNotice = fold?.currentShellTaskNotification
+    this.shellTaskNotification = shellNotice
+      ? {
+          submissionId: shellNotice.submissionId,
+          batchId: shellNotice.batchId,
+          ...(shellNotice.replyId !== undefined && { replyId: shellNotice.replyId }),
+          toolCallIds: shellNotice.toolCallIds,
+          executionIds: shellNotice.executionIds
+        }
+      : undefined
     const answers = (publication?.answers ?? []).filter((answer) => this.answers.get(answer.inputId) !== answer.entryId)
     for (const answer of answers) this.answers.set(answer.inputId, answer.entryId)
     const previousState = this.feed.state
@@ -343,7 +363,7 @@ export class DurableProjection {
         : this.acceptInputFacts(previousState.inputs, publication?.changes ?? [])
     const live = view.docs['pi.live'] as LiveState | undefined
     const completion = publication && this.advanceRun(live?.run, inputs, publication.type, view.entries.at(-1)?.id)
-    const content = this.committedContent(view.entries)
+    const { content, replaced: contentReplaced } = this.committedContent(view.entries)
     const generation = live?.generation
     const previous = this.preview
     const preview =
@@ -397,9 +417,13 @@ export class DurableProjection {
     }
     // A run start sends a snapshot so observers see its inputs and activity in one frame; so do the first
     // publication and a reset. Other updates carry only changes.
+    // A compaction (or reset) rewrites the view window instead of appending to it: the entries before its
+    // head drop out of `visible`, but they are history, not removed messages. Publish a snapshot so the
+    // feed drops them quietly instead of emitting `message.remove` (which would delete their saved parts).
     const messages =
       publication?.type === 'snapshot' ||
       reset ||
+      contentReplaced ||
       (previousState.activity.state !== 'active' && activity.state === 'active') ||
       previousState.activity.state === 'unknown'
         ? undefined
@@ -420,9 +444,13 @@ export class DurableProjection {
   }
 
   /** Native views append the same entry records; project only appended entries and share the rest. */
-  private committedContent(entries: readonly EntryRecord[]): ContentProjection {
+  private committedContent(entries: readonly EntryRecord[]): {
+    content: ContentProjection
+    /** The view window no longer starts at the same entry (compaction head or reset). */
+    replaced: boolean
+  } {
     const previous = this.committed
-    if (previous?.entries === entries) return previous.content
+    if (previous?.entries === entries) return { content: previous.content, replaced: false }
     const extended =
       previous !== undefined &&
       previous.entries.length <= entries.length &&
@@ -431,7 +459,7 @@ export class DurableProjection {
     for (let index = extended ? previous.entries.length : 0; index < entries.length; index++)
       content.entry(entries[index])
     this.committed = { entries, content }
-    return content
+    return { content, replaced: previous !== undefined && !extended }
   }
 }
 

@@ -4,6 +4,7 @@ import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 
 import type { CommandDialect } from './commandParser'
 import { commandRuleLabel, type CommandPolicyDecision, evaluateCommandPolicy } from './policyEvaluator'
+import { isReadOnlyCommand } from './readOnlyCommand'
 
 export interface CommandCheckInput {
   command: string
@@ -36,9 +37,17 @@ function evaluate({ command, dialect, builtinRole }: CommandCheckInput): Promise
   const key = JSON.stringify([command, dialect, builtinRole ?? null])
   const cached = decisions.get(key)
   if (cached) return cached
-  const pending = evaluateCommandPolicy({ command, dialect, builtinRole }).then((decision) => {
+  const pending = evaluateCommandPolicy({ command, dialect, builtinRole }).then(async (decision) => {
     // A configuration failure has no rule hit; let the next call retry loading the parser.
     if (decision.effect === 'deny' && decision.hits.length === 0) decisions.delete(key)
+    if (
+      decision.effect === 'ask' &&
+      decision.hits.length === 1 &&
+      decision.hits[0].ruleId === 'home-path' &&
+      (await isReadOnlyCommand(command, dialect))
+    ) {
+      return { effect: 'allow' as const, revision: decision.revision, hits: [] }
+    }
     return decision
   })
   decisions.set(key, pending)

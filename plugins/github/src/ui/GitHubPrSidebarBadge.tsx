@@ -9,8 +9,11 @@ import {
   clearGhUnavailableBackoff,
   countPullRequestChecksByState,
   dedupeSessionOverviewPrEntries,
+  fetchWorkspaceStatusFresh,
   isGhUnavailableBackoffActive,
   markGhUnavailableBackoff,
+  markSessionPrListStale,
+  markWorkspaceStatusStale,
   scheduleSidebarPrFetch,
   type SessionOverviewPrEntry,
   sessionOverviewPrKey,
@@ -148,16 +151,16 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
 
           if (workspacePath) {
             const shouldForce = force || Boolean(cached?.isStale)
+            const statusKey = workspaceStatusCacheKey(workspacePath, scope.sessionId)
+            const fetcher = () =>
+              client.workspace.status(
+                { workspacePath, sessionId: scope.sessionId, force: shouldForce },
+                shouldForce ? undefined : { signal }
+              )
             const status = await awaitWithSignal(
-              workspaceStatusCache.fetch(
-                workspaceStatusCacheKey(workspacePath, scope.sessionId),
-                () =>
-                  client.workspace.status(
-                    { workspacePath, sessionId: scope.sessionId, force: shouldForce },
-                    { signal }
-                  ),
-                { force: shouldForce }
-              ),
+              shouldForce
+                ? fetchWorkspaceStatusFresh(statusKey, fetcher)
+                : workspaceStatusCache.fetch(statusKey, fetcher),
               signal
             )
             if (signal.aborted || sessionPrListCache.getGeneration() !== startGeneration) return
@@ -270,9 +273,11 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
   useEffect(() => {
     return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
       clearGhUnavailableBackoff()
-      scheduleRefresh(true)
+      if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
+      markSessionPrListStale(scope.sessionId, workspacePath)
+      scheduleRefresh(false)
     })
-  }, [scheduleRefresh, workspacePath])
+  }, [scheduleRefresh, scope.sessionId, workspacePath])
 
   useEffect(
     () =>
@@ -286,8 +291,8 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
 
   useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
     clearGhUnavailableBackoff()
-    if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
-    sessionPrListCache.delete(cacheKey)
+    if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
+    markSessionPrListStale(scope.sessionId, workspacePath)
     scheduleRefresh(true)
   })
 

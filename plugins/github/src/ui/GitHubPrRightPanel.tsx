@@ -78,9 +78,11 @@ import {
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
 import { subscribeGitHubCacheCleared, workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
+import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
 import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
+import { canBypassMergeRequirements, resolveMergeBlock } from './prReviewLogic'
 
 const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
   squash: 'pr.merge.squash',
@@ -298,11 +300,14 @@ export function GitHubPrRightPanel({
   const detailTargetRef = useRef<string | null>(null)
   const createDraftTouchedRef = useRef(false)
 
-  const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
+  const [tab, setTab] = useState<'overview' | 'checks' | 'reviews' | 'artifacts'>('overview')
   const [draftsByPrKey, setDraftsByPrKey] = useState<Record<string, PrRightPanelDraft>>({})
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
-  const [pendingMergeMethod, setPendingMergeMethod] = useState<PrMergeMethod | null>(null)
+  const [pendingMerge, setPendingMerge] = useState<{
+    readonly method: PrMergeMethod
+    readonly bypassBranchProtection: boolean
+  } | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   // Inline create PR form when current branch has no open PR yet
@@ -388,7 +393,7 @@ export function GitHubPrRightPanel({
       detailTargetRef.current = null
       setDetail(null)
       setActiveBoundHost(null)
-      setPendingMergeMethod(null)
+      setPendingMerge(null)
       setReviewPopoverOpen(false)
       setExpandedLogs({})
     }
@@ -467,7 +472,7 @@ export function GitHubPrRightPanel({
               ) ?? nextTargetKey)
             : getPrTargetKey(nextDetail ?? nextStatus, nextDetail?.number ?? target.number)
         if (detailTargetRef.current && nextDetailTargetKey !== detailTargetRef.current) {
-          setPendingMergeMethod(null)
+          setPendingMerge(null)
           setReviewPopoverOpen(false)
         }
         detailTargetRef.current = nextDetail ? nextDetailTargetKey : null
@@ -518,7 +523,7 @@ export function GitHubPrRightPanel({
     setShowCreatePrForm(false)
     setReviewPopoverOpen(false)
     setCreateDraft(false)
-    setPendingMergeMethod(null)
+    setPendingMerge(null)
   }, [workspacePath, panelScopeKey])
 
   useEffect(() => {
@@ -679,7 +684,7 @@ export function GitHubPrRightPanel({
     }
   }
 
-  const handleMerge = async (method: PrMergeMethod) => {
+  const handleMerge = async (method: PrMergeMethod, bypassBranchProtection = false) => {
     const targetWorkspace = workspacePath
     if (!detail || !canWritePr) return
     if (!detailRepo && !targetWorkspace) return
@@ -695,7 +700,8 @@ export function GitHubPrRightPanel({
                 method,
                 deleteBranch: !detail.isCrossRepository && deleteBranchOnMerge,
                 headRefName: detail.headRefName,
-                headRefOid: detail.headRefOid ?? undefined
+                headRefOid: detail.headRefOid ?? undefined,
+                ...(bypassBranchProtection ? { bypassBranchProtection: true } : {})
               })
             })()
           : client.pr.merge({
@@ -703,7 +709,8 @@ export function GitHubPrRightPanel({
               number: detail.number,
               method,
               deleteBranch: deleteBranchOnMerge,
-              expectedRepo: expectedWorkspaceRepo
+              expectedRepo: expectedWorkspaceRepo,
+              ...(bypassBranchProtection ? { bypassBranchProtection: true } : {})
             })
       const awaited = await res
       if (latestWorkspaceRef.current !== targetWorkspace) return
@@ -940,18 +947,9 @@ export function GitHubPrRightPanel({
     return [defaultMergeMethod, ...MERGE_METHODS_ORDER.filter((method) => method !== defaultMergeMethod)]
   }, [defaultMergeMethod])
 
-  const mergeBlockReason = useMemo(() => {
-    if (!detail) return null
-    if (detail.isDraft) return t('pr.merge.blocked_draft')
-    if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') {
-      return t('pr.merge.blocked_conflicts')
-    }
-    if (detail.mergeStateStatus === 'BLOCKED') return t('pr.merge.blocked_status')
-    if (detail.allowedMergeMethods && detail.allowedMergeMethods.length === 0) {
-      return t('pr.merge.blocked_no_methods')
-    }
-    return null
-  }, [detail, t])
+  const mergeBlock = useMemo(() => (detail ? resolveMergeBlock(detail) : null), [detail])
+  const mergeBlockReason = mergeBlock ? t(mergeBlock.reasonKey) : null
+  const mergeBypassAvailable = useMemo(() => (detail ? canBypassMergeRequirements(detail) : false), [detail])
 
   if (pluginDisabled) {
     return <div className="p-4 text-xs text-muted-foreground">{t('settings.status.enable_hint')}</div>
@@ -1140,6 +1138,7 @@ export function GitHubPrRightPanel({
 
   if (!detail) return null
 
+  const supportsArtifacts = detail.host === 'github.com'
   const unresolvedCount = detail.reviewThreads.filter((thread) => !thread.isResolved).length
   const failedCheckCount = detail.checks.filter(
     (check) => check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
@@ -1267,7 +1266,7 @@ export function GitHubPrRightPanel({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={submitting || !canWritePr || Boolean(mergeBlockReason)}
+                  disabled={submitting || !canWritePr || (Boolean(mergeBlockReason) && !mergeBypassAvailable)}
                   className="h-7 gap-1.5 text-xs">
                   <GitMerge className="size-3.5" />
                   <span>{t('pr.merge.button')}</span>
@@ -1291,10 +1290,12 @@ export function GitHubPrRightPanel({
                   return (
                     <DropdownMenuItem
                       key={method}
-                      disabled={!supported}
-                      title={supported ? undefined : t('pr.merge.method_disabled')}
+                      disabled={!supported || (Boolean(mergeBlockReason) && !mergeBypassAvailable)}
+                      title={
+                        !supported ? t('pr.merge.method_disabled') : mergeBlockReason ? mergeBlockReason : undefined
+                      }
                       onSelect={() => {
-                        if (supported) setPendingMergeMethod(method)
+                        if (supported) setPendingMerge({ method, bypassBranchProtection: mergeBypassAvailable })
                       }}>
                       <span className="flex w-full items-center justify-between gap-2">
                         <span>{t(MERGE_METHOD_LABEL_KEYS[method])}</span>
@@ -1378,12 +1379,11 @@ export function GitHubPrRightPanel({
         )}
       </div>
 
-      {/* Tabs: Overview / Checks / Reviews */}
       <Tabs
-        value={tab}
-        onValueChange={(value) => setTab(value as 'overview' | 'checks' | 'reviews')}
+        value={tab === 'artifacts' && !supportsArtifacts ? 'overview' : tab}
+        onValueChange={(value) => setTab(value as 'overview' | 'checks' | 'reviews' | 'artifacts')}
         className="flex min-h-0 flex-1 flex-col">
-        <TabsList className="mx-4 mt-2.5 grid w-auto grid-cols-3">
+        <TabsList className="mx-4 mt-2.5 w-auto shrink-0 justify-start overflow-x-auto [&>*]:shrink-0">
           <TabsTrigger value="overview" className="text-xs">
             {t('pr.tabs.overview')}
           </TabsTrigger>
@@ -1401,9 +1401,19 @@ export function GitHubPrRightPanel({
               <TabCount className="bg-warning-subtle text-warning-subtle-foreground">{unresolvedCount}</TabCount>
             )}
           </TabsTrigger>
+          {supportsArtifacts && (
+            <TabsTrigger value="artifacts" className="text-xs">
+              {t('pr.tabs.artifacts')}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <TabsContent value="artifacts" className="min-w-0 p-4">
+            {tab === 'artifacts' && supportsArtifacts && (
+              <GitHubPrArtifactsTab key={detail.url} detail={detail} onOpenUrl={openExternalUrl} />
+            )}
+          </TabsContent>
           <TabsContent
             value="overview"
             className="min-w-0 space-y-4 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
@@ -1693,31 +1703,34 @@ export function GitHubPrRightPanel({
       </Tabs>
 
       <Dialog
-        open={pendingMergeMethod !== null}
+        open={pendingMerge !== null}
         onOpenChange={(open) => {
-          if (!open && !submitting) setPendingMergeMethod(null)
+          if (!open && !submitting) setPendingMerge(null)
         }}>
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t('pr.merge.confirm_title', { number: detail.number })}</DialogTitle>
-            {pendingMergeMethod && (
-              <DialogDescription>{t(MERGE_METHOD_LABEL_KEYS[pendingMergeMethod])}</DialogDescription>
+            {pendingMerge && (
+              <DialogDescription>
+                {t(MERGE_METHOD_LABEL_KEYS[pendingMerge.method])}
+                {pendingMerge.bypassBranchProtection && ` — ${t('pr.merge.force_confirm_description')}`}
+              </DialogDescription>
             )}
           </DialogHeader>
           <DialogFooter className="gap-2 sm:justify-end">
-            <Button type="button" variant="ghost" disabled={submitting} onClick={() => setPendingMergeMethod(null)}>
+            <Button type="button" variant="ghost" disabled={submitting} onClick={() => setPendingMerge(null)}>
               {t('pr.merge.cancel')}
             </Button>
-            {pendingMergeMethod && (
+            {pendingMerge && (
               <Button
                 type="button"
                 disabled={submitting}
                 onClick={() => {
-                  const method = pendingMergeMethod
-                  setPendingMergeMethod(null)
-                  void handleMerge(method)
+                  const { method, bypassBranchProtection } = pendingMerge
+                  setPendingMerge(null)
+                  void handleMerge(method, bypassBranchProtection)
                 }}>
-                {t('pr.merge.button')}
+                {t(pendingMerge.bypassBranchProtection ? 'pr.merge.force_button' : 'pr.merge.button')}
               </Button>
             )}
           </DialogFooter>

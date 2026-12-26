@@ -8,6 +8,7 @@ import { GEN_UI_ISSUES_HEADER } from '@shared/ai/genUi'
 
 export { GEN_UI_TOOL_NAME }
 
+export const GEN_UI_TOOL_TITLE = 'Render interactive UI'
 export const GEN_UI_TOOL_DESCRIPTION =
   "Render UI inline in your reply, built from Cherry Studio's design-system components. Use it whenever layout, " +
   'visual hierarchy or something to click would make the content easier to take in, compare or act on than ' +
@@ -37,33 +38,4 @@ export function describeGenUiIssues(input: GenUiInput, options: { localImages: b
   const issues = collectGenUiIssues(input, options)
   if (issues.length === 0) return undefined
   return [GEN_UI_ISSUES_HEADER, ...issues.map((issue) => `- ${formatGenUiIssue(issue)}`)].join('\n')
-}
-
-/**
- * The Inline UI system prompt section: without it, models seldom call the tool unasked.
- * @param tool How this runtime names the tool, in Markdown.
- * @param askTool A runtime tool that asks the user questions; when given, the model asks through it instead of a form.
- */
-export function buildGenUiGuidance(tool: string, askTool?: string): string {
-  const uses = [
-    'figures the user should take in at a glance: key metrics, trends, shares, progress',
-    'a status overview made of several parts, such as the state and progress of each workstream',
-    'a comparison or recommendation of a few options: a Card for each, with what sets it apart as Badges or Metrics',
-    'a plan, itinerary or summary of results made of several parts: Cards or Tabs that set the parts apart',
-    'several items that each have a picture and details, such as places, dishes or products: a Grid with a Card for ' +
-      'each, its picture in the Card as an Image instead of a Markdown image in the text; a single picture stays in Markdown',
-    ...(askTool ? [] : ['choices or details you need from the user before you can go on: fields and Buttons in a Card'])
-  ]
-  return [
-    '## Inline UI',
-    `${tool} draws UI from design-system components inside your reply. Use it on your own initiative, without ` +
-      'being asked, whenever layout, visual hierarchy or something to click would make the answer easier to take in, ' +
-      'compare or act on. Ask which form serves the user better, not whether Markdown would be enough. Good uses:',
-    ...uses.map((use) => `- ${use}`),
-    'A plain table or list on its own reads much the same in Markdown, so prefer Markdown for it unless you judge ' +
-      'that UI, such as a Card around it, presents it better.',
-    'UI can be one part of a longer reply. Explain around it in Markdown as much as the answer needs, without ' +
-      'repeating what the UI shows.',
-    ...(askTool ? [`To ask the user something, use ${askTool} rather than fields and Buttons in UI.`] : [])
-  ].join('\n')
 }

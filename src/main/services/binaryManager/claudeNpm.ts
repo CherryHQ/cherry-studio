@@ -12,6 +12,11 @@ export function claudeNpmRegistries(registry = OFFICIAL_NPM_REGISTRY): string[] 
   return [base]
 }
 
+/**
+ * @quirk mise-windows-arm64-claude-archive: Resolve @anthropic-ai/claude-code-win32-arm64 tarball URL+SHA-512 for mise HTTP backend on Windows ARM64
+ * @why Bundled mise 2026.7.14 omits the Windows ARM64 override and its npm installer generates a shim that runs Node on claude.exe (ERR_UNKNOWN_FILE_EXTENSION)
+ * @revisit Remove once bundled mise ships native win32-arm64 Claude binary resolution without broken npm Node shims
+ */
 export async function resolveClaudeNpmPackage(
   registry: string,
   requested: string

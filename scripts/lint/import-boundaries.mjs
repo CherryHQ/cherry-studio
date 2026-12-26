@@ -215,7 +215,7 @@ const workspaceImportPatterns = [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS, BAN_C
 const PLUGIN_ISOLATION_MESSAGE =
   'Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract.'
 
-const PLUGIN_COMMON_ISOLATION_PATTERNS = [
+const PLUGIN_BASE_PATTERNS = [
   ...workspaceImportPatterns,
   {
     group: [
@@ -249,13 +249,15 @@ const PLUGIN_COMMON_ISOLATION_PATTERNS = [
     message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of host assembly APIs.'
   },
   {
-    regex: NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX,
-    message: PLUGIN_ISOLATION_MESSAGE
-  },
-  {
     regex: '^(?:(?:\\.\\./){2,})?plugins/',
     message: 'Plugins must not import sibling plugins via relative paths.'
   }
+]
+
+const PLUGIN_COMMON_ISOLATION_PATTERNS = [
+  ...PLUGIN_BASE_PATTERNS,
+  { regex: NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX, message: PLUGIN_ISOLATION_MESSAGE },
+  { group: ['@cherrystudio/plugin-sdk/build'], message: 'Build metadata belongs in plugin build configuration.' }
 ]
 
 const PLUGIN_CONTRACT_SHARED_BAN = {
@@ -505,6 +507,18 @@ const DATA_BELOW_AI_ZONE = {
   message:
     'data/ sits below ai/ and must not import it; move the module down into data/, utils/ or @shared. architecture/main-process.md §3.'
 }
+const DATA_BELOW_SERVICES_ZONE = {
+  target: 'src/main/data',
+  from: 'src/main/services',
+  message:
+    'data/ sits below services/ and must not import it; move the module down into data/, utils/ or @shared, or move orchestration up into services/. architecture/main-process.md §3.'
+}
+const DATA_BELOW_FEATURES_ZONE = {
+  target: 'src/main/data',
+  from: 'src/main/features',
+  message:
+    'data/ sits below features/ and must not import it; move the module down into data/, utils/ or @shared, or move orchestration up into features/. architecture/main-process.md §3.'
+}
 // Resolved against the node project: tsconfig.web.json maps @logger / @data/* to renderer files.
 const mainBoundarySettings = {
   'import-x/resolver-next': [
@@ -588,7 +602,10 @@ export const overrides = [
     files: ['src/main/data/**/*.{ts,tsx,js,jsx}'],
     excludeFiles: [...MAIN_DATA_TEST_FILES, DATA_AI_DEVIATION_FILE],
     rules: {
-      'import-boundaries/no-restricted-paths': ['error', { basePath: ROOT_DIR, zones: [DATA_BELOW_AI_ZONE] }]
+      'import-boundaries/no-restricted-paths': [
+        'error',
+        { basePath: ROOT_DIR, zones: [DATA_BELOW_AI_ZONE, DATA_BELOW_SERVICES_ZONE, DATA_BELOW_FEATURES_ZONE] }
+      ]
     }
   },
   {
@@ -597,7 +614,14 @@ export const overrides = [
     rules: {
       'import-boundaries/no-restricted-paths': [
         'error',
-        { basePath: ROOT_DIR, zones: [{ ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork/index.ts'] }] }
+        {
+          basePath: ROOT_DIR,
+          zones: [
+            { ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork/index.ts'] },
+            DATA_BELOW_SERVICES_ZONE,
+            DATA_BELOW_FEATURES_ZONE
+          ]
+        }
       ]
     }
   },
@@ -1513,6 +1537,24 @@ export const overrides = [
           object: 'window',
           property: 'electron',
           message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron.'
+        }
+      ]
+    }
+  },
+  {
+    files: ['plugins/*/vite.config.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            ...PLUGIN_BASE_PATTERNS,
+            { regex: '^@cherrystudio/plugin-[^/]+$', message: PLUGIN_ISOLATION_MESSAGE },
+            {
+              group: ['@cherrystudio/plugin-*/**', '!@cherrystudio/plugin-cli/vite'],
+              message: 'Plugin builds may import the public Vite adapter only.'
+            }
+          ]
         }
       ]
     }

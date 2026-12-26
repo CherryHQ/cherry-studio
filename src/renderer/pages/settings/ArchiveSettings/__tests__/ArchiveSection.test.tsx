@@ -51,6 +51,35 @@ beforeEach(async () => {
 })
 
 describe('ArchiveSection selection and batch actions', () => {
+  it.each([
+    { isBatchMode: true, media: true },
+    { isBatchMode: true, media: false },
+    { isBatchMode: false, media: true },
+    { isBatchMode: false, media: false }
+  ])('keeps narrow rows compact and actionable (batch=$isBatchMode, media=$media)', async ({ isBatchMode, media }) => {
+    const user = userEvent.setup()
+    const item = {
+      ...first,
+      icon: media ? <svg /> : undefined,
+      parentName: 'Parent assistant',
+      categoryLabel: 'Topics'
+    }
+    const props = createProps({ items: [item], isBatchMode })
+    render(<ArchiveSection {...props} />)
+    // Unbounded metadata pushed the actions below the 112px viewport in #29560. Electron checks the actual fit.
+    expect(screen.getByRole('list')).toHaveClass('@container/archive-list')
+    const row = screen.getByRole('listitem')
+    expect(row).toHaveClass('@max-[14rem]/archive-list:grid')
+    expect(row.querySelector('[data-slot="item-description"]')).toHaveClass('@max-[14rem]/archive-list:line-clamp-2')
+    expect(screen.getByTitle(item.parentName)).toHaveClass('@max-[14rem]/archive-list:whitespace-normal')
+    await user.click(screen.getByTitle(item.name))
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(props.onRestore).toHaveBeenCalledWith(item)
+    await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+    expect(props.onRequestDelete).toHaveBeenCalledOnce()
+    if (isBatchMode) expect(screen.getByRole('checkbox', { name: `Select ${item.name}` })).toBeChecked()
+  })
+
   it.each(['before restoring', 'while restoring', 'until restoration finishes'])(
     'keeps remaining rows actionable after hiding %s',
     async (timing) => {
@@ -188,6 +217,8 @@ describe('ArchiveSection selection and batch actions', () => {
 
     await user.click(screen.getByRole('button', { name: 'Clear selection' }))
     expect(screen.queryByText('2 selected')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore 0' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Delete Permanently 0' })).toBeDisabled()
   })
 
   it('drops selection ids when rows disappear from the loaded items', async () => {

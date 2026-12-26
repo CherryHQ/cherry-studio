@@ -3,7 +3,8 @@ import { APICallError, wrapLanguageModel } from 'ai'
 import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 import { isPlainObject } from 'es-toolkit'
 
-import { buildGenUiGuidance, GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { genUiMcp } from '@main/services/plugins/builtin/genUi/plugin'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import { getSafeProviderErrorMessage, isAutoToolChoiceUnsupported } from '@shared/ai/providerError'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
@@ -17,14 +18,15 @@ const AMBIENT_CHAT_BUILTIN_TOOL_NAMES = new Set([
   FS_READ_TOOL_NAME,
   GEN_UI_TOOL_NAME
 ])
-const INLINE_UI_GUIDANCE = buildGenUiGuidance(`\`${GEN_UI_TOOL_NAME}\``)
 
 function withoutInlineUi(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
   const index = prompt.findIndex((message) => message.role === 'system')
   const system = prompt[index]
   if (system?.role !== 'system') return prompt
   const sections = system.content.split('\n\n')
-  const section = sections.lastIndexOf(INLINE_UI_GUIDANCE)
+  const guidance = genUiMcp.guidance.render({ genUiTool: '`' + GEN_UI_TOOL_NAME + '`' })
+  if (!guidance) return prompt
+  const section = sections.lastIndexOf(guidance)
   if (section < 0) return prompt
   sections.splice(section, 1)
   const content = sections.join('\n\n')

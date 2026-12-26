@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
+
 import {
   resolveSessionCommand,
   sessionCommandIds,
@@ -185,4 +187,28 @@ describe('session item actions', () => {
       expect(resolveSessionCommand(blocked, 'session.toggle-done')).toBeUndefined()
     }
   })
+
+  it.each([
+    { action: 'Complete', completed: false },
+    { action: 'Restore', completed: true }
+  ] as const)('uses the Greek Done heading when changing the completion flag for $action', async ({ completed }) => {
+    await i18n.loadLanguages('el-GR')
+    const t = i18n.getFixedT('el-GR')
+    const context = createSessionActionFixture({ t, canToggleDone: true, completed })
+    const label = resolveSessionMenuActions(context).find((item) => item.id === 'session.toggle-done')?.label
+    const heading = t('agent.session.group.status.done')
+
+    expect(label?.toLocaleLowerCase('el-GR').match(/[\p{L}\p{M}]+/gu)).toContain(heading.toLocaleLowerCase('el-GR'))
+  })
+})
+
+it('hides sidebar shortcuts when the sidebar is unavailable without hiding local pin actions', () => {
+  const context = createSessionActionFixture({ canToggleSidebar: false })
+  const actions = resolveSessionMenuActions(context)
+  expect(actions.some((action) => action.id === 'session.toggle-sidebar')).toBe(false)
+  const availableActions = resolveSessionMenuActions({ ...context, canToggleSidebar: true })
+  expect(availableActions.some((action) => action.id === 'session.toggle-sidebar')).toBe(true)
+  expect(actions.map((action) => action.id)).toEqual(
+    availableActions.filter((action) => action.id !== 'session.toggle-sidebar').map((action) => action.id)
+  )
 })

@@ -91,7 +91,7 @@ export function McpRequestSurface({
     )
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent size="compact">
         <DialogHeader className="gap-2">
           {source}
           <DialogTitle className="text-base leading-snug">{title}</DialogTitle>

@@ -5,7 +5,7 @@ import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
-import { toCreateMcpServerDto } from '../mcpServerDraft'
+import { toCreateMcpServerDto, toUpdateMcpServerDto } from '../mcpServerDraft'
 import { isExportableMcpServer, serializeMcpServersForExport } from '../mcpTransfer'
 
 function server(name: string, overrides: Partial<McpServer> = {}): McpServer {
@@ -17,6 +17,17 @@ describe('MCP export transfer', () => {
     type: 'streamableHttp',
     baseUrl: 'https://example.test/kling',
     installSource: 'protocol'
+  })
+
+  it('round-trips explicit tool choices through JSON and leaves them out of general edits', () => {
+    const toolSettings = { read: { enabled: true, autoApprove: true }, write: { autoApprove: false } }
+    const entry = { ...kling, toolSettings }
+    const parsed = safeValidateMcpConfig(JSON.parse(serializeMcpServersForExport([entry])))
+    if (!parsed.success) throw parsed.error
+    expect(toManualImportedMcpServerDto(parsed.data.mcpServers[entry.name], entry.name, 100).toolSettings).toEqual(
+      toolSettings
+    )
+    expect(toUpdateMcpServerDto(entry)).not.toHaveProperty('toolSettings')
   })
 
   it('exports both protocol HTTP servers when one shares a builtin name', () => {
@@ -82,19 +93,29 @@ describe('MCP export transfer', () => {
     })
   })
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('preserves manual HTTP servers named %s', (name) => {
-    const manual = server(name, { type: 'streamableHttp', baseUrl: 'https://example.org/mcp', installSource: 'manual' })
-    expect(isExportableMcpServer(manual)).toBe(true)
-    expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
-  })
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn'])(
+    'preserves manual HTTP servers named %s',
+    (name) => {
+      const manual = server(name, {
+        type: 'streamableHttp',
+        baseUrl: 'https://example.org/mcp',
+        installSource: 'manual'
+      })
+      expect(isExportableMcpServer(manual)).toBe(true)
+      expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
+    }
+  )
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('rejects %s as an in-memory implementation', (name) => {
-    const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
-    expect(result.success).toBe(false)
-    const message = result.error?.issues[0].message
-    expect(message).toContain('built-in MCP preset that only supports the HTTP')
-    expect(message).not.toContain('not a builtin MCP server')
-  })
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn'])(
+    'rejects %s as an in-memory implementation',
+    (name) => {
+      const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+      expect(result.success).toBe(false)
+      const message = result.error?.issues[0].message
+      expect(message).toContain('built-in MCP preset that only supports the HTTP')
+      expect(message).not.toContain('not a builtin MCP server')
+    }
+  )
 
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {
     const content = serializeMcpServersForExport([
@@ -117,8 +138,7 @@ describe('MCP export transfer', () => {
         reference: '',
         searchKey: '',
         configSample: { command: 'node', args: [] },
-        disabledTools: ['write'],
-        disabledAutoApproveTools: [],
+        toolSettings: { write: { enabled: false } },
         shouldConfig: false,
         sortOrder: 3,
         createdAt: '2026-11-03T00:00:00Z',
@@ -153,8 +173,7 @@ describe('MCP export transfer', () => {
           reference: '',
           searchKey: '',
           configSample: { command: 'node', args: [] },
-          disabledTools: ['write'],
-          disabledAutoApproveTools: [],
+          toolSettings: { write: { enabled: false } },
           shouldConfig: false
         },
         遠端: { name: '遠端', type: 'sse', url: 'https://user:synthetic@example.test/sse?key=synthetic' },
@@ -274,5 +293,16 @@ describe('MCP export transfer', () => {
 
   it('rejects configuration that cannot pass the unchanged strict importer', () => {
     expect(() => serializeMcpServersForExport([server('bad', { timeout: NaN })])).toThrow()
+  })
+})
+
+it('imports legacy tool lists without losing overlapping restrictions', () => {
+  const parsed = safeValidateMcpConfig({
+    mcpServers: { docs: { command: 'docs', disabledTools: ['write'], disabledAutoApproveTools: ['write', 'edit'] } }
+  })
+  if (!parsed.success) throw parsed.error
+  expect(parsed.data.mcpServers.docs.toolSettings).toEqual({
+    write: { enabled: false, autoApprove: false },
+    edit: { autoApprove: false }
   })
 })
