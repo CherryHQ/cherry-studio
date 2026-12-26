@@ -503,6 +503,23 @@ export function stripContextHandoffPart<T extends { type: string }>(parts: reado
   return parts.filter((part) => part.type !== CONTEXT_HANDOFF_PART_TYPE)
 }
 
+const MODEL_HISTORY_EXCLUDED_PART_TYPES = new Set(['data-error', 'data-agent-session-fork'])
+const EDIT_METADATA_PART_TYPES = new Set(['data-knowledge-scope', 'data-handoff', 'data-agent-session-fork'])
+
+/** Remove UI-only metadata before serializing conversation content for model reference history. */
+export function stripModelHistoryMetadata<T extends { type: string }>(parts: readonly T[]): T[] {
+  return stripContextHandoffPart(parts).filter((part) => !MODEL_HISTORY_EXCLUDED_PART_TYPES.has(part.type))
+}
+
+/** Remove persisted provenance markers that are not part of an editable draft. */
+export function stripEditDraftMetadata<T extends { type: string }>(parts: readonly T[]): T[] {
+  return parts.filter((part) => part.type !== 'data-agent-session-fork')
+}
+
+export function isEditableMetadataPart(part: { type: string }): boolean {
+  return EDIT_METADATA_PART_TYPES.has(part.type)
+}
+
 export type ClearContextPart = Extract<CherryMessagePart, { type: typeof CLEAR_CONTEXT_PART_TYPE }>
 export type ScheduledRunReportPart = Extract<CherryMessagePart, { type: typeof SCHEDULED_RUN_REPORT_PART_TYPE }>
 

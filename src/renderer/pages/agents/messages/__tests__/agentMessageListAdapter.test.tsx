@@ -469,7 +469,11 @@ describe('useAgentMessageListProviderValue', () => {
             messages: []
           } as unknown as Topic,
           messages: [],
-          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target' } },
+          historyActions: {
+            'selected-message': { fork: null, edit: 'invalid_target' },
+            'pending-message': { fork: 'not_turn_boundary', edit: 'invalid_target' },
+            'refused-message': { fork: 'not_turn_boundary', edit: 'invalid_target' }
+          },
           partsByMessageId: {},
           isLoading: false,
           messageNavigation: 'anchor'
@@ -497,7 +501,16 @@ describe('useAgentMessageListProviderValue', () => {
         visible: true,
         enabled: true
       })
-      expect(capability.availability({ ...selectedMessage, status: 'pending' })).toEqual({
+      expect(capability.availability({ ...selectedMessage, status: 'pending' })).toMatchObject({
+        visible: true,
+        enabled: true
+      })
+      expect(capability.availability({ ...selectedMessage, id: 'pending-message', status: 'pending' })).toEqual({
+        visible: true,
+        enabled: false,
+        reason: 'agent_session_fork.not_turn_boundary'
+      })
+      expect(capability.availability({ ...selectedMessage, id: 'refused-message', status: 'success' })).toEqual({
         visible: true,
         enabled: false,
         reason: 'agent_session_fork.not_turn_boundary'

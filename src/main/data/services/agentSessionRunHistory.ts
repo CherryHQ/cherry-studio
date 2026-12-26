@@ -1,5 +1,35 @@
 import type { AgentSessionMessageRow } from '@data/db/schemas/agentSessionMessage'
 
+export interface HistoryRowFacts {
+  role: string
+  status: string
+  deliveryStatus?: string | null
+}
+
+export function isWithdrawnUserInput(row: Pick<HistoryRowFacts, 'role' | 'status'>): boolean {
+  return row.role === 'user' && row.status === 'paused'
+}
+
+export function isPendingAssistantMessage(row: Pick<HistoryRowFacts, 'role' | 'status'>): boolean {
+  return row.role === 'assistant' && (row.status === 'pending' || row.status === 'streaming')
+}
+
+export function isSettledAssistantReply(row: Pick<HistoryRowFacts, 'role' | 'status'>): boolean {
+  return row.role === 'assistant' && row.status !== 'pending' && row.status !== 'streaming'
+}
+
+export function isTaskRunForkReply(row: Pick<HistoryRowFacts, 'role' | 'status'>): boolean {
+  return row.role === 'assistant' && row.status === 'success'
+}
+
+/** Whether a user/assistant row belongs in model-only reference history. */
+export function isReferenceHistoryRow(row: HistoryRowFacts): boolean {
+  if (row.role !== 'user' && row.role !== 'assistant') return false
+  if (row.status === 'pending' || row.status === 'streaming') return false
+  if (isWithdrawnUserInput(row)) return false
+  return !row.deliveryStatus || row.deliveryStatus === 'consumed'
+}
+
 export type RunHistoryRow = Pick<
   AgentSessionMessageRow,
   'id' | 'role' | 'replyId' | 'pos' | 'contextId' | 'inputContextId' | 'nativeInputId' | 'parentId' | 'status'
@@ -41,7 +71,7 @@ function unplacedAgentRunInputs(
           !row.data.nativePlaced &&
           !row.data.locallyHandled &&
           !row.data.importedHistory &&
-          (row.status === 'paused' || row.inputContextId !== null || row.nativeInputId !== null) &&
+          (isWithdrawnUserInput(row) || row.inputContextId !== null || row.nativeInputId !== null) &&
           !legacyInputs.has(row.id) &&
           !(row.replyId && completedRuns.has(row.replyId))
       )
