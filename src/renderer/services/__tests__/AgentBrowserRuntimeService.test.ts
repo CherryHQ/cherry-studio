@@ -78,6 +78,28 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(3)
   })
 
+  it('reuses a redirected tab when clicking the original link again', () => {
+    const redirected = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')!
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript', ready: true }, redirected)
+    const other = runtime.openPage('one', 'https://other.example/')!
+    expect(runtime.get('one')?.pageId).toBe(other)
+
+    expect(runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')).toBe(redirected)
+    expect(runtime.get('one')?.pageId).toBe(redirected)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    runtime.activate('one', other)
+    expect(runtime.openPage('one', 'https://developer.mozilla.org/en-US/docs/Web/JavaScript')).toBe(redirected)
+    expect(runtime.get('one')?.pageId).toBe(redirected)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    runtime.navigate('one', redirected, 'https://example.com/manual')
+    runtime.update('one', { url: 'https://example.com/manual' }, redirected)
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(redirected)
+    expect(runtime.getPages('one')).toHaveLength(3)
+  })
+
   it('updates an identified preview without replacing or selecting the document', () => {
     const document = runtime.openPage('one', 'https://example.com/docs')
     const preview = runtime.openPage('one', 'http://localhost:5173/', WebviewSecurityProfile.AgentDevPreview, {
