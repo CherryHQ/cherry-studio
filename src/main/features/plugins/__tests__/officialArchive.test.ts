@@ -18,7 +18,7 @@ const manifest = Buffer.from(
       extensions: {
         'com.cherryai.studio': {
           $schema:
-            'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json',
+            'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
           engines: { sdk: '^1', cherry: '^2' },
           hostAccess: [],
           native: { ui: './' + ui }
