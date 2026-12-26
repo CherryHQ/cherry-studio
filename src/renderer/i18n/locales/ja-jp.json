@@ -7545,6 +7545,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "お使いのデバイス上で完全に動作",
   "settings.tool.file_processing.processors.mineru.description": "OpenDataLabのオープンソース高品質PDF抽出ツール",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "画像は設定した MiniCPM-OCR サーバーに送信されます。API キーは任意です。",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "ファイルの解析および理解サービス",
   "settings.tool.file_processing.processors.mistral.name": "ミストラル",
   "settings.tool.file_processing.processors.open_mineru.description": "処理パイプラインをより細かく制御したいチーム向けのセルフホスト可能な MinerU サービス。",

@@ -7545,6 +7545,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "รันบนอุปกรณ์ของคุณทั้งหมด",
   "settings.tool.file_processing.processors.mineru.description": "เครื่องมือแยก PDF คุณภาพสูงโอเพนซอร์สของ OpenDataLab",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "ระบบจะส่งรูปภาพไปยังเซิร์ฟเวอร์ MiniCPM-OCR ที่คุณตั้งค่าไว้ ไม่จำเป็นต้องระบุคีย์ API",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "บริการแยกวิเคราะห์และทำความเข้าใจไฟล์",
   "settings.tool.file_processing.processors.mistral.name": "Mistral",
   "settings.tool.file_processing.processors.open_mineru.description": "บริการ MinerU ที่ติดตั้งเองได้สำหรับทีมที่ต้องการควบคุม pipeline การประมวลผลมากขึ้น",

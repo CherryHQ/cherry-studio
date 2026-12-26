@@ -7546,6 +7546,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "Viene eseguito interamente sul tuo dispositivo",
   "settings.tool.file_processing.processors.mineru.description": "Strumento open source di OpenDataLab per l'estrazione di PDF di alta qualità.",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "Le immagini vengono inviate al tuo server MiniCPM-OCR. La chiave API è facoltativa.",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "Servizio di analisi e comprensione dei file.",
   "settings.tool.file_processing.processors.mistral.name": "Mistral",
   "settings.tool.file_processing.processors.open_mineru.description": "Servizio MinerU installabile su server propri per i team che desiderano maggiore controllo sulla sequenza di elaborazione.",
