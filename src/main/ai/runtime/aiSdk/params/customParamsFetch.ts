@@ -3,6 +3,7 @@ import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
 import { isCustomProviderNamespace } from '../../../utils/options'
+import { SKIP_REASONING_PARAM_FALLBACK } from '../../../utils/reasoningParamFallback'
 import { applyChatBodyRetry } from '../retry/chatBodyRetry'
 
 const CUSTOM_PARAMS_FETCH_CACHE_SIZE = 10
@@ -66,8 +67,15 @@ export function createCustomParamsFetch(
   const customParamsSnapshot = JSON.parse(serializedCustomParams) as Record<string, unknown>
   const wrappedFetch: typeof globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method?.toUpperCase() === 'POST' && typeof init.body === 'string') {
-      if (!hasCustomParams && !init.body.includes('"max_tokens"') && !init.body.includes('"reasoning_effort"'))
+      if (
+        !hasCustomParams &&
+        (!chatCompletions ||
+          (!init.body.includes('"max_tokens"') &&
+            !init.body.includes('"reasoning_effort"') &&
+            !init.body.includes('"tools"')))
+      ) {
         return innerFetch(input, init)
+      }
       let body: unknown
       try {
         body = JSON.parse(init.body)
@@ -77,11 +85,19 @@ export function createCustomParamsFetch(
 
       if (isRecord(body)) {
         let merged = { ...customParamsSnapshot, ...body }
+        let bodyModified = hasCustomParams
+        let skipReasoningFallback = false
         if (chatCompletions) {
           if (merged.max_tokens != null) {
-            merged = applyReasoningModelMaxTokensConversion(merged)
+            const converted = applyReasoningModelMaxTokensConversion(merged)
+            if (converted !== merged) {
+              merged = converted
+              bodyModified = true
+            }
           }
-          applyChatBodyRetry(merged)
+          const retryResult = applyChatBodyRetry(merged)
+          if (retryResult.modified) bodyModified = true
+          if (retryResult.disabledReasoning) skipReasoningFallback = true
           // vLLM can reject a custom tool_choice even after the user disables tools.
           if (
             body.tool_choice === undefined &&
@@ -89,6 +105,7 @@ export function createCustomParamsFetch(
             !hasRequestTools(merged)
           ) {
             delete merged.tool_choice
+            bodyModified = true
           }
         }
         const thinking = merged.thinking
@@ -103,9 +120,13 @@ export function createCustomParamsFetch(
           error.name = 'InvalidAdaptiveThinkingBudgetError'
           throw error
         }
+        if (!bodyModified && !skipReasoningFallback) {
+          return innerFetch(input, init)
+        }
         return innerFetch(input, {
           ...init,
-          body: JSON.stringify(merged)
+          ...(bodyModified ? { body: JSON.stringify(merged) } : {}),
+          ...(skipReasoningFallback ? { [SKIP_REASONING_PARAM_FALLBACK]: true } : {})
         })
       }
     }

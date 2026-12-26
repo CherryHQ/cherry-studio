@@ -6,7 +6,7 @@ vi.mock('@logger', () => ({
   }
 }))
 
-const { withReasoningParamFallback } = await import('../reasoningParamFallback')
+const { SKIP_REASONING_PARAM_FALLBACK, withReasoningParamFallback } = await import('../reasoningParamFallback')
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -578,5 +578,34 @@ describe('withReasoningParamFallback', () => {
 
     expect(result).toBe(original)
     expect(baseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('bypasses the strip-and-retry fallback when SKIP_REASONING_PARAM_FALLBACK is set', async () => {
+    const rejection = () =>
+      jsonResponse(400, {
+        error: { message: "Unsupported value: 'reasoning_effort' does not support 'none' with this model" }
+      })
+    const init: RequestInit = {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-6.3-astra', reasoning_effort: 'none' })
+    }
+
+    const skippedResponse = rejection()
+    const skippedFetch = vi.fn(async () => skippedResponse)
+    const skippedResult = await withReasoningParamFallback(skippedFetch)(
+      'https://api.example.com/v1/chat/completions',
+      { ...init, [SKIP_REASONING_PARAM_FALLBACK]: true }
+    )
+    expect(skippedFetch).toHaveBeenCalledTimes(1)
+    expect(skippedResult).toBe(skippedResponse)
+
+    const ok = jsonResponse(200, { ok: true })
+    const normalFetch = vi.fn().mockResolvedValueOnce(rejection()).mockResolvedValueOnce(ok)
+    const normalResult = await withReasoningParamFallback(normalFetch)(
+      'https://api.example.com/v1/chat/completions',
+      init
+    )
+    expect(normalFetch).toHaveBeenCalledTimes(2)
+    expect(normalResult).toBe(ok)
   })
 })

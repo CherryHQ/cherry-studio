@@ -2056,6 +2056,7 @@
   "error.diagnosis.auto_tool_choice_unsupported": "O fornecedor rejeitou as chamadas de ferramentas. Peça ao administrador do servidor para ativar --enable-auto-tool-choice e configurar --tool-call-parser ou desative «chamada de função» para este modelo nas definições do fornecedor.",
   "error.diagnosis.bad_request": "O pedido ao fornecedor falhou (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Este fornecedor desativou o Chat Completions. Altere este modelo para OpenAI Responses API nas definições do fornecedor e tente novamente.",
+  "error.diagnosis.chat_tools_reasoning_effort_conflict": "O Chat Completions não suporta a utilização de ferramentas com o raciocínio ativado neste modelo. Altere este modelo para OpenAI Responses API nas definições do fornecedor, ou desative o raciocínio ou as ferramentas e tente novamente.",
   "error.diagnosis.codex_model_unsupported": "O Codex não pode utilizar este modelo com a conta ou versão da CLI atual. Mude de modelo ou atualize a CLI em Serviços de agentes e tente novamente.",
   "error.diagnosis.content": "Conteúdo bloqueado pelo sistema de segurança, modifique e tente novamente",
   "error.diagnosis.context_length": "O fornecedor rejeitou o pedido por exceder o limite de entrada ou de contexto. Encurte o texto ou inicie uma nova conversa.",

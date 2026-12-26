@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
+import { SKIP_REASONING_PARAM_FALLBACK } from '../../../../utils/reasoningParamFallback'
+import * as chatBodyRetry from '../../retry/chatBodyRetry'
 import { createCustomParamsFetch, selectCustomBodyParameters } from '../customParamsFetch'
 
 function createInnerFetch() {
@@ -177,6 +179,48 @@ describe('createCustomParamsFetch', () => {
       model: 'gpt-4o',
       max_tokens: 4096
     })
+  })
+
+  it('passes a tools-only Chat body through unchanged when nothing modifies it', async () => {
+    const innerFetch = createInnerFetch()
+    const fetch = createCustomParamsFetch(innerFetch, {}, true)
+    const init: RequestInit = {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'gpt-6.3-astra',
+        tools: [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+      })
+    }
+
+    await fetch('https://example.com/v1/chat/completions', init)
+
+    expect(innerFetch).toHaveBeenCalledTimes(1)
+    expect(innerFetch.mock.calls[0][1]).toBe(init)
+  })
+
+  it('forwards SKIP_REASONING_PARAM_FALLBACK when chat body retry disables reasoning', async () => {
+    const innerFetch = createInnerFetch()
+    const fetch = createCustomParamsFetch(innerFetch, {}, true)
+    const body = {
+      model: 'gpt-6.3-astra',
+      tools: [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+    }
+    const applySpy = vi.spyOn(chatBodyRetry, 'applyChatBodyRetry').mockImplementation((target) => {
+      target.reasoning_effort = 'none'
+      return { modified: true, disabledReasoning: true }
+    })
+    try {
+      await fetch('https://example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } finally {
+      applySpy.mockRestore()
+    }
+
+    const forwardedInit = innerFetch.mock.calls[0][1] as RequestInit
+    expect(Reflect.get(forwardedInit, SKIP_REASONING_PARAM_FALLBACK)).toBe(true)
+    expect(JSON.parse(String(forwardedInit.body))).toEqual({ ...body, reasoning_effort: 'none' })
   })
 })
 

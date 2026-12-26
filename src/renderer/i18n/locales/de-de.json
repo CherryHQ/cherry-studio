@@ -2056,6 +2056,7 @@
   "error.diagnosis.auto_tool_choice_unsupported": "Der Anbieter hat die Werkzeugaufrufe abgelehnt. Bitten Sie die Serveradministration, --enable-auto-tool-choice zu aktivieren und --tool-call-parser zu konfigurieren, oder deaktivieren Sie „Werkzeuge“ für dieses Modell in den Anbietereinstellungen.",
   "error.diagnosis.bad_request": "Anfrage an den Anbieter fehlgeschlagen (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Dieser Anbieter hat Chat Completions deaktiviert. Stellen Sie dieses Modell in den Anbietereinstellungen auf OpenAI Responses API um und versuchen Sie es erneut.",
+  "error.diagnosis.chat_tools_reasoning_effort_conflict": "Chat Completions unterstützt bei diesem Modell keine Tools bei aktiviertem Denkmodus. Stellen Sie dieses Modell in den Anbietereinstellungen auf OpenAI Responses API um oder deaktivieren Sie den Denkmodus bzw. die Tools und versuchen Sie es erneut.",
   "error.diagnosis.codex_model_unsupported": "Codex kann dieses Modell mit dem aktuellen Konto oder der CLI-Version nicht verwenden. Wechseln Sie das Modell oder aktualisieren Sie die CLI unter Agent-Dienste und versuchen Sie es erneut.",
   "error.diagnosis.content": "Inhalt wurde vom Sicherheitssystem blockiert, bitte ändern und erneut versuchen",
   "error.diagnosis.context_length": "Der Anbieter hat die Anfrage abgelehnt, weil sie das Eingabe- oder Kontextlimit überschreitet. Kürzen Sie die Eingabe oder starten Sie einen neuen Chat.",

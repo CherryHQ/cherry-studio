@@ -280,6 +280,20 @@ export function isAutoToolChoiceUnsupported(message: string): boolean {
   )
 }
 
+export function isChatToolsReasoningEffortConflict(message: string): boolean {
+  const normalized = message.replace(/['"`‘’“”]/g, '').toLowerCase()
+  if (
+    /\bfunction\s+tools\s+with\s+reasoning_effort\s+are\s+not\s+supported\b/.test(normalized) &&
+    /\bset\s+reasoning_effort\s+to\s+none\b/.test(normalized)
+  ) {
+    return true
+  }
+  return (
+    /\bfunction\s+tools\s+conflicts?\s+with\s+(?:the\s+)?(?:default\s+)?reasoning_effort\b/.test(normalized) &&
+    /(?:\bchat\s+completions\b|\/v1\/chat\/completions\b|\/v1\/responses\b)/.test(normalized)
+  )
+}
+
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
   const text =
     payloadText(source.responseBody) ||

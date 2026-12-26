@@ -2056,6 +2056,7 @@
   "error.diagnosis.auto_tool_choice_unsupported": "プロバイダーがツール呼び出しを拒否しました。サーバー管理者に --enable-auto-tool-choice の有効化と --tool-call-parser の設定を依頼するか、プロバイダー設定でこのモデルの「ツール」をオフにしてください。",
   "error.diagnosis.bad_request": "プロバイダーへのリクエストに失敗しました（HTTP 400）",
   "error.diagnosis.chat_completions_disabled": "このプロバイダーは Chat Completions を無効にしています。プロバイダー設定でこのモデルを OpenAI Responses API に切り替えて、再試行してください。",
+  "error.diagnosis.chat_tools_reasoning_effort_conflict": "このモデルの Chat Completions は、思考を有効にした状態でのツール呼び出しに対応していません。プロバイダー設定でこのモデルを OpenAI Responses API に切り替えるか、思考またはツールを無効にして再試行してください。",
   "error.diagnosis.codex_model_unsupported": "現在のアカウントまたは CLI バージョンでは、Codex でこのモデルを使用できません。モデルを切り替えるか、エージェントサービスで CLI を更新して再試行してください。",
   "error.diagnosis.content": "コンテンツがセキュリティシステムによりブロックされました。修正して再試行してください",
   "error.diagnosis.context_length": "入力またはコンテキストの上限を超えたため、プロバイダーがリクエストを拒否しました。入力を短くするか、新しいチャットを開始してください。",

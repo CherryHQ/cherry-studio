@@ -2056,6 +2056,7 @@
   "error.diagnosis.auto_tool_choice_unsupported": "服務商拒絕了工具呼叫。請聯絡伺服器管理員啟用 --enable-auto-tool-choice 並設定 --tool-call-parser，或在服務商設定中關閉此模型的「工具」能力。",
   "error.diagnosis.bad_request": "服務供應商請求失敗（HTTP 400）",
   "error.diagnosis.chat_completions_disabled": "此供應商已停用 Chat Completions。請在供應商設定中將此模型切換為 OpenAI Responses API，然後重試。",
+  "error.diagnosis.chat_tools_reasoning_effort_conflict": "此模型的 Chat Completions 介面不支援在啟用思考時使用工具呼叫。請在供應商設定中將此模型切換為 OpenAI Responses API，或關閉思考／停用工具後重試。",
   "error.diagnosis.codex_model_unsupported": "目前帳號或 CLI 版本無法使用此模型。請切換模型，或前往智慧體服務升級 Codex CLI 後重試。",
   "error.diagnosis.content": "訊息內容被安全系統攔截，請修改後重試",
   "error.diagnosis.context_length": "請求超出輸入或上下文限制，服務供應商已拒絕該請求。請縮短輸入內容或開始新對話。",

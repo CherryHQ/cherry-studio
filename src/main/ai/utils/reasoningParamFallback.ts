@@ -33,6 +33,9 @@ const logger = loggerService.withContext('aiCore.utils.reasoningParamFallback')
 /** Request-body fields stripped on fallback: chat format and responses format. */
 const REASONING_BODY_KEYS = ['reasoning_effort', 'reasoning'] as const
 
+/** Marks an internal repair retry so this wrapper does not strip injected `reasoning_effort: 'none'`. */
+export const SKIP_REASONING_PARAM_FALLBACK = Symbol('reasoningParamFallback.skip')
+
 /** Structured error fields naming the rejected parameter (OpenAI-style envelopes). */
 const STRUCTURED_PARAM_PATTERN = /^reasoning(?:_effort)?(?:\.[A-Za-z_]\w*|\[\d+\])*$/
 
@@ -147,6 +150,7 @@ function stripReasoningFields(body: BodyInit | null | undefined): { body: string
  */
 export function withReasoningParamFallback(baseFetch: FetchLike): FetchLike {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (init && Reflect.get(init, SKIP_REASONING_PARAM_FALLBACK)) return baseFetch(input, init)
     const response = await baseFetch(input, init)
     if (response.status !== 400) return response
 

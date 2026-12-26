@@ -188,6 +188,54 @@ describe('classifyError', () => {
     })
   })
 
+  describe('Chat Completions tools and reasoning_effort conflict (#30367)', () => {
+    const defaultConflict =
+      "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings."
+    const legacyConflict =
+      "Function tools with reasoning_effort are not supported for relay-alias in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+    const attempt = serializeError(
+      new APICallError({
+        message: defaultConflict,
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: defaultConflict } }),
+        url: 'https://relay.example/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    it.each([
+      attempt,
+      makeCopiedRetry(defaultConflict, [attempt]),
+      makeError({ statusCode: 400, message: legacyConflict }),
+      makeError({ statusCode: 400, message: defaultConflict.replace(/'/g, '‘') })
+    ])('classifies conflict 400 errors with actionable provider settings guidance', (error) => {
+      expect(classifyError(error, 'custom-openai')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.chat_tools_reasoning_effort_conflict',
+        navTarget: '/settings/provider?id=custom-openai'
+      })
+    })
+
+    it('omits provider settings nav target for managed Cherry providers', () => {
+      expect(classifyError(attempt, 'cherryai-subscription')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.chat_tools_reasoning_effort_conflict',
+        navTarget: null
+      })
+    })
+
+    it.each([
+      makeError({ statusCode: 401, message: defaultConflict }),
+      makeError({ statusCode: 403, message: defaultConflict }),
+      makeError({ statusCode: 400, message: defaultConflict, errorSource: 'local' }),
+      makeError({ statusCode: 400, message: 'invalid reasoning_effort' })
+    ])('keeps non-matching failures out of conflict diagnosis', (error) => {
+      expect(classifyError(error, 'custom-openai').i18nKey).not.toBe(
+        'error.diagnosis.chat_tools_reasoning_effort_conflict'
+      )
+    })
+  })
+
   describe('image-only file_data rejection (#27613)', () => {
     const detail =
       'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'

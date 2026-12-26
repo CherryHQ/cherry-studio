@@ -10,8 +10,10 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
+import { withReasoningParamFallback } from '../../../../utils/reasoningParamFallback'
 import { getTerminalModelError } from '../../../../utils/retryError'
 import { serializeError } from '../../../../utils/serializeError'
+import { withSseKeepaliveFilter } from '../../../../utils/sseKeepaliveFilter'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { providerErrorBoundaryMiddleware } from '../../params/features/providerErrorBoundary'
 import { applyChatBodyRetry, observeChatBodyPlugin } from '../chatBodyRetry'
@@ -738,6 +740,221 @@ describe('createRetryableWrap', () => {
     await collectStream((await wrapped.doStream(options)).stream)
     await collectStream((await wrapped.doStream(options)).stream)
     expect(efforts).toEqual(['high', 'none', 'high'])
+  })
+
+  const defaultConflictRejection =
+    "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings."
+  const noneUnsupportedRejection = "Unsupported value: 'reasoning_effort' does not support 'none' with this model"
+
+  it.each(['doGenerate', 'doStream'] as const)(
+    'retries default (omitted) reasoning_effort with none on conflict in %s and restores default on the next call',
+    async (operation) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        const body = JSON.parse(String(init?.body))
+        requests.push(body)
+        if (requests.length === 1) {
+          return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+        }
+        if (operation === 'doStream') {
+          return new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+        }
+        return Response.json({
+          id: 'answer',
+          created: 0,
+          model: 'gpt-6.3-astra',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+        })
+      }
+      const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+      const model = await resolveLanguageModel(
+        'openai-compatible',
+        { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+        'gpt-6.3-astra',
+        [observeChatBodyPlugin]
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+      const wrapped = wrap(model)
+      const options: LanguageModelV3CallOptions = {
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+      }
+
+      if (operation === 'doStream') {
+        await collectStream((await wrapped.doStream(options)).stream)
+        await collectStream((await wrapped.doStream(options)).stream)
+      } else {
+        await expect(wrapped.doGenerate(options)).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+        await expect(wrapped.doGenerate(options)).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+      }
+
+      expect(requests).toHaveLength(3)
+      expect(requests[0]).not.toHaveProperty('reasoning_effort')
+      expect(requests[1]).toEqual({ ...requests[0], reasoning_effort: 'none' })
+      expect(requests[2]).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it('retries explicit high reasoning_effort with none on the default conflict wording', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      requests.push(body)
+      if (requests.length === 1) {
+        return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'gpt-6.3-astra',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+
+    expect(requests.map((body) => body.reasoning_effort)).toEqual(['high', 'none'])
+    expect(requests[1]).toEqual({ ...requests[0], reasoning_effort: 'none' })
+  })
+
+  it.each([400, 422])(
+    'stops after two requests and restores the original conflict 400 when upstream also rejects none with HTTP %i',
+    async (secondaryStatus) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        const body = JSON.parse(String(init?.body))
+        requests.push(body)
+        if (requests.length === 1) {
+          return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+        }
+        return Response.json({ error: { message: noneUnsupportedRejection } }, { status: secondaryStatus })
+      }
+      const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+      const model = await resolveLanguageModel(
+        'openai-compatible',
+        { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+        'gpt-6.3-astra',
+        [observeChatBodyPlugin]
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+
+      const caught = await Promise.resolve(
+        wrap(model).doGenerate({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+        })
+      ).catch(getTerminalModelError)
+
+      expect(requests).toHaveLength(2)
+      expect(requests[0]).not.toHaveProperty('reasoning_effort')
+      expect(requests[1]).toEqual({ ...requests[0], reasoning_effort: 'none' })
+      expect(caught).toMatchObject({ statusCode: 400, message: defaultConflictRejection })
+    }
+  )
+
+  it('does not replace a transient 503 failure on the repaired none retry with the original 400', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      if (requests.length === 1) {
+        return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+      }
+      return Response.json({ error: { message: 'temporary outage' } }, { status: 503 })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    const caught = await Promise.resolve(
+      wrap(model).doGenerate({
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+      })
+    ).catch(getTerminalModelError)
+
+    expect(requests).toHaveLength(2)
+    expect(caught).toMatchObject({ statusCode: 503, message: 'temporary outage' })
+  })
+
+  it.each([
+    { scenario: 'compatible host', tools: true, message: '', effort: undefined },
+    { scenario: 'no tools', tools: false, message: defaultConflictRejection, effort: undefined },
+    { scenario: 'already none', tools: true, message: defaultConflictRejection, effort: 'none' },
+    { scenario: 'unrelated 400', tools: true, message: 'invalid reasoning_effort', effort: undefined }
+  ])('sends only one request on default conflict guards ($scenario)', async ({ tools, message, effort }) => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      if (message) return Response.json({ error: { message } }, { status: 400 })
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'gpt-6.3-astra',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const result = wrap(model).doGenerate({
+      prompt: [],
+      tools: tools ? [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }] : undefined,
+      providerOptions: effort ? { 'openai-compatible': { reasoningEffort: effort } } : undefined
+    })
+
+    if (message) {
+      await expect(Promise.resolve(result).catch(getTerminalModelError)).resolves.toMatchObject({
+        statusCode: 400,
+        message
+      })
+    } else {
+      await expect(result).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+    }
+    expect(requests).toHaveLength(1)
   })
 
   it.each([

@@ -2217,6 +2217,40 @@ required service tier.`
   it.each([
     ['en', enUS],
     ['zh-CN', zhCN]
+  ] as const)(
+    'shows actionable guidance for Chat Completions tools + reasoning_effort conflict in %s',
+    async (_language, catalog) => {
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations = new Map(Object.entries(catalog))
+      const conflictMessage =
+        "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings."
+      const error = serializeError(
+        new APICallError({
+          message: conflictMessage,
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: conflictMessage } }),
+          url: 'https://relay.example/v1/chat/completions',
+          requestBodyValues: {}
+        })
+      )
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={error}
+          message={{ ...message, model: { id: 'custom::gpt-6.3-astra', name: 'GPT 6.3 Astra', provider: 'custom' } }}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.chat_tools_reasoning_effort_conflict'])).toBeVisible()
+      await userEvent.setup().click(screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] }))
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
+    }
+  )
+
+  it.each([
+    ['en', enUS],
+    ['zh-CN', zhCN]
   ] as const)('shows image rejection remedies in %s while keeping provider detail', (_language, catalog) => {
     const key = 'error.diagnosis.image_input_rejected'
     mocks.translations.set(key, catalog[key])
