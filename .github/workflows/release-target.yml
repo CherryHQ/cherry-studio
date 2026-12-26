@@ -187,6 +187,31 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max-old-space-size=8192
 
+      # node-pty rebuilds against Spectre-mitigated MSVC libraries for x64 and arm64, using the
+      # newest Visual Studio with the x64/x86 build tools; updates can drop the arm64 libraries.
+      - name: Ensure Spectre-mitigated MSVC libraries
+        if: fromJSON(inputs.target).platform == 'windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+          $vs = & (Join-Path $installer 'vswhere.exe') -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio installation with the MSVC x64/x86 build tools' }
+          function Get-MissingSpectreLibraries {
+            $toolsVersion = (Get-Content (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt') -Raw).Trim()
+            @('x64', 'arm64') | Where-Object { -not (Test-Path (Join-Path $vs "VC\Tools\MSVC\$toolsVersion\lib\spectre\$_")) }
+          }
+          $missing = @(Get-MissingSpectreLibraries)
+          if ($missing.Count -eq 0) {
+            Write-Host "Spectre-mitigated libraries are installed in $vs"
+            exit 0
+          }
+          Write-Host "Installing Spectre-mitigated libraries for $($missing -join ', ') into $vs"
+          $arguments = "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre --add Microsoft.VisualStudio.Component.VC.Runtimes.ARM64.Spectre --quiet --norestart"
+          $process = Start-Process -FilePath (Join-Path $installer 'setup.exe') -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -notin 0, 3010) { throw "Visual Studio Installer exited with code $($process.ExitCode)" }
+          $missing = @(Get-MissingSpectreLibraries)
+          if ($missing.Count -gt 0) { throw "Spectre-mitigated libraries are still missing for $($missing -join ', ')" }
+
       - name: Build Windows
         if: fromJSON(inputs.target).platform == 'windows'
         run: |
