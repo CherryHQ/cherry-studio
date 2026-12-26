@@ -12,10 +12,11 @@ afterEach(() => {
 describe('useExitPresence', () => {
   it('keeps the last committed value until exit completes, even with fresh objects on every render', async () => {
     vi.useFakeTimers()
+    const initialProps: { title: string | null } = { title: null }
     const { result, rerender } = renderHook(
       ({ title }: { title: string | null }) => useExitPresence(title === null ? null : { title }, 120),
       {
-        initialProps: { title: null }
+        initialProps
       }
     )
     expect(result.current).toEqual({ value: null, isPresent: false })
@@ -30,8 +31,9 @@ describe('useExitPresence', () => {
 
   it('cancels a pending exit when reopened and preserves non-null falsey values', async () => {
     vi.useFakeTimers()
+    const initialProps: { value: number | null } = { value: 1 }
     const { result, rerender } = renderHook(({ value }: { value: number | null }) => useExitPresence(value, 120), {
-      initialProps: { value: 1 }
+      initialProps
     })
     rerender({ value: null })
     await act(() => vi.advanceTimersByTime(60))
