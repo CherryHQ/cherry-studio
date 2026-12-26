@@ -500,7 +500,7 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
     }
   })
 
-  it('falls back to /gateway/bot when a resume connection to resume_gateway_url drops before RESUMED', async () => {
+  it.each(['close', 'timeout'])('falls back to /gateway/bot on resume edge %s before RESUMED', async (failure) => {
     const adapter = createAdapter()
     try {
       await adapter.connect()
@@ -527,7 +527,17 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
       expect(mockWebSocket).toHaveBeenLastCalledWith('wss://resume-edge.example?v=10&encoding=json')
 
       // Regional resume_gateway_url fails before RESUMED -> next reconnect falls back to /gateway/bot.
-      sockets[1].close(1006, 'resume edge unreachable')
+      const edge = sockets[1]
+      if (failure === 'timeout') {
+        const closeSpy = vi.spyOn(edge, 'close')
+        edge.open()
+        edge.receive({ op: 10, d: { heartbeat_interval: 1_000 } })
+        expect(edge.frames.some((frame) => frame.op === 6)).toBe(true)
+        await vi.advanceTimersByTimeAsync(1_500)
+        expect(closeSpy).toHaveBeenCalledWith(4000, 'Heartbeat timeout')
+      } else {
+        edge.close(1006, 'resume edge unreachable')
+      }
       await vi.advanceTimersByTimeAsync(2_000)
       expect(mockNetFetch).toHaveBeenCalledWith('https://discord.com/api/v10/gateway/bot', expect.any(Object))
       expect(mockWebSocket).toHaveBeenLastCalledWith('wss://gateway.example?v=10&encoding=json')

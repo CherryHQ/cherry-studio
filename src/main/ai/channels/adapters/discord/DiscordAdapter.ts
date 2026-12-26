@@ -454,6 +454,8 @@ class DiscordAdapter extends ChannelAdapter {
         }
         if (!this.heartbeatAcked) {
           this.log.warn('Discord heartbeat not acked, reconnecting')
+          // Local close skips the close listener, so discard a stalled resume edge here too.
+          if (!this.connected) this.resumeGatewayUrl = null
           this.closeActiveSocket(4000, 'Heartbeat timeout')
           this.markDisconnected('Heartbeat timeout')
           this.scheduleReconnect()
