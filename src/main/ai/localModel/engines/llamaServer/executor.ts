@@ -12,7 +12,12 @@ import type {
 import { EventSourceParserStream } from '@ai-sdk/provider-utils'
 import { Agent } from 'undici'
 
-import { LLM_CONTEXT_OVERFLOW, type LlmWorkerGenerateEvent } from '../../capabilities/llm/protocol'
+import {
+  LLM_CONTEXT_OVERFLOW,
+  LLM_OFFLOAD_FAILED,
+  type LlmLoadPlan,
+  type LlmWorkerGenerateEvent
+} from '../../capabilities/llm/protocol'
 import {
   generationOutput,
   samplingOverrides,
@@ -25,10 +30,14 @@ import {
 import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
 
-interface ResidentServer {
+interface ResidentServer extends LlmLoadPlan {
+  pid?: number
+  gpuLayers?: number
+  pending: number[]
   executable: string
   model: string
   projector?: string
+  imageMinTokens?: number
   ffmpegDir?: string
   context: number
   effectiveContextSize?: number
@@ -38,7 +47,6 @@ interface ResidentServer {
   stop: () => Promise<void>
 }
 
-/** Requests are serialized by the worker. Its idle timer and removal barrier both call stop. */
 let resident: ResidentServer | undefined
 
 export async function stopMultimodalServer(): Promise<void> {
@@ -80,26 +88,54 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     resident.context === input.runtime.maxContextSize &&
     resident.executable === input.executable &&
     resident.projector === input.projector &&
+    resident.imageMinTokens === input.imageMinTokens &&
     resident.ffmpegDir === input.ffmpegDir
   ) {
     return resident
   }
   await stopMultimodalServer()
   signal.throwIfAborted()
+  if (!input.loadPlan) throw new Error('Missing local memory plan')
+  const { backend, slots, cuda } = input.loadPlan
   const { executable, projector, ffmpegDir } = input
   const key = randomBytes(32).toString('hex')
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('LLAMA_'))
+    Object.entries(process.env).filter(([name]) => !/^(?:LLAMA_|GGML_BACKEND_PATH$)/i.test(name))
   )
+  if (backend === 'cuda') {
+    if (!cuda) throw Object.assign(new Error('CUDA runtime unavailable'), { code: LLM_OFFLOAD_FAILED })
+    env.GGML_BACKEND_PATH = cuda.plugin
+    const key =
+      process.platform === 'win32'
+        ? (Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH')
+        : 'LD_LIBRARY_PATH'
+    env[key] = [cuda.runtimeDir, env[key]].filter(Boolean).join(path.delimiter)
+  }
   const args = [
     '--model',
     input.modelPath,
     ...(projector ? ['--mmproj', projector] : []),
+    ...(projector && input.imageMinTokens ? ['--image-min-tokens', String(input.imageMinTokens)] : []),
     ...(ffmpegDir ? ['--video-ffmpeg-dir', ffmpegDir] : []),
     '--ctx-size',
-    String(input.runtime.maxContextSize),
+    String(input.runtime.maxContextSize * slots),
     '--parallel',
-    '1',
+    String(slots),
+    '--fit',
+    backend === 'cpu' ? 'off' : 'on',
+    ...(input.loadPlan.fitTargetMiB !== undefined ? ['--fit-target', String(input.loadPlan.fitTargetMiB)] : []),
+    '--cache-ram',
+    '0',
+    ...(backend === 'cuda' || backend === 'vulkan'
+      ? ['--device', backend === 'cuda' ? 'CUDA0' : 'Vulkan0', '--split-mode', 'none']
+      : []),
+    '--reasoning',
+    'off',
+    '--verbosity',
+    '4',
+    ...(backend === 'cpu'
+      ? ['--device', 'none', '--gpu-layers', '0', '--no-mmproj-offload']
+      : ['--gpu-layers', 'auto']),
     '--host',
     '127.0.0.1',
     '--port',
@@ -122,6 +158,9 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     child.kill()
     await closed
   }
+  let device: string | undefined
+  let gpuLayers: number | undefined
+  let totalLayers: number | undefined
   const recentLines: string[] = []
   const url = await new Promise<string>((resolve, reject) => {
     const abort = () => {
@@ -140,9 +179,27 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
         recentLines.push(trimmed)
         if (recentLines.length > DIAGNOSTIC_LINE_LIMIT) recentLines.shift()
       }
+      const observed = /using device (Vulkan|CUDA|Metal|MTL)/i.exec(line)?.[1].toLowerCase()
+      if (observed) device = observed === 'mtl' ? 'metal' : observed
+      const offload = /offloaded (\d+)\/(\d+) layers to GPU/.exec(line)
+      if (offload) {
+        gpuLayers = Number(offload[1])
+        totalLayers = Number(offload[2])
+      }
       const match = /listening on (http:\/\/127\.0\.0\.1:\d+)\s*$/.exec(line)
       if (match) {
         cleanup()
+        if (backend !== 'cpu' && (device !== backend || !gpuLayers || !totalLayers || gpuLayers > totalLayers)) {
+          reject(
+            Object.assign(
+              new Error(
+                'Local GPU runtime did not load layers on the selected GPU. Reduce the context size or select CPU.'
+              ),
+              { code: LLM_OFFLOAD_FAILED }
+            )
+          )
+          return
+        }
         resolve(match[1])
       }
     }
@@ -193,9 +250,15 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     throw new Error('Local multimodal runtime exited before initialization completed')
   }
   resident = {
+    pid: child.pid,
+    backend,
+    slots,
+    gpuLayers,
+    pending: Array<number>(slots).fill(0),
     executable,
     model: input.modelPath,
     projector,
+    imageMinTokens: input.imageMinTokens,
     ffmpegDir,
     context: input.runtime.maxContextSize,
     effectiveContextSize,
@@ -207,9 +270,10 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
   return resident
 }
 
-function chatMessages(history: LanguageModelV3Prompt) {
+function chatMessages(history: LanguageModelV3Prompt, replay: boolean) {
+  const lastUser = replay ? history.findLastIndex((message) => message.role === 'user') : -1
   const messages: Record<string, unknown>[] = []
-  for (const message of history) {
+  for (const [index, message] of history.entries()) {
     if (message.role === 'tool') {
       for (const part of message.content)
         if (part.type === 'tool-result')
@@ -222,7 +286,17 @@ function chatMessages(history: LanguageModelV3Prompt) {
           type: 'function',
           function: { name: call.toolName, arguments: JSON.stringify(call.input ?? {}) }
         }))
-      messages.push({ role: 'assistant', content: messageText(message), ...(calls.length && { tool_calls: calls }) })
+      // Only the current tool loop needs Qwen's reasoning to continue. Keep older turns out of the prompt.
+      const reasoning =
+        calls.length && lastUser >= 0 && index > lastUser
+          ? message.content.flatMap((part) => (part.type === 'reasoning' ? [part.text] : [])).join('\n')
+          : undefined
+      messages.push({
+        role: 'assistant',
+        content: messageText(message),
+        ...(calls.length && { tool_calls: calls }),
+        ...(reasoning && { reasoning_content: reasoning })
+      })
     } else if (message.role === 'user' && message.content.some((part) => part.type === 'file')) {
       const content = message.content.map((part) => {
         if (part.type === 'text') return { type: 'text', text: part.text }
@@ -239,6 +313,7 @@ function chatMessages(history: LanguageModelV3Prompt) {
 }
 
 interface ChatChunk {
+  prompt_progress?: { processed: number; total: number }
   choices?: Array<{
     finish_reason?: string
     delta: {
@@ -256,13 +331,37 @@ export async function generateMultimodal(
   signal: AbortSignal,
   emit: (event: LlmWorkerGenerateEvent) => void
 ): Promise<LanguageModelV3GenerateResult> {
-  const output = generationOutput(input.stream, emit)
   const server = await loadServer(input, signal)
+  signal.throwIfAborted()
+  const { slots } = server
+  // Keep the last slot for titles so they don't evict the main conversation's prompt cache.
+  let slot = input.utilityTask ? slots - 1 : 0
+  if (!input.utilityTask) {
+    for (let i = 1; i < slots - 1; i++) if (server.pending[i] < server.pending[slot]) slot = i
+  }
+  server.pending[slot]++
+  try {
+    return await complete(server, slot, input, signal, emit)
+  } finally {
+    server.pending[slot]--
+  }
+}
+
+async function complete(
+  server: ResidentServer,
+  slot: number,
+  input: LlamaServerGenerationRequest,
+  signal: AbortSignal,
+  emit: (event: LlmWorkerGenerateEvent) => void,
+  enableThinking = !input.utilityTask && thinking(input),
+  output = generationOutput(input.stream, emit),
+  previousTokens = 0
+): Promise<LanguageModelV3GenerateResult> {
   const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
   const prompt = {
-    messages: chatMessages(input.prompt),
+    messages: chatMessages(input.prompt, enableThinking && !!input.tools?.length),
     tools: input.tools?.map((tool) => ({ type: 'function', function: toolDefinition(tool) })),
-    chat_template_kwargs: { enable_thinking: thinking(input) }
+    chat_template_kwargs: { enable_thinking: enableThinking }
   }
   async function post(endpoint: string, body: unknown) {
     const response = await server.connection.request({
@@ -304,6 +403,8 @@ export async function generateMultimodal(
   }
   const response = await post('/v1/chat/completions', {
     ...prompt,
+    id_slot: slot,
+    return_progress: true,
     stream: true,
     stream_options: { include_usage: true },
     temperature: sampling.temperature,
@@ -312,6 +413,8 @@ export async function generateMultimodal(
     presence_penalty: sampling.presencePenalty,
     max_tokens: input.maxOutputTokens
   })
+  let hasReasoning = false
+  let hasAnswer = false
   const calls = new Map<number, { id?: string; name: string; args: string }>()
   let finishReason: LanguageModelV3FinishReason['unified'] = 'other'
   let inputTokens = 0,
@@ -320,10 +423,27 @@ export async function generateMultimodal(
   const events = bytes.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream())
   for await (const { data } of events) {
     if (data === '[DONE]') {
+      // A thinking template can stop before giving an answer. Retry once, with the remaining output budget.
+      if (enableThinking && hasReasoning && !hasAnswer && !calls.size && finishReason === 'stop') {
+        const remaining = input.maxOutputTokens === undefined ? undefined : input.maxOutputTokens - outputTokens
+        if (remaining === undefined || remaining > 0) {
+          signal.throwIfAborted()
+          return complete(
+            server,
+            slot,
+            { ...input, maxOutputTokens: remaining },
+            signal,
+            emit,
+            false,
+            output,
+            outputTokens
+          )
+        }
+      }
       return output.finish(
         finishReason,
         inputTokens,
-        outputTokens,
+        outputTokens + previousTokens,
         [...calls.entries()]
           .sort(([a], [b]) => a - b)
           .map(([, call]) => toolCall(call.name, JSON.parse(call.args || '{}'), call.id))
@@ -331,15 +451,27 @@ export async function generateMultimodal(
     }
     const chunk: ChatChunk = JSON.parse(data)
     if (chunk.error) throw new Error(chunk.error.message)
+    if (chunk.prompt_progress) {
+      const { processed, total } = chunk.prompt_progress
+      if (Number.isFinite(total) && total > 0 && Number.isFinite(processed) && processed >= 0 && processed <= total) {
+        emit({ type: 'prefill', percent: Math.floor((100 * processed) / total) })
+      }
+    }
     if (chunk.usage) {
       inputTokens = chunk.usage.prompt_tokens
       outputTokens = chunk.usage.completion_tokens
     }
     const choice = chunk.choices?.[0]
-    if (!choice) continue
+    if (!choice?.delta) continue
     const { content, reasoning_content, tool_calls } = choice.delta
-    if (reasoning_content && thinking(input)) output.delta('reasoning', reasoning_content)
-    if (content) output.delta('text', content)
+    if (reasoning_content && enableThinking) {
+      hasReasoning = true
+      output.delta('reasoning', reasoning_content)
+    }
+    if (content) {
+      hasAnswer ||= content.trim().length > 0
+      output.delta('text', content)
+    }
     for (const part of tool_calls ?? []) {
       const call = calls.get(part.index) ?? { name: '', args: '' }
       if (part.id) call.id = part.id
@@ -356,7 +488,14 @@ export async function generateMultimodal(
 export default nativeSession<LlamaServerGenerationRequest>(
   async (input, signal) => {
     const server = await loadServer(input, signal)
-    return { engine: input.engine, effectiveContextSize: server.effectiveContextSize }
+    return {
+      engine: input.engine,
+      effectiveContextSize: server.effectiveContextSize,
+      backend: server.backend,
+      slots: server.slots,
+      gpuLayers: server.gpuLayers,
+      ...(server.pid !== undefined && { pids: [server.pid] })
+    }
   },
   generateMultimodal,
   stopMultimodalServer,

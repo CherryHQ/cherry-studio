@@ -22,6 +22,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import type { McpComponentAccess, ComponentChange } from '@shared/data/types/mcpServer'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 import { ExtensionsLayout } from '../../ExtensionsLayout'
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
@@ -1725,6 +1726,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return { ...item, installState: 'installed-disabled' }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1752,6 +1754,166 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       .mocked(ipcApi.request)
       .mock.calls.filter(([route]) => route === 'plugin.catalog').length
     expect(catalogCallsAfter).toBe(1)
+  })
+
+  it.each([
+    ['1.3.0', 'item'],
+    ['1.4.0', 'item'],
+    ['1.4.0', 'missing'],
+    ['1.4.0', 'error']
+  ] as const)(
+    'refreshes searchable metadata and component counts after a local update to %s with a %s read',
+    async (version, readResult) => {
+      const user = userEvent.setup()
+      const item = {
+        id: 'local-weather',
+        version: '1.3.0',
+        builtin: false,
+        installState: 'installed-enabled' as const,
+        runtimeState: 'dormant' as const,
+        generation: 0,
+        source: 'local' as const,
+        display: { displayName: 'Weather 0010' },
+        skills: [],
+        mcpServers: []
+      }
+      const updated = {
+        ...item,
+        version,
+        display: { displayName: 'Thermometer 0010' },
+        mcpServers: [{ key: 'weather', name: 'Weather', type: 'stdio' as const, sourceFile: '.mcp.json' }]
+      }
+      let latestItem: PluginCatalogItem = item
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+        if (route === 'plugin.catalog') return [latestItem]
+        if (route === 'plugin.get') {
+          if (readResult === 'error') throw new Error('Plugin read failed')
+          return readResult === 'missing' ? null : latestItem
+        }
+        return undefined
+      }) as typeof ipcApi.request)
+
+      renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+      expect(await screen.findByRole('button', { name: 'Weather 0010' })).toBeVisible()
+      await user.click(screen.getByRole('button', { name: /search/i }))
+      await user.type(await screen.findByRole('searchbox'), 'Thermometer')
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Weather 0010' })).not.toBeInTheDocument())
+
+      latestItem = updated
+      act(() => {
+        emitIpcEvent('plugin.state_changed', {
+          id: item.id,
+          version,
+          builtin: false,
+          installState: 'installed-enabled',
+          runtimeState: 'dormant',
+          generation: 0
+        } satisfies PluginDescriptorSummary)
+      })
+
+      expect(await screen.findByRole('button', { name: 'Thermometer 0010' })).toBeVisible()
+      const mcpBadge = i18n.t('settings.plugins.mcpCountBadge', { count: 1 })
+      expect(screen.getByText(mcpBadge)).toBeVisible()
+      latestItem = { ...updated, mcpServers: [] }
+      act(() => {
+        emitIpcEvent('plugin.state_changed', latestItem)
+      })
+      await waitFor(() => expect(screen.queryByText(mcpBadge)).not.toBeInTheDocument())
+    }
+  )
+
+  it.each(['catalog-first', 'update-first'])(
+    'preserves other plugins when an update races initial loading in %s order',
+    async (order) => {
+      const item = {
+        id: 'loading-weather',
+        version: '1.3.0',
+        builtin: false,
+        installState: 'installed-enabled' as const,
+        runtimeState: 'dormant' as const,
+        generation: 0,
+        source: 'local' as const,
+        display: { displayName: 'Weather 0010' },
+        skills: [],
+        mcpServers: []
+      }
+      const other = { ...item, id: 'other-plugin', display: { displayName: 'Other Plugin' } }
+      const updated = { ...item, version: '1.4.0', display: { displayName: 'Thermometer 0010' } }
+      let resolveCatalog!: (value: PluginCatalogItem[]) => void
+      let resolveUpdate!: (value: PluginCatalogItem[]) => void
+      const pendingCatalog = new Promise<PluginCatalogItem[]>((resolve) => {
+        resolveCatalog = resolve
+      })
+      const pendingUpdate = new Promise<PluginCatalogItem[]>((resolve) => {
+        resolveUpdate = resolve
+      })
+      let initialRequested = false
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+        if (route === 'plugin.catalog') {
+          if (initialRequested) return pendingUpdate
+          initialRequested = true
+          return pendingCatalog
+        }
+        if (route === 'plugin.get') return pendingUpdate.then((items) => items[0])
+        return undefined
+      }) as typeof ipcApi.request)
+      renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+      act(() => {
+        emitIpcEvent('plugin.state_changed', updated)
+      })
+
+      const finishCatalog = async () => {
+        resolveCatalog([item, other])
+        await pendingCatalog
+      }
+      const finishUpdate = async () => {
+        resolveUpdate([updated, other])
+        await pendingUpdate
+      }
+      await act(order === 'catalog-first' ? finishCatalog : finishUpdate)
+      await act(order === 'catalog-first' ? finishUpdate : finishCatalog)
+
+      expect(screen.getByRole('button', { name: updated.display.displayName })).toBeVisible()
+      expect(screen.getByRole('button', { name: other.display.displayName })).toBeVisible()
+      expect(screen.queryByRole('button', { name: item.display.displayName })).not.toBeInTheDocument()
+    }
+  )
+
+  it('keeps an uninstalled plugin removed when a preceding catalog read finishes', async () => {
+    const item = {
+      id: 'removed-weather',
+      version: '1.4.0',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'dormant' as const,
+      generation: 0,
+      source: 'local' as const,
+      display: { displayName: 'Thermometer 0010' },
+      skills: [],
+      mcpServers: []
+    }
+    let resolveItem!: (value: typeof item) => void
+    const pendingItem = new Promise<typeof item>((resolve) => {
+      resolveItem = resolve
+    })
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return pendingItem
+      return undefined
+    }) as typeof ipcApi.request)
+    renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('button', { name: item.display.displayName })).toBeVisible()
+
+    act(() => {
+      emitIpcEvent('plugin.state_changed', item)
+      emitIpcEvent('plugin.state_changed', { ...item, installState: 'uninstalled' })
+    })
+    expect(screen.queryByRole('button', { name: item.display.displayName })).not.toBeInTheDocument()
+    await act(async () => {
+      resolveItem(item)
+      await pendingItem
+    })
+    expect(screen.queryByRole('button', { name: item.display.displayName })).not.toBeInTheDocument()
   })
 
   it('loads PluginSettingsDetail via plugin.get instead of plugin.catalog', async () => {

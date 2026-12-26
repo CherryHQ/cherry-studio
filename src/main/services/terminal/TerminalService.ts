@@ -92,6 +92,12 @@ const definition = defineUtilityProcess<TerminalHostContract, TerminalHostInit>(
 const limits = { maxFrameBytes: 64 * 1024, maxBufferedBytes: 256 * 1024, maxBufferedFrames: 8, maxPendingWrites: 2 }
 // Allow the five-second scope close deadline plus time for the final IPC reply.
 const recoverySealTimeoutMs = 5500
+/**
+ * @quirk terminal-host-idle-grace: Keep idle ready Hosts warm for 15s via unref'd timer before retiring
+ * @why Immediate recycle caused consecutive Agent Bash pipe calls to spawn ~32 terminal.host utility processes per minute
+ * @revisit Utility-process spawn cost becomes negligible or Agent Bash shares a lower-overhead transport
+ */
+const DEFAULT_HOST_IDLE_GRACE_MS = 15_000
 const userTerminalContextId = 'user-terminal'
 export interface TerminalLease {
   conversationId: TerminalConversationId
@@ -133,6 +139,7 @@ interface Host {
   phase: 'starting' | 'ready' | 'closing' | 'lost'
   observer: AbortController
   retirement?: Promise<void>
+  idleTimer?: ReturnType<typeof setTimeout>
 }
 interface Conversation {
   id: TerminalConversationId
@@ -153,6 +160,7 @@ interface Conversation {
 export interface TerminalServiceOptions {
   maxRetainedCompletedOutputs?: number
   maxRetainedCompletedOutputsPerConversation?: number
+  hostIdleGraceMs?: number
 }
 
 @Injectable('TerminalService')
@@ -161,6 +169,7 @@ export interface TerminalServiceOptions {
 export class TerminalService extends BaseService {
   private readonly maxRetainedCompletedOutputs: number
   private readonly maxRetainedCompletedOutputsPerConversation: number
+  private readonly hostIdleGraceMs: number
   private readonly changes = new Emitter<TerminalConversationId>()
   readonly onDidChange = this.changes.event
   private readonly resourceStates = new Emitter<TerminalResourceState>()
@@ -193,6 +202,7 @@ export class TerminalService extends BaseService {
     this.maxRetainedCompletedOutputs = options.maxRetainedCompletedOutputs ?? MAX_RETAINED_COMPLETED_OUTPUTS
     this.maxRetainedCompletedOutputsPerConversation =
       options.maxRetainedCompletedOutputsPerConversation ?? MAX_RETAINED_COMPLETED_OUTPUTS_PER_CONVERSATION
+    this.hostIdleGraceMs = Math.max(0, options.hostIdleGraceMs ?? DEFAULT_HOST_IDLE_GRACE_MS)
   }
 
   protected override onDestroy() {
@@ -482,12 +492,19 @@ export class TerminalService extends BaseService {
       const host = conversation.host
       conversation.revision++
       if (host && host.phase !== 'lost' && host.phase !== 'closing') {
-        await host.ready
-        await host.instance.request('advanceAdmission', {
-          host: host.identity,
-          admissionRevision: conversation.revision
-        })
-        host.admissionRevision = conversation.revision
+        this.cancelIdleRetirement(host)
+        host.pending++
+        try {
+          await host.ready
+          await host.instance.request('advanceAdmission', {
+            host: host.identity,
+            admissionRevision: conversation.revision
+          })
+          host.admissionRevision = conversation.revision
+        } finally {
+          host.pending--
+          void this.recycle(conversation, host)
+        }
       }
       const result = commit()
       conversation.workspaceRevision++
@@ -701,15 +718,8 @@ export class TerminalService extends BaseService {
     command: Exclude<TerminalCommand, { kind: 'bind' | 'release-context' | 'start' }>
   ): Promise<TerminalReceipt> {
     const conversation = this.conversations.get(ref.host.conversationId)
-    const host = conversation?.host
-    if (
-      !conversation ||
-      !host ||
-      host.identity.generation !== ref.host.generation ||
-      host.phase !== 'ready' ||
-      command.id !== ref.id
-    )
-      return { kind: 'rejected', reason: 'stale_generation' }
+    const host = this.liveHost(ref)
+    if (!conversation || !host || command.id !== ref.id) return { kind: 'rejected', reason: 'stale_generation' }
     if (
       command.kind !== 'stop' &&
       (host.pending >= 8 || [...this.hosts].reduce((count, item) => count + item.pending, 0) >= 32)
@@ -1049,9 +1059,8 @@ export class TerminalService extends BaseService {
           snapshot: { ...frame.snapshot, cursorVisible: false }
         }
       }
-      const host = conversation?.host
-      if (!host || host.identity.generation !== view.ref.host.generation || host.phase !== 'ready')
-        throw new Error('Terminal Host is unavailable')
+      const host = this.liveHost(view.ref)
+      if (!host) throw new Error('Terminal Host is unavailable')
       const frame = await host.instance.request('view', {
         ...view.ref,
         viewId,
@@ -1146,13 +1155,21 @@ export class TerminalService extends BaseService {
     return this.viewCommand(viewId, owner, { ...action, ...common })
   }
 
+  private liveHost(ref: TerminalResourceRef): Host | null {
+    const host = this.conversations.get(ref.host.conversationId)?.host
+    if (
+      !host ||
+      host.phase !== 'ready' ||
+      host.identity.generation !== ref.host.generation ||
+      !host.resources.has(ref.id)
+    )
+      return null
+    return host
+  }
+
   private viewHost(viewId: string, owner: WindowId) {
     const view = this.ownedView(viewId, owner)
-    const host = this.conversations.get(view.ref.host.conversationId)?.host
-    return {
-      host: host?.phase === 'ready' && host.identity.generation === view.ref.host.generation ? host : null,
-      ref: { ...view.ref, viewId }
-    }
+    return { host: this.liveHost(view.ref), ref: { ...view.ref, viewId } }
   }
 
   async listBlocks(
@@ -1213,9 +1230,8 @@ export class TerminalService extends BaseService {
     const view = this.ownedView(viewId, owner)
     this.views.delete(viewId)
     if (this.controllingViews.get(view.ref.id) === viewId) this.controllingViews.delete(view.ref.id)
-    const host = this.conversations.get(view.ref.host.conversationId)?.host
-    if (host?.identity.generation === view.ref.host.generation && host.phase === 'ready')
-      await host.instance.request('detachView', { ...view.ref, viewId })
+    const host = this.liveHost(view.ref)
+    if (host) await host.instance.request('detachView', { ...view.ref, viewId })
     this.evictCompletedOutputs()
   }
 
@@ -1225,8 +1241,8 @@ export class TerminalService extends BaseService {
     input: { revision: number; geometryEpoch: number; x: number; y: number }
   ): Promise<string | null> {
     const view = this.ownedView(viewId, owner)
-    const host = this.conversations.get(view.ref.host.conversationId)?.host
-    if (!host || host.phase !== 'ready' || host.identity.generation !== view.ref.host.generation) return null
+    const host = this.liveHost(view.ref)
+    if (!host) return null
     return host.instance.request('link', { ...view.ref, viewId, ...input })
   }
 
@@ -1292,6 +1308,7 @@ export class TerminalService extends BaseService {
   ): Promise<TerminalReceipt> {
     const admissionRevision = conversation.revision
     host.pending++
+    this.cancelIdleRetirement(host)
     try {
       if ((command.kind === 'bind' || command.kind === 'start') && host.admissionRevision !== admissionRevision) {
         await host.instance.request('advanceAdmission', { host: host.identity, admissionRevision })
@@ -1342,7 +1359,10 @@ export class TerminalService extends BaseService {
         if (conversation.host === previous) throw new Error('Previous terminal Host exit remains unconfirmed')
       } else {
         await previous.ready
-        if (conversation.host === previous && previous.phase === 'ready') return previous
+        if (conversation.host === previous && previous.phase === 'ready') {
+          this.cancelIdleRetirement(previous)
+          return previous
+        }
       }
     }
     if (!this.accepting || conversation.sealed) throw new Error('Terminal conversation is closed')
@@ -1501,6 +1521,7 @@ export class TerminalService extends BaseService {
 
   private lost(conversation: Conversation, host: Host, error: unknown): void {
     if (host.phase === 'closing' || host.phase === 'lost') return
+    this.cancelIdleRetirement(host)
     host.phase = 'lost'
     for (const id of host.resources) {
       const execution = conversation.executions.get(id)
@@ -1565,21 +1586,41 @@ export class TerminalService extends BaseService {
     }
   }
 
-  private async recycle(conversation: Conversation, host: Host): Promise<void> {
-    if (
-      host.phase !== 'ready' ||
-      host.resources.size ||
-      host.pending ||
-      conversation.admissions ||
-      conversation.preparations.size
-    )
+  private cancelIdleRetirement(host: Host): void {
+    if (!host.idleTimer) return
+    clearTimeout(host.idleTimer)
+    host.idleTimer = undefined
+  }
+
+  private scheduleIdleRetirement(conversation: Conversation, host: Host): void {
+    this.cancelIdleRetirement(host)
+    const timer = setTimeout(() => {
+      if (host.idleTimer !== timer) return
+      host.idleTimer = undefined
+      void this.recycle(conversation, host, true)
+    }, this.hostIdleGraceMs)
+    timer.unref?.()
+    host.idleTimer = timer
+  }
+
+  private async recycle(conversation: Conversation, host: Host, immediate = false): Promise<void> {
+    if (host.phase !== 'ready') return
+    if (host.resources.size || host.pending || conversation.admissions || conversation.preparations.size) {
+      this.cancelIdleRetirement(host)
       return
+    }
+    if (!immediate && !conversation.sealed && this.hostIdleGraceMs > 0) {
+      this.scheduleIdleRetirement(conversation, host)
+      return
+    }
+    this.cancelIdleRetirement(host)
     host.phase = 'closing'
     host.retirement = this.retire(conversation, host)
     await host.retirement
   }
 
   private async retire(conversation: Conversation, host: Host, recover = false): Promise<void> {
+    this.cancelIdleRetirement(host)
     host.observer.abort()
     if (recover && host.resources.size) await this.recoverCleanup(conversation, host)
     try {
@@ -1599,6 +1640,7 @@ export class TerminalService extends BaseService {
     if (this.hasActiveResources(conversationId)) throw new Error('Terminal cleanup remains unconfirmed')
     const host = conversation.host
     if (host) {
+      this.cancelIdleRetirement(host)
       if (host.resources.size) {
         await new Promise<void>((resolve, reject) => {
           const timer = setTimeout(() => {
@@ -1614,7 +1656,7 @@ export class TerminalService extends BaseService {
           })
         })
       }
-      await this.recycle(conversation, host)
+      await this.recycle(conversation, host, true)
       await host.retirement
       if (conversation.host === host) throw new Error('Terminal Host exit remains unconfirmed')
     }
@@ -1637,6 +1679,7 @@ export class TerminalService extends BaseService {
     this.closedConversations.fire(conversationId)
     conversation.revision++
     const host = conversation.host
+    if (host) this.cancelIdleRetirement(host)
     if (host && host.phase !== 'lost' && host.phase !== 'closing') {
       try {
         await host.ready
@@ -1662,6 +1705,9 @@ export class TerminalService extends BaseService {
     }
     await Promise.all(conversation.preparations)
     await Promise.all([...conversation.executions.values()].map((execution) => execution.ready))
+    const remainingHost = conversation.host
+    if (remainingHost?.phase === 'ready') await this.recycle(conversation, remainingHost, true)
+    else if (remainingHost?.retirement) await remainingHost.retirement
     if (
       !conversation.host &&
       !conversation.bindings.size &&

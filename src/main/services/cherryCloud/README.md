@@ -134,7 +134,7 @@ keeping `is_default` on `/v1/models` per the free default contract; Cloud API
 #392 restored it after #333 removed it. See the
 [sign-in note](../../../../.agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md),
 which supersedes the plan activation catalog-default adoption in the
-[default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
+[default model note](../../../../.agents/notes/archived/feature/2026-12-07-cloud-default-model-on-subscription.md).
 
 When a paid plan becomes active, the main window stores the account and the
 chat, translate and quick assistant defaults in the renderer persist cache
@@ -150,7 +150,7 @@ and stops waiting. A sign-out seen after a sign-in, or another account, drops
 the pending decision; a signed-out first receipt does not, because a restored
 session may follow one. Main checks and writes those defaults in one synchronous
 step, so a choice the user saves meanwhile is never overwritten. See the
-[default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)
+[default model note](../../../../.agents/notes/archived/feature/2026-12-07-cloud-default-model-on-subscription.md)
 and the [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
 
 ## Auto model policy

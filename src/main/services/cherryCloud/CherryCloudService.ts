@@ -1362,9 +1362,18 @@ export class CherryCloudService extends BaseService {
         const result = withAutoModelEntry(models, this.cachedAutoPolicy(generation))
         void this.readAutoPolicy()
         this.modelSyncCache = { generation, syncedAt: performance.now(), result }
-        this.modelFact = { freshness: 'fresh', value: result, observedRevision: this.revision + 1 }
-        this.accountFact = this.cloudState.session ? { freshness: 'fresh' } : { freshness: 'unknown', error: null }
-        this.publishAccountReceipt('models')
+        const nextAccountFact: CherryCloudAccountReceipt['account'] = this.cloudState.session
+          ? { freshness: 'fresh' }
+          : { freshness: 'unknown', error: null }
+        const unchanged =
+          this.modelFact.freshness === 'fresh' &&
+          isDeepStrictEqual(this.modelFact.value, result) &&
+          isDeepStrictEqual(this.accountFact, nextAccountFact)
+        if (!unchanged) {
+          this.modelFact = { freshness: 'fresh', value: result, observedRevision: this.revision + 1 }
+          this.accountFact = nextAccountFact
+          this.publishAccountReceipt('models')
+        }
         return result
       } catch (error) {
         if (!controller.signal.aborted && this.isCurrentScope(scopeId)) {

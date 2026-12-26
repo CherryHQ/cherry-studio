@@ -61,6 +61,8 @@ export function rankCatalog<T extends ListedModel>(models: T[], statuses: Status
       const aPriority = a.priority ?? Infinity
       const bPriority = b.priority ?? Infinity
       if (aPriority !== bPriority) return aPriority - bPriority
+      const fit = Number(b.memory?.fit === 'recommended') - Number(a.memory?.fit === 'recommended')
+      if (fit) return fit
       return (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity)
     })
 }
@@ -71,7 +73,8 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   tab: CategoryTab,
   query: string,
   showIncompatible: boolean,
-  gpuVendor: ListedModels['host']['gpuVendor']
+  gpuVendor: ListedModels['host']['gpuVendor'],
+  includeUnmatchedVendor = false
 ) {
   const isDownloaded = (model: ListedModel) => statuses[model.id] === 'ready'
   // Language models come first: they are what most people open this page for.
@@ -81,12 +84,13 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
   const rawQuery = query.trim().toLowerCase()
   const normalizedQuery = normalizeSearchText(rawQuery)
-  // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded or searched explicitly.
-  const scoped = rawQuery
-    ? available
-    : available.filter(
-        (model) => model.task !== 'llm' || !model.tunedFor || model.tunedFor === gpuVendor || isDownloaded(model)
-      )
+  // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded, already in Local, or searched explicitly.
+  const scoped =
+    rawQuery || includeUnmatchedVendor
+      ? available
+      : available.filter(
+          (model) => model.task !== 'llm' || !model.tunedFor || model.tunedFor === gpuVendor || isDownloaded(model)
+        )
   const byCategory = groupBy(scoped, (model) => categoryOf(model.task))
   const inTab = activeTab === 'all' ? scoped : (byCategory[activeTab] ?? [])
   const incompatible = (model: ListedModel) =>
@@ -104,22 +108,11 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   const visible = hidesIncompatible ? filtered.filter((model) => !incompatible(model)) : filtered
   const hiddenCount = filtered.length - visible.length
 
-  const byTask = activeTab === 'all' ? groupBy(visible, (model) => model.task) : undefined
-  const sections =
-    activeTab === 'all'
-      ? SECTION_ORDER.map((task) => ({
-          key: task,
-          title: GROUP_TITLE_KEYS[task],
-          models: byTask?.[task] ?? []
-        }))
-      : [{ key: activeTab, title: null, models: visible }]
-
+  const byTask = groupBy(visible, (model) => model.task)
   return {
     categories,
     activeTab,
-    byCategory,
-    count: scoped.length,
-    sections,
+    models: SECTION_ORDER.flatMap((task) => byTask[task] ?? []),
     hiddenCount,
     showReveal: hiddenCount > 0 || (showIncompatible && !normalizedQuery && filtered.some(incompatible)),
     empty: visible.length === 0 && hiddenCount === 0,

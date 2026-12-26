@@ -8,7 +8,7 @@ Status: proposed
 
 renderer 本地 `Scrollbar`、UI 包 `Scrollbar` 和 `DynamicVirtualList` 分别管理原生滚动条样式与显隐计时器。三者都可能通过标准滚动条颜色属性使用依赖平台的占位。renderer 本地组件有 17 个直接引用它的生产文件，涉及编辑器、选择器、设置和横向容器，此外还有专用测试和 mock。UI Scrollbar 的消费者包括消息虚拟列表、思考面板、文件导航、设置、知识库和翻译。
 
-对话间距修复新增了基于 Radix 的 UI `ScrollArea`，但目前只有资源列表接入。它固定使用竖向滚动条、仅滚动时显示、根节点默认 `flex-1`，且 div 属性面向视口，这些能力不足以原样迁移现有消费者。原修复说明仍负责该局部修复：[对话滚动条间距](../../implemented/bug-fix/2026-11-04-conversation-scrollbar-spacing.md)。
+对话间距修复新增了基于 Radix 的 UI `ScrollArea`，但目前只有资源列表接入。它固定使用竖向滚动条、仅滚动时显示、根节点默认 `flex-1`，且 div 属性面向视口，这些能力不足以原样迁移现有消费者。原修复说明仍负责该局部修复：[对话滚动条间距](../../archived/bug-fix/2026-11-04-conversation-scrollbar-spacing.md)。
 
 ## 提案
 

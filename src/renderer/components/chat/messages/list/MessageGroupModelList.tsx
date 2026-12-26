@@ -33,7 +33,7 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
       const modelName = model?.name || model?.id
       const providerName = message.messageSnapshot?.model?.providerName ?? message.model?.providerName
       const label = modelName && providerName ? `${modelName} | ${providerName}` : modelName
-      const avatar = <ModelAvatar className={isProcessing ? 'animation-pulse' : ''} model={model} size={20} />
+      const avatar = <ModelAvatar className={isProcessing ? 'ring-2 ring-primary/35' : ''} model={model} size={20} />
       const showName = !isCompact || isSelected
 
       return (

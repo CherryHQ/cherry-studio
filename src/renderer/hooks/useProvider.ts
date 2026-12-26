@@ -287,11 +287,14 @@ export { getProviderDisplayName }
  * use `useProviders()` + `getProviderDisplayName` to avoid hook-in-loop.
  */
 export function useProviderDisplayName(providerId: string | undefined): string {
-  const { data } = useQuery('/providers/:providerId', {
+  const { data, error } = useQuery('/providers/:providerId', {
     params: { providerId: providerId ?? '' },
     enabled: !!providerId,
     swrOptions: { keepPreviousData: false }
   })
+  // SWR keeps the last successful data beside a failed revalidation, so a provider deleted in
+  // settings (404) would keep showing its old name; an errored read means no provider to name.
+  if (error) return ''
   return getProviderDisplayName(data)
 }
 

@@ -1,6 +1,6 @@
 ---
 name: agent-notes
-description: Use when deciding whether a Cherry Studio change needs an Agent Note, authoring or reviewing a Spec, recording a durable bug-fix decision, moving a note between proposed/implemented/rejected, or checking supersession and stacked Spec approval.
+description: Use when deciding whether a Cherry Studio change needs an Agent Note, authoring or reviewing a Spec, recording a durable bug-fix decision, moving a note between proposed/implemented/rejected/archived, or checking supersession and stacked Spec approval.
 ---
 
 # Agent Notes
@@ -23,7 +23,7 @@ The class names the decision's subject; it does not force every note to start as
 
 Search by domain terms, mechanism names, paths, and rejected alternatives. Classify the result as new, same owner, partial supersession, or full supersession. Update the existing owner when possible. Partial supersessions stay active and cross-linked. Full supersession must preserve every unique rationale, alternative, consequence, and verification fact; deleting an old note requires explicit human approval.
 
-There is no `archived/` lifecycle yet. Do not archive by age, merge status, moved code, or stale wording. Keep current owners factual; keep fully superseded notes active and cross-linked until a separately approved archive design provides active-first search, successor discovery, and matching gates.
+To seal a fully superseded or settled `implemented` / `rejected` note whose rationale now lives in an active domain `README.md` (`INV-*`), source `/** @quirk ... */` + regression test, or successor note, use `pnpm agent-notes:archive --note <path> --disposition <B1|B2|B3|B4|superseded> --successor "<target>"`. Never archive a `proposed` note directly or archive solely by age, merge status, or moved code. Archived files live read-only under `.agents/notes/archived/` with SHA-256 seals in `.agents/notes/archived/manifest.json` and are hidden from default search by root `.rgignore`.
 
 ## Spec-first stack
 
@@ -45,4 +45,4 @@ Only an explicit human decision moves a proposed note to rejected. Discussion, s
 
 ## Validation
 
-For a lifecycle move, run `pnpm agent-notes:check-transition --base <verified-spec-ref>` in addition to `pnpm docs:check-notes`, the scoped pairing write/check, `pnpm docs:check`, and `git diff --check`. The transition checker validates the declared direction and AC mapping; it never decides rejection or stack completion. Report only evidence actually run.
+For a lifecycle move (`proposed → implemented|rejected` or `implemented|rejected → archived`), run `pnpm agent-notes:check-transition --base <verified-spec-ref>` in addition to `pnpm docs:check-notes`, `pnpm docs:check-archived`, the scoped pairing write/check, `pnpm docs:check`, and `git diff --check`. The transition checker validates the declared direction, AC mapping, and archive seals; it never decides rejection or stack completion. Report only evidence actually run.

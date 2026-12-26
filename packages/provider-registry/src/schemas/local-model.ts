@@ -41,7 +41,7 @@ const distribution = z.union([
   }),
   z.object({
     format: z.literal('gguf'),
-    engine: z.enum(['llama-server', 'node-llama-cpp']).optional(),
+    engine: z.literal('llama-server').default('llama-server'),
     architecture: z.never().optional(),
     functionCall: z.boolean().optional(),
     files: z.array(ggufFile).min(1)
@@ -73,6 +73,7 @@ export const LocalModelReleaseSchema = recommendation
     name: text,
     summary: text.optional(),
     vendor: z.string().optional(),
+    adaptedBy: z.string().optional(),
     quant: z.string().optional(),
     repoLinks: z.array(z.string()).optional(),
     group: z.string().min(1),
@@ -143,12 +144,7 @@ export const LocalModelReleaseSchema = recommendation
       })
       return z.NEVER
     }
-    if (projectors && model.engine === 'node-llama-cpp') {
-      ctx.addIssue({ code: 'custom', path: ['engine'], message: 'A projector requires llama-server' })
-      return z.NEVER
-    }
-    const engine = model.engine ?? (projectors ? 'llama-server' : 'node-llama-cpp')
-    return { ...model, files: ggufFiles, engine, contextSize, repoLinks }
+    return { ...model, files: ggufFiles, contextSize, repoLinks }
   })
 
 const pattern = z

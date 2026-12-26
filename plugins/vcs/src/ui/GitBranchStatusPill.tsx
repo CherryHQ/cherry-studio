@@ -15,7 +15,7 @@ import {
 } from '@cherrystudio/ui'
 
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { GitRefPickerPopover } from './GitRefPickerPopover'
+import { GitRefPicker } from './GitRefPickerPopover'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
 
 interface PendingDirtySwitch {
@@ -141,17 +141,20 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
   return (
     <>
       {branch && (
-        <GitRefPickerPopover
+        <GitRefPicker.Root
           parentPath={workspacePath}
-          side="top"
-          loadInitialBranch={false}
-          triggerText={branch}
-          triggerTestId="git-branch-switcher-trigger"
-          triggerClassName="h-6.5 max-w-56 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground"
           disabled={switching}
           onCurrentBranchChange={setBranch}
-          onSelect={(item) => void handleSelectBranch(item)}
-        />
+          onSelect={(item) => void handleSelectBranch(item)}>
+          <GitRefPicker.Trigger
+            text={branch}
+            testId="git-branch-switcher-trigger"
+            className="h-6.5 max-w-56 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground"
+          />
+          <GitRefPicker.Content side="top">
+            <GitRefPicker.List />
+          </GitRefPicker.Content>
+        </GitRefPicker.Root>
       )}
       <Dialog
         open={pendingSwitch !== null}

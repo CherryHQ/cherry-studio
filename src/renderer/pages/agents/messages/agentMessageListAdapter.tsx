@@ -41,7 +41,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
-import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
+import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
@@ -65,6 +65,7 @@ import {
   rejectPendingAgentSessionImageActions,
   settleAgentSessionImageActionRequest
 } from './agentSessionImageActionBus'
+import AgentSessionLocalModelStatus from './AgentSessionLocalModelStatus'
 import type { AgentTimelineRow } from './agentTimeline'
 import { useAgentTimeline } from './useAgentTimeline'
 
@@ -259,13 +260,15 @@ interface AgentMessageListParams {
  * https://github.com/CherryHQ/cherry-studio/issues/17431.
  */
 const resolveWorkspaceFilePath = (workspacePath: string | undefined, rawPath: string): AbsoluteFilePath | null => {
-  const normalizedPath = normalizeInlineFilePath(resolveInlineFilePath(rawPath))
-  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(normalizedPath).success
+  // Callers already parse inline punctuation and source locations; preserve literal decoded filenames.
+  const expandedPath = expandHomeRelativePath(rawPath)
+  if (!expandedPath) return null
+  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(expandedPath).success
 
   const candidate =
     !workspacePath || isAlreadyAbsolute
-      ? normalizedPath
-      : `${workspacePath.replace(/[\\/]+$/g, '')}/${normalizedPath.replace(/^\.?[\\/]+/g, '')}`
+      ? expandedPath
+      : `${workspacePath.replace(/[\\/]+$/g, '')}/${expandedPath.replace(/^\.?[\\/]+/g, '')}`
 
   return AbsoluteFilePathSchema.safeParse(candidate).data ?? null
 }
@@ -592,10 +595,14 @@ export function useAgentMessageListProviderValue({
     [topic.id]
   )
 
-  // Replaces the live turn's placeholder with the api-retry line while retrying, otherwise the
-  // placeholder itself (the component decides from session-scoped cache).
+  // Retry status takes precedence over local prompt processing for the live turn.
   const renderActiveTurnStatus = useCallback(
-    (placeholder: ReactNode) => <AgentSessionApiRetryStatus sessionId={sessionId} fallback={placeholder} />,
+    (placeholder: ReactNode) => (
+      <AgentSessionApiRetryStatus
+        sessionId={sessionId}
+        fallback={<AgentSessionLocalModelStatus sessionId={sessionId} fallback={placeholder} />}
+      />
+    ),
     [sessionId]
   )
 

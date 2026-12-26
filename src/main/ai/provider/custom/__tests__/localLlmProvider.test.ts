@@ -6,6 +6,7 @@ import {
 } from '@ai-sdk/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { LLM_CONTEXT_OVERFLOW, type LlmInferenceService } from '@main/ai/localModel'
 
 const generate = vi.fn<LlmInferenceService['generate']>()
@@ -48,6 +49,35 @@ async function readStream(options: LanguageModelV3CallOptions): Promise<Language
 describe('local-llm language model', () => {
   beforeEach(() => {
     generate.mockReset()
+  })
+
+  it('keeps preparation progress outside the transcript and clears it on first content and failure', async () => {
+    const cache = application.get('CacheService')
+    const key = 'agent.session.local_model.test-agent'
+    const options = callOptions({ providerOptions: { 'local-llm': { agentSessionId: 'test-agent' } } })
+    let before, during, after
+    generate.mockImplementationOnce(async (_id, _input, { onProgress, onEvent }) => {
+      before = cache.getShared(key)
+      onProgress?.(53)
+      during = cache.getShared(key)
+      onEvent?.({ type: 'text-start', id: '0' })
+      onEvent?.({ type: 'text-delta', id: '0', delta: 'answer' })
+      onEvent?.({ type: 'text-end', id: '0' })
+      onEvent?.({ type: 'finish', finishReason: RESULT.finishReason, usage: RESULT.usage })
+      after = cache.getShared(key)
+      return RESULT
+    })
+    const parts = await readStream(options)
+    expect(before).toMatchObject({ requestId: expect.any(String) })
+    expect(during).toMatchObject({ percent: 53 })
+    expect(after).toBeUndefined()
+    expect(parts.map((part) => part.type)).toEqual(['stream-start', 'text-start', 'text-delta', 'text-end', 'finish'])
+    generate.mockImplementationOnce(async (_id, _input, { onProgress }) => {
+      onProgress?.(72)
+      throw new Error('interrupted')
+    })
+    expect((await readStream(options)).at(-1)).toMatchObject({ type: 'error' })
+    expect(cache.getShared(key)).toBeUndefined()
   })
 
   it('streams reasoning and text as separate, closed parts before finishing', async () => {
@@ -395,6 +425,58 @@ describe('local-llm language model', () => {
     expect(generate.mock.calls[0][1].tools).toBeUndefined()
     await expect(model.doGenerate({ ...options, toolChoice: { type: 'required' } })).rejects.toThrow(/tool/i)
     expect(generate).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops a refused tool continuation without another model call', async () => {
+    generate.mockResolvedValue(RESULT)
+    const continuation = (localToolRefusal?: 'stop' | 'text-only') =>
+      callOptions({
+        providerOptions: {
+          'local-llm': { agentSessionId: 'active', ...(localToolRefusal && { localToolRefusal }) }
+        },
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Submit the update for approval' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool-call', toolName: 'write', toolCallId: 'refused', input: { path: 'count.tsv' } }]
+          },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolName: 'write',
+                toolCallId: 'refused',
+                output: { type: 'error-text', value: 'Tool call blocked' }
+              }
+            ]
+          }
+        ]
+      })
+    const parts = await readStream(continuation('stop'))
+    expect(generate).not.toHaveBeenCalled()
+    await readStream(continuation())
+    expect(generate).toHaveBeenCalledTimes(1)
+    expect(parts.map((part) => part.type)).toEqual(['stream-start', 'finish'])
+    expect(parts.at(-1)).toMatchObject({
+      finishReason: { unified: 'stop' },
+      usage: { inputTokens: { total: 0 }, outputTokens: { total: 0 } }
+    })
+  })
+
+  it('keeps a denial with feedback text-only and restores tools on the next turn', async () => {
+    generate.mockResolvedValue(RESULT)
+    const options = (localToolRefusal?: 'stop' | 'text-only') =>
+      callOptions({
+        providerOptions: {
+          'local-llm': { agentSessionId: 'active', ...(localToolRefusal && { localToolRefusal }) }
+        },
+        tools: [{ type: 'function', name: 'bash', inputSchema: { type: 'object' } }]
+      })
+    await readStream(options('text-only'))
+    expect(generate.mock.calls[0][1].tools).toBeUndefined()
+    await readStream(options())
+    expect(generate.mock.calls[1][1].tools).toHaveLength(1)
   })
 
   it('sends no tools when the request forbids tool use', async () => {

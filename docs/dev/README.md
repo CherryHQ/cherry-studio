@@ -23,13 +23,21 @@
 | [Documentation Terminology](./i18n/terminology.md) | Generated English and Simplified Chinese terminology used by documentation translation |
 | [Documentation Translation Rules](./i18n/translation-rules.md) | Faithfulness, terminology, structure, and minimal-update rules for English and Simplified Chinese documentation |
 
+## Glossary & Guidelines
+
+| Document | Description |
+|----------|-------------|
+| [Domain Glossary](./glossary.md) | Canonical ubiquitous-language glossary defining one meaning per core Cherry Studio domain term |
+| [Agent Thread & Runtime Boundaries](./guidelines/agent-thread-boundaries.md) | Type-checked defensive patterns for Agent Session vs. Harness Thread ownership boundaries |
+| [Unified Gateway Dialect & Usage Boundaries](./guidelines/api-gateway-dialects.md) | Type-checked defensive patterns for Unified Gateway wire dialects and v6 usage metadata |
+
 ## References
 
 ### AI
 
 | Document | Description |
 |----------|-------------|
-| [AI Reference](./references/ai/README.md) | Entry point mapping the AI pipeline docs, src/main/ai code layout, chat-turn flow, runtimes, and key invariants |
+| [AI Reference](./references/ai/README.md) | AI domain contract — ownership, agent-runtime & local-model boundaries, compiled invariants, anti-patterns, and navigation |
 | [Adapter Family](./references/ai/adapter-family.md) | How each endpoint config's adapterFamily field selects the @ai-sdk package, and the two write paths that set it |
 | [Adding an Agent Runtime](./references/ai/adding-a-runtime.md) | Operational checklist for adding an agent runtime via a capability descriptor and a main-process driver package |
 | [Agent Lifecycle](./references/ai/agent-lifecycle.md) | Agent lifecycle command ownership, atomic archive and restore, schedule recovery, purge, and backup quiescing |
@@ -43,6 +51,7 @@
 | [Browser Use — Gap Analysis & Design](./references/ai/browser-use-design.md) | Browser automation design, ownership boundaries, capability gaps, and delivery roadmap |
 | [Browser Use — Implementation Plan](./references/ai/browser-use-implementation.md) | Browser session engine implementation, MCP contracts, and stacked delivery plan |
 | [Chat Attachments](./references/ai/chat-attachments.md) | Per-attachment routing to native file parts or capped extracted text, with read_file paging for truncated overflow |
+| [AI Code Layout, Turn Flow, and MCP Compatibility](./references/ai/code-layout-and-mcp.md) | Complete src/main/ai directory layout, chat-turn execution sequence, and MCP runtime compatibility notes |
 | [Core Architecture](./references/ai/core-architecture.md) | End-to-end chat turn flow from renderer IPC transport through AiStreamManager and Agent loop to persistence |
 | [Execution Overlay](./references/ai/execution-overlay.md) | Shared root and child message projections, bounded attachment recovery, and root overlay handoff |
 | [Image-Generation Parameterized Architecture](./references/ai/image-generation-parameters.md) | Data-driven image-generation params — registry supports to form fields, canonical bag to vendor wire via WireProfile |
@@ -68,7 +77,8 @@
 
 | Document | Description |
 |----------|-------------|
-| [Unified Gateway Reference](./references/api-gateway/README.md) | Unified Gateway purpose, start and stop controls, automatic startup, and HTTP protocol reference |
+| [Unified Gateway Reference](./references/api-gateway/README.md) | Unified Gateway domain contract — ownership, dialect model, compiled invariants, anti-patterns, and navigation |
+| [Unified Gateway Protocol, Lifecycle, and Error Handling](./references/api-gateway/protocol-and-lifecycle.md) | Unified Gateway operator guide, HTTP routes, streaming commitment, adapters, lifecycle, auth, and error handling |
 | [Remote Agent Access (Design)](./references/api-gateway/remote-agent-access.md) | JSON-RPC remote access architecture, device-level authorization, shared protocol package, and staged desktop/mobile implementation plan |
 | [Remote Connectivity Design](./references/api-gateway/remote-connectivity.md) | Identity-based remote connectivity design and first implementation boundaries for DNS-SD discovery, configured endpoints and serial reconnect |
 
@@ -76,7 +86,7 @@
 
 | Document | Description |
 |----------|-------------|
-| [Architecture Overview](./references/architecture/README.md) | Cross-process architecture entry point covering the Electron process model, data flow, data systems, and monorepo map |
+| [Architecture Reference](./references/architecture/README.md) | Cross-process architecture domain contract — process ownership, data flow, monorepo boundaries, lint/sandbox invariants, anti-patterns, and navigation |
 | [Main Process Architecture (`src/main`)](./references/architecture/main-process.md) | Canonical reference for src/main top-level directories, the closed category set, and inter-directory dependency rules |
 | [Naming Conventions](./references/architecture/naming-conventions.md) | Authoritative naming rules for files, directories, and identifiers, including singular/plural and barrel policies |
 | [Renderer Architecture](./references/architecture/renderer.md) | Canonical reference for the src/renderer type-by-domain layout and its strictly downward dependency layering |
@@ -87,14 +97,16 @@
 
 | Document | Description |
 |----------|-------------|
-| [BinaryManager Reference](./references/binary-manager/README.md) | Lifecycle service that acquires third-party CLI binaries through mise, with tool registry, snapshots, and IPC |
+| [BinaryManager Reference](./references/binary-manager/README.md) | BinaryManager domain contract — ownership, snapshot/application model, compiled invariants, anti-patterns, and navigation |
+| [BinaryManager Operations, Snapshots, and Recipes](./references/binary-manager/operations-and-snapshots.md) | BinaryManager operational details — mise orchestration, snapshots, installed sizes, mutations, Python/pipx, mirrors, and adding/consuming tools |
 
 ### Chat
 
 | Document | Description |
 |----------|-------------|
-| [Chat Reference](./references/chat/README.md) | Current chat-domain map covering shared renderer modules, page-owned adapters, rich clipboard, the message tree, and ordinary-chat context handling |
+| [Chat Reference](./references/chat/README.md) | Chat domain contract — shared renderer modules, message tree, conversation sorting, composer modes, ordinary-chat context invariants, and navigation |
 | [Composer Rich Clipboard](./references/chat/composer-rich-clipboard.md) | Private clipboard format that preserves composer tokens across copy/paste between message surfaces and the composer |
+| [Conversation Sorting, Composer Modes, and Ordinary Chat Context](./references/chat/conversation-and-context.md) | Detailed reference for conversation list sorting, Agent mode controls, next-prompt suggestions, and ordinary persisted chat context budgets and overflow recovery |
 | [Message Tree](./references/chat/message-tree.md) | Message-tree model for topic chat: adjacency list, virtual root, sibling groups, invariants, delete semantics |
 
 ### Command
@@ -118,7 +130,7 @@
 
 | Document | Description |
 |----------|-------------|
-| [Data System Reference](./references/data/README.md) | Entry point for Cherry Studio data systems - decision guide across BootConfig, Cache, Preference, DataApi, app_state |
+| [Data System Reference](./references/data/README.md) | Data domain contract — ownership across BootConfig, Cache, Preference, DataApi, and app_state, SQLite/boundary invariants, anti-patterns, and navigation |
 | [API Design Guidelines](./references/data/api-design-guidelines.md) | RESTful path, status code, Zod DTO, and scope/side-effect boundary rules for designing DataApi endpoints |
 | [Data API Type System](./references/data/api-types.md) | DataApi type system reference - request/response types, path resolution, pagination types, and error handling |
 | [App State System Overview](./references/data/app-state-overview.md) | app_state SQLite table for durable owner-private completion and reconciliation markers |
@@ -140,6 +152,7 @@
 | [Preference System Overview](./references/data/preference-overview.md) | Preference architecture - generated key schema, SQLite ownership, BootConfig routing, renderer cache, and cross-window sync |
 | [Preference Schema Guide](./references/data/preference-schema-guide.md) | How to add Preference keys through the data-classify generator without editing generated schemas |
 | [Preference Usage Guide](./references/data/preference-usage.md) | Current usePreference, useMultiplePreferences, and direct PreferenceService APIs |
+| [Data System Selection Guide](./references/data/system-selection-guide.md) | Decision flowchart, per-system usage examples, anti-patterns table, edge cases, and architecture overview for Cherry Studio data systems |
 | [Upgrading v1 Data](./references/data/v2-migration-guide.md) | Upgrade old profiles through a fixed migration-capable release before starting the current application |
 
 ### Diagnostics
@@ -166,13 +179,14 @@
 
 | Document | Description |
 |----------|-------------|
-| [Internationalization (i18n) Guide](./references/i18n/README.md) | i18n workflow covering locale catalogs, the en-us source of truth, automation scripts, and translation practices |
+| [Internationalization (i18n) Reference](./references/i18n/README.md) | Internationalization (i18n) domain contract — locale catalog ownership, flat-key & plural model, validation invariants, anti-patterns, and navigation |
+| [i18n Workflow and Tooling Guide](./references/i18n/workflow-and-tooling.md) | Detailed i18n developer workflow — i18n Ally setup, flat keys, static label maps, plural forms, unused-key cleanup, and PR translation prompt |
 
 ### IPC
 
 | Document | Description |
 |----------|-------------|
-| [IpcApi Reference](./references/ipc/README.md) | Entry point for IpcApi docs — subsystem boundary, naming quick reference, migration status, and doc navigation |
+| [IpcApi Reference](./references/ipc/README.md) | IpcApi domain contract — command-IPC ownership, route/event naming, security & routing invariants, anti-patterns, and navigation |
 | [IpcApi Migration Guide](./references/ipc/ipc-migration-guide.md) | Per-domain migration of legacy ipcMain and preload channels into IpcApi schemas, handlers, and renderer call sites |
 | [IpcApi Overview](./references/ipc/ipc-overview.md) | Why IpcApi is an independent RPC channel beside REST DataApi — layering, trust boundary, IpcContext, error model |
 | [IpcApi Schema Guide](./references/ipc/ipc-schema-guide.md) | Authoring IpcApi schemas — per-domain files, route and event naming rules, derived types, Oxlint key enforcement |
@@ -204,7 +218,7 @@
 
 | Document | Description |
 |----------|-------------|
-| [Lifecycle & Application Reference](./references/lifecycle/README.md) | Entry point for lifecycle docs — pattern decision table, doc navigation, and lifecycle vs direct-import singleton rules |
+| [Lifecycle & Application Reference](./references/lifecycle/README.md) | Lifecycle & Application domain contract — IoC container ownership, phased bootstrap model, shutdown/quit invariants, anti-patterns, and navigation |
 | [Application Overview](./references/lifecycle/application-overview.md) | How the Application orchestrator registers services, runs the three-phase bootstrap, and controls runtime shutdown |
 | [Lifecycle Decision Guide](./references/lifecycle/lifecycle-decision-guide.md) | Decision framework for whether a main-process service belongs in the lifecycle system or stays a plain singleton |
 | [Lifecycle Migration Guide](./references/lifecycle/lifecycle-migration-guide.md) | Converting legacy singleton, raw-new, and free-function services to lifecycle decorators and registry entries |
@@ -215,7 +229,8 @@
 
 | Document | Description |
 |----------|-------------|
-| [How to use the LoggerService](./references/logging/README.md) | How to log through the unified LoggerService in main and renderer, with levels, contexts, and env filtering |
+| [Logging & Error Reporting Reference](./references/logging/README.md) | Logging and error-reporting domain contract — ownership, FailureFacts/LogLevel model, compiled invariants, anti-patterns, and navigation |
+| [LoggerService Usage and Error Reporting Policy](./references/logging/usage-and-error-reporting.md) | Detailed LoggerService usage (main, renderer, workers, env filters, level guidelines) and Sentry error-reporting classification policy |
 
 ### Memory
 
@@ -276,7 +291,8 @@
 
 | Document | Description |
 |----------|-------------|
-| [Utility Process Reference](./references/utility-process/README.md) | Entry point for core/utilityProcess — what the layer owns, how a consumer declares and calls a utility process, and the boundaries lint enforces |
+| [Utility Process Reference](./references/utility-process/README.md) | Utility Process domain contract — ownership, error/cancellation model, compiled invariants, anti-patterns, and navigation |
+| [Utility Process Consumer Guide](./references/utility-process/consumer-guide.md) | Utility Process consumer guide — declaring definitions, writing entries, instances, recovery contract, maintenance, bounded streams, env, and lint boundary |
 | [Utility Process Future Work](./references/utility-process/utility-process-future.md) | What core/utilityProcess V1 leaves out on purpose, in what order it should land, and when a worker thread is the better answer |
 | [Utility Process Protocol & State Machine](./references/utility-process/utility-process-protocol.md) | Wire protocol, generation state machine, cancellation, circuit breaker, and the stop budget of core/utilityProcess |
 | [Testing Utility Processes](./references/utility-process/utility-process-testing.md) | How core/utilityProcess is verified — unit contracts against an in-memory adapter and the manual real-Electron smoke harness |
@@ -285,7 +301,8 @@
 
 | Document | Description |
 |----------|-------------|
-| [WindowManager Reference](./references/window-manager/README.md) | Entry point for WindowManager docs — configuration layers, bounds persistence, runtime setters, and doc navigation |
+| [WindowManager Reference](./references/window-manager/README.md) | WindowManager domain contract — ownership, lifecycle/configuration model, compiled invariants, anti-patterns, and navigation |
+| [WindowManager Configuration, Bounds, and Policies](./references/window-manager/configuration-and-policies.md) | WindowManager configuration layers, bounds persistence, main-window sizing, orthogonal pin/behavior setters, lifecycle choice, and anti-pattern matrix |
 | [WindowManager API Reference](./references/window-manager/window-manager-api-reference.md) | Full WindowManager method tables — open/close/create/destroy, window ops, queries, broadcast, pools, behavior setters |
 | [Window Migration Guide](./references/window-manager/window-manager-migration-guide.md) | Migrating direct BrowserWindow creation to WindowManager — WindowType enum, registry entry, and open/close call sites |
 | [WindowManager Overview](./references/window-manager/window-manager-overview.md) | WindowManager architecture — core type relationships, the three lifecycle modes, and the event timing contract |

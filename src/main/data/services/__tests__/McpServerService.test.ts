@@ -674,11 +674,37 @@ describe('McpServerService', () => {
       const created = mcpServerService.create(dto)
       const [batch] = mcpServerService.createMany([dto])
 
-      expect(mcpServerService.getById('orphan').isActive).toBe(false)
+      expect(mcpServerService.getById('orphan')).toMatchObject({ isActive: false, sourcePluginEnabled: false })
       expect(created.isActive).toBe(false)
       expect(batch.isActive).toBe(false)
       expect(mcpServerService.list({ isActive: true })).toMatchObject({ items: [], total: 0 })
       expect(mcpServerService.list({ isActive: false }).total).toBe(3)
+    })
+
+    it('projects the parent gate independently from a disabled child and standalone servers', async () => {
+      await seedServer({ id: 'managed', installSource: 'plugin' })
+      await seedServer({ id: 'standalone', name: 'standalone', isActive: true })
+      dbh.db.transaction((tx) => {
+        pluginInstallationService.upsertTx(tx, { id: 'demo', source: 'local', digest: 'digest-demo' })
+        pluginComponentService.upsertTx(tx, {
+          pluginId: 'demo',
+          kind: 'mcp',
+          componentKey: 'managed',
+          targetId: 'managed',
+          relativePath: '.'
+        })
+        pluginComponentService.setEnabledByTargetTx(tx, 'mcp', 'managed', false)
+      })
+      expect(mcpServerService.getById('managed')).toMatchObject({ isActive: false, sourcePluginEnabled: true })
+      dbh.db.transaction((tx) => pluginInstallationService.setInstallStateTx(tx, 'demo', 'installed-disabled'))
+      expect(mcpServerService.list({}).items.find((row) => row.id === 'managed')).toMatchObject({
+        isActive: false,
+        sourcePluginEnabled: false
+      })
+      dbh.db.transaction((tx) => pluginInstallationService.setInstallStateTx(tx, 'demo', 'installed-enabled'))
+      expect(mcpServerService.getById('managed')).toMatchObject({ isActive: false, sourcePluginEnabled: true })
+      expect(mcpServerService.getById('standalone').sourcePluginEnabled).toBeUndefined()
+      expect(mcpServerService.update('standalone', { isActive: false }).isActive).toBe(false)
     })
 
     it('should filter by type', async () => {
@@ -914,12 +940,13 @@ describe('McpServerService', () => {
       ).rejects.toThrow()
     })
 
-    it('strips sourcePluginId in service create, createMany, and update', () => {
+    it('strips plugin projection fields in service create, createMany, and update', () => {
       const created = mcpServerService.create({
         name: 'Direct Service Create',
         type: 'stdio',
         command: 'node',
-        sourcePluginId: 'acme-tools'
+        sourcePluginId: 'acme-tools',
+        sourcePluginEnabled: true
       } as never)
       expect(created.sourcePluginId).toBeUndefined()
 
@@ -928,14 +955,16 @@ describe('McpServerService', () => {
           name: 'Direct Service Batch',
           type: 'stdio',
           command: 'node',
-          sourcePluginId: 'acme-tools'
+          sourcePluginId: 'acme-tools',
+          sourcePluginEnabled: true
         } as never
       ])
       expect(batch[0].sourcePluginId).toBeUndefined()
 
       const updated = mcpServerService.update(created.id, {
         name: 'Direct Service Updated',
-        sourcePluginId: 'acme-tools'
+        sourcePluginId: 'acme-tools',
+        sourcePluginEnabled: true
       } as never)
       expect(updated.sourcePluginId).toBeUndefined()
 
