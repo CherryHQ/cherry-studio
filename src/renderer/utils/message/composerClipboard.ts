@@ -321,7 +321,9 @@ function sanitizeComposerClipboardToken(
 
   const description = readString(token.description)
   const sourceMessageId =
-    kind === 'quote' && (mode === 'write' || trustedPromptText) ? readString(token.sourceMessageId) : undefined
+    (kind === 'quote' || kind === 'reply') && (mode === 'write' || trustedPromptText)
+      ? readString(token.sourceMessageId)
+      : undefined
   const promptText = readString(token.promptText)
   const payload =
     kind === 'file'
@@ -398,7 +400,7 @@ export function createComposerClipboardFragment(segments: readonly ComposerClipb
 function getTokenFallbackText(
   token: Pick<ComposerClipboardSourceToken, 'id' | 'kind' | 'label' | 'description' | 'promptText'>
 ): string {
-  if (token.kind === 'quote') return token.promptText ?? token.description ?? token.label
+  if (token.kind === 'quote' || token.kind === 'reply') return token.promptText ?? token.description ?? token.label
   if (token.kind === 'promptVariable') return token.promptText ?? token.description ?? token.label
   if (token.kind === 'skill') {
     const marker = token.id.startsWith('skill:') ? token.id.slice('skill:'.length) : token.label

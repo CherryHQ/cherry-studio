@@ -2200,6 +2200,24 @@ export class AgentSessionService {
     return this.listIdsByAgentTx(application.get('DbService').getDb(), agentId)
   }
 
+  getAgentIdsByIds(ids: readonly string[]): Map<string, string> {
+    const uniqueIds = [...new Set(ids)]
+    if (uniqueIds.length === 0) return new Map()
+    const db = application.get('DbService').getDb()
+    const result = new Map<string, string>()
+    for (let i = 0; i < uniqueIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const chunk = uniqueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+      for (const row of db
+        .select({ id: sessionsTable.id, agentId: sessionsTable.agentId })
+        .from(sessionsTable)
+        .where(inArray(sessionsTable.id, chunk))
+        .all()) {
+        if (row.agentId) result.set(row.id, row.agentId)
+      }
+    }
+    return result
+  }
+
   /**
    * Root sessions on a system workspace. `sharedWithLiveSession` is true when
    * another live root session references the same workspace, which must then

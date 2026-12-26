@@ -390,7 +390,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [removeMcpServer, t, navigate])
 
   const onToggleActive = async (active: boolean) => {
-    if (!server) return
+    if (!server || server.sourcePluginEnabled === false) return
     if (isFormChanged && active) {
       await onSave()
       return
@@ -736,6 +736,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                 </Flex>
                 <Flex className="shrink-0 items-center">
                   <Switch
+                    disabled={server.sourcePluginEnabled === false}
                     checked={server.isActive}
                     key={server.id}
                     loading={loadingServer === server.id}

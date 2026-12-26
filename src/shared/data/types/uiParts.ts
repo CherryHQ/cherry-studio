@@ -331,6 +331,7 @@ export const ComposerMessageTokenKindSchema = z.enum([
   'knowledge',
   'reference',
   'quote',
+  'reply',
   'webviewAnnotation'
 ])
 

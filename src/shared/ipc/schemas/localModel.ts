@@ -1,7 +1,11 @@
 import * as z from 'zod'
 
 import { MODEL_TASK, objectValues } from '@cherrystudio/provider-registry'
-import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
+import {
+  localChatSettingsPatchSchema,
+  localChatSettingsSchema,
+  localMemoryModeSchema
+} from '@shared/data/presets/localLlm'
 import {
   isValidLocalModelBundleId,
   LOCAL_CHAT_MODEL_FITS,
@@ -28,7 +32,9 @@ import { defineRoute } from '../define'
 /** Input shared by routes that target one installable bundle. */
 const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid local model bundle id')
 const bundleInput = z.object({ id: bundleIdSchema })
+const runtimeInput = z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES) })
 
+const backend = z.enum(['metal', 'cpu', 'cuda', 'vulkan'])
 const chatRelease = z.object({
   runtimeVersion: z.string().optional(),
   releaseId: z.string(),
@@ -40,11 +46,14 @@ const chatRelease = z.object({
 
 const sessionInfo = z.object({
   engine: z.string().min(1),
-  backend: z.enum(['cpu', 'cuda', 'vulkan', 'metal']).optional(),
+  slots: z.int32().positive().optional(),
+  backend: backend.optional(),
   effectiveContextSize: z.int32().positive().optional(),
+  loadMs: z.number().nonnegative().optional(),
   gpuLayers: z.int32().nonnegative().optional(),
   placement: z.enum(['gpu', 'split']).optional(),
-  fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional()
+  fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional(),
+  pids: z.array(z.number().int().positive()).optional()
 })
 export type LocalSessionInfo = z.infer<typeof sessionInfo>
 
@@ -60,12 +69,30 @@ export const localModelRequestSchemas = {
       .nullable()
   }),
   'local_model.update_runtime': defineRoute({ input: bundleInput, output: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) }),
+  'local_model.update_shared_runtime': defineRoute({ input: runtimeInput, output: z.void() }),
+  'local_model.open_folder': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.open_runtime_folder': defineRoute({ input: runtimeInput, output: z.void() }),
+  'local_model.get_storage_info': defineRoute({
+    input: z.void(),
+    output: z.object({
+      modelsDir: z.string(),
+      modelsBytes: z.number().nonnegative(),
+      runtimesBytes: z.number().nonnegative(),
+      cacheBytes: z.number().nonnegative()
+    })
+  }),
+  'local_model.open_models_dir': defineRoute({ input: z.void(), output: z.void() }),
+  'local_model.clean_cache': defineRoute({
+    input: z.void(),
+    output: z.object({ freedBytes: z.number().nonnegative() })
+  }),
   'local_model.get_chat_settings': defineRoute({
     input: bundleInput,
     output: z.object({
       settings: localChatSettingsSchema,
       defaults: localChatSettingsSchema,
       maxContextSize: z.int32().positive(),
+      engine: chatRelease.shape.engine.optional(),
       effectiveContextSize: z.int32().positive().optional()
     })
   }),
@@ -73,12 +100,71 @@ export const localModelRequestSchemas = {
     input: bundleInput.extend({ settings: localChatSettingsPatchSchema }),
     output: z.void()
   }),
-  'local_model.get_available_memory': defineRoute({ input: z.void(), output: z.number().nonnegative() }),
+  'local_model.get_monitor': defineRoute({
+    input: z.void(),
+    output: z.object({
+      availableBytes: z.number().nonnegative(),
+      diskFreeBytes: z.number().nonnegative().optional(),
+      vramFreeBytes: z.number().nonnegative().optional(),
+      diskTotalBytes: z.number().nonnegative().optional(),
+      readBps: z.number().nonnegative().optional(),
+      writeBps: z.number().nonnegative().optional(),
+      cpuUser: z.number().min(0).max(100).optional(),
+      cpuSystem: z.number().min(0).max(100).optional(),
+      cores: z.number().optional(),
+      gpuBytes: z.number().nonnegative().optional(),
+      cpuTemp: z.number().optional(),
+      gpuTemp: z.number().optional(),
+      thermal: z.enum(['unknown', 'nominal', 'fair', 'serious', 'critical']).optional(),
+      cpu: z.number().min(0).max(100).optional(),
+      gpu: z.number().min(0).max(100).optional(),
+      npuPowerWatts: z.number().nonnegative().optional(),
+      npuReadBps: z.number().nonnegative().optional(),
+      npuWriteBps: z.number().nonnegative().optional(),
+      modelMetrics: z
+        .object({
+          modelId: z.string().optional(),
+          cpu: z.number().min(0).max(100).optional(),
+          gpu: z.number().min(0).max(100).optional(),
+          memoryBytes: z.number().nonnegative().optional()
+        })
+        .optional(),
+      recent: z.array(
+        z.object({
+          id: bundleIdSchema,
+          inputTokens: z.number().optional(),
+          outputTokens: z.number().nullable(),
+          timeFirstTokenMs: z.number().nullable(),
+          timeCompletionMs: z.number(),
+          contextSize: z.number()
+        })
+      )
+    })
+  }),
   'local_model.get_runtime_info': defineRoute({
     input: z.void(),
     output: z.object({
+      activeChat: z
+        .object({
+          modelId: bundleIdSchema,
+          engine: chatRelease.shape.engine,
+          backend,
+          slots: z.int32().positive(),
+          effectiveContextSize: z.number().positive().optional(),
+          gpuLayers: z.int32().nonnegative().optional(),
+          firstTokenMs: z.number().nonnegative().optional(),
+          tokensPerSecond: z.number().nonnegative().optional()
+        })
+        .optional(),
       onnxProvider: z.enum(['coreml', 'directml', 'cpu']),
-      runtimes: z.array(z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES), installed: z.boolean() }))
+      runtimes: z.array(
+        z.object({
+          id: z.enum(LOCAL_INFERENCE_RUNTIMES),
+          installed: z.boolean(),
+          version: z.string(),
+          availableVersion: z.string().optional()
+        })
+      )
     })
   }),
   // Everything installable, in catalog order. `task` is what the cards render
@@ -103,16 +189,27 @@ export const localModelRequestSchemas = {
         totalBytes: z.number(),
         availableBytes: z.number(),
         diskFreeBytes: z.number().optional(),
-        backends: z.array(z.enum(['metal', 'cpu', 'cuda', 'vulkan']))
+        backend,
+        /** Every chat backend for this platform; `notApplicable` ones cannot run on this machine. */
+        engines: z.array(
+          z.object({
+            backend,
+            status: z.enum(['active', 'available', 'notApplicable'])
+          })
+        ),
+        /** A GPU runtime failed to initialize and chat inference now runs on the CPU. */
+        fellBackToCpu: z.boolean()
       }),
       models: z.array(
         z.object({
           id: bundleIdSchema,
           task: z.enum(objectValues(MODEL_TASK)),
           weightBytes: z.number().optional(),
+          updateBytes: z.number().nonnegative().optional(),
           versions: z
             .object({
               runtimeUpdate: z.boolean().optional(),
+              runtimeUpdateVersion: z.string().optional(),
               installed: chatRelease.optional(),
               pending: chatRelease.optional(),
               available: chatRelease.optional()
@@ -125,7 +222,20 @@ export const localModelRequestSchemas = {
             .object({
               name: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
               summary: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              dimensions: z.number().int().positive().optional(),
+              sampleRate: z.number().int().positive().optional(),
+              nameKey: z.string().optional(),
+              logo: z.string().optional(),
+              engine: z.string().optional(),
               vendor: z.string().optional(),
+              modelId: z.string().optional(),
+              format: z.string().optional(),
+              adaptedBy: z.string().optional(),
+              modelScope: z.object({ repo: z.string(), revision: z.string() }).optional(),
+              repository: z.string().optional(),
+              revision: z.string().optional(),
+              license: z.string().optional(),
+              files: z.array(z.object({ relPath: z.string(), sizeBytes: z.number() })).optional(),
               quant: z.string().optional(),
               repoLinks: z.array(z.string()).optional()
             })
@@ -133,6 +243,11 @@ export const localModelRequestSchemas = {
           memory: z
             .object({
               bytes: z.number().optional(),
+              budgetBytes: z.number().optional(),
+              suggestedContextSize: z.number().optional(),
+              backend: backend.optional(),
+              mode: localMemoryModeSchema.optional(),
+              slots: z.int32().positive().optional(),
               pressure: z.boolean().optional(),
               contextSize: z.number().optional(),
               fit: z.enum(LOCAL_CHAT_MODEL_FITS)
@@ -148,6 +263,7 @@ export const localModelRequestSchemas = {
     input: bundleInput,
     output: z.object({
       status: z.enum(LOCAL_MODEL_STATUSES),
+      missingAccelerator: z.boolean().optional(),
       errorCode: z.enum(LOCAL_MODEL_ERROR_CODES).optional(),
       errorDetail: z
         .object({
@@ -168,7 +284,13 @@ export const localModelRequestSchemas = {
   }),
   // All coalesced callers receive the same terminal result; only genuine failures reject.
   'local_model.download': defineRoute({
-    input: bundleInput,
+    input: bundleInput.extend({
+      repairAccelerator: z.boolean().optional(),
+      releaseId: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional()
+    }),
     output: z.object({ result: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) })
   }),
   'local_model.cancel': defineRoute({ input: bundleInput, output: z.void() }),

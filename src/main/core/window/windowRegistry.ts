@@ -94,6 +94,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
         webSecurity: false,
         webviewTag: true,
         allowRunningInsecureContent: true,
+        // Keep unthrottled during cold start so hidden rAF ('painted') settles; MainWindowService enables throttling after first paint.
         backgroundThrottling: false
         // zoomFactor depends on PreferenceService → injected via args.options
       }
@@ -255,9 +256,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
         sandbox: false,
         webSecurity: false,
         webviewTag: true,
-        // REQUIRED: SubWindow hosts streaming LLM responses and WebSocket heartbeats;
-        // Chromium's background-tab throttling would freeze the UI for seconds after
-        // focus switches. Mirrors the Main window's choice above; do not remove.
+        // Keep unthrottled while hidden standby paints its initial frame; SubWindowService enables throttling on ready-to-show.
         backgroundThrottling: false
       }
     },

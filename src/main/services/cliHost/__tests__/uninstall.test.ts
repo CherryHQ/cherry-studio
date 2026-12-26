@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,6 +9,9 @@ import { application } from '@application'
 
 import { installBinaryAgent } from '../installBinary'
 import { ownsNpmExecutable, ownsUvExecutable, uninstallBinaryAgent } from '../uninstall'
+
+const body = '#!/bin/sh\necho hello\n'
+const sha256 = createHash('sha256').update(body).digest('hex')
 
 // Catch deleting a neighboring installation or following a replaced command outside its owner.
 describe('local agent uninstall ownership', () => {
@@ -20,7 +24,7 @@ describe('local agent uninstall ownership', () => {
     })
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('#!/bin/sh\necho hello\n'))
+      vi.fn(async () => new Response(body))
     )
   })
   afterEach(async () => {
@@ -34,7 +38,8 @@ describe('local agent uninstall ownership', () => {
         manager: 'binary',
         version: '1.0',
         archive: 'https://example.com/agent',
-        cmd: 'agent'
+        cmd: 'agent',
+        sha256
       },
       new AbortController().signal
     )
@@ -71,7 +76,8 @@ describe('local agent uninstall ownership', () => {
           manager: 'binary',
           version,
           archive: 'https://example.com/agent',
-          cmd: 'agent'
+          cmd: 'agent',
+          sha256
         },
         new AbortController().signal,
         entry
@@ -96,7 +102,8 @@ describe('local agent uninstall ownership', () => {
         manager: 'binary',
         version: '2.0',
         archive: 'https://example.com/agent',
-        cmd: 'agent'
+        cmd: 'agent',
+        sha256
       },
       new AbortController().signal,
       entry

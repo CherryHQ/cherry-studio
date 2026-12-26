@@ -701,7 +701,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'rate_limit'
   }
 
-  // oMLX and local runtimes (node-llama-cpp / llama.cpp) can fail when available VRAM or RAM is exhausted.
+  /**
+   * @quirk omlx-prefill-memory-safety-wording: oMLX memory-margin errors look like content blocks
+   * @why Upstream oMLX wording includes "safety", tripping content-policy classifiers if unmatched
+   * @revisit oMLX returns a distinct HTTP status or stops using "safety" in capacity diagnostics
+   */
   if (
     (status === undefined || status === 400) &&
     (msg.includes('omlx prefill memory guard rejected this prompt:') ||

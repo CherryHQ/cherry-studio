@@ -490,6 +490,11 @@ export class ApiGatewayService extends BaseService implements Activatable {
   private async startInternalGateway(): Promise<ApiGateway> {
     const { ApiGateway } = await import('./server')
     const endpoint = { host: INTERNAL_GATEWAY_HOST, port: 0 }
+    /**
+     * @quirk internal-gateway-eacces-bind: ephemeral loopback listen can fail EACCES on Windows
+     * @why OS port exclusions can refuse an OS-assigned port while another ephemeral bind succeeds
+     * @revisit Node/OS ephemeral port allocation stops handing out excluded loopback ports
+     */
     const gateway = await retry(
       async () => {
         const candidate = new ApiGateway(endpoint, 'internal')
@@ -604,6 +609,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   createAgentObjectTransports(input: {
+    agentContextId?: string
     cacheSessionId?: string
     sessionId: string
     replayRouteId?: string
@@ -628,6 +634,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
       requestHeaders: headers,
       agentContext: {
         agentSessionId: sessionId,
+        agentContextId: input.agentContextId,
         cacheSessionId: input.cacheSessionId,
         replayRouteId: input.replayRouteId,
         omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,

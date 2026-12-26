@@ -6,6 +6,12 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.10
+
+### Patch Changes
+
+- [#30172](https://github.com/CherryHQ/cherry-studio/pull/30172) [`841e25f`](https://github.com/CherryHQ/cherry-studio/commit/841e25f1bb89b5da395a64e7811fbee7df0639eb) Thanks [@1lck](https://github.com/1lck)! - Keep tool-output truncation from emitting half a surrogate pair.
+
 ## 2.6.9
 
 ### Patch Changes

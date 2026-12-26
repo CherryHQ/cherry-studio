@@ -445,10 +445,14 @@ confirmation. Active headless turns can call `agent_list`, `session_deliveries`,
 (outside `readonlyEventTurn`) `delegation_cancel`, while cross-session discovery,
 reads, renames, and new delegations stay marked `interactiveOnlyTools`.
 
+Native `read` also allows exact attachment files from the current user turn while
+that turn is active; the allowance expires with the turn and does not widen writes or
+unrelated outside reads.
+
 Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
 `autoApproveHeadlessTools` for their active headless turn. Pi can run native file
 edits within their allowed roots without a card (outside reads still require Auto or
-interactive approval). MCP tools use the same
+interactive approval, other than current-turn attachments). MCP tools use the same
 consent decision on authorized turns regardless of source. Tools with `autoApprove: false`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).

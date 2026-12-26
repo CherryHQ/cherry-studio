@@ -36,7 +36,7 @@ const ordinaryPart = (id: string): CherryMessagePart => ({
   input: {},
   output: 'Read complete'
 })
-const buttonName = '🔑 Model Provider ✓'
+const buttonName = 'Model Provider ✓'
 
 function setup(parts: CherryMessagePart[], live = false) {
   const navigateToRoute = vi.fn()

@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Действие выполнено",
   "changes.toast.pull_success": "Ветка обновлена",
   "common.cancel": "Отмена",
+  "common.clear": "Очистить",
   "common.loading": "Загрузка...",
   "panel.diff.title": "Изменения",
   "plugin.description": "Изолированные рабочие деревья Git и контекст веток для агентов",

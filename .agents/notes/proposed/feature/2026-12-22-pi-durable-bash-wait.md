@@ -10,7 +10,7 @@ A video encode can take 15 minutes. Today the desktop wrapper supplies `timeout:
 
 ## Proposal
 
-Change only desktop Pi Durable Bash calls that support managed background execution and expose the task controls. This narrows the [default shell timeout decision](../../implemented/bug-fix/2026-11-12-pi-shell-default-timeout.md) while preserving the [shared terminal contract](../architecture/2026-11-14-shared-agent-terminal.md). Keep existing behavior for sandboxed Bash, profiles without task controls, PowerShell, persistent terminals and other runtimes. Never leave the sandbox to continue a command.
+Change only desktop Pi Durable Bash calls that support managed background execution and expose the task controls. This narrows the [default shell timeout decision](../../archived/bug-fix/2026-11-12-pi-shell-default-timeout.md) while preserving the [shared terminal contract](../architecture/2026-11-14-shared-agent-terminal.md). Keep existing behavior for sandboxed Bash, profiles without task controls, PowerShell, persistent terminals and other runtimes. Never leave the sandbox to continue a command.
 
 ### Two clocks
 

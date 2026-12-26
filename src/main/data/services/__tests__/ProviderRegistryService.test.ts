@@ -719,6 +719,18 @@ describe('ProviderRegistryService', () => {
       expect(models[1].apiModelId).toBe('qwen1.5-1.8b-chat')
     })
 
+    it('treats Object.prototype-named id tokens as literal model name parts', () => {
+      setupRegistryData()
+
+      const [constructorModel, protoModel] = providerRegistryService.resolveModels('openai', [
+        'constructor-model',
+        '__proto__-v1'
+      ])
+
+      expect(constructorModel.name).toBe('Constructor Model')
+      expect(protoModel.name).toBe('__proto__ V1')
+    })
+
     it('does not infer controls when a preset model fails the reasoning membership gate', () => {
       mockReadModels.mockReturnValue({
         version: '1.0',

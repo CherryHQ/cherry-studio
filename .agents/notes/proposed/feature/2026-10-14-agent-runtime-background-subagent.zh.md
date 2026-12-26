@@ -89,7 +89,7 @@ Status: proposed
 
 ### 审批与 goal 协作
 
-宿主通过 `configure` 安装审批处理，并用子会话真实的 session 与 tool-call ID 标识请求。待审批时子会话仍为 `running`：父会话不读取子会话调用的任何信息（[从历史读取审批答复](../../implemented/bug-fix/2026-11-18-behavior-approval-history.md)）。应提供 `ToolApprovalEvent.sessionId`，因为不同会话的调用 ID 可能冲突。父会话审批 UI 必须在父会话空闲时仍可用，把反馈路由到请求子会话，并在父轮次结束后保留后台子会话的请求。拒绝只影响该工具调用；无人值守时使用宿主的 unavailable/拒绝路径。批准委派不等于批准子会话的所有工具。
+宿主通过 `configure` 安装审批处理，并用子会话真实的 session 与 tool-call ID 标识请求。待审批时子会话仍为 `running`：父会话不读取子会话调用的任何信息（[从历史读取审批答复](../../archived/bug-fix/2026-11-18-behavior-approval-history.md)）。应提供 `ToolApprovalEvent.sessionId`，因为不同会话的调用 ID 可能冲突。父会话审批 UI 必须在父会话空闲时仍可用，把反馈路由到请求子会话，并在父轮次结束后保留后台子会话的请求。拒绝只影响该工具调用；无人值守时使用宿主的 unavailable/拒绝路径。批准委派不等于批准子会话的所有工具。
 
 后台子会话的审批交给用户，这是其他产品试过别的做法之后都落到的方案（见 Alternatives considered）。请求显示在父会话中，标明是哪个子会话在请求，该子会话同时等待；每条请求对应一个子会话、逐条确认，不提供一次批准多条。拒绝只拒那一次调用，子会话收到原因后继续。父模型看不到子会话正在等审批；人会在父会话里看到请求，无人值守的运行会直接拦下调用而不是等待。goal 运行期间，子会话的审批照常等用户处理；goal 不会自动拒绝或放行它。
 
@@ -155,4 +155,4 @@ active 且已武装的 goal 用完预算后，拒绝新的后台派出和续接�
 
 列出的 `gateway*.test.ts` 位于 `src/main/ai/runtime/pi/`，包测试位于 `packages/agent-runtime-pi/tests/`。这些测试通过测试提供商和受控时序覆盖原生 Pi 与 Cherry 模型 binding。接入 README明确说明桌面连接仍使用原有路径。源码覆盖、真实提供商验收、Electron 行为和打包加载属于不同证据层级，见 [harness 证据](../testing/2026-10-17-agent-harness-evidence.md)。本次文档迁移未重跑这些执行测试。
 
-[Agent 行为包](../architecture/2026-10-18-agent-behavior-package.md)部分取代本文：去掉前台转后台（AC4），后台用量改为发生即计入而不是送达时计一次（AC11）。其余内容在行为包的后续 PR 更新之前保持有效。
+[Agent 行为包](../../rejected/architecture/2026-10-18-agent-behavior-package.md)部分取代本文：去掉前台转后台（AC4），后台用量改为发生即计入而不是送达时计一次（AC11）。其余内容在行为包的后续 PR 更新之前保持有效。

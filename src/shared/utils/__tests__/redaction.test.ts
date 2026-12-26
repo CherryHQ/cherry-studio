@@ -146,6 +146,15 @@ describe('redactDeep', () => {
     const out = redactDeep({ code: 'print("hi")' }) as Record<string, string>
     expect(out.code).toBe('print("hi")')
   })
+
+  it('keeps surrogate pairs intact when truncating a long string', () => {
+    const prefix = 'a'.repeat(299)
+    const out = redactDeep({ value: `${prefix}😀tail` }) as Record<string, string>
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+    expect(loneSurrogate.test(out.value)).toBe(false)
+    expect(out.value).toBe(`${prefix}…<6 more>`)
+  })
 })
 
 describe('redactServerKey (issue #18648)', () => {

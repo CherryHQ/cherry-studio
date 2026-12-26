@@ -61,7 +61,7 @@ before output: Chat Completions retries with `role: 'system'` (`systemMessageMod
 (`systemMessageMode: 'remove'`) and mid-turn text reminders as user content.
 When an endpoint's `dialect.developerRole` is disabled (or absent on a custom
 provider), Cherry avoids emitting `role: 'developer'` on the first request. See
-[the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
+[the gateway's instruction placement rules](../api-gateway/protocol-and-lifecycle.md#streaming-response-commitment).
 
 ```text
 AiService.streamText/generateText
@@ -201,7 +201,7 @@ when the user turned retry off. Same-model retry keeps the user's setting; with
 zero retries the wrapper builds no same-model retry at all. Caller-owned
 requests arrive with a real model. Agent steps are routed in the gateway or in
 Pi's model binding; see
-[Cherry Cloud Auto for Agent sessions](../api-gateway/README.md#cherry-cloud-auto-for-agent-sessions).
+[Cherry Cloud Auto for Agent sessions](../api-gateway/protocol-and-lifecycle.md#cherry-cloud-auto-for-agent-sessions).
 
 Routing sizes the turn from its messages, prompt and system prompt (the
 assistant's prompt when the request sends none). A request without an output

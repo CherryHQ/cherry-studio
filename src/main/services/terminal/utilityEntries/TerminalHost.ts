@@ -510,8 +510,9 @@ export class TerminalHost {
     )
   }
 
-  private async engine(): Promise<GhosttyRuntime> {
-    return (this.runtime ??= (async () => {
+  private engine(): Promise<GhosttyRuntime> {
+    if (this.runtime) return this.runtime
+    const pending = (async () => {
       const directory = this.init.ghosttyDirectory
       const { ghosttyRevision, sha256 } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')) as {
         ghosttyRevision: string
@@ -532,7 +533,12 @@ export class TerminalHost {
         revision: ghosttyRevision,
         onLog: (message) => this.logger.debug(message)
       })
-    })())
+    })()
+    this.runtime = pending
+    void pending.catch(() => {
+      if (this.runtime === pending) this.runtime = undefined
+    })
+    return pending
   }
 
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
