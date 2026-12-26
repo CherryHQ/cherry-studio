@@ -469,6 +469,13 @@
       "when": 1798105414017,
       "tag": "0066_agent_session_message_pos_index",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1798122304158,
+      "tag": "0067_paired_device_custom_name",
+      "breakpoints": true
     }
   ],
   "version": "7"
