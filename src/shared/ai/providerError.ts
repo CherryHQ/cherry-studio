@@ -131,6 +131,22 @@ function pickCurrentErrorFields(entry: Record<string, unknown> | null): Record<s
   return Object.keys(picked).length > 0 ? picked : undefined
 }
 
+// Generic and transport codes must not expose validation text like "Invalid parameter: timeout" to classification.
+const SSE_STRUCTURED_CODE_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCategory>([
+  'auth',
+  'permission',
+  'region',
+  'model',
+  'quota',
+  'rate_limit',
+  'context_length',
+  'prefill_memory',
+  'payload',
+  'content',
+  'server',
+  'deprecated'
+])
+
 function parseProviderJson(value: string): unknown {
   const prefix = DATA_OBJECT_PREFIX.exec(value)
   if (!prefix) return JSON.parse(value)
@@ -153,7 +169,9 @@ function parseProviderJson(value: string): unknown {
     ...(pickedError ? { error: pickedError } : {}),
     ...(pickedDetail ? { detail: pickedDetail } : {})
   }
-  return isDashScopeModerationError(JSON.stringify(currentFields).toLowerCase()) ? parsed : null
+  if (isDashScopeModerationError(JSON.stringify(currentFields).toLowerCase())) return parsed
+  const codes = extractStructuredErrorCodes(parsed)
+  return codes && SSE_STRUCTURED_CODE_CATEGORIES.has(classifyErrorCategory({ codes })) ? parsed : null
 }
 
 function providerPayloadFields(value: object) {
@@ -206,6 +224,20 @@ function payloadText(value: unknown, decodeDepth = 0): string {
   )
 }
 
+function extractStructuredErrorCodes(value: object): string {
+  const { payload, error, detail, detailError } = providerPayloadFields(value)
+  return [payload, error, detail, detailError]
+    .flatMap((entry) => {
+      if (!entry || Array.isArray(entry)) return []
+      return [entry.code, entry.type].filter(
+        (code): code is string => typeof code === 'string' && code.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+      )
+    })
+    .map((code) => code.trim())
+    .filter(Boolean)
+    .join('\n')
+}
+
 function providerErrorCodes(value: unknown, decodeDepth = 0): string {
   if (typeof value === 'string') {
     if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
@@ -216,19 +248,9 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
     }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
-  const { payload, error, detail, detailError, messages } = providerPayloadFields(value)
+  const { messages } = providerPayloadFields(value)
   const nestedCodes = messages.map((candidate) => providerErrorCodes(framedMessagePayload(candidate), decodeDepth))
-  return [payload, error, detail, detailError]
-    .flatMap((entry) => {
-      if (!entry || Array.isArray(entry)) return []
-      return [entry.code, entry.type].filter(
-        (code): code is string => typeof code === 'string' && code.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH
-      )
-    })
-    .map((code) => code.trim())
-    .concat(nestedCodes)
-    .filter(Boolean)
-    .join('\n')
+  return [extractStructuredErrorCodes(value), ...nestedCodes].filter(Boolean).join('\n')
 }
 
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /

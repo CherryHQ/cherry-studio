@@ -537,6 +537,53 @@ describe('response processing diagnostics', () => {
       }
     )
 
+    const rateCode = 'rate_limit_exceeded'
+    const limitedFrame = `data: ${JSON.stringify({
+      error: { code: rateCode, message: 'Try later.' },
+      previousAttempt: { code, message: 'private history' }
+    })}`
+
+    it.each([
+      ['response body', { responseBody: limitedFrame }],
+      ['DONE suffix', { responseBody: limitedFrame + '\r\n\r\ndata: [DONE]' }],
+      ['nested message', { responseBody: JSON.stringify({ error: { message: limitedFrame } }) }],
+      ['SDK message', { message: limitedFrame }],
+      [
+        'type only',
+        {
+          responseBody: `data: ${JSON.stringify({ error: { type: rateCode }, previousAttempt: { message: sentence } })}`
+        }
+      ],
+      ['no history', { responseBody: `data: ${JSON.stringify({ code: rateCode })}` }],
+      [
+        'other history',
+        {
+          responseBody: `data: ${JSON.stringify({ detail: { error: { code: rateCode } }, previousAttempt: { code: 'invalid_api_key' } })}`
+        }
+      ],
+      [
+        'private container',
+        { responseBody: `data: ${JSON.stringify({ error: { code: rateCode, message: '{"prompt":"private"}' } })}` }
+      ],
+      [
+        'credentials',
+        {
+          responseBody: `data: ${JSON.stringify({ error: { code: rateCode, message: 'Try later. Bearer secret-token' } })}`
+        }
+      ]
+    ] as const)('preserves current SSE rate limits through execution failure (%s)', (_name, input) => {
+      const error = wrapper({ message: 'Bad Request', statusCode: 400, ...input })
+      const serialized = serializeNestedProviderError(error) as SerializedError
+      expect(serialized).toMatchObject({
+        providerErrorCategory: 'rate_limit',
+        providerErrorCodeCategory: 'rate_limit',
+        responseBody: null,
+        data: null
+      })
+      expect(toExecutionFailure(serialized, 'dashscope::qwen').failure.reasonCode).toBe('rate_limit')
+      expect(JSON.stringify(serialized)).not.toMatch(/private|secret-token|data_inspection_failed/)
+    })
+
     it('recognizes a moderation frame carried only by the SDK message', () => {
       const message = `data: ${JSON.stringify({ error: { type: code, message: 'Request declined.' } })}\r\n\r\ndata: [DONE]`
       expect(serializeNestedProviderError(wrapper({ message, statusCode: 400 }))).toMatchObject({
@@ -550,6 +597,27 @@ describe('response processing diagnostics', () => {
     })
 
     it.each([
+      [
+        `data: ${JSON.stringify({
+          error: { type: 'invalid_request_error', code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+          previousAttempt: { code }
+        })}`,
+        'Bad Request',
+        'bad_request'
+      ],
+      [
+        `data: ${JSON.stringify({
+          error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+          previousAttempt: { code: rateCode }
+        })}`,
+        'Bad Request',
+        'bad_request'
+      ],
+      [
+        `data: ${JSON.stringify({ error: { code, message: sentence }, previousAttempt: { code: rateCode } })}`,
+        sentence,
+        'content'
+      ],
       [body, sentence, 'content'],
       [frame, sentence, 'content'],
       [

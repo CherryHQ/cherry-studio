@@ -1699,6 +1699,29 @@ required service tier.`
       expect(screen.queryByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
     })
 
+    it.each(['Chat', 'Work'] as const)(
+      'shows current SSE rate limit guidance after a moderated attempt in %s',
+      (source) => {
+        mocks.language = 'en-US'
+        mocks.translations = new Map(Object.entries(enUS))
+        const frame = {
+          error: { code: 'rate_limit_exceeded', message: 'Try later.' },
+          previousAttempt: { code: 'data_inspection_failed' }
+        }
+        renderRejection(`data: ${JSON.stringify(frame)}\r\n\r\ndata: [DONE]`, source)
+
+        expect(screen.getByText(enUS['error.diagnosis.rate_limit'])).toBeVisible()
+        for (const key of [
+          'error.diagnosis.bad_request',
+          'error.diagnosis.content',
+          'error.diagnosis.network',
+          'error.http.400'
+        ] as const) {
+          expect(screen.queryByText(enUS[key], { exact: false })).not.toBeInTheDocument()
+        }
+      }
+    )
+
     it('keeps settings recovery for a non-moderation frame ending in DONE', () => {
       renderRejection('data: {"error":{"message":"Invalid parameter: timeout"}}\r\n\r\ndata: [DONE]', 'Chat')
 
