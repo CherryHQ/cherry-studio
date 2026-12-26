@@ -22,6 +22,39 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships Veselo AI as a keyed aggregator with chat, embeddings and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('veselo')
+
+    expect(provider).toMatchObject({
+      name: 'Veselo AI',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://veselo.ai/v1',
+          modelsApiUrls: { default: 'https://veselo.ai/v1/models' }
+        },
+        'openai-embeddings': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://veselo.ai/v1'
+        },
+        'anthropic-messages': {
+          adapterFamily: 'anthropic',
+          baseUrl: 'https://veselo.ai'
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://veselo.ai/developer',
+          docs: 'https://veselo.ai/docs',
+          models: 'https://veselo.ai/models',
+          official: 'https://veselo.ai'
+        }
+      }
+    })
+  })
+
   it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('amd-tokenlab')

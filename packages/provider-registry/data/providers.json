@@ -3107,7 +3107,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Veselo AI - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://veselo.ai"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://veselo.ai/v1",
+          "modelsApiUrls": {
+            "default": "https://veselo.ai/v1/models"
+          }
+        },
+        "openai-embeddings": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://veselo.ai/v1"
+        }
+      },
+      "id": "veselo",
+      "metadata": {
+        "website": {
+          "apiKey": "https://veselo.ai/developer",
+          "docs": "https://veselo.ai/docs",
+          "models": "https://veselo.ai/models",
+          "official": "https://veselo.ai"
+        }
+      },
+      "name": "Veselo AI"
     }
   ],
-  "version": "58f620cbc1caf47f"
+  "version": "bdb92c782af662df"
 }
