@@ -1877,6 +1877,26 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
+  it('shows Work prompt usage-policy rejection as content instead of a generic unknown error', () => {
+    const providerMessage =
+      'Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://example.invalid/policy'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
+    mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
+
+    const error = serializeError(new Error(providerMessage))
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.content'], { exact: true })).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: true })).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.unknown'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.bad_request'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it.each([
     ['invalid_value', 'Inappropriate input/output rejected for security reasons'],
     ['invalid_parameter', 'Input text data may contain inappropriate content.']

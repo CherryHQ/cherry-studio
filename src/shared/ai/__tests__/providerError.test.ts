@@ -487,6 +487,98 @@ describe('SenseNova security rejection', () => {
   })
 })
 
+describe('prompt usage-policy rejection', () => {
+  const providerMessage =
+    'Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://example.invalid/policy'
+
+  it('maps a status-less Work runtime prompt-policy rejection to content_filter', () => {
+    const failure = toExecutionFailure(
+      {
+        name: 'Error',
+        message: providerMessage,
+        stack: null
+      },
+      'custom-provider::gpt-6.3-astra'
+    )
+    expect(failure).toMatchObject({
+      retryable: false,
+      failure: { reasonCode: 'content_filter' }
+    })
+  })
+
+  it('serializes a 400 payload with prompt usage-policy rejection as content', () => {
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://api.example.invalid/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({
+        error: { message: providerMessage, type: 'invalid_request_error' }
+      }),
+      isRetryable: false
+    })
+    const serialized = serializeNestedProviderError(error)
+    expect(serialized).toMatchObject({
+      message: providerMessage,
+      statusCode: 400,
+      providerErrorCategory: 'content'
+    })
+    const failure = toExecutionFailure(serialized as SerializedError, 'custom-provider::model')
+    expect(failure).toMatchObject({
+      retryable: false,
+      failure: { reasonCode: 'content_filter', context: { statusCode: 400 } }
+    })
+  })
+
+  it('keeps an ordinary request-validation error and a quoted echo as bad_request', () => {
+    const validationDiagnostic = 'Invalid prompt: prompt must be a non-empty string'
+    const validationSerialized = serializeNestedProviderError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://api.example.invalid/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({
+          error: { message: validationDiagnostic, type: 'invalid_request_error' }
+        }),
+        isRetryable: false
+      })
+    )
+    expect(validationSerialized).toMatchObject({
+      message: validationDiagnostic,
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+
+    const quotedDiagnostic =
+      'Invalid value for \'prompt\': "your prompt was flagged as potentially violating our usage policy"'
+    const quotedSerialized = serializeNestedProviderError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://api.example.invalid/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({
+          error: {
+            message: quotedDiagnostic,
+            type: 'invalid_request_error',
+            param: 'prompt',
+            code: 'invalid_value'
+          }
+        }),
+        isRetryable: false
+      })
+    )
+    expect(quotedSerialized).toMatchObject({
+      message: quotedDiagnostic,
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+    const quotedFailure = toExecutionFailure(quotedSerialized as SerializedError, 'custom-provider::model')
+    expect(quotedFailure.failure?.reasonCode).not.toBe('content_filter')
+  })
+})
+
 // These cases catch payload echoes and false diagnoses before evidence is discarded.
 describe('response processing diagnostics', () => {
   const sentinel = 'SENTINEL_PAYLOAD_9f3'

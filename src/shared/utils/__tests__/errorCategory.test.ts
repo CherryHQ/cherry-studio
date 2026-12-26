@@ -425,6 +425,31 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     expect(classifyErrorCategory({ text: 'rejected for security reasons', status: 400 })).toBe('bad_request')
   })
 
+  const promptUsagePolicyRejection =
+    'Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://example.invalid/policy'
+  const promptUsagePolicyRecordedPayload = `HTTP 400 {"error":{"message":"${promptUsagePolicyRejection}","type":"invalid_request_error"}}`
+
+  it.each([
+    promptUsagePolicyRejection,
+    `Error: ${promptUsagePolicyRejection}`,
+    'INVALID PROMPT: YOUR PROMPT WAS FLAGGED AS POTENTIALLY VIOLATING OUR USAGE POLICY.',
+    'Prompt was flagged as violating the usage policy.',
+    promptUsagePolicyRecordedPayload
+  ])('diagnoses prompt usage-policy rejection wording: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it.each([
+    'Invalid prompt: prompt must be a non-empty string',
+    'Invalid prompt: unknown parameter usage_policy',
+    "Your Cherry AI account has been suspended for violating the usage policy, so you can't sign in or use plan models.",
+    'Invalid value for \'prompt\': "your prompt was flagged as potentially violating our usage policy"'
+  ])('does not infer content from non-moderation prompt or usage-policy wording: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
   it.each([
     ['content filtering service timeout', 'network'],
     ['MCP server content filter failed to initialize', 'mcp'],
