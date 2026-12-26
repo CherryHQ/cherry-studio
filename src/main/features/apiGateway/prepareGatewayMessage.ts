@@ -15,6 +15,7 @@ import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { isCodexProviderId } from '@shared/data/presets/codex'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { parseGatewayModelAddress } from '@shared/utils/apiGateway'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
 import { readClaudeCodeReplay, saveClaudeCodeReplay } from './claudeCodeReplay'
@@ -265,8 +266,12 @@ export async function prepareGatewayMessage(
     ...(Object.keys(providerOptions).length > 0 ? { providerOptions } : {})
   }
 
+  // Echo the provider segment the client actually requested (readable slug or
+  // legacy raw id) with the canonical model id, so response objects correlate
+  // with the requested/listed address instead of switching to the raw id.
+  const requestedSegment = parseGatewayModelAddress(modelAddress)?.providerSegment
   const adapterOptions: StreamAdapterOptions = {
-    model: `${provider.id}:${modelId}`,
+    model: requestedSegment ? `${requestedSegment}:${modelId}` : `${provider.id}:${modelId}`,
     includeUsage:
       inputFormat === 'openai' &&
       'stream_options' in params &&

@@ -50,6 +50,7 @@ import type {
 import { DEFAULT_PROVIDER_SETTINGS } from '@shared/data/types/provider'
 import { ProviderBillingSchema } from '@shared/data/types/providerBilling'
 import { maskApiKey } from '@shared/utils/api'
+import { GATEWAY_PROVIDER_SLUG_SEPARATOR } from '@shared/utils/apiGateway'
 import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { isRetiredProvider } from '../retiredProviders'
@@ -403,6 +404,28 @@ class ProviderService {
     return providers
   }
 
+  /**
+   * Narrow id/name/preset projection of every available provider, without
+   * runtime hydration. Gateway slug allocation needs exactly these fields
+   * for the full (including disabled) provider population on every request.
+   */
+  listProviderIdentities(): Array<{ id: string; name: string; presetProviderId?: string }> {
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select({
+        providerId: userProviderTable.providerId,
+        presetProviderId: userProviderTable.presetProviderId,
+        name: userProviderTable.name
+      })
+      .from(userProviderTable)
+      .all()
+
+    return rows
+      .filter((row) => isProviderIdentityAvailable(row))
+      .map((row) => ({ id: row.providerId, name: row.name, presetProviderId: row.presetProviderId ?? undefined }))
+  }
+
   /** Return matching provider IDs available to desktop callers. */
   listAvailableProviderIds(providerIds?: Iterable<string>): Set<string> {
     const ids = providerIds ? [...new Set(providerIds)] : undefined
@@ -500,6 +523,15 @@ class ProviderService {
     if (dto.providerSettings?.billing) ProviderBillingSchema.parse(dto.providerSettings.billing)
     if (isRetiredProvider(dto.providerId, dto.presetProviderId)) {
       throw DataApiErrorFactory.invalidOperation(`create provider ${dto.providerId}`, 'provider is retired')
+    }
+    // `~` separates the name from the owner suffix in readable gateway slugs;
+    // a raw id containing it could claim (and silently take over) an address
+    // the gateway already advertised for another provider.
+    if (dto.providerId.includes(GATEWAY_PROVIDER_SLUG_SEPARATOR)) {
+      throw DataApiErrorFactory.invalidOperation(
+        `create provider ${dto.providerId}`,
+        'provider id must not contain "~" (reserved for API gateway readable slugs)'
+      )
     }
     assertManagedCherryProviderMutationAllowed(dto.providerId, `create provider ${dto.providerId}`)
 

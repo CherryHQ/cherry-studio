@@ -29,7 +29,11 @@ import {
 } from '@shared/types/codeCli'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { ManagedToolStatus, ManagedToolStatusState } from '@shared/types/managedTool'
-import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import {
+  buildGatewayProviderSlugMap,
+  formatGatewayModelId,
+  getGatewayLegacyProviderSegment
+} from '@shared/utils/apiGateway'
 import { isNonChatModel } from '@shared/utils/model'
 import { isLoginBasedProvider, resolveEndpointDialect } from '@shared/utils/provider'
 import { redactLiteral, redactSecretText } from '@shared/utils/redaction'
@@ -276,6 +280,13 @@ export class DeepSeekHarnessService extends BaseService {
         ...(sessionId && { agentSessionId: sessionId })
       })
       try {
+        // DSH-internal catalog entries use each model's `legacyId` (the
+        // rename-invariant address, same form as `target.modelId` above),
+        // not the readable address advertised at `/v1/models`: a session
+        // launched before a provider rename keeps sending launch-time ids,
+        // and live model switching exact-matches against this catalog.
+        const gatewayCatalog =
+          (options?.includeCatalog ?? plugin === 'acp') ? await getGatewayModelCatalog() : undefined
         const patch = await renderDeepSeekHarnessGatewayPatch(
           AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config')),
           {
@@ -291,7 +302,7 @@ export class DeepSeekHarnessService extends BaseService {
           },
           plugin,
           LAUNCH_GATEWAY_CREDENTIAL_REF,
-          (options?.includeCatalog ?? plugin === 'acp') ? await getGatewayModelCatalog() : undefined,
+          gatewayCatalog?.map((entry) => ({ ...entry, apiModel: { ...entry.apiModel, id: entry.legacyId } })),
           { replaceRouteModels: options?.includeCatalog === false }
         )
         const patchPath = path.join(dir, 'gateway.patch.yml')
@@ -509,7 +520,23 @@ export class DeepSeekHarnessService extends BaseService {
 
   private resolveGatewayTarget(uniqueModelId: UniqueModelId): GatewayTarget {
     const { providerId, modelId, model } = this.resolveModel(uniqueModelId)
-    return { model, modelId: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
+    // DSH-internal addresses (launch native model, credential scope, patch
+    // catalog, live-switch target) use the legacy rename-invariant segment
+    // — the same form as the catalog `legacyId`s written in
+    // `prepareGatewayLaunch` — never the readable slug: a provider rename
+    // must not strand a running session on an address the gateway no longer
+    // advertises, nor miss the live-switch exact match and force a rebuild.
+    // The readable address remains the external `/v1/models` spelling.
+    let segment: string
+    try {
+      segment = getGatewayLegacyProviderSegment(
+        providerId,
+        buildGatewayProviderSlugMap(providerService.listProviderIdentities())
+      )
+    } catch {
+      segment = providerId
+    }
+    return { model, modelId: formatGatewayModelId(segment, model.apiModelId ?? modelId) }
   }
 
   private async resolveProjection(input: DeepSeekHarnessStartInput): Promise<DeepSeekHarnessProjection> {

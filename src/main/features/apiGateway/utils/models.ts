@@ -6,7 +6,14 @@ import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { isManagedCherryAiDefaultModel, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import {
+  buildGatewayProviderSlugMap,
+  findGatewayProviderIdByReadableSegmentOwner,
+  formatGatewayModelId,
+  getGatewayLegacyProviderSegment,
+  isGatewayReadableProviderSegment,
+  parseGatewayModelAddress
+} from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isPublicGatewayRoutableModel, stripClaudeContextMarker } from '@shared/utils/model'
 import { isAgentOnlyProvider, isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
 
@@ -78,6 +85,25 @@ function getAvailableProviders(): Provider[] {
   }
 }
 
+type GatewaySlugIdentity = { id: string; name?: string | null; presetProviderId?: string | null }
+
+/**
+ * Every stored provider identity for slug allocation (including disabled
+ * ones), via the narrow projection — no per-provider runtime hydration. The
+ * catalog lists only enabled providers, but the slug map must be built from
+ * the same population the resolver uses, or a disabled provider still
+ * occupies its slug at resolve time and the advertised address points at
+ * the wrong owner.
+ */
+function getSlugIdentities(fallback: GatewaySlugIdentity[]): GatewaySlugIdentity[] {
+  try {
+    return providerService.listProviderIdentities()
+  } catch (error) {
+    logger.error('Failed to list providers for slug allocation', error as Error)
+    return fallback
+  }
+}
+
 /** All enabled models across enabled providers, via `ModelService`. */
 async function listAllAvailableModels(providers?: Provider[]): Promise<Model[]> {
   try {
@@ -113,15 +139,90 @@ export function gatewayAddressForUniqueModelId(uniqueModelId: UniqueModelId): st
 
 /**
  * Project a data-layer `Model` into the OpenAI `/v1/models` entry shape. The `id` is
- * the gateway-addressable `"providerId:apiModelId"`.
+ * the human-readable gateway address `"providerSlug:apiModelId"` — the slug is the
+ * stable provider id for registry providers and `slugifiedName~ownerId` (reserved
+ * `~` separator, see `@shared/utils/apiGateway`) for opaque UUID (manually added)
+ * providers, so third-party pickers never show a raw UUID. A generated slug
+ * never contains `:` or `@`, so no hostname leaks into the id through the
+ * slug (stable registry ids pass through verbatim as before). `owned_by`
+ * stays the provider display name for clients that render it.
  */
-function transformModelToOpenAi(model: Model, provider?: Provider): ApiModel {
+function transformModelToOpenAi(model: Model, provider?: Provider, slugMap?: Map<string, string>): ApiModel {
   const apiModelId = model.apiModelId ?? parseUniqueModelId(model.id).modelId
+  const slug = slugMap?.get(model.providerId) ?? model.providerId
   return {
-    id: formatGatewayModelId(model.providerId, apiModelId),
+    id: formatGatewayModelId(slug, apiModelId),
     object: 'model',
     created: Math.floor(Date.now() / 1000),
     owned_by: model.ownedBy || provider?.name || model.providerId
+  }
+}
+
+/** Legacy opaque address (`providerId:apiModelId`) for a catalog model, if addressable. */
+function legacyModelAddress(model: Model, apiModelId: string): string | undefined {
+  try {
+    return formatGatewayModelId(model.providerId, apiModelId)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Look up a readable slug in the map built from every stored provider identity.
+ * The allocated slug owner always wins: allocation guarantees an allocated
+ * slug is the segment its owner advertises (and never another provider's raw
+ * id), so a restored raw-id claimant that legitimately holds its segment in
+ * the map keeps routing to itself. Only when no provider allocates the
+ * segment does the owner-suffix fallback apply — a spelling saved before
+ * its owner was renamed, whose name prefix is now stale, including a
+ * collision-suffixed variant (`<base>-2`) the owner advertised before the
+ * rename freed it, while the base is still a current raw id (see
+ * `findGatewayProviderIdByReadableSegmentOwner`, which refuses prefixes
+ * slug generation could never emit, matches suffixes case-exactly, and
+ * never hands a suffixed segment whose base no current provider owns to
+ * the suffix owner — a deleted claimant's address must fail, not switch).
+ */
+function resolveProviderBySlug(providerSegment: string): Provider | undefined {
+  let slugMap: Map<string, string>
+  try {
+    slugMap = buildGatewayProviderSlugMap(providerService.listProviderIdentities())
+  } catch {
+    return undefined
+  }
+  const ownerId =
+    [...slugMap].find(([, slug]) => slug === providerSegment)?.[0] ??
+    findGatewayProviderIdByReadableSegmentOwner(providerSegment, slugMap.keys())
+  if (!ownerId) return undefined
+  try {
+    return providerService.getByProviderId(ownerId)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Resolve a provider segment (raw id or readable slug) to its real provider record.
+ * Marked segments (readable slugs, identified by the reserved `~` separator)
+ * resolve ONLY through the slug map — the single allocation authority —
+ * plus its owner-suffix fallback for a stale name prefix after a rename.
+ * An exact-lookup fallthrough would bypass the map's claim decisions
+ * whenever the map misses (e.g. the identity projection failed), letting a
+ * raw provider id equal to a readable slug win a segment the map never
+ * assigned to it. Unmarked segments keep exact lookup first and fall back
+ * to the map.
+ */
+function resolveProviderBySegment(providerSegment: string): Provider {
+  if (isGatewayReadableProviderSegment(providerSegment)) {
+    const bySlug = resolveProviderBySlug(providerSegment)
+    if (bySlug) return bySlug
+    throw gatewayModelError(`Model "${providerSegment}" is not available through the API gateway`, 400)
+  }
+  try {
+    return providerService.getByProviderId(providerSegment)
+  } catch {
+    const bySlug = resolveProviderBySlug(providerSegment)
+    if (bySlug) return bySlug
+    throw gatewayModelError(`Model "${providerSegment}" is not available through the API gateway`, 400)
   }
 }
 
@@ -139,27 +240,31 @@ export async function assertGatewayModelAccess(target: ResolvedGatewayModelAddre
   }
 }
 
-/** Resolve an enabled gateway model by its `providerId:apiModelId` address. */
+/** Resolve an enabled gateway model by its `provider segment:apiModelId` address (raw id or readable slug). */
 export async function resolveGatewayModelAddress(
   modelAddress: string,
   internal = false
 ): Promise<ResolvedGatewayModelAddress> {
-  const sepIdx = modelAddress.indexOf(':')
-  if (sepIdx <= 0 || sepIdx >= modelAddress.length - 1) {
+  const parsed = parseGatewayModelAddress(modelAddress)
+  if (!parsed) {
     throw gatewayModelError(`Invalid model format: "${modelAddress}". Expected "providerId:apiModelId".`, 400)
   }
 
-  const providerId = modelAddress.slice(0, sepIdx)
-  const apiModelId = modelAddress.slice(sepIdx + 1)
-  if (isManagedCherryAiDefaultModel(providerId, apiModelId)) {
+  const { providerSegment, apiModelId } = parsed
+  if (isManagedCherryAiDefaultModel(providerSegment, apiModelId)) {
     throw gatewayModelError('CherryAI managed default model is not available through the API gateway', 400)
   }
 
   let provider: Provider
   try {
-    provider = providerService.getByProviderId(providerId)
-  } catch {
+    provider = resolveProviderBySegment(providerSegment)
+  } catch (error) {
+    if (error instanceof OAuthAuthenticationRequiredError) throw error
     throw gatewayModelError(`Model "${modelAddress}" is not available through the API gateway`, 400)
+  }
+  const providerId = provider.id
+  if (isManagedCherryAiDefaultModel(providerId, apiModelId)) {
+    throw gatewayModelError('CherryAI managed default model is not available through the API gateway', 400)
   }
   if (isExternalCliProvider(provider)) {
     throw gatewayModelError(`Model "${modelAddress}" is not available through the API gateway`, 400)
@@ -195,16 +300,22 @@ export async function resolveGatewayModelAddress(
   return { providerId, apiModelId: match.id, uniqueModelId: match.candidate.id, provider, model: match.candidate }
 }
 
-export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string; model: Model }[]> {
+export async function getGatewayModelCatalog(): Promise<
+  { apiModel: ApiModel; name: string; model: Model; legacyId: string }[]
+> {
   try {
     const providers = getAvailableProviders()
     const gatewayCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
       ? await getGatewayCherryCloudModelIds()
       : null
     const models = await listAllAvailableModels(providers)
+    const slugMap = buildGatewayProviderSlugMap(getSlugIdentities(providers))
 
-    // Deduplicate by the gateway-addressable id ("providerId:apiModelId").
-    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string; model: Model }>()
+    // Deduplicate by the human-readable gateway id ("providerSlug:apiModelId").
+    // The legacy opaque address ("providerId:apiModelId") stays routable as an
+    // alias (see resolveGatewayModelAddress) and is exposed as `legacyId` so the
+    // UI can still find a model from a previously copied id.
+    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string; model: Model; legacyId: string }>()
     for (const model of models) {
       const provider = providers.find((p) => p.id === model.providerId)
       // External-CLI providers carry no app-side credentials and cannot be proxied.
@@ -220,9 +331,28 @@ export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; na
         continue
       }
 
-      const apiModel = transformModelToOpenAi(model, provider)
+      const apiModelId = model.apiModelId ?? parseUniqueModelId(model.id).modelId
+      let apiModel: ApiModel
+      try {
+        apiModel = transformModelToOpenAi(model, provider, slugMap)
+      } catch {
+        // Un-addressable (e.g. provider id containing `:` or the managed
+        // CherryAI default): skip it but keep every other valid model.
+        continue
+      }
+      // In a restored pre-validation database a claimant's raw id can equal
+      // another provider's readable slug; that legacy address then resolves
+      // to the slug owner, not this model, so expose the readable address.
+      // `getGatewayLegacyProviderSegment` is the single rule for when the
+      // raw segment still identifies this provider (shared with internal
+      // consumers such as DeepSeek Harness session addressing).
+      const advertisedSegment = slugMap.get(model.providerId) ?? model.providerId
+      const legacyId =
+        getGatewayLegacyProviderSegment(model.providerId, slugMap) === advertisedSegment
+          ? apiModel.id
+          : (legacyModelAddress(model, apiModelId) ?? apiModel.id)
       if (!uniqueModels.has(apiModel.id)) {
-        uniqueModels.set(apiModel.id, { apiModel, name: model.name, model })
+        uniqueModels.set(apiModel.id, { apiModel, name: model.name, model, legacyId })
       }
     }
 

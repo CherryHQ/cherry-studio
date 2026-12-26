@@ -51,7 +51,8 @@ vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.providerGet,
     getApiKeys: mocks.providerGetApiKeys,
-    list: mocks.providerList
+    list: mocks.providerList,
+    listProviderIdentities: mocks.providerList
   }
 }))
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGet, list: mocks.modelList } }))
@@ -649,6 +650,44 @@ describe('DeepSeekHarnessService', () => {
       } finally {
         await launch?.gateway?.dispose()
       }
+    })
+  })
+
+  // Fault evidence: a DSH session is long-lived, so its launch address, patch
+  // catalog ids and credential scope must not embed the provider's mutable
+  // display name. With the readable slug they did, renaming the provider
+  // (`Work` → `Studio`) left the running session sending an address the
+  // resolver no longer advertised. DSH-internal addresses use the legacy
+  // (rename-invariant) form; the external gateway listing stays readable.
+  it('launches a UUID provider session under the rename-invariant legacy address, matching its patch catalog', async () => {
+    await withGatewayHome(async ({ home }) => {
+      const uuidProviderId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+      const uuidProvider = { ...provider, id: uuidProviderId, name: 'Work' }
+      const uuidModel = {
+        ...model,
+        id: `${uuidProviderId}::claude-sonnet`,
+        providerId: uuidProviderId
+      }
+      mocks.providerGet.mockReturnValue(uuidProvider)
+      mocks.providerList.mockReturnValue([uuidProvider])
+      mocks.modelGet.mockReturnValue(uuidModel)
+      mocks.modelList.mockReturnValue([uuidModel])
+      const service = new DeepSeekHarnessService()
+      await service.selectGatewayModel(uuidModel.id as typeof startInput.uniqueModelId)
+      const launch = await service.prepareAgent('rename-session')
+      try {
+        const legacyAddress = `${uuidProviderId}:claude-sonnet`
+        expect(launch?.nativeModel).toBe(JSON.stringify([route, legacyAddress]))
+        expect(mocks.gatewayCreateScoped.mock.lastCall?.[0]).toMatchObject({ model: legacyAddress })
+        const [, llm] = parse(await readFile(launch!.gateway!.patchPath, 'utf8'))
+        expect(llm.config.providers[route].models.map((entry: { id: string }) => entry.id)).toEqual(
+          expect.arrayContaining([legacyAddress])
+        )
+        expect(await readFile(launch!.gateway!.patchPath, 'utf8')).not.toContain('work~fae1d752')
+      } finally {
+        await launch?.gateway?.dispose()
+      }
+      expect(await readFile(path.join(home, 'cordis.patch.yml'), 'utf8')).toBe(USER_PROFILE)
     })
   })
 

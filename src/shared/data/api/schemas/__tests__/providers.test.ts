@@ -4,6 +4,21 @@ import { CreateProviderSchema, UpdateProviderSchema } from '../providers'
 
 const FILE_ID = '019606a0-0000-7000-8000-0000000000aa'
 
+describe('Provider DTO providerId validation', () => {
+  it('rejects a provider id containing "~" — reserved as the readable gateway slug separator', () => {
+    expect(
+      CreateProviderSchema.safeParse({
+        providerId: 'work~fae1d7524c88412092424968c74847b2',
+        name: 'Claimant'
+      }).success
+    ).toBe(false)
+  })
+
+  it('accepts an ordinary provider id', () => {
+    expect(CreateProviderSchema.safeParse({ providerId: 'work-relay', name: 'Work Relay' }).success).toBe(true)
+  })
+})
+
 describe('Provider DTO logo validation', () => {
   it('accepts a preset-key logo on create', () => {
     expect(
