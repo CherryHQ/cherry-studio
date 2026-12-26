@@ -6059,9 +6059,10 @@ export function createGhCliGitHubAdapter(
           shouldUsePersisted: (raw) => !cursor && isValidPersistedRepoListSnapshot(raw, targetHost, reposRoot),
           shouldPersist: () => !cursor,
           onCommit: (entry, flight) => {
-            if (entry.viewerLogin) {
-              flight.syncAuthIdentity(targetHost, entry.viewerLogin, true)
+            if (entry.viewerLogin && !flight.syncAuthIdentity(targetHost, entry.viewerLogin, true)) {
+              return
             }
+            persistedOriginRepoListKeys.delete(cacheKey)
           },
           onError: (err, flight) => {
             const code = err instanceof PluginError ? err.code : undefined
@@ -6082,8 +6083,6 @@ export function createGhCliGitHubAdapter(
         if (!lastAuthIdentityByHost.has(targetHost) && cached.viewerLogin) {
           hydrateAuthIdentity(targetHost, cached.viewerLogin)
         }
-      } else if (source === 'loader') {
-        persistedOriginRepoListKeys.delete(cacheKey)
       }
 
       return formatRepoListResponse(cached, source === 'persist' || persistedOriginRepoListKeys.has(cacheKey))

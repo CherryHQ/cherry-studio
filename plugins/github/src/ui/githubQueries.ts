@@ -36,12 +36,15 @@ export const GITHUB_PR_EVENTS = [
   githubEvents.tokens['github.auth.changed']
 ] as const
 
+// `vcsTargetBranchChangedEvent` is handled via a dedicated workspace-scoped forced refresh below
+// so an ordinary revalidation never races or supersedes the forced target-branch read.
 export const GITHUB_WORKSPACE_EVENTS = [
   githubEvents.tokens['github.pr.updated'],
   githubEvents.tokens['github.pr.merged'],
-  githubEvents.tokens['github.auth.changed'],
-  vcsTargetBranchChangedEvent
+  githubEvents.tokens['github.auth.changed']
 ] as const
+
+const pendingVcsTargetRefreshes = new Set<string>()
 
 export function workspaceStatusQueryKey(workspacePath: string | null | undefined, sessionId?: string | null): string {
   return `workspace-status:${workspacePath ?? ''}\u0000${sessionId ?? ''}`
@@ -113,10 +116,16 @@ export function useWorkspaceGitHubStatusQuery(
     })
   }, [enabled, refresh, workspacePath])
 
-  // Server workspace cache key excludes target branch; force-bypass it when VCS changes target branch.
+  // Server workspace cache key excludes target branch; force-bypass it once across all slots sharing this query key.
   usePluginEvent(vcsTargetBranchChangedEvent, (payload) => {
     if (!enabled || !workspacePath) return
     if (payload?.workspacePath && payload.workspacePath !== workspacePath) return
+    const queryKey = workspaceStatusQueryKey(workspacePath, sessionId)
+    if (pendingVcsTargetRefreshes.has(queryKey)) return
+    pendingVcsTargetRefreshes.add(queryKey)
+    queueMicrotask(() => {
+      pendingVcsTargetRefreshes.delete(queryKey)
+    })
     void refresh({ force: true })
   })
 
@@ -212,7 +221,10 @@ export function pullRequestDetailQueryKey(target: PullRequestDetailQueryTarget |
   if (target.mode === 'repo') {
     return `pr-detail:repo:${(target.host ?? '').toLowerCase()}\u0000${target.owner.toLowerCase()}/${target.repo.toLowerCase()}#${target.number}`
   }
-  return `pr-detail:ws:${target.workspacePath}\u0000${target.sessionId ?? ''}\u0000${target.number}`
+  const repoScope = target.expectedRepo
+    ? `${(target.expectedRepo.host ?? '').toLowerCase()}\u0000${target.expectedRepo.owner.toLowerCase()}/${target.expectedRepo.repo.toLowerCase()}`
+    : ''
+  return `pr-detail:ws:${target.workspacePath}\u0000${target.sessionId ?? ''}\u0000${repoScope}\u0000${target.number}`
 }
 
 export function usePullRequestDetailQuery(

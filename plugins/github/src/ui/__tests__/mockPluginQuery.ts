@@ -109,11 +109,12 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
   const optionsRef = useRef(options)
   optionsRef.current = options
 
-  useSyncExternalStore(
+  const generation = useSyncExternalStore(
     subscribeStore,
-    () => snapshotVersion,
-    () => snapshotVersion
+    () => `${snapshotVersion}:${storeGeneration}`,
+    () => `${snapshotVersion}:${storeGeneration}`
   )
+  const currentGen = Number(generation.split(':')[1])
 
   const runFetch = useCallback(
     async (force: boolean): Promise<T | undefined> => {
@@ -187,7 +188,7 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
         entry.isFetching = false
       }
     }
-  }, [enabled, key, runFetch, staleTimeMs])
+  }, [currentGen, enabled, key, runFetch, staleTimeMs])
 
   const eventsKey = (options.events ?? []).map((t) => `${t.pluginId}:${t.event}`).join('\u0001')
   useEffect(() => {
@@ -202,8 +203,14 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
         set = new Set()
         eventListeners.set(k, set)
       }
-      // Match production useHostPluginQuery: ordinary event invalidation revalidates without forcing.
-      const handler = () => void runFetch(false)
+      // Match production PluginQueryHostManager.scheduleEventRevalidate: queue ordinary async mutation.
+      const handler = () => {
+        queueMicrotask(() => {
+          const current = entries.get(key)
+          if (!current || current.activeCount === 0) return
+          void runFetch(false)
+        })
+      }
       set.add(handler)
       let tracked = eventToQueryKeys.get(k)
       if (!tracked) {
