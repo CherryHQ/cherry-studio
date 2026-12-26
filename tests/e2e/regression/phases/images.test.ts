@@ -122,7 +122,7 @@ test(...caseDefinition('MP-91'), async ({ mainWindow: page }, testInfo) => {
     await screenshot('MP-91 template inserted and editable')
     await editor.fill(original)
     await expect(editor).toHaveText(original)
-    await view.locator('[data-selector-shell-root="true"] > button').first().click()
+    await view.locator('[data-selector-root="true"] > button').first().click()
     await selectVisibleModel(page, modelId, providerId)
     await view.getByRole('button', { name: /^Settings(:|$)/ }).click()
     const panel = page.locator('[data-slot="popover-content"]:visible')
