@@ -6915,6 +6915,7 @@
   "settings.prompts.errors.reorderFailed": "Không thể sắp xếp lại các lời nhắc",
   "settings.prompts.errors.unbindFailed": "Không thể gỡ liên kết lời nhắc",
   "settings.prompts.errors.updateFailed": "Không thể cập nhật lời nhắc",
+  "settings.prompts.globalSection": "Prompt toàn cục",
   "settings.prompts.manageGlobal": "Quản lý prompt toàn cục",
   "settings.prompts.noPrompts": "Không có lời nhắc",
   "settings.prompts.reorder": "Kéo {{title}} để sắp xếp lại",

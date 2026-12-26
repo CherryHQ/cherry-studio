@@ -19,6 +19,7 @@ import type { AgentDetail } from '@renderer/types/resourceCatalog'
 import { checkEntityImageSize, prepareEntityImageBytes } from '@renderer/utils/image'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import type { Assistant } from '@shared/data/types/assistant'
+import type { Prompt } from '@shared/data/types/prompt'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 vi.mock('@renderer/utils/image', () => ({ checkEntityImageSize: vi.fn(() => null), prepareEntityImageBytes: vi.fn() }))
@@ -40,6 +41,7 @@ const {
   applyReorderedListMock,
   createGroupMock,
   fetchGenerateMock,
+  globalPromptsState,
   invalidateCacheMock,
   installedSkillsState,
   ipcRequestMock,
@@ -57,6 +59,7 @@ const {
   applyReorderedListMock: vi.fn(),
   createGroupMock: vi.fn(),
   fetchGenerateMock: vi.fn(),
+  globalPromptsState: { current: [] as Prompt[] },
   invalidateCacheMock: vi.fn(),
   installedSkillsState: {
     current: {
@@ -114,6 +117,16 @@ const DEFAULT_PROMPT_MODEL = vi.hoisted(
       providerId: 'openai'
     }) as const
 )
+
+const GLOBAL_PROMPT: Prompt = {
+  id: '018f8f16-3540-7cc2-b3cc-11ef1e3f35ac',
+  title: 'Global prompt',
+  content: 'Available everywhere',
+  visibility: 'global',
+  orderKey: 'a0',
+  createdAt: '2024-01-01T00:00:00.000Z',
+  updatedAt: '2024-01-01T00:00:00.000Z'
+}
 
 const POLISH_PROMPT_BUTTON = 'Polish prompt · GPT-4o'
 const GENERATE_PROMPT_BUTTON = 'Generate prompt · GPT-4o'
@@ -659,6 +672,7 @@ beforeEach(() => {
   mcpStatusState.current = {
     'mcp-1': { state: 'connected', lastCheckedAt: 1 }
   }
+  globalPromptsState.current = []
   useQueryMock.mockImplementation((path: string) => {
     if (path.startsWith('/models/')) {
       const id = path.slice('/models/'.length)
@@ -701,6 +715,9 @@ beforeEach(() => {
         },
         isLoading: false
       }
+    }
+    if (path === '/prompts') {
+      return { data: globalPromptsState.current, error: undefined, isLoading: false, refetch: vi.fn() }
     }
     if (path === '/agent-channels') {
       return { data: [], isLoading: false, refetch: vi.fn(), mutate: vi.fn() }
@@ -1388,6 +1405,25 @@ describe('edit dialogs', () => {
     )
   })
 
+  it('lists inherited global prompts read-only on the Agent prompt page', () => {
+    globalPromptsState.current = [GLOBAL_PROMPT]
+    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="prompt" />)
+
+    expect(screen.getByText('settings.prompts.globalSection')).toBeInTheDocument()
+    expect(screen.getByText('Global prompt')).toBeInTheDocument()
+    expect(screen.getByText('settings.prompts.visibility.global.badge')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /reorder Global prompt/i })).not.toBeInTheDocument()
+
+    // Opening a prompt block sub-page hides the section so it cannot squeeze the fill editor.
+    fireEvent.click(screen.getByRole('button', { name: 'library.config.agent.prompt.block.instructions' }))
+    expect(screen.queryByText('settings.prompts.globalSection')).not.toBeInTheDocument()
+    expect(screen.queryByText('Global prompt')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('settings.prompts.globalSection')).toBeInTheDocument()
+    expect(screen.getByText('Global prompt')).toBeInTheDocument()
+  })
+
   it('saves the Claude Code native prompt switch independently of the Agent prompt', async () => {
     vi.useFakeTimers()
     render(
@@ -1925,6 +1961,82 @@ describe('edit dialogs', () => {
     fireEvent.click(undoButton)
 
     expect(screen.getByLabelText('Prompt editor')).toHaveValue('Original prompt')
+  })
+
+  it('lists inherited global prompts read-only on the prompt page', () => {
+    globalPromptsState.current = [GLOBAL_PROMPT]
+    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} initialTab="prompt" />)
+
+    expect(screen.getByText('settings.prompts.globalSection')).toBeInTheDocument()
+    expect(screen.getByText('Global prompt')).toBeInTheDocument()
+    expect(screen.getByText('settings.prompts.visibility.global.badge')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /reorder Global prompt/i })).not.toBeInTheDocument()
+  })
+
+  it('closes the assistant edit dialog before opening global prompt management on the next frame', async () => {
+    globalPromptsState.current = [GLOBAL_PROMPT]
+    function Host() {
+      const [open, setOpen] = useState(true)
+      const [target, setTarget] = useState<Assistant | null>(ASSISTANT)
+
+      const handleOpenChange = (nextOpen: boolean) => {
+        setOpen(nextOpen)
+        if (!nextOpen) setTarget(null)
+      }
+
+      return <AssistantEditDialog open={open} resource={target} onOpenChange={handleOpenChange} initialTab="prompt" />
+    }
+
+    render(<Host />)
+    const frames = mockDeferredAnimationFrames()
+
+    fireEvent.click(screen.getByRole('button', { name: /Manage Global Prompts/ }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(openSettingsTabMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(frames.pendingCount()).toBeGreaterThan(0)
+    frames.flushAllFrames()
+
+    expect(openSettingsTabMock).toHaveBeenCalledTimes(1)
+    expect(openSettingsTabMock).toHaveBeenCalledWith('/settings/prompts')
+    frames.restore()
+  })
+
+  it('closes the agent edit dialog before opening global prompt management on the next frame', async () => {
+    globalPromptsState.current = [GLOBAL_PROMPT]
+    function Host() {
+      const [open, setOpen] = useState(true)
+      const [target, setTarget] = useState<AgentDetail | null>(AGENT)
+
+      const handleOpenChange = (nextOpen: boolean) => {
+        setOpen(nextOpen)
+        if (!nextOpen) setTarget(null)
+      }
+
+      return <AgentEditDialog open={open} resource={target} onOpenChange={handleOpenChange} initialTab="prompt" />
+    }
+
+    render(<Host />)
+    const frames = mockDeferredAnimationFrames()
+
+    fireEvent.click(screen.getByRole('button', { name: /Manage Global Prompts/ }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(openSettingsTabMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(frames.pendingCount()).toBeGreaterThan(0)
+    frames.flushAllFrames()
+
+    expect(openSettingsTabMock).toHaveBeenCalledTimes(1)
+    expect(openSettingsTabMock).toHaveBeenCalledWith('/settings/prompts')
+    frames.restore()
   })
 
   it('generates an assistant prompt from its name when the prompt is blank', async () => {

@@ -6915,6 +6915,7 @@
   "settings.prompts.errors.reorderFailed": "เรียงลำดับพรอมต์ไม่สำเร็จ",
   "settings.prompts.errors.unbindFailed": "เลิกผูกพรอมต์ไม่สำเร็จ",
   "settings.prompts.errors.updateFailed": "อัปเดตพรอมต์ไม่สำเร็จ",
+  "settings.prompts.globalSection": "พรอมต์ทั่วโลก",
   "settings.prompts.manageGlobal": "จัดการพรอมต์ทั่วโลก",
   "settings.prompts.noPrompts": "ไม่มีพรอมต์",
   "settings.prompts.reorder": "ลากเพื่อเรียงลำดับ {{title}} ใหม่",

@@ -6916,6 +6916,7 @@
   "settings.prompts.errors.reorderFailed": "Impossibile riordinare i prompt",
   "settings.prompts.errors.unbindFailed": "Impossibile scollegare il prompt",
   "settings.prompts.errors.updateFailed": "Impossibile aggiornare il prompt",
+  "settings.prompts.globalSection": "Prompt globali",
   "settings.prompts.manageGlobal": "Gestisci i prompt globali",
   "settings.prompts.noPrompts": "Nessun prompt",
   "settings.prompts.reorder": "Trascina per riordinare {{title}}",

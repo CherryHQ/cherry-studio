@@ -6916,6 +6916,7 @@
   "settings.prompts.errors.reorderFailed": "Échec du réordonnancement des invites",
   "settings.prompts.errors.unbindFailed": "Échec de la dissociation du prompt",
   "settings.prompts.errors.updateFailed": "Échec de la mise à jour de l'invite",
+  "settings.prompts.globalSection": "Prompts globaux",
   "settings.prompts.manageGlobal": "Gérer les prompts globaux",
   "settings.prompts.noPrompts": "Aucun prompt",
   "settings.prompts.reorder": "Faites glisser {{title}} pour le réorganiser",

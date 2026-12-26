@@ -6915,6 +6915,7 @@
   "settings.prompts.errors.reorderFailed": "プロンプトの並び替えに失敗しました",
   "settings.prompts.errors.unbindFailed": "プロンプトの関連付け解除に失敗しました",
   "settings.prompts.errors.updateFailed": "プロンプトの更新に失敗しました",
+  "settings.prompts.globalSection": "グローバルプロンプト",
   "settings.prompts.manageGlobal": "グローバルプロンプトを管理",
   "settings.prompts.noPrompts": "プロンプトはありません",
   "settings.prompts.reorder": "{{title}} をドラッグして並べ替え",

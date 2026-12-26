@@ -20,6 +20,7 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
 import { getAgentAvatarFromConfiguration, getPermissionModeCards } from '@renderer/utils/agent'
@@ -59,6 +60,7 @@ import {
   type ModelLabels,
   useDebouncedAutoSave
 } from '../components/EditDialogShared'
+import { GlobalPromptsSection } from '../components/GlobalPromptsSection'
 import { KnowledgeCapabilityList } from '../components/KnowledgeCapabilityList'
 import { McpCapabilityList } from '../components/McpCapabilityList'
 import { ReplyLanguageSelect } from '../components/ReplyLanguageSelect'
@@ -651,6 +653,13 @@ function AgentEditDialogContent({
             languageMode: values.languageMode,
             languageCustom: values.languageCustom
           }}
+        />
+      ) : null}
+      {open && page === 'prompt' && !promptSection ? (
+        <GlobalPromptsSection
+          enabled
+          className="mt-5"
+          onManageGlobal={() => closeBeforeAction(() => openSettingsTab('/settings/prompts'))}
         />
       ) : null}
       {page === 'tools' ? (

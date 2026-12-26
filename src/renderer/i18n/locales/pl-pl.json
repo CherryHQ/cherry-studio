@@ -7023,6 +7023,7 @@
   "settings.prompts.errors.reorderFailed": "Nie udało się zmienić kolejności promptów",
   "settings.prompts.errors.unbindFailed": "Nie udało się odpiąć promptu",
   "settings.prompts.errors.updateFailed": "Nie udało się zaktualizować promptu",
+  "settings.prompts.globalSection": "Prompty globalne",
   "settings.prompts.manageGlobal": "Zarządzaj promptami globalnymi",
   "settings.prompts.noPrompts": "Brak promptów",
   "settings.prompts.reorder": "Przeciągnij, aby zmienić kolejność {{title}}",

@@ -6915,6 +6915,7 @@
   "settings.prompts.errors.reorderFailed": "İstemler yeniden sıralanamadı",
   "settings.prompts.errors.unbindFailed": "İstem bağlantısı kaldırılamadı",
   "settings.prompts.errors.updateFailed": "İstem güncellenemedi",
+  "settings.prompts.globalSection": "Genel istemler",
   "settings.prompts.manageGlobal": "Genel İstemleri Yönet",
   "settings.prompts.noPrompts": "İstem yok",
   "settings.prompts.reorder": "{{title}} öğesini yeniden sıralamak için sürükleyin",

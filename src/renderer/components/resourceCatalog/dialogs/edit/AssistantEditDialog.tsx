@@ -29,6 +29,7 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { usePromptProcessor } from '@renderer/hooks/usePromptProcessor'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { MCP_MODE_OPTIONS, RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT } from '@renderer/utils/resourceCatalog'
 import {
@@ -68,6 +69,7 @@ import {
   setFormValues,
   useDebouncedAutoSave
 } from '../components/EditDialogShared'
+import { GlobalPromptsSection } from '../components/GlobalPromptsSection'
 import { GroupSelector } from '../components/GroupSelector'
 import { KnowledgeCapabilityList } from '../components/KnowledgeCapabilityList'
 import { McpCapabilityList } from '../components/McpCapabilityList'
@@ -462,6 +464,7 @@ function AssistantEditDialogContent({
           resource={resource}
           modelName={modelLabels.modelId}
           portalContainer={dialogContentElement}
+          onManageGlobal={() => closeBeforeAction(() => openSettingsTab('/settings/prompts'))}
         />
       ) : null}
       {page === 'knowledge' ? (
@@ -507,13 +510,15 @@ function AssistantPromptField({
   form,
   resource,
   modelName,
-  portalContainer
+  portalContainer,
+  onManageGlobal
 }: {
   visible: boolean
   form: UseFormReturn<AssistantEditFormValues>
   resource: AssistantEditDialogResource
   modelName: string | null
   portalContainer: HTMLElement | null
+  onManageGlobal?: () => void
 }) {
   const { t } = useTranslation()
   const [resetPreviewKey, setResetPreviewKey] = useState(0)
@@ -544,31 +549,34 @@ function AssistantPromptField({
   if (!visible) return null
 
   return (
-    <FormField
-      control={form.control}
-      name="prompt"
-      render={({ field }) => (
-        <PromptEditorField
-          label={
-            <FieldLabelWithHelp
-              label={t('library.config.prompt.label')}
-              helpTrigger={<PromptVariablesPopover portalContainer={portalContainer} />}
-              formLabel={false}
-            />
-          }
-          value={field.value}
-          onChange={handlePromptChange}
-          placeholder={t('library.config.prompt.placeholder')}
-          previewValue={processedPrompt || prompt}
-          resetPreviewKey={resetPreviewKey}
-          actions={promptActions}
-          fill
-          minHeight={EDIT_DIALOG_PROMPT_MIN_HEIGHT}
-          maxHeight={EDIT_DIALOG_PROMPT_MAX_HEIGHT}
-          disabled={polishing}
-        />
-      )}
-    />
+    <div className="flex min-h-0 flex-1 flex-col gap-5">
+      <FormField
+        control={form.control}
+        name="prompt"
+        render={({ field }) => (
+          <PromptEditorField
+            label={
+              <FieldLabelWithHelp
+                label={t('library.config.prompt.label')}
+                helpTrigger={<PromptVariablesPopover portalContainer={portalContainer} />}
+                formLabel={false}
+              />
+            }
+            value={field.value}
+            onChange={handlePromptChange}
+            placeholder={t('library.config.prompt.placeholder')}
+            previewValue={processedPrompt || prompt}
+            resetPreviewKey={resetPreviewKey}
+            actions={promptActions}
+            fill
+            minHeight={EDIT_DIALOG_PROMPT_MIN_HEIGHT}
+            maxHeight={EDIT_DIALOG_PROMPT_MAX_HEIGHT}
+            disabled={polishing}
+          />
+        )}
+      />
+      <GlobalPromptsSection enabled={visible} onManageGlobal={onManageGlobal} />
+    </div>
   )
 }
 

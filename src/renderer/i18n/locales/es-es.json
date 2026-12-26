@@ -6916,6 +6916,7 @@
   "settings.prompts.errors.reorderFailed": "Error al reordenar los prompts",
   "settings.prompts.errors.unbindFailed": "No se pudo desvincular el prompt",
   "settings.prompts.errors.updateFailed": "Error al actualizar el aviso",
+  "settings.prompts.globalSection": "Prompts globales",
   "settings.prompts.manageGlobal": "Gestionar prompts globales",
   "settings.prompts.noPrompts": "No hay prompts",
   "settings.prompts.reorder": "Arrastra {{title}} para reordenarlo",

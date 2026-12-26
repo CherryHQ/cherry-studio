@@ -6915,6 +6915,7 @@
   "settings.prompts.errors.reorderFailed": "Failed to reorder prompts",
   "settings.prompts.errors.unbindFailed": "Failed to unlink prompt",
   "settings.prompts.errors.updateFailed": "Failed to update prompt",
+  "settings.prompts.globalSection": "Global prompts",
   "settings.prompts.manageGlobal": "Manage Global Prompts",
   "settings.prompts.noPrompts": "No prompts",
   "settings.prompts.reorder": "Drag to reorder {{title}}",

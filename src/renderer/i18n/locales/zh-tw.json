@@ -6915,6 +6915,7 @@
   "settings.prompts.errors.reorderFailed": "調整提示詞順序失敗",
   "settings.prompts.errors.unbindFailed": "取消關聯提示詞失敗",
   "settings.prompts.errors.updateFailed": "更新提示詞失敗",
+  "settings.prompts.globalSection": "全域提示詞",
   "settings.prompts.manageGlobal": "管理全域提示詞",
   "settings.prompts.noPrompts": "暫無提示詞",
   "settings.prompts.reorder": "拖曳以重新排序「{{title}}」",

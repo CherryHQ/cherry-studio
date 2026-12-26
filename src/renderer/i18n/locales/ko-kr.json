@@ -6915,6 +6915,7 @@
   "settings.prompts.errors.reorderFailed": "프롬프트 순서 변경에 실패했습니다",
   "settings.prompts.errors.unbindFailed": "프롬프트 연결 해제에 실패했습니다",
   "settings.prompts.errors.updateFailed": "프롬프트 업데이트에 실패했습니다",
+  "settings.prompts.globalSection": "전역 프롬프트",
   "settings.prompts.manageGlobal": "전역 프롬프트 관리",
   "settings.prompts.noPrompts": "프롬프트 없음",
   "settings.prompts.reorder": "드래그하여 {{title}} 순서 변경",

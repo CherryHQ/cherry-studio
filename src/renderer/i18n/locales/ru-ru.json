@@ -7023,6 +7023,7 @@
   "settings.prompts.errors.reorderFailed": "Не удалось изменить порядок промптов",
   "settings.prompts.errors.unbindFailed": "Не удалось отвязать промпт",
   "settings.prompts.errors.updateFailed": "Не удалось обновить промпт",
+  "settings.prompts.globalSection": "Глобальные промпты",
   "settings.prompts.manageGlobal": "Управление глобальными промптами",
   "settings.prompts.noPrompts": "Нет промптов",
   "settings.prompts.reorder": "Перетащите {{title}}, чтобы изменить порядок",

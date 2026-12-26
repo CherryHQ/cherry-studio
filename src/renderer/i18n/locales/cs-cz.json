@@ -6921,6 +6921,7 @@
   "settings.prompts.errors.reorderFailed": "Změna pořadí promptů se nezdařila",
   "settings.prompts.errors.unbindFailed": "Odpojení promptu se nezdařilo",
   "settings.prompts.errors.updateFailed": "Aktualizace promptu se nezdařila",
+  "settings.prompts.globalSection": "Globální prompty",
   "settings.prompts.manageGlobal": "Spravovat globální prompty",
   "settings.prompts.noPrompts": "Žádné prompty",
   "settings.prompts.reorder": "Přetažením změňte pořadí: {{title}}",

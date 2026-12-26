@@ -6921,6 +6921,7 @@
   "settings.prompts.errors.reorderFailed": "Nu s-a reușit reordonarea solicitărilor",
   "settings.prompts.errors.unbindFailed": "Eliminarea asocierii promptului a eșuat",
   "settings.prompts.errors.updateFailed": "Nu s-a reușit actualizarea promptului",
+  "settings.prompts.globalSection": "Prompturi globale",
   "settings.prompts.manageGlobal": "Gestionează prompturile globale",
   "settings.prompts.noPrompts": "Nu există prompturi",
   "settings.prompts.reorder": "Trage {{title}} pentru a-l reordona",
