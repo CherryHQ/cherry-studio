@@ -15,6 +15,7 @@
 import type { ImagePart, ModelMessage, ToolResultPart, UIMessage } from 'ai'
 
 import { mcpModelContent } from '@main/ai/mcp/toolResult'
+import { isUsableToolResultImageData } from '@main/ai/utils/imageUrl'
 import {
   hasInlineToolMedia,
   hasPersistedToolMediaRef,
@@ -320,6 +321,17 @@ export function routeToolResultMedia(
       let imageIndex = 0
       const value = part.output.value.map((item) => {
         if (item.type !== 'image-data') return item
+        // Unusable image data (empty, foreign-scheme references, non-base64
+        // garbage) must never reach the wire: strict OpenAI-compatible servers
+        // 400 the whole request, and the reference is replayed from history on
+        // every later turn. Flag it in place instead of relocating it.
+        if (!isUsableToolResultImageData(item.data)) {
+          partChanged = true
+          return {
+            type: 'text' as const,
+            text: `[tool-result attachment call_id=${JSON.stringify(part.toolCallId)} image=${++imageIndex} omitted: unusable image data]`
+          }
+        }
         const anchor = `[tool-result attachment call_id=${JSON.stringify(part.toolCallId)} image=${++imageIndex}]`
         const itemPreservesGeometry =
           preservesImageGeometry || item.providerOptions?.cherry?.[PRESERVE_IMAGE_GEOMETRY_OPTION] === true

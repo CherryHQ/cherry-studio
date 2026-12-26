@@ -81,10 +81,14 @@ describe('embedded MCP resource reader', () => {
   })
 
   it('restores a resource on the next turn and delivers its image as a media part', async () => {
+    // Real 1x1 PNG bytes: the projection now magic-sniffs the payload head.
     const resource = {
       uri: 'memory://image',
       mimeType: 'image/png',
-      blob: Buffer.from('image-bytes').toString('base64')
+      blob: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAAhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64'
+      ).toString('base64')
     }
     const resources = collectMcpToolResources([
       {
@@ -109,6 +113,23 @@ describe('embedded MCP resource reader', () => {
       type: 'content',
       value: expect.arrayContaining([{ type: 'image-data', data: resource.blob, mediaType: 'image/png' }])
     })
+  })
+
+  it('does not project a resource labeled image/png whose bytes are not an image', async () => {
+    const resource = {
+      uri: 'memory://fake-image',
+      mimeType: 'image/png',
+      blob: Buffer.from('hello').toString('base64')
+    }
+    const resources = new Map<string, McpResource>()
+    registerMcpToolResources(resources, { content: [{ type: 'resource', resource }] }, source)
+    const output = await read(resource.uri, resources)
+    const projected = await mcpResourceReadModelOutput(output)
+    // No image-data part reaches the model (strict decoders would reject `hello`
+    // on every replay); the saved-file JSON output is kept instead.
+    expect(projected).toEqual({ type: 'json', value: output })
+    expect(JSON.stringify(projected)).not.toContain('image-data')
+    expect(JSON.stringify(projected)).toContain('blobSavedTo')
   })
 
   it('keeps unsupported binary content out of text and exposes the saved file', async () => {

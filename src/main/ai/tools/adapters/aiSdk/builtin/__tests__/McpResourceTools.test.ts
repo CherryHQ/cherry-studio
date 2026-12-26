@@ -469,7 +469,11 @@ describe('mcp_resource_read', () => {
   })
 
   it('decodes binary contents to disk without returning their base64 payload', async () => {
-    const bytes = Buffer.from([0, 1, 2, 255])
+    // Real 1x1 PNG bytes: the model-output projection now magic-sniffs the payload head.
+    const bytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAAhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    )
     const encoded = bytes.toString('base64')
     listResources.mockImplementation(async (serverId) => (serverId === 's1' ? [makeResource('s1', 'x://bin')] : []))
     getResource.mockResolvedValue({ contents: [{ uri: 'x://bin', blob: encoded, mimeType: 'image/png' }] })
