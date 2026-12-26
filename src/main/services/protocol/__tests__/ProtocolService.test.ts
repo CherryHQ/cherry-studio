@@ -1,3 +1,4 @@
+import type { spawnSync as spawnSyncType } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
 
@@ -5,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   appMock,
+  execFileMock,
+  execMock,
   loggerMock,
   handlersMock,
   ipcApiServiceMock,
@@ -15,13 +18,26 @@ const {
   profileMock,
   protocolHandlers,
   platformMock,
-  windowManagerMock
+  windowManagerMock,
+  writeFileMock
 } = vi.hoisted(() => {
   const protocolHandlers = new Map<string, { executable?: string; args?: string[] }>()
   const profileMock = {
     root: undefined as string | undefined,
+    exeFilePath: undefined as string | undefined,
     startupWindow: undefined as { isMinimized(): boolean; restore(): void; focus(): void; show(): void } | undefined
   }
+  const execMock = vi.fn((_cmd: string, cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
+    cb?.(null, { stdout: '', stderr: '' })
+  })
+  const execFileMock = vi.fn(
+    (_file: string, _args: string[], cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
+      cb?.(null, { stdout: '', stderr: '' })
+    }
+  )
+  const writeFileMock = vi.fn<(_path: string, _content: string, _encoding?: string) => Promise<void>>(
+    async () => undefined
+  )
   const appMock = {
     on: vi.fn(),
     removeListener: vi.fn(),
@@ -64,6 +80,8 @@ const {
   }
   return {
     appMock,
+    execFileMock,
+    execMock,
     loggerMock,
     handlersMock,
     ipcApiServiceMock,
@@ -74,9 +92,22 @@ const {
     profileMock,
     protocolHandlers,
     platformMock,
-    windowManagerMock
+    windowManagerMock,
+    writeFileMock
   }
 })
+
+vi.mock('node:child_process', () => ({
+  exec: execMock,
+  execFile: execFileMock
+}))
+
+vi.mock('node:fs/promises', () => ({
+  default: {
+    writeFile: writeFileMock
+  },
+  writeFile: writeFileMock
+}))
 
 vi.mock('electron', () => ({ app: appMock }))
 
@@ -101,7 +132,10 @@ vi.mock('@application', () => ({
       if (name === 'WindowManager') return windowManagerMock
       throw new Error(`unexpected service: ${name}`)
     },
-    getPath: (key: string, filename?: string) => (filename ? `/mock/${key}/${filename}` : `/mock/${key}`)
+    getPath: (key: string, filename?: string) => {
+      if (key === 'app.exe_file' && profileMock.exeFilePath) return profileMock.exeFilePath
+      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+    }
   }
 }))
 
@@ -169,6 +203,7 @@ describe('ProtocolService', () => {
     originalDefaultApp = (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp
     vi.clearAllMocks()
     profileMock.root = undefined
+    profileMock.exeFilePath = undefined
     profileMock.startupWindow = undefined
     const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
     windowManagerMock.getWindow.mockReturnValue(window)
@@ -570,5 +605,81 @@ describe('ProtocolService', () => {
     await markProtocolHandlingReady()
 
     expect(() => (service as any).handleProtocolUrl('not a url')).not.toThrow()
+  })
+
+  it('quotes Linux AppImage Exec paths per freedesktop Desktop Entry spec and runs update-desktop-database without a shell', async () => {
+    platformMock.isLinux = true
+    const appImagePath = '/home/user/My Apps/Cherry "Studio" 100% $HOME `test`\\path.AppImage'
+    profileMock.exeFilePath = appImagePath
+    vi.stubEnv('APPIMAGE', appImagePath)
+
+    await (service as any).onAllReady()
+
+    expect(writeFileMock).toHaveBeenCalledTimes(1)
+    const desktopContent = writeFileMock.mock.calls[0][1]
+    const exec = desktopContent
+      .split('\n')
+      .find((line) => line.startsWith('Exec='))
+      ?.slice(5)
+    expect(exec).toBe(
+      '"/home/user/My Apps/Cherry \\\\"Studio\\\\" 100%% \\\\$HOME \\\\`test\\\\`\\\\\\\\path.AppImage" %U'
+    )
+    // Parse the desktop entry string layer first, then the quoted command argument.
+    expect(exec).toMatch(/^(?:[^\\]|\\[\\snrt])*$/)
+    const command = exec?.replaceAll('\\\\', '\\')
+    const argument = command?.match(/^"((?:\\.|[^"\\])*)" %U$/)?.[1]
+    expect(argument?.replace(/\\([\\"`$])/g, '$1').replaceAll('%%', '%')).toBe(appImagePath)
+    expect(execFileMock).toHaveBeenCalledWith(
+      'update-desktop-database',
+      ['/mock/feature.protocol.desktop_entries'],
+      expect.any(Function)
+    )
+    expect(execMock).not.toHaveBeenCalled()
+  })
+  it('round-trips a generated desktop entry through GLib on Linux', async (context) => {
+    platformMock.isLinux = true
+    const appImagePath = '/tmp/Cherry "Studio" 100% $HOME `test`\\path.AppImage'
+    profileMock.exeFilePath = appImagePath
+    vi.stubEnv('APPIMAGE', appImagePath)
+
+    await (service as any).onAllReady()
+
+    // GLib reads the desktop key-file value before parsing the command argv.
+    // The optional native check runs without launching the executable.
+    const { spawnSync } = await vi.importActual<{ spawnSync: typeof spawnSyncType }>('node:child_process')
+    const parsed = spawnSync(
+      'python3',
+      [
+        '-c',
+        `
+import ctypes as c, json, sys
+try:
+    glib = c.CDLL("libglib-2.0.so.0")
+except OSError:
+    sys.exit(77)
+P, S, I = c.c_void_p, c.c_char_p, c.c_int
+glib.g_key_file_new.restype = P
+glib.g_key_file_load_from_data.argtypes = [P, S, c.c_size_t, I, c.POINTER(P)]
+glib.g_key_file_get_string.argtypes = [P, S, S, c.POINTER(P)]
+glib.g_key_file_get_string.restype = S
+glib.g_shell_parse_argv.argtypes = [S, c.POINTER(I), c.POINTER(c.POINTER(S)), c.POINTER(P)]
+data = sys.stdin.buffer.read()
+error = P()
+key = glib.g_key_file_new()
+assert glib.g_key_file_load_from_data(key, data, len(data), 0, c.byref(error)) and not error.value
+command = glib.g_key_file_get_string(key, b"Desktop Entry", b"Exec", c.byref(error))
+assert command and not error.value
+argc, argv = I(), c.POINTER(S)()
+assert glib.g_shell_parse_argv(command, c.byref(argc), c.byref(argv), c.byref(error)) and not error.value
+print(json.dumps([argv[i].decode("utf-8") for i in range(argc.value)]))
+`
+      ],
+      { input: writeFileMock.mock.calls[0][1], encoding: 'utf8' }
+    )
+    if ((parsed.error && 'code' in parsed.error && parsed.error.code === 'ENOENT') || parsed.status === 77) {
+      context.skip('Python or GLib is unavailable')
+    }
+    expect(parsed.status, parsed.stderr).toBe(0)
+    expect(JSON.parse(parsed.stdout)).toEqual([appImagePath.replaceAll('%', '%%'), '%U'])
   })
 })

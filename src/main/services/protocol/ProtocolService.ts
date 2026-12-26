@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -25,7 +25,7 @@ import { handleProvidersProtocolUrl } from './handlers/providersImport'
 export const CHERRY_STUDIO_PROTOCOL = 'cherrystudio'
 
 const DESKTOP_FILE_NAME = 'cherrystudio-url-handler.desktop'
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('ProtocolService')
 
 @Injectable('ProtocolService')
@@ -285,7 +285,7 @@ export class ProtocolService extends BaseService {
 
       const desktopFileContent = `[Desktop Entry]
 Name=Cherry Studio
-Exec=${escapePathForExec(appPath)} %U
+Exec=${escapeDesktopExecArg(appPath)} %U
 Terminal=false
 Type=Application
 MimeType=x-scheme-handler/${CHERRY_STUDIO_PROTOCOL};
@@ -298,9 +298,9 @@ NoDisplay=true
       logger.debug(`Created/Updated desktop file: ${desktopFilePath}`)
 
       try {
-        const { stdout, stderr } = await execAsync(
-          `update-desktop-database ${escapePathForExec(application.getPath('feature.protocol.desktop_entries'))}`
-        )
+        const { stdout, stderr } = await execFileAsync('update-desktop-database', [
+          application.getPath('feature.protocol.desktop_entries')
+        ])
         if (stderr) {
           logger.warn(`update-desktop-database stderr: ${stderr}`)
         }
@@ -316,9 +316,13 @@ NoDisplay=true
 }
 
 /**
- * Escapes a path for safe use within the Exec field of a .desktop file
- * and for shell commands.
+ * Escapes an executable path for the `Exec` key per the freedesktop Desktop Entry Specification:
+ * quote the command argument, then escape the desktop-entry string itself.
  */
-function escapePathForExec(filePath: string): string {
-  return `'${filePath.replace(/'/g, "'\\''")}'`
+function escapeDesktopExecArg(filePath: string): string {
+  if (/[\r\n]/.test(filePath)) {
+    throw new Error('Desktop entry Exec path must not contain newlines')
+  }
+  const escaped = filePath.replace(/[\\"`$]/g, '\\$&').replaceAll('%', '%%')
+  return `"${escaped}"`.replaceAll('\\', '\\\\')
 }
