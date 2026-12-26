@@ -40,11 +40,7 @@ class FatalSlackAuthError extends Error {
 function isTrustedSlackFileUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl)
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
-      return false
-    }
-    const host = parsed.hostname.toLowerCase()
-    return host === 'files.slack.com' || host.endsWith('.slack.com') || host.endsWith('.slack-edge.com')
+    return parsed.protocol === 'https:' && parsed.host === 'files.slack.com' && !parsed.username && !parsed.password
   } catch {
     return false
   }
@@ -63,6 +59,8 @@ type SlackFile = {
   name: string
   mimetype: string
   size: number
+  is_external?: boolean
+  mode?: string
   url_private: string
 }
 
@@ -485,7 +483,7 @@ class SlackAdapter extends ChannelAdapter {
 
     if (event.files?.length) {
       for (const file of event.files) {
-        if (!file.url_private) continue
+        if (!file.url_private || file.is_external || file.mode === 'external') continue
         if (typeof file.size === 'number' && file.size > MAX_FILE_SIZE_BYTES) continue
         if (file.mimetype?.startsWith('image/')) {
           imageUrls.push(file.url_private)
@@ -523,6 +521,7 @@ class SlackAdapter extends ChannelAdapter {
         if (downloaded.length > 0) files = downloaded
       }
 
+      if (!text && !images && !files) return
       this.emit('message', { chatId, userId, userName, text, images, files })
     }
   }
@@ -609,6 +608,7 @@ class SlackAdapter extends ChannelAdapter {
     }
     try {
       const response = await net.fetch(url, {
+        redirect: 'error',
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
       if (!response.ok) {
@@ -636,6 +636,7 @@ class SlackAdapter extends ChannelAdapter {
     }
     try {
       const response = await net.fetch(url, {
+        redirect: 'error',
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
       if (!response.ok) {

@@ -568,7 +568,7 @@ describe('SlackAdapter', () => {
 
     // Verify the download used Bearer auth
     const fileFetchCall = mockNetFetch.mock.calls.find((c: unknown[]) => (c[0] as string).includes('files.slack.com'))
-    expect(fileFetchCall![1]).toEqual({ headers: { Authorization: 'Bearer xoxb-test-token' } })
+    expect(fileFetchCall![1]).toEqual({ redirect: 'error', headers: { Authorization: 'Bearer xoxb-test-token' } })
   })
 
   // ─── Streaming ────────────────────────────────────────────
@@ -1138,35 +1138,50 @@ describe('SlackAdapter', () => {
       const messageSpy = vi.fn()
       adapter.on('message', messageSpy)
 
+      const rejected = [
+        { url_private: 'https://attacker.example/steal.png' },
+        { url_private: 'http://files.slack.com/downgrade.pdf', mimetype: 'application/pdf' },
+        { url_private: 'blob:https://files.slack.com/file' },
+        { url_private: 'https://app.slack.com/file' },
+        { url_private: 'https://cdn.slack-edge.com/file' },
+        { url_private: 'https://files.slack.com:8443/file' },
+        { url_private: 'https://files.slack.com/remote', is_external: true },
+        { url_private: 'https://files.slack.com/external', mode: 'external' }
+      ]
       simulateMessageEvent({
         channel: 'C0ALLOWED',
         user: USER1_ID,
         text: 'check attachments',
         subtype: 'file_share',
-        files: [
-          {
-            id: 'F1',
-            name: 'steal.png',
-            mimetype: 'image/png',
-            size: 128,
-            url_private: 'https://attacker.example/steal.png'
-          },
-          {
-            id: 'F2',
-            name: 'downgrade.pdf',
-            mimetype: 'application/pdf',
-            size: 128,
-            url_private: 'http://files.slack.com/downgrade.pdf'
-          }
-        ]
+        files: rejected.map((file) => ({ id: 'F', name: 'test.png', size: 128, mimetype: 'image/png', ...file }))
       })
 
       await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
       const calledUrls = mockNetFetch.mock.calls.map(([url]) => String(url))
-      expect(calledUrls).not.toContain('https://attacker.example/steal.png')
-      expect(calledUrls).not.toContain('http://files.slack.com/downgrade.pdf')
+      for (const file of rejected) expect(calledUrls).not.toContain(file.url_private)
       expect(messageSpy.mock.calls[0][0].images).toBeUndefined()
       expect(messageSpy.mock.calls[0][0].files).toBeUndefined()
+    })
+
+    it('drops an image-only event when Slack returns a sign-in page', async () => {
+      const adapter = await connectAdapter()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+      const url = 'https://files.slack.com/unknown.png'
+      const response = new Response('<html>Sign in</html>', { headers: { 'content-type': 'text/html' } })
+      const baseFetch = mockNetFetch.getMockImplementation()!
+      mockNetFetch.mockImplementation((input: string, init?: RequestInit) =>
+        input === url ? Promise.resolve(response) : baseFetch(input, init)
+      )
+      simulateMessageEvent({
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: '',
+        subtype: 'file_share',
+        files: [{ id: 'F', name: 'unknown.png', mimetype: 'image/png', size: 1, url_private: url }]
+      })
+      await vi.waitFor(() => expect(response.bodyUsed).toBe(true))
+      expect(messageSpy).not.toHaveBeenCalled()
     })
 
     it('rejects HTTP 200 HTML login pages for images and non-HTML files and cancels unread streams', async () => {
@@ -1226,6 +1241,12 @@ describe('SlackAdapter', () => {
       await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
       expect(messageSpy.mock.calls[0][0].images).toBeUndefined()
       expect(messageSpy.mock.calls[0][0].files).toBeUndefined()
+      for (const name of ['photo.png', 'report.pdf']) {
+        expect(mockNetFetch).toHaveBeenCalledWith(
+          `https://files.slack.com/${name}`,
+          expect.objectContaining({ redirect: 'error' })
+        )
+      }
       expect(imageCancelled).toBe(true)
       expect(fileCancelled).toBe(true)
     })
