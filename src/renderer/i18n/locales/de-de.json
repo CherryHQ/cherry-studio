@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "Änderung angewendet.",
   "settings.doctor.agent.messages.apply_failed": "Anwenden nicht möglich: {{message}}",
   "settings.doctor.agent.messages.no_model": "Kein Standardmodell konfiguriert. Wähle vor der Analyse eines in den Einstellungen.",
-  "settings.doctor.agent.messages.plugin_disabled": "Aktiviere Cherry Doctor unter Erweiterungen → Plugins, um die KI-Analyse zu starten.",
+  "settings.doctor.agent.messages.plugin_disabled": "Aktiviere App & Diagnostics unter Erweiterungen → Plugins, um die KI-Analyse zu starten.",
   "settings.doctor.agent.messages.start_failed": "Die Analyse konnte nicht gestartet werden.",
   "settings.doctor.agent.messages.undo_failed": "Rückgängig nicht möglich: {{message}}",
   "settings.doctor.agent.messages.undone": "Änderung rückgängig gemacht.",

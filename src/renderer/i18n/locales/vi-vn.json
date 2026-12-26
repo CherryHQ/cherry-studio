@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "Đã áp dụng thay đổi.",
   "settings.doctor.agent.messages.apply_failed": "Không thể áp dụng: {{message}}",
   "settings.doctor.agent.messages.no_model": "Chưa cấu hình mô hình mặc định. Hãy chọn một mô hình trong Cài đặt trước khi phân tích.",
-  "settings.doctor.agent.messages.plugin_disabled": "Bật Cherry Doctor trong Tiện ích mở rộng → Plugin để bắt đầu phân tích bằng AI.",
+  "settings.doctor.agent.messages.plugin_disabled": "Bật App & Diagnostics trong Tiện ích mở rộng → Plugin để bắt đầu phân tích bằng AI.",
   "settings.doctor.agent.messages.start_failed": "Không thể bắt đầu phân tích.",
   "settings.doctor.agent.messages.undo_failed": "Không thể hoàn tác: {{message}}",
   "settings.doctor.agent.messages.undone": "Đã hoàn tác thay đổi.",

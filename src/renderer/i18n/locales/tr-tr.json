@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "Değişiklik uygulandı.",
   "settings.doctor.agent.messages.apply_failed": "Uygulanamadı: {{message}}",
   "settings.doctor.agent.messages.no_model": "Varsayılan model yapılandırılmamış. Analizden önce Ayarlar'dan bir model seçin.",
-  "settings.doctor.agent.messages.plugin_disabled": "Yapay zekâ analizini başlatmak için Uzantılar → Eklentiler bölümünde Cherry Doctor’ı etkinleştirin.",
+  "settings.doctor.agent.messages.plugin_disabled": "Yapay zekâ analizini başlatmak için Uzantılar → Eklentiler bölümünde App & Diagnostics eklentisini etkinleştirin.",
   "settings.doctor.agent.messages.start_failed": "Analiz başlatılamadı.",
   "settings.doctor.agent.messages.undo_failed": "Geri alınamadı: {{message}}",
   "settings.doctor.agent.messages.undone": "Değişiklik geri alındı.",

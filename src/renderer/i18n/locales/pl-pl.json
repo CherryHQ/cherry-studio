@@ -6123,7 +6123,7 @@
   "settings.doctor.agent.messages.applied": "Zastosowano zmianę.",
   "settings.doctor.agent.messages.apply_failed": "Nie udało się zastosować: {{message}}",
   "settings.doctor.agent.messages.no_model": "Nie skonfigurowano domyślnego modelu. Wybierz model w Ustawieniach przed rozpoczęciem analizy.",
-  "settings.doctor.agent.messages.plugin_disabled": "Aby rozpocząć analizę AI, włącz Cherry Doctor w sekcji Rozszerzenia → Wtyczki.",
+  "settings.doctor.agent.messages.plugin_disabled": "Aby rozpocząć analizę AI, włącz App & Diagnostics w sekcji Rozszerzenia → Wtyczki.",
   "settings.doctor.agent.messages.start_failed": "Nie udało się rozpocząć analizy.",
   "settings.doctor.agent.messages.undo_failed": "Nie udało się cofnąć: {{message}}",
   "settings.doctor.agent.messages.undone": "Cofnięto zmianę.",

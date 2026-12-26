@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "Cambio aplicado.",
   "settings.doctor.agent.messages.apply_failed": "No se pudo aplicar: {{message}}",
   "settings.doctor.agent.messages.no_model": "No hay un modelo predeterminado configurado. Elige uno en Ajustes antes de analizar.",
-  "settings.doctor.agent.messages.plugin_disabled": "Activa Cherry Doctor en Extensiones → Complementos para iniciar el análisis con IA.",
+  "settings.doctor.agent.messages.plugin_disabled": "Activa App & Diagnostics en Extensiones → Complementos para iniciar el análisis con IA.",
   "settings.doctor.agent.messages.start_failed": "No se pudo iniciar el análisis.",
   "settings.doctor.agent.messages.undo_failed": "No se pudo deshacer: {{message}}",
   "settings.doctor.agent.messages.undone": "Cambio deshecho.",

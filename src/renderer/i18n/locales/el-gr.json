@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "Η αλλαγή εφαρμόστηκε.",
   "settings.doctor.agent.messages.apply_failed": "Δεν ήταν δυνατή η εφαρμογή: {{message}}",
   "settings.doctor.agent.messages.no_model": "Δεν έχει οριστεί προεπιλεγμένο μοντέλο. Επιλέξτε ένα στις Ρυθμίσεις πριν από την ανάλυση.",
-  "settings.doctor.agent.messages.plugin_disabled": "Ενεργοποιήστε το Cherry Doctor στις Επεκτάσεις → Πρόσθετα για να ξεκινήσει η ανάλυση με AI.",
+  "settings.doctor.agent.messages.plugin_disabled": "Ενεργοποιήστε το App & Diagnostics στις Επεκτάσεις → Πρόσθετα για να ξεκινήσει η ανάλυση με AI.",
   "settings.doctor.agent.messages.start_failed": "Δεν ήταν δυνατή η έναρξη της ανάλυσης.",
   "settings.doctor.agent.messages.undo_failed": "Δεν ήταν δυνατή η αναίρεση: {{message}}",
   "settings.doctor.agent.messages.undone": "Η αλλαγή αναιρέθηκε.",

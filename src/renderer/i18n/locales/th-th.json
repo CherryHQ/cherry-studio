@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "ใช้การแก้ไขแล้ว",
   "settings.doctor.agent.messages.apply_failed": "ใช้การแก้ไขไม่สำเร็จ: {{message}}",
   "settings.doctor.agent.messages.no_model": "ยังไม่ได้ตั้งค่าโมเดลเริ่มต้น โปรดเลือกในหน้าตั้งค่าก่อนวิเคราะห์",
-  "settings.doctor.agent.messages.plugin_disabled": "เปิดใช้งาน Cherry Doctor ในส่วนขยาย → ปลั๊กอิน เพื่อเริ่มการวิเคราะห์ด้วย AI",
+  "settings.doctor.agent.messages.plugin_disabled": "เปิดใช้งาน App & Diagnostics ในส่วนขยาย → ปลั๊กอิน เพื่อเริ่มการวิเคราะห์ด้วย AI",
   "settings.doctor.agent.messages.start_failed": "เริ่มการวิเคราะห์ไม่สำเร็จ",
   "settings.doctor.agent.messages.undo_failed": "ย้อนกลับไม่สำเร็จ: {{message}}",
   "settings.doctor.agent.messages.undone": "ย้อนกลับการแก้ไขแล้ว",

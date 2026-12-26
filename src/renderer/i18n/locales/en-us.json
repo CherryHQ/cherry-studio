@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "Change applied.",
   "settings.doctor.agent.messages.apply_failed": "Could not apply: {{message}}",
   "settings.doctor.agent.messages.no_model": "No default model is configured. Pick one in Settings before analyzing.",
-  "settings.doctor.agent.messages.plugin_disabled": "Enable Cherry Doctor in Extensions → Plugins to start AI analysis.",
+  "settings.doctor.agent.messages.plugin_disabled": "Enable App & Diagnostics in Extensions → Plugins to start AI analysis.",
   "settings.doctor.agent.messages.start_failed": "The analysis could not be started.",
   "settings.doctor.agent.messages.undo_failed": "Could not undo: {{message}}",
   "settings.doctor.agent.messages.undone": "Change undone.",

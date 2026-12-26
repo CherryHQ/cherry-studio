@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "変更を適用しました。",
   "settings.doctor.agent.messages.apply_failed": "適用できません: {{message}}",
   "settings.doctor.agent.messages.no_model": "既定のモデルが設定されていません。分析の前に設定で選択してください。",
-  "settings.doctor.agent.messages.plugin_disabled": "AI 分析を開始するには、「拡張機能 → プラグイン」で Cherry Doctor を有効にしてください。",
+  "settings.doctor.agent.messages.plugin_disabled": "AI 分析を開始するには、「拡張機能 → プラグイン」で App & Diagnostics を有効にしてください。",
   "settings.doctor.agent.messages.start_failed": "分析を開始できませんでした。",
   "settings.doctor.agent.messages.undo_failed": "元に戻せません: {{message}}",
   "settings.doctor.agent.messages.undone": "変更を元に戻しました。",

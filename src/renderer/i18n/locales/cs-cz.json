@@ -6026,7 +6026,7 @@
   "settings.doctor.agent.messages.applied": "Změna byla použita.",
   "settings.doctor.agent.messages.apply_failed": "Nelze použít: {{message}}",
   "settings.doctor.agent.messages.no_model": "Není nastaven výchozí model. Před analýzou jej vyberte v nastavení.",
-  "settings.doctor.agent.messages.plugin_disabled": "Pro spuštění analýzy pomocí AI povolte Cherry Doctor v nabídce Rozšíření → Pluginy.",
+  "settings.doctor.agent.messages.plugin_disabled": "Pro spuštění analýzy pomocí AI povolte App & Diagnostics v nabídce Rozšíření → Pluginy.",
   "settings.doctor.agent.messages.start_failed": "Analýzu nelze spustit.",
   "settings.doctor.agent.messages.undo_failed": "Nelze vrátit: {{message}}",
   "settings.doctor.agent.messages.undone": "Změna byla vrácena.",

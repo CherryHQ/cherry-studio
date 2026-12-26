@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "Modification appliquée.",
   "settings.doctor.agent.messages.apply_failed": "Impossible d'appliquer : {{message}}",
   "settings.doctor.agent.messages.no_model": "Aucun modèle par défaut n'est configuré. Choisissez-en un dans les paramètres avant d'analyser.",
-  "settings.doctor.agent.messages.plugin_disabled": "Activez Cherry Doctor dans Extensions → Plugins pour lancer l’analyse par IA.",
+  "settings.doctor.agent.messages.plugin_disabled": "Activez App & Diagnostics dans Extensions → Plugins pour lancer l’analyse par IA.",
   "settings.doctor.agent.messages.start_failed": "L'analyse n'a pas pu démarrer.",
   "settings.doctor.agent.messages.undo_failed": "Impossible d'annuler : {{message}}",
   "settings.doctor.agent.messages.undone": "Modification annulée.",

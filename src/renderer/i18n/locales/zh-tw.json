@@ -6021,7 +6021,7 @@
   "settings.doctor.agent.messages.applied": "變更已套用。",
   "settings.doctor.agent.messages.apply_failed": "無法套用：{{message}}",
   "settings.doctor.agent.messages.no_model": "尚未設定預設模型，請先在設定中選擇一個再分析。",
-  "settings.doctor.agent.messages.plugin_disabled": "請在「擴充功能 → 外掛程式」中啟用 Cherry Doctor，再啟動 AI 診斷。",
+  "settings.doctor.agent.messages.plugin_disabled": "請在「擴充功能 → 外掛程式」中啟用 App & Diagnostics，再啟動 AI 診斷。",
   "settings.doctor.agent.messages.start_failed": "無法啟動分析。",
   "settings.doctor.agent.messages.undo_failed": "無法復原：{{message}}",
   "settings.doctor.agent.messages.undone": "變更已復原。",

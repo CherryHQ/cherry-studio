@@ -6123,7 +6123,7 @@
   "settings.doctor.agent.messages.applied": "Изменение применено.",
   "settings.doctor.agent.messages.apply_failed": "Не удалось применить: {{message}}",
   "settings.doctor.agent.messages.no_model": "Модель по умолчанию не настроена. Выберите её в настройках перед анализом.",
-  "settings.doctor.agent.messages.plugin_disabled": "Чтобы начать анализ с помощью ИИ, включите Cherry Doctor в разделе «Расширения → Плагины».",
+  "settings.doctor.agent.messages.plugin_disabled": "Чтобы начать анализ с помощью ИИ, включите App & Diagnostics в разделе «Расширения → Плагины».",
   "settings.doctor.agent.messages.start_failed": "Не удалось запустить анализ.",
   "settings.doctor.agent.messages.undo_failed": "Не удалось отменить: {{message}}",
   "settings.doctor.agent.messages.undone": "Изменение отменено.",

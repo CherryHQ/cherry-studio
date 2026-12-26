@@ -6026,7 +6026,7 @@
   "settings.doctor.agent.messages.applied": "Modificare aplicată.",
   "settings.doctor.agent.messages.apply_failed": "Nu s-a putut aplica: {{message}}",
   "settings.doctor.agent.messages.no_model": "Nu este configurat un model implicit. Alege unul în Setări înainte de analiză.",
-  "settings.doctor.agent.messages.plugin_disabled": "Activați Cherry Doctor în Extensii → Pluginuri pentru a începe analiza cu IA.",
+  "settings.doctor.agent.messages.plugin_disabled": "Activați App & Diagnostics în Extensii → Pluginuri pentru a începe analiza cu IA.",
   "settings.doctor.agent.messages.start_failed": "Analiza nu a putut fi pornită.",
   "settings.doctor.agent.messages.undo_failed": "Nu s-a putut anula: {{message}}",
   "settings.doctor.agent.messages.undone": "Modificare anulată.",
