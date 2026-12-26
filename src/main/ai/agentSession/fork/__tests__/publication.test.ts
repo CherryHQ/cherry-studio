@@ -23,6 +23,7 @@ import { appStateTable } from '@data/db/schemas/appState'
 import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import type { DbOrTx } from '@data/db/types'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -31,6 +32,7 @@ import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceE
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
@@ -160,6 +162,32 @@ describe('Agent fork publication', () => {
     if (previous) runtimeDriverRegistry.register(previous)
     vi.restoreAllMocks()
     await rm(directory, { recursive: true, force: true })
+  })
+
+  it('keeps persisted bootstrap completion when publishing a fork from before setup was declined', async () => {
+    const source = agentSessionService.getById(sessionId)
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'skip' }] } }
+    })
+    const sourceAgentId = source.agentId!
+    agentService.updateAgent(sourceAgentId, { configuration: { bootstrap_completed: true } })
+
+    const childId = await new AgentSessionForkOperations().fork(sessionId, messageId)
+    const child = agentSessionService.getById(childId)
+    expect(child.agentId).toBe(source.agentId)
+    expect(agentSessionMessageService.listSessionMessages(childId).items.map((row) => row.data.parts)).toEqual([
+      [
+        { type: 'text', text: 'Preserved answer' },
+        { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
+      ]
+    ])
+    const agent = agentService.getAgent(sourceAgentId)!
+    expect(agent.configuration?.bootstrap_completed).toBe(true)
+    const agentDataPath = path.join(directory, 'agent-data')
+    await mkdir(agentDataPath)
+    const { context } = await new PromptBuilder().buildPromptParts(directory, agent.configuration, true, agentDataPath)
+    expect(context).not.toMatch(/## Bootstrap [Mm]ode/)
   })
 
   describe('workspace targets', () => {

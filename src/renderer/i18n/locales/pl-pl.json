@@ -2815,6 +2815,8 @@
   "library.assistant_catalog.preview_description": "Przegląd",
   "library.assistant_catalog.preview_prompt": "Prompt",
   "library.assistant_catalog.title": "Biblioteka asystentów",
+  "library.config.agent.field.bootstrap_disabled.hint": "Nigdy nie pokazuj prośby o jednorazową personalizację tego agenta. Po wyłączeniu tej opcji znów obowiązuje zwykła zasada. Prośba przestanie się pojawiać dopiero po ukończeniu konfiguracji lub jej odrzuceniu.",
+  "library.config.agent.field.bootstrap_disabled.label": "Wyłącz prośbę o wstępną konfigurację",
   "library.config.agent.field.description.hint": "Pomaga zidentyfikować przeznaczenie tego agenta",
   "library.config.agent.field.description.label": "Opis",
   "library.config.agent.field.description.placeholder": "Do czego służy ten agent…",

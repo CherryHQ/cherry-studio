@@ -2781,6 +2781,8 @@
   "library.assistant_catalog.preview_description": "Přehled",
   "library.assistant_catalog.preview_prompt": "Prompt",
   "library.assistant_catalog.title": "Knihovna asistentů",
+  "library.config.agent.field.bootstrap_disabled.hint": "U tohoto agenta nikdy nezobrazovat jednorázovou výzvu k přizpůsobení. Po vypnutí této volby se obnoví běžné pravidlo. Výzva se přestane zobrazovat až po dokončení nebo odmítnutí nastavení.",
+  "library.config.agent.field.bootstrap_disabled.label": "Vypnout výzvu k úvodnímu nastavení",
   "library.config.agent.field.description.hint": "Pomáhá rychle poznat, k čemu tento agent slouží",
   "library.config.agent.field.description.label": "Popis",
   "library.config.agent.field.description.placeholder": "K čemu tento agent slouží…",
