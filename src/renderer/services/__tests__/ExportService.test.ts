@@ -1,4 +1,5 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
+import type * as Martian from '@tryfabric/martian'
 import * as htmlToImage from 'html-to-image'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
@@ -26,7 +27,7 @@ const notionMocks = vi.hoisted(() => ({
     helper: 0
   },
   createPage: vi.fn(),
-  markdownToBlocks: vi.fn((markdown: string) => [{ markdown }, { markdown: `${markdown}\n` }]),
+  markdownToBlocks: vi.fn((markdown: string): unknown[] => [{ markdown }, { markdown: `${markdown}\n` }]),
   appendBlocks: vi.fn()
 }))
 
@@ -546,6 +547,37 @@ describe('ExportService', () => {
         { type: 'reasoning', text: thinking },
         { type: 'text', text: body }
       ])
+
+    async function exportWithMartian(markdown: string) {
+      const { markdownToBlocks } = await vi.importActual<typeof Martian>('@tryfabric/martian')
+      notionMocks.markdownToBlocks.mockImplementationOnce(markdownToBlocks)
+      await expect(exportMessageToNotion('Note', markdown)).resolves.toBe(true)
+      return notionMocks.appendBlocks.mock.calls[0][0].children
+    }
+
+    it('keeps reference links and images in Notion without rewriting code', async () => {
+      const note =
+        'Read [Guide][docs] or `[Guide][docs]`.\n\n![Chart][]\n\n[Docs]: https://example.org/guide\n[Chart]: https://example.org/chart.png'
+      const [body, image] = await exportWithMartian(note)
+      expect(body.paragraph.rich_text[1].text).toMatchObject({
+        content: 'Guide',
+        link: { url: 'https://example.org/guide' }
+      })
+      expect(body.paragraph.rich_text[3]).toMatchObject({
+        annotations: { code: true },
+        text: { content: '[Guide][docs]' }
+      })
+      expect(image.image.external.url).toBe('https://example.org/chart.png')
+    })
+
+    it('retains both source links when Notion receives standardized citations', async () => {
+      const markdown =
+        'Regions [^1][^2].\n[^1]: [North](https://example.org/north)\n\n[^2]: [South](https://example.org/south)'
+      const [answer, source] = await exportWithMartian(markdown)
+      expect(answer.paragraph.rich_text[0].text.content).toContain('Regions [^1][^2].')
+      expect(answer.paragraph.rich_text[1].text.link.url).toBe('https://example.org/north')
+      expect(source.paragraph.rich_text[1].text.link.url).toBe('https://example.org/south')
+    })
 
     it('appends blocks in input order with reasoning spliced after the first body block', async () => {
       await expect(
