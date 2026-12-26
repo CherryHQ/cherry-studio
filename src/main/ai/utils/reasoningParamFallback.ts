@@ -37,6 +37,9 @@ const REASONING_BODY_KEYS = ['reasoning_effort', 'reasoning'] as const
 /** Marks an internal repair retry so this wrapper does not strip injected `reasoning_effort: 'none'`. */
 export const SKIP_REASONING_PARAM_FALLBACK = Symbol('reasoningParamFallback.skip')
 
+/** Defers tool-reasoning conflicts to outer chatBodyRetry when it is active for this call. */
+export const DEFER_TOOL_REASONING_CONFLICT_FALLBACK = Symbol('reasoningParamFallback.deferToolConflict')
+
 /** Structured error fields naming the rejected parameter (OpenAI-style envelopes). */
 const STRUCTURED_PARAM_PATTERN = /^reasoning(?:_effort)?(?:\.[A-Za-z_]\w*|\[\d+\])*$/
 
@@ -84,10 +87,11 @@ export function isReasoningRejectionMessage(message: string): boolean {
  * / `error.parameter`), only a path rooted at a reasoning field qualifies, so a
  * 400 blaming `model` is preserved even when the model id itself contains the
  * word. Message-only envelopes qualify when rejection wording directly identifies
- * the complete field as its subject. Tool-reasoning conflicts (#30367 / #22003)
- * are excluded so outer repair can switch to `reasoning_effort: 'none'`.
+ * the complete field as its subject. When `excludeToolConflict` is true (set via
+ * `DEFER_TOOL_REASONING_CONFLICT_FALLBACK`), tool-reasoning conflicts (#30367 /
+ * #22003) are excluded so outer repair can switch to `reasoning_effort: 'none'`.
  */
-function isReasoningRejection(errorText: string): boolean {
+function isReasoningRejection(errorText: string, excludeToolConflict = false): boolean {
   let envelope: unknown
   try {
     envelope = JSON.parse(errorText)
@@ -106,7 +110,7 @@ function isReasoningRejection(errorText: string): boolean {
       : record
 
   if (typeof detail === 'string') {
-    if (isChatToolsReasoningEffortConflict(detail)) return false
+    if (excludeToolConflict && isChatToolsReasoningEffortConflict(detail)) return false
     return isReasoningMessage(detail)
   }
 
@@ -114,7 +118,9 @@ function isReasoningRejection(errorText: string): boolean {
     const obj = detail as Record<string, unknown>
     const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail)
     const conflictMessage = message ?? nonEmptyString(record?.message) ?? nonEmptyString(record?.detail)
-    if (conflictMessage !== undefined && isChatToolsReasoningEffortConflict(conflictMessage)) return false
+    if (excludeToolConflict && conflictMessage !== undefined && isChatToolsReasoningEffortConflict(conflictMessage)) {
+      return false
+    }
     const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
     if (param !== undefined) return isStructuredReasoningParam(param)
     if (message !== undefined) {
@@ -122,7 +128,7 @@ function isReasoningRejection(errorText: string): boolean {
     }
   }
 
-  if (isChatToolsReasoningEffortConflict(errorText)) return false
+  if (excludeToolConflict && isChatToolsReasoningEffortConflict(errorText)) return false
   return isReasoningMessage(errorText)
 }
 
@@ -180,7 +186,8 @@ export function withReasoningParamFallback(baseFetch: FetchLike): FetchLike {
     } catch {
       return response
     }
-    if (!isReasoningRejection(errorText)) return response
+    const deferToolConflict = Boolean(init && Reflect.get(init, DEFER_TOOL_REASONING_CONFLICT_FALLBACK))
+    if (!isReasoningRejection(errorText, deferToolConflict)) return response
 
     logger.warn('Endpoint rejected reasoning parameters; retrying once without them', {
       status: response.status,

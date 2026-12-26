@@ -35,7 +35,7 @@ import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/er
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
-import { chatBodyRetry } from './chatBodyRetry'
+import { chatBodyRetry, withChatBodyRetryScope } from './chatBodyRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
@@ -460,7 +460,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
           try {
             const call = await createCall(params, events)
-            return await call.model.doGenerate(call.params)
+            return requestRepairs.length
+              ? await withChatBodyRetryScope(() => call.model.doGenerate(call.params))
+              : await call.model.doGenerate(call.params)
           } finally {
             events.settle()
           }
@@ -469,7 +471,10 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
           try {
             const call = await createCall(params, events)
-            return events.observeStream(await call.model.doStream(call.params))
+            const result = requestRepairs.length
+              ? await withChatBodyRetryScope(() => call.model.doStream(call.params))
+              : await call.model.doStream(call.params)
+            return events.observeStream(result)
           } catch (error) {
             events.settle()
             throw error

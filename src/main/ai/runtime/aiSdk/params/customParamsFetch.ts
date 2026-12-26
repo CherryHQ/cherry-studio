@@ -3,7 +3,10 @@ import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
 import { isCustomProviderNamespace } from '../../../utils/options'
-import { SKIP_REASONING_PARAM_FALLBACK } from '../../../utils/reasoningParamFallback'
+import {
+  DEFER_TOOL_REASONING_CONFLICT_FALLBACK,
+  SKIP_REASONING_PARAM_FALLBACK
+} from '../../../utils/reasoningParamFallback'
 import { applyChatBodyRetry } from '../retry/chatBodyRetry'
 
 const CUSTOM_PARAMS_FETCH_CACHE_SIZE = 10
@@ -87,6 +90,7 @@ export function createCustomParamsFetch(
         let merged = { ...customParamsSnapshot, ...body }
         let bodyModified = hasCustomParams
         let skipReasoningFallback = false
+        let deferToolReasoningConflict = false
         if (chatCompletions) {
           if (merged.max_tokens != null) {
             const converted = applyReasoningModelMaxTokensConversion(merged)
@@ -98,6 +102,7 @@ export function createCustomParamsFetch(
           const retryResult = applyChatBodyRetry(merged)
           if (retryResult.modified) bodyModified = true
           if (retryResult.disabledReasoning) skipReasoningFallback = true
+          if (retryResult.deferToolReasoningConflict) deferToolReasoningConflict = true
           // vLLM can reject a custom tool_choice even after the user disables tools.
           if (
             body.tool_choice === undefined &&
@@ -120,13 +125,14 @@ export function createCustomParamsFetch(
           error.name = 'InvalidAdaptiveThinkingBudgetError'
           throw error
         }
-        if (!bodyModified && !skipReasoningFallback) {
+        if (!bodyModified && !skipReasoningFallback && !deferToolReasoningConflict) {
           return innerFetch(input, init)
         }
         return innerFetch(input, {
           ...init,
           ...(bodyModified ? { body: JSON.stringify(merged) } : {}),
-          ...(skipReasoningFallback ? { [SKIP_REASONING_PARAM_FALLBACK]: true } : {})
+          ...(skipReasoningFallback ? { [SKIP_REASONING_PARAM_FALLBACK]: true } : {}),
+          ...(deferToolReasoningConflict ? { [DEFER_TOOL_REASONING_CONFLICT_FALLBACK]: true } : {})
         })
       }
     }

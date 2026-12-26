@@ -28,10 +28,16 @@ interface ChatBodyAttempt extends ChatRepair {
 export interface ChatBodyRetryResult {
   modified: boolean
   disabledReasoning: boolean
+  deferToolReasoningConflict: boolean
 }
 
 const chatBodyAttempt = new AsyncLocalStorage<ChatBodyAttempt>()
+const chatBodyRetryScope = new AsyncLocalStorage<boolean>()
 const failedChatBodies = new WeakMap<APICallError, ChatBodyAttempt>()
+
+export async function withChatBodyRetryScope<T>(run: () => PromiseLike<T>): Promise<T> {
+  return await chatBodyRetryScope.run(true, run)
+}
 
 const MAX_ERROR_LENGTH = 16 * 1024
 
@@ -65,9 +71,10 @@ function readErrorMessage(error: APICallError): string {
 
 export function applyChatBodyRetry(body: Record<string, unknown>): ChatBodyRetryResult {
   const attempt = chatBodyAttempt.getStore()
-  if (!attempt) return { modified: false, disabledReasoning: false }
+  if (!attempt) return { modified: false, disabledReasoning: false, deferToolReasoningConflict: false }
   let modified = false
   let disabledReasoning = false
+  let deferToolReasoningConflict = false
   if (attempt.useCompletion && positiveBudget(body.max_tokens)) {
     body.max_completion_tokens ??= body.max_tokens
     delete body.max_tokens
@@ -92,12 +99,13 @@ export function applyChatBodyRetry(body: Record<string, unknown>): ChatBodyRetry
         disabledReasoning = true
       } else {
         attempt.sentToolReasoning = true
+        if (chatBodyRetryScope.getStore() === true) deferToolReasoningConflict = true
       }
     }
   }
   attempt.sentLegacy = positiveBudget(body.max_tokens) ? body.max_tokens : undefined
   attempt.sentCompletion = positiveBudget(body.max_completion_tokens) ? body.max_completion_tokens : undefined
-  return { modified, disabledReasoning }
+  return { modified, disabledReasoning, deferToolReasoningConflict }
 }
 
 const INJECTED_REASONING_NONE_PATTERNS = [
@@ -117,20 +125,25 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 function parseErrorPayload(error: APICallError): Record<string, unknown> | undefined {
-  const fromData = asRecord(error.data)
-  if (fromData) return fromData
+  // Prefer raw responseBody because AI SDK Zod schemas strip fields like error.details and error.parameter.
   const raw = error.responseBody?.slice(0, MAX_ERROR_LENGTH)
-  if (!raw) return undefined
-  try {
-    return asRecord(JSON.parse(raw))
-  } catch {
-    return undefined
+  if (raw) {
+    try {
+      const fromBody = asRecord(JSON.parse(raw))
+      if (fromBody) return fromBody
+    } catch {
+      // Fall back to SDK-parsed error.data when responseBody is truncated or non-JSON.
+    }
   }
+  return asRecord(error.data)
 }
 
 function isReasoningEffortLoc(loc: unknown[]): boolean {
-  if (loc.at(-1) === 'reasoning_effort') return true
-  return loc.length >= 2 && loc.at(-2) === 'reasoning' && loc.at(-1) === 'effort'
+  const path = loc[0] === 'body' ? loc.slice(1) : loc
+  return (
+    (path.length === 1 && path[0] === 'reasoning_effort') ||
+    (path.length === 2 && path[0] === 'reasoning' && path[1] === 'effort')
+  )
 }
 
 function hasStructuredReasoningEffortDetail(

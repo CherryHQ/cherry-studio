@@ -97,7 +97,11 @@ describe('normal chat tool-reasoning conflict recovery end-to-end (@copilotkit/a
       .run()
   }
 
-  async function runNormalChatStream(options: { uniqueModelId: `${string}::${string}`; reasoningEffort?: 'high' }) {
+  async function runNormalChatStream(options: {
+    uniqueModelId: `${string}::${string}`
+    reasoningEffort?: 'high'
+    maxRetries?: number
+  }) {
     const signal = new AbortController().signal
     const service = new AiService()
     const source = await service.streamText({
@@ -114,7 +118,10 @@ describe('normal chat tool-reasoning conflict recovery end-to-end (@copilotkit/a
         }
       },
       ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
-      requestOptions: { signal }
+      requestOptions: {
+        signal,
+        ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {})
+      }
     })
     if (source.kind !== 'chunks') throw new Error('Expected chunks stream source')
     const chunks: UIMessageChunk[] = []
@@ -288,5 +295,97 @@ describe('normal chat tool-reasoning conflict recovery end-to-end (@copilotkit/a
     expect(serialized.statusCode).toBe(400)
     expect(serialized.message).toBe(DEFAULT_CONFLICT_MESSAGE)
     expect(serialized.message).not.toContain(NONE_UNSUPPORTED_MESSAGE)
+  })
+
+  it('restores original conflict 400 when upstream returns HTTP 422 SDK envelope with details[].loc', async () => {
+    seedCustomProviderAndModel({
+      providerId: 'custom-strict-details',
+      modelId: 'gpt-6.3-astra',
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+    responder = (body) => {
+      if (hasFunctionTools(body) && body.reasoning_effort !== 'none') {
+        return Response.json(
+          {
+            error: {
+              message: DEFAULT_CONFLICT_MESSAGE,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      if (body.reasoning_effort === 'none') {
+        return Response.json(
+          {
+            error: {
+              message: 'Validation failed',
+              details: [{ loc: ['body', 'reasoning_effort'], input: 'none' }]
+            }
+          },
+          { status: 422 }
+        )
+      }
+      return undefined
+    }
+    ai.on({ model: 'gpt-6.3-astra' }, { content: 'Should not succeed' })
+
+    const run = await runNormalChatStream({
+      uniqueModelId: 'custom-strict-details::gpt-6.3-astra',
+      reasoningEffort: 'high'
+    })
+
+    expect(ai.wireRequests.map((req) => [req.path, req.status])).toEqual([
+      ['/v1/chat/completions', 400],
+      ['/v1/chat/completions', 422]
+    ])
+    expect(ai.wireRequests.map((req) => req.body.reasoning_effort)).toEqual(['high', 'none'])
+    expect(run.threw).toBeDefined()
+    const terminal = getTerminalModelError(run.threw?.error)
+    const serialized = serializeError(terminal)
+    expect(serialized.statusCode).toBe(400)
+    expect(serialized.message).toBe(DEFAULT_CONFLICT_MESSAGE)
+    expect(serialized.message).not.toContain('Validation failed')
+  })
+
+  it('recovers high reasoning via fallback stripping when maxRetries is 0', async () => {
+    seedCustomProviderAndModel({
+      providerId: 'custom-no-outer-retry',
+      modelId: 'gpt-6.3-astra',
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+    responder = (body) => {
+      if (hasFunctionTools(body) && 'reasoning_effort' in body) {
+        return Response.json(
+          {
+            error: {
+              message: DEFAULT_CONFLICT_MESSAGE,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return undefined
+    }
+    ai.on({ model: 'gpt-6.3-astra' }, { content: 'Recovered via inner fallback' })
+
+    const run = await runNormalChatStream({
+      uniqueModelId: 'custom-no-outer-retry::gpt-6.3-astra',
+      reasoningEffort: 'high',
+      maxRetries: 0
+    })
+
+    expect(run.text).toBe('Recovered via inner fallback')
+    expect(ai.wireRequests.map((req) => [req.path, req.status])).toEqual([
+      ['/v1/chat/completions', 400],
+      ['/v1/chat/completions', 200]
+    ])
+    expect(ai.wireRequests[0].body.reasoning_effort).toBe('high')
+    expect(ai.wireRequests[1].body).not.toHaveProperty('reasoning_effort')
   })
 })

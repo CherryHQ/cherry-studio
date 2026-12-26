@@ -6,7 +6,8 @@ vi.mock('@logger', () => ({
   }
 }))
 
-const { SKIP_REASONING_PARAM_FALLBACK, withReasoningParamFallback } = await import('../reasoningParamFallback')
+const { DEFER_TOOL_REASONING_CONFLICT_FALLBACK, SKIP_REASONING_PARAM_FALLBACK, withReasoningParamFallback } =
+  await import('../reasoningParamFallback')
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -642,13 +643,30 @@ describe('withReasoningParamFallback', () => {
         message: defaultConflictMessage,
         param: 'reasoning_effort'
       }
-    },
-    {
-      label: 'string error conflict',
-      responseBody: { error: legacyConflictMessage }
     }
-  ])('does not strip reasoning_effort on tool-reasoning conflict: $label', async ({ responseBody }) => {
-    const original = jsonResponse(400, responseBody)
+  ])('strips reasoning_effort by default on structured tool-reasoning conflict: $label', async ({ responseBody }) => {
+    const ok = jsonResponse(200, { choices: [] })
+    const baseFetch = vi.fn().mockResolvedValueOnce(jsonResponse(400, responseBody)).mockResolvedValueOnce(ok)
+    const wrapped = withReasoningParamFallback(baseFetch)
+
+    const result = await wrapped('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'gpt-6.3-astra',
+        reasoning_effort: 'high',
+        tools: [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+      })
+    })
+
+    expect(result).toBe(ok)
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).not.toHaveProperty(
+      'reasoning_effort'
+    )
+  })
+
+  it('does not strip reasoning_effort on message-only tool-reasoning conflict without structured param', async () => {
+    const original = jsonResponse(400, { error: legacyConflictMessage })
     const baseFetch = vi.fn(async () => original)
     const wrapped = withReasoningParamFallback(baseFetch)
 
@@ -665,26 +683,86 @@ describe('withReasoningParamFallback', () => {
     expect(result).toBe(original)
   })
 
-  it('still strips reasoning_effort on #24593 invalid parameter errors when tools are present', async () => {
-    const ok = jsonResponse(200, { choices: [] })
-    const baseFetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        jsonResponse(400, { error: { message: 'Invalid reasoning_effort', param: 'reasoning_effort' } })
-      )
-      .mockResolvedValueOnce(ok)
-    const wrapped = withReasoningParamFallback(baseFetch)
-    const tools = [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+  it.each([
+    {
+      label: 'nested #30367 conflict with param reasoning_effort',
+      responseBody: {
+        error: {
+          message: defaultConflictMessage,
+          type: 'invalid_request_error',
+          param: 'reasoning_effort',
+          code: 'invalid_parameter'
+        }
+      }
+    },
+    {
+      label: 'nested legacy #22003 conflict with param reasoning_effort',
+      responseBody: {
+        error: {
+          message: legacyConflictMessage,
+          type: 'invalid_request_error',
+          param: 'reasoning_effort',
+          code: 'invalid_parameter'
+        }
+      }
+    },
+    {
+      label: 'flat JSON conflict with param reasoning_effort',
+      responseBody: {
+        message: defaultConflictMessage,
+        param: 'reasoning_effort'
+      }
+    },
+    {
+      label: 'string error conflict',
+      responseBody: { error: legacyConflictMessage }
+    }
+  ])(
+    'does not strip reasoning_effort when DEFER_TOOL_REASONING_CONFLICT_FALLBACK is set: $label',
+    async ({ responseBody }) => {
+      const original = jsonResponse(400, responseBody)
+      const baseFetch = vi.fn(async () => original)
+      const wrapped = withReasoningParamFallback(baseFetch)
 
-    const result = await wrapped('https://api.example.com/v1/chat/completions', {
-      method: 'POST',
-      body: JSON.stringify({ model: 'gpt-6-luna', reasoning_effort: 'high', tools })
-    })
+      const result = await wrapped('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'gpt-6.3-astra',
+          reasoning_effort: 'high',
+          tools: [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+        }),
+        [DEFER_TOOL_REASONING_CONFLICT_FALLBACK]: true
+      })
 
-    expect(result).toBe(ok)
-    expect(baseFetch).toHaveBeenCalledTimes(2)
-    const retryBody = JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)
-    expect(retryBody).not.toHaveProperty('reasoning_effort')
-    expect(retryBody.tools).toEqual(tools)
-  })
+      expect(baseFetch).toHaveBeenCalledTimes(1)
+      expect(result).toBe(original)
+    }
+  )
+
+  it.each([false, true])(
+    'still strips reasoning_effort on #24593 invalid parameter errors when tools are present (defer=%s)',
+    async (defer) => {
+      const ok = jsonResponse(200, { choices: [] })
+      const baseFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse(400, { error: { message: 'Invalid reasoning_effort', param: 'reasoning_effort' } })
+        )
+        .mockResolvedValueOnce(ok)
+      const wrapped = withReasoningParamFallback(baseFetch)
+      const tools = [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+
+      const result = await wrapped('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'gpt-6-luna', reasoning_effort: 'high', tools }),
+        ...(defer ? { [DEFER_TOOL_REASONING_CONFLICT_FALLBACK]: true } : {})
+      })
+
+      expect(result).toBe(ok)
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      const retryBody = JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)
+      expect(retryBody).not.toHaveProperty('reasoning_effort')
+      expect(retryBody.tools).toEqual(tools)
+    }
+  )
 })

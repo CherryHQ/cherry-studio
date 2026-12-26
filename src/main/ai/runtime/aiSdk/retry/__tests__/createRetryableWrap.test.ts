@@ -1265,6 +1265,17 @@ describe('createRetryableWrap', () => {
       status: 400,
       payload: { error: { message: 'Bad request' } },
       expectedMessage: 'Bad request'
+    },
+    {
+      label: 'HTTP 422 nested error.details tool-schema property reasoning_effort',
+      status: 422,
+      payload: {
+        error: {
+          message: 'Invalid tool parameter schema',
+          details: [{ loc: ['body', 'tools', 0, 'function', 'parameters', 'properties', 'reasoning_effort'] }]
+        }
+      },
+      expectedMessage: 'Invalid tool parameter schema'
     }
   ])(
     'propagates unrelated secondary $label instead of restoring the original conflict error',
@@ -1302,6 +1313,153 @@ describe('createRetryableWrap', () => {
     }
   )
 
+  it('propagates FastAPI 422 nested tool-schema property named reasoning_effort instead of restoring the original conflict error', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      if (requests.length === 1) {
+        return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+      }
+      return Response.json(
+        {
+          detail: [
+            {
+              loc: ['body', 'tools', 0, 'function', 'parameters', 'properties', 'reasoning_effort'],
+              msg: 'Input should be a valid dictionary'
+            }
+          ]
+        },
+        { status: 422 }
+      )
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    const caught = await Promise.resolve(
+      wrap(model).doGenerate({
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+      })
+    ).catch(getTerminalModelError)
+
+    expect(requests).toHaveLength(2)
+    expect(caught).toMatchObject({ statusCode: 422 })
+    expect((caught as APICallError).message).not.toBe(defaultConflictRejection)
+    expect((caught as APICallError).responseBody).toContain('Input should be a valid dictionary')
+  })
+
+  it('strips explicit reasoning_effort none on structured param=reasoning_effort conflict when outer repair cannot run', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      if ('reasoning_effort' in body) {
+        return Response.json(
+          {
+            error: {
+              message: defaultConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'gpt-6.3-astra',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'openai-compatible': { reasoningEffort: 'none' } }
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+
+    expect(requests).toHaveLength(2)
+    expect(requests[0].reasoning_effort).toBe('none')
+    expect(requests[1]).not.toHaveProperty('reasoning_effort')
+  })
+
+  it('strips reasoning_effort high on structured param=reasoning_effort conflict when requestRepairRetries is 0', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      if ('reasoning_effort' in body) {
+        return Response.json(
+          {
+            error: {
+              message: defaultConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'gpt-6.3-astra',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: true, maxAttempts: 0 }),
+      requestRepairRetries: 0
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+
+    expect(requests).toHaveLength(2)
+    expect(requests[0].reasoning_effort).toBe('high')
+    expect(requests[1]).not.toHaveProperty('reasoning_effort')
+  })
+
   it.each([
     {
       label: 'HTTP 400 structured param=reasoning_effort generic message',
@@ -1328,6 +1486,26 @@ describe('createRetryableWrap', () => {
       status: 422,
       payload: {
         detail: [{ loc: ['body', 'reasoning_effort'], msg: "Input should be 'low', 'medium' or 'high'", input: 'none' }]
+      }
+    },
+    {
+      label: 'HTTP 422 SDK error envelope with details[].loc',
+      status: 422,
+      payload: {
+        error: {
+          message: 'Validation failed',
+          details: [{ loc: ['body', 'reasoning_effort'], input: 'none' }]
+        }
+      }
+    },
+    {
+      label: 'HTTP 400 SDK error envelope with error.parameter',
+      status: 400,
+      payload: {
+        error: {
+          message: 'Unsupported value',
+          parameter: 'reasoning_effort'
+        }
       }
     },
     {

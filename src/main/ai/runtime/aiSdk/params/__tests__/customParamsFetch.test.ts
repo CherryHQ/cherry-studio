@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
-import { SKIP_REASONING_PARAM_FALLBACK } from '../../../../utils/reasoningParamFallback'
+import {
+  DEFER_TOOL_REASONING_CONFLICT_FALLBACK,
+  SKIP_REASONING_PARAM_FALLBACK
+} from '../../../../utils/reasoningParamFallback'
 import * as chatBodyRetry from '../../retry/chatBodyRetry'
 import { createCustomParamsFetch, selectCustomBodyParameters } from '../customParamsFetch'
 
@@ -207,7 +210,7 @@ describe('createCustomParamsFetch', () => {
     }
     const applySpy = vi.spyOn(chatBodyRetry, 'applyChatBodyRetry').mockImplementation((target) => {
       target.reasoning_effort = 'none'
-      return { modified: true, disabledReasoning: true }
+      return { modified: true, disabledReasoning: true, deferToolReasoningConflict: false }
     })
     try {
       await fetch('https://example.com/v1/chat/completions', {
@@ -221,6 +224,34 @@ describe('createCustomParamsFetch', () => {
     const forwardedInit = innerFetch.mock.calls[0][1] as RequestInit
     expect(Reflect.get(forwardedInit, SKIP_REASONING_PARAM_FALLBACK)).toBe(true)
     expect(JSON.parse(String(forwardedInit.body))).toEqual({ ...body, reasoning_effort: 'none' })
+  })
+
+  it('forwards DEFER_TOOL_REASONING_CONFLICT_FALLBACK without modifying body when outer repair owns the conflict', async () => {
+    const innerFetch = createInnerFetch()
+    const fetch = createCustomParamsFetch(innerFetch, {}, true)
+    const rawBody = JSON.stringify({
+      model: 'gpt-6.3-astra',
+      reasoning_effort: 'high',
+      tools: [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+    })
+    const applySpy = vi.spyOn(chatBodyRetry, 'applyChatBodyRetry').mockReturnValue({
+      modified: false,
+      disabledReasoning: false,
+      deferToolReasoningConflict: true
+    })
+    try {
+      await fetch('https://example.com/v1/chat/completions', {
+        method: 'POST',
+        body: rawBody
+      })
+    } finally {
+      applySpy.mockRestore()
+    }
+
+    const forwardedInit = innerFetch.mock.calls[0][1] as RequestInit
+    expect(Reflect.get(forwardedInit, DEFER_TOOL_REASONING_CONFLICT_FALLBACK)).toBe(true)
+    expect(Reflect.get(forwardedInit, SKIP_REASONING_PARAM_FALLBACK)).toBeUndefined()
+    expect(forwardedInit.body).toBe(rawBody)
   })
 })
 
