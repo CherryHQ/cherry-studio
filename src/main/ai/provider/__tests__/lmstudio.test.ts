@@ -184,6 +184,22 @@ function createLmStudioAnthropicProvider(id: string = SystemProviderIds.lmstudio
 }
 
 describe('LM Studio Anthropic Messages max_tokens compatibility', () => {
+  it('rejects a 32 MiB Messages body when injecting max_tokens puts it over the limit', async () => {
+    const provider = createLmStudioAnthropicProvider()
+    const model = makeModel({ providerId: provider.id, endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+    const send = vi.spyOn(transport, 'customFetch').mockResolvedValue(Response.json({ models: [] }))
+    const config = await providerToAiSdkConfig(provider, model)
+    const body = JSON.stringify({ model: 'qwen-instance', messages: [{ role: 'user', content: '' }] })
+    const response = config.providerSettings.fetch!('http://localhost:1234/v1/messages', {
+      method: 'POST',
+      body: body.replace('""', `"${'a'.repeat(32 * 1024 * 1024 - body.length)}"`)
+    })
+
+    await expect(response).rejects.toMatchObject({ statusCode: 413 })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][0]).toBe('http://localhost:1234/api/v1/models')
+  })
+
   it('resolves the active loaded context window via /api/v1/models when max_tokens is omitted', async () => {
     const provider = createLmStudioAnthropicProvider('lmstudio-local')
     const model = makeModel({
