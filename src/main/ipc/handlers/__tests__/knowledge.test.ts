@@ -1,7 +1,7 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DirectoryRebuildBlockedError } from '@main/features/knowledge'
+import { DirectoryRebuildBlockedError, KnowledgeReindexPendingError } from '@main/features/knowledge'
 import { IpcRouter } from '@main/ipc/IpcRouter'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import {
@@ -71,7 +71,25 @@ describe('knowledgeHandlers', () => {
     it('forwards all 101 IDs to the service together', async () => {
       await expect(router.dispatch('knowledge.reindex_items', payload, ctx)).resolves.toBeUndefined()
       expect(knowledgeService.reindexItems).toHaveBeenCalledTimes(1)
-      expect(knowledgeService.reindexItems).toHaveBeenCalledWith('base-1', itemIds)
+      expect(knowledgeService.reindexItems).toHaveBeenCalledWith('base-1', itemIds, { force: undefined })
+    })
+
+    it('forwards a forced reindex to the service', async () => {
+      await router.dispatch('knowledge.reindex_items', { baseId: 'base-1', itemIds: ['item-1'], force: true }, ctx)
+      expect(knowledgeService.reindexItems).toHaveBeenCalledWith('base-1', ['item-1'], { force: true })
+    })
+
+    it('maps a pending reindex conflict on force reindex to a domain IPC error without exposing internal IDs', async () => {
+      knowledgeService.reindexItems.mockRejectedValueOnce(
+        new KnowledgeReindexPendingError("Knowledge base 'private-base-1' already has a reindex in progress")
+      )
+      const error = await router
+        .dispatch('knowledge.reindex_items', { baseId: 'base-1', itemIds: ['item-1'], force: true }, ctx)
+        .catch((cause) => cause)
+
+      assert.instanceOf(error, IpcError)
+      expect(error).toMatchObject({ code: knowledgeErrorCodes.REINDEX_PENDING })
+      expect(error.message).not.toContain('private-base-1')
     })
 
     it('reports a protected directory among 101 items without exposing its ID', async () => {

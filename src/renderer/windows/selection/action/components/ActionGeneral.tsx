@@ -9,7 +9,7 @@ import { toMessageListItem } from '@renderer/components/chat/messages/utils/mess
 import CopyButton from '@renderer/components/CopyButton'
 import { chat, writing, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import { useAssistant } from '@renderer/hooks/useAssistant'
-import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
+import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
@@ -86,7 +86,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
     sendMessage,
     stop: stopChat,
     projection
-  } = useStreamCommands(temporaryTopicId ?? '', (err) => {
+  } = useProjectedStream(temporaryTopicId ?? '', (err) => {
     setIsPreparing(false)
     setCompletionError(getSelectionActionErrorMessage(err, t))
   })

@@ -12,6 +12,7 @@ import {
 } from '@shared/ai/agentSessionFollowups'
 
 import { QueuedFollowupsDock } from './QueuedFollowupsDock'
+import type { QueuedSessionDeliveryItem } from './queuedSessionDeliveries'
 import { createEditableMessageDraft } from './variants/chat/messageEditingDraft'
 
 const logger = loggerService.withContext('NativeQueuedFollowups')
@@ -19,11 +20,15 @@ const logger = loggerService.withContext('NativeQueuedFollowups')
 export const NativeQueuedFollowups = memo(function NativeQueuedFollowups({
   topicId,
   canSteer,
-  onEdit
+  onEdit,
+  deliveries,
+  onOpenDelivery
 }: {
   topicId: string
   canSteer?: boolean
   onEdit?: (topicId: string, item: AgentSessionFollowup) => void
+  deliveries?: readonly QueuedSessionDeliveryItem[]
+  onOpenDelivery?: (delivery: QueuedSessionDeliveryItem) => void
 }) {
   const { t } = useTranslation()
   const snapshot = useSharedCacheValue(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))
@@ -53,6 +58,8 @@ export const NativeQueuedFollowups = memo(function NativeQueuedFollowups({
   return (
     <QueuedFollowupsDock
       items={items}
+      deliveries={deliveries}
+      onOpenDelivery={onOpenDelivery}
       paused={snapshot?.paused}
       onTogglePause={snapshot?.paused ? () => void change({ type: 'resume' }) : undefined}
       onSteer={canSteer ? (inputId) => void change({ type: 'steer', inputId }) : undefined}

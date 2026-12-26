@@ -115,7 +115,11 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   }
 
   const workspace = ctx.input.workspace ?? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
-  const effectivePrompt = frameScheduledTrigger({ taskName, instruction: prompt })
+  const effectivePrompt = frameScheduledTrigger({
+    taskName,
+    instruction: prompt,
+    trigger: agentTaskRunService.getById(ctx.jobId)?.trigger
+  })
 
   const expectedReuseRevision = normalizeTaskSessionReuseRevision(ctx.input.reuseRevision)
   const currentReuse = readTaskSessionReuse(scheduleSnapshot?.metadata)

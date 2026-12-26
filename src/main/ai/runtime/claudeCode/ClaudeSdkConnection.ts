@@ -623,6 +623,31 @@ export abstract class ClaudeSdkConnection<
             if (opensTurn(control)) continue
             if (control.type === 'result' && nativeResult && !command?.opened) continue
             const result = await this.handleControl(control, contextId)
+            if (
+              result?.type === 'turn-complete' &&
+              control.type === 'result' &&
+              control.terminal &&
+              !control.failure &&
+              this.currentSources.size === 0
+            ) {
+              const rawResult = batch.native
+                .map(({ message }) => message)
+                .find((message): message is Extract<typeof message, { type: 'result' }> => message.type === 'result')
+              if (rawResult && !('local_command' in rawResult && rawResult.local_command)) {
+                logger.warn('Claude Code completed turn with zero projected output', {
+                  sessionId: this.input.sessionId,
+                  resultUuid: rawResult.uuid,
+                  userMessageUuid: 'user_message_uuid' in rawResult ? rawResult.user_message_uuid : undefined,
+                  userMessageUuids: 'user_message_uuids' in rawResult ? rawResult.user_message_uuids : undefined,
+                  origin: rawResult.origin,
+                  numTurns: rawResult.num_turns,
+                  durationMs: rawResult.duration_ms,
+                  durationApiMs: rawResult.duration_api_ms,
+                  stopReason: rawResult.stop_reason,
+                  terminalReason: rawResult.terminal_reason
+                })
+              }
+            }
             if (result) terminal.push(result)
           }
           for (const event of terminal) this.eventQueue.push(event)

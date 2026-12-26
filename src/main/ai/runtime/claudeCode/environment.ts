@@ -49,6 +49,8 @@ const AUTO_COMPACT_ESTIMATE_MARGIN = 0.02
 // so re-measure them on SDK upgrades.
 const MAX_REQUESTED_OUTPUT_TOKENS = 128_000
 const DEFAULT_REQUESTED_OUTPUT_TOKENS = 32_000
+// Only used when the model has no usable window for an explicit budget.
+export const AUTO_COMPACT_TRIGGER_PCT = 80
 
 // Providers bill `input + max_tokens` against the context limit, so history can only occupy
 // `contextWindow - requestedOutput`; the floor over-promises models whose real budget is smaller.
@@ -83,13 +85,24 @@ export function resolveRequestedOutputTokens(
     typeof maxOutputTokens === 'number' && Number.isInteger(maxOutputTokens) && maxOutputTokens > 0
       ? maxOutputTokens
       : DEFAULT_REQUESTED_OUTPUT_TOKENS
-  // A floored budget still has to leave room for the request; the bound never drops below the CLI's
-  // own default, which at the inclusive window floor would otherwise pin a single token.
-  const inputRoom =
-    typeof contextWindow === 'number' && Number.isInteger(contextWindow)
-      ? Math.max(contextWindow - MIN_AUTO_COMPACT_WINDOW, DEFAULT_REQUESTED_OUTPUT_TOKENS)
-      : Number.POSITIVE_INFINITY
-  return Math.min(declared, MAX_REQUESTED_OUTPUT_TOKENS, inputRoom)
+  const ceiling =
+    contextWindow !== undefined && contextWindow >= 1_000_000
+      ? Math.min(Math.floor(contextWindow * 0.15), 65_536)
+      : DEFAULT_REQUESTED_OUTPUT_TOKENS
+  return Math.min(declared, ceiling)
+}
+
+// The bundled CLI applies the percentage after its 13K reply allowance, and can only lower its trigger.
+export function resolveCompactPercent(
+  contextWindow: number | undefined,
+  output: number,
+  window: number | undefined,
+  percent: number | undefined
+) {
+  if (window === undefined || contextWindow === undefined) return percent ?? AUTO_COMPACT_TRIGGER_PCT
+  if (percent === undefined) return undefined
+  const target = Math.floor(((contextWindow - output) * percent) / 100)
+  return Math.max(1, Math.min(100, Math.floor((target * 100) / (window - 13_000))))
 }
 
 export const TOOL_SEARCH_ENV_KEY = 'ENABLE_TOOL_SEARCH'
@@ -288,6 +301,11 @@ export async function buildEnvironment(
     }
   }
 
+  /**
+   * @quirk linux-zypak-session-bus: blank DBUS_SESSION_BUS_ADDRESS aborts packaged Claude Code
+   * @why Packaged zypak fails with a generic closed transport when login shells drop the bus
+   * @revisit Packaged Linux runtime stops depending on desktop DBUS_SESSION_BUS_ADDRESS
+   */
   if (isLinux && !env.DBUS_SESSION_BUS_ADDRESS?.trim()) {
     throw new ClaudeCodeSessionBusUnavailableError()
   }

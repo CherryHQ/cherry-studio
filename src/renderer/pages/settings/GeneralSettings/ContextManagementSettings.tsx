@@ -61,7 +61,14 @@ export const ContextManagementSettings = () => {
   const [compressModelId, setCompressModelId] = usePreference('chat.context_settings.compress.model_id')
   const [compressThreshold, setCompressThreshold] = usePreference('chat.context_settings.compress.threshold_percent')
 
-  const { model: compressModel } = useModelById(compressModelId as UniqueModelId | null)
+  const { model: compressModel, isLoading: compressModelLoading } = useModelById(
+    compressModelId as UniqueModelId | null
+  )
+  // A saved id whose model row is gone (deleted model/provider) leaves the selector on its
+  // "follow current model" placeholder, but the runtime still resolves the saved id and
+  // skips compression — flag it like any other unusable compression model.
+  const compressModelMissing = !!compressModelId && !compressModelLoading && !compressModel
+  const compressModelUnavailable = compressModelMissing || (compressModel != null && isNonChatModel(compressModel))
   const { providers } = useProviders({ enabled: true })
 
   // `undefined` is the selector's CLEAR signal — swallowing it left no way
@@ -198,7 +205,7 @@ export const ContextManagementSettings = () => {
                     noneOptionLabel={t('settings.models.context_management.compress_model_follow')}
                   />
                 </div>
-                {compressModel?.supportsChat === false && (
+                {compressModelUnavailable && (
                   <SettingHelpText role="status" className="basis-full">
                     {t('settings.models.context_management.compress_model_unavailable')}
                   </SettingHelpText>

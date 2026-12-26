@@ -19,27 +19,71 @@ export async function captureTreeSnapshot(
   input: VcsCaptureTreeSnapshotInput,
   signal?: AbortSignal
 ): Promise<VcsTreeSnapshot> {
-  const changedPaths = (await readPorcelainStatus(git, root, signal)).length
-  if (changedPaths > input.maxFiles) {
-    throw new PluginError(
-      PluginErrorCode.QUOTA_EXCEEDED,
-      `Working tree has ${changedPaths} changed paths, over the ${input.maxFiles} limit`,
-      { outcome: 'response-received' }
-    )
+  const deadline = Date.now() + input.timeoutMs
+  const timeoutController = new AbortController()
+  const timer = setTimeout(() => timeoutController.abort(), input.timeoutMs)
+  const effectiveSignal = signal ? AbortSignal.any([signal, timeoutController.signal]) : timeoutController.signal
+
+  const remainingMs = (): number => {
+    if (timeoutController.signal.aborted) {
+      throw new PluginError(PluginErrorCode.TIMEOUT, `Tree snapshot timed out after ${input.timeoutMs}ms`, {
+        outcome: 'unknown'
+      })
+    }
+    const left = deadline - Date.now()
+    if (left <= 0) {
+      timeoutController.abort()
+      throw new PluginError(PluginErrorCode.TIMEOUT, `Tree snapshot timed out after ${input.timeoutMs}ms`, {
+        outcome: 'unknown'
+      })
+    }
+    return left
   }
 
-  await mkdir(tempDir, { recursive: true })
-  const indexFile = path.join(tempDir, `index-${randomUUID()}`)
-  const exec = { cwd: root, signal, env: { GIT_INDEX_FILE: indexFile }, timeoutMs: input.timeoutMs }
-  const hasHead = await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal })
-
+  let indexFile: string | undefined
   try {
-    if (hasHead) await git.run(['read-tree', 'HEAD'], exec)
-    await git.run(['add', '-A'], exec)
-    const treeOid = (await git.run(['write-tree'], exec)).trim()
-    const headOid = hasHead ? (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() : null
+    const changedPaths = (await readPorcelainStatus(git, root, effectiveSignal, remainingMs())).length
+    if (changedPaths > input.maxFiles) {
+      throw new PluginError(
+        PluginErrorCode.QUOTA_EXCEEDED,
+        `Working tree has ${changedPaths} changed paths, over the ${input.maxFiles} limit`,
+        { outcome: 'response-received' }
+      )
+    }
+
+    await mkdir(tempDir, { recursive: true })
+    indexFile = path.join(tempDir, `index-${randomUUID()}`)
+    const hasHead = await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], {
+      cwd: root,
+      signal: effectiveSignal,
+      timeoutMs: remainingMs()
+    })
+
+    const runInShadowIndex = (args: readonly string[]) =>
+      git.run(args, {
+        cwd: root,
+        signal: effectiveSignal,
+        env: { GIT_INDEX_FILE: indexFile! },
+        timeoutMs: remainingMs()
+      })
+
+    if (hasHead) await runInShadowIndex(['read-tree', 'HEAD'])
+    await runInShadowIndex(['add', '-A'])
+    const treeOid = (await runInShadowIndex(['write-tree'])).trim()
+    const headOid = hasHead
+      ? (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal: effectiveSignal, timeoutMs: remainingMs() })).trim()
+      : null
     return { treeOid, headOid }
+  } catch (error) {
+    if (timeoutController.signal.aborted && !(error instanceof PluginError)) {
+      throw new PluginError(PluginErrorCode.TIMEOUT, `Tree snapshot timed out after ${input.timeoutMs}ms`, {
+        outcome: 'unknown',
+        cause: error
+      })
+    }
+    throw error
   } finally {
-    await rm(indexFile, { force: true }).catch(() => {})
+    clearTimeout(timer)
+    if (indexFile) await rm(indexFile, { force: true }).catch(() => {})
   }
 }

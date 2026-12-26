@@ -216,13 +216,16 @@ describe('SSE response metadata', () => {
     expect(meta?.wasBodyRewritten()).toBe(rewritten)
   })
 
-  it('flushes an incomplete UTF-8 sequence and detects the replacement', async () => {
-    const response = await withSseKeepaliveFilter(
-      async () => new Response(Uint8Array.of(0xe2), { headers: { ...headers, 'content-length': '1' } })
-    )(url)
-    expect(await response.text()).toBe('\uFFFD')
-    expect(getSseKeepaliveResponseMeta(response)?.wasBodyRewritten()).toBe(true)
-  })
+  it.each([Uint8Array.of(0xe2), Uint8Array.of(0xf0, 0x9f, 0x92)])(
+    'detects incomplete UTF-8 at EOF (%j)',
+    async (bytes) => {
+      const response = await withSseKeepaliveFilter(
+        async () => new Response(bytes, { headers: { ...headers, 'content-length': String(bytes.length) } })
+      )(url)
+      expect(await response.text()).toBe('\uFFFD')
+      expect(getSseKeepaliveResponseMeta(response)?.wasBodyRewritten()).toBe(true)
+    }
+  )
 
   it('leaves cancelled streams incomplete', async () => {
     const response = await withSseKeepaliveFilter(

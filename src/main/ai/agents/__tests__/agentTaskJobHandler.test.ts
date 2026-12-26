@@ -364,12 +364,16 @@ describe('AgentTaskJobHandler', () => {
       expect(jobScheduleService.getById('s1')?.enabled).toBe(true)
     })
 
-    it.each(['completed', 'failed', 'cancelled'] as const)('publishes one run-state change on %s', async (status) => {
-      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
-      await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
+    // Catches a settle published as a projection, which leaves a filtered run list without the run.
+    it.each(['completed', 'failed', 'cancelled'] as const)(
+      'publishes one run membership change on %s',
+      async (status) => {
+        vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+        await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
 
-      expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'job-1', 'projection']])
-    })
+        expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'job-1', 'membership']])
+      }
+    )
 
     // Catches a completed run's session waiting for the sweep, or a failed run's session lost before its 7 days.
     it.each([

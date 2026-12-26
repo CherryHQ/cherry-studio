@@ -5,6 +5,7 @@ import {
   asString,
   type CanonicalToolCall,
   commonAcpToolFields,
+  extractAcpTextFromOutput,
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
@@ -73,6 +74,10 @@ export function projectDeepSeekToolCall(tool: AcpToolCallState, output?: unknown
     case 'write':
       return {
         kind: 'write',
+        ...(tool.status === 'completed' &&
+          filePath &&
+          extractAcpTextFromOutput(resolvedOutput) ===
+            `<path>${filePath}</path>\n<type>file</type>\n<content>\nCreated file\n</content>` && { created: true }),
         ...common,
         ...(filePath && { filePath }),
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),

@@ -621,7 +621,11 @@ export function useHomeMessageListProviderValue({
         const wasAborted = isAbortError(error)
         if (!wasAborted) {
           logger.error('Message translation failed', error as Error)
-          toast.error(formatErrorMessageWithPrefix(error, t('translate.error.failed')))
+          const message =
+            error instanceof Error && error.message === 'translate.error.not_configured'
+              ? `${t('translate.error.failed')}: ${t('translate.error.not_configured')}`
+              : formatErrorMessageWithPrefix(error, t('translate.error.failed'))
+          toast.error(message)
         }
         // Keep already persisted text on Stop, even if the message query has not refreshed yet.
         if (
@@ -966,10 +970,6 @@ export function useHomeMessageListProviderValue({
       assistantProfile: assistant
         ? { id: assistant.id, name: assistant.name, avatar: assistant.avatarSrc ?? assistant.emoji }
         : undefined,
-      authorAvatars:
-        assistant?.id && (assistant.avatarSrc ?? assistant.emoji) !== undefined
-          ? new Map([[assistant.id, assistant.avatarSrc ?? assistant.emoji]])
-          : undefined,
       assistantAvatarSources,
       imageExportFileName: topic.name
     }),

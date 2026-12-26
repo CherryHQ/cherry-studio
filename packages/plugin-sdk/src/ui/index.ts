@@ -1,6 +1,13 @@
-import { type ClientLink, type ClientOptions, createORPCClient } from '@orpc/client'
 import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
-import { type ComponentType, createContext, createElement, type ReactNode, use, useEffect, useMemo } from 'react'
+import {
+  type ComponentType,
+  createElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useSyncExternalStore
+} from 'react'
 
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
 import type {
@@ -12,8 +19,18 @@ import type {
 } from '@cherrystudio/protocol/ui/diff'
 import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 
-import type { Disposable, ExecutionProfile } from '../shared'
+import type { PluginApi, PluginNotificationInput, WindowApi } from '../api'
+import type { Disposable, ExecutionProfile, PluginEventToken } from '../shared'
+import {
+  createPluginRpcClient,
+  getPluginContextKey,
+  type PluginDiffViewProps,
+  useOptionalBoundPluginScope,
+  useRequiredDiffViewComponent,
+  useRequiredPluginScope
+} from './scope'
 
+export { getPluginContextKey }
 export type {
   AnyContractRouter,
   ContractRouterClient,
@@ -21,7 +38,11 @@ export type {
   DiffFileHunk,
   DiffLineAnnotation,
   DiffLineRange,
-  DiffViewSource
+  DiffViewSource,
+  PluginDiffViewProps,
+  PluginEventToken,
+  PluginNotificationInput,
+  WindowApi
 }
 
 /**
@@ -53,19 +74,6 @@ export function defineExtensionPoint<T>(id: string, policy: ExtensionPolicy = {}
     throw new Error('Invalid extension point or quota')
   }
   return Object.freeze({ id, policy: Object.freeze({ ...policy }) })
-}
-
-export interface AtomOptions<T> {
-  readonly persist?: 'memory' | 'plugin' | 'workspace' | 'storage'
-  readonly workspaceId?: string
-  readonly version?: number
-  readonly migrate?: (value: unknown, previousVersion: number) => T
-}
-
-export interface PluginAtom<T> {
-  get(): Promise<T>
-  set(value: T): Promise<void>
-  subscribe(listener: () => void): () => void
 }
 
 export type { CommandTarget, MenuId, MenuContributionDescriptor, DeclarativeOptionsSchema }
@@ -155,8 +163,16 @@ export interface SettingsFieldSchema {
   readonly labelKey: string
   readonly descriptionKey?: string
   readonly placeholderKey?: string
+  readonly sectionKey?: string
+  readonly inputKind?: 'text' | 'code' | 'path' | 'directory'
   readonly defaultValue: unknown
   readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
+}
+
+export interface PluginSettingsComponentProps {
+  readonly pluginId: string
+  readonly enabled?: boolean
+  readonly settingsRevision?: number
 }
 
 export interface PluginSettingsContribution {
@@ -166,7 +182,10 @@ export interface PluginSettingsContribution {
   readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]
   readonly schema?: readonly SettingsFieldSchema[]
-  readonly component?: ComponentType<{ readonly pluginId: string }>
+  readonly component?: ComponentType<PluginSettingsComponentProps>
+  readonly componentPlacement?: 'top' | 'bottom'
+  /** Section title the host renders above `component`, so it aligns with schema section titles. */
+  readonly componentTitleKey?: string
 }
 
 export interface UiPluginCommandDef {
@@ -211,7 +230,7 @@ const BASE_LOCALE_DEFAULTS: Readonly<Record<string, string>> = {
  */
 export function normalizePluginLocale(locale: string): string {
   const normalized = locale.trim().replace(/_/g, '-').toLowerCase()
-  const mapped = BASE_LOCALE_DEFAULTS[normalized]
+  const mapped = Object.hasOwn(BASE_LOCALE_DEFAULTS, normalized) ? BASE_LOCALE_DEFAULTS[normalized] : undefined
   if (mapped) return mapped
   const [lang, region, ...rest] = normalized.split('-')
   if (!region) return lang
@@ -222,12 +241,8 @@ export function getPluginI18nNamespace(pluginId: string): string {
   return `plugin:${pluginId}`
 }
 
-export function getPluginContextKey(pluginId: string, key: string): `plugin.${string}` {
-  return `plugin.${pluginId}.${key}`
-}
-
 export interface UiPluginContext {
-  atom<T>(key: string, initial: T, options?: AtomOptions<T>): PluginAtom<T>
+  readonly api: PluginApi
   contribute<T>(point: ExtensionPoint<T>, contribution: T): Disposable
   readonly pluginId: string
   readonly slots: {
@@ -283,162 +298,74 @@ export function isDefinedUiPlugin(mod: UiPluginModule): boolean {
   return builtinModules.has(mod)
 }
 
-export interface PluginHostActions {
-  readonly apiVersion: number
-  has(action: 'notify' | 'openExternalUrl' | 'saveFile' | 'sendMessage' | 'updateResource'): boolean
-  sendMessage(input: { readonly sessionId: string; readonly text: string }): Promise<void>
-  updateResource(input: { readonly resourceId: string; readonly value: { readonly name: string } }): Promise<void>
-  saveFile(input: { readonly name: string; readonly content: string }): Promise<void>
-  notify(input: {
-    readonly level: 'info' | 'success' | 'warn' | 'error'
-    readonly title: string
-    readonly description?: string
-  }): void
-  openExternalUrl(url: string): Promise<void>
+const noopSubscribe = () => () => {}
+
+export function usePluginApi(): PluginApi | null {
+  const scope = useOptionalBoundPluginScope()
+  const subscribe = useCallback(
+    (listener: () => void) => (scope ? scope.subscribeApi(listener) : noopSubscribe()),
+    [scope]
+  )
+  const getSnapshot = useCallback(() => scope?.getApi() ?? null, [scope])
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-export interface PluginDiffViewProps<TAnnotation = unknown> {
-  readonly source: DiffViewSource
-  readonly diffStyle?: 'unified' | 'split'
-  readonly overflow?: 'scroll' | 'wrap'
-  readonly diffIndicators?: 'classic' | 'bars' | 'none'
-  readonly lineDiffType?: 'word-alt' | 'word' | 'char' | 'none'
-  readonly disableFileHeader?: boolean
-  readonly disableLineNumbers?: boolean
-  readonly hunkSeparators?: 'simple' | 'metadata' | 'line-info' | 'line-info-basic'
-  readonly enableLineSelection?: boolean
-  readonly lineAnnotations?: readonly DiffLineAnnotation<TAnnotation>[]
-  readonly renderAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
-  readonly onGutterAction?: (range: DiffLineRange) => void
-  readonly emptyMessage?: string
-  readonly className?: string
-  readonly fontSize?: number
-  readonly lineHeight?: number
+export function useAgent() {
+  return usePluginApi()?.agent ?? null
 }
 
-export interface PluginUiHostBridge {
-  useHostActions(pluginId: string | null): PluginHostActions
-  invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
-  subscribeEvent<TPayload>(
-    pluginId: string,
-    event: string,
-    listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
-  ): () => void
-  usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
-  useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
-  useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
-  readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
+export function useWorkspace() {
+  return usePluginApi()?.workspace ?? null
 }
 
-const PluginUiHostContext = createContext<PluginUiHostBridge | null>(null)
-const PluginIdScopeContext = createContext<string | null>(null)
-
-export function PluginUiHostProvider({
-  bridge,
-  children
-}: {
-  readonly bridge: PluginUiHostBridge
-  readonly children: ReactNode
-}): ReactNode {
-  return createElement(PluginUiHostContext, { value: bridge }, children)
+export function useWindow(): WindowApi | null {
+  return usePluginApi()?.window ?? null
 }
 
-export function PluginScopeProvider({
-  pluginId,
-  children
-}: {
-  readonly pluginId: string
-  readonly children: ReactNode
-}): ReactNode {
-  return createElement(PluginIdScopeContext, { value: pluginId }, children)
+export function usePluginRpcClient<TContract extends AnyContractRouter>(): ContractRouterClient<TContract> {
+  const scope = useRequiredPluginScope()
+  return useMemo(
+    () =>
+      createPluginRpcClient<TContract>(scope.pluginId, (_id, path, input, signal) =>
+        scope.invokeRpc(path, input, signal)
+      ),
+    [scope]
+  )
 }
 
-function useRequiredHostBridge(): PluginUiHostBridge {
-  const bridge = use(PluginUiHostContext)
-  if (!bridge) {
-    throw new Error('Plugin UI hooks must run inside <PluginUiHostProvider>')
-  }
-  return bridge
-}
+export type PluginEventSubscriber = <TPayload = unknown>(
+  event: string | PluginEventToken<TPayload>,
+  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+) => () => void
 
-export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
-  return use(PluginUiHostContext)
-}
-
-export function useCurrentPluginId(explicitPluginId?: string): string {
-  const scoped = use(PluginIdScopeContext)
-  if (scoped && explicitPluginId && scoped !== explicitPluginId) throw new Error('Plugin ID does not match scope')
-  const resolved = explicitPluginId ?? scoped
-  if (!resolved) {
-    throw new Error('Plugin ID could not be resolved; wrap plugin UI in <PluginScopeProvider> or pass pluginId')
-  }
-  return resolved
-}
-
-export function createPluginRpcClient<TContract extends AnyContractRouter>(
-  pluginId: string,
-  invokeRpc: PluginUiHostBridge['invokeRpc']
-): ContractRouterClient<TContract> {
-  const link: ClientLink<Record<string, never>> = {
-    call: (path: readonly string[], input: unknown, options: ClientOptions<Record<string, never>>) =>
-      invokeRpc(pluginId, path, input, options.signal)
-  }
-  return createORPCClient<ContractRouterClient<TContract>>(link)
-}
-
-export function useHostActions(): PluginHostActions {
-  return useRequiredHostBridge().useHostActions(use(PluginIdScopeContext))
-}
-
-export function usePluginRpcClient<TContract extends AnyContractRouter>(
-  explicitPluginId?: string
-): ContractRouterClient<TContract> {
-  const bridge = useRequiredHostBridge()
-  const pluginId = useCurrentPluginId(explicitPluginId)
-  return useMemo(() => createPluginRpcClient<TContract>(pluginId, bridge.invokeRpc), [bridge.invokeRpc, pluginId])
+export function usePluginEventSubscriber(): PluginEventSubscriber {
+  return useRequiredPluginScope().subscribeEvent
 }
 
 export function usePluginEvent<TPayload = unknown>(
-  event: string,
-  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
-  explicitPluginId?: string
+  event: string | PluginEventToken<TPayload>,
+  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
 ): void {
-  const bridge = useRequiredHostBridge()
-  const pluginId = useCurrentPluginId(explicitPluginId)
-  useEffect(() => bridge.subscribeEvent<TPayload>(pluginId, event, handler), [bridge, event, handler, pluginId])
+  const scope = useRequiredPluginScope()
+  useEffect(() => scope.subscribeEvent<TPayload>(event, handler), [scope, event, handler])
 }
 
-export function usePersistCache<T>(
-  key: string,
-  initialValue: T,
-  explicitPluginId?: string
-): readonly [T, (next: T | ((prev: T) => T)) => void] {
-  const bridge = useRequiredHostBridge()
-  const pluginId = useCurrentPluginId(explicitPluginId)
-  return bridge.usePersistCache(pluginId, key, initialValue)
+export function usePersistCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void] {
+  return useRequiredPluginScope().usePersistCache(key, initialValue)
 }
 
-export function usePluginContextKey(
-  key: string,
-  value: boolean | number | string | undefined,
-  explicitPluginId?: string
-): void {
-  const bridge = useRequiredHostBridge()
-  const pluginId = useCurrentPluginId(explicitPluginId)
-  bridge.useContextKey(getPluginContextKey(pluginId, key), value)
+export function usePluginContextKey(key: string, value: boolean | number | string | undefined): void {
+  useRequiredPluginScope().useContextKey(key, value)
 }
 
-export function usePluginTranslation(explicitPluginId?: string): {
+export function usePluginTranslation(): {
   readonly t: (key: string, vars?: Record<string, unknown>) => string
 } {
-  const bridge = useRequiredHostBridge()
-  const pluginId = useCurrentPluginId(explicitPluginId)
-  return bridge.useTranslation(pluginId)
+  return useRequiredPluginScope().useTranslation()
 }
 
 export function PluginDiffView<TAnnotation = unknown>(props: PluginDiffViewProps<TAnnotation>): ReactNode {
-  const bridge = useRequiredHostBridge()
-  const DiffView = bridge.DiffViewComponent
+  const DiffView = useRequiredDiffViewComponent()
   if (!DiffView) return null
   return createElement(DiffView, props as PluginDiffViewProps<unknown>)
 }

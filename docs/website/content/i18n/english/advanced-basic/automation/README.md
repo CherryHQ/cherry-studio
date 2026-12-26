@@ -62,6 +62,6 @@ The "Operations Daily Report" Agent reads data from the working directory and ge
 
 <summary>Where did heartbeats go?</summary>
 
-Heartbeats are now scheduled tasks. After the upgrade, each heartbeat with a checklist becomes a scheduled task named `Heartbeat · <Agent name>`. It keeps its interval, timeout and paused state, and you manage it on the [Scheduled Tasks] page in the sidebar, where you can pause or delete it if you do not need it. A heartbeat with an empty checklist is not kept.
+Heartbeats are now scheduled tasks. After the upgrade, each heartbeat with a checklist becomes a scheduled task named `<Agent name> heartbeat`. It keeps its interval, timeout and paused state, and you manage it on the [Scheduled Tasks] page in the sidebar, where you can pause or delete it if you do not need it. A heartbeat with an empty checklist is not kept.
 
 </details>

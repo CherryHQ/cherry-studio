@@ -479,6 +479,31 @@ describe('McpSettings', () => {
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
+  it('disables activation while the parent plugin is off and unlocks it after the parent is enabled', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'managed',
+      name: 'Managed',
+      type: 'stdio',
+      command: 'node',
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools',
+      sourcePluginEnabled: false,
+      isActive: false
+    }
+    const user = userEvent.setup()
+    const view = render(<McpSettings />)
+    const toggle = screen.getByRole('switch')
+    expect(toggle).toBeDisabled()
+    await user.click(toggle)
+    expect(mocks.updateMcpServer).not.toHaveBeenCalled()
+    currentServer = { ...currentServer, sourcePluginEnabled: true }
+    view.rerender(<McpSettings />)
+    expect(toggle).toBeEnabled()
+    await user.click(toggle)
+    await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: true } }))
+  })
+
   it('does not start a managed server if the parent still gates activation after PATCH', async () => {
     currentSearch = {}
     currentServer = {

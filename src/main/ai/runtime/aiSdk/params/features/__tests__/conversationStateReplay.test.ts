@@ -414,3 +414,130 @@ it('does not leak replayPlainReasoning when streaming DeepSeek reasoning deliver
     reasoningEncryptedContent: encryptedContent
   })
 })
+
+it('drops unstored Responses item ids when replaying a store:false conversation', async () => {
+  const modelId = 'gpt-4o-mini'
+  const requests: Array<{ input?: Array<{ id?: string; role?: string; type?: string; encrypted_content?: string }> }> =
+    []
+  const modelAt = async (baseURL: string) =>
+    wrapLanguageModel({
+      model: createOpenAI({
+        apiKey: 'test',
+        baseURL,
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          return Response.json({
+            id: 'resp_1',
+            created_at: 0,
+            model: modelId,
+            status: 'completed',
+            output: [
+              { type: 'reasoning', id: 'rs_origin', summary: [], encrypted_content: 'opaque-state' },
+              {
+                type: 'message',
+                id: 'msg_origin',
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: 'Visible reply', annotations: [] }]
+              }
+            ],
+            usage: { input_tokens: 1, output_tokens: 1 }
+          })
+        }
+      }).responses(modelId),
+      middleware: await middleware(ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', modelId, baseURL)
+    })
+  const providerOptions = { openai: { store: false } }
+  const first = await generateText({ model: await modelAt(origin), prompt: 'First', providerOptions, maxRetries: 0 })
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'First' },
+    ...first.response.messages,
+    { role: 'user', content: 'Second' }
+  ]
+  await generateText({ model: await modelAt(origin), messages, providerOptions, maxRetries: 0 })
+  const input = requests.at(-1)?.input ?? []
+  const assistant = input.find((item) => item.role === 'assistant')
+  const reasoning = input.find((item) => item.type === 'reasoning')
+  expect(assistant).toMatchObject({ content: [{ type: 'output_text', text: 'Visible reply' }] })
+  expect(assistant?.id).toBeUndefined()
+  expect(reasoning).toMatchObject({ encrypted_content: 'opaque-state' })
+  expect(reasoning).not.toHaveProperty('id')
+})
+
+it('drops unstored Responses item ids in the active tool turn', async () => {
+  const modelId = 'gpt-4o-mini'
+  const requests: Array<{ input?: Array<{ id?: string; role?: string; type?: string; encrypted_content?: string }> }> =
+    []
+  const wrapped = wrapLanguageModel({
+    model: createOpenAI({
+      apiKey: 'test',
+      baseURL: origin,
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        return Response.json({
+          id: 'resp_2',
+          created_at: 0,
+          model: modelId,
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+    }).responses(modelId),
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', modelId, origin)
+  })
+  const cherry = {
+    replayRouteId: origin,
+    replayBinding: 'opaque-state' as const,
+    responsesStore: false
+  }
+  await wrapped.doGenerate({
+    prompt: [
+      { role: 'user', content: [{ type: 'text', text: 'First' }] },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'reasoning',
+            text: '',
+            providerOptions: {
+              openai: { itemId: 'rs_origin', reasoningEncryptedContent: 'opaque-state' },
+              cherry
+            }
+          },
+          {
+            type: 'text',
+            text: 'Visible reply',
+            providerOptions: { openai: { itemId: 'msg_origin' }, cherry }
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'call_1',
+            toolName: 'lookup',
+            input: {},
+            providerOptions: { cherry }
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_1',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'result' }
+          }
+        ]
+      }
+    ],
+    providerOptions: { openai: { store: false } }
+  })
+  const input = requests.at(-1)?.input ?? []
+  const assistant = input.find((item) => item.role === 'assistant')
+  const reasoning = input.find((item) => item.type === 'reasoning')
+  expect(assistant).toMatchObject({ content: [{ type: 'output_text', text: 'Visible reply' }] })
+  expect(assistant?.id).toBeUndefined()
+  expect(reasoning).toMatchObject({ encrypted_content: 'opaque-state' })
+  expect(reasoning).not.toHaveProperty('id')
+})

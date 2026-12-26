@@ -86,8 +86,14 @@ async function readChecklist(agentId: string): Promise<string | null> {
 }
 
 function taskName(agentName: string, taken: Set<string>): string {
-  // Schedule names are single-line and trimmed.
-  const base = t('agent.task.converted_heartbeat_name', { agentName: agentName.replace(/[\0\t\n\r]+/g, ' ') }).trim()
+  // Schedule names are single-line and trimmed, and a leading `__` is reserved.
+  let base = t('agent.task.converted_heartbeat_name', { agentName: agentName.replace(/[\0\t\n\r]+/g, ' ') }).trim()
+  while (base.startsWith('__')) base = base.replace(/^_{2,}\s*/, '')
+  if (!base)
+    base =
+      t('agent.task.converted_heartbeat_name', { agentName: '' })
+        .trim()
+        .replace(/^(?:_{2,}\s*)+/, '') || 'Heartbeat'
   for (let copy = 1; ; copy++) {
     const suffix = copy === 1 ? '' : ` (${copy})`
     const name = base.slice(0, MAX_TASK_NAME_LENGTH - suffix.length).trimEnd() + suffix

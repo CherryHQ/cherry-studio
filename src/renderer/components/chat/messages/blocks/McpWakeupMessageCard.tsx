@@ -1,8 +1,9 @@
-import { AlertCircle, CheckCircle2, Radio, XCircle } from 'lucide-react'
+import { Radio } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Markdown } from '@cherrystudio/ui'
+import { Markdown } from '@cherrystudio/ui'
+import { McpLogo } from '@renderer/components/icons/SvgIcon'
 
 import { MessageDisclosure } from './MessageDisclosure'
 import MessageTimelineMarker from './MessageTimelineMarker'
@@ -195,43 +196,15 @@ function formatTimestamp(raw: string): string {
   })
 }
 
-function taskStatusBadge(status: string, t: (key: string) => string) {
-  if (status === 'completed') {
-    return (
-      <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[11px] leading-none">
-        {t('settings.mcp.tasks.completed')}
-      </Badge>
-    )
-  }
-  if (status === 'failed') {
-    return (
-      <Badge variant="destructive" className="h-4.5 shrink-0 px-1.5 text-[11px] leading-none">
-        {t('settings.mcp.tasks.failed')}
-      </Badge>
-    )
-  }
-  if (status === 'cancelled') {
-    return (
-      <Badge variant="outline" className="h-4.5 shrink-0 px-1.5 text-[11px] leading-none">
-        {t('settings.mcp.tasks.cancelled')}
-      </Badge>
-    )
-  }
-  return (
-    <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[11px] leading-none">
-      {status}
-    </Badge>
-  )
+function taskStatusLabel(status: string, t: (key: string) => string) {
+  if (status === 'completed') return t('settings.mcp.tasks.completed')
+  if (status === 'failed') return t('settings.mcp.tasks.failed')
+  if (status === 'cancelled') return t('settings.mcp.tasks.cancelled')
+  return status
 }
 
-function taskStatusIcon(status: string) {
-  if (status === 'completed') return <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-  if (status === 'failed') return <AlertCircle aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
-  return <XCircle aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-}
-
-const TIMELINE_PILL_TRIGGER_CLASS =
-  'min-h-6 max-w-[min(36rem,85%)] shrink-0 rounded-full px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+const TIMELINE_TRIGGER_CLASS =
+  'min-h-6 max-w-[min(36rem,85%)] shrink-0 rounded-sm px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground'
 
 const EXPANDED_PANEL_CLASS =
   'mx-auto mb-2 max-h-[min(28rem,55dvh)] w-full max-w-[min(42rem,100%)] space-y-2.5 overflow-auto rounded-lg border border-border-subtle bg-muted/40 px-3.5 py-2.5 text-xs'
@@ -259,16 +232,14 @@ export function McpWakeupMessageCard({
         expandInCapture
         data-testid={`mcp-wakeup-events-${id}`}>
         <MessageTimelineMarker>
-          <MessageDisclosure.Trigger className={TIMELINE_PILL_TRIGGER_CLASS}>
+          <MessageDisclosure.Trigger className={TIMELINE_TRIGGER_CLASS}>
             <Radio aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
             <span className="min-w-0 truncate font-medium">{title}</span>
-            <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[11px] leading-none">
-              {t('settings.mcp.events.wakeup_count', { count: wakeup.count })}
-            </Badge>
+            <span className="shrink-0 text-xs">{t('settings.mcp.events.wakeup_count', { count: wakeup.count })}</span>
             {wakeup.truncated && (
-              <Badge variant="destructive" className="h-4.5 shrink-0 px-1.5 text-[11px] leading-none">
+              <span className="shrink-0 text-xs text-destructive">
                 {t('settings.mcp.events.wakeup_truncated_badge')}
-              </Badge>
+              </span>
             )}
           </MessageDisclosure.Trigger>
         </MessageTimelineMarker>
@@ -325,10 +296,12 @@ export function McpWakeupMessageCard({
       expandInCapture
       data-testid={`mcp-wakeup-task-${id}`}>
       <MessageTimelineMarker>
-        <MessageDisclosure.Trigger className={TIMELINE_PILL_TRIGGER_CLASS}>
-          {taskStatusIcon(wakeup.status)}
+        <MessageDisclosure.Trigger className={TIMELINE_TRIGGER_CLASS}>
+          <McpLogo aria-hidden width={14} height={14} />
           <span className="min-w-0 truncate font-medium">{title}</span>
-          {taskStatusBadge(wakeup.status, t)}
+          <span className={wakeup.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
+            {taskStatusLabel(wakeup.status, t)}
+          </span>
         </MessageDisclosure.Trigger>
       </MessageTimelineMarker>
       <MessageDisclosure.Content className={EXPANDED_PANEL_CLASS}>

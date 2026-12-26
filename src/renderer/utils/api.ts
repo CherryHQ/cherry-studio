@@ -36,15 +36,17 @@ export function formatVertexApiHost(input: { apiHost?: string; project: string; 
 const IPV6_HOSTNAME_REGEX = /^\[[0-9a-fA-F:]+\]$/
 const FORBIDDEN_HOST_CHAR_REGEX = /[\s%#/:<>?@[\\\]^|]/
 
-function hasRawHostWhitespace(trimmedUrl: string): boolean {
-  const authorityMatch = /^https?:\/\/([^/?#\\]*)/i.exec(trimmedUrl)
+const HTTP_AUTHORITY_REGEX = /^https?:\/\/([^/?#\\]+)/i
+
+function hasValidRawHttpAuthority(trimmedUrl: string): boolean {
+  const authorityMatch = HTTP_AUTHORITY_REGEX.exec(trimmedUrl)
   if (!authorityMatch) {
     return false
   }
   const authority = authorityMatch[1]
   // URL strips tabs and newlines before parsing. Check the original host and port, excluding userinfo.
   const rawHostPort = authority.slice(authority.lastIndexOf('@') + 1)
-  return /\s/.test(rawHostPort)
+  return Boolean(rawHostPort) && !/\s/.test(rawHostPort)
 }
 
 function hasForbiddenDomainChar(hostname: string): boolean {
@@ -72,7 +74,7 @@ export function validateApiHost(apiHost: string): boolean {
   if (!trimmed) {
     return true
   }
-  if (hasRawHostWhitespace(trimmed)) {
+  if (!hasValidRawHttpAuthority(trimmed)) {
     return false
   }
   try {

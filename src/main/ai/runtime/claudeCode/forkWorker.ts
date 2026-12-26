@@ -79,7 +79,11 @@ async function run(input: ClaudeForkWorkerInput): Promise<unknown> {
         }
       }
     })
-  // Native loaders own retry and compaction ancestry; the fork must preserve their selected context.
+  /**
+   * @quirk claude-sdk-opaque-compact-metadata: Delegate compactMetadata remapping to Claude Agent SDK without recursively rejecting surviving source UUIDs
+   * @why Claude Agent SDK 0.3.311 remaps only recognized reference fields and preserves opaque annotations, causing false unsupported_checkpoint failures on recursive UUID scans
+   * @revisit Permanent SDK ownership boundary for opaque compactMetadata fields
+   */
   const [sourceContext, forkContext] = await Promise.all([
     readContext(checkpoint.runtimeSessionId, input.entries),
     readContext(result.sessionId, output)

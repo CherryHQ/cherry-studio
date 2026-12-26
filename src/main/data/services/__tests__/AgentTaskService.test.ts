@@ -12,7 +12,8 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
-    getSubscribedChannels: vi.fn()
+    getSubscribedChannels: vi.fn(),
+    getSubscribedChannelIdsByTaskIds: vi.fn()
   }
 }))
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -82,6 +83,8 @@ describe('AgentTaskService (read side)', () => {
     notifyDataApiDataChangeMock.mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValue([])
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReset()
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReturnValue(new Map())
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReset()
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValue(null)
     vi.mocked(agentSessionService.getTaskSessionIdsByScheduleIds).mockReset()
@@ -96,6 +99,7 @@ describe('AgentTaskService (read side)', () => {
     vi.clearAllMocks()
   })
 
+  // Catches a rename or deletion leaving run lists with the old name or deleted runs.
   it('owns and publishes every task read-model projection', () => {
     agentTaskService.notifyReadModelChange([TASK_ID, TASK_ID])
     agentTaskService.notifyReadModelChange([])
@@ -106,12 +110,15 @@ describe('AgentTaskService (read side)', () => {
       { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [TASK_ID] },
       { endpoint: '/agent-tasks/:taskId', entityIds: [TASK_ID] },
       { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [TASK_ID] },
+      { endpoint: '/agent-task-conversations', kind: 'membership' },
+      { endpoint: '/agent-task-runs', kind: 'projection' },
+      { endpoint: '/agent-task-runs/attention' },
       { endpoint: '/agent-workspaces', kind: 'membership' }
     ])
   })
 
   it.each(['membership', 'projection'] as const)(
-    'publishes task and run-log effects in one %s notification',
+    'publishes task, run-log, run-list and run-attention effects in one %s notification',
     (kind) => {
       agentTaskService.notifyRunChange(TASK_ID, 'job-1', kind)
 
@@ -122,12 +129,15 @@ describe('AgentTaskService (read side)', () => {
         { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [TASK_ID] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [TASK_ID] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [TASK_ID] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
         {
           endpoint: '/agents/:agentId/tasks/:taskId/logs',
           kind,
           routeParams: { taskId: TASK_ID },
           entityIds: ['job-1']
-        }
+        },
+        { endpoint: '/agent-task-runs', kind, entityIds: ['job-1'] },
+        { endpoint: '/agent-task-runs/attention' }
       ])
     }
   )

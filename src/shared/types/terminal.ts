@@ -84,8 +84,21 @@ export type TerminalReceipt =
 
 export type TerminalShellFacts =
   | { kind: 'unknown' }
-  | { kind: 'prompt'; revision: number; cwd: string }
+  | { kind: 'prompt'; revision: number; cwd: string; noJobs?: boolean }
   | { kind: 'program'; commandId: string; programRevision: number; command: string | null }
+export function isIdleUserTerminal(state: TerminalResourceState): boolean {
+  return (
+    state.kind === 'pty' &&
+    state.control.kind === 'user' &&
+    state.process.kind === 'running' &&
+    state.cleanup === 'none' &&
+    state.shellFacts?.kind === 'prompt' &&
+    state.shellFacts.noJobs === true &&
+    state.editor?.kind === 'empty' &&
+    state.command?.status !== 'running'
+  )
+}
+
 export function terminalInputTarget(facts?: TerminalShellFacts) {
   if (facts?.kind === 'prompt') return `prompt:${facts.revision}`
   if (facts?.kind === 'program') return `program:${facts.programRevision}:${facts.commandId}`

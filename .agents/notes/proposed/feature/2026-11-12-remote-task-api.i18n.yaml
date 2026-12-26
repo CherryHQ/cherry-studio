@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-12-remote-task-api.md
-2026-11-12-remote-task-api.md: 6d1102d4140134452f9b639c9d5a3fb53aa121c4
-2026-11-12-remote-task-api.zh.md: 0afa20d203c0d40a3bf5dc43749fcbf38752ed19
+2026-11-12-remote-task-api.md: b69d9acee87f98891471f22edad7266883ff5a27
+2026-11-12-remote-task-api.zh.md: 9c6df8f326c1eaeeae315b6aaad7a5c80abe3f1f

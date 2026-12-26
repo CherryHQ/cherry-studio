@@ -6,6 +6,8 @@ import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSe
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { isScheduledRunReportPart } from '@shared/data/types/uiParts'
 
+import { buildDeliveryTurnContextText } from '../agentSession/deliveryTurnContext'
+
 export function withAgentContext(
   message: AgentSessionMessageEntity,
   context?: CherryMessagePart[]
@@ -45,8 +47,10 @@ export function appendAgentAttachmentPaths(
 
 // The user sees the report collapsed behind a marker by default, so the relay reply is what they read.
 const SCHEDULED_RUN_REPORT_NOTICE =
-  `[SCHEDULED TASK REPORT: A background run of your scheduled task sent this report. ` +
-  `The raw report stays collapsed by default; tell the user what it means for them.]`
+  `[SCHEDULED TASK REPORT: You report to the user; the raw report stays collapsed by default. ` +
+  `Tell them its content directly, in your own words, leading with what matters to them. ` +
+  `Do not announce that a task ran or sent a report, or say which run this is, how it started, ` +
+  `or that it repeats an earlier one, unless the user asks.]`
 
 /** Preserve trusted routing metadata while isolating model-authored cross-Session content. */
 export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEntity, content: string): string {
@@ -54,6 +58,7 @@ export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEnti
 
   const boundary = randomUUID().replaceAll('-', '')
   const scheduledRun = message.delivery.scheduledRun
+  const deliveryTurnContext = buildDeliveryTurnContextText(message.delivery)
   const context = JSON.stringify({
     schema: 'cherry.session-delivery.v1',
     deliveryId: message.id,
@@ -70,6 +75,7 @@ export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEnti
     ...(scheduledRun ? [SCHEDULED_RUN_REPORT_NOTICE] : []),
     `<<<CHERRY_SESSION_DELIVERY boundary="${boundary}">>>`,
     context,
+    ...(deliveryTurnContext ? [deliveryTurnContext] : []),
     `<<<CHERRY_SESSION_CONTENT boundary="${boundary}">>>`,
     defangSystemReminderTags(content),
     `<<<END_CHERRY_SESSION_CONTENT boundary="${boundary}">>>`,

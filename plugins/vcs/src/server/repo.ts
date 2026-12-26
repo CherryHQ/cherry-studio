@@ -33,14 +33,10 @@ export async function readRepo(git: Git, cwd: string, signal?: AbortSignal): Pro
 }
 
 export async function currentBranch(git: Git, cwd: string, signal?: AbortSignal): Promise<string | null> {
-  try {
-    return (
-      (await git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd, signal })).replace(/\r?\n$/, '') || null
-    )
-  } catch (error) {
-    if (error instanceof GitCommandError && error.exitCode !== null) return null
-    throw error
-  }
+  const ref = await currentHeadRef(git, cwd, signal)
+  if (!ref) return null
+  // `symbolic-ref --short` prepends `heads/` when a tag shares the branch name.
+  return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref
 }
 
 /** Fully qualified HEAD ref (e.g. `refs/heads/main`), or `null` when detached. */

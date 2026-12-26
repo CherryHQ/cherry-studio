@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowDownUp,
   ArrowLeft,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,9 +11,8 @@ import {
   Copy,
   ExternalLink,
   GitBranch,
-  GitMerge,
   GitPullRequest,
-  GitPullRequestClosed,
+  Layers,
   LayoutList,
   Loader2,
   RefreshCw,
@@ -21,12 +21,17 @@ import {
   User,
   UserCheck,
   UserX,
-  X,
   XCircle
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import {
+  useAgent,
+  usePersistCache,
+  usePluginRpcClient,
+  usePluginTranslation,
+  useWindow
+} from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -43,7 +48,8 @@ import {
   Tabs,
   TabsContent,
   TabsList,
-  TabsTrigger
+  TabsTrigger,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type {
@@ -62,6 +68,8 @@ import type {
 } from '../server/rpcContract'
 import {
   authStatusCache,
+  getGitHubIdentityKey,
+  getLastGitHubIdentityKey,
   invalidatePrCaches,
   prDetailCache,
   prDetailCacheKey,
@@ -71,23 +79,53 @@ import {
   prInboxCacheKey,
   subscribeGitHubCacheCleared,
   syncGitHubIdentity,
-  useIntentPrefetch
+  useIntentPrefetch,
+  useLoadGitHubListOnEntry
 } from './githubDataCache'
 import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
-import { GitHubPrChecksPill, GitHubPrChecksSection } from './GitHubPrChecksPopover'
+import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
+import {
+  GitHubPrChecksPill,
+  GitHubPrChecksSection,
+  GitHubPrChecksTab,
+  type LoadCheckLogFn
+} from './GitHubPrChecksPopover'
 import { GitHubPrCodeTab } from './GitHubPrCodeTab'
 import { GitHubPrCommentBox, GitHubPrReviewPopover } from './GitHubPrComposer'
-import { GitHubPrConversation } from './GitHubPrConversation'
+import { GitHubPrConversation, ReviewStateBadge } from './GitHubPrConversation'
 import { GitHubPrFiltersMenu } from './GitHubPrFiltersMenu'
 import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderControls'
 import { EditButton, InlineMarkdownEditor, InlineTitleEditor } from './GitHubPrInlineEditors'
 import { GitHubPrLabelPicker, GitHubPrReviewerPicker } from './GitHubPrMetaPickers'
-import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import { GitHubPrStackBar, type PrRefTarget } from './GitHubPrStackBar'
+import {
+  formatRelativeTime,
+  GitHubDetailTab,
+  GitHubLabelBadge,
+  MERGED_TEXT_CLASS,
+  PrStateIcon,
+  SmallAvatar
+} from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
-import { applyReactionToggle, toggleMarkdownTaskAtOffset } from './prReviewLogic'
+import {
+  applyReactionToggle,
+  canBypassMergeRequirements,
+  resolveMergeBlock,
+  summarizeChecks,
+  toggleMarkdownTaskAtOffset
+} from './prReviewLogic'
+import {
+  prStackKey,
+  buildPrStackIndex,
+  buildStackedListRows,
+  buildStackGroups,
+  detailToStackItem,
+  getStackForKey,
+  type StackedListRow
+} from './prStackLogic'
 
 const FULL_OID_RE = /^[0-9a-f]{40}$/i
 
@@ -103,21 +141,13 @@ interface PrTabRef {
   readonly number: number
 }
 
-function prTabKey(identityKey: string, owner: string, repo: string, number: number): string {
-  return prDetailCacheKey(identityKey, owner, repo, number)
+interface DisplayedInbox {
+  readonly key: string
+  readonly value: AccountPullRequestInbox
 }
 
-function PrStateGlyph({
-  state,
-  isDraft
-}: {
-  readonly state: AccountPullRequestItem['state']
-  readonly isDraft: boolean
-}) {
-  if (state === 'MERGED') return <GitMerge className="size-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
-  if (state === 'CLOSED') return <GitPullRequestClosed className="size-3.5 shrink-0 text-error" />
-  if (isDraft) return <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-  return <GitPullRequest className="size-3.5 shrink-0 text-success" />
+function prTabKey(identityKey: string, owner: string, repo: string, number: number): string {
+  return prDetailCacheKey(identityKey, owner, repo, number)
 }
 
 function ChecksGlyph({
@@ -183,9 +213,53 @@ function mergeKnownRepos(prev: readonly string[], data: AccountPullRequestInbox)
   return changed ? [...nextSet] : prev
 }
 
-const VIEW_LABEL_KEYS: Record<'grouped' | 'flat', string> = {
+type PrInboxViewMode = 'grouped' | 'stack' | 'flat'
+
+interface PrQueryPreferences {
+  readonly filter: AccountPrFilter
+  readonly stateFilter: AccountPrStateFilter
+  readonly sort: AccountPrSort
+  readonly clientFilters: PrClientFilters
+}
+
+const DEFAULT_PR_QUERY_PREFERENCES: PrQueryPreferences = {
+  filter: 'all',
+  stateFilter: 'OPEN',
+  sort: 'updated',
+  clientFilters: DEFAULT_PR_CLIENT_FILTERS
+}
+const EMPTY_PR_PREFERENCES_BY_ACCOUNT: Readonly<Record<string, PrQueryPreferences>> = {}
+
+const VIEW_LABEL_KEYS: Record<PrInboxViewMode, string> = {
   grouped: 'inbox.view.grouped',
+  stack: 'inbox.view.stack',
   flat: 'inbox.view.flat'
+}
+
+function mergePrInboxPage(
+  inbox: AccountPullRequestInbox,
+  page: AccountPullRequestInbox,
+  identityKey: string
+): AccountPullRequestInbox {
+  const items = [...inbox.items]
+  const seen = new Set(items.map((item) => prTabKey(identityKey, item.owner, item.repo, item.number)))
+  for (const item of page.items) {
+    const key = prTabKey(identityKey, item.owner, item.repo, item.number)
+    if (!seen.has(key)) {
+      seen.add(key)
+      items.push(item)
+    }
+  }
+  const partialFailures = [...(inbox.partialFailures ?? []), ...(page.partialFailures ?? [])]
+  return {
+    ...inbox,
+    repositories: [...new Set([...inbox.repositories, ...page.repositories])],
+    items,
+    totalCount: page.totalCount ?? inbox.totalCount,
+    hasNextPage: page.hasNextPage,
+    endCursor: page.endCursor,
+    ...(partialFailures.length > 0 ? { partialFailures } : {})
+  }
 }
 
 const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
@@ -196,16 +270,36 @@ const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
 
 export function GitHubPrInboxPage() {
   const { t } = usePluginTranslation()
-  const { notify, openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
+  const openExternalUrl = useCallback(
+    (url: string) => {
+      void windowApi?.openExternalUrl(url).catch(() => {})
+    },
+    [windowApi]
+  )
   const client = usePluginRpcClient<GitHubRpcContract>()
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
-  const [inbox, setInbox] = useState<AccountPullRequestInbox | null>(null)
+  const accountKey = getGitHubIdentityKey(auth)
+  const [queryPreferencesReady, setQueryPreferencesReady] = useState(false)
+  const [displayedInbox, setDisplayedInbox] = useState<DisplayedInbox | null>(null)
+  const inbox = displayedInbox?.value ?? null
   const [loadingList, setLoadingList] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const activeCacheKeyRef = useRef('')
   const activeIdentityRef = useRef<string | null>(null)
+  const needsAccountCheck = useRef(true)
   const listLoadSeqRef = useRef(0)
   const latestBodyByKeyRef = useRef<Record<string, string>>({})
   const pendingBodyByKeyRef = useRef<Record<string, string>>({})
@@ -214,13 +308,26 @@ export function GitHubPrInboxPage() {
   // Left-pane filters
   const [searchInput, setSearchInput] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [filter, setFilter] = useState<AccountPrFilter>('all')
-  const [stateFilter, setStateFilter] = useState<AccountPrStateFilter>('OPEN')
-  const [sort, setSort] = useState<AccountPrSort>('updated')
-  const [clientFilters, setClientFilters] = useState<PrClientFilters>(DEFAULT_PR_CLIENT_FILTERS)
+  const [preferencesByAccount, setPreferencesByAccount] = usePersistCache(
+    'pr_query_preferences',
+    EMPTY_PR_PREFERENCES_BY_ACCOUNT
+  )
+  const [viewMode, setViewMode] = usePersistCache<PrInboxViewMode>('pr_list_view_mode', 'grouped')
+  const preferencesFor = useCallback(
+    (identityKey: string | null) =>
+      (identityKey ? preferencesByAccount[identityKey] : undefined) ?? DEFAULT_PR_QUERY_PREFERENCES,
+    [preferencesByAccount]
+  )
+  const { filter, stateFilter, sort, clientFilters } = preferencesFor(accountKey ?? getLastGitHubIdentityKey())
+  const setPreferences = (changes: Partial<PrQueryPreferences>) => {
+    if (!accountKey || !queryPreferencesReady) return
+    setPreferencesByAccount((prev) => ({
+      ...prev,
+      [accountKey]: { ...(prev[accountKey] ?? DEFAULT_PR_QUERY_PREFERENCES), ...changes }
+    }))
+  }
   const [appliedServerLabels, setAppliedServerLabels] = useState<readonly string[]>([])
   const [knownRepos, setKnownRepos] = useState<readonly string[]>([])
-  const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
 
   // Right-pane tabs + details
@@ -233,10 +340,14 @@ export function GitHubPrInboxPage() {
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
   const [selectedCommitByKey, setSelectedCommitByKey] = useState<Record<string, string | null>>({})
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null)
-  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code'>('overview')
+  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code' | 'checks'>('overview')
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
+  const agentApi = useAgent()
+  const [agentDrawerOpen, setAgentDrawerOpen] = useState(false)
+  const [prAgentSessions] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
+  const activePrLinkedSessionCount = activeKey ? (prAgentSessions[activeKey]?.length ?? 0) : 0
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
   const [editingBody, setEditingBody] = useState(false)
@@ -253,7 +364,7 @@ export function GitHubPrInboxPage() {
     latestBodyByKeyRef.current = {}
     pendingBodyByKeyRef.current = {}
     inFlightBodyWriteRef.current.clear()
-    setInbox(null)
+    setDisplayedInbox(null)
     setKnownRepos([])
     setAppliedServerLabels([])
     setOpenTabs([])
@@ -269,7 +380,9 @@ export function GitHubPrInboxPage() {
     return subscribeGitHubCacheCleared(() => {
       listLoadSeqRef.current += 1
       activeIdentityRef.current = null
+      needsAccountCheck.current = true
       setAuth(null)
+      setQueryPreferencesReady(false)
       setListError(null)
       setLoadingList(false)
       setLoadingMore(false)
@@ -297,14 +410,57 @@ export function GitHubPrInboxPage() {
     return () => window.clearTimeout(timer)
   }, [searchInput])
 
+  const getListQuery = useCallback(
+    (identityKey: string | null) => {
+      const { filter, stateFilter, sort, clientFilters } = preferencesFor(identityKey)
+      return { query: debouncedQuery, filter, state: stateFilter, sort, ...clientFilters, limit: 30 }
+    },
+    [debouncedQuery, preferencesFor]
+  )
+  const loadPage = useCallback(
+    (listQuery: ReturnType<typeof getListQuery>, cursor?: string, force?: boolean) =>
+      client.inbox.list({
+        ...listQuery,
+        query: listQuery.query || undefined,
+        labels: listQuery.labels.length > 0 ? [...listQuery.labels] : undefined,
+        cursor,
+        force
+      }),
+    [client]
+  )
+
+  const loadErrorMessage = t('toast.action_failed')
   const loadInbox = useCallback(
-    async (force = false) => {
+    async (force = false, revalidate = false, displayed?: DisplayedInbox | null) => {
       const seq = ++listLoadSeqRef.current
-      const requestedLabels = [...clientFilters.labels]
+      if (force || revalidate) needsAccountCheck.current = true
+      const confirmAccount = needsAccountCheck.current
+      const refresh = force || revalidate || confirmAccount
       setLoadingMore(false)
 
-      const authCached = force ? null : authStatusCache.get('default')
-      if (authCached && !authCached.isStale) {
+      const getCacheKey = (identityKey: string, query = getListQuery(identityKey)) =>
+        prInboxCacheKey({ ...query, identityKey })
+      const cachedIdentity = revalidate ? getLastGitHubIdentityKey() : null
+      if (revalidate && activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
+        activeIdentityRef.current = null
+        setAuth(null)
+        resetPerAccountState()
+      }
+      const previewKey = cachedIdentity ? getCacheKey(cachedIdentity) : null
+      const activeSnapshot = previewKey && displayed?.key === previewKey ? displayed : null
+      if (cachedIdentity && previewKey && !activeSnapshot) {
+        const preview = prInboxCache.get(previewKey)
+        if (preview) {
+          activeIdentityRef.current = cachedIdentity
+          setDisplayedInbox({ key: previewKey, value: preview.value })
+          setAppliedServerLabels(getListQuery(cachedIdentity).labels)
+          setKnownRepos((prev) => mergeKnownRepos(prev, preview.value))
+        }
+      }
+
+      const authCached = confirmAccount ? null : authStatusCache.get('default')
+      const useWarmAuth = authCached && !authCached.isStale
+      if (useWarmAuth) {
         const cachedAuth = authCached.value
         const cachedIdentity = syncGitHubIdentity(cachedAuth)
         if (activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
@@ -315,31 +471,19 @@ export function GitHubPrInboxPage() {
 
         if (!cachedAuth.installed || !cachedAuth.authenticated || !cachedIdentity) {
           activeCacheKeyRef.current = ''
-          setInbox(null)
+          setDisplayedInbox(null)
           setListError(null)
           setLoadingList(false)
           return
         }
+        setQueryPreferencesReady(true)
 
-        const warmKey = prInboxCacheKey({
-          identityKey: cachedIdentity,
-          query: debouncedQuery,
-          filter,
-          state: stateFilter,
-          sort,
-          repo: clientFilters.repo,
-          author: clientFilters.author,
-          labels: requestedLabels,
-          draft: clientFilters.draft,
-          review: clientFilters.review,
-          checks: clientFilters.checks,
-          limit: 30
-        })
+        const warmKey = getCacheKey(cachedIdentity)
         activeCacheKeyRef.current = warmKey
         const warmInbox = prInboxCache.get(warmKey)
         if (warmInbox) {
-          setInbox(warmInbox.value)
-          setAppliedServerLabels(requestedLabels)
+          setDisplayedInbox({ key: warmKey, value: warmInbox.value })
+          setAppliedServerLabels(getListQuery(cachedIdentity).labels)
           setKnownRepos((prev) => mergeKnownRepos(prev, warmInbox.value))
           setOpenTabs((prevTabs) => {
             if (prevTabs.length > 0 || warmInbox.value.items.length === 0) return prevTabs
@@ -366,62 +510,89 @@ export function GitHubPrInboxPage() {
 
       setLoadingList(true)
       setListError(null)
+      if (!useWarmAuth) setQueryPreferencesReady(false)
+      let accountVerified = false
       try {
-        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force }), { force })
+        const displayedIdentity = activeIdentityRef.current ?? cachedIdentity
+        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force: confirmAccount }), {
+          force: confirmAccount,
+          shouldCache: () => listLoadSeqRef.current === seq
+        })
         if (listLoadSeqRef.current !== seq) return
         let identityKey = syncGitHubIdentity(authRes)
-        if (activeIdentityRef.current !== null && activeIdentityRef.current !== identityKey) {
+        if (displayedIdentity !== null && displayedIdentity !== identityKey) {
           resetPerAccountState()
         }
         activeIdentityRef.current = identityKey
         setAuth(authRes)
         if (!authRes.installed || !authRes.authenticated || !identityKey) {
           activeCacheKeyRef.current = ''
-          setInbox(null)
+          setDisplayedInbox(null)
           return
         }
+        accountVerified = true
 
-        let cacheKey = prInboxCacheKey({
-          identityKey,
-          query: debouncedQuery,
-          filter,
-          state: stateFilter,
-          sort,
-          repo: clientFilters.repo,
-          author: clientFilters.author,
-          labels: requestedLabels,
-          draft: clientFilters.draft,
-          review: clientFilters.review,
-          checks: clientFilters.checks,
-          limit: 30
-        })
+        let query = getListQuery(identityKey)
+        let cacheKey = getCacheKey(identityKey, query)
         activeCacheKeyRef.current = cacheKey
 
         const staleSnapshot = force ? null : prInboxCache.get(cacheKey)
-        if (staleSnapshot && !(authCached && !authCached.isStale)) {
-          setInbox(staleSnapshot.value)
-          setAppliedServerLabels(requestedLabels)
+        const currentSnapshot = cacheKey === activeSnapshot?.key ? activeSnapshot.value : null
+        if (
+          !currentSnapshot &&
+          staleSnapshot &&
+          (!useWarmAuth || getGitHubIdentityKey(authCached.value) !== identityKey)
+        ) {
+          setDisplayedInbox({ key: cacheKey, value: staleSnapshot.value })
+          setAppliedServerLabels(query.labels)
           setKnownRepos((prev) => mergeKnownRepos(prev, staleSnapshot.value))
         }
 
-        const nextInbox = await prInboxCache.fetch(
+        const previousInbox = currentSnapshot ?? staleSnapshot?.value
+        const loadedCount = revalidate ? (previousInbox?.items.length ?? 0) : 0
+        const queryIdentity = identityKey
+        const confirmViewer = (username: string) => {
+          const nextAuth = { ...authRes, username }
+          const nextIdentity = syncGitHubIdentity(nextAuth)
+          if (nextIdentity && nextIdentity !== activeIdentityRef.current) {
+            resetPerAccountState()
+            activeIdentityRef.current = nextIdentity
+            authStatusCache.delete('default')
+            setAuth(nextAuth)
+          }
+          return nextIdentity
+        }
+        let nextInbox = await prInboxCache.fetch(
           cacheKey,
-          () =>
-            client.inbox.list({
-              query: debouncedQuery || undefined,
-              filter,
-              state: stateFilter,
-              sort,
-              repo: clientFilters.repo,
-              author: clientFilters.author,
-              labels: requestedLabels.length > 0 ? requestedLabels : undefined,
-              draft: clientFilters.draft,
-              review: clientFilters.review,
-              checks: clientFilters.checks,
-              limit: 30,
-              force
-            }),
-          { force, shouldCache: (val) => !val.partialFailures?.length }
+          async () => {
+            let result = await loadPage(query, undefined, refresh)
+            const cursors = new Set<string>()
+            while (
+              listLoadSeqRef.current === seq &&
+              result.items.length < loadedCount &&
+              result.hasNextPage &&
+              result.endCursor &&
+              !result.partialFailures?.length &&
+              (!result.viewerLogin || result.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
+            ) {
+              if (cursors.has(result.endCursor)) throw new Error(loadErrorMessage)
+              cursors.add(result.endCursor)
+              const page = await loadPage(query, result.endCursor, refresh)
+              if (page.viewerLogin && page.viewerLogin.toLowerCase() !== authRes.username?.toLowerCase()) {
+                if (listLoadSeqRef.current === seq) confirmViewer(page.viewerLogin)
+                throw new Error(loadErrorMessage)
+              }
+              result = mergePrInboxPage(result, page, queryIdentity)
+            }
+            return result
+          },
+          {
+            force: refresh,
+            shouldCache: (val) =>
+              listLoadSeqRef.current === seq &&
+              !val.partialFailures?.length &&
+              (!val.viewerLogin || val.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
+          }
         )
         if (listLoadSeqRef.current !== seq) return
 
@@ -429,35 +600,37 @@ export function GitHubPrInboxPage() {
           nextInbox.viewerLogin &&
           (!authRes.username || nextInbox.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
         ) {
-          const nextIdentity = syncGitHubIdentity({ ...authRes, username: nextInbox.viewerLogin })
+          const nextIdentity = confirmViewer(nextInbox.viewerLogin)
           if (nextIdentity && nextIdentity !== identityKey) {
             prInboxCache.delete(cacheKey)
-            resetPerAccountState()
+            const previousQueryKey = getCacheKey(nextIdentity, query)
             identityKey = nextIdentity
-            activeIdentityRef.current = nextIdentity
-            cacheKey = prInboxCacheKey({
-              identityKey: nextIdentity,
-              query: debouncedQuery,
-              filter,
-              state: stateFilter,
-              sort,
-              repo: clientFilters.repo,
-              author: clientFilters.author,
-              labels: requestedLabels,
-              draft: clientFilters.draft,
-              review: clientFilters.review,
-              checks: clientFilters.checks,
-              limit: 30
-            })
+            query = getListQuery(nextIdentity)
+            cacheKey = getCacheKey(nextIdentity, query)
             activeCacheKeyRef.current = cacheKey
+            if (cacheKey !== previousQueryKey) {
+              nextInbox = await loadPage(query, undefined, true)
+              if (listLoadSeqRef.current !== seq) return
+              if (
+                nextInbox.viewerLogin &&
+                getGitHubIdentityKey({ ...authRes, username: nextInbox.viewerLogin }) !== nextIdentity
+              ) {
+                confirmViewer(nextInbox.viewerLogin)
+                throw new Error(loadErrorMessage)
+              }
+            }
             if (!nextInbox.partialFailures?.length) {
               prInboxCache.set(cacheKey, nextInbox)
             }
           }
         }
 
-        setInbox(nextInbox)
-        setAppliedServerLabels(requestedLabels)
+        if (revalidate && identityKey === queryIdentity && previousInbox && nextInbox.partialFailures?.length) {
+          setDisplayedInbox({ key: cacheKey, value: { ...previousInbox, partialFailures: nextInbox.partialFailures } })
+          return
+        }
+        setDisplayedInbox({ key: cacheKey, value: nextInbox })
+        setAppliedServerLabels(query.labels)
         setKnownRepos((prev) => mergeKnownRepos(prev, nextInbox))
         if (identityKey) {
           const resolvedIdentity = identityKey
@@ -482,63 +655,39 @@ export function GitHubPrInboxPage() {
         setListError(err instanceof Error ? err.message : String(err))
       } finally {
         if (listLoadSeqRef.current === seq) {
+          if (accountVerified) {
+            needsAccountCheck.current = false
+            setQueryPreferencesReady(true)
+          }
           setLoadingList(false)
         }
       }
     },
-    [
-      client,
-      clientFilters.author,
-      clientFilters.checks,
-      clientFilters.draft,
-      clientFilters.labels,
-      clientFilters.repo,
-      clientFilters.review,
-      debouncedQuery,
-      filter,
-      resetPerAccountState,
-      sort,
-      stateFilter
-    ]
+    [client, getListQuery, loadErrorMessage, loadPage, resetPerAccountState]
   )
 
+  const listQuery = useMemo(() => getListQuery(accountKey), [accountKey, getListQuery])
+  const currentQueryKey = accountKey ? prInboxCacheKey({ ...listQuery, identityKey: accountKey }) : null
+  const paginationKey = displayedInbox?.key === currentQueryKey ? currentQueryKey : null
   const handleLoadMore = useCallback(async () => {
     const identityKey = activeIdentityRef.current
-    if (!identityKey || loadingMore || loadingList || !inbox?.hasNextPage || !inbox.endCursor) return
+    if (
+      !identityKey ||
+      accountKey !== identityKey ||
+      !paginationKey ||
+      loadingMore ||
+      loadingList ||
+      !inbox?.hasNextPage ||
+      !inbox.endCursor
+    )
+      return
     const seq = listLoadSeqRef.current
     const activeCursor = inbox.endCursor
-    const requestedLabels = [...clientFilters.labels]
-    const cacheKey = prInboxCacheKey({
-      identityKey,
-      query: debouncedQuery,
-      filter,
-      state: stateFilter,
-      sort,
-      repo: clientFilters.repo,
-      author: clientFilters.author,
-      labels: requestedLabels,
-      draft: clientFilters.draft,
-      review: clientFilters.review,
-      checks: clientFilters.checks,
-      limit: 30
-    })
+    const cacheKey = paginationKey
     setLoadingMore(true)
     setListError(null)
     try {
-      const page = await client.inbox.list({
-        query: debouncedQuery || undefined,
-        filter,
-        state: stateFilter,
-        sort,
-        repo: clientFilters.repo,
-        author: clientFilters.author,
-        labels: requestedLabels.length > 0 ? requestedLabels : undefined,
-        draft: clientFilters.draft,
-        review: clientFilters.review,
-        checks: clientFilters.checks,
-        limit: 30,
-        cursor: activeCursor
-      })
+      const page = await loadPage(listQuery, activeCursor)
       if (
         listLoadSeqRef.current !== seq ||
         activeCacheKeyRef.current !== cacheKey ||
@@ -546,27 +695,13 @@ export function GitHubPrInboxPage() {
       ) {
         return
       }
-      const seen = new Set(inbox.items.map((item) => prTabKey(identityKey, item.owner, item.repo, item.number)))
-      const mergedItems = [...inbox.items]
-      for (const item of page.items) {
-        const key = prTabKey(identityKey, item.owner, item.repo, item.number)
-        if (!seen.has(key)) {
-          seen.add(key)
-          mergedItems.push(item)
-        }
+      if (page.viewerLogin && page.viewerLogin.toLowerCase() !== auth?.username?.toLowerCase()) {
+        await loadInbox(true)
+        return
       }
-      const combinedFailures = [...(inbox.partialFailures ?? []), ...(page.partialFailures ?? [])]
-      const merged: AccountPullRequestInbox = {
-        ...inbox,
-        repositories: [...new Set([...inbox.repositories, ...page.repositories])],
-        items: mergedItems,
-        totalCount: page.totalCount ?? inbox.totalCount,
-        hasNextPage: page.hasNextPage,
-        endCursor: page.endCursor,
-        ...(combinedFailures.length > 0 ? { partialFailures: combinedFailures } : {})
-      }
-      setInbox(merged)
-      setAppliedServerLabels(requestedLabels)
+      const merged = mergePrInboxPage(inbox, page, identityKey)
+      setDisplayedInbox({ key: cacheKey, value: merged })
+      setAppliedServerLabels(listQuery.labels)
       if (!merged.partialFailures?.length) {
         prInboxCache.set(cacheKey, merged)
       }
@@ -579,26 +714,9 @@ export function GitHubPrInboxPage() {
         setLoadingMore(false)
       }
     }
-  }, [
-    client,
-    clientFilters.author,
-    clientFilters.checks,
-    clientFilters.draft,
-    clientFilters.labels,
-    clientFilters.repo,
-    clientFilters.review,
-    debouncedQuery,
-    filter,
-    inbox,
-    loadingList,
-    loadingMore,
-    sort,
-    stateFilter
-  ])
+  }, [accountKey, auth?.username, inbox, listQuery, loadInbox, loadPage, loadingList, loadingMore, paginationKey])
 
-  useEffect(() => {
-    void loadInbox()
-  }, [loadInbox])
+  useLoadGitHubListOnEntry(listLoadSeqRef, loadInbox, displayedInbox)
 
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
@@ -711,9 +829,9 @@ export function GitHubPrInboxPage() {
     [client, notify, t]
   )
 
-  const prefetchPr = useIntentPrefetch<AccountPullRequestItem>((item) => {
+  const prefetchPr = useIntentPrefetch<PrRefTarget>((item) => {
     const identityKey = activeIdentityRef.current
-    if (!identityKey) return
+    if (!identityKey || accountKey !== identityKey) return
     const key = prDetailCacheKey(identityKey, item.owner, item.repo, item.number)
     const existing = prDetailCache.get(key)
     if (existing && !existing.isStale) return
@@ -730,8 +848,46 @@ export function GitHubPrInboxPage() {
       .catch(() => {})
   }, 150)
 
+  const openPrRef = (item: PrRefTarget) => {
+    const identityKey = activeIdentityRef.current
+    if (!identityKey || accountKey !== identityKey) return
+    const hostSep = identityKey.indexOf('::')
+    const activeHost = hostSep > 0 ? identityKey.slice(0, hostSep).trim().toLowerCase() : ''
+    if (item.host && activeHost && item.host.trim().toLowerCase() !== activeHost) {
+      openExternalUrl(`https://${item.host}/${item.owner}/${item.repo}/pull/${item.number}`)
+      return
+    }
+    const key = prTabKey(identityKey, item.owner, item.repo, item.number)
+    setOpenTabs((prev) =>
+      prev.some((tab) => tab.key === key)
+        ? prev
+        : [...prev, { key, identityKey, owner: item.owner, repo: item.repo, number: item.number }]
+    )
+    setActiveKey(key)
+  }
+
+  const selectPr = openPrRef
   const activeTab = useMemo(() => openTabs.find((tab) => tab.key === activeKey) ?? null, [activeKey, openTabs])
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
+  const activeChecksSummary = useMemo(
+    () => summarizeChecks(activeDetail?.checks ?? [], activeDetail?.checksSummary),
+    [activeDetail?.checks, activeDetail?.checksSummary]
+  )
+  const loadPrCheckLog = useCallback<LoadCheckLogFn>(
+    async (check) => {
+      if (!activeTab || !check.runId) {
+        throw new Error('Missing workflow run ID')
+      }
+      return client.pr.checkLog({
+        owner: activeTab.owner,
+        repo: activeTab.repo,
+        runId: check.runId,
+        jobId: check.jobId,
+        jobName: check.name
+      })
+    },
+    [activeTab, client]
+  )
   const activeSeedItem = useMemo(
     () =>
       activeTab
@@ -771,18 +927,6 @@ export function GitHubPrInboxPage() {
       hasActiveDetail ? { baseRefOid: activeBaseRefOid, headRefOid: activeHeadRefOid } : undefined
     )
   }, [activeBaseRefOid, activeCommitOid, activeHeadRefOid, activeTab, detailTab, hasActiveDetail, loadDiff])
-
-  const selectPr = (item: AccountPullRequestItem) => {
-    const identityKey = activeIdentityRef.current
-    if (!identityKey) return
-    const key = prTabKey(identityKey, item.owner, item.repo, item.number)
-    setOpenTabs((prev) =>
-      prev.some((tab) => tab.key === key)
-        ? prev
-        : [...prev, { key, identityKey, owner: item.owner, repo: item.repo, number: item.number }]
-    )
-    setActiveKey(key)
-  }
 
   const closePrTab = (key: string) => {
     setOpenTabs((prev) => {
@@ -960,7 +1104,7 @@ export function GitHubPrInboxPage() {
     )
   }
 
-  const handleMerge = async (method: PrMergeMethod) => {
+  const handleMerge = async (method: PrMergeMethod, bypassBranchProtection = false) => {
     const targetTab = activeTab
     const targetDetail = activeDetail
     if (!targetTab || !targetDetail) return
@@ -975,7 +1119,8 @@ export function GitHubPrInboxPage() {
         method,
         deleteBranch: !targetDetail.isCrossRepository && deleteBranchOnMerge,
         headRefName: targetDetail.headRefName,
-        ...(expectedHeadOid ? { headRefOid: expectedHeadOid } : {})
+        ...(expectedHeadOid ? { headRefOid: expectedHeadOid } : {}),
+        ...(bypassBranchProtection ? { bypassBranchProtection: true } : {})
       })
       if (activeIdentityRef.current !== targetIdentity) return
       if (res.status === 'queued') {
@@ -1358,15 +1503,41 @@ export function GitHubPrInboxPage() {
     [appliedServerLabels, clientFilters, inbox?.items]
   )
 
+  const stackIndex = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof detailToStackItem>>()
+    for (const item of inbox?.items ?? []) {
+      map.set(prStackKey(item.owner, item.repo, item.number), item)
+    }
+    for (const detail of Object.values(detailsByKey)) {
+      const key = prStackKey(detail.owner, detail.repo, detail.number)
+      if (!map.has(key)) map.set(key, detailToStackItem(detail))
+    }
+    return buildPrStackIndex([...map.values()])
+  }, [detailsByKey, inbox?.items])
+
+  const activeStackKey = activeTab ? prStackKey(activeTab.owner, activeTab.repo, activeTab.number) : null
+  const activeStack = useMemo(() => getStackForKey(stackIndex, activeStackKey), [activeStackKey, stackIndex])
+  const activeParentNode = useMemo(() => {
+    if (!activeStackKey) return null
+    const parentKey = stackIndex.parentByKey.get(activeStackKey)
+    return parentKey ? (stackIndex.nodeByKey.get(parentKey) ?? null) : null
+  }, [activeStackKey, stackIndex])
+
   const groupedSections = useMemo(() => {
     const visibleCategories = filter === 'all' ? CATEGORY_ORDER : ([filter] as const)
     return visibleCategories
-      .map((cat) => ({
-        category: cat,
-        items: filteredItems.filter((item) => item.categories.includes(cat))
-      }))
+      .map((cat) => {
+        const items = filteredItems.filter((item) => item.categories.includes(cat))
+        return {
+          category: cat,
+          items,
+          rows: buildStackedListRows(items, stackIndex)
+        }
+      })
       .filter((section) => section.items.length > 0)
-  }, [filter, filteredItems])
+  }, [filter, filteredItems, stackIndex])
+
+  const stackViewGroups = useMemo(() => buildStackGroups(filteredItems, stackIndex), [filteredItems, stackIndex])
 
   const effectiveMergeMethod: PrMergeMethod = useMemo(() => {
     if (!activeDetail) return mergeMethod
@@ -1375,22 +1546,19 @@ export function GitHubPrInboxPage() {
     return allowed[0] ?? mergeMethod
   }, [activeDetail, mergeMethod])
 
-  const mergeBlockReason = useMemo(() => {
-    if (!activeDetail) return null
-    if (activeDetail.isDraft) return t('pr.merge.blocked_draft')
-    if (activeDetail.mergeable === 'CONFLICTING' || activeDetail.mergeStateStatus === 'DIRTY') {
-      return t('pr.merge.blocked_conflicts')
-    }
-    if (activeDetail.mergeStateStatus === 'BLOCKED') return t('pr.merge.blocked_status')
-    return null
-  }, [activeDetail, t])
+  const mergeBlock = useMemo(() => (activeDetail ? resolveMergeBlock(activeDetail) : null), [activeDetail])
+  const mergeBlockReason = mergeBlock ? t(mergeBlock.reasonKey) : null
+  const mergeBypassAvailable = useMemo(
+    () => (activeDetail ? canBypassMergeRequirements(activeDetail) : false),
+    [activeDetail]
+  )
 
   if (auth && (!auth.installed || !auth.authenticated)) {
     return (
       <div className="flex h-full items-center justify-center p-6" data-testid="github-pr-inbox-page">
         <div className="w-full max-w-md rounded-xl border border-border bg-card p-5">
           <div className="flex items-start gap-3">
-            <Terminal className="mt-0.5 size-5 shrink-0 text-amber-500" />
+            <Terminal className="mt-0.5 size-5 shrink-0 text-warning" />
             <div className="space-y-2">
               <h2 className="text-sm font-semibold text-foreground">
                 {auth.installed ? t('setup.login_title') : t('setup.install_title')}
@@ -1422,10 +1590,15 @@ export function GitHubPrInboxPage() {
     )
   }
 
-  const renderPrCard = (item: AccountPullRequestItem) => {
+  const renderPrCard = (item: AccountPullRequestItem, rowMeta?: StackedListRow) => {
     const identityKey = activeIdentityRef.current ?? ''
     const key = prTabKey(identityKey, item.owner, item.repo, item.number)
     const isSelected = key === activeKey
+    const stackNode = stackIndex.nodeByKey.get(prStackKey(item.owner, item.repo, item.number))
+    const stackPos = rowMeta?.stackPosition ?? stackNode?.position ?? null
+    const stackTotal = rowMeta?.stackTotal ?? stackNode?.total ?? null
+    const depth = rowMeta?.depth ?? 0
+    const indentPx = Math.min(depth, 3) * 14
     const readyToMerge =
       item.state === 'OPEN' &&
       !item.isDraft &&
@@ -1434,56 +1607,73 @@ export function GitHubPrInboxPage() {
       item.mergeable === 'MERGEABLE'
 
     return (
-      <button
-        key={key}
-        type="button"
-        onClick={() => selectPr(item)}
-        onMouseEnter={() => prefetchPr.schedule(item)}
-        onFocus={() => prefetchPr.schedule(item)}
-        onMouseLeave={prefetchPr.cancel}
-        className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
-          isSelected
-            ? 'border-border bg-accent/75 text-foreground shadow-2xs'
-            : 'border-transparent text-foreground hover:bg-accent/45'
-        }`}>
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <PrStateGlyph state={item.state} isDraft={item.isDraft} />
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
-            <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
+      <div key={key} style={indentPx > 0 ? { paddingLeft: `${indentPx}px` } : undefined} className="relative">
+        {depth > 0 && (
+          <span
+            aria-hidden="true"
+            style={{ left: `${indentPx - 7}px` }}
+            className="absolute top-1.5 bottom-1.5 w-px bg-border"
+          />
+        )}
+        <button
+          type="button"
+          disabled={!accountKey}
+          onClick={() => selectPr(item)}
+          onMouseEnter={() => prefetchPr.schedule(item)}
+          onFocus={() => prefetchPr.schedule(item)}
+          onMouseLeave={prefetchPr.cancel}
+          className={`flex w-full flex-col gap-1.5 rounded-lg px-3 py-2.5 text-left transition-colors ${
+            isSelected
+              ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+              : 'text-foreground hover:bg-resource-list-row-hover'
+          }`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <PrStateIcon state={item.state} isDraft={item.isDraft} />
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
+              <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
+              <ChecksGlyph state={item.checksState} passed={item.checksPassed} total={item.checksTotal} />
+              <ReviewDecisionGlyph decision={item.reviewDecision} />
+              <span className="text-success">+{item.additions}</span>
+              <span className="text-error">−{item.deletions}</span>
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
-            <ChecksGlyph state={item.checksState} passed={item.checksPassed} total={item.checksTotal} />
-            <ReviewDecisionGlyph decision={item.reviewDecision} />
-            <span className="text-success">+{item.additions}</span>
-            <span className="text-error">−{item.deletions}</span>
-          </div>
-        </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            <SmallAvatar login={item.author} avatarUrl={item.authorAvatarUrl} size={14} />
-            <span className="shrink-0 truncate max-w-24">{item.author}</span>
-            <span className="truncate">{item.nameWithOwner}</span>
-            {readyToMerge && (
-              <Badge
-                variant="outline"
-                className="h-4 shrink-0 border-success-border bg-success-subtle px-1.5 text-[10px] text-success-subtle-foreground">
-                {t('inbox.badge.ready_to_merge')}
-              </Badge>
-            )}
-            {item.isDraft && (
-              <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
-                {t('pr.state.draft')}
-              </Badge>
-            )}
-            {item.labels.slice(0, 2).map((label) => (
-              <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="xs" />
-            ))}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+              <SmallAvatar login={item.author} avatarUrl={item.authorAvatarUrl} size={14} />
+              <span className="shrink-0 truncate max-w-24">{item.author}</span>
+              <span className="truncate">{item.nameWithOwner}</span>
+              {stackPos && stackTotal && stackTotal > 1 && (
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 gap-0.5 border-info-border bg-info-subtle px-1 font-mono text-[10px] tabular-nums text-info-subtle-foreground">
+                  <Layers className="size-2.5" />
+                  <span>{t('inbox.stack.badge', { position: stackPos, total: stackTotal })}</span>
+                </Badge>
+              )}
+              {readyToMerge && (
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 border-success-border bg-success-subtle px-1.5 text-[10px] text-success-subtle-foreground">
+                  {t('inbox.badge.ready_to_merge')}
+                </Badge>
+              )}
+              {item.isDraft && (
+                <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
+                  {t('pr.state.draft')}
+                </Badge>
+              )}
+              {item.labels.slice(0, 2).map((label) => (
+                <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="xs" />
+              ))}
+            </div>
+            <span className="shrink-0">{formatRelativeTime(item.updatedAt, t)}</span>
           </div>
-          <span className="shrink-0">{formatRelativeTime(item.updatedAt, t)}</span>
-        </div>
-      </button>
+        </button>
+      </div>
     )
   }
 
@@ -1535,25 +1725,33 @@ export function GitHubPrInboxPage() {
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!queryPreferencesReady}
+                    className="h-7 gap-1 px-2 text-xs">
                     <ArrowDownUp className="size-3" />
                     <span>{t(SORT_LABEL_KEYS[sort])}</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
-                  <DropdownMenuItem onSelect={() => setSort('updated')}>{t('inbox.sort.updated')}</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setSort('created')}>{t('inbox.sort.created')}</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setSort('comments')}>{t('inbox.sort.comments')}</DropdownMenuItem>
+                  {(Object.keys(SORT_LABEL_KEYS) as AccountPrSort[]).map((sort) => (
+                    <DropdownMenuItem key={sort} onSelect={() => setPreferences({ sort })}>
+                      {t(SORT_LABEL_KEYS[sort])}
+                    </DropdownMenuItem>
+                  ))}
                 </DropdownMenuContent>
               </DropdownMenu>
 
               <GitHubPrFiltersMenu
+                disabled={!queryPreferencesReady}
                 stateFilter={stateFilter}
-                onStateFilterChange={setStateFilter}
+                onStateFilterChange={(stateFilter) => setPreferences({ stateFilter })}
                 involvementFilter={filter}
-                onInvolvementFilterChange={setFilter}
+                onInvolvementFilterChange={(filter) => setPreferences({ filter })}
                 clientFilters={clientFilters}
-                onClientFiltersChange={setClientFilters}
+                onClientFiltersChange={(clientFilters) => setPreferences({ clientFilters })}
                 facets={filterFacets}
                 t={t}
               />
@@ -1573,6 +1771,12 @@ export function GitHubPrInboxPage() {
                     />
                     <span>{t('inbox.view.grouped_label')}</span>
                   </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setViewMode('stack')} className="gap-2">
+                    <span
+                      className={`size-1.5 rounded-full ${viewMode === 'stack' ? 'bg-primary' : 'bg-transparent'}`}
+                    />
+                    <span>{t('inbox.view.stack_label')}</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setViewMode('flat')} className="gap-2">
                     <span
                       className={`size-1.5 rounded-full ${viewMode === 'flat' ? 'bg-primary' : 'bg-transparent'}`}
@@ -1584,7 +1788,7 @@ export function GitHubPrInboxPage() {
             </div>
 
             {inbox?.totalCount !== undefined && (
-              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3 py-1.5 text-[11px] text-muted-foreground">
                 <span className="tabular-nums">
                   {t('inbox.loaded_summary', {
                     loaded: filteredItems.length,
@@ -1593,9 +1797,13 @@ export function GitHubPrInboxPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}
-                  className="font-medium text-primary hover:underline">
-                  {viewMode === 'grouped' ? t('inbox.view.flat_label') : t('inbox.view.grouped_label')}
+                  onClick={() => setViewMode((v) => (v === 'grouped' ? 'stack' : v === 'stack' ? 'flat' : 'grouped'))}
+                  className="font-medium text-link hover:underline">
+                  {viewMode === 'grouped'
+                    ? t('inbox.view.stack_label')
+                    : viewMode === 'stack'
+                      ? t('inbox.view.flat_label')
+                      : t('inbox.view.grouped_label')}
                 </button>
               </div>
             )}
@@ -1629,7 +1837,7 @@ export function GitHubPrInboxPage() {
                 )}
 
                 {listError && (inbox?.items.length ?? 0) > 0 && (
-                  <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <div className="flex items-start justify-between gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
                     <div className="flex min-w-0 items-start gap-2">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                       <span className="break-words">{listError}</span>
@@ -1675,17 +1883,75 @@ export function GitHubPrInboxPage() {
                         <button
                           type="button"
                           onClick={() => setCollapsedGroups((prev) => ({ ...prev, [section.category]: !collapsed }))}
-                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
-                          {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                          aria-expanded={!collapsed}
+                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                          <ChevronRight
+                            className={`size-3.5 motion-safe:transition-transform motion-safe:duration-200 ${collapsed ? '' : 'rotate-90'}`}
+                          />
                           <span>{t(CATEGORY_LABEL_KEYS[section.category])}</span>
                           <span className="tabular-nums text-[11px]">{section.items.length}</span>
                         </button>
-                        {!collapsed && <div className="space-y-0.5">{section.items.map(renderPrCard)}</div>}
+                        {!collapsed && (
+                          <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                            {section.rows.map((row) => renderPrCard(row.item, row))}
+                          </div>
+                        )}
                       </div>
                     )
                   })
+                ) : viewMode === 'stack' ? (
+                  <>
+                    {stackViewGroups.stacks.map((group) => {
+                      const groupId = `stack:${group.rootKey}`
+                      const collapsed = Boolean(collapsedGroups[groupId])
+                      return (
+                        <div key={groupId} className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => setCollapsedGroups((prev) => ({ ...prev, [groupId]: !collapsed }))}
+                            aria-expanded={!collapsed}
+                            className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                            <ChevronRight
+                              className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-200 ${collapsed ? '' : 'rotate-90'}`}
+                            />
+                            <Layers className="size-3.5 shrink-0 text-info" />
+                            <span className="truncate font-mono text-[11px] text-foreground">{group.baseBranch}</span>
+                            <span className="truncate text-[11px]">{group.nameWithOwner}</span>
+                            <span className="ml-auto shrink-0 tabular-nums text-[11px]">{group.rows.length}</span>
+                          </button>
+                          {!collapsed && (
+                            <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                              {group.rows.map((row) => renderPrCard(row.item, row))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                    {stackViewGroups.standalone.length > 0 && (
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedGroups((prev) => ({ ...prev, 'stack:standalone': !prev['stack:standalone'] }))
+                          }
+                          aria-expanded={!collapsedGroups['stack:standalone']}
+                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                          <ChevronRight
+                            className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-200 ${collapsedGroups['stack:standalone'] ? '' : 'rotate-90'}`}
+                          />
+                          <span>{t('inbox.stack.standalone')}</span>
+                          <span className="tabular-nums text-[11px]">{stackViewGroups.standalone.length}</span>
+                        </button>
+                        {!collapsedGroups['stack:standalone'] && (
+                          <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                            {stackViewGroups.standalone.map((item) => renderPrCard(item))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
                 ) : (
-                  <div className="space-y-0.5">{filteredItems.map(renderPrCard)}</div>
+                  <div className="space-y-0.5">{filteredItems.map((item) => renderPrCard(item))}</div>
                 )}
 
                 {filteredItems.length > 0 && inbox?.hasNextPage && inbox.endCursor && (
@@ -1695,7 +1961,7 @@ export function GitHubPrInboxPage() {
                       variant="outline"
                       size="sm"
                       className="h-7 gap-1.5 px-3 text-xs"
-                      disabled={loadingMore || loadingList}
+                      disabled={!paginationKey || loadingMore || loadingList}
                       onClick={() => void handleLoadMore()}>
                       {loadingMore && <Loader2 className="size-3 animate-spin" />}
                       <span>{t('inbox.load_more')}</span>
@@ -1711,30 +1977,19 @@ export function GitHubPrInboxPage() {
           {/* Right pane: Multi-tab PR details */}
           <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
             {openTabs.length > 0 && (
-              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle/50 px-3">
+              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle px-3">
                 {openTabs.map((tab) => {
-                  const isCurrent = tab.key === activeKey
                   const tabDetail = detailsByKey[tab.key]
                   return (
-                    <div
+                    <GitHubDetailTab
                       key={tab.key}
-                      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                        isCurrent
-                          ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                          : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-                      }`}>
-                      <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                        <PrStateGlyph state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
-                        <span className="font-mono">#{tab.number}</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t('common.cancel')}
-                        onClick={() => closePrTab(tab.key)}
-                        className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                        <X className="size-3" />
-                      </button>
-                    </div>
+                      number={tab.number}
+                      isActive={tab.key === activeKey}
+                      closeLabel={t('inbox.close_tab')}
+                      onSelect={() => setActiveKey(tab.key)}
+                      onClose={() => closePrTab(tab.key)}
+                      icon={<PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />}
+                    />
                   )
                 })}
               </div>
@@ -1742,7 +1997,7 @@ export function GitHubPrInboxPage() {
 
             {!activeTab ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-                <GitPullRequest className="size-8 text-muted-foreground/50" />
+                <GitPullRequest className="size-8 text-foreground-tertiary" />
                 <p>{t('inbox.select_pr_hint')}</p>
               </div>
             ) : !activeDetail && loadingDetailKey === activeTab.key ? (
@@ -1752,386 +2007,512 @@ export function GitHubPrInboxPage() {
                 {t('inbox.detail_unavailable')}
               </div>
             ) : (
-              <div className="relative flex min-h-0 flex-1 flex-col">
-                {/* PR Header */}
-                <div className="space-y-2.5 border-b border-border-subtle px-6 py-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openExternalUrl(activeDetail.url)}
-                      className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
-                      <span className="text-muted-foreground">{activeDetail.nameWithOwner}</span>
-                      <span
-                        className={`inline-flex items-center gap-1 font-mono ${
-                          activeDetail.state === 'MERGED'
-                            ? 'text-purple-600 dark:text-purple-400'
-                            : activeDetail.state === 'CLOSED'
-                              ? 'text-error'
-                              : 'text-success'
-                        }`}>
-                        <span>#{activeDetail.number}</span>
-                        <ExternalLink className="size-3" />
-                      </span>
-                    </button>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <GitHubPrReviewPopover
-                        prKey={activeTab.key}
-                        headRefOid={activeDetail.headRefOid}
-                        open={reviewPopoverOpen}
-                        onOpenChange={setReviewPopoverOpen}
-                        submitting={submitting}
-                        onSubmitReview={handleSubmitReview}
-                        t={t}
-                      />
-                      <GitHubPrPrimaryAction
-                        detail={activeDetail}
-                        mergeMethod={effectiveMergeMethod}
-                        mergeMethodLabel={t(MERGE_METHOD_LABEL_KEYS[effectiveMergeMethod])}
-                        mergeBlockReason={mergeBlockReason}
-                        submitting={submitting}
-                        onReady={() => void handleSetDraft(false)}
-                        onMerge={(method) => void handleMerge(method)}
-                        onEnableAutoMerge={(method) => {
-                          const targetTab = activeTab
-                          if (!targetTab) return
-                          void runMutation(
-                            targetTab,
-                            () =>
-                              client.inbox
-                                .setAutoMerge({
-                                  owner: targetTab.owner,
-                                  repo: targetTab.repo,
-                                  number: targetTab.number,
-                                  enabled: true,
-                                  method
-                                })
-                                .then(() => undefined),
-                            { successKey: 'pr.primary.auto_merge_enabled_toast' }
-                          )
-                        }}
-                        t={t}
-                      />
-
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                            <GitBranch className="size-3.5" />
-                            <span>{t('inbox.checkout')}</span>
-                            <ChevronDown className="size-3" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => void copyText(`gh pr checkout ${activeDetail.number}`)}>
-                            {t('inbox.copy_checkout_cmd')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => void copyText(activeDetail.url)}>
-                            {t('inbox.copy_pr_url')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => openExternalUrl(activeDetail.url)}>
-                            {t('pr.open_in_browser')}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-
-                      <GitHubPrActionsMenu
-                        detail={activeDetail}
-                        refreshing={loadingDetailKey === activeTab.key}
-                        submitting={submitting}
-                        mergeMethod={effectiveMergeMethod}
-                        deleteBranchOnMerge={deleteBranchOnMerge}
-                        onMergeMethodChange={updateMergeMethod}
-                        onDeleteBranchChange={setDeleteBranchOnMerge}
-                        onRefresh={() => void loadDetail(activeTab, true)}
-                        onSetDraft={(draft) => void handleSetDraft(draft)}
-                        onSetState={(state) => void handleSetState(state)}
-                        onSetAutoMerge={handleSetAutoMerge}
-                        onRevert={handleRevert}
-                        onDeleteBranch={handleDeleteBranch}
-                        onOpenExternal={() => void openExternalUrl(activeDetail.url)}
-                        onCopyText={(value) => void copyText(value)}
-                        t={t}
-                      />
-                    </div>
-                  </div>
-
-                  {editingTitle ? (
-                    <InlineTitleEditor
-                      value={activeDetail.title}
-                      saving={submitting}
-                      ariaLabel={t('pr.edit.title')}
-                      onSave={(title) => void handleUpdatePr({ title }).then((ok) => ok && setEditingTitle(false))}
-                      onCancel={() => setEditingTitle(false)}
-                      t={t}
-                    />
-                  ) : (
-                    <div className="group flex items-start gap-1.5">
-                      <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">
-                        {activeDetail.title}
-                      </h2>
-                      {activeDetail.viewerCanUpdate && (
-                        <EditButton label={t('pr.edit.title')} onClick={() => setEditingTitle(true)} />
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <div className="flex items-center gap-2">
-                      <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
-                      <span className="font-medium text-foreground">{activeDetail.author}</span>
-                      <span>{t('inbox.updated_at', { time: formatRelativeTime(activeDetail.updatedAt, t) })}</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
-                      <span>gh pr checkout {activeDetail.number}</span>
-                      {copiedCheckout ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5 text-muted-foreground">
-                      <Badge variant="outline" className="font-mono text-[11px]">
-                        {activeDetail.baseRefName}
-                      </Badge>
-                      {activeDetail.state === 'OPEN' &&
-                        activeDetail.mergeStateStatus === 'BEHIND' &&
-                        activeDetail.viewerCanUpdateBranch && (
-                          <GitHubPrUpdateBranch
-                            baseRefName={activeDetail.baseRefName}
-                            submitting={submitting}
-                            onUpdate={handleUpdateBranch}
-                            t={t}
-                          />
-                        )}
-                      {mergeBlockReason && activeDetail.mergeStateStatus !== 'BEHIND' && (
-                        <AlertTriangle className="size-3 text-warning" />
-                      )}
-                      <ArrowLeft className="size-3" />
-                      <Badge variant="outline" className="font-mono text-[11px]">
-                        {activeDetail.headRefName}
-                      </Badge>
-                      {mergeBlockReason && <span className="ml-1 text-[11px] text-warning">{mergeBlockReason}</span>}
-                    </div>
-
-                    <div className="flex items-center gap-2 text-xs tabular-nums">
-                      <span className="text-muted-foreground">
-                        {t('pr.changed_files', { count: activeDetail.changedFiles })}
-                      </span>
-                      <span className="font-mono text-success">+{activeDetail.additions}</span>
-                      <span className="font-mono text-error">−{activeDetail.deletions}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 3 Tabs: Overview / Activity / Code */}
-                <Tabs
-                  value={detailTab}
-                  onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code')}
-                  className="flex min-h-0 flex-1 flex-col">
-                  <div className="flex items-center justify-between border-b border-border px-6 py-2">
-                    <TabsList className="grid w-fit grid-cols-3">
-                      <TabsTrigger value="overview" className="px-3 text-xs">
-                        {t('pr.tabs.overview')}
-                      </TabsTrigger>
-                      <TabsTrigger value="activity" className="gap-1 px-3 text-xs">
-                        <span>{t('inbox.tabs.activity')}</span>
-                        <span className="text-[10px] text-muted-foreground">
-                          ({activeDetail.comments.length + activeDetail.reviewThreads.length})
+              <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
+                <ResizablePanel
+                  id="github-pr-detail-content"
+                  minSize="42%"
+                  className="relative flex min-h-0 min-w-0 flex-col">
+                  {/* PR Header */}
+                  <div className="space-y-2.5 border-b border-border-subtle px-6 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openExternalUrl(activeDetail.url)}
+                        className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
+                        <span className="text-muted-foreground">{activeDetail.nameWithOwner}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono ${
+                            activeDetail.state === 'MERGED'
+                              ? MERGED_TEXT_CLASS
+                              : activeDetail.state === 'CLOSED'
+                                ? 'text-error'
+                                : 'text-success'
+                          }`}>
+                          <span>#{activeDetail.number}</span>
+                          <ExternalLink className="size-3" />
                         </span>
-                      </TabsTrigger>
-                      <TabsTrigger value="code" className="gap-1 px-3 text-xs">
-                        <span>{t('inbox.tabs.code')}</span>
-                        <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
-                      </TabsTrigger>
-                    </TabsList>
+                      </button>
 
-                    <GitHubPrChecksPill
-                      checks={activeDetail.checks}
-                      checksSummary={activeDetail.checksSummary}
-                      onOpenUrl={openExternalUrl}
-                      t={t}
-                    />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {agentApi && (
+                          <Button
+                            type="button"
+                            variant={agentDrawerOpen ? 'secondary' : 'outline'}
+                            size="sm"
+                            aria-pressed={agentDrawerOpen}
+                            data-testid="github-pr-agent-toggle"
+                            onClick={() => setAgentDrawerOpen((open) => !open)}
+                            className="h-7 gap-1.5 text-xs">
+                            <Bot className="size-3.5" />
+                            <span>{t('pr.agent.button')}</span>
+                            {activePrLinkedSessionCount > 0 && (
+                              <span
+                                data-testid="github-pr-agent-session-count"
+                                className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-[10px] font-medium tabular-nums text-secondary-foreground">
+                                {activePrLinkedSessionCount}
+                              </span>
+                            )}
+                          </Button>
+                        )}
+                        <GitHubPrReviewPopover
+                          prKey={activeTab.key}
+                          headRefOid={activeDetail.headRefOid}
+                          open={reviewPopoverOpen}
+                          onOpenChange={setReviewPopoverOpen}
+                          submitting={submitting}
+                          onSubmitReview={handleSubmitReview}
+                          t={t}
+                        />
+                        <GitHubPrPrimaryAction
+                          detail={activeDetail}
+                          mergeMethod={effectiveMergeMethod}
+                          mergeMethodLabel={t(MERGE_METHOD_LABEL_KEYS[effectiveMergeMethod])}
+                          mergeBlockReason={mergeBlockReason}
+                          mergeBypassAvailable={mergeBypassAvailable}
+                          submitting={submitting}
+                          onReady={() => void handleSetDraft(false)}
+                          onMerge={(method, bypassBranchProtection) => void handleMerge(method, bypassBranchProtection)}
+                          onEnableAutoMerge={(method) => {
+                            const targetTab = activeTab
+                            if (!targetTab) return
+                            void runMutation(
+                              targetTab,
+                              () =>
+                                client.inbox
+                                  .setAutoMerge({
+                                    owner: targetTab.owner,
+                                    repo: targetTab.repo,
+                                    number: targetTab.number,
+                                    enabled: true,
+                                    method
+                                  })
+                                  .then(() => undefined),
+                              { successKey: 'pr.primary.auto_merge_enabled_toast' }
+                            )
+                          }}
+                          t={t}
+                        />
+
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+                              <GitBranch className="size-3.5" />
+                              <span>{t('inbox.checkout')}</span>
+                              <ChevronDown className="size-3" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => void copyText(`gh pr checkout ${activeDetail.number}`)}>
+                              {t('inbox.copy_checkout_cmd')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => void copyText(activeDetail.url)}>
+                              {t('inbox.copy_pr_url')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => openExternalUrl(activeDetail.url)}>
+                              {t('pr.open_in_browser')}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+
+                        <GitHubPrActionsMenu
+                          detail={activeDetail}
+                          refreshing={loadingDetailKey === activeTab.key}
+                          submitting={submitting}
+                          mergeMethod={effectiveMergeMethod}
+                          deleteBranchOnMerge={deleteBranchOnMerge}
+                          onMergeMethodChange={updateMergeMethod}
+                          onDeleteBranchChange={setDeleteBranchOnMerge}
+                          onRefresh={() => void loadDetail(activeTab, true)}
+                          onSetDraft={(draft) => void handleSetDraft(draft)}
+                          onSetState={(state) => void handleSetState(state)}
+                          onSetAutoMerge={handleSetAutoMerge}
+                          onRevert={handleRevert}
+                          onDeleteBranch={handleDeleteBranch}
+                          onOpenExternal={() => openExternalUrl(activeDetail.url)}
+                          onCopyText={(value) => void copyText(value)}
+                          t={t}
+                        />
+                      </div>
+                    </div>
+
+                    {editingTitle ? (
+                      <InlineTitleEditor
+                        value={activeDetail.title}
+                        saving={submitting}
+                        ariaLabel={t('pr.edit.title')}
+                        onSave={(title) => void handleUpdatePr({ title }).then((ok) => ok && setEditingTitle(false))}
+                        onCancel={() => setEditingTitle(false)}
+                        t={t}
+                      />
+                    ) : (
+                      <div className="group flex items-start gap-1.5">
+                        <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">
+                          {activeDetail.title}
+                        </h2>
+                        {activeDetail.viewerCanUpdate && (
+                          <EditButton label={t('pr.edit.title')} onClick={() => setEditingTitle(true)} />
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <div className="flex items-center gap-2">
+                        <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
+                        <span className="font-medium text-foreground">{activeDetail.author}</span>
+                        <span>{t('inbox.updated_at', { time: formatRelativeTime(activeDetail.updatedAt, t) })}</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label={t('inbox.copy_checkout_cmd')}
+                        onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground">
+                        <span>gh pr checkout {activeDetail.number}</span>
+                        {copiedCheckout ? (
+                          <Check className="size-3 text-success motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:fade-in-0 motion-safe:duration-200" />
+                        ) : (
+                          <Copy className="size-3" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5 text-muted-foreground">
+                        {activeParentNode ? (
+                          <Tooltip
+                            content={t('inbox.stack.open_parent', { number: activeParentNode.item.number })}
+                            asChild>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPrRef({
+                                  owner: activeParentNode.item.owner,
+                                  repo: activeParentNode.item.repo,
+                                  number: activeParentNode.item.number
+                                })
+                              }
+                              onMouseEnter={() =>
+                                prefetchPr.schedule({
+                                  owner: activeParentNode.item.owner,
+                                  repo: activeParentNode.item.repo,
+                                  number: activeParentNode.item.number
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-info-border bg-info-subtle px-2 py-0.5 font-mono text-[11px] text-info-subtle-foreground transition-opacity hover:opacity-85">
+                              <span>{activeDetail.baseRefName}</span>
+                              <span>#{activeParentNode.item.number}</span>
+                            </button>
+                          </Tooltip>
+                        ) : (
+                          <Badge variant="outline" className="font-mono text-[11px]">
+                            {activeDetail.baseRefName}
+                          </Badge>
+                        )}
+                        {activeDetail.state === 'OPEN' &&
+                          activeDetail.mergeStateStatus === 'BEHIND' &&
+                          activeDetail.viewerCanUpdateBranch && (
+                            <GitHubPrUpdateBranch
+                              baseRefName={activeDetail.baseRefName}
+                              submitting={submitting}
+                              onUpdate={handleUpdateBranch}
+                              t={t}
+                            />
+                          )}
+                        {mergeBlockReason && activeDetail.mergeStateStatus !== 'BEHIND' && (
+                          <AlertTriangle className="size-3 text-warning" />
+                        )}
+                        <ArrowLeft className="size-3" />
+                        <Badge variant="outline" className="font-mono text-[11px]">
+                          {activeDetail.headRefName}
+                        </Badge>
+                        {mergeBlockReason && <span className="ml-1 text-[11px] text-warning">{mergeBlockReason}</span>}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs tabular-nums">
+                        <span className="text-muted-foreground">
+                          {t('pr.changed_files', { count: activeDetail.changedFiles })}
+                        </span>
+                        <span className="font-mono text-success">+{activeDetail.additions}</span>
+                        <span className="font-mono text-error">−{activeDetail.deletions}</span>
+                      </div>
+                    </div>
                   </div>
 
-                  {detailTab === 'code' ? (
-                    <TabsContent value="code" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
-                      <GitHubPrCodeTab
-                        prKey={activeTab.key}
-                        detail={activeDetail}
-                        diffData={activeDiff}
-                        loadingDiff={loadingDiffKey === activeDiffKey}
-                        selectedCommitOid={activeCommitOid}
-                        onSelectCommit={(oid) => {
-                          if (!activeTab) return
-                          setSelectedCommitByKey((prev) => ({ ...prev, [activeTab.key]: oid }))
-                        }}
-                        replyDrafts={replyDrafts}
-                        onReplyDraftChange={(threadId, value) =>
-                          setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
-                        }
-                        onReplyThread={handleReplyThread}
-                        onResolveThread={handleResolveThread}
-                        onEditComment={handleEditComment}
-                        onReact={handleReact}
-                        onSetFileViewed={handleSetFileViewed}
-                        onOpenReviewComposer={() => setReviewPopoverOpen(true)}
-                        onOpenUrl={openExternalUrl}
-                        submitting={submitting}
-                        onCopyText={(text) => void copyText(text)}
-                      />
-                    </TabsContent>
-                  ) : (
-                    <ScrollArea className="min-h-0 flex-1">
-                      <div className="p-6">
-                        <TabsContent value="overview" className="m-0 space-y-5">
-                          {/* Metadata grid */}
-                          <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
-                            <span className="inline-flex min-h-6 items-center text-muted-foreground">
-                              {t('pr.overview.reviews_heading')}
+                  {/* 4 Tabs: Overview / Activity / Checks / Code */}
+                  <Tabs
+                    value={detailTab}
+                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code' | 'checks')}
+                    className="flex min-h-0 flex-1 flex-col">
+                    <div className="flex items-center justify-between border-b border-border px-6 py-2">
+                      <TabsList className="inline-flex w-fit">
+                        <TabsTrigger value="overview" className="px-3 text-xs">
+                          {t('pr.tabs.overview')}
+                        </TabsTrigger>
+                        <TabsTrigger value="activity" className="gap-1 px-3 text-xs">
+                          <span>{t('inbox.tabs.activity')}</span>
+                          <span className="text-[10px] text-muted-foreground">
+                            ({activeDetail.comments.length + activeDetail.reviewThreads.length})
+                          </span>
+                        </TabsTrigger>
+                        <TabsTrigger value="checks" className="gap-1.5 px-3 text-xs">
+                          <span>{t('pr.tabs.checks')}</span>
+                          {activeChecksSummary.failed > 0 ? (
+                            <span className="rounded-full bg-error-subtle px-1.5 py-0 text-[10px] font-medium tabular-nums text-error-subtle-foreground">
+                              {activeChecksSummary.failed}
                             </span>
-                            <div className="flex flex-wrap items-center gap-2">
-                              {activeDetail.reviewers.length === 0 ? (
-                                <span className="text-muted-foreground">{t('inbox.none')}</span>
-                              ) : (
-                                activeDetail.reviewers.map((rev) => {
-                                  const stateCls =
-                                    rev.state === 'APPROVED'
-                                      ? 'bg-success-subtle text-success-subtle-foreground'
-                                      : rev.state === 'CHANGES_REQUESTED'
-                                        ? 'bg-error-subtle text-error-subtle-foreground'
-                                        : 'bg-info-subtle text-info-subtle-foreground'
-                                  return (
+                          ) : activeChecksSummary.pending > 0 ? (
+                            <span className="rounded-full bg-warning-subtle px-1.5 py-0 text-[10px] font-medium tabular-nums text-warning-subtle-foreground">
+                              {activeChecksSummary.pending}
+                            </span>
+                          ) : (
+                            activeChecksSummary.total > 0 && (
+                              <span className="text-[10px] text-muted-foreground">({activeChecksSummary.total})</span>
+                            )
+                          )}
+                        </TabsTrigger>
+                        <TabsTrigger value="code" className="gap-1 px-3 text-xs">
+                          <span>{t('inbox.tabs.code')}</span>
+                          <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
+                        </TabsTrigger>
+                      </TabsList>
+
+                      <GitHubPrChecksPill
+                        checks={activeDetail.checks}
+                        checksSummary={activeDetail.checksSummary}
+                        onOpenUrl={openExternalUrl}
+                        t={t}
+                      />
+                    </div>
+
+                    {detailTab === 'code' ? (
+                      <TabsContent value="code" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <GitHubPrCodeTab
+                          prKey={activeTab.key}
+                          detail={activeDetail}
+                          diffData={activeDiff}
+                          loadingDiff={loadingDiffKey === activeDiffKey}
+                          selectedCommitOid={activeCommitOid}
+                          onSelectCommit={(oid) => {
+                            if (!activeTab) return
+                            setSelectedCommitByKey((prev) => ({ ...prev, [activeTab.key]: oid }))
+                          }}
+                          replyDrafts={replyDrafts}
+                          onReplyDraftChange={(threadId, value) =>
+                            setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                          }
+                          onReplyThread={handleReplyThread}
+                          onResolveThread={handleResolveThread}
+                          onEditComment={handleEditComment}
+                          onReact={handleReact}
+                          onSetFileViewed={handleSetFileViewed}
+                          onOpenReviewComposer={() => setReviewPopoverOpen(true)}
+                          onOpenUrl={openExternalUrl}
+                          submitting={submitting}
+                          onCopyText={(text) => void copyText(text)}
+                        />
+                      </TabsContent>
+                    ) : (
+                      <ScrollArea className="min-h-0 flex-1">
+                        <div className="p-6">
+                          <TabsContent value="overview" className="m-0 space-y-5">
+                            {activeStack && activeStackKey && (
+                              <GitHubPrStackBar
+                                stack={activeStack}
+                                activeKey={activeStackKey}
+                                parentPr={activeParentNode?.item ?? null}
+                                onSelectPr={openPrRef}
+                                onPrefetchPr={prefetchPr.schedule}
+                                t={t}
+                              />
+                            )}
+                            {/* Metadata grid */}
+                            <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
+                              <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                                {t('pr.overview.reviews_heading')}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {activeDetail.reviewers.length === 0 ? (
+                                  <span className="text-muted-foreground">{t('inbox.none')}</span>
+                                ) : (
+                                  activeDetail.reviewers.map((rev) => (
                                     <span
                                       key={rev.login}
                                       className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
                                       <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
                                       <span>{rev.login}</span>
-                                      {rev.state && (
-                                        <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${stateCls}`}>
-                                          {rev.state}
-                                        </span>
-                                      )}
+                                      {rev.state && <ReviewStateBadge state={rev.state} t={t} />}
                                     </span>
-                                  )
-                                })
-                              )}
-                              {activeDetail.viewerCanWrite && (
-                                <GitHubPrReviewerPicker
-                                  owner={activeTab.owner}
-                                  repo={activeTab.repo}
-                                  selected={activeDetail.requestedReviewers.map((r) => r.login)}
-                                  disabled={submitting}
-                                  onToggle={handleSetReviewer}
-                                  t={t}
-                                />
-                              )}
-                            </div>
-
-                            <span className="inline-flex min-h-6 items-center text-muted-foreground">
-                              {t('inbox.labels')}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {activeDetail.labels.length === 0 ? (
-                                <span className="text-muted-foreground">{t('inbox.none')}</span>
-                              ) : (
-                                activeDetail.labels.map((label) => (
-                                  <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="sm" />
-                                ))
-                              )}
-                              {activeDetail.viewerCanWrite && (
-                                <GitHubPrLabelPicker
-                                  owner={activeTab.owner}
-                                  repo={activeTab.repo}
-                                  selected={activeDetail.labels.map((l) => l.name)}
-                                  disabled={submitting}
-                                  onToggle={handleSetLabel}
-                                  t={t}
-                                />
-                              )}
-                            </div>
-                          </div>
-
-                          <Separator />
-
-                          {/* PR Description */}
-                          <div className="group rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
-                            {editingBody ? (
-                              <InlineMarkdownEditor
-                                allowEmpty
-                                value={activeDetail.body}
-                                saving={submitting}
-                                ariaLabel={t('pr.edit.description')}
-                                placeholder={t('pr.overview.empty_body')}
-                                onSave={(body) =>
-                                  void handleUpdatePr({ body }).then((ok) => ok && setEditingBody(false))
-                                }
-                                onCancel={() => setEditingBody(false)}
-                                t={t}
-                              />
-                            ) : (
-                              <div className="flex items-start gap-1.5">
-                                <div className="min-w-0 flex-1">
-                                  {activeDetail.body.trim() ? (
-                                    <IssueMarkdownBody
-                                      content={activeDetail.body}
-                                      onOpenUrl={openExternalUrl}
-                                      onToggleTask={activeDetail.viewerCanUpdate ? handleToggleTask : undefined}
-                                    />
-                                  ) : (
-                                    <div className="text-xs italic text-muted-foreground">
-                                      {t('pr.overview.empty_body')}
-                                    </div>
-                                  )}
-                                </div>
-                                {activeDetail.viewerCanUpdate && (
-                                  <EditButton label={t('pr.edit.description')} onClick={() => setEditingBody(true)} />
+                                  ))
+                                )}
+                                {activeDetail.viewerCanWrite && (
+                                  <GitHubPrReviewerPicker
+                                    owner={activeTab.owner}
+                                    repo={activeTab.repo}
+                                    selected={activeDetail.requestedReviewers.map((r) => r.login)}
+                                    disabled={submitting}
+                                    onToggle={handleSetReviewer}
+                                    t={t}
+                                  />
                                 )}
                               </div>
-                            )}
-                          </div>
 
-                          {/* Collapsible Checks Summary (folded by default) */}
-                          <GitHubPrChecksSection
-                            checks={activeDetail.checks}
-                            checksSummary={activeDetail.checksSummary}
-                            onOpenUrl={openExternalUrl}
-                            t={t}
-                          />
-                        </TabsContent>
+                              <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                                {t('inbox.labels')}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {activeDetail.labels.length === 0 ? (
+                                  <span className="text-muted-foreground">{t('inbox.none')}</span>
+                                ) : (
+                                  activeDetail.labels.map((label) => (
+                                    <GitHubLabelBadge
+                                      key={label.name}
+                                      name={label.name}
+                                      color={label.color}
+                                      size="sm"
+                                    />
+                                  ))
+                                )}
+                                {activeDetail.viewerCanWrite && (
+                                  <GitHubPrLabelPicker
+                                    owner={activeTab.owner}
+                                    repo={activeTab.repo}
+                                    selected={activeDetail.labels.map((l) => l.name)}
+                                    disabled={submitting}
+                                    onToggle={handleSetLabel}
+                                    t={t}
+                                  />
+                                )}
+                              </div>
+                            </div>
 
-                        <TabsContent value="activity" className="m-0 space-y-5">
-                          <GitHubPrConversation
-                            detail={activeDetail}
-                            submitting={submitting}
-                            replyDrafts={replyDrafts}
-                            onReplyDraftChange={(threadId, value) =>
-                              setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
-                            }
-                            onReplyThread={handleReplyThread}
-                            onResolveThread={handleResolveThread}
-                            onEditComment={handleEditComment}
-                            onReact={handleReact}
-                            onOpenUrl={openExternalUrl}
-                            t={t}
-                          />
-                          <GitHubPrCommentBox
-                            detail={activeDetail}
-                            value={commentDraftsByKey[activeTab.key] ?? ''}
-                            onChange={(value) => setCommentDraftsByKey((prev) => ({ ...prev, [activeTab.key]: value }))}
-                            submitting={submitting}
-                            onAddComment={handleAddComment}
-                            onSetStateWithComment={handleSetState}
-                            t={t}
-                          />
-                        </TabsContent>
+                            <Separator />
+
+                            {/* CI Checks Summary (failing/running expanded above description) */}
+                            <GitHubPrChecksSection
+                              key={activeTab.key}
+                              checks={activeDetail.checks}
+                              checksSummary={activeDetail.checksSummary}
+                              onOpenUrl={openExternalUrl}
+                              onOpenChecksTab={() => setDetailTab('checks')}
+                              onLoadCheckLog={loadPrCheckLog}
+                              onCopyText={(text) => void copyText(text)}
+                              t={t}
+                            />
+
+                            {/* PR Description */}
+                            <div className="group rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
+                              {editingBody ? (
+                                <InlineMarkdownEditor
+                                  allowEmpty
+                                  value={activeDetail.body}
+                                  saving={submitting}
+                                  ariaLabel={t('pr.edit.description')}
+                                  placeholder={t('pr.overview.empty_body')}
+                                  onSave={(body) =>
+                                    void handleUpdatePr({ body }).then((ok) => ok && setEditingBody(false))
+                                  }
+                                  onCancel={() => setEditingBody(false)}
+                                  t={t}
+                                />
+                              ) : (
+                                <div className="flex items-start gap-1.5">
+                                  <div className="min-w-0 flex-1">
+                                    {activeDetail.body.trim() ? (
+                                      <IssueMarkdownBody
+                                        content={activeDetail.body}
+                                        currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
+                                        onOpenUrl={openExternalUrl}
+                                        onOpenPr={openPrRef}
+                                        onToggleTask={activeDetail.viewerCanUpdate ? handleToggleTask : undefined}
+                                      />
+                                    ) : (
+                                      <div className="text-xs italic text-muted-foreground">
+                                        {t('pr.overview.empty_body')}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {activeDetail.viewerCanUpdate && (
+                                    <EditButton label={t('pr.edit.description')} onClick={() => setEditingBody(true)} />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </TabsContent>
+
+                          <TabsContent value="activity" className="m-0 space-y-5">
+                            <GitHubPrConversation
+                              detail={activeDetail}
+                              currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
+                              submitting={submitting}
+                              replyDrafts={replyDrafts}
+                              onReplyDraftChange={(threadId, value) =>
+                                setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                              }
+                              onReplyThread={handleReplyThread}
+                              onResolveThread={handleResolveThread}
+                              onEditComment={handleEditComment}
+                              onReact={handleReact}
+                              onOpenUrl={openExternalUrl}
+                              onOpenPr={openPrRef}
+                              t={t}
+                            />
+                            <GitHubPrCommentBox
+                              detail={activeDetail}
+                              value={commentDraftsByKey[activeTab.key] ?? ''}
+                              onChange={(value) =>
+                                setCommentDraftsByKey((prev) => ({ ...prev, [activeTab.key]: value }))
+                              }
+                              submitting={submitting}
+                              onAddComment={handleAddComment}
+                              onSetStateWithComment={handleSetState}
+                              t={t}
+                            />
+                          </TabsContent>
+
+                          <TabsContent value="checks" className="m-0">
+                            <GitHubPrChecksTab
+                              key={activeTab.key}
+                              checks={activeDetail.checks}
+                              checksSummary={activeDetail.checksSummary}
+                              refreshing={loadingDetailKey === activeTab.key}
+                              onRefresh={() => void loadDetail(activeTab, true)}
+                              onOpenUrl={openExternalUrl}
+                              onLoadCheckLog={loadPrCheckLog}
+                              onCopyText={(text) => void copyText(text)}
+                              t={t}
+                            />
+                          </TabsContent>
+                        </div>
+                      </ScrollArea>
+                    )}
+                  </Tabs>
+                </ResizablePanel>
+
+                {agentDrawerOpen && agentApi && (
+                  <>
+                    <ResizableHandle className="cursor-col-resize" />
+                    <ResizablePanel
+                      id="github-pr-agent-panel"
+                      defaultSize="420px"
+                      minSize="320px"
+                      maxSize="58%"
+                      groupResizeBehavior="preserve-pixel-size"
+                      className="flex min-h-0 min-w-0 flex-col border-l border-border-subtle">
+                      <div className="flex min-h-0 flex-1 flex-col motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-4 motion-safe:duration-200 motion-safe:ease-out">
+                        <GitHubPrAgentDrawer
+                          key={activeTab.key}
+                          prKey={activeTab.key}
+                          owner={activeTab.owner}
+                          repo={activeTab.repo}
+                          detail={activeDetail}
+                          onRefreshDetail={() => loadDetail(activeTab, true)}
+                          onClose={() => setAgentDrawerOpen(false)}
+                        />
                       </div>
-                    </ScrollArea>
-                  )}
-                </Tabs>
-              </div>
+                    </ResizablePanel>
+                  </>
+                )}
+              </ResizablePanelGroup>
             )}
           </main>
         </ResizablePanel>

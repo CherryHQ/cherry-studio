@@ -6,8 +6,9 @@ import { isAbortError } from '@ai-sdk/provider-utils'
 import { UriTemplate } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import { fileEntryService } from '@data/services/FileEntryService'
 import { loggerService } from '@logger'
-import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
+import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
 import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
 import { atomicWriteFile, decodeTextBufferIfText, mimeToExt } from '@main/utils/file'
 import type {
@@ -29,7 +30,7 @@ export interface ReadScopedMcpResourceOptions {
   /** Max characters this page may return; the caller passes the request's tool-output cap. */
   charCap: number
   signal?: AbortSignal
-  interactionContext?: McpInteractionContext
+  read?: () => Promise<McpResource[]>
   embeddedResources?: ReadonlyMap<string, McpResource>
 }
 
@@ -76,6 +77,18 @@ export async function listScopedMcpResources(
   }
 }
 
+async function hydrateResourceBlobRef(content: McpResource): Promise<McpResource> {
+  if (content.blob !== undefined || !content.blobRef) return content
+  const entry = fileEntryService.findById(content.blobRef.fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) {
+    throw new Error(`Persisted resource blob ${content.uri} is unavailable.`)
+  }
+  const { content: bytes } = await application
+    .get('FileManager')
+    .read(content.blobRef.fileEntryId, { encoding: 'binary' })
+  return { ...content, blob: Buffer.from(bytes).toString('base64') }
+}
+
 async function persistResourceBlob(content: McpResource & { blob: string }): Promise<McpResourceSavedBlob> {
   const data = Buffer.from(content.blob, 'base64')
   const mimeType = content.mimeType || 'application/octet-stream'
@@ -94,7 +107,7 @@ async function persistResourceBlob(content: McpResource & { blob: string }): Pro
 
 export async function readScopedMcpResource(
   servers: readonly McpServer[],
-  { serverId, uri, offset = 0, charCap, signal, interactionContext, embeddedResources }: ReadScopedMcpResourceOptions
+  { serverId, uri, offset = 0, charCap, signal, embeddedResources, read }: ReadScopedMcpResourceOptions
 ): Promise<McpResourceReadResult> {
   signal?.throwIfAborted()
   const embedded = embeddedResources?.get(mcpToolResourceKey(serverId, uri))
@@ -138,14 +151,10 @@ export async function readScopedMcpResource(
 
   try {
     signal?.throwIfAborted()
-    const contents = embedded
-      ? [embedded]
-      : (
-          await application
-            .get('McpRuntimeService')
-            .getResource({ serverId: server.id, uri, signal, interactionContext })
-        ).contents
+    const rawContents = embedded ? [embedded] : await read?.()
+    if (!rawContents) throw new Error('No authorized MCP resource reader')
     signal?.throwIfAborted()
+    const contents = await Promise.all(rawContents.map(hydrateResourceBlobRef))
     const full = contents
       .map(
         (content: McpResource) =>

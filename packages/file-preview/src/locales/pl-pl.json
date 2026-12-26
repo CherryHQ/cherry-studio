@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Otwórz w domyślnej aplikacji",
   "file_preview.unsupported.description": "Ten typ pliku nie jest jeszcze obsługiwany w podglądzie.",
   "file_preview.unsupported.title": "Podgląd niedostępny",
+  "preview.dialog": "Otwórz okno dialogowe",
   "preview.flip_horizontal": "Odwróć w poziomie",
   "preview.flip_vertical": "Odwróć w pionie",
   "preview.label": "Podgląd",

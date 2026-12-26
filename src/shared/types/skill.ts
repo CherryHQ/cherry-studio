@@ -11,6 +11,8 @@ import * as z from 'zod'
 // ============================================================================
 
 export const SkillSearchSourceSchema = z.enum(['claude-plugins.dev', 'skills.sh', 'clawhub.ai', 'github'])
+export const RepositorySkillRegistrySchema = SkillSearchSourceSchema.extract(['skills.sh', 'claude-plugins.dev'])
+export type RepositorySkillRegistry = z.infer<typeof RepositorySkillRegistrySchema>
 export type SkillSearchSource = z.infer<typeof SkillSearchSourceSchema>
 
 // ============================================================================
@@ -56,6 +58,7 @@ export const SkillsShSearchItemSchema = z.object({
   id: z.string(), // "owner/repo/skill-name"
   skillId: z.string(),
   name: z.string(),
+  description: z.string().nullish(),
   installs: z.number(),
   source: z.string() // "owner/repo"
 })

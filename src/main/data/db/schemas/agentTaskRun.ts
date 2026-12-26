@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { desc, sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import {
@@ -64,7 +64,7 @@ export const agentTaskRunTable = sqliteTable(
     index('agent_task_run_task_scheduled_at_idx').on(t.taskId, t.scheduledAt),
     index('agent_task_run_agent_scheduled_at_idx').on(t.agentId, t.scheduledAt),
     index('agent_task_run_scheduled_at_idx').on(t.scheduledAt),
-    index('agent_task_run_status_idx').on(t.status),
+    index('agent_task_run_status_scheduled_id_idx').on(t.status, desc(t.scheduledAt), desc(t.id)),
     index('agent_task_run_finished_at_idx').on(t.finishedAt),
     index('agent_task_run_run_session_idx').on(t.runSessionId),
     index('agent_task_run_report_session_idx').on(t.reportSessionId),

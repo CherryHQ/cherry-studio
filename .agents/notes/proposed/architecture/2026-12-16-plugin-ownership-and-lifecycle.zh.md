@@ -12,6 +12,8 @@ Status: proposed
 
 ## Proposal
 
+[官方插件提案](2026-12-18-official-plugin-platform.md)将这些所有权规则扩展到独立验证的原生包和托管 MCP 端点。普通包仍遵守静态导入限制。
+
 ### Ownership — 谁是唯一写入者，谁只能读取？
 
 | 事实与身份 | 唯一写入者 | 只读消费者 | 状态与生命周期 |
@@ -42,7 +44,7 @@ Renderer calls
   CherryPluginUiHostProvider -> UiPluginRegistry
   Menu / Keybinding -> read-only contribution index
   Selected action -> CommandService.execute
-  PluginSessionHost -> PluginHostBridge -> scoped host actions
+  PluginScopeProvider -> BoundPluginScope -> rendererPluginApi (api.window / api.agent)
 ```
 
 保留现有[管理服务依赖](../../../../src/main/features/plugins/PluginManagerService.ts)。管理服务在依赖停机前先停止接收变更。管理服务在注册前就从启动清单保留内置插件 ID。启动和清空数据后，管理服务读取 Preference 决定激活哪些模块，并用这份偏好和 `getRuntime` 返回的运行快照组合目录。激活失败只影响运行状态，保留用户的启用意图。完成核对后再发布初始目录。注册表不反向调用管理服务查询安装策略。依赖提供方就绪的消费者应等待核对完成，或订阅激活事件并重试待清理任务。
@@ -75,7 +77,7 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 
 #### 主进程如何维持这些约束
 
-**启停。** 按插件串行处理变更。一次提交启用意图，即使停止连接失败也要发布已提交的修订。重试及启动时核对未停止的连接。MCP 沿用 [Skill 偏好规则](../../implemented/bug-fix/2026-12-14-plugin-skill-enable-preference.md)。独立服务只看用户偏好，托管服务还要求父插件启用。父记录丢失时拒绝使用。单项读取、列表过滤、计数和连接准入共用此条件。升级保留用户偏好。数据库事务保持同步，进程 I/O 放在事务外。
+**启停。** 按插件串行处理变更。一次提交启用意图，即使停止连接失败也要发布已提交的修订。重试及启动时核对未停止的连接。MCP 沿用 [Skill 偏好规则](../../archived/bug-fix/2026-12-14-plugin-skill-enable-preference.md)。独立服务只看用户偏好，托管服务还要求父插件启用。父记录丢失时拒绝使用。单项读取、列表过滤、计数和连接准入共用此条件。升级保留用户偏好。数据库事务保持同步，进程 I/O 放在事务外。
 
 **RPC。** 活跃调用按发送方和调用 ID 联合索引，拒绝重复的活跃键。完成时只删除本次记录。停用时先拒绝新调用，再发出取消信号。丢弃已撤销代次的迟到成功结果。已派发写入若结果不确定，明确返回该状态，禁止盲目重试。关闭窗口只取消该窗口的调用。上一代的迟到响应不能完成新调用。
 
@@ -83,7 +85,7 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 
 #### 窗口内的发布与释放顺序
 
-1. **入口解析。** 主进程核对包完整性、来源和执行模式。渲染进程解码静态 IPC 结果。从明确对外开放的 `MenuId` 子集派生位置类型与运行时校验器。允许 `resource.context`，拒绝 `resource.other`，内部位置保持私有。调用跨越信任边界时，[宿主桥](../../../../src/renderer/services/plugins/PluginHostBridge.ts) 重新核对权限。
+1. **入口解析。** 主进程核对包完整性、来源和执行模式。渲染进程解码静态 IPC 结果。从明确对外开放的 `MenuId` 子集派生位置类型与运行时校验器。允许 `resource.context`，拒绝 `resource.other`，内部位置保持私有。UI 调用窗口或智能体能力时，由 [`PluginScopeProvider`](../../../../packages/plugin-sdk/src/ui/scope.ts) 在闭包中固定 `pluginId` 作用域，并由 [`rendererPluginApi`](../../../../src/renderer/services/plugins/rendererPluginApi.ts) 校验输入及核对激活生命周期。
 2. **发布前编译。** 纯函数处理局部 ID、命令引用、条件、快捷键、归属和配额。替换前对照当前快照检查冲突。候选失败不发通知。只有旧来源及授权仍有效时才保留上一个有效快照。
 3. **每个窗口一次发布。** 仅应用较新的修订，包括移除操作。撤下贡献后仍保留最后修订号以拒绝迟到响应。初始列表和事件按修订号合并。先准备好 UI 快照、菜单、快捷键和命令索引，再统一通知读者。初始化失败时不发布条目或语言资源变更。单独报告订阅者异常，保证其他读者仍能收到通知，注册方仍能拿到清理句柄。现有 React 视图继续持有局部处理器。Cherry 和原生菜单读取同一投影。
 4. **只派发一次。** 调用视图处理器前核对视图。插件目标移除 `viewId`。替换命令派发前超时可以回退。派发后请求取消，必要时报告完成状态未知。不得仅因计时器到期再启动默认操作。事务命令始终排除在可替换清单外。

@@ -63,6 +63,9 @@ export const agentSessionMessageTable = sqliteTable(
     index('agent_session_message_reply_idx')
       .on(t.sessionId, t.replyId)
       .where(sql`${t.replyId} IS NOT NULL`),
+    index('agent_session_message_session_pos_idx')
+      .on(t.sessionId, t.pos)
+      .where(sql`${t.pos} IS NOT NULL`),
     index('agent_session_message_pending_reply_idx')
       .on(t.sessionId)
       .where(sql`${t.role} = 'assistant' AND ${t.status} = 'pending'`),
@@ -75,6 +78,18 @@ export const agentSessionMessageTable = sqliteTable(
     index('agent_session_message_local_session_cost_idx')
       .on(sql`${t.data} ->> '$.localSessionCost.reportedAt'`)
       .where(sql`json_valid(${t.data}) AND json_type(${t.data}, '$.localSessionCost') = 'object'`),
+    index('agent_session_message_session_local_cost_idx')
+      .on(t.sessionId, desc(t.createdAt), desc(t.id))
+      .where(sql`json_valid(${t.data}) AND json_type(${t.data}, '$.localSessionCost') = 'object'`),
+    index('agent_session_message_active_delivery_idx')
+      .on(t.sessionId)
+      .where(sql`${t.deliveryStatus} IN ('accepted', 'delivering')`),
+    index('agent_session_message_active_sender_delivery_idx')
+      .on(t.deliverySenderSessionId)
+      .where(sql`${t.deliveryStatus} IN ('accepted', 'delivering')`),
+    index('agent_session_message_unsettled_status_idx')
+      .on(t.sessionId)
+      .where(sql`${t.status} = 'pending'`),
     // Backs the model_id FK's ON DELETE SET NULL — same rationale as message_model_id_idx.
     index('agent_session_message_model_id_idx').on(t.modelId),
     index('agent_session_message_delivery_status_idx').on(t.deliveryStatus),
@@ -138,7 +153,13 @@ export const agentSessionMessagePartTable = sqliteTable(
     uniqueIndex('agent_session_message_part_pos_uniq').on(t.sessionId, t.pos),
     index('agent_session_message_part_approval_requested_idx')
       .on(t.messageId)
-      .where(sql`json_extract(${t.payload}, '$.state') = 'approval-requested'`)
+      .where(sql`json_extract(${t.payload}, '$.state') = 'approval-requested'`),
+    index('agent_session_message_part_data_clear_idx')
+      .on(t.messageId)
+      .where(sql`${t.type} = 'data-clear'`),
+    index('agent_session_message_part_tool_call_idx')
+      .on(t.sessionId, sql`${t.payload} ->> '$.toolCallId'`)
+      .where(sql`${t.type} = 'dynamic-tool' OR ${t.type} LIKE 'tool-%'`)
   ]
 )
 

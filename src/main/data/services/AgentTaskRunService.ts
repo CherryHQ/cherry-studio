@@ -14,6 +14,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -25,10 +26,11 @@ import {
   type SQL,
   sql
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/sqlite-core'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { type AgentSessionType, agentSessionTable } from '@data/db/schemas/agentSession'
 import {
   AGENT_TASK_RUN_CONTEXT_SOURCES,
   AGENT_TASK_RUN_FRESH_REASONS,
@@ -39,12 +41,19 @@ import {
   agentTaskRunTable,
   type InsertAgentTaskRunRow
 } from '@data/db/schemas/agentTaskRun'
-import { jobTable } from '@data/db/schemas/job'
+import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import type { DbOrTx } from '@data/db/types'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { NOTIFICATION_RETENTION_MS } from '@data/services/NotificationRecordService'
+import { countFiresBetween } from '@main/core/job/runtime/catchUp'
+import type { AgentTaskRunAttention, TaskRecentOutcomes } from '@shared/data/api/schemas/agents'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_PROBLEM_STATUSES,
+  type AgentTaskRunFilter,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus
@@ -56,6 +65,18 @@ const AGENT_TASK_TYPE = 'agent.task'
 
 /** Idempotency-key prefix of the manual run that replaces a missed one-shot task. */
 export const MISSED_TASK_RUN_IDEMPOTENCY_PREFIX = 'agent-task-missed:'
+
+/** How long the session of a run that did not complete stays readable from its run record. */
+export const RETAINED_RUN_SESSION_MS = 7 * 86_400_000
+
+/** When retention clears a settled run's session; null while active or released immediately on settle. */
+export function runSessionClearsAt(
+  run: Pick<AgentTaskRunRecord, 'status' | 'report' | 'finishedAt' | 'scheduledAt'>
+): number | null {
+  if (isActiveAgentTaskRunStatus(run.status)) return null
+  if (run.status === 'completed' && run.report !== 'undelivered') return null
+  return (run.finishedAt ?? run.scheduledAt) + RETAINED_RUN_SESSION_MS
+}
 
 export type AgentTaskRunJobFacts = {
   jobId: string
@@ -72,6 +93,13 @@ export type AgentTaskRunRecord = AgentTaskRunRow & {
   /** A live cancel request on the run's job; a settled run carries its outcome in `status` instead. */
   cancelRequested: boolean
   cancelRequestedAt: number | null
+  /** Whether the conversation the report reached can be opened; an archived one cannot. */
+  reportSessionOpen: boolean
+  /**
+   * What `runSessionId` points to: the run's own background session, or, for a run from before
+   * background sessions, the conversation it ran in while that is not archived.
+   */
+  runSessionKind: 'background' | 'conversation' | null
 }
 
 export type AgentTaskRunListOptions = {
@@ -211,13 +239,39 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
   }
 }
 
+/** Visible unread task-result notifications driving run-level unread flags. */
+function unreadNotificationWhere(cutoff: number): SQL {
+  const n = notificationRecordTable
+  return and(
+    eq(n.kind, 'task-result'),
+    isNull(n.readAt),
+    isNull(n.dismissedAt),
+    gt(n.createdAt, cutoff),
+    sql`json_extract(${n.target}, '$.kind') = 'scheduled-task'`
+  )!
+}
+
 function toRunRecord(row: {
   run: AgentTaskRunRow
   cancelRequested: boolean | null
   cancelRequestedAt: number | null
+  openReportSessionId: string | null
+  runSessionType: AgentSessionType | null
+  runSessionDeletedAt: number | null
 }): AgentTaskRunRecord {
   const pending = isActiveAgentTaskRunStatus(row.run.status) && row.cancelRequested === true
-  return { ...row.run, cancelRequested: pending, cancelRequestedAt: pending ? row.cancelRequestedAt : null }
+  return {
+    ...row.run,
+    cancelRequested: pending,
+    cancelRequestedAt: pending ? row.cancelRequestedAt : null,
+    reportSessionOpen: row.openReportSessionId !== null,
+    runSessionKind:
+      row.runSessionType === 'background'
+        ? 'background'
+        : row.runSessionType === 'conversation' && row.runSessionDeletedAt === null
+          ? 'conversation'
+          : null
+  }
 }
 
 export function taskReadModelEffects(
@@ -228,9 +282,18 @@ export function taskReadModelEffects(
     { endpoint: '/agent-tasks', kind, entityIds },
     { endpoint: '/agents/:agentId/tasks', kind, entityIds },
     { endpoint: '/agent-tasks/:taskId', entityIds },
-    { endpoint: '/agents/:agentId/tasks/:taskId', entityIds }
+    { endpoint: '/agents/:agentId/tasks/:taskId', entityIds },
+    { endpoint: '/agent-task-conversations', kind: 'membership' }
   ]
 }
+
+const runSession = alias(agentSessionTable, 'run_session')
+
+/** Joins the conversation a run's report reached while it is not archived. */
+const openReportSession = and(
+  eq(agentSessionTable.id, agentTaskRunTable.reportSessionId),
+  isNull(agentSessionTable.deletedAt)
+)
 
 export class AgentTaskRunService {
   /** Record an enqueued run. A job that already has a record keeps it. */
@@ -382,11 +445,13 @@ export class AgentTaskRunService {
     tx.update(agentTaskRunTable).set({ report }).where(eq(agentTaskRunTable.id, runId)).run()
   }
 
-  /** Publish task and run-log projections after a run record or report state commits. */
+  /** Publish task and run-list projections after a run record or report state commits. */
   notifyRunChange(taskId: string, runId: string, kind: 'membership' | 'projection'): void {
     notifyDataApiDataChange([
       ...taskReadModelEffects([taskId]),
-      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [runId] }
+      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [runId] },
+      { endpoint: '/agent-task-runs', kind, entityIds: [runId] },
+      { endpoint: '/agent-task-runs/attention' }
     ])
   }
 
@@ -427,13 +492,16 @@ export class AgentTaskRunService {
     retainedBefore: number,
     options: { afterRunId?: string; limit: number }
   ): Array<{ runId: string; taskId: string; sessionId: string }> {
-    const finishedAt = sql`coalesce(${agentTaskRunTable.finishedAt}, ${agentTaskRunTable.scheduledAt})`
     return this.selectRunSessions(application.get('DbService').getDb())
       .where(
         and(
           options.afterRunId ? gt(agentTaskRunTable.id, options.afterRunId) : undefined,
           notInArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]),
-          or(releasableRun(), lt(finishedAt, retainedBefore))
+          or(
+            releasableRun(),
+            lt(agentTaskRunTable.finishedAt, retainedBefore),
+            and(isNull(agentTaskRunTable.finishedAt), lt(agentTaskRunTable.scheduledAt, retainedBefore))
+          )
         )
       )
       .orderBy(asc(agentTaskRunTable.id))
@@ -628,6 +696,157 @@ export class AgentTaskRunService {
     return { runs: page, nextCursor: rows.length > options.limit && last ? `${last.scheduledAt}:${last.id}` : null }
   }
 
+  /** Runs with task names, newest start first, falling back to scheduled time for unstarted runs. */
+  listAll(options: {
+    filter?: AgentTaskRunFilter
+    taskId?: string
+    includeRunId?: string
+    limit: number
+    offset?: number
+  }): {
+    runs: Array<AgentTaskRunRecord & { taskName: string; unread: boolean }>
+    total: number
+  } {
+    const db = application.get('DbService').getDb()
+    const where = and(
+      options.filter === 'completed'
+        ? eq(agentTaskRunTable.status, 'completed')
+        : options.filter === 'problems'
+          ? inArray(agentTaskRunTable.status, [...AGENT_TASK_RUN_PROBLEM_STATUSES])
+          : undefined,
+      options.taskId ? eq(agentTaskRunTable.taskId, options.taskId) : undefined
+    )
+    const effectiveStartedAt = sql<number>`coalesce(${agentTaskRunTable.startedAt}, ${agentTaskRunTable.scheduledAt})`
+    const rows = this.selectListAllRows(db)
+      .where(where)
+      .orderBy(desc(effectiveStartedAt), desc(agentTaskRunTable.id))
+      .limit(options.limit)
+      .offset(options.offset ?? 0)
+      .all()
+    if (
+      options.includeRunId &&
+      (options.offset ?? 0) === 0 &&
+      !rows.some((row) => row.run.id === options.includeRunId)
+    ) {
+      const focusedRow = this.selectListAllRows(db)
+        .where(and(where, eq(agentTaskRunTable.id, options.includeRunId)))
+        .limit(1)
+        .get()
+      if (focusedRow) rows.push(focusedRow)
+    }
+    const unreadRunIds = this.findUnreadRunIds(
+      db,
+      rows.filter((row) => row.run.report === 'relayed').map((row) => row.run.id)
+    )
+    const total = db.select({ total: count() }).from(agentTaskRunTable).where(where).get()?.total ?? 0
+    return {
+      runs: rows.map((row) => ({ ...toRunRecord(row), taskName: row.taskName, unread: unreadRunIds.has(row.run.id) })),
+      total
+    }
+  }
+
+  private selectListAllRows(db: DbOrTx) {
+    return db
+      .select({
+        run: agentTaskRunTable,
+        cancelRequested: jobTable.cancelRequested,
+        cancelRequestedAt: jobTable.cancelRequestedAt,
+        openReportSessionId: agentSessionTable.id,
+        runSessionType: runSession.type,
+        runSessionDeletedAt: runSession.deletedAt,
+        taskName: jobScheduleTable.name
+      })
+      .from(agentTaskRunTable)
+      .innerJoin(jobScheduleTable, eq(jobScheduleTable.id, agentTaskRunTable.taskId))
+      .leftJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
+      .leftJoin(agentSessionTable, openReportSession)
+      .leftJoin(runSession, eq(runSession.id, agentTaskRunTable.runSessionId))
+  }
+
+  private findUnreadRunIds(db: DbOrTx, runIds: readonly string[]): Set<string> {
+    const uniqueIds = [...new Set(runIds)]
+    if (uniqueIds.length === 0) return new Set()
+    const n = notificationRecordTable
+    const runIdExpr = sql<string | null>`json_extract(${n.target}, '$.runId')`
+    const cutoff = Date.now() - NOTIFICATION_RETENTION_MS
+    const unread = new Set<string>()
+    for (let i = 0; i < uniqueIds.length; i += 500) {
+      const chunk = uniqueIds.slice(i, i + 500)
+      const rows = db
+        .select({ runId: runIdExpr })
+        .from(n)
+        .where(and(unreadNotificationWhere(cutoff), inArray(runIdExpr, chunk)))
+        .all()
+      for (const row of rows) {
+        if (row.runId) unread.add(row.runId)
+      }
+    }
+    return unread
+  }
+
+  /** Settled runs of a task fired at or after `since`, by outcome; a missed record counts its fires since then. */
+  countOutcomesSince(taskId: string, since: number): TaskRecentOutcomes {
+    const db = application.get('DbService').getDb()
+    const inWindow = and(eq(agentTaskRunTable.taskId, taskId), gte(agentTaskRunTable.scheduledAt, since))
+    const rows = db
+      .select({ status: agentTaskRunTable.status, total: count() })
+      .from(agentTaskRunTable)
+      .where(inWindow)
+      .groupBy(agentTaskRunTable.status)
+      .all()
+    const sum = (...statuses: AgentTaskRunRow['status'][]) =>
+      rows.reduce((total, row) => (statuses.includes(row.status) ? total + row.total : total), 0)
+    // A missed record is dated when the app noticed it, and its fires can start before the window.
+    const trigger = jobScheduleService.getById(taskId)?.trigger
+    const missed = db
+      .select({ missedCount: agentTaskRunTable.missedCount, detectedAt: agentTaskRunTable.scheduledAt })
+      .from(agentTaskRunTable)
+      .where(and(inWindow, eq(agentTaskRunTable.status, 'missed')))
+      .all()
+      .reduce((total, record) => {
+        const fires = record.missedCount ?? 1
+        return total + (trigger ? countFiresBetween(trigger, since, record.detectedAt, fires) : fires)
+      }, 0)
+    return { completed: sum('completed'), failed: sum('failed', 'interrupted'), missed }
+  }
+
+  /** Unread reports per task, and the tasks with a run still queued or running with its start time, newest first. */
+  attention(): AgentTaskRunAttention {
+    const db = application.get('DbService').getDb()
+    const n = notificationRecordTable
+    const unread = db
+      .select({
+        taskId: agentTaskRunTable.taskId,
+        count: sql<number>`count(distinct ${agentTaskRunTable.id})`
+      })
+      .from(n)
+      .innerJoin(
+        agentTaskRunTable,
+        and(
+          eq(agentTaskRunTable.id, sql`json_extract(${n.target}, '$.runId')`),
+          eq(agentTaskRunTable.report, 'relayed')
+        )
+      )
+      .where(unreadNotificationWhere(Date.now() - NOTIFICATION_RETENTION_MS))
+      .groupBy(agentTaskRunTable.taskId)
+      .all()
+    const running = db
+      .select({ taskId: agentTaskRunTable.taskId, startedAt: agentTaskRunTable.startedAt })
+      .from(agentTaskRunTable)
+      .where(inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]))
+      .orderBy(
+        sql`case when ${agentTaskRunTable.status} = 'running' then 0 else 1 end`,
+        desc(agentTaskRunTable.scheduledAt)
+      )
+      .all()
+    return {
+      unread: unread.flatMap((row) => (row.taskId ? [{ taskId: row.taskId, count: row.count }] : [])),
+      running: running.flatMap(({ taskId, startedAt }) =>
+        taskId ? [{ taskId, startedAt: startedAt === null ? null : new Date(startedAt).toISOString() }] : []
+      )
+    }
+  }
+
   /** One of a task's records, or null when the task has no record with this id. */
   getByTask(taskId: string, runId: string): AgentTaskRunRecord | null {
     const row = this.selectRecords(application.get('DbService').getDb())
@@ -646,10 +865,15 @@ export class AgentTaskRunService {
       .select({
         run: agentTaskRunTable,
         cancelRequested: jobTable.cancelRequested,
-        cancelRequestedAt: jobTable.cancelRequestedAt
+        cancelRequestedAt: jobTable.cancelRequestedAt,
+        openReportSessionId: agentSessionTable.id,
+        runSessionType: runSession.type,
+        runSessionDeletedAt: runSession.deletedAt
       })
       .from(agentTaskRunTable)
       .leftJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
+      .leftJoin(agentSessionTable, openReportSession)
+      .leftJoin(runSession, eq(runSession.id, agentTaskRunTable.runSessionId))
   }
 
   /** Records with a live run session. Only background sessions count, so no conversation is ever a run's to delete. */

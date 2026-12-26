@@ -1,11 +1,12 @@
-import { FileDiff, Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Loader2 } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
-import { AccordionContent, AccordionItem, AccordionTrigger, Button, Checkbox, Textarea } from '@cherrystudio/ui'
+import { Button, Checkbox, Textarea } from '@cherrystudio/ui'
 
 import type { VcsChangedFileDto, VcsRpcContract } from '../server/rpcContract'
+import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
 import { notifyVcsChangesUpdated, VCS_WORKING_SCOPE_ID } from './vcsDiffSource'
 
 const WORKING_SCOPE = { kind: 'working' } as const
@@ -35,9 +36,22 @@ function expandChangePaths(files: readonly VcsChangedFileDto[], blockedPaths?: R
  * workspace, with per-file selection feeding the commit box. Picking a file
  * opens the host diff review panel, which the 280px card has no room to render.
  */
-export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope }) {
+export function GitChangesSection({
+  scope,
+  renderSection
+}: {
+  readonly scope: AgentSessionScope
+  readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
+}) {
   const { t } = usePluginTranslation()
-  const { notify } = useHostActions()
+  const windowApi = useWindow()
+  const notify = (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+    try {
+      windowApi?.notify(input)
+    } catch {
+      /* ignore when deactivating */
+    }
+  }
   const { openDiffReview } = useAgentSessionActions()
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const workspacePath = scope.workspacePath
@@ -47,16 +61,14 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
   const [message, setMessage] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const [loaded, setLoaded] = useState(false)
 
   const load = useCallback(
     async (options?: { readonly preserveError?: boolean }) => {
       if (!workspacePath) return
       try {
-        const [, nextFiles] = await Promise.all([
-          rpc.changes.status({ workspacePath }),
-          rpc.changes.summary({ workspacePath, scope: WORKING_SCOPE })
-        ])
+        const nextFiles = await rpc.changes.summary({ workspacePath, scope: WORKING_SCOPE })
         setFiles(nextFiles)
         if (!options?.preserveError) setError(null)
         setExcluded((prev) => new Set([...prev].filter((path) => nextFiles.some((file) => file.path === path))))
@@ -74,6 +86,14 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
     setLoaded(false)
     void load()
   }, [load])
+
+  // Own submits reload explicitly; external VCS mutations refresh the list here.
+  useEffect(() => {
+    if (!workspacePath) return
+    return subscribeVcsChangesUpdated(workspacePath, () => {
+      if (!busyRef.current) void load()
+    })
+  }, [load, workspacePath])
 
   const includedFiles = useMemo(() => files.filter((file) => !excluded.has(file.path)), [excluded, files])
   const totals = useMemo(
@@ -104,6 +124,7 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
       setError(t('changes.commit.no_files'))
       return
     }
+    busyRef.current = true
     setBusy(true)
     setError(null)
     let committedSha: string | null = null
@@ -165,70 +186,73 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
         notifyVcsChangesUpdated(workspacePath)
         await load({ preserveError: submitFailed })
       }
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   if (!workspacePath || !loaded || files.length === 0) return null
 
-  return (
-    <AccordionItem value="vcs-changes" className="mx-3 border-border-subtle last:border-0">
-      <AccordionTrigger className="gap-2 py-2.5 text-xs font-medium">
-        <span className="flex min-w-0 items-center gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
-          <FileDiff />
-          <span className="shrink-0">{t('changes.title')}</span>
-          <span className="ms-auto text-right text-xs font-normal tabular-nums">
-            {t('changes.summary', { count: files.length, additions: totals.additions, deletions: totals.deletions })}
-          </span>
-        </span>
-      </AccordionTrigger>
-      <AccordionContent className="pb-3">
-        <div className="space-y-0.5">
-          {files.map((file) => {
-            const { dir, name } = splitPath(file.path)
-            return (
-              <div key={file.path} className="flex min-w-0 items-center gap-2 px-1 py-1 text-xs">
-                <Checkbox
-                  checked={!excluded.has(file.path)}
-                  aria-label={file.path}
-                  onCheckedChange={(checked) => toggle(file.path, checked === true)}
-                />
-                <button
-                  type="button"
-                  title={file.path}
-                  className="min-w-0 flex-1 truncate rounded-sm text-left hover:underline focus-visible:bg-accent focus-visible:outline-none"
-                  onClick={() => {
-                    openDiffReview({ kind: 'scope', scopeId: VCS_WORKING_SCOPE_ID, filePath: file.path })
-                  }}>
-                  <span className="text-muted-foreground">{dir}</span>
-                  {name}
-                </button>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                  +{file.additions} −{file.deletions}
-                </span>
-              </div>
-            )
-          })}
-        </div>
-        <Textarea.Input
-          value={message}
-          rows={2}
-          placeholder={t('changes.commit.placeholder')}
-          className="mt-2 text-xs"
-          onValueChange={setMessage}
-        />
-        {error && <p className="mt-1 text-xs text-error">{error}</p>}
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit(false)}>
-            {busy && <Loader2 className="size-3.5 animate-spin" />}
-            {t('changes.commit.submit')}
-          </Button>
-          <Button size="sm" disabled={busy} onClick={() => void submit(true)}>
-            {busy && <Loader2 className="size-3.5 animate-spin" />}
-            {t('changes.commit.submit_push')}
-          </Button>
-        </div>
-      </AccordionContent>
-    </AccordionItem>
+  const body = (
+    <div className="space-y-2">
+      <p className="text-[11px] tabular-nums text-muted-foreground">
+        {t('changes.summary', { count: files.length, additions: totals.additions, deletions: totals.deletions })}
+      </p>
+      <div className="space-y-0.5">
+        {files.map((file) => {
+          const { dir, name } = splitPath(file.path)
+          return (
+            <div key={file.path} className="flex min-w-0 items-center gap-2 py-1 text-xs">
+              <Checkbox
+                checked={!excluded.has(file.path)}
+                aria-label={file.path}
+                onCheckedChange={(checked) => toggle(file.path, checked === true)}
+              />
+              <button
+                type="button"
+                title={file.path}
+                className="min-w-0 flex-1 truncate rounded-sm text-left hover:underline focus-visible:bg-accent focus-visible:outline-none"
+                onClick={() => {
+                  openDiffReview({ kind: 'scope', scopeId: VCS_WORKING_SCOPE_ID, filePath: file.path })
+                }}>
+                <span className="text-muted-foreground">{dir}</span>
+                {name}
+              </button>
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                +{file.additions} −{file.deletions}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      <Textarea.Input
+        value={message}
+        rows={2}
+        placeholder={t('changes.commit.placeholder')}
+        className="text-xs"
+        onValueChange={setMessage}
+      />
+      {error && <p className="text-xs text-error">{error}</p>}
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" className="h-7.5 flex-1" disabled={busy} onClick={() => void submit(false)}>
+          {busy && <Loader2 className="size-3.5 animate-spin" />}
+          {t('changes.commit.submit')}
+        </Button>
+        <Button size="sm" className="h-7.5 flex-1" disabled={busy} onClick={() => void submit(true)}>
+          {busy && <Loader2 className="size-3.5 animate-spin" />}
+          {t('changes.commit.submit_push')}
+        </Button>
+      </div>
+    </div>
   )
+  const count =
+    totals.additions > 0 || totals.deletions > 0 ? (
+      <span className="inline-flex items-center gap-1 tabular-nums">
+        {totals.additions > 0 && <span className="text-success">+{totals.additions}</span>}
+        {totals.deletions > 0 && <span className="text-destructive">−{totals.deletions}</span>}
+      </span>
+    ) : (
+      files.length
+    )
+  return renderSection ? renderSection(body, count) : body
 }

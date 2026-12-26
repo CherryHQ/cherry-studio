@@ -54,6 +54,11 @@ function collectMessageMarkers(message: LanguageModelV3Message): CacheMarker[] {
   return markers
 }
 
+/**
+ * @quirk bedrock-converse-cache-point: Translate anthropic.cacheControl markers to message-level bedrock.cachePoint and cap Claude Opus 4.1 at 5m TTL
+ * @why @ai-sdk/amazon-bedrock Converse ignores providerOptions.anthropic.cacheControl, and AWS Bedrock only supports 5m cache TTL for Claude Opus 4.1
+ * @revisit Remove translation if @ai-sdk/amazon-bedrock natively maps anthropic cacheControl or AWS adds 1h TTL for Opus 4.1
+ */
 export function transformBedrockCacheParams(
   params: LanguageModelV3CallOptions,
   supportsOneHourTtl = true

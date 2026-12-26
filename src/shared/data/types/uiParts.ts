@@ -36,6 +36,7 @@ import {
 import { AgentSessionScheduledRunSchema } from '@shared/ai/agentSessionDelivery'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
+import type { MessagePhase } from '@shared/ai/messagePhase'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
@@ -196,6 +197,8 @@ export interface CherryTextMeta {
   parentToolCallId?: string
   /** Inter-session / subagent message envelope carried on standard text parts. */
   subagentMessage?: CherrySubagentMessageMeta
+  /** Normalized assistant text phase when explicitly classified by a runtime. */
+  phase?: MessagePhase
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -328,6 +331,7 @@ export const ComposerMessageTokenKindSchema = z.enum([
   'knowledge',
   'reference',
   'quote',
+  'reply',
   'webviewAnnotation'
 ])
 
@@ -437,7 +441,7 @@ function schemaForPartType(type: string): z.ZodTypeAny | null {
 }
 
 const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope'
-const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
+export const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
 export const SCHEDULED_RUN_REPORT_PART_TYPE = 'data-scheduled-run-report' as const
 
 export type ClearContextPart = Extract<CherryMessagePart, { type: typeof CLEAR_CONTEXT_PART_TYPE }>

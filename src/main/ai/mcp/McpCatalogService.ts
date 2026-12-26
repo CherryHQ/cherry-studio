@@ -2,17 +2,18 @@ import type { CacheMode, Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import { withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isMcpToolDisabledBySource, resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
 import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
 import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
-import { buildMcpToolWireId } from './mcpToolId'
 
 const logger = loggerService.withContext('McpCatalogService')
 const mcpToolsCacheKey = (serverId: string): SharedCacheKey => `mcp.tools.${serverId}`
@@ -133,7 +134,7 @@ export class McpCatalogService extends BaseService {
     } catch {
       latestServer = server
     }
-    return tools.filter((tool) => !isMcpToolDisabledBySource(latestServer, tool))
+    return tools.filter((tool) => mcpToolService.resolveExternal(latestServer, tool).enabled)
   }
 
   private projectTools(server: McpServer, tools: Tool[]): McpTool[] {
@@ -221,7 +222,7 @@ export class McpCatalogService extends BaseService {
     } catch {
       server = undefined
     }
-    return server ? tools.filter((tool) => !isMcpToolDisabledBySource(server, tool)) : tools
+    return server ? tools.filter((tool) => mcpToolService.resolveExternal(server, tool).enabled) : tools
   }
 
   /** Fill an empty snapshot; list_changed keeps a populated one fresh, and failed reads back off. */

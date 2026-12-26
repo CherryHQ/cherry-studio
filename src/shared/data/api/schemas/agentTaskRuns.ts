@@ -42,3 +42,17 @@ export const AGENT_TASK_RUN_COALESCED_REASON = 'run-in-progress'
 export const AGENT_TASK_RUN_REPORT_STATES = ['none', 'pending', 'relayed', 'relay-failed', 'undelivered'] as const
 export const AgentTaskRunReportStateSchema = z.enum(AGENT_TASK_RUN_REPORT_STATES)
 export type AgentTaskRunReportState = z.infer<typeof AgentTaskRunReportStateSchema>
+
+/**
+ * Run list filters of the scheduled tasks page: `completed` keeps completed runs whether or not they
+ * sent a message, `problems` keeps runs that failed, were interrupted or were missed.
+ */
+export const AGENT_TASK_RUN_FILTERS = ['all', 'completed', 'problems'] as const
+export const AgentTaskRunFilterSchema = z.enum(AGENT_TASK_RUN_FILTERS)
+export type AgentTaskRunFilter = z.infer<typeof AgentTaskRunFilterSchema>
+
+export const AGENT_TASK_RUN_PROBLEM_STATUSES = [
+  'failed',
+  'interrupted',
+  'missed'
+] as const satisfies readonly AgentTaskRunStatus[]

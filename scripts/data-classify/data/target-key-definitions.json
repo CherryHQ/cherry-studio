@@ -55,6 +55,20 @@
       "description": "Stable native application identities explicitly allowed for Computer Use on this installation"
     },
     {
+      "targetKey": "app.computer_use.agent_control.pointer_activity",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Observe pointer clicks and scrolling in controlled macOS applications"
+    },
+    {
+      "targetKey": "app.computer_use.agent_control.locked_use",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Require the signed Locked Use components for macOS desktop control tasks"
+    },
+    {
       "targetKey": "app.computer_use.agent_control.global_input",
       "type": "boolean",
       "defaultValue": false,
@@ -258,6 +272,13 @@
       "description": "Whether the user confirmed the automatic reading disclosure"
     },
     {
+      "targetKey": "feature.local_model.chat_settings",
+      "type": "PreferenceTypes.LocalChatModelSettings",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Local chat inference settings by installed model bundle id"
+    },
+    {
       "targetKey": "feature.local_model.hardware_acceleration.enabled",
       "type": "boolean",
       "defaultValue": true,
@@ -265,11 +286,39 @@
       "description": "Enable supported hardware acceleration for local embedding and OCR inference (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.local_model.download_source",
+      "type": "PreferenceTypes.LocalModelDownloadSource",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Preferred mirror source for downloading local model weights (auto, huggingface, hf-mirror, modelscope)"
+    },
+    {
+      "targetKey": "feature.local_model.idle_unload_minutes",
+      "type": "number",
+      "defaultValue": 5,
+      "status": "classified",
+      "description": "Default idle unload timeout in minutes for local chat models when not overridden per model"
+    },
+    {
       "targetKey": "chat.message.keep_intermediate_text",
       "type": "boolean",
       "defaultValue": false,
       "status": "classified",
       "description": "Keep intermediate assistant text in the response lane while tools and reasoning remain folded (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.expand_live_process",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Expand active process groups to show every live step instead of collapsing to the latest single row (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.show_header",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar, name, model and time above assistant messages (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "chat.web_search.default_search_keywords_provider",
@@ -319,6 +368,13 @@
       "defaultValue": [],
       "status": "classified",
       "description": "Agent directory order shared by Code Mate and settings; installation and enabled groups take precedence"
+    },
+    {
+      "targetKey": "feature.code_cli.auto_update",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Automatically update enabled local agent CLIs when a newer in-app upgradeable version is available"
     },
     {
       "targetKey": "feature.code_cli.configs",
@@ -404,11 +460,6 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:scheduled_tasks",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "scheduled_tasks" } },
-          "type": "shortcut"
-        },
-        {
           "id": "sidebar-shortcut:core.app:translate",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "translate" } },
           "type": "shortcut"
@@ -419,11 +470,6 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:knowledge",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "knowledge" } },
-          "type": "shortcut"
-        },
-        {
           "id": "sidebar-shortcut:core.app:marketplace",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
           "type": "shortcut"
@@ -431,6 +477,20 @@
       ],
       "status": "classified",
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
+    },
+    {
+      "targetKey": "ui.mode",
+      "type": "'efficiency' | 'minimal'",
+      "defaultValue": "efficiency",
+      "status": "classified",
+      "description": "Main window interface mode; efficiency preserves the full workspace navigation"
+    },
+    {
+      "targetKey": "ui.tabs.connected",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Visually connect the active tab to the content area"
     },
     {
       "targetKey": "ui.launchpad.app_order",
@@ -1277,18 +1337,39 @@
       "description": "Check installed mini apps for updates when they are opened (v2 new feature, no v1 source)"
     },
     {
-      "targetKey": "feature.plugins.disabled_ids",
-      "type": "string[]",
-      "defaultValue": [],
-      "status": "classified",
-      "description": "Plugin IDs explicitly disabled by the user; plugins default to enabled unless listed here (v2 new feature, no v1 source)"
-    },
-    {
       "targetKey": "data.backup.webdav.allow_self_signed_tls",
       "type": "boolean",
       "defaultValue": false,
       "status": "classified",
       "description": "Allow self-signed/unverifiable TLS certificates for WebDAV backup transport (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "data.backup.local.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "data.backup.nutstore.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "data.backup.s3.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "data.backup.webdav.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "feature.translate.enable_temperature",
@@ -1713,6 +1794,10 @@
           "visible": true
         },
         {
+          "id": "automations",
+          "visible": true
+        },
+        {
           "id": "plan",
           "visible": true
         },
@@ -1780,6 +1865,20 @@
       "description": "Independent conversation list sorting"
     },
     {
+      "targetKey": "agent.session.hidden_filters",
+      "type": "PreferenceTypes.AgentSessionFilter[]",
+      "defaultValue": ["scheduled"],
+      "status": "classified",
+      "description": "Hidden session categories in the main list"
+    },
+    {
+      "targetKey": "agent.session.panel_hidden_filters",
+      "type": "PreferenceTypes.AgentSessionFilter[]",
+      "defaultValue": ["scheduled"],
+      "status": "classified",
+      "description": "Hidden session categories in the single-agent list"
+    },
+    {
       "targetKey": "agent.session.sort",
       "type": "PreferenceTypes.ConversationListSort",
       "defaultValue": {
@@ -1797,11 +1896,31 @@
       "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
     },
     {
+      "targetKey": "chat.code.html_artifact.default_view",
+      "type": "PreferenceTypes.HtmlArtifactDefaultView",
+      "defaultValue": "preview",
+      "status": "classified",
+      "description": "Default view mode for HTML artifacts ('preview' or 'code')"
+    },
+    {
       "targetKey": "chat.input.context_usage_format",
       "type": "PreferenceTypes.ContextUsageDisplayFormat",
       "defaultValue": "compact",
       "status": "classified",
       "description": "Display format for token counts in composer context usage indicator"
+    },
+    {
+      "targetKey": "agent.session.show",
+      "type": "PreferenceTypes.AgentSessionShowConfig",
+      "defaultValue": {
+        "agentAvatar": true,
+        "time": false,
+        "project": false,
+        "model": false,
+        "slots": {}
+      },
+      "status": "classified",
+      "description": "Visible metadata fields and plugin badge slots on Agent session sidebar rows"
     }
   ]
 }

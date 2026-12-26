@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
-import { useIsCodeFenceIncomplete } from 'streamdown'
 
+import { useMarkdownCodeFenceIncomplete } from '@cherrystudio/ui'
 import { getNodeText } from '@renderer/utils/reactNodeText'
 
 export const INLINE_CODE_CLASS =
@@ -14,7 +14,7 @@ export function useMarkdownCode(children: ReactNode, className?: string, sourceF
       detectedLanguage === 'xml' && /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg[\s>]/i.test(text) ? 'svg' : detectedLanguage,
     [text, detectedLanguage]
   )
-  const isIncomplete = useIsCodeFenceIncomplete()
+  const isIncomplete = Boolean(useMarkdownCodeFenceIncomplete())
   // mdast-util-to-hast appends one structural LF to non-empty fenced code.
   const source = sourceFormat === 'hast' && language !== null && text.endsWith('\n') ? text.slice(0, -1) : text
   return { text: source, language, isIncomplete }

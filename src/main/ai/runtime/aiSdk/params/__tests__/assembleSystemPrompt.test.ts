@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import type { ToolSet } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -86,6 +87,24 @@ describe('assembleSystemPrompt', () => {
     expect(await assembleSystemPrompt({ assistant, model, webSearchEnabled: true })).toContain('## Pictures')
     expect(await assembleSystemPrompt({ assistant, model, webSearchEnabled: true, tools })).toContain('## Pictures')
     expect(await assembleSystemPrompt({ assistant, model, tools })).not.toContain('## Pictures')
+  })
+
+  it('keeps the search date for native providers without the disabled Web Search picture guidance', async () => {
+    mockBuiltinPlugins(['builtin.web-search'])
+    try {
+      const prompt = await assembleSystemPrompt({ model, webSearchEnabled: true })
+      expect(prompt).toContain('<current-date>')
+      expect(prompt).not.toContain('## Pictures')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
+  it('limits citations to the lookup tools selected for this request', async () => {
+    const out = await assembleSystemPrompt({ model, citableTools: ['kb_read'] })
+    expect(out).toContain('kb_read')
+    expect(out?.match(/\[cite:ID\]/g)).toHaveLength(1)
+    expect(out).not.toMatch(/web_search|web_fetch|kb_search/)
   })
 
   describe('reply language', () => {

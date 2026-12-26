@@ -42,6 +42,7 @@ import { applyMoves, insertWithOrderKey } from './utils/orderKey'
 import { timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:PaintingService')
+const SQLITE_INARRAY_CHUNK = 500
 
 const EMPTY_FILES: PaintingFiles = { output: [], input: [] }
 
@@ -470,16 +471,20 @@ class PaintingService {
     const dbService = application.get('DbService')
 
     dbService.withWriteTx((tx) => {
-      for (const move of moves) {
-        const [target] = tx
-          .select()
+      const uniqueIds = [...new Set(moves.map((move) => move.id))]
+      const found = new Set<string>()
+      for (let i = 0; i < uniqueIds.length; i += SQLITE_INARRAY_CHUNK) {
+        const chunk = uniqueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+        const targets = tx
+          .select({ id: paintingTable.id })
           .from(paintingTable)
-          .where(and(eq(paintingTable.id, move.id), isNull(paintingTable.deletedAt)))
-          .limit(1)
+          .where(and(inArray(paintingTable.id, chunk), isNull(paintingTable.deletedAt)))
           .all()
-        if (!target) {
-          throw DataApiErrorFactory.notFound('Painting', move.id)
-        }
+        for (const target of targets) found.add(target.id)
+      }
+      const missing = moves.find((move) => !found.has(move.id))
+      if (missing) {
+        throw DataApiErrorFactory.notFound('Painting', missing.id)
       }
 
       applyMoves(tx, paintingTable, moves, {

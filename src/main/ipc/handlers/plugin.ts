@@ -4,26 +4,44 @@ import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
 
+async function withSendingWindow<T>(
+  senderId: WindowId | null,
+  run: (senderId: WindowId, signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  if (!senderId) throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER)
+  const windows = application.get('WindowManager')
+  if (windows.getWindow(senderId)?.isDestroyed() !== false) throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER)
+  const controller = new AbortController()
+  const onClose = ({ id }: { id: WindowId }) => {
+    if (id === senderId) controller.abort()
+  }
+  const destroyed = windows.onWindowDestroyed(onClose)
+  const released = windows.onWindowReleasedToPool(onClose)
+  try {
+    return await run(senderId, controller.signal)
+  } finally {
+    destroyed.dispose()
+    released.dispose()
+  }
+}
+
 export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
-  'plugin.atom.read': async ({ pluginId, key }) => application.get('PluginRegistryService').readAtom(pluginId, key),
-  'plugin.atom.write': async ({ pluginId, key, value }) =>
-    application.get('PluginRegistryService').writeAtom(pluginId, key, value),
-  'plugin.rpc.call': async (input, { senderId }) => {
-    if (!senderId) throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER)
-    const windows = application.get('WindowManager')
-    const controller = new AbortController()
-    const onClose = ({ id }: { id: WindowId }) => {
-      if (id === senderId) controller.abort()
-    }
-    const destroyed = windows.onWindowDestroyed(onClose)
-    const released = windows.onWindowReleasedToPool(onClose)
-    try {
-      return await application.get('PluginRegistryService').invokeRpc(input, { senderId, signal: controller.signal })
-    } finally {
-      destroyed.dispose()
-      released.dispose()
-    }
-  },
+  'plugin.host.call': (input, ctx) =>
+    withSendingWindow(ctx.senderId, (senderId, signal) =>
+      application.get('PluginRegistryService').dispatchHostApi(input, {
+        senderId,
+        signal,
+        sendProgress: (callId, progress) =>
+          application.get('IpcApiService').send(senderId, 'plugin.host.progress', { callId, progress })
+      })
+    ),
+  'plugin.host.cancel': async ({ callId }, { senderId }) => ({
+    cancelled: senderId !== null && application.get('PluginRegistryService').cancelHostApi(senderId, callId)
+  }),
+  'plugin.rpc.call': (input, ctx) =>
+    withSendingWindow(ctx.senderId, (senderId, signal) =>
+      application.get('PluginRegistryService').invokeRpc(input, { senderId, signal })
+    ),
   'plugin.rpc.cancel': async ({ callId }, { senderId }) => ({
     cancelled: senderId !== null && application.get('PluginRegistryService').cancelRpc(senderId, callId)
   }),
@@ -31,6 +49,9 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),
   'plugin.get': async ({ pluginId }) => application.get('PluginManagerService').getCatalogItem(pluginId),
+  'plugin.access.get': async ({ pluginId }) => application.get('PluginManagerService').getBuiltinAccess(pluginId),
+  'plugin.access.patch': async ({ pluginId, change }) =>
+    application.get('PluginManagerService').patchBuiltinAccess(pluginId, change),
   'plugin.set_enabled': async ({ pluginId, enabled }) =>
     application.get('PluginManagerService').setEnabled(pluginId, enabled),
   'plugin.clear_cache': async ({ pluginId }) => {

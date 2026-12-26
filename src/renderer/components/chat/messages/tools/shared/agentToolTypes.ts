@@ -8,7 +8,7 @@ import type {
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
 import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
-import { buildCherryBuiltinMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 export interface AgentInput {
   description: string
@@ -358,7 +358,12 @@ export interface SkillToolInput {
 export type SkillToolOutput = string | TextOutput[]
 
 export type ReadToolInput = FileReadInput
-export type ReadToolOutput = FileReadOutput | string | TextOutput[] | { content: (TextOutput | { type: 'image' })[] }
+export type ReadToolOutput =
+  | FileReadOutput
+  | string
+  | TextOutput[]
+  | unknown[]
+  | { content: unknown[]; isError?: boolean }
 
 export type TaskToolInput = AgentInput
 export type TaskToolOutput = AgentOutput | TextOutput[]
@@ -498,8 +503,8 @@ export function isAskUserQuestionToolName(toolName: unknown): boolean {
   return toolName === AgentToolsType.AskUserQuestion || toolName === 'builtin_AskUserQuestion'
 }
 
-/** cherry-tools document converter — an MCP tool, so it is keyed by its runtime wire name. */
-export const TO_MARKDOWN_RUNTIME_TOOL_NAME = buildCherryBuiltinMcpToolName(TO_MARKDOWN_TOOL_NAME)
+/** `files` document converter — an MCP tool, so it is keyed by its runtime wire name. */
+export const TO_MARKDOWN_RUNTIME_TOOL_NAME = buildRawMcpToolName(CHERRY_MCP_SERVER.FILES, TO_MARKDOWN_TOOL_NAME)
 
 /**
  * Whether an `Agent`/`Task` result is a launch receipt for a subagent that is still running. A
@@ -698,8 +703,12 @@ export interface ToolOutputMap {
 export interface ResolvedAgentToolPresentation {
   key: string
   header: ReactNode
+  interactiveHeader?: boolean
   headerLink?: ReactNode
   headerTrailing?: ReactNode
+  preview?: ReactNode
+  inlineContent?: ReactNode
+  bodyInput?: ReactNode
   renderBody?: () => ReactNode
   actions?: ReactNode
   headerClassName?: string

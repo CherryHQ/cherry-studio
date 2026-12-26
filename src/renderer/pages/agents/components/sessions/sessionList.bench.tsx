@@ -85,4 +85,4 @@ for (const count of [200, 1000]) {
   })
 }
 
-void benchmarkSink
+benchmarkSink
