@@ -4,12 +4,53 @@ import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type PastedTextFileMetadata } from '@renderer/types/file'
 import { getFileExtension, getFileMetadataByPath, isSupportedExtension, isSupportedFile } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import { LONG_TEXT_PASTE_THRESHOLD, PASTED_TEXT_FILE_EXTENSION } from '../composerPaste'
 
 const logger = loggerService.withContext('pasteHandling')
+
+/**
+ * Returns true when the UTF-8 encoding of `text` exceeds `limitBytes`.
+ *
+ * Renderer-only preflight for the composer long-text paste path: counts bytes
+ * without materializing the full encoded buffer (`TextEncoder.encode` on a
+ * 100 MB paste would allocate a second 100 MB buffer just to reject it).
+ * Walks UTF-16 code units (handling surrogate pairs and lone surrogates like
+ * `TextEncoder` does) with an early exit once the cap is exceeded, using only
+ * O(1) scratch space. Lives here — not in `@shared` — because only this
+ * renderer flow calls it (main uses `Buffer.byteLength`); the shared cap
+ * itself stays in `@shared/ipc/limits`.
+ */
+export function exceedsUtf8ByteLimit(text: string, limitBytes: number): boolean {
+  let bytes = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        i++
+      } else {
+        // Lone high surrogate: TextEncoder emits U+FFFD (3 bytes).
+        bytes += 3
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Lone low surrogate: TextEncoder emits U+FFFD (3 bytes).
+      bytes += 3
+    } else {
+      bytes += 3
+    }
+    if (bytes > limitBytes) return true
+  }
+  return false
+}
 
 /** Files copied from disk take precedence over their filename text; rich-text preview images do not. */
 export function shouldHandleClipboardFiles(
@@ -69,7 +110,7 @@ export const handlePaste = async (
   pasteLongTextAsFile?: boolean,
   pasteLongTextThreshold?: number,
   resizeTextArea?: () => void,
-  t?: (key: string) => string,
+  t?: (key: string, options?: Record<string, unknown>) => string,
   onFolderPathPasted?: (path: string) => void
 ): Promise<boolean> => {
   try {
@@ -84,6 +125,18 @@ export const handlePaste = async (
         // 长文本直接转文件，阻止默认粘贴
         event.preventDefault()
 
+        // Pre-check UTF-8 bytes before IPC: the whole string crosses via
+        // `File_Write` (structured clone). Over-cap text stays in the editor
+        // path with an explicit toast instead of failing post-transfer.
+        // Counts without allocating: `TextEncoder.encode` on a 100 MB paste
+        // would double peak memory just to reject it.
+        if (exceedsUtf8ByteLimit(clipboardText, FILE_IPC_MAX_BYTES_PER_ENTRY)) {
+          logger.warn('Skipping oversized pasted text', { chars: clipboardText.length })
+          if (t) {
+            toast.info(t('chat.input.file_too_large', { limit: toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY) }))
+          }
+          return true
+        }
         const tempFilePath = await window.api.file.createTempFile('pasted_text.txt')
         await window.api.file.write(tempFilePath, clipboardText)
         const selectedFile = await getFileMetadataByPath(tempFilePath)
@@ -152,6 +205,16 @@ export const handlePaste = async (
           try {
             if (!filePath) {
               if (isSupportedExtension(getFileExtension(file.name), supportExts)) {
+                // Pre-check before `arrayBuffer()`: pathless clipboard bytes
+                // cross IPC whole via `file.write`, doubling peak memory.
+                // Path-backed files above never take this branch.
+                if (file.size > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+                  logger.warn('Skipping oversized clipboard paste', { name: file.name, size: file.size })
+                  if (t) {
+                    toast.info(t('chat.input.file_too_large', { limit: toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY) }))
+                  }
+                  continue
+                }
                 const tempFilePath = await window.api.file.createTempFile(file.name)
                 const arrayBuffer = await file.arrayBuffer()
                 const uint8Array = new Uint8Array(arrayBuffer)

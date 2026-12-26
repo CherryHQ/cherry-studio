@@ -8,6 +8,7 @@ import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { MCP_PACKAGE_UPLOAD_MAX_BYTES } from '@shared/ipc/limits'
 
 import AddMcpServerModal from '../AddMcpServerModal'
 
@@ -518,6 +519,34 @@ describe('AddMcpServerModal', () => {
     expect(mocks.invalidate).toHaveBeenCalledWith('/mcp-servers')
     expect(onSuccess).not.toHaveBeenCalled()
     expect(mocks.toastSuccess).toHaveBeenCalledWith('settings.plugins.installSuccess')
+  })
+
+  it('rejects a .dxt over the package size limit before reading it or invoking preview', async () => {
+    const onSuccess = vi.fn()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="dxt" />)
+
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'big.dxt', { type: 'application/octet-stream' })
+    const arrayBuffer = vi.fn(async () => new Uint8Array([80, 75, 3, 4]).buffer)
+    Object.defineProperty(file, 'arrayBuffer', { value: arrayBuffer })
+    // Report an over-limit size without allocating a 100 MiB fixture: the
+    // guard must reject on `file.size` alone, before any read.
+    Object.defineProperty(file, 'size', { value: MCP_PACKAGE_UPLOAD_MAX_BYTES + 1 })
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    const confirmButton = screen.getByRole('button', { name: 'common.confirm' })
+    await waitFor(() => expect(confirmButton).toBeEnabled())
+    await user.click(confirmButton)
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith('settings.mcp.addServer.importFrom.packageTooLarge')
+    )
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(mocks.ipcRequest).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(onSuccess).not.toHaveBeenCalled()
   })
 
   it('cancels the preview when plugin.install.confirm fails during .mcpb upload', async () => {

@@ -2,12 +2,12 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { assertDirectoryWithinLimits, extractSafeZip } from '@main/utils/zipSafety'
+import { MCP_PACKAGE_UPLOAD_MAX_BYTES, toMiB } from '@shared/ipc/limits'
 
 export const MAX_PLUGIN_PACKAGE_SIZE = 200 * 1024 * 1024 // 200 MB
 export const MAX_PLUGIN_PACKAGE_FILES = 20_000
 export const MAX_PLUGIN_ARCHIVE_SIZE = 500 * 1024 * 1024 // 500 MB
 export const MAX_PLUGIN_ARCHIVE_ENTRIES = 50_000
-const MAX_PLUGIN_UPLOAD_BYTES = 100 * 1024 * 1024
 
 /** Validate an IPC-uploaded plugin/package archive name, extension, and byte buffer. */
 export function validateArchiveUploadPayload(
@@ -51,8 +51,8 @@ export function validateArchiveUploadPayload(
   if (buffer.byteLength === 0) {
     throw new Error('Invalid package upload: file buffer cannot be empty')
   }
-  if (buffer.byteLength > MAX_PLUGIN_UPLOAD_BYTES) {
-    throw new Error('Invalid package upload: file exceeds the 100 MiB size limit')
+  if (buffer.byteLength > MCP_PACKAGE_UPLOAD_MAX_BYTES) {
+    throw new Error(`Invalid package upload: file exceeds the ${toMiB(MCP_PACKAGE_UPLOAD_MAX_BYTES)} MiB size limit`)
   }
 
   return buffer
