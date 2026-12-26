@@ -174,6 +174,32 @@ function appendFileEdit(
   existing.deletions += deletions
 }
 
+function fnv1aHash(seed: number, text: string): number {
+  let hash = seed >>> 0
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 16777619) >>> 0
+  }
+  return hash
+}
+
+function computeHunksContentDigest(kind: DiffFileChangeKind, hunks: readonly DiffFileHunk[], partial: boolean): string {
+  // Dual 32-bit FNV-1a hashes over hunk content keep digest computation pure and fast in memory.
+  let h1 = fnv1aHash(0x811c9dc5, `${kind}:${partial ? '1' : '0'}:${hunks.length}`)
+  let h2 = fnv1aHash(0x01000193, `${hunks.length}:${kind}`)
+  for (const hunk of hunks) {
+    const oldPart = hunk.oldString ?? ''
+    const newPart = hunk.newString ?? ''
+    const meta = `${hunk.oldStartLine ?? ''}:${hunk.newStartLine ?? ''}:${oldPart.length}:${newPart.length}`
+    h1 = fnv1aHash(h1, meta)
+    h1 = fnv1aHash(h1, oldPart)
+    h1 = fnv1aHash(h1, newPart)
+    h2 = fnv1aHash(h2, newPart)
+    h2 = fnv1aHash(h2, oldPart)
+  }
+  return `turn:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+}
+
 function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
   partial: boolean
   files: DiffFileSummary[]
@@ -191,6 +217,7 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
     partial ||= entry.partial
     if (!entry.visible) continue
     const fingerprint = `${entry.path}:${entry.kind}:${entry.additions}:${entry.deletions}:${entry.hunks.length}:${entry.partial}`
+    const contentDigest = computeHunksContentDigest(entry.kind, entry.hunks, entry.partial)
     files.push({
       path: entry.path,
       ...(entry.partial && { partial: true }),
@@ -199,7 +226,8 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
       additions: entry.additions,
       deletions: entry.deletions,
       binary: false,
-      fingerprint
+      fingerprint,
+      contentDigest
     })
     fileHunks.set(entry.path, entry.hunks)
     totalAdditions += entry.additions

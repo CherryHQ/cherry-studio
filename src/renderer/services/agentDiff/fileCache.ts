@@ -10,18 +10,23 @@ function cost(value: Result) {
   return value.hunks.reduce((sum, h) => sum + 128 + 2 * ((h.oldString?.length ?? 0) + (h.newString?.length ?? 0)), 256)
 }
 
-// Keys identify a scope and path. Versions are immutable file or timeline identities, never line counts.
+// Keys identify a scope and path. Versions are content-sensitive digests or immutable timeline identities.
+export type DiffCacheVersion = object | string
+
 export class DiffFileCache<T extends Result> {
-  private readonly ready: LRUCache<string, { version: object; value: T }>
-  private readonly pending = new Map<string, { version: object; controller: AbortController; promise: Promise<T> }>()
+  private readonly ready: LRUCache<string, { version: DiffCacheVersion; value: T }>
+  private readonly pending = new Map<
+    string,
+    { version: DiffCacheVersion; controller: AbortController; promise: Promise<T> }
+  >()
   constructor(maxSize = 4 * 1024 * 1024) {
     this.ready = new LRUCache({ max: 32, maxSize, sizeCalculation: (entry) => cost(entry.value) })
   }
-  get(key: string, version: object) {
+  get(key: string, version: DiffCacheVersion) {
     const hit = this.ready.get(key)
     return hit?.version === version ? hit.value : undefined
   }
-  load(key: string, version: object, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  load(key: string, version: DiffCacheVersion, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const hit = this.get(key, version)
     if (hit !== undefined) return Promise.resolve(hit)
     const old = this.pending.get(key)
