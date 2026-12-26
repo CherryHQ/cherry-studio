@@ -6,7 +6,8 @@ import type { ToastConfig } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
   isAskUserQuestionToolName,
-  parseAskUserQuestionToolInput
+  parseAskUserQuestionToolInput,
+  parseAskUserQuestionToolOutput
 } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import type {
   MessageListSelectAllPagination,
@@ -204,7 +205,7 @@ function isAskUserQuestionApprovalResponse(input: MessageToolApprovalInput): inp
 }
 
 function getAskUserQuestionAnswers(value: unknown): Record<string, string> | undefined {
-  const answers = parseAskUserQuestionToolInput(value)?.answers
+  const answers = parseAskUserQuestionToolOutput(value)?.answers
   return answers && Object.keys(answers).length > 0 ? answers : undefined
 }
 
