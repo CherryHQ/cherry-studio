@@ -45,4 +45,32 @@ describe('nativeOutcomeTerminal', () => {
       error: { reason: 'output-truncated', finishReason: 'length', i18nKey: 'output_token_limit_reached' }
     })
   })
+
+  it('recovers structured statusCode 400 from leading HTTP 400 native error prefixes only', () => {
+    const issuePayload =
+      '400: {"error":{"message":"Keep the entire model turn and its original tool results together.","type":"upstream_error","param":"","code":"bad_request"}}'
+    expect(
+      nativeOutcomeTerminal({
+        outcome: 'failed',
+        error: { operation: 'input', code: 'model-error', message: issuePayload }
+      })
+    ).toMatchObject({
+      status: 'error',
+      error: { name: 'Error', reason: 'model-error', statusCode: 400, message: issuePayload }
+    })
+
+    const rateLimited = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message: '429: CONCURRENCY_LIMITED' }
+    })
+    if (rateLimited?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(rateLimited.error).not.toHaveProperty('statusCode')
+
+    const prose = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message: 'Upstream mentioned code 400 in detail' }
+    })
+    if (prose?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(prose.error).not.toHaveProperty('statusCode')
+  })
 })

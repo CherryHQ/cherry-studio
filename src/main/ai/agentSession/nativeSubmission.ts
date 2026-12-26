@@ -13,7 +13,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 import { toProviderTransportError } from '@main/ai/utils/customFetch'
-import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
+import { extractProviderRequestStatus, isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
@@ -95,6 +95,7 @@ export function nativeOutcomeTerminal(
     case 'unanswered': {
       const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
+      const statusCode = outputLimited ? undefined : extractProviderRequestStatus(failure.message)
       const transport = outputLimited ? undefined : toProviderTransportError(failure)
       return {
         status: 'error',
@@ -102,6 +103,7 @@ export function nativeOutcomeTerminal(
           transport ??
           Object.assign(failure, {
             reason: input.error?.code,
+            ...(statusCode !== undefined && { statusCode }),
             ...(outputLimited && outputLimit)
           })
       }

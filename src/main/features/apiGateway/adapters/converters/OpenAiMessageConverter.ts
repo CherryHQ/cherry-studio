@@ -5,8 +5,7 @@
  * Handles messages, tools, and extended features like reasoning_content.
  */
 
-import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
-import type { JSONValue } from '@ai-sdk/provider'
+import { type JSONObject, type JSONValue, UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, tool } from 'ai'
@@ -239,11 +238,23 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       } catch {
         input = { raw: toolCall.function.arguments }
       }
+      let callProviderMetadata: DynamicToolUIPart['callProviderMetadata']
+      const extraContent =
+        'extra_content' in toolCall &&
+        toolCall.extra_content &&
+        typeof toolCall.extra_content === 'object' &&
+        !Array.isArray(toolCall.extra_content)
+          ? (toolCall.extra_content as JSONObject)
+          : undefined
+      if (extraContent) {
+        callProviderMetadata = { openaiCompatible: { extra_content: extraContent } }
+      }
       const hasResult = toolResultOutputs.has(toolCall.id)
       const base = {
         type: 'dynamic-tool' as const,
         toolName: toolCall.function.name.trim(),
-        toolCallId: toolCall.id
+        toolCallId: toolCall.id,
+        ...(callProviderMetadata ? { callProviderMetadata } : {})
       }
       const part: DynamicToolUIPart = hasResult
         ? { ...base, state: 'output-available', input, output: toolResultOutputs.get(toolCall.id) }

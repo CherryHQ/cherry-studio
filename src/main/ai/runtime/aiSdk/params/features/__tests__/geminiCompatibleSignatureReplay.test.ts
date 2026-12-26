@@ -13,7 +13,9 @@ import type { RequestScope } from '../../scope'
 import { conversationStateReplayFeature } from '../conversationStateReplay'
 
 const origin = 'https://origin.invalid/v1'
+const googleOpenAiOrigin = 'https://generativelanguage.googleapis.com/v1beta/openai'
 const models = ['gemini-3-flash-preview', 'gemini-4-argon'] as const
+const gemini4Models = ['gemini-4-argon', 'gemini-4-carbon'] as const
 const firstUser = {
   role: 'user',
   content: [{ type: 'text', text: 'Look it up' }]
@@ -23,15 +25,23 @@ async function modelAt(
   baseURL: string,
   wireModel: string,
   fetch: typeof globalThis.fetch,
-  messages?: CherryUIMessage[]
+  messages?: CherryUIMessage[],
+  options?: {
+    provider?: Partial<RequestScope['provider']>
+    sdkProviderId?: RequestScope['sdkConfig']['providerId']
+  }
 ) {
   const scope = {
     replayRouteId: `${wireModel}:${baseURL}`,
     request: { messages },
-    provider: { id: 'fixture' },
+    provider: { id: 'fixture', ...options?.provider },
     model: makeModel({ id: `fixture::${wireModel}`, apiModelId: wireModel }),
     endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-    sdkConfig: { providerId: 'openai-compatible', modelId: wireModel, providerSettings: { baseURL } }
+    sdkConfig: {
+      providerId: options?.sdkProviderId ?? 'openai-compatible',
+      modelId: wireModel,
+      providerSettings: { baseURL }
+    }
   } as RequestScope
   const context = { middlewares: [] } as unknown as AiRequestContext
   for (const plugin of conversationStateReplayFeature.contributeModelAdapters?.(scope) ?? []) {
@@ -137,9 +147,32 @@ it.each(models)(
   }
 )
 
-it.each(models)('uses the %s fallback only for calls without a usable signature', async (modelId) => {
+it.each([
+  { label: 'gemini-3 on custom origin', modelId: 'gemini-3-flash-preview', baseURL: origin },
+  { label: 'gemini-4-argon on official Google OpenAI-compat', modelId: 'gemini-4-argon', baseURL: googleOpenAiOrigin },
+  {
+    label: 'gemini-4-carbon on official Google OpenAI-compat',
+    modelId: 'gemini-4-carbon',
+    baseURL: googleOpenAiOrigin
+  },
+  {
+    label: 'gemini-4-argon on google-vertex-maas',
+    modelId: 'gemini-4-argon',
+    baseURL: origin,
+    sdkProviderId: 'google-vertex-maas' as const
+  },
+  {
+    label: 'gemini-4-carbon on google-vertex-maas',
+    modelId: 'gemini-4-carbon',
+    baseURL: origin,
+    sdkProviderId: 'google-vertex-maas' as const
+  }
+])('uses the fallback sentinel only for calls without a usable signature ($label)', async (entry) => {
+  const options = 'sdkProviderId' in entry ? { sdkProviderId: entry.sdkProviderId } : undefined
   const { body } = await captureWithFetch(async (fetch) =>
-    (await modelAt(origin, modelId, fetch)).doGenerate({ prompt: toolHistory(['solo']) })
+    (await modelAt(entry.baseURL, entry.modelId, fetch, undefined, options)).doGenerate({
+      prompt: toolHistory(['solo'])
+    })
   )
   expect(body).toMatchObject({
     messages: expect.arrayContaining([
@@ -154,7 +187,7 @@ it.each(models)('uses the %s fallback only for calls without a usable signature'
     ])
   })
   const { body: parallel } = await captureWithFetch(async (fetch) =>
-    (await modelAt(origin, modelId, fetch)).doGenerate({
+    (await modelAt(entry.baseURL, entry.modelId, fetch, undefined, options)).doGenerate({
       prompt: toolHistory(['signed', 'unsigned'], {
         openaiCompatible: { extra_content: { sibling: 'kept', google: { thought_signature: 'original' } } }
       })
@@ -175,6 +208,46 @@ it.each(models)('uses the %s fallback only for calls without a usable signature'
   })
   expect(JSON.stringify(parallel)).not.toContain('skip_thought_signature_validator')
 })
+
+it.each(gemini4Models)(
+  'omits the fallback sentinel for %s on a custom non-Google OpenAI-compatible provider while keeping real signatures',
+  async (modelId) => {
+    const customProvider = { provider: { id: 'moonshot' } }
+    const { body } = await captureWithFetch(async (fetch) =>
+      (await modelAt(origin, modelId, fetch, undefined, customProvider)).doGenerate({
+        prompt: toolHistory(['solo'])
+      })
+    )
+    const assistantMessage = (
+      body as { messages: Array<{ role: string; tool_calls?: Array<Record<string, unknown>> }> }
+    ).messages.find((message) => message.role === 'assistant')
+    expect(assistantMessage?.tool_calls?.[0]).toMatchObject({ id: 'solo' })
+    expect(assistantMessage?.tool_calls?.[0]).not.toHaveProperty('extra_content')
+    expect(JSON.stringify(body)).not.toContain('skip_thought_signature_validator')
+
+    const { body: parallel } = await captureWithFetch(async (fetch) =>
+      (await modelAt(origin, modelId, fetch, undefined, customProvider)).doGenerate({
+        prompt: toolHistory(['signed', 'unsigned'], {
+          openaiCompatible: { extra_content: { sibling: 'kept', google: { thought_signature: 'original' } } }
+        })
+      })
+    )
+    expect(parallel).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          tool_calls: [
+            expect.objectContaining({
+              id: 'signed',
+              extra_content: { sibling: 'kept', google: { thought_signature: 'original' } }
+            }),
+            expect.objectContaining({ id: 'unsigned' })
+          ]
+        })
+      ])
+    })
+    expect(JSON.stringify(parallel)).not.toContain('skip_thought_signature_validator')
+  }
+)
 
 it.each(models)(
   'does not backfill %s signatures for completed tool history from a different model',

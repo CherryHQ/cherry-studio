@@ -62,7 +62,12 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
 
 const gateway = vi.hoisted(() => ({
   baseUrl: '',
-  requests: [] as { api: string; body: unknown; cacheSessionId?: string }[],
+  requests: [] as {
+    api: string
+    body: unknown
+    cacheSessionId?: string
+    omitGeminiSignaturesFor?: ReadonlySet<number>
+  }[],
   /** Scripts a transport answer in place of the local HTTP server. */
   respond: undefined as ((input: Record<string, unknown>, body: unknown) => Promise<unknown>) | undefined
 }))
@@ -74,6 +79,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: {
       createAgentObjectTransports: (input: {
         cacheSessionId?: string
+        omitGeminiSignaturesFor?: ReadonlySet<number>
         headers?: Record<string, string | null>
         reasoningEffort?: string
       }) =>
@@ -81,7 +87,12 @@ vi.mock('@application', async () => {
           ['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'].map((api) => [
             api,
             async (body: unknown) => {
-              gateway.requests.push({ api, body, cacheSessionId: input.cacheSessionId })
+              gateway.requests.push({
+                api,
+                body,
+                cacheSessionId: input.cacheSessionId,
+                omitGeminiSignaturesFor: input.omitGeminiSignaturesFor
+              })
               if (gateway.respond) return gateway.respond(input, body)
               if (!gateway.baseUrl) throw new Error('request capture')
               const request = body as { model: string; contents?: unknown; config?: Record<string, unknown> }
@@ -1302,6 +1313,115 @@ it('enables allowEmptySignature for non-Claude Anthropic models while keeping Cl
   const claude = await createPiGatewayModelBinding({ sessionId: 's3' }, anthropicProvider, claudeModel)
   expect(claude.model.api).toBe('anthropic-messages')
   expect((claude.model.compat as Record<string, unknown> | undefined)?.allowEmptySignature).toBeUndefined()
+})
+
+it('passes foreign tool ordinals to omitGeminiSignaturesFor on openai-completions', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'moonshot',
+    name: 'Moonshot',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://moonshot.invalid/v1'
+      }
+    }
+  })
+  const foreignModel = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'moonshot::other-model',
+    providerId: provider.id,
+    name: 'Other',
+    apiModelId: 'other-model',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+  })
+  const geminiModel = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'moonshot::gemini-4-carbon',
+    providerId: provider.id,
+    name: 'Gemini 4 Carbon',
+    apiModelId: 'gemini-4-carbon',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+  })
+  registerGatewayModels(provider, [foreignModel, geminiModel])
+  const foreignRouteId = await resolveReplayRouteId(
+    provider,
+    foreignModel,
+    resolveEffectiveEndpoint(provider, foreignModel)
+  )
+  const targetRouteId = await resolveReplayRouteId(
+    provider,
+    geminiModel,
+    resolveEffectiveEndpoint(provider, geminiModel)
+  )
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-gemini-omit' }, provider, geminiModel)
+  const usage = {
+    input: 1,
+    output: 1,
+    totalTokens: 2,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
+  }
+  const context = normalizeContext({
+    messages: [
+      { role: 'user', content: 'Run tool', timestamp: 1 },
+      {
+        role: 'assistant',
+        api: 'openai-completions',
+        provider: provider.id,
+        model: 'moonshot:other-model',
+        cherryReplayRouteId: foreignRouteId,
+        stopReason: 'toolUse',
+        timestamp: 2,
+        usage,
+        content: [{ type: 'toolCall', id: 'foreign_call', name: 'read', arguments: {} }]
+      } as ReplayAssistantMessage,
+      {
+        role: 'toolResult',
+        toolCallId: 'foreign_call',
+        toolName: 'read',
+        content: [{ type: 'text', text: 'ok' }],
+        isError: false,
+        timestamp: 3
+      },
+      {
+        role: 'assistant',
+        api: 'openai-completions',
+        provider: provider.id,
+        model: 'moonshot:gemini-4-carbon',
+        cherryReplayRouteId: targetRouteId,
+        stopReason: 'toolUse',
+        timestamp: 4,
+        usage,
+        content: [{ type: 'toolCall', id: 'same_call', name: 'read', arguments: {} }]
+      } as ReplayAssistantMessage,
+      {
+        role: 'toolResult',
+        toolCallId: 'same_call',
+        toolName: 'read',
+        content: [{ type: 'text', text: 'ok' }],
+        isError: false,
+        timestamp: 5
+      },
+      { role: 'user', content: 'Continue', timestamp: 6 }
+    ]
+  })
+  await binding.modelRuntime.completeSimple(binding.model, context)
+  expect(gateway.requests).toHaveLength(1)
+  expect(gateway.requests[0].api).toBe('openai-completions')
+  expect(gateway.requests[0].omitGeminiSignaturesFor).toEqual(new Set([0]))
 })
 
 describe('Cherry Cloud Auto', () => {

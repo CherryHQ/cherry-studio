@@ -1369,4 +1369,12 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
       })
     ).toBe('content')
   })
+
+  it('classifies structured upstream_error/bad_request JSON with or without a 400 prefix (#30136)', () => {
+    const json =
+      '{"error":{"message":"Keep the entire model turn and its original tool results together.","type":"upstream_error","param":"","code":"bad_request"}}'
+    expect(classifyErrorCategory({ text: `400: ${json}` })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: json })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: 'Something failed near bad_request label' })).toBe('unknown')
+  })
 })

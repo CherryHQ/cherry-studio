@@ -247,9 +247,10 @@ export async function createPiGatewayModelBinding(
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
               cacheSessionId: options?.sessionId,
+              ...(options?.readOnlyFork && { readOnlyFork: true }),
               replayRouteId: routeId,
               routingAttempt: routingAttemptScope.getStore(),
-              ...(model.api === 'google-generative-ai' && {
+              ...((model.api === 'google-generative-ai' || model.api === 'openai-completions') && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
               headers: options?.headers,

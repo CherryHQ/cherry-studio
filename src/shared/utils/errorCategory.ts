@@ -953,9 +953,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Recover only a provider-request marker; HTTP codes inside a validation diagnostic name other resources.
-  // Without structured status, the provider's invalid_request_error type remains a request rejection.
+  // Without structured status, invalid_request_error or a structured bad_request code remains a request rejection.
   const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
-  return recoveredStatus === 400 || (recoveredStatus === undefined && msg.includes('invalid_request_error'))
+  const hasStructuredBadRequestCode = contentEvidence.structuredCodes.includes('bad_request')
+  return recoveredStatus === 400 ||
+    (recoveredStatus === undefined && (msg.includes('invalid_request_error') || hasStructuredBadRequestCode))
     ? 'bad_request'
     : 'unknown'
 }

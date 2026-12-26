@@ -443,4 +443,60 @@ describe('OpenAiMessageConverter.toAiSdkTools blank names', () => {
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     }
   )
+
+  it('preserves incoming tool_calls[].extra_content including sibling fields on callProviderMetadata', () => {
+    const request = params({
+      messages: [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_ext',
+              type: 'function',
+              function: { name: 'read', arguments: '{}' },
+              extra_content: { sibling: 'kept', google: { thought_signature: 'wire-sig' } }
+            } as NonNullable<
+              Extract<ExtendedChatCompletionCreateParams['messages'][number], { role: 'assistant' }>['tool_calls']
+            >[number]
+          ]
+        },
+        { role: 'tool', tool_call_id: 'call_ext', content: 'ok' }
+      ]
+    })
+
+    const messages = converter.toUIMessages(request)
+    expect(messages[0]?.parts[0]).toMatchObject({
+      type: 'dynamic-tool',
+      toolCallId: 'call_ext',
+      callProviderMetadata: {
+        openaiCompatible: {
+          extra_content: { sibling: 'kept', google: { thought_signature: 'wire-sig' } }
+        }
+      }
+    })
+  })
+
+  it('leaves callProviderMetadata unset when incoming tool calls have no extra_content', () => {
+    const request = params({
+      messages: [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'call_plain', type: 'function', function: { name: 'read', arguments: '{}' } }]
+        },
+        { role: 'tool', tool_call_id: 'call_plain', content: 'ok' }
+      ]
+    })
+
+    const messages = converter.toUIMessages(request)
+    expect(messages[0]?.parts[0]).toMatchObject({
+      type: 'dynamic-tool',
+      toolCallId: 'call_plain',
+      state: 'output-available',
+      input: {},
+      output: 'ok'
+    })
+    expect(messages[0]?.parts[0]).not.toHaveProperty('callProviderMetadata')
+  })
 })

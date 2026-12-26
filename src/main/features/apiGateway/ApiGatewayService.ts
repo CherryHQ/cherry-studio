@@ -615,6 +615,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
     agentContextId?: string
     cacheSessionId?: string
     sessionId: string
+    readOnlyFork?: boolean
     replayRouteId?: string
     omitGeminiSignaturesFor?: ReadonlySet<number>
     headers?: ProviderHeaders
@@ -639,6 +640,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
         agentSessionId: sessionId,
         agentContextId: input.agentContextId,
         cacheSessionId: input.cacheSessionId,
+        readOnlyFork: input.readOnlyFork,
         replayRouteId: input.replayRouteId,
         omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
         onRetryEvent: input.onRetryEvent,
