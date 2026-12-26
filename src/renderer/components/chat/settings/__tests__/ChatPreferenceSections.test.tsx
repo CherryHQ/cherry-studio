@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     'chat.message.keep_intermediate_text': false,
     'chat.message.expand_live_process': false,
     'chat.message.user_content.default_expanded': false,
+    'chat.message.timestamp_context.enabled': false,
     'chat.message.multi_model.style': 'horizontal',
     'chat.message.math.single_dollar': true,
     'chat.input.show_estimated_tokens': false,
@@ -156,6 +157,7 @@ vi.mock('react-i18next', () => ({
 
 describe('ChatPreferenceSections', () => {
   beforeEach(() => {
+    mocks.preferenceValues['chat.message.timestamp_context.enabled'] = false
     mocks.preferenceValues['chat.input.context_usage_format'] = getDefaultValue('chat.input.context_usage_format')
     mocks.preferenceValues['chat.message.scroll_to_bottom_on_send'] = true
     mocks.preferenceValues['chat.message.font_size'] = 14
@@ -176,6 +178,18 @@ describe('ChatPreferenceSections', () => {
     mocks.setPreference.mockClear()
   })
 
+  it('saves and restores the opt-in timestamp context preference', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ChatPreferenceSections />)
+    const name = 'settings.messages.timestamp_context.label'
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'false')
+    await user.click(screen.getByRole('button', { name }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.timestamp_context.enabled', true)
+    rerender(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
+    await user.click(screen.getByRole('button', { name }))
+    expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.timestamp_context.enabled', false)
+  })
   it('separates each group heading and final setting from the rest of the page', () => {
     render(<ChatPreferenceSections />)
 

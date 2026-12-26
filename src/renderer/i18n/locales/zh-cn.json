@@ -6602,6 +6602,8 @@
   "settings.messages.show_header.hint": "在助手消息上方显示头像、名称、模型和时间。关闭后，头像和名称显示在对话顶部。使用简洁样式时始终开启。多个模型并排回答时，仍会显示模型名称。",
   "settings.messages.show_header.label": "显示消息头部",
   "settings.messages.show_message_outline": "显示消息大纲",
+  "settings.messages.timestamp_context.hint": "在发送给模型的每条用户消息前附加发送时间，让模型了解当前日期和已经过的时间。",
+  "settings.messages.timestamp_context.label": "为消息添加时间戳",
   "settings.messages.title": "消息设置",
   "settings.messages.use_serif_font": "使用衬线字体",
   "settings.messages.user_content.default_expanded.hint": "默认完整显示较长的用户消息。手动展开或收起的消息会在本次会话中保留你的选择。",

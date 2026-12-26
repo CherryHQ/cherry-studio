@@ -1262,6 +1262,7 @@ export class AiService extends BaseService {
         mediaCapabilities,
         resolveModelTokenDialect(provider, model)
       ),
+      messageTimestamps: application.get('PreferenceService').get('chat.message.timestamp_context.enabled'),
       ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent

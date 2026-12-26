@@ -6602,6 +6602,8 @@
   "settings.messages.show_header.hint": "Affiche l’avatar, le nom, le modèle et l’heure au-dessus des messages de l’assistant. Si l’option est désactivée, l’avatar et le nom apparaissent en haut de la conversation. Toujours actif avec le style Simplifié. Lorsque plusieurs modèles répondent côte à côte, le nom du modèle reste visible.",
   "settings.messages.show_header.label": "Afficher l’en-tête des messages",
   "settings.messages.show_message_outline": "Afficher le plan du message",
+  "settings.messages.timestamp_context.hint": "Préfixe chaque message utilisateur envoyé au modèle avec son heure d'envoi, afin que le modèle connaisse la date actuelle et le temps écoulé.",
+  "settings.messages.timestamp_context.label": "Ajouter des horodatages aux messages",
   "settings.messages.title": "Paramètres des messages",
   "settings.messages.use_serif_font": "Utiliser une police serif",
   "settings.messages.user_content.default_expanded.hint": "Afficher les longs messages utilisateur en entier par défaut. Les messages développés ou réduits manuellement conservent votre choix pour cette session.",

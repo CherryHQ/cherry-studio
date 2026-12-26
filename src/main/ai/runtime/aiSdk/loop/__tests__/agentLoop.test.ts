@@ -1,5 +1,5 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { APICallError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
+import { APICallError, type ModelMessage, tool, type UIMessage, type UIMessageChunk } from 'ai'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -766,6 +766,36 @@ describe('Agent', () => {
       }
     ])
   })
+
+  it.each([true, false, undefined])(
+    'only prefixes model input when message timestamps are enabled (%s)',
+    async (enabled) => {
+      const toUIMessageStream = vi.fn(
+        () => new ReadableStream<UIMessageChunk>({ start: (controller) => controller.close() })
+      )
+      const aiSdkStream = vi.fn().mockResolvedValue({ toUIMessageStream })
+      mockCreateAgent.mockResolvedValue({ stream: aiSdkStream })
+      const agent = await makeAgent(enabled === undefined ? {} : { messageTimestamps: enabled })
+      const metadata = { createdAt: '2026-11-05T05:03:54.000Z' }
+      const messages: UIMessage[] = [
+        { id: 'u1', role: 'user', metadata, parts: [{ type: 'text', text: 'Question' }] },
+        { id: 'a1', role: 'assistant', metadata, parts: [{ type: 'text', text: 'Prior answer' }] }
+      ]
+      const reader = agent.stream(messages, new AbortController().signal).getReader()
+      while (!(await reader.read()).done) {
+        /* drain to completion */
+      }
+
+      const modelMessages: ModelMessage[] = aiSdkStream.mock.calls[0][0].messages
+      const prefix = { type: 'text', text: expect.stringMatching(/^<message-time>.*<\/message-time>$/) }
+      expect(modelMessages).toEqual([
+        { role: 'user', content: [...(enabled ? [prefix] : []), { type: 'text', text: 'Question' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Prior answer' }] }
+      ])
+      expect(toUIMessageStream).toHaveBeenCalledWith(expect.objectContaining({ originalMessages: messages }))
+      expect(messages[0].parts).toEqual([{ type: 'text', text: 'Question' }])
+    }
+  )
 
   it('uses configured tools when converting replayed tool results', async () => {
     const aiSdkStream = vi.fn().mockResolvedValue({

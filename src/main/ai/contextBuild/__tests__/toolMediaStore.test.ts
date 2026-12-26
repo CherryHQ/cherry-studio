@@ -27,7 +27,7 @@ import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { resolveToolResultMediaCapabilities, routeToolResultMedia } from '@main/ai/messages/messageCapabilities'
-import { toModelMessages } from '@main/ai/messages/messageRules'
+import { prefixUserMessageTimestamps, toModelMessages } from '@main/ai/messages/messageRules'
 import { DEFAULT_UPSTREAM_BODY_LIMIT, outboundMediaBudgetFor } from '@main/ai/messages/outboundMediaBudget'
 import { readToolResultImage } from '@main/ai/messages/toolResultImageResources'
 import { trimOversizedToolOutputs } from '@main/ai/streamManager/persistence/trimToolOutputs'
@@ -706,7 +706,12 @@ describe('toolMediaStore', () => {
       { id: 'a0', role: 'assistant', parts: [part1] },
       { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'turn 2' }] },
       { id: 'a1', role: 'assistant', parts: [part2] },
-      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'compare both' }] }
+      {
+        id: 'u2',
+        role: 'user',
+        metadata: { createdAt: '2026-11-05T05:03:54.000Z' },
+        parts: [{ type: 'text', text: 'compare both' }]
+      }
     ]
     const tools = {
       mcp_shot: tool({
@@ -745,7 +750,7 @@ describe('toolMediaStore', () => {
       budget: { ...outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT), highImages: 1, targetImages: 1, stepImages: 1 }
     }
     const tightMessages = await toModelMessages(
-      messages,
+      prefixUserMessageTimestamps(messages),
       { image: true, audio: true, video: true },
       tools,
       { image: true, audio: true, video: true },
@@ -753,6 +758,13 @@ describe('toolMediaStore', () => {
     )
     const serializedTight = JSON.stringify(tightMessages)
     expect(serializedTight).toContain('media omitted from this request to fit budget')
+    expect(tightMessages.at(-1)).toMatchObject({
+      role: 'user',
+      content: [
+        { type: 'text', text: expect.stringMatching(/^<message-time>.*<\/message-time>$/) },
+        { type: 'text', text: 'compare both' }
+      ]
+    })
     expect(serializedTight).toContain(`"data":"${b64}"`)
   })
 

@@ -6602,6 +6602,8 @@
   "settings.messages.show_header.hint": "Zeigt Avatar, Name, Modell und Uhrzeit über Assistentennachrichten an. Wenn deaktiviert, stehen Avatar und Name oben in der Unterhaltung. Im Stil „Schlicht“ immer aktiv. Bei nebeneinander angezeigten Antworten mehrerer Modelle bleibt der Modellname sichtbar.",
   "settings.messages.show_header.label": "Nachrichtenkopf anzeigen",
   "settings.messages.show_message_outline": "Nachrichtenübersicht anzeigen",
+  "settings.messages.timestamp_context.hint": "Jeder an das Modell gesendeten Benutzernachricht ihre Sendezeit voranstellen, damit das Modell das aktuelle Datum und die vergangene Zeit kennt.",
+  "settings.messages.timestamp_context.label": "Zeitstempel zu Nachrichten hinzufügen",
   "settings.messages.title": "Nachrichteneinstellungen",
   "settings.messages.use_serif_font": "Serifenschrift verwenden",
   "settings.messages.user_content.default_expanded.hint": "Lange Benutzernachrichten standardmäßig vollständig anzeigen. Manuell auf- oder zugeklappte Nachrichten behalten Ihre Auswahl für diese Sitzung.",

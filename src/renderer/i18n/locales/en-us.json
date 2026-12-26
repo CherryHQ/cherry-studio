@@ -6602,6 +6602,8 @@
   "settings.messages.show_header.hint": "Show the avatar, name, model, and time above assistant messages. When off, the avatar and name appear at the top of the conversation. Always on in the Plain style. Side-by-side replies from multiple models keep the model name.",
   "settings.messages.show_header.label": "Show message header",
   "settings.messages.show_message_outline": "Show message outline",
+  "settings.messages.timestamp_context.hint": "Prefix each user message sent to the model with its send time, so the model knows the current date and how much time has passed.",
+  "settings.messages.timestamp_context.label": "Add timestamps to messages",
   "settings.messages.title": "Message Settings",
   "settings.messages.use_serif_font": "Use serif font",
   "settings.messages.user_content.default_expanded.hint": "Show long user messages in full by default. Messages you manually expand or collapse keep your choice for this session.",
