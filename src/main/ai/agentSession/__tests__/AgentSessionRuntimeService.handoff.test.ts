@@ -435,6 +435,46 @@ it.each([false, true])(
   }
 )
 
+it('opens a fresh reply at the branch tip for a shell task wake whose target reply already settled', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'SHELL_STARTED', ['shell-call'])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['shell-call'],
+    targetReplyId: f.replyB.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const wakeReplyId = f.starts[0].request.messageId!
+  expect(wakeReplyId).not.toBe(f.replyB.id)
+  expect(
+    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, wakeReplyId)).get()
+      ?.parentId
+  ).toBe(f.replyB.id)
+  expect(dbh.db.select().from(agentSessionTable).get()?.activeNodeId).toBe(wakeReplyId)
+  const finishWake = f.open(f.starts[0])
+  await f.project('shell-summary', 'SHELL_FINISHED')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishWake()
+  const text = (id: string) =>
+    messages
+      .getSessionMessage('root', id)
+      .data.parts?.filter((part) => part.type === 'text')
+      .map((part) => part.text)
+  expect(text(f.replyB.id)).toEqual(['SHELL_STARTED'])
+  expect(text(wakeReplyId)).toEqual(['SHELL_FINISHED'])
+  expect(messages.getSessionMessage('root', wakeReplyId).messageSnapshot).toEqual(snapshot)
+  expect(f.sent).toEqual([f.user.id])
+  expect(f.service.isSessionBusy('root')).toBe(false)
+})
+
 it.each(['before-admission', 'after-admission'] as const)(
   'keeps two user replies across a background notification %s without inserting a third reply',
   async (boundary) => {
