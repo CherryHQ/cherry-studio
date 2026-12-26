@@ -512,4 +512,145 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
     await waitFor(() => expect(screen.getByTestId('pr-title').textContent).toBe('bob-private-pr'))
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+
+  it('revalidates on remount when an invalidating event arrived while an unmounted request was still pending', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const authChanged = defineEvent<{ user: string }>(pluginId, 'auth.changed')
+    const firstRequest = Promise.withResolvers<string>()
+    let callCount = 0
+    const fetcher = vi.fn(async () => {
+      callCount += 1
+      if (callCount === 1) return firstRequest.promise
+      return 'bob-fresh-pr'
+    })
+
+    function Panel() {
+      const q = usePluginQuery({
+        key: 'pending-then-event',
+        fetcher,
+        events: [authChanged],
+        staleTimeMs: 60_000
+      })
+      return <output data-testid="pending-pr">{q.data ?? 'loading'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <Panel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+
+    // Unmount while Request A is STILL pending (ignoring AbortSignal).
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <div />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Invalidating event arrives while Request A is still in flight.
+    act(() => emitEvent('auth.changed', { user: 'bob' }))
+
+    // Remount passive observer BEFORE Request A settles -> MUST start Request B instead of sticking blank.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <Panel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId('pending-pr').textContent).toBe('bob-fresh-pr'))
+
+    // Late resolution of stale Request A MUST be discarded.
+    await act(async () => {
+      firstRequest.resolve('alice-stale-pr')
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('pending-pr').textContent).toBe('bob-fresh-pr')
+  })
+
+  it('reconciles changing event subscriptions so obsolete events do not evict fresh cached data after unmount', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const evtA = defineEvent<{ v: number }>(pluginId, 'evt.a')
+    const evtB = defineEvent<{ v: number }>(pluginId, 'evt.b')
+    let version = 1
+    const fetcher = vi.fn(async () => `data-v${version}`)
+
+    function DynamicEventsPanel({ useB }: { readonly useB: boolean }) {
+      const q = usePluginQuery({
+        key: 'dynamic-events-key',
+        fetcher,
+        events: [useB ? evtB : evtA],
+        staleTimeMs: 60_000
+      })
+      return <output data-testid="dyn-val">{q.data ?? 'loading'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <DynamicEventsPanel useB={false} />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('dyn-val').textContent).toBe('data-v1'))
+
+    // Switch subscription from evtA -> evtB while keeping the same key, then unmount.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <DynamicEventsPanel useB />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <div />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Obsolete evtA fires -> MUST NOT evict the cached value.
+    version = 2
+    act(() => emitEvent('evt.a', { v: 2 }))
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <DynamicEventsPanel useB />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    expect(screen.getByTestId('dyn-val').textContent).toBe('data-v1')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    // Unmount again, then current evtB fires -> MUST evict and refetch on remount.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <div />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    act(() => emitEvent('evt.b', { v: 2 }))
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <DynamicEventsPanel useB />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('dyn-val').textContent).toBe('data-v2'))
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
 })

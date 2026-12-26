@@ -1786,7 +1786,16 @@ describe('PluginManagerService (SQLite integration)', () => {
       await failed
     }
     expect(broadcastSpy.mock.calls.filter(([event]) => event === 'plugin.storage_cleared')).toEqual([
-      ['plugin.storage_cleared', { pluginId, scope: 'data', generation: fresh.generation + 1 }]
+      [
+        'plugin.storage_cleared',
+        expect.objectContaining({
+          pluginId,
+          scope: 'data',
+          generation: fresh.generation + 1,
+          cacheEpoch: expect.any(Number),
+          bootId: expect.any(String)
+        })
+      ]
     ])
     const afterFailure = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
     await pluginHandlers['plugin.settings.set']({ ...edit, generation: afterFailure.generation }, ctx)

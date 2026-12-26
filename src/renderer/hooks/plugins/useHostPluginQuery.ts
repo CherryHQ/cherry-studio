@@ -57,8 +57,14 @@ export function useHostPluginQuery<T>(
 
   useEffect(() => {
     if (!swrKey) return
-    return manager.acquireKey(swrKey)
-  }, [manager, swrKey])
+    const release = manager.acquireKey(swrKey)
+    // If an inactive key had a lingering in-flight request fenced by an event or eviction,
+    // SWR's mount revalidation skipped while FETCH[key] existed; force a fresh revalidation now.
+    if (manager.consumeStaleInFlight(swrKey)) {
+      void mutate(swrKey)
+    }
+    return release
+  }, [manager, mutate, swrKey])
 
   const staleTimeMs = options.staleTimeMs ?? DEFAULT_STALE_TIME_MS
   const refreshOnFocus = Boolean(options.refreshOn?.includes('focus'))
@@ -252,8 +258,8 @@ export function useHostPluginQuery<T>(
   useEffect(() => {
     if (!swrKey) return
     const events = optionsRef.current.events ?? []
-    if (events.length === 0) return
     const unsubscribers: Array<() => void> = []
+    let unregisterDeps: (() => void) | undefined
     try {
       for (const token of events) {
         const unsub = subscribeEvent(token, () => {
@@ -263,15 +269,17 @@ export function useHostPluginQuery<T>(
         })
         unsubscribers.push(unsub)
       }
-      manager.registerQueryEvents(
+      unregisterDeps = manager.registerQueryEvents(
         swrKey,
         events.map((token) => `${token.pluginId}:${token.event}`)
       )
     } catch (error) {
+      unregisterDeps?.()
       for (const unsub of unsubscribers) unsub()
       throw error
     }
     return () => {
+      unregisterDeps?.()
       for (const unsub of unsubscribers) unsub()
     }
   }, [eventsKey, manager, mutate, subscribeEvent, swrKey])

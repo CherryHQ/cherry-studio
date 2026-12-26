@@ -275,8 +275,19 @@ export const pluginRequestSchemas = {
 }
 
 export type PluginStorageClearedEvent =
-  | { readonly pluginId: string; readonly scope: 'data'; readonly generation: number }
-  | { readonly pluginId: string; readonly scope: 'cache'; readonly cacheEpoch: number }
+  | {
+      readonly pluginId: string
+      readonly scope: 'data'
+      readonly generation: number
+      readonly cacheEpoch?: number
+      readonly bootId?: string
+    }
+  | {
+      readonly pluginId: string
+      readonly scope: 'cache'
+      readonly cacheEpoch: number
+      readonly bootId?: string
+    }
 
 export type PluginEventSchemas = {
   'plugin.host.progress': {

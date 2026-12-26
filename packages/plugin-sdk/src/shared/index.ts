@@ -249,8 +249,14 @@ function isCloneableLeafObject(value: object): boolean {
 }
 
 function isUncloneableObject(value: object): boolean {
-  if (value instanceof Promise || value instanceof WeakMap || value instanceof WeakSet) return true
+  // Reject values that cannot cross Electron IPC + contextBridge losslessly:
+  // Electron IPC excludes `File` (even though `File extends Blob`), and contextBridge
+  // reconstructs native `Error` instances from `.message` alone (dropping `cause`/fields).
+  if (value instanceof Promise || value instanceof WeakMap || value instanceof WeakSet || value instanceof Error) {
+    return true
+  }
   if (
+    isInstanceOfGlobal(value, 'File') ||
     isInstanceOfGlobal(value, 'WeakRef') ||
     isInstanceOfGlobal(value, 'FinalizationRegistry') ||
     isInstanceOfGlobal(value, 'Node')
@@ -311,18 +317,6 @@ function visitCloneableValue(
     }
   } else if (obj instanceof Set) {
     for (const item of obj.values()) {
-      visitCloneableValue(item, visiting, visited, depth + 1, maxDepth, label)
-    }
-  } else if (obj instanceof Error) {
-    if ('cause' in obj) {
-      visitCloneableValue((obj as { cause?: unknown }).cause, visiting, visited, depth + 1, maxDepth, label)
-    }
-    if (Object.getOwnPropertySymbols(obj).length > 0) {
-      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} contains non-serializable symbol keys`, {
-        outcome: 'not-dispatched'
-      })
-    }
-    for (const item of Object.values(obj as unknown as Record<string, unknown>)) {
       visitCloneableValue(item, visiting, visited, depth + 1, maxDepth, label)
     }
   } else {
