@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "พลาด ({{count}})",
   "scheduledTasks.run.relayFailed": "เอเจนต์ตอบกลับไม่สำเร็จ",
   "scheduledTasks.run.silent": "ไม่ต้องดำเนินการ",
+  "scheduledTasks.run.timeoutReason": "ถึงเวลาสูงสุดในการทำงานแล้ว ({{minutes}} นาที)",
+  "scheduledTasks.run.timeoutReasonGeneric": "ถึงเวลาสูงสุดในการทำงานแล้ว",
   "scheduledTasks.run.undelivered": "ส่งไปที่เซสชันไม่สำเร็จ",
   "scheduledTasks.run.unread": "ยังไม่ได้อ่าน",
   "scheduledTasks.run.viewConversation": "ดูในเซสชัน",
