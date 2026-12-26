@@ -125,6 +125,18 @@ export function SessionMcpActivityProvider({
   useDataChange('/mcp-event-subscriptions', () => {
     if (queryEnabled) void refetchWatches()
   })
+  const refreshWatchesOnReveal = useEffectEvent(() => {
+    if (queryEnabled) void refetchWatches()
+  })
+  const detachedWatchQuery = useRef<string | null>(null)
+  useEffect(() => {
+    // Activity detaches change listeners while Work is hidden. Refresh on return.
+    if (queryEnabled && detachedWatchQuery.current === agentId) refreshWatchesOnReveal()
+    detachedWatchQuery.current = null
+    return () => {
+      detachedWatchQuery.current = queryEnabled ? (agentId ?? null) : null
+    }
+  }, [queryEnabled, agentId])
 
   // KeepAliveActivity suspends useDataChange effects while Work is hidden, so broadcasts
   // fired while away (e.g. disabling an MCP server on Extensions) are missed and SWR's
