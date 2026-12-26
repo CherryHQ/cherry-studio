@@ -9,6 +9,16 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
+import type { DurableThreadHost } from '@cherrystudio/agent-runtime-pi-durable'
+
+type VerifierContext = Parameters<DurableThreadHost['verifier']['verify']>[0]['context']
+
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  return mockApplicationFactory({
+    ApiGatewayService: { captureAgentSessionUsage: () => ({ headers: {}, release: () => {} }) }
+  } as Parameters<typeof mockApplicationFactory>[0])
+})
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
@@ -333,7 +343,7 @@ describe('Pi MCP consent lifecycle', () => {
   })
 })
 
-describe('Pi goal verifier output budget', () => {
+describe('Pi goal verifier budget', () => {
   const dbh = setupTestDatabase()
 
   beforeEach(() => {
@@ -357,11 +367,21 @@ describe('Pi goal verifier output budget', () => {
       .run()
   })
 
-  async function verifierMaxTokens(maxTokens: number) {
+  async function createVerifierHost(
+    responder: Parameters<typeof respondingModel>[0],
+    modelOverrides?: { contextWindow?: number; maxTokens?: number }
+  ) {
     const rootModel = modelService.list({ enabled: true }).find((model) => model.id === 'anthropic::sonnet')!
-    const script = respondingModel(() => assistantReply('{"verdict":"met","reason":"all checks passed"}'))
+    const script = respondingModel(responder)
     const baseBinding = await createTestBinding({ stream: script.model })
-    const binding = { ...baseBinding, model: { ...baseBinding.model, maxTokens } }
+    const binding = {
+      ...baseBinding,
+      model: {
+        ...baseBinding.model,
+        contextWindow: modelOverrides?.contextWindow ?? baseBinding.model.contextWindow,
+        maxTokens: modelOverrides?.maxTokens ?? baseBinding.model.maxTokens
+      }
+    }
     const { host } = createPiBehaviorHost({
       input: { sessionId: 'session', agentId: 'agent', modelId: rootModel.id },
       root: () => root,
@@ -382,6 +402,14 @@ describe('Pi goal verifier output budget', () => {
       emit: () => {},
       observe: () => {}
     })
+    return { host, script }
+  }
+
+  async function verifierMaxTokens(maxTokens: number) {
+    const { host, script } = await createVerifierHost(
+      () => assistantReply('{"verdict":"met","reason":"all checks passed"}'),
+      { maxTokens }
+    )
     const verdict = await host.verifier.verify(
       { thread: root, objective: 'Ship the change', claim: { evidence: 'tests passed' }, context: [] },
       new AbortController().signal
@@ -400,5 +428,207 @@ describe('Pi goal verifier output budget', () => {
 
   it('caps the verifier budget at 60,000 when the model allows more', async () => {
     expect(await verifierMaxTokens(393_216)).toBe(60_000)
+  })
+
+  // Catches unbounded serialization of thread context, base64 images, and thinking signatures exceeding the model window (#29185).
+  it('bounds verifier payload to the model context window while preserving summary and recent evidence', async () => {
+    const { host, script } = await createVerifierHost(
+      () => assistantReply('{"verdict":"met","reason":"deliverable verified"}'),
+      { contextWindow: 10_000, maxTokens: 4_096 }
+    )
+    const hugeBase64 = 'A'.repeat(60_000)
+    const hugeSignature = 'S'.repeat(40_000)
+    const oversizedContext = [
+      { role: 'user', content: 'Compaction summary: completed phases 1-3.' },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        role: 'toolResult',
+        toolName: 'bash',
+        isError: false,
+        content: [{ type: 'text', text: `older output ${index}: ${'x'.repeat(12_000)}` }]
+      })),
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'internal chain of thought', thinkingSignature: hugeSignature },
+          { type: 'text', text: 'Final check ran all tests.' }
+        ],
+        usage: { input: 999_999, output: 1_000, totalTokens: 1_000_999 }
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Screenshot attached' },
+          { type: 'image', data: hugeBase64, mimeType: 'image/png' }
+        ]
+      },
+      {
+        role: 'toolResult',
+        toolName: 'bash',
+        isError: false,
+        content: [{ type: 'text', text: 'FINAL_DELIVERABLE_OK: 42/42 tests passed' }]
+      }
+    ] as unknown as VerifierContext
+
+    const verdict = await host.verifier.verify(
+      {
+        thread: root,
+        objective: 'Ship the feature and pass all tests',
+        claim: { evidence: 'All 42 tests passed in final run.' },
+        context: oversizedContext
+      },
+      new AbortController().signal
+    )
+
+    expect(verdict).toEqual({ verdict: 'met', reason: 'deliverable verified' })
+    expect(script.calls).toHaveLength(1)
+    const userMessage = script.calls[0].messages.find((entry) => entry.role === 'user')
+    const sent = String(userMessage?.content ?? '')
+    // A 10k-token context window cannot accept >20k chars safely; payload must be bounded well below raw ~240k chars.
+    expect(sent.length).toBeLessThanOrEqual(16_000)
+    expect(sent).not.toContain(hugeBase64.slice(0, 100))
+    expect(sent).not.toContain(hugeSignature.slice(0, 100))
+    expect(sent).not.toContain('internal chain of thought')
+    expect(sent).toContain('Compaction summary: completed phases 1-3.')
+    expect(sent).toContain('FINAL_DELIVERABLE_OK: 42/42 tests passed')
+    expect(sent).toContain('[image]')
+  })
+
+  // Catches providers whose effective window is smaller than declared contextWindow still failing verification with 400 Prompt is too long (#29185).
+  it('shrinks verifier context and retries on context-length overflow, without retrying other errors', async () => {
+    const observedLengths: number[] = []
+    const { host } = await createVerifierHost(
+      (call) => {
+        const userMessage = call.messages.find((entry) => entry.role === 'user')
+        const len = String(userMessage?.content ?? '').length
+        observedLengths.push(len)
+        if (len > 3_500) {
+          return {
+            ...assistantReply('', 'error'),
+            errorMessage:
+              '400: {"type":"error","error":{"type":"invalid_request_error","message":"Prompt is too long: 1977046 tokens > 1048576 maximum."}}'
+          }
+        }
+        return assistantReply('{"verdict":"met","reason":"verified after shrink"}')
+      },
+      { contextWindow: 1_048_576, maxTokens: 4_096 }
+    )
+
+    const longContext = Array.from({ length: 15 }, (_, index) => ({
+      role: 'user' as const,
+      content: `turn ${index}: ${'z'.repeat(1_500)}`
+    }))
+
+    const verdict = await host.verifier.verify(
+      {
+        thread: root,
+        objective: 'Complete migration',
+        claim: { evidence: 'Migration finished and verified.' },
+        context: longContext
+      },
+      new AbortController().signal
+    )
+
+    expect(verdict).toEqual({ verdict: 'met', reason: 'verified after shrink' })
+    expect(observedLengths.length).toBeGreaterThan(1)
+    expect(observedLengths.at(-1)!).toBeLessThanOrEqual(3_500)
+    expect(observedLengths.at(-1)!).toBeLessThan(observedLengths[0])
+
+    // Non-overflow provider error must fail immediately without extra retries.
+    const failing = await createVerifierHost(() => ({
+      ...assistantReply('', 'error'),
+      errorMessage: '503 Service Unavailable'
+    }))
+    await expect(
+      failing.host.verifier.verify(
+        { thread: root, objective: 'Complete migration', claim: { evidence: 'Done' }, context: longContext },
+        new AbortController().signal
+      )
+    ).rejects.toThrow('503 Service Unavailable')
+    expect(failing.script.calls).toHaveLength(1)
+  })
+
+  // Preserves complete 4000-char objective on 8192-token window without middle truncation (PR #29605 finding 1).
+  it('preserves the complete objective on small context windows without truncating deliverables', async () => {
+    const { host, script } = await createVerifierHost(
+      () => assistantReply('{"verdict":"not_met","reason":"missing"}'),
+      {
+        contextWindow: 8_192,
+        maxTokens: 2_048
+      }
+    )
+    const marker = 'MANDATORY_DELIVERABLE_AT_2300'
+    const objective = `${'a'.repeat(2_300)}${marker}${'b'.repeat(4_000 - 2_300 - marker.length)}`
+    expect(objective.length).toBe(4_000)
+
+    await host.verifier.verify(
+      {
+        thread: root,
+        objective,
+        claim: { evidence: 'Completed all deliverables.' },
+        context: Array.from({ length: 10 }, (_, i) => ({
+          role: 'user' as const,
+          content: `turn ${i}: ${'x'.repeat(2_000)}`
+        }))
+      },
+      new AbortController().signal
+    )
+
+    const sent = String(script.calls[0].messages.find((entry) => entry.role === 'user')?.content ?? '')
+    const parsed = JSON.parse(sent) as { objective: string }
+    expect(parsed.objective).toBe(objective)
+    expect(sent.length).toBeLessThanOrEqual(8_448)
+  })
+
+  // Enforces budget against serialized JSON length when objective and claim contain heavily escaped quotes (PR #29605 finding 2).
+  it('enforces the character budget against serialized objective and claim with JSON escaping', async () => {
+    const { host, script } = await createVerifierHost(() => assistantReply('{"verdict":"met","reason":"ok"}'), {
+      contextWindow: 4_096,
+      maxTokens: 1_024
+    })
+    const objective = JSON.stringify(Array.from({ length: 383 }, () => 'a'))
+    const evidence = JSON.stringify(Array.from({ length: 335 }, () => 'a'))
+    const context = Array.from({ length: 5 }, (_, i) => ({
+      role: 'user' as const,
+      content: `msg ${i}: ${'y'.repeat(400)}`
+    }))
+
+    await host.verifier.verify({ thread: root, objective, claim: { evidence }, context }, new AbortController().signal)
+
+    const sent = String(script.calls[0].messages.find((entry) => entry.role === 'user')?.content ?? '')
+    const parsed = JSON.parse(sent) as { objective: string; omittedMessages?: number }
+    expect(parsed.objective).toBe(objective)
+    expect(sent.length).toBeLessThanOrEqual(3_840)
+  })
+
+  // Never resends an unchanged payload when overflow happens below the initial retry floor (PR #29605 finding 3).
+  it('never resends an unchanged request when overflow occurs on a compact payload below 1500 chars', async () => {
+    const sentPayloads: string[] = []
+    const { host } = await createVerifierHost(
+      (call) => {
+        const body = String(call.messages.find((entry) => entry.role === 'user')?.content ?? '')
+        sentPayloads.push(body)
+        if (body.length > 350) {
+          return { ...assistantReply('', 'error'), errorMessage: '400 Prompt is too long' }
+        }
+        return assistantReply('{"verdict":"met","reason":"verified compact"}')
+      },
+      { contextWindow: 10_000, maxTokens: 1_024 }
+    )
+
+    const verdict = await host.verifier.verify(
+      {
+        thread: root,
+        objective: 'Ship patch',
+        claim: { evidence: 'Tests pass' },
+        context: [{ role: 'user', content: 'c'.repeat(800) }]
+      },
+      new AbortController().signal
+    )
+
+    expect(verdict).toEqual({ verdict: 'met', reason: 'verified compact' })
+    expect(sentPayloads.length).toBeGreaterThan(1)
+    for (let i = 1; i < sentPayloads.length; i++) {
+      expect(sentPayloads[i].length).toBeLessThan(sentPayloads[i - 1].length)
+    }
   })
 })
