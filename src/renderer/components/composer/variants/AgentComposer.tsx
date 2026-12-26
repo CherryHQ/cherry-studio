@@ -1212,7 +1212,7 @@ const AgentComposerInner = ({
               composerFileKind: 'pasted-text'
             }
             actionsRef.current.insertToken(agentFileToComposerToken(attachment))
-            setFiles((previous) => [...previous, attachment])
+            setFiles((previous) => (previous.includes(attachment) ? previous : [...previous, attachment]))
             return { kind: 'attached', attachmentId: attachment.fileTokenSourceId }
           } catch {
             return { kind: controller.signal.aborted ? 'cancelled' : 'failed' }
@@ -1236,10 +1236,10 @@ const AgentComposerInner = ({
   const inputHistoryToolsRef = useRef<InputHistoryToolSnapshot | null>(null)
   const applyHistoryDraft = useCallback(
     (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
+      cancelGeneratedText()
       const temporaryTarget = !draftPersistenceEnabled || Boolean(queuedEditOwnershipRef.current)
       if (options.source === 'draft' && !temporaryTarget) return
       const nextDraftTokens = getAgentDraftTokens(historyDraft.tokens)
-      cancelGeneratedText()
       actionsRef.current.replaceDraft(historyDraft)
       setTemporaryDraft({ text: historyDraft.text, tokens: nextDraftTokens })
       setSelectedSkills(getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken))
@@ -2126,6 +2126,7 @@ const AgentComposerInner = ({
     (resolution: 'restore-ordinary' | 'replace-draft') => {
       const ownership = queuedEditOwnershipRef.current
       if (!ownership) return false
+      cancelGeneratedText()
       queuedEditOwnershipRef.current = null
       setQueuedEditOwnership(null)
       if (resolution === 'restore-ordinary') {
@@ -2133,7 +2134,7 @@ const AgentComposerInner = ({
       }
       return true
     },
-    [agentId, applyOrdinaryDraft, draftCacheKey, workspaceKey]
+    [agentId, applyOrdinaryDraft, cancelGeneratedText, draftCacheKey, workspaceKey]
   )
   const setQueuedEditConsumptionPending = useCallback((pending: boolean) => {
     const ownership = queuedEditOwnershipRef.current

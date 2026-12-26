@@ -29,8 +29,7 @@ const attachmentTool = defineTool({
         />
       )
     },
-    // Editor→state: keep only files still present as a file token, deduping by token id in one
-    // pass (folds the variants' separate prune + dedup effect into the file-owning tool).
+    // Direct insertions and deletions must leave the picker and published draft with the same files.
     tokens: {
       reconcile: (draftTokens, { actions }) => {
         actions.setFiles?.((prev) => filesForDraft(prev, draftTokens))

@@ -7390,6 +7390,34 @@ describe('AgentComposer', () => {
     unmount()
   })
 
+  it('stores terminal output with its chip before another edit or an immediate close', async () => {
+    const view = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    // The editor publishes the inserted token synchronously, before the tools render the new file.
+    mocks.insertToken.mockImplementationOnce((token) => {
+      mocks.surfaceProps?.onDraftChange?.({ text: '', tokens: [{ ...token, index: 0, textOffset: 0 }] })
+    })
+    await act(async () => {
+      await attachGeneratedText({
+        intentId: 'terminal',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture: async () => 'terminal output'
+      })
+    })
+    view.unmount()
+    const saved = cacheService.get('agent.composer_draft.session_session-1')
+    expect(saved?.files).toMatchObject([{ origin_name: 'output.txt', blob: { size: 15 } }])
+    expect(saved?.tokens).toMatchObject([{ id: `file:${saved?.files[0].fileTokenSourceId}` }])
+  })
+
   it('cancels an unfinished generated attachment when its Composer disappears', async () => {
     const { unmount } = render(
       <AgentComposer
@@ -7829,6 +7857,34 @@ describe('AgentComposer', () => {
       }
       return { dock, originals, edit, view, component, send }
     }
+
+    it.each(['history preview', 'queued edit'])('cancels pending terminal output when leaving a %s', async (target) => {
+      seedInputHistory(['previous'])
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      if (target === 'queued edit') await edit(originals[0].id)
+      else act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
+      expect(mocks.surfaceProps?.text).toBe(target === 'queued edit' ? 'queued' : 'previous')
+
+      const pending = Promise.withResolvers<string>()
+      const started = Promise.withResolvers<void>()
+      const result = attachGeneratedText({
+        intentId: 'terminal',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture: () => {
+          started.resolve()
+          return pending.promise
+        }
+      })
+      await started.promise
+      if (target === 'queued edit') await act(async () => dock().onRemove(originals[0].id))
+      else act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(true))
+      expect(mocks.surfaceProps?.text).toBe('unsent')
+      pending.resolve('late output')
+      expect(await result).toEqual({ kind: 'cancelled' })
+      expect(mocks.files).toEqual([])
+    })
 
     it('keeps a cold knowledge handoff out of a queued edit until the ordinary draft returns', async () => {
       mocks.useRealToolState = true

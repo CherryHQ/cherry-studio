@@ -15,6 +15,7 @@ import { createComposerLinkToken } from './linkToken'
 import { findFencedCodeLines, TOKEN_PLACEHOLDER } from './markdownLivePreview/markdownSession'
 import { createPromptVariableMarkerRule } from './promptVariables'
 import type { ComposerDraftToken } from './tokens'
+import { fileToComposerToken } from './variants/shared/composerTokens'
 
 /** Pasted text longer than this (in characters) is offered as a file attachment instead of inlined. */
 export const LONG_TEXT_PASTE_THRESHOLD = 1500
@@ -106,15 +107,7 @@ function resolvePrivateClipboardToken(
     const file = createComposerAttachmentFromComposerClipboardToken(token)
     if (!file) return null
 
-    return {
-      token: {
-        id: token.id,
-        kind: 'file',
-        label: token.label,
-        payload: file
-      },
-      file
-    }
+    return { token: { ...fileToComposerToken(file), label: token.label }, file }
   }
 
   return {

@@ -18,7 +18,15 @@ export const composerFileTokenId = (file: Pick<ComposerAttachment, 'fileTokenSou
 
 export const composerKnowledgeBaseTokenId = (base: Pick<KnowledgeBase, 'id'>) => `knowledge:${base.id}`
 
+// Only a live composer attachment may introduce a file. Serialized token data cannot grant path access.
+const liveAttachments = new WeakSet<object>()
+
+function isLiveAttachment(value: unknown): value is ComposerAttachment {
+  return typeof value === 'object' && value !== null && liveAttachments.has(value)
+}
+
 export function fileToComposerToken(file: ComposerAttachment): ComposerDraftToken {
+  liveAttachments.add(file)
   return {
     id: composerFileTokenId(file),
     kind: 'file',
@@ -79,8 +87,17 @@ export function hasComposerToken(tokens: readonly ComposerSerializedToken[], id:
 }
 
 export function filesForDraft(files: ComposerAttachment[], tokens: readonly ComposerSerializedToken[]) {
-  if (!files.length) return files
+  if (!files.length && !tokens.some((token) => token.kind === 'file')) return files
   const remaining = getComposerTokenIds(tokens, 'file')
   const attached = files.filter((file) => remaining.delete(composerFileTokenId(file)))
-  return attached.length === files.length ? files : attached
+  const retainedAll = attached.length === files.length
+  // Direct insertions publish from the editor before React renders the updated file picker.
+  if (remaining.size) {
+    for (const { kind, id, payload } of tokens) {
+      if (kind === 'file' && isLiveAttachment(payload) && composerFileTokenId(payload) === id && remaining.delete(id)) {
+        attached.push(payload)
+      }
+    }
+  }
+  return retainedAll && attached.length === files.length ? files : attached
 }
