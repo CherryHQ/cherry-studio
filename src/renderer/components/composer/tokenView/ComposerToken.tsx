@@ -6,6 +6,7 @@ import {
   Link2,
   MessageSquareText,
   MessagesSquare,
+  Reply,
   TextQuote,
   ToolCase,
   X
@@ -33,15 +34,19 @@ import {
   QUOTE_TOOLTIP_BODY_CLASS_NAME,
   QUOTE_TOOLTIP_CONTENT_CLASS_NAME
 } from '@renderer/components/composer/quoteToken'
+import { parseReplyTokenPromptText } from '@renderer/components/composer/replyToken'
+import { parseLineCommentTokenTarget } from '@renderer/components/composer/selectionReferenceToken'
 import { BracesVariableIcon } from '@renderer/components/icons/BracesVariableIcon'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
 import { ipcApi } from '@renderer/ipc'
+import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
-import { COMPOSER_FILE_KIND, type ComposerFileKind, FILE_TYPE } from '@renderer/types/file'
-import { formatFileSize } from '@renderer/utils/file'
+import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
+import type { FileLocation } from '@renderer/types/fileLocation'
+import { formatAttachmentFileSize, readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import type { AbsoluteFilePath, FileUrlString } from '@shared/types/file'
+import { type AbsoluteFilePath, FILE_TYPE, type FileUrlString } from '@shared/types/file'
 import { fileUrlToPath } from '@shared/utils/file'
 
 import type { ChatInputTokenKind, ChatTokenView } from '../chatTokenView'
@@ -50,6 +55,11 @@ import { parseComposerLink } from '../linkToken'
 import { type FileTokenPresentation, getFileTokenPresentation } from './fileTokenPresentation'
 
 const tokenIconClassName = 'size-[1em] shrink-0 text-current opacity-80'
+
+function normalizeInlineTokenPreview(text: string | null | undefined): string | undefined {
+  const normalized = text?.replace(/\s+/g, ' ').trim()
+  return normalized || undefined
+}
 const tokenRemoveIconClassName = 'size-[0.95em] shrink-0 text-current'
 
 // Keep chip geometry em-based and baseline-aligned so tokens follow prose size.
@@ -58,7 +68,7 @@ const composerChipClassName = cn(
   'group/composer-token mx-0.5 inline-flex max-w-[calc(100%_-_0.25rem)] items-baseline gap-1',
   'rounded-xs bg-muted px-1.5',
   'font-medium text-foreground transition-colors select-none',
-  'group-focus-visible:ring-1 group-focus-visible:ring-ring group-focus-visible:ring-inset'
+  'group-focus-visible:outline-3'
 )
 
 // `translate-y` (/not `vertical-align`) nudges the glyph optically below the baseline: inside the
@@ -98,6 +108,7 @@ const tokenIconByKind: Record<ChatInputTokenKind, ReactNode> = {
   knowledge: <Boxes className={tokenIconClassName} />,
   reference: <MessagesSquare className={tokenIconClassName} />,
   quote: <TextQuote className={tokenIconClassName} />,
+  reply: <Reply className={tokenIconClassName} />,
   webviewAnnotation: <MousePointer2 className={tokenIconClassName} />,
   promptVariable: <BracesVariableIcon className={tokenIconClassName} />,
   messagePart: <Blocks className={tokenIconClassName} />
@@ -129,7 +140,9 @@ export interface ComposerTokenProps {
   maxWidthClassName?: string
   onMouseDown?: MouseEventHandler<HTMLSpanElement>
   onRemove?: () => void
+  onEdit?: () => void
   onOpenLink?: (url: string) => void | Promise<void>
+  onLocateFileRange?: (path: string, location: FileLocation) => void
   removeLabel?: string
 }
 
@@ -152,7 +165,7 @@ interface ActiveComposerTokenProps extends ComposerTokenProps {
   hideNativeTitle?: boolean
   interactionProps?: {
     href?: string
-    role: 'link'
+    role: 'link' | 'button'
     tabIndex: number
     'aria-label': string
     onClick: MouseEventHandler<HTMLSpanElement>
@@ -187,7 +200,6 @@ function InlineTokenRemoveButton({
       className={cn(
         'pointer-events-none absolute inset-0 size-auto min-h-0 border-0 bg-transparent p-0 text-[length:inherit] leading-none text-current opacity-0 transition-opacity dark:text-current',
         'hover:bg-transparent hover:text-current focus-visible:bg-transparent focus-visible:text-current',
-        'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
         'hover:opacity-100',
         'focus-visible:pointer-events-auto focus-visible:opacity-100',
         'group-focus-within/composer-token:pointer-events-auto group-focus-within/composer-token:opacity-100 group-hover/composer-token:pointer-events-auto group-hover/composer-token:opacity-100',
@@ -256,7 +268,9 @@ function renderActiveComposerTokenElement({
   interactionProps
 }: ActiveComposerTokenProps) {
   const title =
-    hideNativeTitle || token.kind === 'quote' ? undefined : (token.description ?? token.promptText ?? token.label)
+    hideNativeTitle || token.kind === 'quote' || token.kind === 'reply'
+      ? undefined
+      : (token.description ?? token.promptText ?? token.label)
   const Element = interactionProps?.href ? 'a' : 'span'
 
   return (
@@ -265,7 +279,7 @@ function renderActiveComposerTokenElement({
         'group/composer-token mx-0.5 inline-flex items-baseline gap-1 align-baseline leading-[inherit] select-none',
         maxWidthClassName,
         colorClassName,
-        readOnly && 'focus-visible:underline focus-visible:underline-offset-2 focus-visible:outline-none',
+        readOnly && 'rounded-sm focus-visible:underline focus-visible:underline-offset-2',
         selected && 'text-primary underline decoration-primary/40 underline-offset-2',
         className
       )}
@@ -335,7 +349,7 @@ export function LinkComposerToken(props: ComposerTokenProps) {
     ...props,
     colorClassName: 'text-link',
     className: cn(
-      'cursor-pointer rounded-[4px] focus-visible:bg-accent focus-visible:outline-none',
+      'cursor-pointer rounded-[4px] focus-visible:bg-accent',
       props.readOnly && 'inline select-text',
       props.className
     ),
@@ -383,7 +397,7 @@ function readPastedTextPreview(path: string) {
   }
   if (cached) pastedTextPreviewCache.delete(path)
 
-  const request = window.api.fs.readText(path).catch((error) => {
+  const request = readTextFile(path, { detectEncoding: true }).catch((error) => {
     if (pastedTextPreviewCache.get(path)?.request === request) {
       pastedTextPreviewCache.delete(path)
     }
@@ -429,16 +443,58 @@ function getPastedTextPreviewPath(
 
 function TokenPathTooltipContent({ path, sizeLabel }: { path: string; sizeLabel?: string }) {
   return (
-    <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
-      <span className="min-w-0 break-all" data-token-path="">
-        {path}
-      </span>
-      {sizeLabel && (
-        <span className="shrink-0" data-token-size="">
-          {sizeLabel}
+    <ScrollArea
+      type="auto"
+      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb:currentColor] [--scrollbar-thumb-hover:currentColor]"
+      contentProps={{ className: 'pr-3' }}>
+      <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
+        <span className="min-w-0 break-all" data-token-path="">
+          {path}
         </span>
-      )}
-    </span>
+        {sizeLabel && (
+          <span className="shrink-0 whitespace-nowrap" data-token-size="">
+            {sizeLabel}
+          </span>
+        )}
+      </span>
+    </ScrollArea>
+  )
+}
+
+function TokenPathTooltip({
+  path,
+  sizeLabel,
+  triggerProps,
+  children
+}: {
+  path: string
+  sizeLabel?: string
+  triggerProps?: ComponentPropsWithoutRef<'button'>
+  children: ReactNode
+}) {
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  return (
+    <NormalTooltip
+      content={<TokenPathTooltipContent path={path} sizeLabel={sizeLabel} />}
+      contentProps={{ ref: contentRef }}
+      side="top"
+      sideOffset={6}
+      delayDuration={TOKEN_TOOLTIP_DELAY_MS}
+      triggerProps={{
+        ...triggerProps,
+        onKeyDown: (event) => {
+          triggerProps?.onKeyDown?.(event)
+          const viewport = contentRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+          if (event.defaultPrevented || !viewport || viewport.scrollHeight <= viewport.clientHeight) return
+          const direction = event.key === 'PageDown' ? 1 : event.key === 'PageUp' ? -1 : 0
+          if (!direction) return
+          event.preventDefault()
+          event.stopPropagation()
+          viewport.scrollTop += direction * viewport.clientHeight
+        }
+      }}>
+      {children}
+    </NormalTooltip>
   )
 }
 
@@ -502,8 +558,11 @@ function FileTokenPreviewCard({
   readOnlyFilePreview?: ReadOnlyComposerFileTokenPreview
   secondaryAction?: ReactNode
 }) {
-  const { t } = useTranslation()
-  const sizeLabel = typeof file?.size === 'number' ? formatFileSize(file.size) : undefined
+  const { t, i18n } = useTranslation()
+  const sizeLabel =
+    typeof file?.size === 'number'
+      ? formatAttachmentFileSize(file.size, i18n?.resolvedLanguage ?? i18n?.language)
+      : undefined
   const hasActions = Boolean(secondaryAction)
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string>()
   const hasFailedPreview = Boolean(presentation.previewUrl && presentation.previewUrl === failedPreviewUrl)
@@ -521,7 +580,9 @@ function FileTokenPreviewCard({
 
   if (previewUrl) {
     return (
-      <div className="flex max-h-48 max-w-60 overflow-hidden bg-muted text-left" data-file-token-image-preview="">
+      <div
+        className="flex max-h-48 max-w-60 overflow-hidden rounded-lg bg-muted text-left shadow-lg dark:shadow-2xl"
+        data-file-token-image-preview="">
         <img
           src={previewUrl}
           alt={label}
@@ -535,7 +596,7 @@ function FileTokenPreviewCard({
   if (hasFailedPreview) {
     return (
       <div
-        className="bg-muted px-5 py-4 text-center text-sm text-muted-foreground"
+        className="rounded-lg bg-muted px-5 py-4 text-center text-sm text-muted-foreground shadow-lg dark:shadow-2xl"
         data-file-token-image-preview-error="">
         {t('chat.input.image_preview_failed')}
       </div>
@@ -566,7 +627,9 @@ function FileTokenPreviewCard({
             )}
           </div>
           {secondaryAction && (
-            <div className="flex min-h-4 shrink-0 items-center justify-end" onMouseDown={stopTokenActionEvent}>
+            <div
+              className="flex min-h-4 shrink-0 items-center justify-end empty:hidden"
+              onMouseDown={stopTokenActionEvent}>
               {secondaryAction}
             </div>
           )}
@@ -580,7 +643,7 @@ interface ComposerTokenHoverPopoverProps {
   trigger: ReactNode
   content: ReactNode | ((controls: { closePopover: () => void }) => ReactNode)
   ariaLabel: string
-  contentClassName?: string
+  surface?: 'default' | 'bare'
   onActivate?: () => void
 }
 
@@ -588,7 +651,7 @@ function ComposerTokenHoverPopover({
   trigger,
   content,
   ariaLabel,
-  contentClassName,
+  surface = 'default',
   onActivate
 }: ComposerTokenHoverPopoverProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -766,10 +829,15 @@ function ComposerTokenHoverPopover({
       <PopoverTrigger asChild>{tokenElement}</PopoverTrigger>
       <PopoverContent
         ref={contentRef}
+        surface={surface}
         side="top"
         align="start"
         sideOffset={8}
-        className={cn('w-fit max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl p-0 shadow-xl', contentClassName)}
+        className={
+          surface === 'bare'
+            ? 'w-fit max-w-[calc(100vw-24px)] overflow-visible'
+            : 'w-fit max-w-[calc(100vw-24px)] overflow-hidden p-0'
+        }
         onMouseEnter={openPointerPopover}
         onMouseLeave={scheduleClosePopover}
         onFocus={clearCloseTimer}
@@ -820,7 +888,7 @@ const ComposerTokenActivationTrigger = function ComposerTokenActivationTrigger({
     <span
       {...triggerProps}
       ref={ref}
-      className={cn('inline align-baseline outline-none', triggerProps.className)}
+      className={cn('group inline align-baseline outline-none', triggerProps.className)}
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
@@ -842,6 +910,7 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     token,
     tooltipActions
   } = props
+  const { i18n } = useTranslation()
   const tokenFile = isComposerAttachment(token.payload) ? token.payload : undefined
   const previewFileType = readOnlyFilePreview?.mediaType?.startsWith('image/') ? FILE_TYPE.IMAGE : undefined
   const file = readOnlyFilePreview
@@ -930,8 +999,6 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       className={cn(
         composerChipClassName,
         'rounded-md font-normal',
-        (readOnly || canOpenFilePreview) &&
-          'focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
         (canOpenFilePreview || readOnlyFilePreviewActivation) && 'cursor-pointer',
         props.selected && 'ring-1 ring-border-selected ring-inset',
         props.className
@@ -940,8 +1007,10 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       data-composer-token-kind={token.kind}
       data-file-token-variant={presentation.variant}
       role={tokenIsDirectPreviewButton ? 'button' : undefined}
-      tabIndex={tokenIsDirectPreviewButton ? 0 : undefined}
-      aria-label={tokenIsDirectPreviewButton ? accessibleTitle : undefined}
+      tabIndex={tokenIsDirectPreviewButton || (readOnly && !readOnlyFilePreviewActivation) ? 0 : undefined}
+      aria-label={
+        tokenIsDirectPreviewButton || (readOnly && !readOnlyFilePreviewActivation) ? accessibleTitle : undefined
+      }
       onClick={tokenIsDirectPreviewButton ? handleFilePreviewClick : undefined}
       onKeyDown={tokenIsDirectPreviewButton ? handleFilePreviewKeyDown : undefined}
       onMouseDown={props.onMouseDown}>
@@ -967,35 +1036,28 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       chipElement
     )
 
+  const sizeLabel =
+    typeof file?.size === 'number'
+      ? formatAttachmentFileSize(file.size, i18n?.resolvedLanguage ?? i18n?.language)
+      : undefined
   if (pathTooltipPath && shouldShowPathTooltip) {
-    const sizeLabel = typeof file?.size === 'number' ? formatFileSize(file.size) : undefined
-    const tooltipContent = <TokenPathTooltipContent path={pathTooltipPath} sizeLabel={sizeLabel} />
-
     return (
-      <NormalTooltip
-        content={tooltipContent}
-        side="top"
-        sideOffset={6}
-        delayDuration={TOKEN_TOOLTIP_DELAY_MS}
+      <TokenPathTooltip
+        path={pathTooltipPath}
+        sizeLabel={sizeLabel}
         triggerProps={readOnly ? { tabIndex: 0, 'aria-label': accessibleTitle } : undefined}>
         {activatedChipElement}
-      </NormalTooltip>
+      </TokenPathTooltip>
     )
   }
 
   if (readOnly && !shouldShowPopover) {
-    const sizeLabel = typeof file?.size === 'number' ? formatFileSize(file.size) : undefined
     const detail = [presentation.typeLabel, sizeLabel].filter(Boolean).join(' · ')
 
     return (
-      <NormalTooltip
-        content={<TokenPathTooltipContent path={label} sizeLabel={detail} />}
-        side="top"
-        sideOffset={6}
-        delayDuration={TOKEN_TOOLTIP_DELAY_MS}
-        triggerProps={{ tabIndex: 0, 'aria-label': accessibleTitle }}>
+      <TokenPathTooltip path={label} sizeLabel={detail} triggerProps={{ tabIndex: 0, 'aria-label': accessibleTitle }}>
         {activatedChipElement}
-      </NormalTooltip>
+      </TokenPathTooltip>
     )
   }
 
@@ -1005,7 +1067,7 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     <ComposerTokenHoverPopover
       trigger={chipElement}
       ariaLabel={accessibleTitle}
-      contentClassName={presentation.previewUrl ? 'rounded-lg border-0 bg-transparent' : undefined}
+      surface={presentation.previewUrl ? 'bare' : 'default'}
       onActivate={
         readOnlyFilePreviewActivation ??
         (canOpenFilePreview ? openFilePreview : presentation.previewUrl ? openImagePreview : undefined)
@@ -1030,13 +1092,7 @@ export function FolderComposerToken(props: ComposerTokenProps) {
 
   const chipElement = (
     <span
-      className={cn(
-        composerChipClassName,
-        props.readOnly &&
-          'focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-        props.selected && 'ring-1 ring-border-selected ring-inset',
-        props.className
-      )}
+      className={cn(composerChipClassName, props.selected && 'ring-1 ring-border-selected ring-inset', props.className)}
       title={path ? undefined : title}
       data-composer-token-kind={props.token.kind}
       onMouseDown={props.onMouseDown}>
@@ -1087,15 +1143,72 @@ export function KnowledgeComposerToken(props: ComposerTokenProps) {
 }
 
 export function ReferenceComposerToken(props: ComposerTokenProps) {
+  const lineCommentTarget = parseLineCommentTokenTarget(props.token)
+  const locateFileRange =
+    lineCommentTarget && props.onLocateFileRange
+      ? () =>
+          props.onLocateFileRange?.(lineCommentTarget.path, {
+            line: lineCommentTarget.startLine,
+            endLine: lineCommentTarget.endLine
+          })
+      : undefined
   return renderActiveComposerTokenElement({
     ...props,
-    icon: tokenIconByKind.reference
+    icon: tokenIconByKind.reference,
+    className: cn(locateFileRange && 'cursor-pointer hover:underline focus-visible:underline', props.className),
+    interactionProps: locateFileRange
+      ? {
+          role: 'link',
+          tabIndex: 0,
+          'aria-label': props.token.label,
+          onClick: (event) => {
+            stopTokenActionEvent(event)
+            locateFileRange()
+          },
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            locateFileRange()
+          }
+        }
+      : undefined
   })
 }
 
 export function QuoteComposerToken(props: ComposerTokenProps) {
   const quoteTooltipContent = getQuoteTooltipContent(props.token.description, props.token.promptText)
-  const tokenElement = renderActiveComposerTokenElement({ ...props, icon: tokenIconByKind.quote })
+  const quotePreview = normalizeInlineTokenPreview(quoteTooltipContent)
+  const { t } = useTranslation()
+  const sourceMessageId = props.token.sourceMessageId
+  const locateQuote = () => void EventEmitter.emit(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, sourceMessageId)
+  const tokenElement = renderActiveComposerTokenElement({
+    ...props,
+    icon: tokenIconByKind.quote,
+    className: cn(sourceMessageId && 'cursor-pointer hover:underline focus-visible:underline', props.className),
+    children: quotePreview ? (
+      <span className="min-w-0 truncate" data-composer-token-preview="quote">
+        {quotePreview}
+      </span>
+    ) : undefined,
+    interactionProps: sourceMessageId
+      ? {
+          role: 'link',
+          tabIndex: 0,
+          'aria-label': t('chat.input.locate_editing_message'),
+          onClick: (event) => {
+            stopTokenActionEvent(event)
+            locateQuote()
+          },
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            locateQuote()
+          }
+        }
+      : undefined
+  })
 
   if (!quoteTooltipContent) return tokenElement
 
@@ -1107,7 +1220,92 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
       delayDuration={300}
       showArrow={false}
       contentProps={{ className: QUOTE_TOOLTIP_CONTENT_CLASS_NAME }}
-      triggerProps={props.readOnly ? { tabIndex: 0, 'aria-label': props.token.label } : undefined}>
+      triggerProps={props.readOnly && !sourceMessageId ? { tabIndex: 0, 'aria-label': props.token.label } : undefined}>
+      {tokenElement}
+    </NormalTooltip>
+  )
+}
+
+function ReplyTokenPreviewContent({ quote, reply }: { quote: string; reply: string }) {
+  return (
+    <div className="flex flex-col gap-2 text-left" data-reply-token-preview="">
+      <blockquote className="line-clamp-3 whitespace-pre-wrap break-words rounded-e-md border-primary border-s-2 bg-muted px-3 py-2 text-muted-foreground text-sm">
+        {quote}
+      </blockquote>
+      {reply && <div className={QUOTE_TOOLTIP_BODY_CLASS_NAME}>{reply}</div>}
+    </div>
+  )
+}
+
+const REPLY_PREVIEW_TOOLTIP_CLASS_NAME =
+  'w-fit max-w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-border-subtle bg-popover p-3 text-popover-foreground text-sm shadow-lg dark:bg-popover dark:text-popover-foreground'
+
+export function ReplyComposerToken(props: ComposerTokenProps) {
+  const preview = parseReplyTokenPromptText(props.token.description, props.token.promptText)
+  const replyPreview = normalizeInlineTokenPreview(preview?.reply)
+  const { t } = useTranslation()
+  const sourceMessageId = props.token.sourceMessageId
+  const editable = !props.readOnly && Boolean(props.onEdit)
+  const locateQuote = () => void EventEmitter.emit(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, sourceMessageId)
+  const tokenElement = renderActiveComposerTokenElement({
+    ...props,
+    icon: tokenIconByKind.reply,
+    className: cn(
+      (editable || Boolean(props.readOnly && sourceMessageId)) &&
+        'cursor-pointer hover:underline focus-visible:underline',
+      props.className
+    ),
+    children: replyPreview ? (
+      <span className="min-w-0 truncate" data-composer-token-preview="reply">
+        {replyPreview}
+      </span>
+    ) : undefined,
+    interactionProps: editable
+      ? {
+          role: 'button',
+          tabIndex: 0,
+          'aria-label': t('chat.message.reply'),
+          onClick: (event) => {
+            stopTokenActionEvent(event)
+            props.onEdit?.()
+          },
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            props.onEdit?.()
+          }
+        }
+      : props.readOnly && sourceMessageId
+        ? {
+            role: 'link',
+            tabIndex: 0,
+            'aria-label': t('chat.input.locate_editing_message'),
+            onClick: (event) => {
+              stopTokenActionEvent(event)
+              locateQuote()
+            },
+            onKeyDown: (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              event.stopPropagation()
+              locateQuote()
+            }
+          }
+        : undefined
+  })
+
+  if (!preview) return tokenElement
+
+  return (
+    <NormalTooltip
+      content={<ReplyTokenPreviewContent quote={preview.quote} reply={preview.reply} />}
+      side="top"
+      sideOffset={6}
+      delayDuration={300}
+      showArrow={false}
+      contentProps={{ className: REPLY_PREVIEW_TOOLTIP_CLASS_NAME }}
+      triggerProps={props.readOnly && !sourceMessageId ? { tabIndex: 0, 'aria-label': props.token.label } : undefined}>
       {tokenElement}
     </NormalTooltip>
   )
@@ -1133,6 +1331,7 @@ export const composerInputTokenComponentByKind = {
   knowledge: KnowledgeComposerToken,
   reference: ReferenceComposerToken,
   quote: QuoteComposerToken,
+  reply: ReplyComposerToken,
   promptVariable: PromptVariableComposerToken,
   webviewAnnotation: WebviewAnnotationComposerToken,
   messagePart: MessagePartComposerToken

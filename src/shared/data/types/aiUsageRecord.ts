@@ -19,6 +19,10 @@ const FinitePositiveIntegerSchema = z.number().int().positive().refine(Number.is
 export const AiUsageRecordKindSchema = z.enum(['invocation', 'legacy-aggregate'])
 export type AiUsageRecordKind = z.infer<typeof AiUsageRecordKindSchema>
 
+/** Read-model record kind including unified non-gateway local agent turn summaries. */
+export const AiUsageRecordEntryKindSchema = z.enum(['invocation', 'legacy-aggregate', 'local-turn'])
+export type AiUsageRecordEntryKind = z.infer<typeof AiUsageRecordEntryKindSchema>
+
 export const AiUsageRecordMessageKindSchema = z.enum(['chat', 'agent-session'])
 export type AiUsageRecordMessageKind = z.infer<typeof AiUsageRecordMessageKindSchema>
 
@@ -69,6 +73,8 @@ export const AiUsagePricingSnapshotSchema = z.strictObject({
       unit: z.enum(['image', 'pixel'])
     })
     .optional(),
+  /** Set when the invocation ran on a free channel/quota, so computed public-list cost is informational only. */
+  isFreeQuota: z.boolean().optional(),
   capturedAt: z.iso.datetime()
 })
 export type AiUsagePricingSnapshot = z.infer<typeof AiUsagePricingSnapshotSchema>
@@ -118,8 +124,8 @@ export const AiUsageRecordEntrySchema = z.strictObject({
   id: z.uuidv7(),
   /** Stable per-request idempotency key (plain snapshot, NOT a FK) */
   requestId: z.string(),
-  recordKind: AiUsageRecordKindSchema,
-  requestCount: z.number().int().positive(),
+  recordKind: AiUsageRecordEntryKindSchema,
+  requestCount: z.number().int().nonnegative(),
   messageKind: AiUsageRecordMessageKindSchema.nullable(),
   messageId: z.string().nullable(),
   /** Provider id snapshot. Legacy aggregates may be unknown. */

@@ -7,11 +7,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { appStateTable } from '@data/db/schemas/appState'
 import { assistantTable } from '@data/db/schemas/assistant'
+import { preferenceTable } from '@data/db/schemas/preference'
 import { seeders } from '@data/db/seeding/seederRegistry'
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import type { ISeeder } from '@data/db/types'
 
 const BOOTSTRAP_MARKER_KEY = 'seedRunner:bootstrapCompleted'
+const EXTERNAL_SKILL_EXPORT_KEY = 'agent.skills.external_export.enabled'
 
 function createSeeder(overrides: Partial<ISeeder> = {}): ISeeder {
   return {
@@ -186,5 +188,110 @@ describe('SeedRunner', () => {
 
     const assistants = await dbh.db.select().from(assistantTable)
     expect(assistants).toHaveLength(1)
+  })
+
+  describe('sidebar shortcuts', () => {
+    const appShortcut = (resourceId: string) => ({
+      type: 'shortcut',
+      id: `sidebar-shortcut:core.app:${resourceId}`,
+      target: { kind: 'resource', locator: { providerId: 'core.app', resourceId } }
+    })
+    const readSidebar = () =>
+      dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, 'ui.sidebar_shortcut')).get()?.value
+
+    it('pins only the core apps on a fresh installation', () => {
+      new SeedRunner(dbh.db).runAll(seeders)
+      new SeedRunner(dbh.db).runAll(seeders)
+
+      expect(readSidebar()).toEqual(['agents', 'assistants', 'translate', 'paintings', 'marketplace'].map(appShortcut))
+    })
+
+    it('removes only Phone Remote from an upgraded sidebar, once', () => {
+      const kept = ['notes', 'scheduled_tasks', 'knowledge', 'marketplace', 'agents'].map(appShortcut)
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+        .run()
+      dbh.db
+        .insert(preferenceTable)
+        .values({
+          scope: 'default',
+          key: 'ui.sidebar_shortcut',
+          value: [...kept.slice(0, 2), appShortcut('phone_remote'), ...kept.slice(2)]
+        })
+        .run()
+
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(kept)
+
+      // A later re-pin survives restarts because the removal is journaled.
+      const repinned = [...kept, appShortcut('phone_remote')]
+      dbh.db
+        .update(preferenceTable)
+        .set({ value: repinned })
+        .where(eq(preferenceTable.key, 'ui.sidebar_shortcut'))
+        .run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(repinned)
+    })
+
+    it('appends only Extensions once to an upgraded sidebar that never had it', () => {
+      const stored = [appShortcut('notes'), appShortcut('agents')]
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+        .run()
+      dbh.db.insert(preferenceTable).values({ scope: 'default', key: 'ui.sidebar_shortcut', value: stored }).run()
+
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual([...stored, appShortcut('marketplace')])
+
+      dbh.db.update(preferenceTable).set({ value: stored }).where(eq(preferenceTable.key, 'ui.sidebar_shortcut')).run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(stored)
+    })
+  })
+
+  it('seeds a fresh database before DbService is available', () => {
+    const get = vi.mocked(application.get).getMockImplementation()!
+    vi.mocked(application.get).withImplementation(
+      (name) => {
+        if (name === 'DbService') throw new Error('DbService is not available during seeding')
+        return get(name)
+      },
+      () => {
+        expect(() => new SeedRunner(dbh.db).runAll(seeders)).not.toThrow()
+      }
+    )
+
+    const preference = dbh.db
+      .select()
+      .from(preferenceTable)
+      .where(eq(preferenceTable.key, EXTERNAL_SKILL_EXPORT_KEY))
+      .get()
+    expect(preference?.value).toBe(false)
+  })
+
+  it.each([
+    { saved: undefined, expected: false },
+    { saved: false, expected: false },
+    { saved: true, expected: true }
+  ])('uses $expected when upgrading an installation with export preference $saved', ({ saved, expected }) => {
+    dbh.db
+      .insert(appStateTable)
+      .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+      .run()
+    dbh.db.insert(preferenceTable).values({ scope: 'default', key: 'app.language', value: 'en-US' }).run()
+    if (saved !== undefined) {
+      dbh.db.insert(preferenceTable).values({ scope: 'default', key: EXTERNAL_SKILL_EXPORT_KEY, value: saved }).run()
+    }
+
+    const readExportPreference = () =>
+      dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, EXTERNAL_SKILL_EXPORT_KEY)).get()?.value
+
+    new SeedRunner(dbh.db).runAll(seeders)
+    expect(readExportPreference()).toBe(expected)
+    new SeedRunner(dbh.db).runAll(seeders)
+    expect(readExportPreference()).toBe(expected)
   })
 })

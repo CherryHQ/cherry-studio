@@ -1,5 +1,4 @@
 import type * as ChildProcess from 'node:child_process'
-import { createServer } from 'node:http'
 import { basename, join, normalize } from 'node:path'
 import { createContext as createVmContext, runInContext } from 'node:vm'
 
@@ -7,12 +6,12 @@ import { afterEach, vi } from 'vitest'
 
 import {
   assertOwnedAppIsolation,
-  captureCherryInAuthorizationUrl,
+  hasOwnedAppActiveTasks,
   inspectOwnedNotificationHistory,
   inspectOwnedWindowsByUrl,
   isOwnedGlobalShortcutRegistered,
   prepareOwnedWindowsNotifications,
-  sendCherryInCallbackToOwnedApp,
+  requestOwnedAppQuit,
   setOwnedMainWindowFocus
 } from '../debugBridge'
 import type { AppRecord } from '../lifecycle'
@@ -75,23 +74,15 @@ function ownedApp(platform: 'macos' | 'windows', listenerPid = 42_001): AppRecor
 }
 
 function mainInspector() {
-  const opened: string[] = []
-  const original = async (url: string) => {
-    opened.push(url)
-  }
-  const shell = { openExternal: original }
-  const context = createVmContext({ URL, process: { mainModule: { require: () => ({ shell }) } } })
+  const context = createVmContext({ URL, process: { mainModule: { require: () => ({}) } } })
   evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
     runInContext(expression, context)
   )
   vi.stubGlobal('fetch', async () =>
     Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
   )
-  return { shell, original, opened, context }
+  return { context }
 }
-
-const authorizationUrl = 'https://open.cherryin.ai/oauth2/auth?state=test-state'
-const callback = 'http://127.0.0.1:29873/oauth/callback?code=test-code&state=test-state'
 
 describe('owned application debug bridge', () => {
   it('registers only the SDK shortcut for the owned development executable', async () => {
@@ -205,7 +196,9 @@ describe('owned application debug bridge', () => {
                   applicationActive = true
                 }
               },
-              BrowserWindow: { getAllWindows: () => [secondary, main] }
+              BrowserWindow: {
+                getAllWindows: () => [{ webContents: { getURL: () => '' } }, secondary, main]
+              }
             })
           }
         }
@@ -249,36 +242,7 @@ describe('owned application debug bridge', () => {
     }
   )
 
-  it.each(['macos', 'windows'] as const)(
-    'captures main-process authorization and restores the browser opener on %s',
-    async (platform) => {
-      const record = ownedApp(platform)
-      const { shell, original, opened, context } = mainInspector()
-      const captured = await captureCherryInAuthorizationUrl(record, async () => {
-        await shell.openExternal('https://example.test')
-        await shell.openExternal(authorizationUrl)
-      })
-      expect(captured).toBe(authorizationUrl)
-      expect(opened).toEqual(['https://example.test'])
-      expect(shell.openExternal).toBe(original)
-      expect(context.__cherryRegressionOauth).toBeUndefined()
-    }
-  )
-
-  it('restores the browser opener when the authorization click fails', async () => {
-    const record = ownedApp('macos')
-    const { shell, original, context } = mainInspector()
-    await expect(
-      captureCherryInAuthorizationUrl(record, async () => {
-        throw new Error('Button unavailable')
-      })
-    ).rejects.toThrow('Button unavailable')
-    expect(shell.openExternal).toBe(original)
-    expect(context.__cherryRegressionOauth).toBeUndefined()
-  })
-
   it.each([
-    ['authorization capture', (record: AppRecord) => captureCherryInAuthorizationUrl(record, async () => {})],
     [
       'window inspection',
       (record: AppRecord) => inspectOwnedWindowsByUrl(record, 'file:///windows/selection/toolbar/index.html')
@@ -323,42 +287,120 @@ describe('owned application debug bridge', () => {
     }
   )
 
-  it('delivers the authorization code to the real HTTP listener without forwarding credentials', async () => {
-    const record = ownedApp('macos')
-    let received: { url?: string; cookie?: string; authorization?: string } | undefined
-    const server = createServer((request, response) => {
-      received = { url: request.url, cookie: request.headers.cookie, authorization: request.headers.authorization }
-      response.end('Signed in successfully')
-    })
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(29873, '127.0.0.1', resolve)
-    })
-    try {
-      await sendCherryInCallbackToOwnedApp(record, callback)
-      expect(received).toEqual({
-        url: '/oauth/callback?code=test-code&state=test-state',
-        cookie: undefined,
-        authorization: undefined
-      })
-    } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+  function productionApplication(
+    paths: Record<string, string>,
+    getService: (name: string) => unknown
+  ): Record<string, unknown> {
+    return {
+      get: getService,
+      getOptional: getService,
+      getExisting: getService,
+      getPath: (key: string) => paths[key],
+      isReady: () => true
     }
+  }
+
+  it('locates the Application singleton through its API when the production bundle mangles export names', async () => {
+    const record = ownedApp('macos')
+    const homeDirectory = join(process.cwd(), 'isolated-profile', 'home')
+    const services = { RuntimeActivityService: { hasActiveTasks: () => true } }
+    const application = productionApplication(
+      {
+        'sys.home': homeDirectory,
+        'sys.temp': join(homeDirectory, 'temp'),
+        'sys.appdata': join(homeDirectory, 'AppData')
+      },
+      (name) => services[name as keyof typeof services]
+    )
+    const exportsWithGetter: Record<string, unknown> = { __esModule: true }
+    Object.defineProperty(exportsWithGetter, 't', { enumerable: true, get: () => application })
+    const context = createVmContext({
+      URL,
+      process: {
+        env: { CLAUDE_CONFIG_DIR: join(homeDirectory, '.claude'), CODEX_HOME: join(homeDirectory, '.codex') },
+        mainModule: {
+          require: (name: string) =>
+            name === 'node:module'
+              ? { _cache: { '/out/main/Application-minified.js': { exports: exportsWithGetter } } }
+              : { app: { quit: () => {} } }
+        }
+      }
+    })
+    evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+      runInContext(expression, context)
+    )
+    vi.stubGlobal('fetch', async () =>
+      Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
+    )
+
+    await expect(assertOwnedAppIsolation(record, homeDirectory)).resolves.toBeUndefined()
+    await expect(hasOwnedAppActiveTasks(record)).resolves.toBe(true)
   })
 
-  it('rejects a callback listener owned by another process', async () => {
-    const record = ownedApp('macos', 99_999)
-    await expect(sendCherryInCallbackToOwnedApp(record, callback)).rejects.toThrow(
-      'does not own the OAuth callback listener'
+  it('requests quit through a minified Application instance once active tasks finish', async () => {
+    const record = ownedApp('windows')
+    let activeTasks = true
+    let quitCalled = false
+    const application = productionApplication({}, (name) =>
+      name === 'RuntimeActivityService' ? { hasActiveTasks: () => activeTasks } : undefined
+    )
+    const context = createVmContext({
+      URL,
+      Date,
+      setTimeout,
+      setImmediate,
+      process: {
+        mainModule: {
+          require: (name: string) =>
+            name === 'node:module'
+              ? { _cache: { '/out/main/Application-minified.js': { exports: { a: application } } } }
+              : {
+                  app: {
+                    quit: () => {
+                      quitCalled = true
+                    }
+                  }
+                }
+        }
+      }
+    })
+    evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+      runInContext(expression, context)
+    )
+    vi.stubGlobal('fetch', async () =>
+      Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
+    )
+    setTimeout(() => {
+      activeTasks = false
+    }, 50)
+
+    await requestOwnedAppQuit(record)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(quitCalled).toBe(true)
+  })
+
+  it('fails clearly when no cached module exposes the Application singleton', async () => {
+    const record = ownedApp('macos')
+    const context = createVmContext({
+      URL,
+      process: {
+        mainModule: {
+          require: (name: string) =>
+            name === 'node:module'
+              ? { _cache: { '/out/main/unrelated.js': { exports: { t: { unrelated: true } } } } }
+              : {}
+        }
+      }
+    })
+    evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+      runInContext(expression, context)
+    )
+    vi.stubGlobal('fetch', async () =>
+      Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
+    )
+
+    await expect(hasOwnedAppActiveTasks(record)).rejects.toThrow(
+      'Cherry Studio application instance is unavailable in the main process'
     )
   })
-
-  it.each(['http://127.0.0.1:29874/oauth/callback', 'https://example.test/oauth/callback'])(
-    'does not send the code to an unexpected destination: %s',
-    async (url) => {
-      await expect(sendCherryInCallbackToOwnedApp(ownedApp('macos'), `${url}?code=code&state=state`)).rejects.toThrow(
-        'invalid application callback'
-      )
-    }
-  )
 })

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -160,8 +161,8 @@ function BrowserImportContent({
 
   return (
     <>
-      <DialogHeader className="text-start">
-        <DialogTitle className="pe-6 leading-snug">{t('settings.browser.import')}</DialogTitle>
+      <DialogHeader>
+        <DialogTitle>{t('settings.browser.import')}</DialogTitle>
         <DialogDescription className="leading-relaxed">
           {t(
             result
@@ -273,32 +274,38 @@ function BrowserImportContent({
                   })}
                 </p>
                 <details className="group">
-                  <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-sm outline-none focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-sm focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
                     <ChevronRight aria-hidden="true" className="size-4 transition-transform group-open:rotate-90" />
                     {t('settings.browser.importOptions')}
                   </summary>
                   <div className="space-y-3 ps-5 pt-3">
                     {source.history && (
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id="browser-import-history"
-                          checked={history}
-                          disabled={busy}
-                          onCheckedChange={(value) => setHistory(value === true)}
-                        />
+                      <ControlRow
+                        as="div"
+                        control={
+                          <Checkbox
+                            id="browser-import-history"
+                            checked={history}
+                            disabled={busy}
+                            onCheckedChange={(value) => setHistory(value === true)}
+                          />
+                        }>
                         <Label htmlFor="browser-import-history">{t('settings.browser.history')}</Label>
-                      </div>
+                      </ControlRow>
                     )}
                     {source.cookies !== 'unavailable' && (
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id="browser-import-site"
-                          checked={siteData}
-                          disabled={busy}
-                          onCheckedChange={(value) => setSiteData(value === true)}
-                        />
+                      <ControlRow
+                        as="div"
+                        control={
+                          <Checkbox
+                            id="browser-import-site"
+                            checked={siteData}
+                            disabled={busy}
+                            onCheckedChange={(value) => setSiteData(value === true)}
+                          />
+                        }>
                         <Label htmlFor="browser-import-site">{t('settings.browser.site_data')}</Label>
-                      </div>
+                      </ControlRow>
                     )}
                   </div>
                 </details>

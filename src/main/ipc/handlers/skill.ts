@@ -2,11 +2,11 @@ import { shell } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { getMarketplaceSkill, listMarketplaceSkills } from '@main/ai/skills/cherrySkillMarketplace'
-import { SkillImportError } from '@main/ai/skills/SkillImportError'
-import { SkillRemoteUpdateError, skillService } from '@main/ai/skills/SkillService'
+import { skillService } from '@main/ai/skills/SkillService'
+import { listMarketplaceSkills } from '@main/features/plugins'
 import { t } from '@main/i18n'
 import { PluginError } from '@main/utils/markdownParser'
+import { SkillImportError, SkillRemoteUpdateError } from '@main/utils/skillErrors'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { skillRequestSchemas } from '@shared/ipc/schemas/skill'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -87,11 +87,20 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
     application.get('SkillSubscriptionService').install(sourceId, itemId),
   'skill.export': ({ skillId }) => skillService.exportArchive(skillId),
   'skill.marketplace.list': (input) => listMarketplaceSkills(input),
-  'skill.marketplace.detail': ({ id }) => getMarketplaceSkill(id, true),
-  'skill.marketplace.install': ({ id }) => skillService.installMarketplace(id),
+  'skill.marketplace.detail': ({ id }) => application.get('PluginManagerService').getMarketplaceSkillDetail(id),
+  'skill.marketplace.scan_repo': ({ repository, registry }) =>
+    application.get('PluginManagerService').scanSkillRepository(repository, registry),
+  'skill.marketplace.install_repo': ({ installSources }) =>
+    application.get('PluginManagerService').installRepositorySkills(installSources),
+  'skill.marketplace.install': ({ id, memberPaths }) =>
+    application.get('PluginManagerService').installMarketplaceSkill(id, memberPaths),
   'skill.install': ({ installSource }) =>
-    toSkillResult(() => skillService.install({ installSource }), 'Failed to install skill'),
-  'skill.uninstall': ({ skillId }) => toSkillResult(() => skillService.uninstall(skillId), 'Failed to uninstall skill'),
+    toSkillResult(
+      () => application.get('PluginManagerService').installRemoteSkill({ installSource }),
+      'Failed to install skill'
+    ),
+  'skill.uninstall': ({ skillId }) =>
+    toSkillResult(() => application.get('PluginManagerService').uninstallSkill(skillId), 'Failed to uninstall skill'),
   'skill.set_mirror_enabled': async ({ skillId, mirrorEnabled }) => {
     const updated = await skillService.setMirrorEnabled(skillId, mirrorEnabled)
     if (!updated) throw new Error(`Skill not found: ${skillId}`)
@@ -99,31 +108,36 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
   },
   'skill.install_from_zip': ({ zipFilePath }) =>
     toSkillResult(
-      () => skillService.installFromZip({ zipFilePath }),
+      () => application.get('PluginManagerService').installSkillFromZip({ zipFilePath }),
       'Failed to install skill from ZIP',
       (error) => describeLocalImportFailure(error, 'zip')
     ),
   'skill.install_from_directory': ({ directoryPath }) =>
     toSkillResult(
-      () => skillService.installFromDirectory({ directoryPath }),
+      () => application.get('PluginManagerService').installSkillFromDirectory({ directoryPath }),
       'Failed to install skill from directory',
       (error) => describeLocalImportFailure(error, 'directory')
     ),
+  'skill.list_for_agent': (query) => skillService.list(query),
   'skill.list_catalog': (query) => skillService.listCatalog(query),
   'skill.list_local': ({ workdir }) =>
     toSkillResult(() => skillService.listLocal(workdir), 'Failed to list local plugins'),
-  'skill.reconcile': ({ skillId }) => (skillId ? skillService.reconcileSkill(skillId) : skillService.reconcileSkills()),
-  'skill.remote.check': ({ skillId }) => skillService.checkRemoteUpdate(skillId),
+  'skill.reconcile': (input) => {
+    if ('externalExportsOnly' in input) return skillService.syncExternalExports()
+    return input.skillId ? skillService.reconcileSkill(input.skillId) : skillService.reconcileSkills()
+  },
+  'skill.remote.check': ({ skillId }) => application.get('PluginManagerService').checkLegacySkillRemoteUpdate(skillId),
   'skill.remote.apply': async (options) => {
     try {
-      return await skillService.applyRemoteUpdate(options)
+      return await application.get('PluginManagerService').applyLegacySkillRemoteUpdate(options)
     } catch (error) {
       if (error instanceof SkillRemoteUpdateError) throw new IpcError(error.code, error.message)
       throw error
     }
   },
   'skill.discover_system': () => skillService.discoverSystem(),
-  'skill.import_system': ({ directoryPath }) => skillService.importSystem({ directoryPath }),
+  'skill.import_system': ({ directoryPath }) =>
+    application.get('PluginManagerService').importSystemSkill({ directoryPath }),
   'skill.folder.open': async ({ skillId }, { senderId }) => {
     if (!senderId) throw new Error('Skill folders can only be opened from a managed window')
 
@@ -138,8 +152,12 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
     if (!skill) throw new Error(`Skill not found: ${skillId}`)
 
     const rootPath = AbsoluteFilePathSchema.parse(skillService.getInstalledSkillDirectory(skill))
-    return skill.source === 'builtin'
-      ? { rootPath, access: 'read_only', readOnlyReason: 'builtin' }
-      : { rootPath, access: 'read_write' }
+    if (skill.source === 'builtin') {
+      return { rootPath, access: 'read_only', readOnlyReason: 'builtin' }
+    }
+    if (skill.sourcePluginId || skill.source === 'plugin') {
+      return { rootPath, access: 'read_only', readOnlyReason: 'plugin' }
+    }
+    return { rootPath, access: 'read_write' }
   }
 }

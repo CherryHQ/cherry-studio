@@ -1,4 +1,5 @@
 import '@cherrystudio/ui/components/composites/markdown/styles'
+import '@renderer/assets/styles/vendor/katex.css'
 import type { Root } from 'mdast'
 import { memo, useId } from 'react'
 import type { Plugin } from 'unified'

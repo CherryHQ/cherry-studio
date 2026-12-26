@@ -32,15 +32,21 @@ const estimated = (tokens: number) => ({ tokens, precision: 'estimated' as const
 
 export function normalizeContextUsage(
   native: SDKControlGetContextUsageResponse,
-  contextWindow: number
+  contextWindow?: number,
+  outputReservation?: number
 ): ThreadContextUsage {
   const categories = native.categories
     .filter((row) => row.kind !== 'free' && row.kind !== 'buffer')
     .map((row) => {
-      const id = (row.id && keys[row.id] ? row.id : names[row.name]) ?? row.name
+      const id =
+        (row.id && Object.hasOwn(keys, row.id)
+          ? row.id
+          : Object.hasOwn(names, row.name)
+            ? names[row.name]
+            : undefined) ?? row.name
       return {
         id,
-        key: keys[id] ?? 'other',
+        key: Object.hasOwn(keys, id) ? keys[id] : 'other',
         label: row.name,
         occupancy: row.kind === 'deferred' || row.isDeferred ? ('deferred' as const) : ('included' as const),
         ...estimated(row.tokens)
@@ -86,6 +92,7 @@ export function normalizeContextUsage(
         JSON.stringify([
           native.model,
           contextWindow,
+          outputReservation,
           native.totalTokens,
           native.rawMaxTokens,
           native.autoCompactThreshold,
@@ -96,13 +103,17 @@ export function normalizeContextUsage(
         ])
       )
       .digest('hex'),
-    contextWindow,
+    ...(contextWindow === undefined ? {} : { contextWindow }),
     used: estimated(native.totalTokens),
     basis: 'current-context',
+    ...(outputReservation !== undefined && {
+      outputReservation: { tokens: outputReservation, precision: 'reported' as const }
+    }),
     ...(reserved && { reserved }),
     ...(reserved &&
-      contextWindow === native.rawMaxTokens && {
-        free: estimated(Math.max(0, contextWindow - native.totalTokens - reserved.tokens))
+      contextWindow !== undefined &&
+      (outputReservation !== undefined || contextWindow === native.rawMaxTokens) && {
+        free: estimated(Math.max(0, contextWindow - native.totalTokens - reserved.tokens - (outputReservation ?? 0)))
       }),
     breakdown: {
       coverage:

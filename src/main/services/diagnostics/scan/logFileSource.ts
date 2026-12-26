@@ -1,10 +1,12 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 
+import { compareLogFileNames, parseLogFileName } from '@main/core/logger/logFileName'
 import { openReadableFileSnapshot } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import { LOG_NAME, logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
+import { logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
 import type { DiagnosticTimeRange } from '../types'
 import type { ErrorLogScan, LogRecord, ScanLevel } from './types'
 
@@ -43,7 +45,10 @@ function serializeDetail(rest: Record<string, unknown>): { text: string; truncat
 
   fields.sort((left, right) => left.length - right.length)
   const text = `{${fields.join(',')}}`
-  return { text: text.slice(0, MAX_DETAIL_CHARS), truncated: text.length > MAX_DETAIL_CHARS }
+  return {
+    text: text.slice(0, clampSurrogateBoundary(text, MAX_DETAIL_CHARS)),
+    truncated: text.length > MAX_DETAIL_CHARS
+  }
 }
 
 /**
@@ -78,11 +83,13 @@ export function parseErrorLogLine(text: string): Omit<LogRecord, 'source'> | und
   return {
     timestampMs,
     level: value.level as ScanLevel,
-    message: value.message.slice(0, MAX_TEXT_CHARS),
+    message: value.message.slice(0, clampSurrogateBoundary(value.message, MAX_TEXT_CHARS)),
     ...(typeof value.module === 'string' && { module: value.module }),
     ...((value.process === 'main' || value.process === 'renderer') && { process: value.process }),
     ...(typeof value.window === 'string' && { window: value.window }),
-    ...(typeof value.stack === 'string' && { stack: value.stack.slice(0, MAX_TEXT_CHARS) }),
+    ...(typeof value.stack === 'string' && {
+      stack: value.stack.slice(0, clampSurrogateBoundary(value.stack, MAX_TEXT_CHARS))
+    }),
     ...(detail !== undefined && { detail: detail.text }),
     ...((value.message.length > MAX_TEXT_CHARS ||
       (typeof value.stack === 'string' && value.stack.length > MAX_TEXT_CHARS) ||
@@ -92,12 +99,6 @@ export function parseErrorLogLine(text: string): Omit<LogRecord, 'source'> | und
 
 function isInRange(timestampMs: number, range: DiagnosticTimeRange): boolean {
   return timestampMs >= range.fromMs && timestampMs <= range.toMs
-}
-
-/** `app-error.2026-08-20.log.2` splits into its date-ordered base and its numeric shard index. */
-function shardKey(fileName: string): readonly [string, number] {
-  const match = /^(.*\.log)\.(\d+)$/.exec(fileName)
-  return match ? [match[1], Number(match[2])] : [fileName, 0]
 }
 
 /**
@@ -135,21 +136,15 @@ export async function collectErrorLogRecords(
   signal?.throwIfAborted()
 
   const fileNames = entries
-    .filter(
-      (entry) =>
-        entry.isFile() &&
-        entry.name.startsWith('app-error.') &&
-        LOG_NAME.test(entry.name) &&
-        logMayOverlapRange(entry.name, range)
-    )
-    .map((entry) => entry.name)
-    // Rotation creates each shard with the next index, so read them in numeric order: a plain
-    // sort puts `.log.10` before `.log.2` and lets older shards evict newer records from the ring.
-    .sort((a, b) => {
-      const [baseA, shardA] = shardKey(a)
-      const [baseB, shardB] = shardKey(b)
-      return baseA === baseB ? shardA - shardB : baseA < baseB ? -1 : 1
+    .flatMap((entry) => {
+      const logFile = entry.isFile() ? parseLogFileName(entry.name) : undefined
+      return logFile?.family === 'app-error' && logMayOverlapRange(entry.name, range)
+        ? [{ name: entry.name, logFile }]
+        : []
     })
+    // Read shards in write order, so older shards cannot evict newer records from the ring.
+    .sort((a, b) => compareLogFileNames(a.logFile, b.logFile))
+    .map(({ name }) => name)
 
   for (const fileName of fileNames) {
     signal?.throwIfAborted()

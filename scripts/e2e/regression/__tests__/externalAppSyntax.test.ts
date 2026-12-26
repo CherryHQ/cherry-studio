@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { MAC_EXTERNAL_APP_SCRIPT } from '../externalAppMac'
 import { WINDOWS_EXTERNAL_APP_SCRIPT } from '../externalAppWindows'
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
 it.skipIf(process.platform !== 'darwin')('compiles the macOS cleanup adapter without launching applications', () => {
   const directory = mkdtempSync(join(tmpdir(), 'cherry-native-syntax-'))
   try {
@@ -19,6 +20,7 @@ it.skipIf(process.platform !== 'darwin')('compiles the macOS cleanup adapter wit
   }
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
 it.skipIf(process.platform !== 'win32')(
   'parses the Windows cleanup adapter without executing native operations',
   () => {

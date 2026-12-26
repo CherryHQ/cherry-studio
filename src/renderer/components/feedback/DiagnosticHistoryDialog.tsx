@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -17,6 +17,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
@@ -49,30 +50,38 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
 
   useDataChange(open ? '/diagnostic-reports' : [], () => void refetch())
 
-  const refreshPage = useCallback(async () => {
-    const reportIds = JSON.parse(reportIdsKey) as string[]
-    if (reportIds.length === 0) return
-    setRefreshing(true)
-    setRefreshError(false)
-    try {
-      const results = await Promise.allSettled(
-        reportIds.map((reportId) => ipcApi.request('diagnostics.report.refresh', { reportId }))
-      )
-      await refetch()
-      if (results.some((result) => result.status === 'rejected')) {
-        logger.warn('Some diagnostic status lookups failed')
-        setRefreshError(true)
-      }
-    } catch {
-      setRefreshError(true)
-    } finally {
-      setRefreshing(false)
-    }
-  }, [reportIdsKey, refetch])
-
   useEffect(() => {
-    if (open && hasReports) void refreshPage()
-  }, [open, hasReports, reportIdsKey, refreshPage])
+    let active = true
+
+    const refreshPage = async () => {
+      const reportIds = JSON.parse(reportIdsKey) as string[]
+      const shouldRefresh = open && reportIds.length > 0
+      setRefreshing(shouldRefresh)
+      setRefreshError(false)
+      if (!shouldRefresh) return
+
+      try {
+        const results = await Promise.allSettled(
+          reportIds.map((reportId) => ipcApi.request('diagnostics.report.refresh', { reportId }))
+        )
+        if (!active) return
+        await refetch()
+        if (active && results.some((result) => result.status === 'rejected')) {
+          logger.warn('Some diagnostic status lookups failed')
+          setRefreshError(true)
+        }
+      } catch {
+        if (active) setRefreshError(true)
+      } finally {
+        if (active) setRefreshing(false)
+      }
+    }
+    void refreshPage()
+
+    return () => {
+      active = false
+    }
+  }, [open, reportIdsKey, refetch])
 
   const openReport = async (url: string) => {
     try {
@@ -94,7 +103,7 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
       <DialogContent
         size="lg"
         aria-describedby={undefined}
-        className="grid max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
+        className="grid max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 [--dialog-close-top:0.8125rem]">
         <DialogHeader className="flex-row items-center gap-2 border-b border-border-subtle px-5 py-4 pr-12">
           <DialogTitle>{t('settings.about.feedback.history.title')}</DialogTitle>
         </DialogHeader>
@@ -116,14 +125,16 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
               <EmptyState title={t('settings.about.feedback.history.empty')} className="py-10" />
             ) : null}
             {hasReports ? (
-              <ul className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle">
+              // The clip margin lets a focused row's halo pass the list border and the row lifts above the next;
+              // end rows take the list's inner radius so their fill and halo follow its corners.
+              <ul className="divide-y divide-border-subtle overflow-clip rounded-lg border border-border-subtle [overflow-clip-margin:3px]">
                 {data?.items.map((report) => {
                   const url = diagnosticReportUrl(report.reportId)
                   return (
                     <Item
                       key={report.reportId}
                       asChild
-                      className="relative flex-col items-stretch gap-1.5 rounded-none border-0 p-3">
+                      className="relative flex-col items-stretch gap-1.5 rounded-none border-0 p-3 first:rounded-t-[calc(var(--radius-lg)-1px)] last:rounded-b-[calc(var(--radius-lg)-1px)] has-[:focus-visible]:z-10">
                       <li>
                         <Tooltip
                           asChild
@@ -135,7 +146,7 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
                           }>
                           <button
                             type="button"
-                            className="absolute inset-0 cursor-pointer outline-none hover:bg-accent/50 focus-visible:bg-accent"
+                            className="absolute inset-0 cursor-pointer rounded-[inherit] hover:bg-accent/50 focus-visible:bg-accent"
                             aria-label={`${t('settings.about.feedback.history.open')} ${report.reportId}`}
                             onClick={() => void openReport(url)}
                           />
@@ -151,11 +162,11 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
                           </Badge>
                         </div>
                         <div className="pointer-events-none relative flex min-w-0 items-center gap-1">
-                          <code
-                            title={report.reportId}
-                            className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-                            {report.reportId}
-                          </code>
+                          <OverflowTitle title={report.reportId}>
+                            <code className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+                              {report.reportId}
+                            </code>
+                          </OverflowTitle>
                           <div className="pointer-events-auto shrink-0">
                             <Button
                               asChild

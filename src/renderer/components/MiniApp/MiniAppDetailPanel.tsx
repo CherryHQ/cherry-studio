@@ -26,6 +26,7 @@ import MiniAppLogoAvatar from '@renderer/components/icons/MiniAppLogoAvatar'
 import { InstallConsentDialog } from '@renderer/components/MiniApp/InstallConsentDialog'
 import { PermissionChecklist } from '@renderer/components/MiniApp/PermissionChecklist'
 import { UpdateReviewDialog } from '@renderer/components/MiniApp/UpdateReviewDialog'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppAttentionFor } from '@renderer/hooks/useMiniAppAttention'
 import { useMiniAppInstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
@@ -299,12 +300,16 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
               {detail && <MiniAppLogoAvatar logo={detail.logo ?? detail.logoSrc} size={40} className="shrink-0" />}
               <div className="min-w-0">
                 {/* Both lines truncate; hover shows the whole thing — a 64-char name and a 120-char id are legal. */}
-                <Tooltip content={detail?.name ?? ''} fullWidthTrigger isDisabled={!detail}>
+                <OverflowTooltip
+                  content={detail?.name ?? ''}
+                  fullWidthTrigger
+                  classNames={{ placeholder: 'w-fit' }}
+                  isDisabled={!detail}>
                   <DialogTitle className="truncate">{detail?.name ?? t('common.loading')}</DialogTitle>
-                </Tooltip>
-                <Tooltip content={appId} fullWidthTrigger>
+                </OverflowTooltip>
+                <OverflowTooltip content={appId} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                   <div className="truncate font-normal text-muted-foreground text-xs">{appId}</div>
-                </Tooltip>
+                </OverflowTooltip>
               </div>
             </div>
             {/* In the pinned header, not the scrolling body: a refused action must stay in view. */}

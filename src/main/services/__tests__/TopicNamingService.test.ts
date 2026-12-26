@@ -84,6 +84,7 @@ const unnamedTranslations = [
   'locales/fr-fr',
   'locales/it-it',
   'locales/ja-jp',
+  'locales/pl-pl',
   'locales/pt-pt',
   'locales/ro-ro',
   'locales/ru-ru',
@@ -124,6 +125,27 @@ describe('TopicNamingService', () => {
     mockRenameInputs()
   })
 
+  it.each(['topic', 'agent'])('keeps %s auto naming on the local model that answered', async (kind) => {
+    const service = createService()
+    const answer = { role: 'assistant', parts: [{ type: 'text', text: 'Local response' }] } as never
+    const localModel = 'local-llm::qwen3.5-4b-q4_0' as const
+    if (kind === 'agent') {
+      mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name: '', model: localModel })
+      await service.maybeRenameAgentSession('agent-1', 'session-1', 'User request', answer)
+    } else {
+      mocks.getMessageById.mockReturnValue({
+        id: 'message-1',
+        role: 'user',
+        modelId: localModel,
+        data: { parts: [{ type: 'text', text: 'Hello there' }] }
+      })
+      await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', answer)
+    }
+    expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ uniqueModelId: localModel, utilityTask: true, reasoningEffort: 'none' })
+    )
+  })
+
   it('uses the quick assistant model for normal chat summary naming', async () => {
     await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
       role: 'assistant',
@@ -133,7 +155,9 @@ describe('TopicNamingService', () => {
     expect(mocks.generateText).toHaveBeenCalledWith(
       expect.objectContaining({
         conversation: { id: 'topic-1', topicId: 'topic-1' },
-        uniqueModelId: 'openai::gpt-4o-mini'
+        uniqueModelId: 'openai::gpt-4o-mini',
+        // Naming must keep working for a signed-out user on the built-in free model.
+        utilityTask: true
       })
     )
     // A naming request must never carry the assistant id — buildAgentParams would
@@ -145,6 +169,45 @@ describe('TopicNamingService', () => {
       isNameManuallyEdited: false
     })
     expect(mocks.broadcast).toHaveBeenCalledWith('ai.topic.auto_renamed', { topicId: 'topic-1' })
+  })
+
+  it.each(['topic', 'work'])('bounds the first exchange sent for automatic %s naming', async (kind) => {
+    const userPrefix = '计划'.repeat(1000)
+    const assistantPrefix = 'Answer. '.repeat(249) + 'Answer.'
+    const userText = userPrefix + ' user tail'
+    const finalMessage = {
+      role: 'assistant',
+      parts: [{ type: 'text', text: assistantPrefix + '🎉 assistant tail' }]
+    } as const
+    const service = createService()
+
+    if (kind === 'topic') {
+      mocks.getMessageById.mockReturnValue({
+        id: 'message-1',
+        role: 'user',
+        data: {
+          parts: [
+            { type: 'text', text: userText },
+            { type: 'file', filename: 'plan.pdf' }
+          ]
+        }
+      })
+      await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', finalMessage as never)
+    } else {
+      mocks.getSession.mockReturnValue({
+        id: 'session-1',
+        agentId: 'agent-1',
+        name: 'common.unnamed',
+        isNameManuallyEdited: false
+      })
+      await service.maybeRenameAgentSession('agent-1', 'session-1', userText, finalMessage as never)
+    }
+
+    const request = mocks.generateText.mock.calls[0][0]
+    expect(JSON.parse(request.prompt)).toEqual([
+      { role: 'user', mainText: userPrefix, ...(kind === 'topic' ? { files: ['plan.pdf'] } : {}) },
+      { role: 'assistant', mainText: assistantPrefix }
+    ])
   })
 
   it('requests a title in the language selected in system settings', async () => {
@@ -276,6 +339,31 @@ describe('TopicNamingService', () => {
       name: 'Generated Title',
       isNameManuallyEdited: false
     })
+  })
+
+  it.each(['agent:main:acp-bridge:uuid', 'acp-bridge:uuid', '[Working directory: ~/project…'])(
+    'replaces technical titles without overriding manual names: %s',
+    (name) => {
+      mocks.getAgent.mockReturnValue({ localRuntime: { presetId: 'openclaw' } })
+      for (const manual of [false, true]) {
+        mocks.updateSession.mockClear()
+        mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name, isNameManuallyEdited: manual })
+        createService().maybeRenameAgentSessionFromFirstUserMessage('session-1', 'Explain this project')
+        if (manual) expect(mocks.updateSession).not.toHaveBeenCalled()
+        else
+          expect(mocks.updateSession).toHaveBeenCalledWith('session-1', {
+            name: 'Explain this project',
+            isNameManuallyEdited: false
+          })
+      }
+    }
+  )
+
+  it('preserves an ACP title from a custom agent even when it looks like an OpenClaw bridge title', () => {
+    mocks.getAgent.mockReturnValue({ localRuntime: { executableOverride: '/custom/acp' } })
+    mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name: 'acp-bridge:my-task' })
+    createService().maybeRenameAgentSessionFromFirstUserMessage('session-1', 'Inspect the workspace')
+    expect(mocks.updateSession).not.toHaveBeenCalled()
   })
 
   it('renames default unnamed agent sessions from the first user message without generating a summary', async () => {

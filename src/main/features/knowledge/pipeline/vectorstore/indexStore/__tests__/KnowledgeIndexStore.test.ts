@@ -708,4 +708,29 @@ describe('KnowledgeIndexStore', () => {
       expect(store.readMaterialContent('nope')).toBeNull()
     })
   })
+
+  it('excludes unreferenced orphan embeddings before applying top-K vector search limit', () => {
+    // Live unit has distance > 0 from query [1, 0, 0]; orphaned embeddings have distance 0.
+    store.rebuildMaterial('live', {
+      ...buildInput('live semantic content', [[0, 21]], 'live.md'),
+      embeddings: [{ embeddingTextHash: hashEmbeddingText('live semantic content'), vector: [0.8, 0.6, 0] }]
+    })
+    store.rebuildMaterial('deleted-1', {
+      ...buildInput('orphan match one', [[0, 16]], 'd1.md'),
+      embeddings: [{ embeddingTextHash: hashEmbeddingText('orphan match one'), vector: [1, 0, 0] }]
+    })
+    store.rebuildMaterial('deleted-2', {
+      ...buildInput('orphan match two', [[0, 16]], 'd2.md'),
+      embeddings: [{ embeddingTextHash: hashEmbeddingText('orphan match two'), vector: [1, 0, 0] }]
+    })
+
+    // Simulate the mid-deleteMaterials window: search_text/material removed, embeddings not yet GC'd.
+    driver.execute(
+      `DELETE FROM search_text WHERE target_id IN (SELECT unit_id FROM search_unit WHERE material_id IN ('deleted-1', 'deleted-2'))`
+    )
+    driver.execute(`DELETE FROM material WHERE material_id IN ('deleted-1', 'deleted-2')`)
+
+    const hits = store.search({ queryText: '', queryEmbedding: [1, 0, 0], mode: 'vector', topK: 1 })
+    expect(hits.map((h) => h.materialId)).toEqual(['live'])
+  })
 })

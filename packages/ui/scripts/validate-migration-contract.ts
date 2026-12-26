@@ -2,7 +2,16 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import ts from '@typescript/typescript6'
+import { type Node, ScriptKind } from '@typescript/native/ast'
+import {
+  isCallExpression,
+  isJsxText,
+  isNoSubstitutionTemplateLiteral,
+  isPropertyAccessExpression,
+  isStringLiteral,
+  isTemplateExpression
+} from '@typescript/native/ast/is'
+import { API } from '@typescript/native/sync'
 
 import { parseMigrationRegistry } from './migration-registry'
 import { CHERRY_PRODUCT_VARIABLE_TOKENS, RUNTIME_THEME_INPUT_TOKENS, SHADCN_VARIABLE_TOKENS } from './theme-contract'
@@ -69,24 +78,25 @@ async function loadSourceEntries(
   return nestedEntries.flat()
 }
 
-function findTypeScriptAdapterVariable(source: string, fileName: string): string | undefined {
-  const scriptKind = fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, scriptKind)
+function findTypeScriptAdapterVariable(api: API, source: string, fileName: string): string | undefined {
+  const scriptKind = fileName.endsWith('.tsx') ? ScriptKind.TSX : ScriptKind.TS
+  using parsed = api.createSourceFile(fileName, source, { scriptKind })
+  const sourceFile = parsed.sourceFile
   let adapterVariable: string | undefined
 
   const inspect = (value: string): void => {
     adapterVariable ??= value.match(TAILWIND_ADAPTER_VARIABLE_PATTERN)?.[0]
   }
 
-  const visit = (node: ts.Node): void => {
+  const visit = (node: Node): void => {
     if (adapterVariable) return
 
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isJsxText(node)) {
+    if (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node) || isJsxText(node)) {
       inspect(node.text)
       return
     }
 
-    if (ts.isTemplateExpression(node)) {
+    if (isTemplateExpression(node)) {
       inspect(node.head.text)
       for (const span of node.templateSpans) {
         visit(span.expression)
@@ -96,34 +106,35 @@ function findTypeScriptAdapterVariable(source: string, fileName: string): string
       return
     }
 
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
 
   visit(sourceFile)
   return adapterVariable
 }
 
-function findTypeScriptDisallowedThemeWrite(source: string, fileName: string): string | undefined {
+function findTypeScriptDisallowedThemeWrite(api: API, source: string, fileName: string): string | undefined {
   if (!source.includes('setProperty')) return undefined
 
-  const scriptKind = fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, scriptKind)
+  const scriptKind = fileName.endsWith('.tsx') ? ScriptKind.TSX : ScriptKind.TS
+  using parsed = api.createSourceFile(fileName, source, { scriptKind })
+  const sourceFile = parsed.sourceFile
   let disallowedVariable: string | undefined
 
-  const visit = (node: ts.Node): void => {
+  const visit = (node: Node): void => {
     if (disallowedVariable) return
 
     if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
+      isCallExpression(node) &&
+      isPropertyAccessExpression(node.expression) &&
       node.expression.name.text === 'setProperty'
     ) {
       const [nameArgument] = node.arguments
       let variableName: string | undefined
 
-      if (nameArgument && (ts.isStringLiteral(nameArgument) || ts.isNoSubstitutionTemplateLiteral(nameArgument))) {
+      if (nameArgument && (isStringLiteral(nameArgument) || isNoSubstitutionTemplateLiteral(nameArgument))) {
         variableName = nameArgument.text
-      } else if (nameArgument && ts.isTemplateExpression(nameArgument)) {
+      } else if (nameArgument && isTemplateExpression(nameArgument)) {
         variableName = nameArgument.head.text.startsWith('--') ? `${nameArgument.head.text}*` : undefined
       }
 
@@ -138,7 +149,7 @@ function findTypeScriptDisallowedThemeWrite(source: string, fileName: string): s
       }
     }
 
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
 
   visit(sourceFile)
@@ -197,8 +208,11 @@ export function validateMigrationContractSources(sources: MigrationContractSourc
     }
   }
 
+  using api = new API()
   for (const [fileName, source] of Object.entries(sources.rendererTypeScriptSources)) {
-    const adapterVariable = source.includes('--color-') ? findTypeScriptAdapterVariable(source, fileName) : undefined
+    const adapterVariable = source.includes('--color-')
+      ? findTypeScriptAdapterVariable(api, source, fileName)
+      : undefined
 
     if (adapterVariable) {
       throw new Error(
@@ -206,7 +220,7 @@ export function validateMigrationContractSources(sources: MigrationContractSourc
       )
     }
 
-    const disallowedWrite = findTypeScriptDisallowedThemeWrite(source, fileName)
+    const disallowedWrite = findTypeScriptDisallowedThemeWrite(api, source, fileName)
     if (disallowedWrite) {
       throw new Error(
         `[theme-contract] renderer TypeScript source ${fileName} cannot write shared theme variable ${disallowedWrite}; use a registered --cs-theme-* input or an owner-local --app-* variable`

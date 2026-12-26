@@ -13,7 +13,9 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 /** A builtin server as declared in code; the `id` is assigned by the database on install. */
-export type McpServerPreset = Omit<McpServer, 'id' | 'name'> & { name: BuiltinMcpServerName }
+export type McpServerPreset = Omit<McpServer, 'id' | 'name' | 'createdAt' | 'updatedAt'> & {
+  name: BuiltinMcpServerName
+}
 
 /** Frozen because both the renderer catalog and the seeder read these objects live. */
 const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerPreset>[] =>
@@ -22,11 +24,92 @@ const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerP
       if (preset.env) Object.freeze(preset.env)
       if (preset.headers) Object.freeze(preset.headers)
       if (preset.args) Object.freeze(preset.args)
+      if (preset.toolSettings) {
+        Object.values(preset.toolSettings).forEach(Object.freeze)
+        Object.freeze(preset.toolSettings)
+      }
       return Object.freeze(preset)
     })
   )
 
+const requireApproval = (names: readonly string[]) =>
+  Object.fromEntries(names.map((name) => [name, { autoApprove: false }]))
 const filesystemManualApprovalTools = ['write', 'edit', 'delete'] as const
+
+// Require confirmation before spending EmpirioLabs credits, provisioning infrastructure, or mutating/deleting account resources.
+// Keep free read-only discovery and polling tools (such as list_models, get_model, list_jobs, get_job, get_account_usage) auto-approved.
+const empiriolabsManualApprovalTools = [
+  'chat',
+  'embeddings',
+  'rerank',
+  'decide',
+  'web_search',
+  'web_research',
+  'web_answer',
+  'analyze_image',
+  'detect_ai_text',
+  'transcribe_audio',
+  'read_document',
+  'run_agent_task',
+  'stop_agent_task',
+  'generate_image',
+  'edit_image',
+  'generate_video',
+  'compose_video',
+  'generate_3d',
+  'text_to_speech',
+  'generate_audio',
+  'delete_voice',
+  'remove_face_data',
+  'remove_verified_portrait',
+  'upload_batch_file',
+  'delete_batch_file',
+  'create_batch',
+  'cancel_batch',
+  'cancel_job',
+  'order_gpu_cluster',
+  'create_gpu_volume',
+  'delete_gpu_volume',
+  'deploy_gpu_instance',
+  'destroy_gpu_instance',
+  'create_gpu_ssh_key',
+  'delete_gpu_ssh_key',
+  'add_gpu_ssh_key',
+  'set_gpu_instance_ssh_keys',
+  'run_gpu_command',
+  'gpu_instance_action',
+  'set_gpu_instance_max_runtime',
+  'gpu_workload_send',
+  'create_hosted_agent',
+  'delete_hosted_agent',
+  'rename_hosted_agent',
+  'hosted_agent_action',
+  'message_hosted_agent',
+  'save_hosted_agent_integration',
+  'disconnect_hosted_agent_integration',
+  'set_hosted_agent_channel_behavior',
+  'set_hosted_agent_model',
+  'set_hosted_agent_access',
+  'add_hosted_agent_skill',
+  'remove_hosted_agent_skill',
+  'add_hosted_agent_mcp_connector',
+  'remove_hosted_agent_mcp_connector'
+] as const
+
+// Require confirmation before spending Kling credits or deleting assets. Keep read-only tools such as query_tasks available for polling.
+const klingManualApprovalTools = [
+  'text_to_image',
+  'image_to_image',
+  'text_to_video',
+  'image_to_video',
+  'omni_ref_video',
+  'motion_control',
+  'text_to_audio',
+  'audio_edit',
+  'draft_to_final_video',
+  'element_delete',
+  'voice_delete'
+] as const
 
 export const PRESET_MCP_SERVERS = freezePresets([
   {
@@ -52,6 +135,18 @@ export const PRESET_MCP_SERVERS = freezePresets([
     },
     shouldConfig: true,
     provider: 'QVeris',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.empiriolabs,
+    reference: 'https://docs.empiriolabs.ai/mcp',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.empiriolabs.ai/mcp',
+    headers: { APP: 'Cherry Studio' },
+    toolSettings: requireApproval(empiriolabsManualApprovalTools),
+    isActive: false,
+    provider: 'EmpirioLabs AI',
     installSource: 'builtin',
     isTrusted: true
   },
@@ -111,7 +206,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     name: BuiltinMcpServerNames.filesystem,
     type: 'inMemory',
     // An unconfigured server uses <userData>/Workspace; a platform-shaped path would bypass that fallback.
-    disabledAutoApproveTools: [...filesystemManualApprovalTools],
+    toolSettings: requireApproval(filesystemManualApprovalTools),
     shouldConfig: true,
     isActive: false,
     provider: 'CherryAI',
@@ -152,6 +247,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     isTrusted: true
   },
   {
+    name: BuiltinMcpServerNames.cloudbase,
+    reference: 'https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/mcp-tools',
+    type: 'streamableHttp',
+    baseUrl: 'https://tcb-api.cloud.tencent.com/mcp/v1',
+    headers: { APP: 'Cherry Studio' },
+    isActive: false,
+    provider: 'CloudBase',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
     name: BuiltinMcpServerNames.nowledgeMem,
     reference: 'https://mem.nowledge.co/',
     type: 'streamableHttp',
@@ -161,5 +267,35 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'Nowledge',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.kling,
+    reference: 'https://kling.ai/',
+    type: 'streamableHttp',
+    baseUrl: 'https://kling.ai/mcp/plugin',
+    toolSettings: requireApproval(klingManualApprovalTools),
+    isActive: false,
+    provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.klingCn,
+    reference: 'https://klingai.com/app/mcp/guide',
+    type: 'streamableHttp',
+    baseUrl: 'https://klingai.com/mcp/plugin',
+    toolSettings: requireApproval(klingManualApprovalTools),
+    isActive: false,
+    provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
+
+/** Presets that can run without user setup or a separately installed application. */
+export const FEATURED_MCP_PRESETS = PRESET_MCP_SERVERS.filter(
+  ({ name }) =>
+    name === BuiltinMcpServerNames.sequentialThinking ||
+    name === BuiltinMcpServerNames.fetch ||
+    name === BuiltinMcpServerNames.python
+)

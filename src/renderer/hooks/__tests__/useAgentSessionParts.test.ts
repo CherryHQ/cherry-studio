@@ -5,6 +5,7 @@ import { createElement, type ReactNode, startTransition, Suspense } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 const dataApiMocks = MockUseDataApi
 
@@ -14,6 +15,7 @@ vi.mock('../useConversationHistoryQuery', async () => ({
 }))
 
 const { toAgentSessionUIMessage, useAgentSessionParts } = await import('../useAgentSessionParts')
+const { toMessageListItem } = await import('@renderer/components/chat/messages/utils/messageListItem')
 
 function sessionMessageRow(id: string, sessionId = 'session-1'): AgentSessionMessageEntity {
   return {
@@ -26,7 +28,6 @@ function sessionMessageRow(id: string, sessionId = 'session-1'): AgentSessionMes
     modelId: null,
     messageSnapshot: null,
     stats: null,
-    runtimeResumeToken: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   }
@@ -97,7 +98,10 @@ describe('toAgentSessionUIMessage', () => {
       id: 'message-1',
       sessionId: 'session-1',
       role: 'assistant',
-      data: { parts: [{ type: 'text', text: 'from parts' }] },
+      data: {
+        parts: [{ type: 'text', text: 'from parts' }],
+        importedHistory: { source: 'deepseek', messageId: '2', status: 'FINISHED' }
+      },
       searchableText: 'from parts',
       status: 'success',
       modelId: 'anthropic::claude',
@@ -107,7 +111,7 @@ describe('toAgentSessionUIMessage', () => {
         model: { id: 'claude', name: 'Claude', provider: 'anthropic' }
       },
       stats: { totalTokens: 10 },
-      runtimeResumeToken: 'agent-session-1',
+      provenance: { source: 'codex', sourceOrder: 2 },
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
     } as AgentSessionMessageEntity
@@ -117,9 +121,11 @@ describe('toAgentSessionUIMessage', () => {
       role: 'assistant',
       parts: [{ type: 'text', text: 'from parts' }],
       metadata: {
+        importedHistory: { source: 'deepseek', messageId: '2', status: 'FINISHED' },
         createdAt: '2026-01-01T00:00:00.000Z',
         status: 'success',
         modelId: 'anthropic::claude',
+        provenance: { source: 'codex', sourceOrder: 2 },
         messageSnapshot: {
           id: 'ag1',
           name: 'Agent',
@@ -128,6 +134,22 @@ describe('toAgentSessionUIMessage', () => {
         stats: { totalTokens: 10 }
       }
     })
+  })
+})
+
+describe('toAgentSessionUIMessage scheduled run reports', () => {
+  // Catches a forked report copy losing its marker on the way from the row to the message list.
+  it('derives the report snapshot of a forked copy from its data part', () => {
+    const scheduledRunReport = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const row = sessionMessageRow('report-copy')
+    row.data = {
+      ...row.data,
+      parts: [createScheduledRunReportPart({ ...scheduledRunReport, report: 'PR #12 needs your review.' })]
+    }
+
+    const item = toMessageListItem(toAgentSessionUIMessage(row), { topicId: 'session-1' })
+
+    expect(item).toMatchObject({ delivery: undefined, scheduledRunReport })
   })
 })
 
@@ -143,16 +165,7 @@ describe('useAgentSessionParts', () => {
     const selected = { ...sessionMessageRow('selected-user'), siblings: ['old-user', 'selected-user'] }
     mockLiveAgentSessionParts([selected])
     const { result } = renderHook(() => useAgentSessionParts('session-1'))
-    await act(() =>
-      result.current.seedReservedMessages([
-        { id: 'off-path-reply', role: 'assistant', parts: [{ type: 'text', text: 'Late output' }] }
-      ])
-    )
-    await act(() =>
-      result.current.replaceMessageTail('old-user', [
-        { id: 'other-edit', role: 'user', parts: [{ type: 'text', text: 'Late edit acknowledgement' }] }
-      ])
-    )
+    await act(() => result.current.revalidate())
     expect(result.current.messages.map((message) => message.id)).toEqual(['selected-user'])
     expect(result.current.getMessageSiblings('selected-user')).toEqual({
       group: [{ id: 'old-user' }, { id: 'selected-user' }],
@@ -171,12 +184,7 @@ describe('useAgentSessionParts', () => {
       }
     ])
     const { result } = renderHook(() => useAgentSessionParts('session-1'))
-    await act(() =>
-      result.current.replaceMessageTail('edited-user', [
-        { id: 'new-user', role: 'user', parts: [{ type: 'text', text: 'Replacement' }] },
-        { id: 'new-answer', role: 'assistant', parts: [] }
-      ])
-    )
+    await act(() => result.current.revalidate())
     expect(result.current.messages.map((message) => message.id)).toEqual(['earlier-user', 'new-user', 'new-answer'])
     expect(result.current.messages[2].parts).toEqual([{ type: 'text', text: 'Already streaming' }])
   })
@@ -192,7 +200,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
     } as AgentSessionMessageEntity
@@ -227,7 +234,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:01.000Z'
     })
@@ -251,9 +257,9 @@ describe('useAgentSessionParts', () => {
         error: undefined,
         hasNext: false,
         loadNext: vi.fn(),
-        refresh: vi.fn(),
+        refresh: isSessionOne ? sessionOneMutate : sessionTwoMutate,
         reset: vi.fn(),
-        mutate: isSessionOne ? sessionOneMutate : sessionTwoMutate
+        mutate: vi.fn()
       }
     })
 
@@ -287,7 +293,6 @@ describe('useAgentSessionParts', () => {
       modelId: null,
       messageSnapshot: null,
       stats: null,
-      runtimeResumeToken: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z'
     } as AgentSessionMessageEntity

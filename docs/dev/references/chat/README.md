@@ -1,6 +1,8 @@
 ---
-description: Current chat-domain map covering shared renderer modules, page-owned adapters, rich clipboard, the message tree, and ordinary-chat context handling
+description: Chat domain contract — shared renderer modules, message tree, conversation sorting, composer modes, ordinary-chat context invariants, and navigation
 sources:
+  - packages/aiCore/src/contextOverflow.ts
+  - packages/aiCore/src/core/context
   - src/renderer/components/chat
   - src/renderer/components/composer
   - src/renderer/pages/home/messages
@@ -9,6 +11,7 @@ sources:
   - scripts/data-classify/data/target-key-definitions.json
   - src/shared/data/preference/preferenceSchemas.ts
   - src/shared/data/types/contextSettings.ts
+  - src/shared/utils/contextSettings.ts
   - src/shared/data/types/assistant.ts
   - src/shared/data/types/model.ts
   - src/main/ai/constants.ts
@@ -16,6 +19,7 @@ sources:
   - src/main/ai/streamManager/context/PersistentChatContextProvider.ts
   - src/main/ai/runtime/aiSdk/params/features/contextBuild.ts
   - src/main/ai/runtime/aiSdk/params/features/inLoopCompaction.ts
+  - src/main/ai/runtime/aiSdk/params/features/contextOverflowRecovery.ts
   - src/main/ai/streamManager/persistence/trimToolOutputs.ts
   - src/main/ai/messages/attachmentBudget.ts
   - src/main/ai/messages/attachmentRouting.ts
@@ -28,159 +32,49 @@ sources:
 
 # Chat Reference
 
-The chat domain spans reusable renderer modules, page-owned adapters, composer UI,
-and the main-process message tree. There is no root
-`@renderer/components/chat` barrel or generic `components/chat/adapters/`
-directory; consumers import from the module that owns the capability.
+English | [中文](README.zh.md)
 
-## Current ownership
+The **Chat** domain spans reusable renderer conversation modules, page-owned projections, the composer surface, SQLite topic message trees, conversation sorting, and ordinary persisted chat context budgets.
 
-| Path | Responsibility |
-|---|---|
-| `src/renderer/components/chat/messages/` | Shared message-list contracts, rendering, actions, tools, markdown, streaming, and list behavior |
-| `src/renderer/components/chat/actions/` | Generic action descriptors/registry plus current topic and session action sets |
-| `src/renderer/components/chat/{resourceList,shell,panes,flow}/` | Shared resource navigation, conversation shell, auxiliary panes, and topic-tree visualization |
-| `src/renderer/components/composer/` | Shared composer surface and its Chat/Agent variants |
-| `src/renderer/pages/{home,agents}/messages/` | Page-owned projections from business state into the shared message-list contract |
-| `src/main/data/services/MessageService.ts` | SQLite-backed topic-message tree operations and invariants |
+## Ownership & ACL
 
-The repository previously carried target-architecture documents for a generic
-adapter layer and root package barrel. Those APIs did not land; the current
-reference set documents implemented behavior only.
+- **Shared chat renderer (`src/renderer/components/chat/`)**: `messages/` owns shared message-list contracts, rendering, tools, markdown, and streaming; `actions/` owns action descriptors and topic/session action sets; `{resourceList,shell,panes,flow}/` own navigation, conversation shell, auxiliary panes, and topic-tree visualization. Consumers import directly from the owning module — there is no root `@renderer/components/chat` barrel.
+- **Composer (`src/renderer/components/composer/`)**: Owns the shared composer surface, Chat/Agent variants, private rich clipboard tokens, Agent Plan/Goal controls, slash-command completion, and next-prompt suggestion display.
+- **Page projections (`src/renderer/pages/{home,agents}/messages/`)**: Own projections from business state into the shared message-list contract, including Home's `maxMessages` cut preview (`contextWindowBoundary.ts`) and error-toast `trimContext` handling.
+- **Message tree (`@ref src/main/data/services/MessageService.ts#MessageService`)**: Sole authority for SQLite topic-message adjacency-list trees, sibling groups, compaction markers, and delete semantics.
+- **Ordinary chat context (`src/main/ai/contextBuild/`, `PersistentChatContextProvider.ts`)**: Owns per-assistant/global context-setting resolution, token budgets, turn-start durable compaction, in-loop compaction, and overflow recovery for ordinary persisted chats. Agent sessions resolve context separately.
 
-## Agent mode controls
+## Domain model
 
-The Agent composer exposes Plan as an independent Quick Panel toggle on harnesses
-that support it. Shift+Tab switches ordinary/Plan without changing the draft;
-open-panel and prompt-variable navigation take priority. Plan is absent from the
-composer's Permission Mode submenu. The toggle still saves the native Agent
-permission mode (`plan` or `default`).
+- **Message tree & context boundaries**: Topics store messages as an adjacency list under a virtual root (`MessageService`). Inserting a synthetic context-boundary marker excludes the marker and everything earlier on requests anchored after it without deleting visible history.
+- **Ordinary chat context budget**: Six global preferences (`chat.context_settings.*`) merge field-by-field with assistant overrides in `resolveContextSettings.ts`. With a valid `contextWindow`, `resolveInputRoom.ts` computes `inputRoom = max(contextWindow - outputReservation, floor(contextWindow * 0.2))`, `trigger = floor(inputRoom * thresholdPercent / 100)`, and `keptRecentBudget = floor(trigger * 0.375)`. Unknown or non-positive windows skip window-derived compaction with no hidden default.
+- **Agent composer controls & suggestions**: Plan is an independent Quick Panel toggle (`Shift+Tab`, native `plan`/`default` permission mode) absent from the Permission Mode submenu; Goal prefixes `/goal` without auto-sending; slash completion inserts removable Skill tokens for runtime-declared skills. Muted next-prompt suggestions (`agent.input.suggestions.enabled`) fill the draft on Tab/forward arrow without writing to session history.
 
-Goal is selected separately in the Quick Panel through the existing native
-`/goal` command. Selection prefixes the draft once and leaves submission to the
-user. Pi and Durable provide a static command entry; Claude uses its live SDK
-catalog. Draft keywords and the input placeholder do not suggest modes.
+### Conversation list sorting
 
-## Ordinary persisted chat context
+Chat and Agent conversation lists save independent Group by and Sort by choices (`Last updated`, `Date created`, `Name`, or `Manually`) applied within each group while pinned rows keep pin order. `Last updated` uses `lastActivityAt` so renames never shift order; `Name` uses locale-aware ICU/CLDR collation sorted in the main process before page hydration so pagination stays consistent without a native SQLite ICU extension. See [Conversation Sorting, Composer Modes, and Ordinary Chat Context](./conversation-and-context.md#conversation-list-sorting) for full rules and first-upgrade inference.
 
-These settings, budgets, and recovery paths apply to ordinary persisted chat
-topics. Agent/Work sessions resolve context differently and are out of scope.
+## Invariants
 
-### Defaults and overrides
+- `INV-CHAT-01` — Topic messages form a SQLite-backed adjacency-list tree under a virtual root with consistent sibling groups, branch integrity, and compaction/delete semantics owned by `MessageService`. (Enforced by: `src/main/data/services/__tests__/MessageService.test.ts`, `src/main/data/services/__tests__/MessageService.compaction.test.ts`)
+- `INV-CHAT-02` — Conversation list sorting applies the selected order in the main process before cursor pagination, using shared ICU/CLDR collation for names while preserving pin order and isolating `lastActivityAt` from renames. (Enforced by: `src/main/data/services/__tests__/conversationListSort.test.ts`, `src/shared/utils/__tests__/nameOrdering.test.ts`)
+- `INV-CHAT-03` — `max_messages` windowing shares `src/shared/utils/contextSettings.ts` across main and Home UI, extending backward so a cut never opens on an assistant reply and treating malformed limits as unlimited. (Enforced by: `src/shared/utils/__tests__/maxMessagesWindow.test.ts`, `src/renderer/pages/home/messages/__tests__/contextWindowBoundary.test.ts`)
+- `INV-CHAT-04` — Ordinary chat input-room budgeting (`resolveInputRoom`) subtracts only declared output reservations and floors remaining room to at least 20% of `contextWindow`; unknown or non-positive windows skip window-derived compaction without inventing a hidden default. (Enforced by: `src/main/ai/contextBuild/__tests__/resolveInputRoom.test.ts`, `src/main/ai/streamManager/context/__tests__/PersistentChatContextProvider.compaction.test.ts`)
+- `INV-CHAT-05` — Context-length overflow recovery compacts once and retries only the failed model step before output commitment without replaying completed tool calls, failing open to the error surface instead of looping indefinitely. (Enforced by: `src/main/ai/runtime/aiSdk/params/features/__tests__/contextOverflowRecovery.test.ts`, `src/main/ai/streamManager/context/__tests__/PersistentChatContextProvider.overflow.test.ts`)
 
-The six global preferences are defined in
-`scripts/data-classify/data/target-key-definitions.json`; generated runtime defaults
-live in `src/shared/data/preference/preferenceSchemas.ts`.
+## Deprecated & Anti-patterns
 
-| Preference | Default | Effect |
-|---|---|---|
-| `chat.context_settings.enabled` | `true` | Master toggle for the context-build layer |
-| `chat.context_settings.truncate_threshold` | `50000` characters | Size above which eligible oversized tool-output text or codec fields are offloaded into stored-output references; outputs with an exemption, or an offload that fails, keep their full content |
-| `chat.context_settings.max_messages` | `null` (unlimited) | Selects the last N message rows, extending backward when the drop point would not begin on a user message, so the served history can exceed N |
-| `chat.context_settings.compress.enabled` | `true` | Enables history compression when the context budget is exceeded |
-| `chat.context_settings.compress.model_id` | `null` | Uses the current request model; a blank string also means no explicit pick, not a disabled compressor |
-| `chat.context_settings.compress.threshold_percent` | `80` | Percentage of available input room used as the compaction trigger |
+- **No root chat barrel or generic `components/chat/adapters/` layer**: Historical target-architecture proposals did not land; import from the owning module under `components/chat/` or `pages/{home,agents}/messages/`.
+- **No renderer-only list sorting**: Sorting only hydrated pages hides true first results across paginated slices; always sort in the main process before pagination.
+- **No hidden default `contextWindow` or `maxInputTokens` budget input**: `model.maxInputTokens` does not establish a compaction budget, and unknown windows must skip window-derived compaction rather than assuming a default.
+- **Do not retry a failed assistant reply to apply a new context boundary**: Retrying rebuilds history from the failed message's parent anchor (pre-boundary); send a new message after inserting the boundary instead.
 
-Per-assistant `contextSettings` overrides globals field by field in
-`resolveContextSettings.ts`. `maxMessages` merges by property presence: an explicit
-assistant `null` overrides a finite global limit. `thresholdPercent` is clamped
-at merge time. `max_messages` is independent of the master toggle: it bounds how
-much history is sent, not what happens on overflow.
-An assistant-level `compress.modelId` of `null` inherits the global selection instead of forcing the current request model.
+## Documentation map
 
-### Budget with a declared window
-
-With a valid model `contextWindow`, `resolveInputRoom.ts` and
-`PersistentChatContextProvider.ts` use token budgets:
-
-```text
-inputRoom = max(contextWindow - outputReservation, floor(contextWindow * 0.2))
-trigger = floor(inputRoom * thresholdPercent / 100)
-keptRecentBudget = floor(trigger * 0.375)
-```
-
-An unset `outputReservation` subtracts nothing, so `inputRoom = contextWindow`.
-Request construction resolves the requested output limit in this order: explicit call override,
-numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
-the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
-that never enabled it contributes no reservation. Turn-start durable compaction resolves the
-assistant and endpoint limits itself and uses the largest reservation across a multi-model send; the
-in-loop hook additionally sees the call override. Neither compaction path passes the custom output
-parameter.
-
-Compaction is attempted only when estimated history is **strictly greater** than
-`trigger`, with context building and compression enabled and a compression model
-resolved. The kept-recent fraction is `0.375` in `src/main/ai/constants.ts`.
-`model.maxInputTokens` is not an input to these formulas; filling it alone does not
-establish a compaction budget. Crossing the trigger does not guarantee that the
-request fits: if no earlier prefix can be folded, history is served as-is.
-
-Compaction can fail open. If the compression model cannot be resolved, the produced summary is
-empty, or summarization throws, the turn-start durable-compaction stage serves the marker-applied
-history unchanged. In the unresolved-model case, with context building and compression enabled and
-a known request-model window, request construction still installs the sliding-window fallback
-(`contextBuild.ts:142–145`); over-budget history may therefore lose its oldest turns before reaching
-the provider. An in-loop summarization failure stops further in-loop compaction for that request and
-lets it continue. A finite `max_messages` also short-circuits turn-start durable compaction: the window
-is computed over raw rows without applying existing compaction summaries, so the two settings do not
-compose, although the in-loop hook can still run.
-
-### Unknown model window
-
-`contextWindow` is optional: custom, v1-imported, and catalog-less model rows can
-omit it. `resolveContextWindow.ts` maps missing, non-finite, and non-positive
-values to `null`. Window-derived budgets then skip instead of computing a number.
-With the context-build layer enabled, the following behavior applies:
-
-| Protection | Behavior without a known window |
-|---|---|
-| Turn-start durable compaction | Skipped with a warning log when durable compaction is otherwise eligible and no selected model declares a valid `contextWindow` |
-| In-loop compaction | No compaction hook is installed for the request |
-| Window-relative in-flight tool-output truncation | Disabled; the absolute `truncate_threshold` character limit still applies |
-| Sliding-window fallback when no compression model resolves | Absent; it also requires a known window |
-| `max_messages` | Still applies, independently of the master toggle |
-| Persist-time tool-output trimming | Still applies at `truncate_threshold`; offloads individual oversized tool results, with per-tool exemptions and fail-open behaviour, so it is not a cap on total history |
-| Attachment budgeting | Falls back to a fixed per-file character cap for inlined text |
-
-There is no hidden default window. If no selected runtime model declares a valid window, that request
-has no window-derived compaction trigger, and it also runs without the in-loop hook. With unlimited
-`max_messages` and no applicable boundary, ordinary text history has no window-derived application cap
-and can grow until the endpoint rejects it.
-
-A custom row whose window field was left empty can still receive a window at read
-time from the bundled catalog when its API model id matches: `ModelService.ts`
-fills limit fields only while undefined. An empty field in the form does not by
-itself prove that no window is in effect.
-
-### Recovering from a context-length rejection
-
-`src/shared/utils/errorCategory.ts` maps provider-message patterns such as
-`context_length_exceeded`, `too many tokens`, `maximum context length`,
-`context window`, `prompt is too long`, and `input is too long` to `context_length`.
-The error toast offers one action for that category: `trimContext`, wired in
-`src/renderer/utils/errorToast.ts` and handled in `useChatRuntimeState.ts`.
-
-The action invokes `useChatWriteActions.ts` to insert a **context-boundary marker**
-as a synthetic user message, a child of the current active node. Earlier messages stay in the topic and remain visible. A request whose anchor path
-contains the boundary excludes the marker and everything before it before the rest
-of history processing runs, so the boundary shrinks the request without deleting
-earlier messages.
-
-The action is unavailable without an active node, while a boundary operation is
-already in progress, and while a turn is opening, streaming, awaiting approval, or
-persisting, or while history is loading. The general clear-context action
-removes the marker when the active node is already a boundary, rather than adding
-a second marker. The error-toast handler refuses to run on an existing boundary.
-
-**After establishing the boundary, send the question again.** Retrying the failed
-assistant message does not pick up the new boundary: `PersistentChatContextProvider.ts`
-rebuilds history from that message's parent anchor, so the retry re-sends the
-pre-boundary history (settings resolution and compaction do run again for it). This
-recovery path has no automatic retry and no one-click compaction.
-
-## Documents
-
-| Document | What it covers |
-|---|---|
-| [Composer Rich Clipboard](./composer-rich-clipboard.md) | Private clipboard format that preserves composer tokens across copy/paste, its restore rules, and ownership boundaries |
-| [Message Tree](./message-tree.md) | The topic message-tree model: adjacency list, virtual root, sibling groups, invariants, delete semantics, consumer contract |
+| Document | Scope |
+| --- | --- |
+| [Conversation Sorting, Composer Modes, and Ordinary Chat Context](./conversation-and-context.md) | Full sorting rules, Agent Plan/Goal/slash completion, next-prompt suggestions, context preferences, unknown-window matrix, and overflow recovery |
+| [Composer Rich Clipboard](./composer-rich-clipboard.md) | Private clipboard format preserving composer tokens across copy/paste, restore rules, and ownership boundaries |
+| [Message Tree](./message-tree.md) | Topic message-tree model: adjacency list, virtual root, sibling groups, invariants, delete semantics, and consumer contract |
+| [AI Reference](../ai/README.md) | `AiStreamManager`, agent-session runtimes, tool approval, and stream persistence |
+| [Data System Reference](../data/README.md) | Preferences (`chat.context_settings.*`), DataApi topic/message persistence, and composer draft cache keys |

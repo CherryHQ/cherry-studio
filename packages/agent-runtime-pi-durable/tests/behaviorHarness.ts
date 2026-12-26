@@ -12,22 +12,42 @@ import {
   type FauxProviderHandle,
   type AssistantMessage
 } from '@earendil-works/pi-ai'
-import { configure, createRegistry, Harness, type Extension, type HarnessOptions } from '@earendil-works/pi-durable'
+import {
+  configure,
+  createRegistry,
+  Harness,
+  type Extension,
+  type HarnessOptions,
+  type Tx
+} from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { onTestFinished } from 'vitest'
 
-import type { ContractHarness, HarnessPorts, ScriptedReply } from '@cherrystudio/agent-behavior'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableBehavior, type PiDurableBehavior, type PiDurableBehaviorOptions } from '../src/behavior/harness'
-import { conversationId, pages, threadId } from '../src/behavior/history'
+import { conversationId, DurableFolds, pages, threadId } from '../src/behavior/history'
 import { meteredModels } from '../src/behavior/models'
+import { readDurableWork } from '../src/recovery'
+import { testHandlers, type OpenContractHarness, type ContractHarness, type ScriptedReply } from './contract/harness'
 
 export async function openDurableHarness(
-  install: (ports: HarnessPorts) => void,
+  install: Parameters<OpenContractHarness>[0],
   extensions: readonly Extension[] = [],
-  options: { settings?: HarnessOptions['settings']; configureChild?: PiDurableBehaviorOptions['configureChild'] } = {}
-): Promise<{ harness: ContractHarness; errors: unknown[]; native(): Harness; behavior(): PiDurableBehavior }> {
+  options: {
+    settings?: HarnessOptions['settings']
+    configureChild?: PiDurableBehaviorOptions['configureChild']
+    modelId?: string
+    folds?: () => DurableFolds
+    env?: HarnessOptions['env']
+  } = {}
+): Promise<{
+  storePath: string
+  harness: ContractHarness
+  errors: unknown[]
+  native(): Harness
+  behavior(): PiDurableBehavior
+}> {
   const directory = await mkdtemp(join(tmpdir(), 'durable-behavior-'))
   const path = join(directory, 'store.sqlite')
   const models = createModels()
@@ -36,7 +56,11 @@ export async function openDurableHarness(
   const provider = (thread: ThreadId) => {
     let found = providers.get(thread)
     if (!found) {
-      found = fauxProvider({ provider: `thread-${thread}`, tokensPerSecond: 100000 })
+      found = fauxProvider({
+        provider: `thread-${thread}`,
+        tokensPerSecond: 100000,
+        ...(options.modelId && { models: [{ id: options.modelId }] })
+      })
       providers.set(thread, found)
       models.setProvider({
         ...found.provider,
@@ -92,16 +116,20 @@ export async function openDurableHarness(
     const registry = createRegistry()
     for (const extension of extensions) registry.install(extension)
     behavior = createPiDurableBehavior({
-      install,
+      folds: options.folds?.() ?? new DurableFolds(),
+      handlers: testHandlers(install),
       configureChild: options.configureChild ?? ((child) => ({ model: modelOf(child) })),
       onError: (error) => errors.push(error)
     })
     registry.install(behavior.extension)
+    const storage = await openNodeSqliteStorage(path)
+    const work = await readDurableWork(storage)
     native = await Harness.open(
-      await openNodeSqliteStorage(path),
+      storage,
       {
         models: meteredModels(models, behavior),
         registry,
+        env: options.env,
         settings: options.settings ?? {
           retry: { enabled: false },
           compaction: { enabled: false, keepRecentTokens: 1 }
@@ -110,7 +138,7 @@ export async function openDurableHarness(
       },
       context
     )
-    await behavior.bind(native)
+    await behavior.bind(native, work)
   }
   await open()
   const harness: ContractHarness = {
@@ -161,5 +189,27 @@ export async function openDurableHarness(
     }
   }
   onTestFinished(() => harness.close())
-  return { harness, errors, native: () => native, behavior: () => behavior }
+  return { storePath: path, harness, errors, native: () => native, behavior: () => behavior }
+}
+
+export type ReadCounts = { entries: number; tasks: number; taskReads: number; submissions: number }
+
+/** Counts the rows a transaction reads: scanned entries and tasks, and point reads of tasks and submissions. */
+export function countingTx(tx: Tx, counts: ReadCounts): Tx {
+  return new Proxy(tx, {
+    get(target, key) {
+      const value = Reflect.get(target, key)
+      if (typeof value !== 'function') return value
+      if (key !== 'scanEntries' && key !== 'scanTasks' && key !== 'task' && key !== 'submissionByRequest')
+        return value.bind(target)
+      return async (...args: unknown[]) => {
+        const result = await value.apply(target, args)
+        if (key === 'scanEntries') counts.entries += result.items.length
+        if (key === 'scanTasks') counts.tasks += result.items.length
+        if (key === 'task') counts.taskReads++
+        if (key === 'submissionByRequest') counts.submissions++
+        return result
+      }
+    }
+  })
 }

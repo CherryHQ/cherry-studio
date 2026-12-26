@@ -1,196 +1,67 @@
-import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
-import type { UIMessageChunk } from 'ai'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '@main/ai/provider/endpoint'
+import { isRoutedAnswerChunk, routedIdleTimeoutError, type RoutingAttempt } from '@main/ai/routing'
 import { SseListener, type StreamListener } from '@main/ai/streamManager'
-import type { CallOverrides } from '@main/ai/types'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
 import type { ISseFormatter, IStreamAdapter } from './adapters'
-import { MessageConverterFactory, StreamAdapterFactory } from './adapters'
+import { StreamAdapterFactory } from './adapters'
 import { buildStreamErrorFrame, internalGatewayError } from './errors'
-import { resolveGatewayRequest, type MessageConfig } from './gatewayRequest'
+import type { GatewayIncoming, MessageConfig } from './gatewayRequest'
+import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
+import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
+import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
 
 export type { MessageConfig } from './gatewayRequest'
-import { googleReasoningCache, openRouterReasoningCache } from './reasoningCache'
-import { appendInternalAgentContinuation } from './utils/agentContinuation'
-import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
-import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
-import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('ProxyStreamService')
 
-const GATEWAY_STREAM_IDLE_TIMEOUT_MS = 20 * 60_000
-
 type StartupState = 'pending' | 'committed' | 'abandoned' | 'failed'
 
-const STARTUP_COMMIT_CHUNK_TYPES: ReadonlySet<UIMessageChunk['type']> = new Set([
-  'text-start',
-  'text-delta',
-  'text-end',
-  'reasoning-start',
-  'reasoning-delta',
-  'reasoning-end',
-  'tool-input-available',
-  'finish'
-])
-
-function isStartupCommitChunk(chunk: UIMessageChunk): boolean {
-  return STARTUP_COMMIT_CHUNK_TYPES.has(chunk.type)
-}
-
-/**
- * Terminal error for a stream that paused without finishing — the 20-minute idle
- * timeout firing, or a mid-stream abort. `AiStreamManager` classifies both as
- * `paused` (not `error`), so the gateway must synthesize a failure: a 504 for the
- * non-streaming path and a dialect error frame for the streaming path. Without
- * this, a truncated reply is indistinguishable from a real completion.
- */
-function streamInterruptedError(): Error & { status: number } {
-  const error = new Error('Upstream idle timeout exceeded') as Error & {
-    status: number
-    cause?: string
+export async function processMessage(config: MessageConfig, release?: () => void): Promise<Response> {
+  let released = false
+  const releaseOnce = release
+    ? () => {
+        if (released) return
+        released = true
+        release()
+      }
+    : undefined
+  try {
+    return await runRoutedAttempts(config, (attemptConfig, attempt, incoming) =>
+      startMessage(attemptConfig, releaseOnce, attempt, incoming)
+    )
+  } catch (error) {
+    releaseOnce?.()
+    throw error
   }
-  error.status = 504
-  error.cause = 'UPSTREAM_IDLE_TIMEOUT'
-  return error
 }
 
-export async function processMessage(config: MessageConfig): Promise<Response> {
-  const request = await resolveGatewayRequest(config)
-  const {
-    inputFormat,
-    outputFormat,
-    params,
-    provider,
-    model,
-    resolvedModel,
-    endpoint,
-    isInternalAnthropicAgentRequest,
-    isStreaming,
-    agentSessionId,
-    turnOptions,
-    reasoning,
-    uniqueModelId,
-    modelId,
-    logContext,
-    asClientError
-  } = request
-  logger.info('Converting gateway protocol request', {
-    ...logContext,
-    mode: 'sdk',
-    inputFormat,
-    target: endpoint.endpointType,
-    outputFormat
-  })
+async function startMessage(
+  config: MessageConfig,
+  release?: () => void,
+  attempt?: RoutingAttempt,
+  incoming?: GatewayIncoming
+): Promise<Response> {
+  const request = await prepareGatewayMessage(config, incoming)
+  const { continuationAppended, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
   const { onError, onComplete, signal } = config
-  const internal = config.requestHeaders
-    ? application.get('ApiGatewayService').isInternalRequest(config.requestHeaders)
-    : false
-  let effectiveParams = params
-
-  if (isInternalAnthropicAgentRequest) {
-    const anthropicParams = params as MessageCreateParams
-    const normalization = normalizeAnthropicToolHistory(anthropicParams.messages)
-
-    if (normalization.status === 'conflict') {
-      logger.warn('Rejected conflicting tool history in internal Agent request', {
-        ...logContext,
-        toolUseId: normalization.toolUseId,
-        reason: normalization.reason,
-        firstLocation: normalization.firstLocation,
-        duplicateLocation: normalization.duplicateLocation
-      })
-      throw asClientError(new Error('Invalid Anthropic tool history: tool_use ids must be unique'))
-    }
-
-    if (normalization.status === 'repaired') {
-      effectiveParams = { ...anthropicParams, messages: normalization.messages }
-      logger.warn('Repaired duplicate tool history in internal Agent request', {
-        ...logContext,
-        duplicateToolUseCount: normalization.duplicateToolUseCount,
-        duplicateToolResultCount: normalization.duplicateToolResultCount
-      })
-    }
-  }
-
-  // 2. Build converter and extract messages / tools / sampling / provider options.
-  const converter = MessageConverterFactory.create(inputFormat, {
-    googleReasoningCache,
-    openRouterReasoningCache
-  })
-
-  // These adapters derive instructions from messages and ignore the provider option.
-  const instructionsInMessages = ['open-responses', 'xai-responses'].includes(
-    resolveAiSdkProviderId(provider, endpoint.endpointType)
-  )
-  const responsesInstructions =
-    inputFormat === 'openai-responses' &&
-    !instructionsInMessages &&
-    endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES &&
-    'instructions' in effectiveParams &&
-    typeof effectiveParams.instructions === 'string'
-      ? effectiveParams.instructions
-      : undefined
-  const convertedMessages = converter.toUIMessages(
-    responsesInstructions !== undefined ? { ...effectiveParams, instructions: undefined } : effectiveParams
-  )
-  // Leaving inline system messages in place is what keeps the prompt prefix cacheable
-  // across turns; targets that reject them get a downgrade 400 or a fold.
-  const positionedMessages = positionInlineSystemMessages(
-    convertedMessages,
-    endpoint.endpointType,
-    config.requestHeaders
-  )
-  const messages = isInternalAnthropicAgentRequest
-    ? appendInternalAgentContinuation(positionedMessages)
-    : positionedMessages
-  const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
-  const streamOptions = converter.extractStreamOptions(effectiveParams)
-
-  // Provider options (reasoning/thinking) use the same enabled provider resolved above.
-  const extractedProviderOptions =
-    converter.extractProviderOptions(
-      provider,
-      model,
-      effectiveParams,
-      streamOptions.maxOutputTokens,
-      reasoning.success
-    ) ?? {}
-  if (responsesInstructions !== undefined) {
-    const key = resolveEndpointProviderOptionsKey(provider, endpoint)
-    extractedProviderOptions[key] = { ...extractedProviderOptions[key], instructions: responsesInstructions }
-  }
-  const providerOptions = agentSessionId
-    ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, agentSessionId)
-    : extractedProviderOptions
-
-  // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
-  const callOverrides: CallOverrides = {
-    ...streamOptions,
-    ...(tools ? { tools } : {}),
-    ...(Object.keys(providerOptions).length > 0 ? { providerOptions } : {})
-  }
-
-  // 4. Adapter + formatter translate UIMessageChunk → output format.
-  const adapter: IStreamAdapter = StreamAdapterFactory.createAdapter(outputFormat, {
-    model: `${provider.id}:${modelId}`,
-    ...(converter.toClientToolName ? { toClientToolName: converter.toClientToolName.bind(converter) } : {})
-  })
+  const adapter: IStreamAdapter = StreamAdapterFactory.createAdapter(outputFormat, adapterOptions)
   const formatter: ISseFormatter = StreamAdapterFactory.getFormatter(outputFormat)
   const usageContext = config.requestHeaders
     ? application.get('ApiGatewayService').resolveAgentSessionUsage(config.requestHeaders, adapter.getMessageId())
     : undefined
 
+  const promptOptions = gatewayPromptOptions(request, usageContext)
   const streamId = `gateway-${uuidv4()}`
-  if (messages !== convertedMessages) {
+  if (continuationAppended) {
     logger.info('Appended assistant-tail continuation for internal agent request', { ...logContext, streamId })
   }
   const aiStreamManager = application.get('AiStreamManager')
+  // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
+  const commitsStartup = attempt ? isRoutedAnswerChunk : isStartupCommitChunk
 
   if (isStreaming) {
     // Do not commit the HTTP response until the provider has produced a meaningful
@@ -205,6 +76,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     })
     const bufferedFrames: Uint8Array[] = []
     let abortStream: (() => void) | undefined
+    // A failed Auto attempt hands the request slot to the next attempt.
+    let keepSlot = false
+    let answered = false
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -213,6 +87,7 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
         const commit = () => {
           if (startupState !== 'pending') return
           startupState = 'committed'
+          answered = true
           for (const frame of bufferedFrames) controller.enqueue(frame)
           bufferedFrames.length = 0
           resolveStartup()
@@ -233,17 +108,12 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
           if (closed) return
           closed = true
           signal?.removeEventListener('abort', onAbort)
+          if (!keepSlot) release?.()
           try {
             controller.close()
           } catch {
             // already closed
           }
-        }
-        const complete = () => {
-          commit()
-          safeClose()
-          logger.info('Message completed', { ...logContext, streaming: true })
-          onComplete?.()
         }
         const write = (data: string) => {
           if (closed) return
@@ -265,12 +135,16 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
         }
 
         let callbackError: SerializedError | undefined
-        const sseListener = new SseListener(write, complete, () => !closed, {
+        const sseListener = new SseListener(write, safeClose, () => !closed, {
           id: `gateway:${streamId}`,
-          // Commit before transforming a semantic chunk: adapter output for `start`
-          // is protocol scaffolding, not proof that the provider has started.
+          // Keep commit-before-transform for existing startup chunks such as finish(error).
           formatChunk: (chunk) => {
-            if (isStartupCommitChunk(chunk)) commit()
+            if (startupState === 'pending' && requiresSemanticFrames(chunk)) {
+              const { opening, events } = adapter.transformChunkWithOpening(chunk)
+              if (events.length > 0) commit()
+              return [...opening, ...events].map((event) => formatter.formatEvent(event))
+            }
+            if (commitsStartup(chunk)) commit()
             return adapter.transformChunk(chunk).map((event) => formatter.formatEvent(event))
           },
           formatDone: () =>
@@ -283,7 +157,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
               ...logContext,
               streamId
             })
-            return buildStreamErrorFrame(outputFormat, streamInterruptedError())
+            const interrupted = streamInterruptedError()
+            onError?.(interrupted)
+            return buildStreamErrorFrame(outputFormat, interrupted)
           },
           formatError: (error) => {
             onError?.(callbackError ?? error)
@@ -307,28 +183,62 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
               }
             }
           },
-          onDone: (result) => sseListener.onDone(result),
+          onDone: (result) => {
+            if (closed) return
+            commit()
+            sseListener.onDone(result)
+            logger.info('Message completed', { ...logContext, streaming: true })
+            onComplete?.()
+          },
           onPaused: (result) => {
+            if (closed) return
             if (startupState === 'pending') {
-              fail(streamInterruptedError())
-              complete()
+              if (attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)) {
+                keepSlot = true
+                fail(new AttemptSwitchError(routedIdleTimeoutError()))
+                safeClose()
+                return
+              }
+              const interrupted = streamInterruptedError()
+              fail(interrupted)
+              try {
+                onError?.(interrupted)
+              } finally {
+                safeClose()
+              }
               return
             }
-            return sseListener.onPaused(result)
+            try {
+              sseListener.onPaused(result)
+            } finally {
+              safeClose()
+            }
           },
           onError: (result, originalError) => {
+            if (closed) return
             logger.warn('Gateway stream failed', { ...logContext, streamId, error: result.error })
             const upstream = internal ? internalGatewayError(originalError, result.error) : result.error
             if (startupState !== 'pending') {
               callbackError = result.error
-              return sseListener.onError({ ...result, error: upstream })
+              try {
+                sseListener.onError({ ...result, error: upstream })
+              } finally {
+                safeClose()
+              }
+              return
             }
 
+            if (attempt?.canSwitch(originalError ?? result.error, request.modelAddress)) {
+              keepSlot = true
+              fail(new AttemptSwitchError(originalError ?? result.error))
+              safeClose()
+              return
+            }
             fail(upstream)
             try {
               onError?.(result.error)
             } finally {
-              complete()
+              safeClose()
             }
           },
           isAlive: () => sseListener.isAlive()
@@ -337,19 +247,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
         if (closed) return
         try {
           aiStreamManager.streamPrompt({
-            ...turnOptions,
+            ...promptOptions,
             streamId,
-            uniqueModelId,
-            resolvedModel,
-            messages,
-            listener,
-            callOverrides,
-            contextOwner: 'caller',
-            ...(usageContext ? { usageContext } : {}),
-            ...(agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
-            idleTimeoutMs: GATEWAY_STREAM_IDLE_TIMEOUT_MS,
-            // Serve exactly the admitted model; clients own retries, and fallbacks would bypass admission.
-            maxRetries: 0
+            listener
           })
         } catch (error) {
           fail(error)
@@ -374,6 +274,8 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
       }
     })
     await startup
+    // A client that disconnected before any content leaves no answering model to remember.
+    if (answered) attempt?.started(request.modelAddress)
     return response
   }
 
@@ -388,6 +290,8 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
 
   let aborted = false
   let adapterFailed = false
+  let answered = false
+  let switching = false
   let callbackError: SerializedError | undefined
   const onAbort = () => {
     aborted = true
@@ -403,6 +307,7 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     id: `gateway:${streamId}`,
     onChunk: (chunk) => {
       if (adapterFailed) return
+      if (commitsStartup(chunk)) answered = true
       try {
         adapter.transformChunk(chunk)
       } catch (error) {
@@ -421,6 +326,11 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
         resolveDone()
         return
       }
+      if (!answered && attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)) {
+        switching = true
+        rejectDone(new AttemptSwitchError(routedIdleTimeoutError()))
+        return
+      }
       logger.warn('Gateway non-streaming request paused before completion (idle timeout)', {
         ...logContext,
         streamId
@@ -428,6 +338,12 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
       rejectDone(streamInterruptedError())
     },
     onError: (result, originalError) => {
+      // Nothing reaches the client before completion, but content already generated must not be paid twice.
+      if (!answered && attempt?.canSwitch(originalError ?? result.error, request.modelAddress)) {
+        switching = true
+        rejectDone(new AttemptSwitchError(originalError ?? result.error))
+        return
+      }
       callbackError = result.error
       rejectDone(internal ? internalGatewayError(originalError, result.error) : result.error)
     },
@@ -437,18 +353,9 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
   try {
     if (!aborted) {
       aiStreamManager.streamPrompt({
-        ...turnOptions,
+        ...promptOptions,
         streamId,
-        uniqueModelId,
-        resolvedModel,
-        messages,
-        listener,
-        callOverrides,
-        contextOwner: 'caller',
-        ...(usageContext ? { usageContext } : {}),
-        ...(agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
-        idleTimeoutMs: GATEWAY_STREAM_IDLE_TIMEOUT_MS,
-        maxRetries: 0
+        listener
       })
     }
 
@@ -457,17 +364,22 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     // Flush the adapter's finalize step, then emit the accumulated response.
     adapter.finalizeEvents()
 
-    logger.info('Message completed', { ...logContext, streaming: false })
-    onComplete?.()
+    if (!aborted) {
+      logger.info('Message completed', { ...logContext, streaming: false })
+      attempt?.started(request.modelAddress)
+      onComplete?.()
+    }
 
     return new Response(JSON.stringify(adapter.buildNonStreamingResponse()), {
       headers: { 'Content-Type': 'application/json' }
     })
   } catch (error) {
+    if (error instanceof AttemptSwitchError) throw error
     logger.error('Error in message processing', error as Error, logContext)
     onError?.(callbackError ?? error)
     throw error
   } finally {
     signal?.removeEventListener('abort', onAbort)
+    if (!switching) release?.()
   }
 }

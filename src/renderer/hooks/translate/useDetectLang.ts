@@ -48,7 +48,6 @@ export const detectLanguageByLLM = async (
 ): Promise<TranslateLangCode> => {
   logger.info('Detect language by LLM')
   const text = sliceByTokens(inputText, 0, LLM_INPUT_MAX_TOKENS)
-  const listLangText = JSON.stringify(langCodes)
 
   if (!model) {
     throw new Error(i18n.t('error.model.not_exists'))
@@ -58,15 +57,12 @@ export const detectLanguageByLLM = async (
     throw new Error(i18n.t('translate.error.detect.qwen_mt'))
   }
 
-  const systemPrompt = LANG_DETECT_PROMPT.replaceAll(/{{list_lang}}|{{input}}/g, (placeholder) =>
-    placeholder === '{{list_lang}}' ? listLangText : text
-  )
-
   const { text: result } = await ipcApi.request('ai.text.generate', {
     uniqueModelId: model.id,
+    utilityTask: true,
     reasoningEffort: 'none',
-    system: systemPrompt,
-    prompt: 'follow system prompt'
+    system: LANG_DETECT_PROMPT.replace('{{list_lang}}', JSON.stringify(langCodes)),
+    prompt: text
   })
 
   const trimmed = result.trim()

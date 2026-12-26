@@ -12,6 +12,7 @@ import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import type { SpanEntity } from '@shared/data/types/trace'
 
+import { HTTP_TRACE_PRIVATE_DETAILS } from '../../constants'
 import { convertSpanToSpanEntity } from '../../core/spanConvert'
 import { TraceSpanStore } from '../TraceSpanStore'
 import { TraceStorageService } from '../TraceStorageService'
@@ -129,6 +130,48 @@ describe('TraceStorageService', () => {
     ])
   })
 
+  it('persists selected Trace metadata with developer mode off and omits bodies and event payloads', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', false)
+    await service._doInit()
+    service.saveEntity(
+      span({
+        id: 'request',
+        name: 'http.request',
+        traceId: 'trace-a',
+        topicId: 'topic-a',
+        attributes: { 'http.status': 400, inputs: 'private request', outputs: 'private response' },
+        events: [timedEvent('private message')]
+      })
+    )
+    await service.saveSpans('topic-a')
+
+    const [persisted] = await service.getSpans('topic-a', 'trace-a')
+    expect(persisted?.attributes).toEqual({ 'http.status': 400 })
+    expect(persisted?.events).toBeUndefined()
+  })
+
+  it('restores successful HTTP details in the developer viewer after flushing metadata only', async () => {
+    await service._doInit()
+    const attributes = {
+      [HTTP_TRACE_PRIVATE_DETAILS]: true,
+      'http.status': 200,
+      'http.url': 'https://provider.test/chat',
+      'http.request.headers': '{"authorization":"<redacted>"}',
+      inputs: 'private request',
+      outputs: 'private response'
+    }
+    service.saveEntity(span({ id: 'request', traceId: 'trace-a', topicId: 'topic-a', attributes }))
+    await service.saveSpans('topic-a')
+
+    const [persisted] = await service.getSpans('topic-a', 'trace-a')
+    expect(persisted?.attributes).toEqual({ 'http.status': 200 })
+    const viewer = await service.getTraceData('topic-a', 'trace-a')
+    expect(viewer.spans[0]?.attributes).toMatchObject(attributes)
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', false)
+    const hidden = await service.getTraceData('topic-a', 'trace-a')
+    expect(hidden.spans[0]?.attributes).toEqual({ 'http.status': 200 })
+  })
+
   it('returns one full snapshot followed by live deltas without rereading unchanged history', async () => {
     await service._doInit()
 
@@ -176,6 +219,7 @@ describe('TraceStorageService', () => {
 
   // S12: trace JSONL holds raw prompts/API bodies (dev-gated plaintext by design) and
   // Electron's userData can be world-readable on Linux, so artifacts must be owner-only.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX mode bits.
   it.skipIf(process.platform === 'win32')('writes owner-only trace artifacts (file 0600, topic dir 0700)', async () => {
     await service._doInit()
 
@@ -192,6 +236,12 @@ describe('TraceStorageService', () => {
   // mark the entity ended, TraceSpanStore can never evict the trace and memory grows unbounded
   // while developer_mode is on. Drive a span through the real pipeline and confirm a fully-ended
   // trace IS evicted under a small cap. (Pre-fix: isEnd stays undefined → no eviction → fails.)
+  it('restores terminal status when retention removed a live span', async () => {
+    await service._doInit()
+    service.endSpan(readableSpan({ spanId: 'evicted', traceId: 'trace-evicted', ended: true }))
+    expect(service['store'].getSpan('evicted')).toMatchObject({ isEnd: true, status: 'OK' })
+  })
+
   it('marks createSpan/endSpan entities so a fully-ended trace becomes evictable (REGRESSION observability-eviction)', async () => {
     await service._doInit()
 
@@ -289,6 +339,31 @@ describe('TraceStorageService', () => {
 
     expect(service['store'].getSpan('live')?.events?.map((e) => e.name)).toEqual(['e'])
     expect(service['pendingEvents'].size).toBe(0)
+  })
+
+  it('keeps attribute occupancy charged after escaped events roll out', async () => {
+    await service._doInit()
+    Object.defineProperty(service, 'store', { value: new TraceSpanStore(1000, 11 * 1024 * 1024) })
+    service.saveEntity(
+      span({
+        id: 'active',
+        traceId: 'active-trace',
+        topicId: 'topic',
+        isEnd: false,
+        attributes: { body: 'x'.repeat(800_000) },
+        events: Array.from({ length: 200 }, (_, i) => ({
+          ...timedEvent(`old-${i}`),
+          attributes: { body: '\n'.repeat(1000) }
+        }))
+      })
+    )
+    for (let i = 0; i < 200; i++) service.addSpanEvent('active-trace', 'active', timedEvent(`new-${i}`))
+    expect(service['store'].getSpan('active')?.events).toHaveLength(200)
+    service.saveEntity(
+      span({ id: 'competitor', traceId: 'other', topicId: 'topic', attributes: { body: 'x'.repeat(1_200_000) } })
+    )
+    expect(service['store'].getSpan('competitor')).toBeUndefined()
+    expect(service['store'].getSpan('active')?.attributes?.body).toHaveLength(800_000)
   })
 
   it('appends a span event directly when the span is already stored', async () => {
@@ -401,6 +476,7 @@ describe('TraceStorageService', () => {
   // Histories written before Windows-safe encoding live at the raw colon dir on POSIX. They must
   // stay visible after the upgrade, and the next flush must carry them into the encoded file.
   // POSIX-only: the legacy colon dir cannot exist on NTFS, which is why the encoding was needed.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires colons in directory names.
   it.skipIf(process.platform === 'win32')(
     'reads pre-encoding colon history and merges it forward on flush (REGRESSION colon-topic-upgrade)',
     async () => {

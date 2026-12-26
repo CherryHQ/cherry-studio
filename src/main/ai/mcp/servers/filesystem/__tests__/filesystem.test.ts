@@ -1,9 +1,12 @@
 import fs from 'fs/promises'
+import os from 'os'
 import path from 'path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
+import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
+import * as binaryResolver from '@main/utils/binaryResolver'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
@@ -27,6 +30,15 @@ const writeTool = (args: Record<string, unknown>, root: string) => callFsTool('w
 const deleteTool = (args: Record<string, unknown>, root: string) => callFsTool('delete', args, root)
 
 const tempDirs: string[] = []
+
+function loneSurrogateCount(text: string): number {
+  let count = 0
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) count++
+  }
+  return count
+}
 
 async function createTempDir(prefix: string) {
   const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
@@ -79,6 +91,63 @@ describe('filesystem MCP preset root', () => {
     )
 
     expect(toolText(result)).toContain('configured note')
+  })
+})
+
+describe('filesystem MCP glob results', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)('returns the newest matching files before applying the result limit', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createTempDir('glob-order-')
+    // Make the default traversal order deterministic across filesystems.
+    const config = path.join(root, 'ripgrep.conf')
+    await fs.writeFile(config, '--sort=path\n')
+    vi.stubEnv('RIPGREP_CONFIG_PATH', config)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const reports = path.join(root, 'reports')
+    await fs.mkdir(reports)
+    const paths: string[] = []
+    for (let i = 0; i < 105; i++) {
+      const file = path.join(reports, `report-${String(i).padStart(3, '0')}.${i < 100 ? 'md' : 'txt'}`)
+      await fs.writeFile(file, '')
+      const time = new Date(Date.UTC(2025, 0, 1, 0, i))
+      await fs.utimes(file, time, time)
+      paths.push(file)
+    }
+
+    const exactLimit = await globTool({ pattern: '*.md', path: reports }, root)
+    expect(toolText(exactLimit).split('\n')).toEqual(paths.slice(0, 100).reverse())
+
+    const [matches, notice] = toolText(await globTool({ pattern: 'report-*' }, root)).split('\n\n')
+    expect(matches.split('\n')).toEqual(paths.slice(-100).reverse())
+    expect(notice).toContain('truncated to 100')
+  })
+})
+
+describe('filesystem MCP read size limit', () => {
+  it('rejects a file above the read limit even when only the first lines are requested', async () => {
+    const workspace = await createTempDir('read-size-limit-')
+    const hugeFile = path.join(workspace, 'huge.log')
+    await fs.writeFile(hugeFile, 'first line\n')
+    await fs.truncate(hugeFile, types.MAX_READ_FILE_BYTES + 1)
+
+    await expect(readTool({ file_path: 'huge.log', limit: 1 }, workspace)).rejects.toThrow(/read limit/)
+  })
+})
+
+describe('filesystem MCP long line truncation', () => {
+  it('does not split a surrogate pair when truncating a long read line', async () => {
+    const workspace = await createTempDir('read-surrogate-')
+    const prefix = 'a'.repeat(types.MAX_LINE_LENGTH - 1)
+    await fs.writeFile(path.join(workspace, 'long.txt'), `${prefix}😀tail`, 'utf-8')
+
+    const content = toolText(await readTool({ file_path: 'long.txt' }, workspace))
+
+    expect(content).toContain(`${prefix}...`)
+    expect(loneSurrogateCount(content)).toBe(0)
   })
 })
 
@@ -159,12 +228,12 @@ describe('filesystem MCP security', () => {
     await fs.symlink(outsideRoot, path.join(workspaceRoot, 'escape-dir'))
 
     // Mock ripgrep to return both files (simulating --follow traversing the symlink)
-    vi.spyOn(types, 'runRipgrep').mockResolvedValue({
-      ok: true,
-      stdout: [legitFile, secretFile].join('\n'),
-      stderr: '',
-      exitCode: 0
-    })
+    vi.spyOn(types, 'streamRipgrep').mockImplementation(async () => ({
+      lines: (async function* () {
+        yield* [legitFile, secretFile]
+      })(),
+      result: Promise.resolve({ started: true, exitCode: 0, stderr: '', timedOut: false })
+    }))
 
     const result = await globTool({ pattern: '*.txt' }, workspaceRoot)
     const content = result.content[0]
@@ -250,6 +319,7 @@ describe('filesystem MCP security', () => {
       await expect(fs.readFile(outsideFile, 'utf-8')).resolves.toBe('original')
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates dangling file symlinks without special permissions.
     it.skipIf(process.platform === 'win32')('write rejects a dangling symlink pointing outside the root', async () => {
       const workspaceRoot = await createTempDir('write-dangling-root-')
       const outsideRoot = await createTempDir('write-dangling-outside-')
@@ -285,6 +355,7 @@ describe('filesystem MCP security', () => {
       await expect(fs.stat(outsideDir)).rejects.toMatchObject({ code: 'ENOENT' })
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates dangling file symlinks without special permissions.
     it.skipIf(process.platform === 'win32')(
       'edit rejects creating a file through a dangling symlink pointing outside the root',
       async () => {
@@ -335,6 +406,48 @@ describe('filesystem MCP security', () => {
       await expect(fs.readFile(outsideFile, 'utf-8')).resolves.toBe('keep-me')
     })
 
+    it('delete removes an in-root directory link itself, not the directory it points to', async () => {
+      const workspaceRoot = await createTempDir('delete-dir-link-root-')
+      const realDir = path.join(workspaceRoot, 'data')
+      await fs.mkdir(realDir)
+      await fs.writeFile(path.join(realDir, 'keep.txt'), 'keep-me')
+      await fs.symlink(realDir, path.join(workspaceRoot, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+
+      await deleteTool({ path: 'alias', recursive: true }, workspaceRoot)
+
+      await expect(fs.lstat(path.join(workspaceRoot, 'alias'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(fs.readFile(path.join(realDir, 'keep.txt'), 'utf-8')).resolves.toBe('keep-me')
+    })
+
+    it('delete removes an in-root file link itself, not the file it points to', async () => {
+      const workspaceRoot = await createTempDir('delete-file-link-root-')
+      const realFile = path.join(workspaceRoot, 'real.txt')
+      await fs.writeFile(realFile, 'keep-me')
+      await fs.symlink(realFile, path.join(workspaceRoot, 'alias.txt'))
+
+      await deleteTool({ path: 'alias.txt' }, workspaceRoot)
+
+      await expect(fs.lstat(path.join(workspaceRoot, 'alias.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(fs.readFile(realFile, 'utf-8')).resolves.toBe('keep-me')
+    })
+
+    it('delete rejects a link whose own entry sits outside the root even if it points inside', async () => {
+      const workspaceRoot = await createTempDir('delete-outside-entry-root-')
+      const outsideRoot = await createTempDir('delete-outside-entry-outside-')
+      const junction = process.platform === 'win32' ? 'junction' : 'dir'
+      const realDir = path.join(workspaceRoot, 'data')
+      await fs.mkdir(realDir)
+      await fs.writeFile(path.join(realDir, 'keep.txt'), 'keep-me')
+      await fs.symlink(outsideRoot, path.join(workspaceRoot, 'escape-dir'), junction)
+      await fs.symlink(realDir, path.join(outsideRoot, 'back-link'), junction)
+
+      await expect(deleteTool({ path: 'escape-dir/back-link', recursive: true }, workspaceRoot)).rejects.toThrow(
+        ESCAPE_ERROR
+      )
+      await expect(fs.lstat(path.join(outsideRoot, 'back-link'))).resolves.toBeTruthy()
+      await expect(fs.readFile(path.join(realDir, 'keep.txt'), 'utf-8')).resolves.toBe('keep-me')
+    })
+
     it('read rejects ../escape and a symlink pointing outside the root', async () => {
       const workspaceRoot = await createTempDir('read-escape-root-')
       const outsideRoot = await createTempDir('read-escape-outside-')
@@ -350,6 +463,38 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([
+      { name: 'notes.md', bytes: Buffer.from('status=A\ncafé\n', 'latin1'), replaceAll: false },
+      { name: 'settings.txt', bytes: Buffer.from('A=A\n', 'utf16le'), replaceAll: true }
+    ])(
+      'leaves $name byte-for-byte intact when a partial edit cannot round-trip its encoding',
+      async ({ name, bytes, replaceAll }) => {
+        const root = await createTempDir('edit-encoding-')
+        const target = path.join(root, name)
+        await fs.writeFile(target, bytes)
+        await expect(
+          editTool({ file_path: name, old_string: 'A', new_string: 'Done', replace_all: replaceAll }, root)
+        ).rejects.toThrow('UTF-8')
+        expect(await fs.readFile(target)).toEqual(bytes)
+      }
+    )
+
+    it('preserves a UTF-8 BOM and literal replacement characters outside the edit', async () => {
+      const root = await createTempDir('edit-utf8-')
+      const target = path.join(root, 'notes.md')
+      await fs.writeFile(target, '\uFEFFstatus=A\n例: \uFFFD\n')
+      await editTool({ file_path: 'notes.md', old_string: 'A', new_string: 'Done' }, root)
+      expect(await fs.readFile(target)).toEqual(Buffer.from('\uFEFFstatus=Done\n例: \uFFFD\n'))
+    })
+
+    it('can explicitly replace the whole contents of a non-UTF-8 file', async () => {
+      const root = await createTempDir('edit-overwrite-')
+      const target = path.join(root, 'notes.txt')
+      await fs.writeFile(target, Buffer.from('café', 'latin1'))
+      await editTool({ file_path: 'notes.txt', old_string: '', new_string: 'new café' }, root)
+      expect(await fs.readFile(target)).toEqual(Buffer.from('new café'))
+    })
+
     // String.prototype.replaceAll interprets `$`-patterns in its replacement
     // argument, so a literal `$&`, `$'`, `$`` or `$$` in new_string is rewritten
     // to the matched text / surrounding text instead of being written verbatim.
@@ -423,5 +568,69 @@ describe('filesystem MCP security', () => {
     it('still replaces a whitespace old_string that literally appears', async () => {
       await expect(editInWorkspace('a\n   \nb\n', '   ', true)).resolves.toBe('a\nX\nb\n')
     })
+  })
+})
+
+describe('filesystem MCP glob path globs and exclusions', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  // Create temp workspaces outside the repo so `.gitignore` does not mask missing `--glob` exclusions.
+  async function createExternalTempDir(prefix: string) {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)))
+    tempDirs.push(dir)
+    return dir
+  }
+
+  it.skipIf(!rgPath)('matches path-scoped glob patterns relative to the searched directory', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createExternalTempDir('glob-path-pattern-')
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src', 'nested'), { recursive: true }),
+      fs.mkdir(path.join(root, 'other'), { recursive: true })
+    ])
+    const srcTop = path.join(root, 'src', 'a.js')
+    const srcNested = path.join(root, 'src', 'nested', 'b.js')
+    const otherFile = path.join(root, 'other', 'c.js')
+    const rootFile = path.join(root, 'root.js')
+    await Promise.all([
+      fs.writeFile(srcTop, ''),
+      fs.writeFile(srcNested, ''),
+      fs.writeFile(otherFile, ''),
+      fs.writeFile(rootFile, '')
+    ])
+
+    const rootMatches = toolText(await globTool({ pattern: 'src/*.js' }, root)).split('\n')
+    expect(rootMatches).toEqual([srcTop])
+
+    const subMatches = toolText(await globTool({ pattern: 'nested/*.js', path: path.join(root, 'src') }, root)).split(
+      '\n'
+    )
+    expect(subMatches).toEqual([srcNested])
+  })
+
+  it.skipIf(!rgPath)('excludes default ignored directories such as node_modules, .git, and dist', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createExternalTempDir('glob-default-excludes-')
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src'), { recursive: true }),
+      fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
+      fs.mkdir(path.join(root, '.git'), { recursive: true }),
+      fs.mkdir(path.join(root, 'dist'), { recursive: true }),
+      fs.mkdir(path.join(root, 'build'), { recursive: true }),
+      fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
+    ])
+    const kept = path.join(root, 'src', 'a.js')
+    await Promise.all([
+      fs.writeFile(kept, ''),
+      fs.writeFile(path.join(root, 'node_modules', 'top.js'), ''),
+      fs.writeFile(path.join(root, 'node_modules', 'pkg', 'deep.js'), ''),
+      fs.writeFile(path.join(root, '.git', 'config.js'), ''),
+      fs.writeFile(path.join(root, 'dist', 'bundle.js'), ''),
+      fs.writeFile(path.join(root, 'build', 'out.js'), ''),
+      fs.writeFile(path.join(root, '__pycache__', 'mod.js'), '')
+    ])
+
+    const matches = toolText(await globTool({ pattern: '*.js' }, root)).split('\n')
+    expect(matches).toEqual([kept])
   })
 })

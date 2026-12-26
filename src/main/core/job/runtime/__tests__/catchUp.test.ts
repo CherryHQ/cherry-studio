@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { computeCatchUpAction } from '@main/core/job/runtime/catchUp'
+import { computeCatchUpAction, MAX_COUNTED_MISSED_FIRES } from '@main/core/job/runtime/catchUp'
 import type { JobHandler } from '@main/core/job/types'
 import type { JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
 
@@ -178,5 +178,38 @@ describe('computeCatchUpAction — once trigger', () => {
     const result = computeCatchUpAction(schedule, handlerWithMissed(), NOW)
     expect(result.shouldEnqueue).toBe(false)
     expect(result.missEvent).toBeNull()
+  })
+})
+
+// Catches a miss event that reports one fire however long the app was closed.
+describe('computeCatchUpAction — missedCount', () => {
+  it('counts every cron due time from the persisted nextRun through now', () => {
+    const schedule = makeSchedule({
+      trigger: { kind: 'cron', expr: '0 * * * *', timezone: 'UTC' },
+      catchUpPolicy: { kind: 'skip-missed' },
+      // NOW is 22:13:20Z, so 21:00 and 22:00 were both missed.
+      nextRun: '2023-11-14T21:00:00.000Z'
+    })
+    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(2)
+  })
+
+  it('counts interval due times from the persisted nextRun through now', () => {
+    const schedule = makeSchedule({
+      trigger: { kind: 'interval', ms: 60_000 },
+      catchUpPolicy: { kind: 'skip-missed' },
+      nextRun: new Date(NOW - 150_000).toISOString()
+    })
+    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(3)
+  })
+
+  it('stops counting at the cap', () => {
+    const schedule = makeSchedule({
+      trigger: { kind: 'cron', expr: '* * * * *', timezone: 'UTC' },
+      catchUpPolicy: { kind: 'skip-missed' },
+      nextRun: new Date(NOW - 30 * 24 * 60 * 60_000).toISOString()
+    })
+    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(
+      MAX_COUNTED_MISSED_FIRES
+    )
   })
 })

@@ -8,7 +8,7 @@ import type {
   StoredOAuthClientInformation,
   StoredOAuthTokens
 } from '@modelcontextprotocol/client'
-import { UnauthorizedError } from '@modelcontextprotocol/client'
+import { UnauthorizedError, validateClientMetadataUrl } from '@modelcontextprotocol/client'
 import open from 'open'
 import { sanitizeUrl } from 'strict-url-sanitise'
 
@@ -16,26 +16,65 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 
 import { JsonFileStorage } from './storage'
-import type { OAuthProviderOptions } from './types'
+import type { OAuthProviderConfig, OAuthProviderOptions } from './types'
 
 const logger = loggerService.withContext('Mcp:OAuthClientProvider')
+
+const DEFAULT_CALLBACK_PORT = 12346
+const DEFAULT_CALLBACK_PATH = '/oauth/callback'
+const DEFAULT_CLIENT_NAME = 'Cherry Studio'
+const DEFAULT_CLIENT_URI = 'https://cherryai.com'
+export const DEFAULT_MCP_OAUTH_REDIRECT_URL = `http://127.0.0.1:${DEFAULT_CALLBACK_PORT}${DEFAULT_CALLBACK_PATH}`
+export const DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL = 'https://cherryai.com/oauth/client-metadata.json'
+export const MCP_OAUTH_CLIENT_METADATA_URL_ENV = 'CHERRY_MCP_OAUTH_CLIENT_METADATA_URL'
+
+const DISABLED_ENV_VALUES = new Set(['off', 'none', 'false'])
+
+function resolveClientMetadataUrl(configuredUrl: string | null | undefined, redirectUrl: string): string | undefined {
+  if (configuredUrl === null) return undefined
+  if (typeof configuredUrl === 'string') {
+    const trimmed = configuredUrl.trim()
+    validateClientMetadataUrl(trimmed)
+    return trimmed || undefined
+  }
+
+  const trimmedEnv = process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]?.trim()
+  if (trimmedEnv) {
+    if (DISABLED_ENV_VALUES.has(trimmedEnv.toLowerCase())) return undefined
+    try {
+      validateClientMetadataUrl(trimmedEnv)
+      return trimmedEnv
+    } catch (error) {
+      logger.warn('Ignoring invalid CHERRY_MCP_OAUTH_CLIENT_METADATA_URL; falling back to default', {
+        value: trimmedEnv,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+
+  return redirectUrl === DEFAULT_MCP_OAUTH_REDIRECT_URL ? DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL : undefined
+}
 
 export class McpOAuthClientProvider implements OAuthClientProvider {
   private storage: JsonFileStorage
   private readonly authorizationFlow = new AsyncLocalStorage<{ discovery?: OAuthDiscoveryState; callback: boolean }>()
-  public readonly config: Required<OAuthProviderOptions>
+  public readonly config: OAuthProviderConfig
   public prepareAuthorization?: () => Promise<void>
   public beginAuthorization?: () => Promise<void>
 
   constructor(options: OAuthProviderOptions) {
     const configDir = application.getPath('feature.mcp.oauth')
+    const callbackPort = options.callbackPort || DEFAULT_CALLBACK_PORT
+    const callbackPath = options.callbackPath || DEFAULT_CALLBACK_PATH
+    const redirectUrl = `http://127.0.0.1:${callbackPort}${callbackPath}`
     this.config = {
       serverUrlHash: options.serverUrlHash,
-      callbackPort: options.callbackPort || 12346,
-      callbackPath: options.callbackPath || '/oauth/callback',
+      callbackPort,
+      callbackPath,
       configDir: options.configDir || configDir,
-      clientName: options.clientName || 'Cherry Studio',
-      clientUri: options.clientUri || 'https://github.com/CherryHQ/cherry-studio'
+      clientName: options.clientName || DEFAULT_CLIENT_NAME,
+      clientUri: options.clientUri || DEFAULT_CLIENT_URI,
+      clientMetadataUrl: resolveClientMetadataUrl(options.clientMetadataUrl, redirectUrl)
     }
     this.storage = new JsonFileStorage(this.config.serverUrlHash, this.config.configDir)
   }
@@ -44,12 +83,17 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     return `http://127.0.0.1:${this.config.callbackPort}${this.config.callbackPath}`
   }
 
+  get clientMetadataUrl(): string | undefined {
+    return this.config.clientMetadataUrl
+  }
+
   get clientMetadata() {
     return {
       redirect_uris: [this.redirectUrl],
       token_endpoint_auth_method: 'none' as const,
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
+      application_type: 'native' as const,
       client_name: this.config.clientName,
       client_uri: this.config.clientUri
     }

@@ -10,14 +10,16 @@
 import type { UIMessage } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { onReplyCompleted } from '@main/ai/messages/replyEvents'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
-import type { StreamErrorResult } from '../../types'
+import type { StreamDoneResult, StreamErrorResult, StreamPausedResult } from '../../types'
 
 const appendAssistantMessageMock = vi.fn()
-const messageUpdateMock = vi.fn()
+const markTerminalErrorMock = vi.fn()
 const messageFinalizeMock = vi.fn()
 
 vi.mock('@main/data/services/TemporaryChatService', () => ({
@@ -28,7 +30,7 @@ vi.mock('@main/data/services/TemporaryChatService', () => ({
 
 vi.mock('@main/data/services/MessageService', () => ({
   messageService: {
-    update: messageUpdateMock,
+    markAssistantMessageTerminalError: markTerminalErrorMock,
     finalizeAssistantMessage: messageFinalizeMock
   }
 }))
@@ -85,7 +87,7 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     const listener = new PersistenceListener({
       topicId: 'abc',
       backend: {
-        kind: 'test',
+        kind: 'sqlite',
         persistAssistant: ({ finalMessage }) => {
           attempted = finalMessage
           throw new Error('Disk full')
@@ -109,8 +111,10 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
   it('appends the assistant message on onDone with status=success', async () => {
     const listener = makeListener('openai::gpt-4o')
 
-    await listener.onDone({ finalMessage: makeFinalMessage(), status: 'success', modelId: 'openai::gpt-4o' })
+    const result: StreamDoneResult = { finalMessage: makeFinalMessage(), status: 'success', modelId: 'openai::gpt-4o' }
+    await listener.onDone(result)
 
+    expect(result.persistence).toBeUndefined()
     expect(appendAssistantMessageMock).toHaveBeenCalledTimes(1)
     const [topicId, payload, runtimeStats, messageId] = appendAssistantMessageMock.mock.calls[0]
     expect(topicId).toBe('abc')
@@ -122,6 +126,33 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     expect(payload.id).toBeUndefined()
     expect(runtimeStats).toBeUndefined()
     expect(messageId).toBe('assistant-message-id')
+  })
+
+  it('records the model a Cherry Cloud Auto turn answered on in the temporary snapshot', async () => {
+    const listener = new PersistenceListener({
+      topicId: 'abc',
+      backend: new TemporaryChatBackend({
+        topicId: 'abc',
+        messageId: 'assistant-message-id',
+        modelId: 'cherryai-subscription::auto',
+        messageSnapshot: {
+          id: 'a1',
+          name: 'A',
+          model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+        }
+      }),
+      onPersistFailed: vi.fn()
+    })
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({ finalMessage: { ...makeFinalMessage(), metadata: { answeredModel } }, status: 'success' })
+
+    expect(appendAssistantMessageMock.mock.calls[0][1].messageSnapshot).toEqual({
+      id: 'a1',
+      name: 'A',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+      answeredModel
+    })
   })
 
   it.each(['success', 'paused', 'error'] as const)('never persists retry status parts after %s', async (status) => {
@@ -328,12 +359,32 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     })
   })
 
-  it('skips persistence when onDone arrives without a finalMessage', async () => {
+  it('downgrades onDone without a finalMessage to status=error with turn.no_content', async () => {
     const listener = makeListener()
 
-    await listener.onDone({ finalMessage: undefined, status: 'success' })
+    const result: StreamDoneResult = { finalMessage: undefined, status: 'success' }
+    await listener.onDone(result)
 
-    expect(appendAssistantMessageMock).not.toHaveBeenCalled()
+    expect(result.downgradedError?.error).toMatchObject({
+      i18nKey: 'turn.no_content',
+      errorSource: 'local'
+    })
+    expect(appendAssistantMessageMock).toHaveBeenCalledWith(
+      'abc',
+      expect.objectContaining({
+        status: 'error',
+        data: {
+          parts: [
+            expect.objectContaining({
+              type: 'data-error',
+              data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+            })
+          ]
+        }
+      }),
+      undefined,
+      'assistant-message-id'
+    )
   })
 
   it('skips persistence when onPaused arrives without a finalMessage and there is no placeholder row', async () => {
@@ -348,22 +399,35 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     expect(appendAssistantMessageMock).not.toHaveBeenCalled()
   })
 
-  it('surfaces append errors through the terminal persistence control signal', async () => {
-    appendAssistantMessageMock.mockImplementationOnce(() => {
-      throw new Error('write failed')
+  it('only publishes completion metadata after a successful write, even if a subscriber throws', async () => {
+    const received = vi.fn()
+    const failing = onReplyCompleted(() => {
+      throw new Error('subscriber failure')
     })
-    const listener = makeListener()
-
-    await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
-      TerminalPersistenceError
-    )
+    const subscription = onReplyCompleted(received)
+    try {
+      const listener = makeListener()
+      appendAssistantMessageMock.mockImplementationOnce(() => {
+        throw new Error('write failed')
+      })
+      await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
+        TerminalPersistenceError
+      )
+      expect(received).not.toHaveBeenCalled()
+      await listener.onDone({ finalMessage: makeFinalMessage('private reply'), status: 'success' })
+      expect(received.mock.calls).toEqual([[{ userInitiated: true, hasText: true }]])
+    } finally {
+      failing.dispose()
+      subscription.dispose()
+    }
   })
 })
 
 describe('PersistenceListener + MessageServiceBackend — failed persist recovery', () => {
   beforeEach(() => {
-    messageUpdateMock.mockReset()
+    markTerminalErrorMock.mockReset()
     messageFinalizeMock.mockReset()
+    messageFinalizeMock.mockImplementation((id: string) => ({ id }))
   })
 
   function makeMessageServiceListener() {
@@ -377,30 +441,48 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
   it('finalizes an empty paused placeholder instead of leaving it pending', async () => {
     const listener = makeMessageServiceListener()
 
-    await listener.onPaused({ finalMessage: undefined, status: 'paused' })
+    const result: StreamPausedResult = { status: 'paused' }
+    await listener.onPaused(result)
 
+    expect(result.persistence).toEqual({ status: 'saved', message: { messageId: 'assistant-1' } })
     expect(messageFinalizeMock).toHaveBeenCalledWith('assistant-1', {
       data: { parts: [] },
       status: 'paused',
       runtimeStats: undefined
     })
-    expect(messageUpdateMock).not.toHaveBeenCalled()
+    expect(markTerminalErrorMock).not.toHaveBeenCalled()
   })
 
-  it('does not create an empty successful ordinary-chat reply', async () => {
+  it('downgrades an empty ordinary-chat onDone to status=error instead of stranding pending', async () => {
     const listener = makeMessageServiceListener()
 
-    await listener.onDone({ finalMessage: undefined, status: 'success' })
+    const result: StreamDoneResult = { status: 'success' }
+    await listener.onDone(result)
 
-    expect(messageFinalizeMock).not.toHaveBeenCalled()
-    expect(messageUpdateMock).not.toHaveBeenCalled()
+    expect(result.persistence).toEqual({ status: 'saved', message: { messageId: 'assistant-1' } })
+    expect(result.downgradedError?.error).toMatchObject({
+      i18nKey: 'turn.no_content',
+      errorSource: 'local'
+    })
+    expect(messageFinalizeMock).toHaveBeenCalledWith('assistant-1', {
+      data: {
+        parts: [
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+          })
+        ]
+      },
+      status: 'error',
+      runtimeStats: undefined
+    })
+    expect(markTerminalErrorMock).not.toHaveBeenCalled()
   })
 
   it('drives the placeholder row to status=error when the persist write fails', async () => {
     messageFinalizeMock.mockImplementationOnce(() => {
       throw new Error('write failed')
     })
-    messageUpdateMock.mockReturnValueOnce({ id: 'assistant-1' })
     const listener = makeMessageServiceListener()
 
     await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
@@ -408,9 +490,9 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
     )
 
     expect(messageFinalizeMock).toHaveBeenCalledTimes(1)
-    expect(messageUpdateMock).toHaveBeenCalledTimes(1)
+    expect(markTerminalErrorMock).toHaveBeenCalledTimes(1)
     // The recovery write flips the frozen `pending` placeholder to a terminal `error`.
-    expect(messageUpdateMock).toHaveBeenLastCalledWith('assistant-1', { status: 'error' })
+    expect(markTerminalErrorMock).toHaveBeenLastCalledWith('assistant-1')
   })
 
   it('retains frozen turn options when finalizing the assistant placeholder', async () => {
@@ -433,14 +515,26 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
       status: 'success',
       runtimeStats: undefined
     })
-    expect(messageUpdateMock).not.toHaveBeenCalled()
+    expect(markTerminalErrorMock).not.toHaveBeenCalled()
+  })
+
+  it('hands the model a Cherry Cloud Auto turn answered on to the finalize write', async () => {
+    const listener = makeMessageServiceListener()
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({
+      finalMessage: { ...makeFinalMessage(), metadata: { answeredModel } },
+      status: 'success'
+    })
+
+    expect(messageFinalizeMock).toHaveBeenCalledWith('assistant-1', expect.objectContaining({ answeredModel }))
   })
 
   it('still raises the control signal when the terminal-error recovery write also fails', async () => {
     messageFinalizeMock.mockImplementation(() => {
       throw new Error('db down')
     })
-    messageUpdateMock.mockImplementation(() => {
+    markTerminalErrorMock.mockImplementation(() => {
       throw new Error('db down')
     })
     const listener = makeMessageServiceListener()
@@ -450,14 +544,13 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
     )
 
     expect(messageFinalizeMock).toHaveBeenCalledTimes(1)
-    expect(messageUpdateMock).toHaveBeenCalledTimes(1)
+    expect(markTerminalErrorMock).toHaveBeenCalledTimes(1)
   })
 
   it('notifies onPersistFailed so the live renderer can be corrected (C1)', async () => {
     messageFinalizeMock.mockImplementationOnce(() => {
       throw new Error('write failed')
     })
-    messageUpdateMock.mockReturnValueOnce({ id: 'assistant-1' })
     const onPersistFailed = vi.fn()
     const listener = new PersistenceListener({
       topicId: 'topic-1',
@@ -471,7 +564,35 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
 
     expect(onPersistFailed).toHaveBeenCalledTimes(1)
     expect(onPersistFailed).toHaveBeenCalledWith(
-      expect.objectContaining({ message: expect.stringContaining('write failed') })
+      expect.objectContaining({
+        message: expect.stringContaining('write failed'),
+        stack: null,
+        errorSource: 'local',
+        i18nKey: 'turn.persist_failed'
+      })
+    )
+  })
+
+  it('forwards missing reference details without the persistence stack', async () => {
+    const details = {
+      i18nKey: 'turn.persist_failed',
+      detailI18nKey: 'turn.persist_missing_reference',
+      detailI18nValues: { resource: 'Session', id: 'session-1', sessionId: 'session-1' }
+    }
+    messageFinalizeMock.mockImplementationOnce(() => {
+      throw Object.assign(DataApiErrorFactory.notFound('Session', 'session-1'), details)
+    })
+    const onPersistFailed = vi.fn()
+    const listener = new PersistenceListener({
+      topicId: 'topic-1',
+      backend: new MessageServiceBackend({ assistantMessageId: 'assistant-1' }),
+      onPersistFailed
+    })
+    await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
+      TerminalPersistenceError
+    )
+    expect(onPersistFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ ...details, stack: null, errorSource: 'local' })
     )
   })
 
@@ -497,7 +618,7 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
 
 describe('PersistenceListener + MessageServiceBackend — projection ownership', () => {
   beforeEach(() => {
-    messageUpdateMock.mockReset()
+    markTerminalErrorMock.mockReset()
     messageFinalizeMock.mockReset()
     messageFinalizeMock.mockReturnValue({ id: 'assistant-1' })
   })
@@ -533,6 +654,6 @@ describe('PersistenceListener + MessageServiceBackend — projection ownership',
       status: 'success',
       runtimeStats: { runtimeTiming, contextTokens: 13 }
     })
-    expect(messageUpdateMock).not.toHaveBeenCalled()
+    expect(markTerminalErrorMock).not.toHaveBeenCalled()
   })
 })

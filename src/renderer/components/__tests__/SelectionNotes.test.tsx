@@ -5,6 +5,7 @@ import katex from 'katex'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandSharedPreferencesContext } from '@renderer/hooks/command'
+import { ipcApi } from '@renderer/ipc'
 import '@renderer/services/ExportService'
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
@@ -76,6 +77,17 @@ describe('saving selected conversation text to Notes', () => {
     expect(screen.getByText(/Ignore this/)).toHaveTextContent('Ignore this.')
   })
 
+  it('keeps the saved title valid when an emoji crosses the title limit', async () => {
+    const user = userEvent.setup()
+    const title = 'a'.repeat(49)
+    const passage = `${title}😀 remainder`
+    renderContent(passage)
+    await selectText(screen.getByText(passage))
+    await user.click(await screen.findByRole('button', { name: 'notes.save' }))
+
+    await waitFor(() => expect(addNote).toHaveBeenCalledWith(title, passage, '/synthetic-notes'))
+  })
+
   it('captures the context-menu selection before focus or the live selection changes', async () => {
     const user = userEvent.setup()
     renderContent('First paragraph.\n\nSecond paragraph.')
@@ -96,8 +108,7 @@ describe('saving selected conversation text to Notes', () => {
   })
 
   it('saves the captured passage through the native context-menu adapter', async () => {
-    const popup = vi.fn().mockResolvedValue({ type: 'custom', id: 'selection.save-notes' })
-    window.api.command = { ...window.api.command, showNativePopupMenu: popup }
+    vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({ type: 'custom', id: 'selection.save-notes' })
     renderContent('Native menu excerpt', 'native')
     const content = screen.getByText('Native menu excerpt')
     await selectText(content)

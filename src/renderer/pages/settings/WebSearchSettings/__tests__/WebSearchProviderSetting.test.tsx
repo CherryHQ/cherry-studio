@@ -77,11 +77,18 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </button>
       )
     },
-    SelectTrigger: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string }) => (
-      <button type="button" {...props}>
-        {children}
-      </button>
-    ),
+    SelectTrigger: ({
+      children,
+      size,
+      variant,
+      ...props
+    }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => {
+      return (
+        <button type="button" {...props}>
+          {children}
+        </button>
+      )
+    },
     SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
     Tooltip: ({ children }: React.HTMLAttributes<HTMLDivElement>) => <>{children}</>
   }
@@ -124,7 +131,6 @@ function createProps(entry = createEntry()) {
     entries: [entry],
     providerOverrides: {},
     sectionTitle: 'settings.tool.websearch.search_provider',
-    sectionTitleId: 'web-search-searchKeywords-title',
     onSetApiKeys: vi.fn().mockResolvedValue(undefined),
     onSetBasicAuth: vi.fn().mockResolvedValue(undefined),
     onSetCapabilityApiHost: vi.fn().mockResolvedValue(undefined),
@@ -137,6 +143,33 @@ describe('WebSearchProviderSetting', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     ipcRequestMock.mockResolvedValue({ results: [] })
+  })
+
+  it('saves a SerpApi engine and restores the default when the field is cleared', async () => {
+    const entry = createEntry({
+      provider: {
+        ...createEntry().provider,
+        id: 'serpapi',
+        name: 'SerpApi',
+        capabilities: [{ feature: 'searchKeywords' }]
+      }
+    })
+    const props = createProps(entry)
+    const { rerender } = render(<WebSearchProviderSetting {...props} />)
+    const field = screen.getByRole('textbox', { name: 'settings.tool.websearch.engine' })
+    fireEvent.change(field, { target: { value: ' bing ' } })
+    fireEvent.blur(field)
+    await waitFor(() => {
+      expect(props.onUpdateProvider).toHaveBeenLastCalledWith('serpapi', { engines: ['bing'] })
+      expect(field).toHaveValue('bing')
+    })
+
+    rerender(
+      <WebSearchProviderSetting {...props} entry={{ ...entry, provider: { ...entry.provider, engines: ['bing'] } }} />
+    )
+    fireEvent.change(field, { target: { value: '' } })
+    fireEvent.blur(field)
+    await waitFor(() => expect(props.onUpdateProvider).toHaveBeenLastCalledWith('serpapi', { engines: [] }))
   })
 
   it('persists the current draft when the API key list button is clicked', async () => {
@@ -247,7 +280,7 @@ describe('WebSearchProviderSetting', () => {
     })
   })
 
-  it('renders basic auth password only after username is present and persists credentials', async () => {
+  it('enables the basic auth password when a username is present and persists credentials', async () => {
     const searxngProvider: WebSearchProvider = {
       id: 'searxng',
       name: 'SearXNG',
@@ -261,15 +294,17 @@ describe('WebSearchProviderSetting', () => {
     const props = createProps(createEntry({ provider: searxngProvider }))
     render(<WebSearchProviderSetting {...props} />)
 
-    expect(screen.queryByLabelText('settings.provider.basic_auth.password.label')).not.toBeInTheDocument()
+    const password = screen.getByLabelText('settings.provider.basic_auth.password.label')
+    expect(password).toBeDisabled()
 
     fireEvent.change(screen.getByLabelText('settings.provider.basic_auth.user_name.label'), {
       target: { value: ' user ' }
     })
-    fireEvent.change(screen.getByLabelText('settings.provider.basic_auth.password.label'), {
+    expect(password).toBeEnabled()
+    fireEvent.change(password, {
       target: { value: ' pass ' }
     })
-    fireEvent.blur(screen.getByLabelText('settings.provider.basic_auth.password.label'))
+    fireEvent.blur(password)
 
     await waitFor(() => {
       expect(props.onSetBasicAuth).toHaveBeenCalledWith('searxng', { username: 'user', password: 'pass' })
@@ -390,5 +425,65 @@ describe('WebSearchProviderSetting', () => {
       expect(toast.error).toHaveBeenCalledWith('settings.tool.websearch.errors.save_failed')
     })
     expect(ipcRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('preserves consecutive backslashes when reopening Crawl4AI key management without editing (#29407)', async () => {
+    const crawl4aiProvider: WebSearchProvider = {
+      id: 'crawl4ai',
+      name: 'Crawl4AI',
+      type: 'api',
+      apiKeys: [],
+      capabilities: [{ feature: 'fetchUrls' as const, apiHost: 'http://localhost:11235' }],
+      engines: [],
+      basicAuthUsername: '',
+      basicAuthPassword: ''
+    }
+    const baseEntry = createEntry({
+      provider: crawl4aiProvider,
+      capability: 'fetchUrls',
+      providerCapability: crawl4aiProvider.capabilities[0]
+    })
+    const props = createProps(baseEntry)
+    const { rerender } = render(<WebSearchProviderSetting {...props} />)
+
+    const updatedEntry = createEntry({
+      provider: {
+        ...crawl4aiProvider,
+        apiKeys: ['AA\\\\BB']
+      },
+      capability: 'fetchUrls',
+      providerCapability: crawl4aiProvider.capabilities[0]
+    })
+    rerender(<WebSearchProviderSetting {...props} entry={updatedEntry} entries={[updatedEntry]} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
+    fireEvent.blur(screen.getByPlaceholderText('settings.provider.api_key.label'))
+
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('settings.provider.api_key.label')).toHaveValue('AA\\\\\\\\BB')
+    })
+    expect(props.onSetApiKeys).not.toHaveBeenCalled()
+  })
+
+  it('keeps keys containing trailing backslashes or commas clean when reopening key list or checking', async () => {
+    const props = createProps(
+      createEntry({
+        provider: {
+          ...createEntry().provider,
+          apiKeys: ['key\\', 'AA,BB', 'AA\\\\BB']
+        }
+      })
+    )
+    render(<WebSearchProviderSetting {...props} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
+    fireEvent.blur(screen.getByPlaceholderText('settings.provider.api_key.label'))
+    fireEvent.click(screen.getByRole('button', { name: 'settings.tool.websearch.check' }))
+
+    await waitFor(() => {
+      expect(ipcRequestMock).toHaveBeenCalled()
+    })
+    expect(props.onSetApiKeys).not.toHaveBeenCalled()
+    expect(props.onUpdateProvider).not.toHaveBeenCalled()
   })
 })

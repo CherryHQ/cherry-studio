@@ -4,6 +4,7 @@ import type * as NodeFsPromises from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import type * as ProcessRunner from '@main/utils/processRunner'
 
 const mocks = vi.hoisted(() => ({
@@ -22,7 +23,13 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   realpath: mocks.realpath
 }))
 
-vi.mock('@application', () => ({ application: { get: mocks.appGet } }))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const mock = mockApplicationFactory()
+  const get = mock.application.get.bind(mock.application)
+  mock.application.get = vi.fn((name) => (name === 'PreferenceService' ? get(name) : mocks.appGet(name)))
+  return mock
+})
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }
 }))
@@ -31,7 +38,7 @@ vi.mock('@main/core/platform', () => ({
     return mocks.isWin
   }
 }))
-vi.mock('@main/services/codeCli', () => ({ getHermesHome: mocks.getHermesHome }))
+vi.mock('@main/services/localRuntime', () => ({ getHermesHome: mocks.getHermesHome }))
 vi.mock('@main/utils/processRunner', async (importOriginal) => ({
   ...(await importOriginal<typeof ProcessRunner>()),
   crossPlatformSpawn: mocks.spawn
@@ -44,6 +51,11 @@ vi.mock('@main/utils/shellEnv', () => ({
 const { HermesDashboardService } = await import('../HermesDashboardService')
 
 class FakeChild extends EventEmitter {
+  override once(event: string, listener: (...args: unknown[]) => void): this {
+    if (event === 'spawn' && this.pid) queueMicrotask(() => this.emit('spawn'))
+    return super.once(event, listener)
+  }
+
   pid = 43001
   exitCode: number | null = null
   signalCode: NodeJS.Signals | null = null
@@ -57,16 +69,22 @@ class FakeChild extends EventEmitter {
   }
 }
 
+const { ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('HermesDashboardService', () => {
   let child: FakeChild
 
   beforeEach(() => {
     BaseService.resetInstances()
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     mocks.isWin = false
     child = new FakeChild()
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -134,7 +152,9 @@ describe('HermesDashboardService', () => {
     await service.start()
     const write = vi.fn(async () => undefined)
 
-    await expect(service.writeConfigFiles(write)).rejects.toThrow('Hermes Agent web UI is running')
+    await expect(service.writeConfigFiles(write)).rejects.toThrow(
+      t('code_cli.config.service_running', { tool: 'Hermes' })
+    )
     expect(write).not.toHaveBeenCalled()
   })
 
@@ -161,7 +181,9 @@ describe('HermesDashboardService', () => {
 
   it('pins the spawned Dashboard to the session Hermes home, replacing inherited variants', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return {
         getToolSnapshots: vi.fn(async () => ({
           hermes: { availability: { source: 'mise', path: '/managed/bin/hermes' } }
@@ -216,9 +238,35 @@ describe('HermesDashboardService', () => {
     await expect(new HermesDashboardService().start()).resolves.toMatchObject({ success: true })
   })
 
+  it('fails startup without spawning when the agent installation is being updated', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
+      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') {
+        return {
+          acquirePresetLaunchLease: () => {
+            throw new Error('Local agent is being updated')
+          }
+        }
+      }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const service = new HermesDashboardService()
+
+    await expect(service.start()).resolves.toEqual({
+      success: false,
+      reason: 'startup_failed',
+      message: 'Local agent is being updated'
+    })
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(service.getStatus()).toEqual({ status: 'error' })
+  })
+
   it('reports a missing Hermes binary without spawning a process', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return {
         getToolSnapshots: vi.fn(async () => ({ hermes: { availability: { source: 'none' } } }))
       }
@@ -281,7 +329,9 @@ describe('HermesDashboardService', () => {
         })
     )
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return { getToolSnapshots }
     })
     const service = new HermesDashboardService()

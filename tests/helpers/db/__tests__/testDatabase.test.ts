@@ -43,10 +43,11 @@ describe('setupTestDatabase — basic lifecycle and schema', () => {
   })
 })
 
-describe('setupTestDatabase — data isolation between tests', () => {
-  const dbh = setupTestDatabase()
+describe.each([false, true])('setupTestDatabase — data isolation with WAL=%s', (wal) => {
+  const dbh = setupTestDatabase({ wal })
 
-  it('test A inserts one topic row', async () => {
+  it('writes a topic using the requested journal mode', async () => {
+    expect(dbh.sqlite.pragma('journal_mode', { simple: true })).toBe(wal ? 'wal' : 'delete')
     await dbh.db.insert(topicTable).values({ id: 'topic-iso-a', orderKey: 'a0', createdAt: 1, updatedAt: 1 })
     const rows = await dbh.db.select().from(topicTable)
     expect(rows).toHaveLength(1)

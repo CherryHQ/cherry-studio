@@ -163,4 +163,13 @@ describe('chatErrorContext', () => {
     expect(JSON.stringify(context)).not.toContain('private')
     expect(JSON.stringify(context)).toContain('<max-depth>')
   })
+
+  it('keeps surrogate pairs intact when truncating a long diagnostic stack', () => {
+    const prefix = 's'.repeat(3999)
+    const context = chatErrorContext({ stack: `${prefix}🧪tail` })
+    const stack = context.stack as string
+
+    expect(stack.isWellFormed()).toBe(true)
+    expect(stack).toBe(prefix)
+  })
 })

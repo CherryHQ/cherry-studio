@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => {
     saveCodeBlock,
     messageListActions: { saveCodeBlock } as any,
     getCodeBlockId: vi.fn(),
-    isCodeFenceIncomplete: false,
     renderConfig: { codeFancyBlock: true },
     CodeBlockView: vi.fn(({ onSave, children }) => (
       <div>
@@ -43,16 +42,12 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('../../MessageListProvider', () => ({
-  useMessageRenderConfig: () => mocks.renderConfig,
-  useOptionalMessageListActions: () => mocks.messageListActions
+  useOptionalMessageRenderConfig: () => mocks.renderConfig,
+  useOptionalMarkdownActions: () => mocks.messageListActions
 }))
 
 vi.mock('@renderer/utils/markdownLight', () => ({
   getCodeBlockId: mocks.getCodeBlockId
-}))
-
-vi.mock('streamdown', () => ({
-  useIsCodeFenceIncomplete: () => mocks.isCodeFenceIncomplete
 }))
 
 vi.mock('@renderer/components/CodeBlockView/CodeBlockView', () => ({
@@ -86,7 +81,6 @@ describe('CodeBlock', () => {
     mocks.messageListActions = { saveCodeBlock: mocks.saveCodeBlock }
     // Default mock return values
     mocks.getCodeBlockId.mockReturnValue('test-code-block-id')
-    mocks.isCodeFenceIncomplete = false
   })
 
   describe('rendering', () => {
@@ -101,35 +95,6 @@ describe('CodeBlock', () => {
       const codeElement = screen.getByText('inline code')
       expect(codeElement.tagName).toBe('CODE')
       expect(mocks.CodeBlockView).not.toHaveBeenCalled()
-    })
-
-    it('should render streamed inline code whose children are animate spans', () => {
-      // Animate spans make children elements — and they persist post-settle (streamdown#570).
-      render(<CodeBlock {...defaultProps} className={undefined} children={<span data-sd-animate="true">npm i</span>} />)
-
-      expect(screen.getByText('npm i').tagName).toBe('SPAN')
-      expect(mocks.CodeBlockView).not.toHaveBeenCalled()
-    })
-
-    it('should render streamed multi-word inline code as a span array', () => {
-      render(
-        <CodeBlock
-          {...defaultProps}
-          className={undefined}
-          children={[
-            <span key="1" data-sd-animate="true">
-              npm
-            </span>,
-            ' ',
-            <span key="2" data-sd-animate="true">
-              i
-            </span>
-          ]}
-        />
-      )
-
-      expect(screen.getByText('npm').tagName).toBe('SPAN')
-      expect(screen.getByText('i', { exact: false }).tagName).toBe('SPAN')
     })
 
     it('should pass editable=false for standard code blocks when saving is unavailable', () => {

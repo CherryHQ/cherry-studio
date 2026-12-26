@@ -27,11 +27,11 @@ export function resolveGeminiBaseUrl(provider: Provider): string {
   // Aggregators serving Gemini under a /gemini sub-path (aihubmix): derive from
   // the user-configured chat baseUrl — dropping a trailing /v1 — so a custom
   // mirror host wins; the static default applies only when nothing is configured.
-  if (GEMINI_AGGREGATOR_BASE_URLS[provider.id]) {
+  if (Object.hasOwn(GEMINI_AGGREGATOR_BASE_URLS, provider.id)) {
     if (!chatBaseUrl) return GEMINI_AGGREGATOR_BASE_URLS[provider.id]
     return `${withoutTrailingSlash(chatBaseUrl).replace(/\/v1$/, '')}/gemini`
   }
-  // Aggregators allow-listed for Gemini-compatible CLIs (CLI_TOOL_PROVIDER_MAP) without a
+  // Aggregators allow-listed for Gemini-compatible CLIs (gemini-with-aggregators) without a
   // dedicated google-generate-content endpoint or an entry above (e.g. CherryIN, DMXAPI)
   // proxy every protocol off the same host as their default chat endpoint — mirrors the
   // fallback buildCherryinConfig/dmxapiProvider.ts already rely on for real chat requests.

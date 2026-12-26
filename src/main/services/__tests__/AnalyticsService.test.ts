@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AnalyticsClient, AnalyticsClientOptions } from '@cherrystudio/analytics-client'
 import { BaseService } from '@main/core/lifecycle'
-import { getAppEdition } from '@main/utils/appEdition'
+import { getPackageEdition } from '@main/utils/appEdition'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 /**
@@ -12,6 +12,8 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
  */
 
 const {
+  mockInit,
+  mockObserve,
   mockTrackAppLaunch,
   mockTrackTokenUsage,
   mockTrackAppUpdate,
@@ -20,6 +22,8 @@ const {
   MockAnalyticsClient,
   captured
 } = vi.hoisted(() => {
+  const init = vi.fn()
+  const track = vi.fn()
   const trackAppLaunch = vi.fn()
   const trackTokenUsage = vi.fn()
   const trackAppUpdate = vi.fn()
@@ -27,6 +31,8 @@ const {
   const getQueueSize = vi.fn(() => 0)
   const clientOptions: { fetch?: typeof fetch } = {}
   return {
+    mockInit: init,
+    mockObserve: track,
     mockTrackAppLaunch: trackAppLaunch,
     mockTrackTokenUsage: trackTokenUsage,
     mockTrackAppUpdate: trackAppUpdate,
@@ -34,9 +40,20 @@ const {
     mockGetQueueSize: getQueueSize,
     MockAnalyticsClient: vi.fn(function AnalyticsClientMock(
       options: AnalyticsClientOptions
-    ): Pick<AnalyticsClient, 'trackAppLaunch' | 'trackTokenUsage' | 'trackAppUpdate' | 'destroy' | 'getQueueSize'> {
+    ): Pick<
+      AnalyticsClient,
+      'track' | 'trackAppLaunch' | 'trackTokenUsage' | 'trackAppUpdate' | 'destroy' | 'getQueueSize'
+    > & { experiments: Pick<AnalyticsClient['experiments'], 'init' | 'observe' | 'revoke'> } {
       clientOptions.fetch = options?.fetch
       return {
+        experiments: {
+          revoke: vi.fn(),
+          init,
+          observe: async (kind) => {
+            track(kind)
+          }
+        },
+        track: vi.fn(),
         trackAppLaunch,
         trackTokenUsage,
         trackAppUpdate,
@@ -52,25 +69,13 @@ const {
   }
 })
 
-const posthog = vi.hoisted(() => ({
-  capture: vi.fn(),
-  shutdown: vi.fn(async () => undefined),
-  constructor: vi.fn()
-}))
-
-vi.mock('posthog-node', () => ({
-  PostHog: vi.fn(function PostHogMock(key: string, options: unknown) {
-    posthog.constructor(key, options)
-    return { capture: posthog.capture, shutdown: posthog.shutdown }
-  })
-}))
-
-vi.mock('@cherrystudio/analytics-client', () => ({
+vi.mock('@cherrystudio/analytics-client', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   AnalyticsClient: MockAnalyticsClient
 }))
 
 vi.mock('@main/utils/appEdition', () => ({
-  getAppEdition: vi.fn(() => 'global')
+  getPackageEdition: vi.fn(() => 'global')
 }))
 
 vi.mock('@main/utils/systemInfo', () => ({
@@ -91,7 +96,7 @@ vi.mock('@application', async () => {
   })
 })
 
-import { AnalyticsService } from '../AnalyticsService'
+import { AnalyticsService } from '../analytics/AnalyticsService'
 
 let destroyResolvers: Array<() => void>
 
@@ -103,16 +108,16 @@ function changePreference(key: string, value: boolean | string): void {
 beforeEach(() => {
   BaseService.resetInstances()
   vi.unstubAllEnvs()
-  posthog.capture.mockClear()
-  posthog.shutdown.mockClear()
-  posthog.constructor.mockClear()
-  vi.mocked(getAppEdition).mockReturnValue('global')
+  vi.mocked(getPackageEdition).mockReturnValue('global')
   for (const key of Object.keys(captured.prefHandlers)) {
     delete captured.prefHandlers[key]
   }
+  captured.preferenceValues['app.user.id'] = 'test-client-id'
   captured.preferenceValues['app.privacy.data_collection.enabled'] = true
   captured.preferenceValues['app.privacy.policy_version'] = LATEST_PRIVACY_POLICY_VERSION
   destroyResolvers = []
+  mockInit.mockReset()
+  mockObserve.mockReset()
   mockTrackAppLaunch.mockReset()
   mockTrackTokenUsage.mockReset()
   mockTrackAppUpdate.mockReset()
@@ -125,6 +130,23 @@ beforeEach(() => {
 })
 
 describe('AnalyticsService data collection preference', () => {
+  it('keeps ordinary analytics running if experiment initialization fails', async () => {
+    mockInit.mockImplementationOnce(() => {
+      throw new Error('unavailable experiment transport')
+    })
+    const service = new AnalyticsService()
+    await service._doInit()
+
+    expect((await service.experiments.decide('unknown')).variant).toBe('outside')
+    service.observe('activated')
+    expect(mockObserve).not.toHaveBeenCalled()
+    expect(mockTrackAppLaunch).toHaveBeenCalledOnce()
+    await service.trackAppUpdate()
+    service.trackTokenUsage({ provider: 'test', model: 'demo', input_tokens: 42, output_tokens: 7 })
+    expect(mockTrackAppUpdate).toHaveBeenCalledOnce()
+    expect(mockTrackTokenUsage).toHaveBeenCalledOnce()
+  })
+
   it('does not activate before the latest privacy policy is accepted', async () => {
     captured.preferenceValues['app.privacy.policy_version'] = ''
 
@@ -138,89 +160,32 @@ describe('AnalyticsService data collection preference', () => {
     expect(mockTrackAppUpdate).not.toHaveBeenCalled()
   })
 
-  it('sends product events to PostHog anonymously, and only while data collection is consented', async () => {
-    vi.stubEnv('MAIN_VITE_POSTHOG_KEY', 'phc_test')
+  it('blocks direct service activation before policy acceptance', async () => {
+    captured.preferenceValues['app.privacy.policy_version'] = ''
     const service = new AnalyticsService()
     await service._doInit()
-    await vi.waitFor(() => expect(service.isActivated).toBe(true))
 
-    service.trackEvent('subscription_entry_view', { source: 'settings' })
+    await expect(service._doActivate()).rejects.toMatchObject({ name: 'ConsentRevokedError' })
+    expect(MockAnalyticsClient).not.toHaveBeenCalled()
+    expect(service.isActivated).toBe(false)
+  })
 
-    expect(posthog.constructor).toHaveBeenCalledWith(
-      'phc_test',
-      expect.objectContaining({ host: 'https://us.i.posthog.com', disableGeoip: true })
-    )
-    expect(posthog.capture).toHaveBeenCalledWith({
-      distinctId: 'test-client-id',
-      event: 'subscription_entry_view',
-      properties: expect.objectContaining({
-        source: 'settings',
-        app_edition: 'global',
-        $ip: '0.0.0.0',
-        $process_person_profile: false
+  it('checks current consent before sending even before preference listeners run', async () => {
+    const service = new AnalyticsService()
+    await service._doInit()
+    const send = captured.clientOptions.fetch!
+    const network = vi.fn(async () => new Response())
+    vi.stubGlobal('fetch', network)
+    try {
+      captured.preferenceValues['app.privacy.policy_version'] = 'outdated'
+      await expect(send('https://analytics.cherry-ai.com/api/events')).rejects.toMatchObject({
+        name: 'ConsentRevokedError'
       })
-    })
-
-    // While the revoked client is still shutting down, nothing new may be captured.
-    let finishShutdown = () => {}
-    posthog.shutdown.mockImplementationOnce(
-      () => new Promise<undefined>((resolve) => (finishShutdown = () => resolve(undefined)))
-    )
-    changePreference('app.privacy.data_collection.enabled', false)
-    await vi.waitFor(() => expect(posthog.shutdown).toHaveBeenCalledWith(1_000))
-    posthog.capture.mockClear()
-    service.trackEvent('subscription_entry_view', { source: 'settings' })
-
-    expect(posthog.capture).not.toHaveBeenCalled()
-    finishShutdown()
-  })
-
-  it('preserves a caller-provided identity without interpreting its domain', async () => {
-    vi.stubEnv('MAIN_VITE_POSTHOG_KEY', 'phc_test')
-    const service = new AnalyticsService()
-    await service._doInit()
-    await vi.waitFor(() => expect(service.isActivated).toBe(true))
-    service.trackEvent(
-      'feature_used',
-      { source: 'settings' },
-      { distinctId: 'chosen-identity', processPersonProfile: true }
-    )
-    expect(posthog.capture).toHaveBeenCalledWith(
-      expect.objectContaining({
-        distinctId: 'chosen-identity',
-        properties: expect.objectContaining({ source: 'settings', $process_person_profile: true, $ip: '0.0.0.0' })
-      })
-    )
-  })
-
-  it('sends no product events from a development build without a PostHog key', async () => {
-    vi.stubEnv('MAIN_VITE_POSTHOG_KEY', '')
-    const service = new AnalyticsService()
-    await service._doInit()
-    await vi.waitFor(() => expect(service.isActivated).toBe(true))
-
-    service.trackEvent('subscription_entry_view', { source: 'settings' })
-
-    expect(posthog.constructor).not.toHaveBeenCalled()
-    expect(posthog.capture).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    ['cn', 'phc_vwsf7qr54Vk2ff23Nj2B4PEYtSkkpheKrb8VcdfDujna'],
-    ['global', 'phc_G0omsYajA6A9BY5c0rnU04ZaZck25xpR0DqKhwfF39n']
-  ] as const)(
-    'sends %s edition usage insights to that edition’s PostHog project in release builds',
-    async (edition, key) => {
-      vi.stubEnv('DEV', false)
-      vi.stubEnv('MAIN_VITE_POSTHOG_KEY', '')
-      vi.mocked(getAppEdition).mockReturnValue(edition)
-      const service = new AnalyticsService()
-      await service._doInit()
-      await vi.waitFor(() => expect(service.isActivated).toBe(true))
-
-      expect(posthog.constructor).toHaveBeenCalledWith(key, expect.anything())
+      expect(network).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
     }
-  )
+  })
 
   it('activates after the latest privacy policy is accepted', async () => {
     captured.preferenceValues['app.privacy.policy_version'] = ''
@@ -232,6 +197,19 @@ describe('AnalyticsService data collection preference', () => {
     await vi.waitFor(() => expect(service.isActivated).toBe(true))
     expect(MockAnalyticsClient).toHaveBeenCalledTimes(1)
     expect(mockTrackAppLaunch).toHaveBeenCalledTimes(1)
+  })
+
+  it('forwards only the shared event names while collection is active', async () => {
+    const service = new AnalyticsService()
+    await service._doInit()
+    await vi.waitFor(() => expect(service.isActivated).toBe(true))
+    service.observe('activated')
+    service.observe('foreground')
+    changePreference('app.privacy.data_collection.enabled', false)
+    service.observe('activated')
+    expect(mockObserve.mock.calls).toEqual([['activated'], ['foreground']])
+    await vi.waitFor(() => expect(mockDestroy).toHaveBeenCalledTimes(1))
+    destroyResolvers.shift()?.()
   })
 
   it('deactivates when data collection is disabled', async () => {
@@ -471,19 +449,19 @@ describe('AnalyticsService token usage', () => {
 
 describe('AnalyticsService package edition delivery', () => {
   it.each(['cn', 'global'] as const)(
-    'sends %s on both SDK endpoints and stops after consent revocation',
+    'keeps %s update checks separate from launch on the development endpoint and stops after consent revocation',
     async (edition) => {
       const { AnalyticsClient } = await vi.importActual<{
         AnalyticsClient: new (options: AnalyticsClientOptions) => AnalyticsClient
       }>('@cherrystudio/analytics-client')
-      vi.mocked(getAppEdition).mockReturnValue(edition)
+      vi.mocked(getPackageEdition).mockReturnValue(edition)
       const fetch = vi.fn<typeof globalThis.fetch>(
         async () => new Response(JSON.stringify({ success: true, count: 1 }), { status: 200 })
       )
       vi.stubGlobal('fetch', fetch)
       let sdkClient: InstanceType<typeof AnalyticsClient> | undefined
       MockAnalyticsClient.mockImplementationOnce(function (options) {
-        sdkClient = new AnalyticsClient({ ...options, baseUrl: 'http://analytics.test', autoBatch: false })
+        sdkClient = new AnalyticsClient({ ...options, autoBatch: false })
         return sdkClient
       })
       try {
@@ -493,11 +471,17 @@ describe('AnalyticsService package edition delivery', () => {
         await service.trackAppUpdate()
         await sdkClient!.flush()
         expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-          'http://analytics.test/api/track',
-          'http://analytics.test/api/events'
+          'http://127.0.0.1:39843/api/track',
+          'http://127.0.0.1:39843/api/events'
         ])
+        const batch = JSON.parse(String(fetch.mock.calls[1][1]?.body))
+        expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ client_id: batch.client_id })
+        expect(batch.events.map((e: { event_type: string }) => e.event_type)).toEqual(['app_launch'])
+        expect(batch.events[0]).not.toHaveProperty('event_id')
         for (const [, init] of fetch.mock.calls) {
-          expect(new Headers(init?.headers).get('X-App-Edition')).toBe(edition)
+          const headers = new Headers(init?.headers)
+          expect(headers.get('X-App-Edition')).toBe(edition)
+          for (const name of ['Client-Id', 'App-Name', 'App-Version', 'OS']) expect(headers.has(name)).toBe(false)
         }
         changePreference('app.privacy.data_collection.enabled', false)
         await vi.waitFor(() => expect(service.isActivated).toBe(false))

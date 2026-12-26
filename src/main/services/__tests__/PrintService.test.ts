@@ -102,6 +102,17 @@ describe('PrintService', () => {
     expect(close).toHaveBeenCalledWith(windowId)
   })
 
+  it.each([
+    { title: 'a'.repeat(300), expected: `${'a'.repeat(251)}.pdf` },
+    { title: `${'b'.repeat(250)}🎉 trailing text`, expected: `${'b'.repeat(250)}.pdf` }
+  ])('reserves space for the PDF extension without splitting a Unicode character', async ({ title, expected }) => {
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
+
+    await new PrintService().exportToPdf({ ...payload, title })
+
+    expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: expected }))
+  })
+
   it('does not create a print window when PDF export is canceled', async () => {
     vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
     const service = new PrintService()

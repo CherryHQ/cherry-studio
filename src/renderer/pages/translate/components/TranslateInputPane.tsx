@@ -11,12 +11,12 @@ import uploadPptIcon from '@renderer/assets/images/translate/upload-ppt.svg'
 import uploadTextIcon from '@renderer/assets/images/translate/upload-text.svg'
 import uploadWordIcon from '@renderer/assets/images/translate/upload-word.svg'
 import DictationControls from '@renderer/components/DictationControls'
+import IconButton from '@renderer/components/translate/IconButton'
+import { useTabInputFocus } from '@renderer/hooks/tab'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { VoiceReplaceRange } from '@renderer/services/voice'
 import { cn } from '@renderer/utils/style'
-
-import IconButton from './IconButton'
 
 const TARGET_ID = 'translate-page-source'
 
@@ -90,6 +90,13 @@ const TranslateInputPane = ({
     })
   }, [disabled, onTextChange])
 
+  const focusInput = useCallback(() => {
+    const textarea = textareaRef.current
+    textarea?.focus({ preventScroll: true })
+    return document.activeElement === textarea
+  }, [])
+  useTabInputFocus(disabled ? undefined : focusInput)
+
   const {
     isDragging,
     handleDragEnter,
@@ -126,7 +133,7 @@ const TranslateInputPane = ({
           isDictationIdle ? 'absolute top-4 right-3 z-1' : 'shrink-0 px-3 pt-3'
         )}>
         <div className="min-w-0">
-          <DictationControls targetId={TARGET_ID} disabled={disabled} focusInput={() => textareaRef.current?.focus()} />
+          <DictationControls targetId={TARGET_ID} disabled={disabled} focusInput={focusInput} />
         </div>
         <IconButton size="sm" onClick={onCopy} disabled={!text} aria-label={t('common.copy')}>
           {copied ? <Check size={14} className="text-foreground" /> : <Copy size={14} />}
@@ -150,7 +157,7 @@ const TranslateInputPane = ({
             spellCheck={false}
             placeholder={t('translate.input.placeholder')}
             className={cn(
-              'min-h-full w-full resize-none overflow-hidden bg-transparent p-4 text-base text-foreground leading-relaxed outline-none placeholder:font-normal placeholder:text-muted-foreground',
+              'placeholder:text-muted-foreground min-h-full w-full resize-none overflow-hidden bg-transparent p-4 text-base leading-relaxed text-foreground outline-none placeholder:font-normal',
               isDictationIdle && 'pr-20'
             )}
           />
@@ -162,7 +169,7 @@ const TranslateInputPane = ({
           onClick={onSelectFile}
           disabled={disabled || selecting}
           aria-label={t('translate.files.upload')}
-          className="text-muted-foreground hover:border-border-strong focus-visible:border-border-strong mx-3 mb-4 flex shrink-0 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border-subtle px-4 py-4 transition-colors hover:bg-muted/30 hover:text-foreground focus-visible:bg-muted/30 focus-visible:text-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60">
+          className="text-muted-foreground hover:border-border-strong focus-visible:border-solid focus-visible:border-ring mx-3 mb-4 flex shrink-0 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border-subtle px-4 py-4 transition-colors hover:bg-muted/30 hover:text-foreground focus-visible:bg-muted/30 focus-visible:text-foreground disabled:cursor-not-allowed disabled:opacity-60">
           <span className="text-sm">{t('translate.files.upload')}</span>
           <span className="flex items-center gap-6">
             {uploadIcons.map((icon) => (
@@ -176,7 +183,7 @@ const TranslateInputPane = ({
           <button
             type="button"
             onClick={handleClear}
-            className="text-muted-foreground flex h-8 items-center gap-1.5 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none">
+            className="text-muted-foreground flex h-8 items-center gap-1.5 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground">
             <X size={14} className="lucide-custom" />
             <span>{t('common.clear')}</span>
           </button>

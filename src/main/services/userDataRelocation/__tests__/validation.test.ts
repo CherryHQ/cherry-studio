@@ -271,6 +271,7 @@ describe('userDataRelocation validation', () => {
   })
 
   // The mocked fs is keyed by POSIX literals, which win32 `path` never reproduces.
+  // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers the protected top-level directories.
   it.skipIf(process.platform === 'win32')(
     'allows writable descendants of protected Linux top-level directories but not the directories themselves',
     async () => {

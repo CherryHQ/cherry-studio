@@ -167,6 +167,7 @@ describe('collectErrorLogRecords', () => {
   })
 
   // chmod cannot revoke read access on Windows
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX mode bits.
   it.skipIf(process.platform === 'win32')('counts unreadable files without aborting the scan', async () => {
     const inRange = now - 5 * 60 * 1_000
     const unreadable = path.join(logsDir, logFileName(now, '.1'))
@@ -229,6 +230,41 @@ describe('collectErrorLogRecords', () => {
     expect(record.detail?.length).toBeLessThanOrEqual(8 * 1024)
   })
 
+  it('keeps astral characters whole when capping message and stack', async () => {
+    const inRange = now - 10 * 60 * 1_000
+    await writeFile(
+      path.join(logsDir, logFileName(now)),
+      logLine({
+        timestamp: localTimestamp(inRange),
+        level: 'error',
+        message: `${'m'.repeat(4 * 1024 - 1)}🚀 tail`,
+        stack: `${'s'.repeat(4 * 1024 - 1)}🚀 tail`
+      })
+    )
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    const [record] = scan.records
+    expect(record.message).toBe('m'.repeat(4 * 1024 - 1))
+    expect(record.stack).toBe('s'.repeat(4 * 1024 - 1))
+  })
+
+  it('keeps astral characters whole when capping the serialized detail', async () => {
+    const inRange = now - 10 * 60 * 1_000
+    const prefix = '{"note":"'
+    const note = 'e'.repeat(8 * 1024 - 1 - prefix.length) + '🚀 tail'
+    await writeFile(
+      path.join(logsDir, logFileName(now)),
+      logLine({ timestamp: localTimestamp(inRange), level: 'error', message: 'detail cap', note })
+    )
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    const [record] = scan.records
+    expect(record.detail).toBe(`${prefix}${'e'.repeat(8 * 1024 - 1 - prefix.length)}`)
+    expect(record.truncated).toBe(true)
+  })
+
   it('drops the oldest records when the cap is exceeded, not the newest', async () => {
     const inRange = now - 5 * 60 * 1_000
     const overflow = 5
@@ -258,6 +294,28 @@ describe('collectErrorLogRecords', () => {
     const scan = await collectErrorLogRecords(logsDir, range)
 
     expect(scan.records.map((record) => record.message)).toEqual(['shard.0', 'shard.2', 'shard.10'])
+  })
+
+  it('reads current .N.log shards after the legacy .log.N shards of an upgrade day', async () => {
+    const inRange = now - 5 * 60 * 1_000
+    const day = logFileName(now).replace(/\.log$/, '')
+    const shards = [
+      [`${day}.log`, 'first'],
+      [`${day}.log.2`, 'legacy 2'],
+      [`${day}.log.10`, 'legacy 10'],
+      [`${day}.2.log`, 'current 2'],
+      [`${day}.10.log`, 'current 10']
+    ]
+    for (const [name, message] of shards) {
+      await writeFile(
+        path.join(logsDir, name),
+        logLine({ timestamp: localTimestamp(inRange), level: 'error', message })
+      )
+    }
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    expect(scan.records.map((record) => record.message)).toEqual(shards.map(([, message]) => message))
   })
 
   it('keeps reading newer shards after an older one fills the cap', async () => {

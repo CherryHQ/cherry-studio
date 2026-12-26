@@ -17,7 +17,12 @@ vi.mock('@main/utils/asar', () => ({
   toAsarUnpackedPath: mocks.toAsarUnpackedPath
 }))
 
-import { BUILTIN_AGENT_PLUGIN_NAME, loadBuiltinAgentDefaults } from '../builtinAgentDefinition'
+import {
+  BUILTIN_AGENT_PLUGIN_NAME,
+  getBuiltinAgentPluginTemplateDirectory,
+  getBuiltinAgentTemplateDirectory,
+  loadBuiltinAgentDefaults
+} from '../builtinAgentDefinition'
 import {
   getBuiltinAgentPluginDirectory,
   loadBuiltinAgentDefinition,
@@ -26,6 +31,7 @@ import {
 
 const TEMPLATE_AGENT_JSON = JSON.stringify({
   name: { 'en-US': 'Cherry Assistant', 'zh-CN': 'Cherry Assistant CN' },
+  type: 'pi-durable',
   instructions: { 'en-US': 'English instructions', 'zh-CN': 'Chinese instructions' },
   configuration: { permission_mode: 'default' },
   skills: ['cherry-assistant-guide']
@@ -123,6 +129,7 @@ describe('BuiltinAgentProvisioner', () => {
   it('builds creation defaults from the bundled Agent definition', () => {
     expect(loadBuiltinAgentDefaults('assistant')).toEqual({
       name: 'Cherry Assistant',
+      type: 'pi-durable',
       configuration: { permission_mode: 'default', builtin_role: 'assistant' }
     })
   })
@@ -138,6 +145,15 @@ describe('BuiltinAgentProvisioner', () => {
     )
   })
 
+  it('rejects a runtime the app cannot use', () => {
+    writeFile(
+      path.join(templateDir, 'agent.json'),
+      JSON.stringify({ name: 'Cherry Assistant', type: 'unknown', configuration: {} })
+    )
+
+    expect(() => loadBuiltinAgentDefaults('assistant')).toThrow('Builtin Agent package type is invalid for assistant')
+  })
+
   it('copies persona and memory templates into agent data without copying product files', async () => {
     const result = await provisionBuiltinAgent(agentDataPath, 'assistant')
 
@@ -147,6 +163,7 @@ describe('BuiltinAgentProvisioner', () => {
     expect(fs.readFileSync(path.join(agentDataPath, 'memory', 'FACT.md'), 'utf-8')).toBe('TEMPLATE_FACT')
     expect(result).toEqual({
       name: 'Cherry Assistant',
+      type: 'pi-durable',
       instructions: 'English instructions',
       configuration: { permission_mode: 'default' },
       skills: ['cherry-assistant-guide']
@@ -214,6 +231,15 @@ describe('BuiltinAgentProvisioner', () => {
   it('returns undefined for unknown builtin roles', async () => {
     expect(await provisionBuiltinAgent(agentDataPath, 'skill-creator')).toBeUndefined()
     expect(fs.existsSync(path.join(agentDataPath, '.claude'))).toBe(false)
+  })
+
+  it('treats Object.prototype keys as unknown builtin roles', async () => {
+    for (const role of ['constructor', 'toString', '__proto__']) {
+      expect(getBuiltinAgentTemplateDirectory(role)).toBeUndefined()
+      expect(getBuiltinAgentPluginTemplateDirectory(role)).toBeUndefined()
+      expect(loadBuiltinAgentDefinition(role)).toBeUndefined()
+      expect(await provisionBuiltinAgent(agentDataPath, role)).toBeUndefined()
+    }
   })
 
   it('returns undefined when the template directory is missing', async () => {

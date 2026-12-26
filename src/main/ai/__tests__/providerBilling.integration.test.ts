@@ -1,14 +1,19 @@
 import '@data/services/ProviderRegistryService'
 import { resolve } from 'node:path'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { tool, type UIMessageChunk } from 'ai'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { aiUsageRecordHandlers } from '@data/api/handlers/aiUsageRecords'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
+import { messageTable } from '@data/db/schemas/message'
+import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
@@ -16,7 +21,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ProviderBilling } from '@shared/data/types/providerBilling'
 
 import { AiService } from '../AiService'
@@ -47,14 +52,60 @@ const request = {
   requestOptions: { maxRetries: 0 }
 }
 
-function completion() {
+function completion(
+  usage: Record<string, unknown> = { prompt_tokens: 1000, completion_tokens: 1000, total_tokens: 2000 }
+) {
   return Response.json({
     id: 'billing-completion',
     object: 'chat.completion',
     created: 1,
     model: 'model',
     choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
-    usage: { prompt_tokens: 1000, completion_tokens: 1000, total_tokens: 2000 }
+    usage
+  })
+}
+
+function cacheCompletion(usage: Record<string, unknown>, mode: 'generate' | 'stream') {
+  if (mode === 'generate') return completion(usage)
+  const chunks = [
+    { choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage }
+  ]
+  return new Response(
+    chunks
+      .map(
+        (chunk) =>
+          `data: ${JSON.stringify({ id: 'cache-test', object: 'chat.completion.chunk', created: 1, model: 'model', ...chunk })}\n\n`
+      )
+      .join('') + 'data: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } }
+  )
+}
+
+function anthropicCompletion(model: string, usage: Record<string, unknown>, mode: 'generate' | 'stream') {
+  const message = {
+    id: 'msg_fixture',
+    type: 'message',
+    role: 'assistant',
+    model,
+    content: [{ type: 'text', text: 'ok' }],
+    stop_reason: 'end_turn',
+    usage
+  }
+  if (mode === 'generate') return Response.json(message)
+  const events = [
+    {
+      type: 'message_start',
+      message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens: 0 } }
+    },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: usage.output_tokens } },
+    { type: 'message_stop' }
+  ]
+  return new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
+    headers: { 'content-type': 'text/event-stream' }
   })
 }
 
@@ -65,7 +116,9 @@ describe('provider billing through AiService and the real SDK', () => {
     vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
       key === 'feature.provider_registry.data'
         ? resolve('packages/provider-registry/data', filename ?? '')
-        : getPath(key, filename)
+        : key === 'app.root'
+          ? resolve(filename ?? '')
+          : getPath(key, filename)
     )
     transport.mockReset()
     MockMainPreferenceServiceUtils.resetMocks()
@@ -99,8 +152,885 @@ describe('provider billing through AiService and the real SDK', () => {
       .run()
   })
   afterEach(() => {
+    MockApplicationUtils.resetServices()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it.each(['generate', 'stream'] as const)(
+    'retains nested cache accounting through %s, journal analytics and projections',
+    async (mode) => {
+      vi.setSystemTime(new Date('2026-11-16T12:00:00Z'))
+      providerService.update('billing-group', {
+        providerSettings: { billing: { defaultMultiplier: 1, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+      })
+      dbh.db
+        .update(userModelTable)
+        .set({
+          pricing: {
+            ...pricing,
+            cacheRead: { perMillionTokens: 0.2, currency: 'USD' },
+            cacheWrite: { perMillionTokens: 2.5, currency: 'USD' }
+          }
+        })
+        .where(eq(userModelTable.id, request.uniqueModelId))
+        .run()
+      const messageId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      const messageTiming = { timeFirstTokenMs: 300, timeCompletionMs: 900, timeThinkingMs: 200 }
+      dbh.db.insert(topicTable).values({ id: 'cache-topic', orderKey: 'a0' }).run()
+      dbh.db
+        .insert(messageTable)
+        .values(
+          withRoot('cache-topic', [
+            {
+              id: messageId,
+              topicId: 'cache-topic',
+              parentId: null,
+              role: 'assistant',
+              data: { parts: [] },
+              status: 'success',
+              stats: messageTiming,
+              createdAt: Date.now(),
+              updatedAt: Date.now()
+            }
+          ])
+        )
+        .run()
+      const service = new (AiService as unknown as new () => AiService)()
+      const writeDetails = mode === 'stream' ? { cache_write_tokens: 155712 } : { cache_creation_input_tokens: 155712 }
+      for (const details of [writeDetails, { cache_read_tokens: 155712 }]) {
+        transport.mockImplementationOnce(async () =>
+          cacheCompletion(
+            {
+              prompt_tokens: 155720,
+              completion_tokens: 20,
+              total_tokens: 155740,
+              prompt_tokens_details: details
+            },
+            mode
+          )
+        )
+        if (mode === 'generate') {
+          expect((await service.generateText(request)).text).toBe('ok')
+        } else {
+          const result = await service.streamText({
+            ...request,
+            messageId,
+            trigger: 'submit-message',
+            conversation: { id: 'cache-topic', topicId: 'cache-topic' },
+            messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Return ok' }] }],
+            requestOptions: { maxRetries: 0, signal: new AbortController().signal }
+          })
+          if (result.kind !== 'chunks') throw new Error('Expected provider chunks')
+          const chunks: UIMessageChunk[] = []
+          for await (const chunk of result.stream) chunks.push(chunk)
+          expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'ok' }))
+        }
+      }
+
+      const rows = dbh.db.select().from(aiUsageRecordTable).all()
+      expect(rows).toHaveLength(2)
+      expect(rows[0]).toMatchObject({
+        noCacheTokens: 8,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 155712,
+        cost: expect.closeTo(0.389416, 12),
+        costCurrency: 'USD',
+        costSource: 'computed',
+        costBreakdown: { input: 0.000016, cacheWrite: 0.38928, output: 0.00012 },
+        pricingSnapshot: {
+          inputPerMillionTokens: 2,
+          cacheReadPerMillionTokens: 0.2,
+          cacheWritePerMillionTokens: 2.5,
+          outputPerMillionTokens: 6,
+          billing: { multiplier: 1 }
+        }
+      })
+      expect(rows[1]).toMatchObject({
+        noCacheTokens: 8,
+        cacheReadTokens: 155712,
+        cacheWriteTokens: null,
+        cost: expect.closeTo(0.0312784, 12),
+        costCurrency: 'USD',
+        costSource: 'computed',
+        costBreakdown: { input: 0.000016, cacheRead: expect.closeTo(0.0311424, 12), output: 0.00012 }
+      })
+      const query = {
+        from: Date.now() - 1000,
+        to: Date.now() + 1000,
+        metric: 'cost',
+        currency: 'USD',
+        groupBy: 'provider',
+        limit: 10
+      } as const
+      const statsResult = await aiUsageRecordHandlers['/ai-usage-records/stats'].GET({ query })
+      const stats = 'data' in statsResult ? statsResult.data : statsResult
+      expect(stats.totals).toMatchObject({
+        requestCount: 2,
+        totalNoCacheTokens: 16,
+        totalCacheReadTokens: 155712,
+        totalCacheWriteTokens: 155712,
+        totalCost: expect.closeTo(0.4206944, 12)
+      })
+      const timelineResult = await aiUsageRecordHandlers['/ai-usage-records/timeline'].GET({ query })
+      const timeline = 'data' in timelineResult ? timelineResult.data : timelineResult
+      expect(timeline.buckets).toHaveLength(1)
+      expect(timeline.buckets[0]).toMatchObject({
+        totalCost: expect.closeTo(0.4206944, 12),
+        totalCacheReadTokens: 155712,
+        totalCacheWriteTokens: 155712
+      })
+      if (mode === 'stream') {
+        expect(rows.map((row) => [row.messageKind, row.messageId])).toEqual([
+          ['chat', messageId],
+          ['chat', messageId]
+        ])
+        const message = dbh.db.select().from(messageTable).where(eq(messageTable.id, messageId)).get()
+        expect(message?.stats).toMatchObject({
+          ...messageTiming,
+          inputTokens: 311440,
+          outputTokens: 40,
+          totalTokens: 311480,
+          requestCount: 2,
+          inputTokenDetails: { noCacheTokens: 16, cacheReadTokens: 155712, cacheWriteTokens: 155712 },
+          costs: [
+            {
+              currency: 'USD',
+              amount: expect.closeTo(0.4206944, 12),
+              computedRequestCount: 2,
+              providerReportedRequestCount: 0
+            }
+          ]
+        })
+      }
+
+      aiUsageRecordService.recordInvocation({
+        requestId: rows[0].requestId,
+        context: createAiUsageCaptureContext({
+          providerId: 'billing-group',
+          modelId: 'model',
+          pricingSnapshot: rows[0].pricingSnapshot
+        }),
+        modality: 'language',
+        usage: { inputTokens: 155720, noCacheTokens: 155720, cacheWriteTokens: 0, outputTokens: 20 },
+        completedAt: Date.now()
+      })
+      expect(dbh.db.select().from(aiUsageRecordTable).all()).toEqual(rows)
+    }
+  )
+
+  it.each([0, 0.42])('keeps trusted provider cost %s ahead of computed cache pricing', async (cost) => {
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        presetProviderId: 'openrouter'
+      })
+      .where(eq(userProviderTable.providerId, 'billing-group'))
+      .run()
+    expect(providerService.getByProviderId('billing-group').reportsActualCost).toBe(true)
+    transport.mockImplementationOnce(async () =>
+      completion({
+        prompt_tokens: 155720,
+        completion_tokens: 20,
+        total_tokens: 155740,
+        prompt_tokens_details: { cached_tokens: 0, cache_creation_tokens: 155712 },
+        cost,
+        currency: 'USD'
+      })
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+    await service.generateText(request)
+
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      noCacheTokens: 8,
+      cacheWriteTokens: 155712,
+      cost,
+      costCurrency: 'USD',
+      costSource: 'provider',
+      costBreakdown: null
+    })
+  })
+
+  it('leaves the whole cost tuple null when a nonzero write has no effective rate', async () => {
+    dbh.db
+      .update(userModelTable)
+      .set({ pricing: { input: { perMillionTokens: null, currency: 'USD' }, output: pricing.output } })
+      .where(eq(userModelTable.id, request.uniqueModelId))
+      .run()
+    transport.mockImplementationOnce(async () =>
+      completion({
+        prompt_tokens: 155712,
+        completion_tokens: 20,
+        prompt_tokens_details: { cache_creation_tokens: 155712 }
+      })
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+    await service.generateText(request)
+
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      noCacheTokens: 0,
+      cacheWriteTokens: 155712,
+      cost: null,
+      costCurrency: null,
+      costSource: null,
+      costBreakdown: null
+    })
+  })
+
+  it('automatically prices official requests, freezes the boundary, and preserves user overrides', async () => {
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId: 'deepseek',
+        presetProviderId: 'deepseek',
+        name: 'DeepSeek',
+        orderKey: 'a1',
+        isEnabled: true,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.deepseek.com' } }
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'deepseek::deepseek-flash',
+        providerId: 'deepseek',
+        modelId: 'deepseek-flash',
+        presetModelId: 'deepseek-flash',
+        orderKey: 'a1',
+        isEnabled: true,
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      .run()
+    const service = new (AiService as unknown as new () => AiService)()
+    const officialRequest = { ...request, uniqueModelId: 'deepseek::deepseek-flash' as const }
+    vi.setSystemTime(new Date('2026-11-16T11:59:59+08:00'))
+    transport
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date('2026-11-16T12:00:01+08:00'))
+        return completion()
+      })
+      .mockImplementation(async () => completion())
+    await service.generateText(officialRequest)
+    await service.generateText(officialRequest)
+    let rows = dbh.db.select().from(aiUsageRecordTable).all()
+    expect(rows.map((row) => row.cost).sort()).toEqual([expect.closeTo(0.00075, 12), expect.closeTo(0.0015, 12)])
+    expect(rows.map((row) => row.pricingSnapshot?.billing?.multiplier).sort()).toEqual([0.5, 1])
+    expect(providerService.getByProviderId('deepseek').settings.billing).toBeUndefined()
+
+    providerService.update('deepseek', {
+      providerSettings: { billing: { defaultMultiplier: 2, scheduleEnabled: false, timeZone: '+08:00', periods: [] } }
+    })
+    await service.generateText(officialRequest)
+    expect(
+      dbh.db
+        .select()
+        .from(aiUsageRecordTable)
+        .all()
+        .map((row) => row.cost)
+    ).toEqual(expect.arrayContaining([expect.closeTo(0.003, 12)]))
+    providerService.update('deepseek', { providerSettings: { billing: null } })
+    dbh.db.update(userModelTable).set({ pricing }).where(eq(userModelTable.id, 'deepseek::deepseek-flash')).run()
+    expect(modelService.getByKey('deepseek', 'deepseek-flash').hasCustomPricing).toBe(true)
+    await service.generateText(officialRequest)
+    rows = dbh.db.select().from(aiUsageRecordTable).all()
+    expect(rows.map((row) => row.cost)).toContain(0.008)
+    expect(rows.filter((row) => row.pricingSnapshot?.billing?.source === 'deepseek')).toHaveLength(2)
+  })
+
+  it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES])(
+    'settles CherryIN %s usage and cache lifetimes at the completion rate',
+    async (endpoint) => {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'cherryin',
+          presetProviderId: 'cherryin',
+          name: 'CherryIN',
+          orderKey: 'a1',
+          isEnabled: true,
+          defaultChatEndpoint: endpoint,
+          endpointConfigs: { [endpoint]: { baseUrl: 'https://open.cherryin.net' } }
+        })
+        .run()
+      const uniqueModelId = 'cherryin::deepseek/deepseek-v4-pro' as const
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: uniqueModelId,
+          providerId: 'cherryin',
+          modelId: 'deepseek/deepseek-v4-pro',
+          presetModelId: 'deepseek-v4-pro',
+          orderKey: 'a1',
+          endpointTypes: [endpoint]
+        })
+        .run()
+      const anthropic = endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      const reply = (
+        cacheRead: number,
+        cacheWrite = 0,
+        split?: { short: number; long?: number },
+        mode: 'generate' | 'stream' = 'generate'
+      ) =>
+        anthropic
+          ? anthropicCompletion(
+              'deepseek/deepseek-v4-pro',
+              {
+                input_tokens: 2000 - cacheRead - cacheWrite,
+                output_tokens: 1000,
+                cache_read_input_tokens: cacheRead,
+                cache_creation_input_tokens: cacheWrite,
+                ...(split
+                  ? {
+                      cache_creation: { ephemeral_5m_input_tokens: split.short, ephemeral_1h_input_tokens: split.long }
+                    }
+                  : {})
+              },
+              mode
+            )
+          : cacheCompletion(
+              {
+                prompt_tokens: 2000,
+                completion_tokens: 1000,
+                prompt_tokens_details: {
+                  cached_tokens: cacheRead,
+                  cache_write_tokens: cacheWrite,
+                  ...(split
+                    ? { cache_write_tokens_details: { ttl_30m_tokens: split.short, ttl_12h_tokens: split.long } }
+                    : {})
+                }
+              },
+              mode
+            )
+      const service = new (AiService as unknown as new () => AiService)()
+      vi.setSystemTime(new Date('2026-11-16T11:59:59+08:00'))
+      transport.mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date('2026-11-16T12:00:01+08:00'))
+        return reply(1000)
+      })
+      await service.generateText({ ...request, uniqueModelId })
+
+      expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+        cost: expect.closeTo(0.0027225, 12),
+        costSource: 'computed',
+        pricingSnapshot: {
+          billing: { multiplier: 0.5, pricedAt: '2026-11-16T04:00:01.000Z' },
+          inputPerMillionTokens: 0.675,
+          outputPerMillionTokens: 2.025,
+          cacheReadPerMillionTokens: 0.0225
+        }
+      })
+
+      for (const [mode, split, expectedCost, expectedCacheWriteCost] of [
+        ['generate', { short: 1000 }, 0.00304875, 0.000675],
+        ['stream', { short: 600, long: 400 }, anthropic ? 0.00321075 : 0.00331875, anthropic ? 0.000837 : 0.000945],
+        ['generate', { short: 600, long: 200 }, null, null],
+        ['generate', undefined, null, null]
+      ] as const) {
+        const completedAt = Date.now() + 1000
+        vi.setSystemTime(completedAt)
+        transport.mockImplementationOnce(async () => reply(500, 1000, split, mode))
+        if (mode === 'stream') {
+          const result = await service.runTextStreamRequest('cache-lifetime', { ...request, uniqueModelId }, () => {})
+          expect(result.text).toBe('ok')
+        } else {
+          await service.generateText({ ...request, uniqueModelId })
+        }
+        const row = dbh.db.select().from(aiUsageRecordTable).where(eq(aiUsageRecordTable.createdAt, completedAt)).get()
+        expect(row).toMatchObject({
+          inputTokens: 2000,
+          noCacheTokens: 500,
+          cacheReadTokens: 500,
+          cacheWriteTokens: 1000,
+          cost: expectedCost === null ? null : expect.closeTo(expectedCost, 12),
+          costBreakdown:
+            expectedCacheWriteCost === null ? null : { cacheWrite: expect.closeTo(expectedCacheWriteCost, 12) }
+        })
+      }
+    }
+  )
+
+  it.each([
+    ['anthropic/claude-haiku-5.5', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 100_000, 0.01051, 0.000155, 'claude-haiku-5-5'],
+    ['anthropic/claude-haiku-5.5', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 100_001, 0.0525505, 0.000775, 'claude-haiku-5-5'],
+    ['moonshotai/kimi-k3.1-pro', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 2000, 0.0139, 0.0028, 'kimi-k3-1-pro'],
+    [
+      'moonshotai/kimi-k3.1-pro-highspeed',
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      2000,
+      0.0277,
+      0.0056,
+      'kimi-k3-1-pro-highspeed'
+    ],
+    [
+      'anthropic/claude-haiku-5.5',
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      100_001,
+      0.0526505,
+      0.000875,
+      'claude-haiku-5-5'
+    ]
+  ] as const)(
+    'prices %s on %s at %s total input tokens with a complete write split',
+    async (apiModelId, endpoint, input, cost, writeCost, presetModelId) => {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'cherryin',
+          presetProviderId: 'cherryin',
+          name: 'CherryIN',
+          orderKey: 'a1',
+          isEnabled: true,
+          defaultChatEndpoint: endpoint
+        })
+        .run()
+      const uniqueModelId = `cherryin::${apiModelId}` as const
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: uniqueModelId,
+          providerId: 'cherryin',
+          modelId: apiModelId,
+          presetModelId,
+          orderKey: 'a1',
+          endpointTypes: [endpoint]
+        })
+        .run()
+      vi.setSystemTime(new Date('2026-11-16T12:01:00+08:00'))
+      transport.mockImplementationOnce(async () =>
+        endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+          ? anthropicCompletion(
+              apiModelId,
+              {
+                input_tokens: input - 1500,
+                output_tokens: 1000,
+                cache_read_input_tokens: 500,
+                cache_creation_input_tokens: 1000,
+                cache_creation: { ephemeral_5m_input_tokens: 600, ephemeral_1h_input_tokens: 400 }
+              },
+              'generate'
+            )
+          : completion({
+              prompt_tokens: input,
+              completion_tokens: 1000,
+              prompt_tokens_details: {
+                cached_tokens: 500,
+                cache_write_tokens: 1000,
+                cache_write_tokens_details: { ttl_30m_tokens: 600, ttl_12h_tokens: 400 }
+              }
+            })
+      )
+      const service = new (AiService as unknown as new () => AiService)()
+      expect(
+        (await service.generateText({ ...request, uniqueModelId, callOverrides: { maxOutputTokens: 4096 } })).text
+      ).toBe('ok')
+
+      expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+        inputTokens: input,
+        cacheWriteTokens: 1000,
+        cost: expect.closeTo(cost, 12),
+        costSource: 'computed',
+        costBreakdown: { cacheWrite: expect.closeTo(writeCost, 12) }
+      })
+    }
+  )
+
+  function addCherryInModel(
+    apiModelId: string,
+    presetModelId: string,
+    endpoint: EndpointType = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+  ) {
+    const uniqueModelId = `cherryin::${apiModelId}` as const
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId: 'cherryin',
+        presetProviderId: 'cherryin',
+        name: 'CherryIN',
+        orderKey: 'a1',
+        isEnabled: true,
+        defaultChatEndpoint:
+          endpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? endpoint : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: uniqueModelId,
+        providerId: 'cherryin',
+        modelId: apiModelId,
+        presetModelId,
+        orderKey: 'a1',
+        endpointTypes: [endpoint]
+      })
+      .run()
+    return uniqueModelId
+  }
+
+  it('uses the published CherryIN token rates with a saved provider multiplier', async () => {
+    const uniqueModelId = addCherryInModel(
+      'deepseek/deepseek-v4-pro',
+      'deepseek-v4-pro',
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    )
+    providerService.update('cherryin', {
+      providerSettings: { billing: { defaultMultiplier: 2, scheduleEnabled: false, timeZone: '+08:00', periods: [] } }
+    })
+    transport.mockResolvedValueOnce(completion({ prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 }))
+    const service = new (AiService as unknown as new () => AiService)()
+    expect((await service.generateText({ ...request, uniqueModelId })).text).toBe('ok')
+    expect(dbh.db.select().from(aiUsageRecordTable).get()?.cost).toBeCloseTo(0.000351, 12)
+  })
+
+  it('applies a scheduled multiplier to the published CherryIN cache-duration rates', async () => {
+    const apiModelId = 'moonshotai/kimi-k3.1-pro'
+    const uniqueModelId = addCherryInModel(apiModelId, 'kimi-k3-1-pro', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    providerService.update('cherryin', {
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      providerSettings: {
+        billing: {
+          defaultMultiplier: 3,
+          scheduleEnabled: true,
+          timeZone: '+08:00',
+          periods: [{ id: 'morning', name: 'Morning', start: '09:00', end: '12:00', mode: 'multiplier', multiplier: 2 }]
+        }
+      }
+    })
+    vi.setSystemTime(new Date('2026-12-12T10:00:00+08:00'))
+    transport.mockResolvedValueOnce(
+      anthropicCompletion(
+        apiModelId,
+        {
+          input_tokens: 500,
+          output_tokens: 1000,
+          cache_read_input_tokens: 500,
+          cache_creation_input_tokens: 1000,
+          cache_creation: { ephemeral_5m_input_tokens: 600, ephemeral_1h_input_tokens: 400 }
+        },
+        'generate'
+      )
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+    expect((await service.generateText({ ...request, uniqueModelId })).text).toBe('ok')
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      cacheWriteTokens: 1000,
+      cost: expect.closeTo(0.0278, 12),
+      costBreakdown: { cacheWrite: expect.closeTo(0.0056, 12) }
+    })
+  })
+
+  it('includes Gemini tool prompt tokens in the recorded CherryIN cost', async () => {
+    const uniqueModelId = addCherryInModel('google/gemini-2.5-flash', 'gemini-2-5-flash')
+    transport.mockResolvedValueOnce(
+      Response.json({
+        candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+        usageMetadata: {
+          promptTokenCount: 30,
+          toolUsePromptTokenCount: 12,
+          cachedContentTokenCount: 8,
+          candidatesTokenCount: 7,
+          thoughtsTokenCount: 3,
+          totalTokenCount: 52
+        }
+      })
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+    expect((await service.generateText({ ...request, uniqueModelId })).text).toBe('ok')
+
+    expect(new URL(String(transport.mock.calls[0][0])).pathname).toBe(
+      '/v1beta/models/google/gemini-2.5-flash:generateContent'
+    )
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      inputTokens: 42,
+      noCacheTokens: 34,
+      cacheReadTokens: 8,
+      outputTokens: 10,
+      totalTokens: 52,
+      cost: expect.closeTo(0.00003544, 12),
+      costSource: 'computed'
+    })
+  })
+
+  it.each(['native', 'chat', 'missing audio details', 'cached audio'] as const)(
+    'prices the CherryIN Gemini audio split for %s',
+    async (mode) => {
+      const uniqueModelId = addCherryInModel(
+        'google/gemini-3.1-flash-lite',
+        'gemini-3-1-flash-lite',
+        mode === 'chat' ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS : ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      )
+      transport.mockResolvedValueOnce(
+        mode === 'chat'
+          ? completion({
+              prompt_tokens: 24,
+              completion_tokens: 1,
+              total_tokens: 25,
+              prompt_tokens_details: { audio_tokens: 13 }
+            })
+          : Response.json({
+              candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+              usageMetadata: {
+                promptTokenCount: 24,
+                ...(mode === 'cached audio' ? { cachedContentTokenCount: 20 } : {}),
+                candidatesTokenCount: 1,
+                totalTokenCount: 25,
+                ...(mode === 'native' || mode === 'cached audio'
+                  ? {
+                      promptTokensDetails: [
+                        { modality: 'AUDIO', tokenCount: 13 },
+                        { modality: 'TEXT', tokenCount: 11 }
+                      ]
+                    }
+                  : {})
+              }
+            })
+      )
+      const service = new (AiService as unknown as new () => AiService)()
+      expect((await service.generateText({ ...request, uniqueModelId })).text).toBe('ok')
+
+      expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+        inputTokens: 24,
+        outputTokens: 1,
+        totalTokens: 25,
+        cost:
+          mode === 'missing audio details' ? null : expect.closeTo(mode === 'cached audio' ? 0.0000085 : 0.00001075, 12)
+      })
+    }
+  )
+
+  it('uses the normalized cache-read count for CherryIN Gemini chat pricing', async () => {
+    const uniqueModelId = addCherryInModel(
+      'google/gemini-3.1-flash-lite',
+      'gemini-3-1-flash-lite',
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    )
+    transport.mockResolvedValueOnce(
+      completion({
+        prompt_tokens: 100,
+        completion_tokens: 10,
+        total_tokens: 110,
+        prompt_tokens_details: { audio_tokens: 0, cache_read_tokens: 80 }
+      })
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+    await service.generateText({ ...request, uniqueModelId })
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      cacheReadTokens: 80,
+      noCacheTokens: 20,
+      cost: expect.closeTo(0.000022, 12)
+    })
+  })
+
+  it.each([
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 1, 1290, 0.0387024],
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 2, 1290, 0.0774048],
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 1, undefined, null],
+    ['google/gemini-nano-banana-3', 'gemini-nano-banana-3', 1, 1290, 0.038712]
+  ] as const)(
+    'prices %s (%s) with a %s multiplier and %s reported image tokens',
+    async (apiModelId, presetId, multiplier, imageTokens, cost) => {
+      const uniqueModelId = addCherryInModel(apiModelId, presetId)
+      if (multiplier !== 1) {
+        providerService.update('cherryin', {
+          providerSettings: {
+            billing: { defaultMultiplier: multiplier, scheduleEnabled: false, timeZone: '+08:00', periods: [] }
+          }
+        })
+      }
+      const file = { id: 'generated-image', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }
+      MockApplicationUtils.setService('FileManager', { createInternalEntry: vi.fn().mockResolvedValue(file) })
+      transport.mockResolvedValueOnce(
+        Response.json({
+          candidates: [
+            {
+              content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } }] },
+              finishReason: 'STOP'
+            }
+          ],
+          usageMetadata: {
+            promptTokenCount: 8,
+            candidatesTokenCount: imageTokens,
+            totalTokenCount: imageTokens === undefined ? undefined : 8 + imageTokens,
+            candidatesTokensDetails:
+              imageTokens === undefined ? undefined : [{ modality: 'IMAGE', tokenCount: imageTokens }]
+          }
+        })
+      )
+
+      const service = new (AiService as unknown as new () => AiService)()
+      const result = await service.generateImage({
+        ...request,
+        uniqueModelId,
+        paramValues: {},
+        cleanupPolicy: 'manual'
+      })
+      expect(result.files).toEqual([file])
+      expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+        modality: 'image',
+        imageCount: 1,
+        inputTokens: 8,
+        outputTokens: imageTokens ?? null,
+        cost: cost === null ? null : expect.closeTo(cost, 12),
+        costBreakdown: cost === null ? null : { image: expect.closeTo(0.0387 * multiplier, 12) }
+      })
+    }
+  )
+
+  it.each([
+    [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'openai/gpt-image-1', 'gpt-image-1', 0, 120, 0.00356, 2],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'openai/gpt-image-2', 'gpt-image-2', 0, 0, 0.0019, 1],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', 100, 120, 0.001705, 1],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', 100, 120, 0.00341, 2],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', null, 0, null, 1]
+  ] as const)(
+    'records CherryIN image token settlement through %s for %s',
+    async (endpoint, apiId, presetId, images, cached, cost, multiplier) => {
+      const uniqueModelId = addCherryInModel(apiId, presetId, endpoint)
+      if (multiplier !== 1) {
+        providerService.update('cherryin', {
+          providerSettings: {
+            billing: { defaultMultiplier: multiplier, scheduleEnabled: false, timeZone: '+08:00', periods: [] }
+          }
+        })
+      }
+      const file = { id: 'generated-image', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }
+      MockApplicationUtils.setService('FileManager', { createInternalEntry: vi.fn().mockResolvedValue(file) })
+      transport.mockResolvedValueOnce(
+        Response.json({
+          data: [{ b64_json: 'aW1hZ2U=' }],
+          usage: {
+            input_tokens: 200,
+            output_tokens: 30,
+            total_tokens: 230,
+            ...(images === null
+              ? {}
+              : { input_tokens_details: { text_tokens: 200 - images, image_tokens: images, cached_tokens: cached } })
+          }
+        })
+      )
+      const edits = endpoint === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+      const service = new (AiService as unknown as new () => AiService)()
+      const result = await service.generateImage({
+        ...request,
+        uniqueModelId,
+        paramValues: {},
+        cleanupPolicy: 'manual',
+        ...(edits ? { inputImages: ['data:image/png;base64,aW1hZ2U='] } : {})
+      })
+
+      expect(result.files).toEqual([file])
+      expect(new URL(String(transport.mock.calls[0][0])).pathname).toBe(
+        edits ? '/v1/images/edits' : '/v1/images/generations'
+      )
+      expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+        modality: 'image',
+        imageCount: 1,
+        inputTokens: 200,
+        outputTokens: 30,
+        cacheReadTokens: cached,
+        cost: cost === null ? null : expect.closeTo(cost, 12),
+        costBreakdown: cost === null ? null : { image: expect.closeTo(0.0009 * multiplier, 12) }
+      })
+    }
+  )
+
+  it.each([
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, '/v1/chat/completions', 'generate'],
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, '/v1/messages', 'generate'],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, '/v1/chat/completions', 'chat stream'],
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, '/v1/messages', 'chat stream'],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, '/v1/chat/completions', 'text stream'],
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, '/v1/messages', 'text stream']
+  ] as const)('preserves Qwen4 Max reasoning on %s (%s, %s)', async (endpoint, path, mode) => {
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId: 'cherryin',
+        presetProviderId: 'cherryin',
+        name: 'CherryIN',
+        orderKey: 'a1',
+        isEnabled: true
+      })
+      .run()
+    const uniqueModelId = 'cherryin::qwen/qwen4-max' as const
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: uniqueModelId,
+        providerId: 'cherryin',
+        modelId: 'qwen/qwen4-max',
+        presetModelId: 'qwen4-max',
+        orderKey: 'a1',
+        endpointTypes: [endpoint]
+      })
+      .run()
+
+    const anthropic = endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const responseMode = mode === 'generate' ? 'generate' : 'stream'
+    transport.mockImplementation(async () =>
+      anthropic
+        ? anthropicCompletion('qwen/qwen4-max', { input_tokens: 10, output_tokens: 2 }, responseMode)
+        : cacheCompletion({ prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }, responseMode)
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+
+    for (const selection of ['none', 'low', 'high', 'xhigh', 'auto', 'default'] as const) {
+      const reasoningRequest = {
+        ...request,
+        uniqueModelId,
+        reasoningEffort: selection,
+        ...(selection === 'none' && anthropic
+          ? {}
+          : { callOverrides: { maxOutputTokens: selection === 'none' || selection === 'xhigh' ? 262_144 : 4096 } })
+      }
+      if (mode === 'generate') {
+        expect(await service.generateText(reasoningRequest)).toMatchObject({ text: 'ok', finishReason: 'stop' })
+      } else if (mode === 'text stream') {
+        const deltas: string[] = []
+        const result = await service.runTextStreamRequest(`qwen4-${selection}`, reasoningRequest, (delta) => {
+          deltas.push(delta)
+        })
+        expect(result).toMatchObject({ text: 'ok', finishReason: 'stop' })
+        expect(deltas.join('')).toBe('ok')
+      } else {
+        const result = await service.streamText({
+          ...reasoningRequest,
+          trigger: 'submit-message',
+          conversation: { id: 'qwen4-chat', topicId: 'qwen4-chat' },
+          messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: request.prompt }] }],
+          requestOptions: { ...request.requestOptions, signal: new AbortController().signal }
+        })
+        if (result.kind !== 'chunks') throw new Error('Expected provider chunks')
+        const chunks: UIMessageChunk[] = []
+        for await (const chunk of result.stream) chunks.push(chunk)
+        expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'ok' }))
+        expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', finishReason: 'stop' }))
+      }
+      const [url, init] = transport.mock.lastCall!
+      const body = JSON.parse(String(init?.body))
+      expect(new URL(String(url)).pathname).toBe(path)
+      expect(body.model).toBe('qwen/qwen4-max')
+      expect(Boolean(body.stream)).toBe(mode !== 'generate')
+      const expectedMaxTokens =
+        selection === 'none' && !anthropic ? 131_072 : selection === 'none' || selection === 'xhigh' ? 262_144 : 4096
+      expect(body.max_tokens).toBe(expectedMaxTokens)
+      const useProviderDefault = selection === 'auto' || selection === 'default'
+      if (anthropic) {
+        if (selection === 'none') {
+          expect(body.thinking).toEqual({ type: 'disabled' })
+          expect(body).not.toHaveProperty('output_config')
+        } else {
+          expect(body.output_config?.effort, selection).toBe(useProviderDefault ? undefined : selection)
+          expect(body).not.toHaveProperty('thinking')
+        }
+      } else {
+        expect(body.enable_thinking, selection).toBe(useProviderDefault ? undefined : selection !== 'none')
+        expect(body.reasoning_effort, selection).toBe(
+          useProviderDefault || selection === 'none' ? undefined : selection
+        )
+        expect(body).not.toHaveProperty('thinking_budget')
+      }
+    }
   })
 
   it('uses frozen peak pricing when invocation time is unknown while preserving trusted reported costs', () => {

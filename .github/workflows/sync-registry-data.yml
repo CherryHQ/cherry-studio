@@ -71,6 +71,10 @@ jobs:
           path: pub
           fetch-depth: 1
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: main/.node-version
+
       - name: Resolve schema-version dir
         id: ver
         run: |

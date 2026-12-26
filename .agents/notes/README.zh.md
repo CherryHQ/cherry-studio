@@ -10,7 +10,7 @@ Note 位于 `{lifecycle}/{class}/yyyy-mm-dd-topic.md`。
 
 生命周期：
 
-- `proposed/` — 等待或已经获得批准的 Spec；实现尚未完成。
+- `proposed/` — 实现或验证尚未完成的 Spec。
 - `implemented/` — 已发布事实，并持续保持事实准确。
 - `rejected/` — 被明确否决的提案；只有理由仍能防止可信的重复错误时才保留。
 
@@ -29,15 +29,15 @@ Note 位于 `{lifecycle}/{class}/yyyy-mm-dd-topic.md`。
 
 ### 初始生命周期选择
 
-Class 描述决策的主题；它不要求每条 note 都从 proposed 开始。根据是否需要前置批准以及交付状态选择初始结果：
+Class 描述决策的主题；它不要求每条 note 都从 proposed 开始。根据是否需要 Spec 以及交付状态选择初始结果：
 
 | 变更形态 | 初始结果 |
 |---|---|
 | 恢复已有契约的局部或机械修改 | 不写 note；在 PR 中声明 `N/A — <reason>`。 |
 | 在同一 PR 中交付并验证的持久 bugfix | 直接创建 implemented `bug-fix` note。 |
-| 无需在实现前批准目标的小型已完成 testing 或其他持久决策 | 直接在归属 class 中创建 implemented note。 |
+| 未达到 Spec-first 门槛的小型已完成 testing 或其他持久决策 | 直接在归属 class 中创建 implemented note。 |
 | 重大 feature、architecture、process 或 simplification | 实现前创建 proposed Spec。 |
-| 任何需要人类在实现前对目标行为、ownership、AC、替代方案或风险达成一致的决策 | 无论 class 为何，都创建 proposed Spec。 |
+| 任何目标行为、ownership、AC、替代方案或风险需要评审的决策 | 无论 class 为何，都创建 proposed Spec。 |
 
 `N/A` 是 PR 分类，不是 note 生命周期。`rejected` 绝不是初始状态；它记录人类对已有 proposal 的明确裁决。
 
@@ -47,11 +47,11 @@ Class 描述决策的主题；它不要求每条 note 都从 proposed 开始。�
 stateDiagram-v2
     [*] --> Classify
     Classify --> NoNote: mechanical or existing contract
-    Classify --> Proposed: prior target approval required
+    Classify --> Proposed: Spec required before implementation
     Classify --> Implemented: durable decision already delivered
 
     NoNote --> [*]: PR records N/A reason
-    Proposed --> Proposed: material edit requires re-approval
+    Proposed --> Proposed: material edit updates stack and verification
     Proposed --> Implemented: final layer covers every AC
     Proposed --> Rejected: explicit human rejection
     Proposed --> [*]: unmerged exploration has no durable value
@@ -59,7 +59,7 @@ stateDiagram-v2
     Implemented --> Implemented: keep shipped facts current
     Implemented --> Successor: decision is reversed or fully superseded
     Rejected --> Successor: new evidence reopens the question
-    Successor --> Proposed: successor requires prior approval
+    Successor --> Proposed: successor requires a Spec
     Successor --> Implemented: successor is already delivered
 
     Implemented --> Archived: future only; no longer an active owner
@@ -83,15 +83,15 @@ stateDiagram-v2
 
 1. 创建底层 Spec PR，只包含 proposed 双语 Agent Note。
 2. 为每个验收标准分配稳定的 `AC1`、`AC2` 等标识，并写明验证所有者。
-3. 等待人类对当前 Spec head 明确 Approval；不要求先合并 Spec。
-4. 在该 branch 上堆叠 implementation PR；每层链接 Spec 并列出覆盖的 AC。
-5. 行为、所有权、AC、替代方案或风险发生实质变化时，在 Spec branch 修改、重排 stack 并重新获得 Approval。
+3. Spec PR 创建后即可开始实现；无需等待人类明确 Approval 或先合并 Spec。
+4. 使用 `gh-stack` 在该 branch 上堆叠 implementation PR；每层链接 Spec 并列出覆盖的 AC。
+5. 行为、所有权、AC、替代方案或风险发生实质变化时，在 Spec branch 修改、重排 stack 并重新运行受影响的检查，无需等待再次 Approval。
 6. 中间层保持 note 为 proposed。
 7. 满足全部 AC 的最终层把 note 移动并重写为 implemented。
 
-Approval 绑定一个精确 Spec head。沉默、`CHANGES_REQUESTED` 和讨论都不表示 rejection。
+Spec 和实现可以通过 stack 一起评审。现有 PR 评审和合并要求仍然适用。沉默、`CHANGES_REQUESTED` 和讨论都不表示 rejection。
 
-Agent 根据整个 stack 而不是单个 PR 判断生命周期。运行 `gh stack view --json`；退出码 2 只表示当前 checkout 缺少本地 stack 元数据，并不能证明已有 PR 在 GitHub 上是 standalone。按照 `gh-stack` skill 发现并初始化远端拓扑，然后重新运行 view，再对 PR 作出分类。对于 stack，检查当前层及每个 downstack implementation PR，只汇总有实际 verification 支撑的 AC；只有最终层的累计证据覆盖已批准 Spec 的全部 AC 时，才转换 note。Stack 同步不代表完成验证：`gh stack sync` 后，对每个存活层重新运行 change scope 和被改写范围影响的检查。
+Agent 根据整个 stack 而不是单个 PR 判断生命周期。运行 `gh stack view --json`；退出码 2 只表示当前 checkout 缺少本地 stack 元数据，并不能证明已有 PR 在 GitHub 上是 standalone。按照 `gh-stack` skill 发现并初始化远端拓扑，然后重新运行 view，再对 PR 作出分类。对于 stack，检查当前层及每个 downstack implementation PR，只汇总有实际 verification 支撑的 AC；只有最终层的累计证据覆盖当前 Spec 的全部 AC 时，才转换 note。Stack 同步不代表完成验证：`gh stack sync` 后，对每个存活层重新运行 change scope 和被改写范围影响的检查。
 
 ## 文件格式
 
@@ -148,9 +148,32 @@ Rejected note 保留 `Problem`、`Proposal` 和 `Alternatives considered`，增�
 Status: rejected — <one-line decisive reason>
 ```
 
+### Architecture Spec 格式
+
+自 `2026-12-26` 起，新建的 `proposed/architecture/` Spec 必须使用领域优先（Domain-First）的 Architecture Spec 章节顺序；其他类别的 note 只要包含任一 Architecture Spec 专属章节，同样按此规范校验。领域建模、所有权、不变量、故障恢复与可证伪假设必须位于 `## Alternatives considered` 与 `## Proposal` 之前：
+
+```markdown
+## Problem
+## Current behavior and evidence
+## Bounded context and domain model
+## Ownership and boundaries
+## Invariants
+## Lifecycle, failure, and recovery
+## Falsifiable assumptions and revisit conditions
+## Alternatives considered
+## Proposal
+## Compatibility and migration
+## Acceptance criteria
+## Risks
+```
+
+- 将 Architecture Spec 转为 `implemented` 时，将 `## Proposal` 改写为 `## Decision`，用 `## Consequences` 和 `## Verification` 替换 `## Acceptance criteria` 与 `## Risks`；`## Current behavior and evidence` 与 `## Compatibility and migration` 可省略，或保留在各自的规范位置。
+- 将 Architecture Spec 转为 `rejected` 时，保留领域章节、`## Alternatives considered` 与 `## Proposal`，并用 `## Rejection rationale` 替换 `## Acceptance criteria` 与 `## Risks`。
+- `verify-agent-note-format.ts` 会拒绝缺失必填章节、空章节、重复标题以及任何违背规范顺序的章节排列。
+
 ## 否决与删除
 
-只有明确的人类决策能把 `proposed` 移到 `rejected`。部分否决修改 proposed note 并重新 Approval；讨论中的落选方案留在 `Alternatives considered`。
+只有明确的人类决策能把 `proposed` 移到 `rejected`。部分否决修改 proposed note 并更新受影响的实现层；讨论中的落选方案留在 `Alternatives considered`。
 
 如果 rejection 理由可以防止可信的重复错误，应在关闭 Spec PR 前转换并合并 rejected note。如果探索没有持久价值，直接关闭未合并 PR，不向仓库增加噪音。Implemented decision 永远不会改标 rejected；应由新 note 取代它。
 
@@ -165,26 +188,24 @@ Status: rejected — <one-line decisive reason>
 
 不要把 note 改写成不同决策，也不要让 Git history 成为唯一残留理由。
 
-## Archived note（延后）
+## Archived note
 
-Cherry Studio 当前没有 `archived/` 生命周期、目录或合法状态。Note 不会因为时间久、PR 已合并、代码已移动或文字已过时而自动归档。仍归属当前决策的 implemented note 保持 active，并就地更新。
+Cherry Studio 在 `.agents/notes/archived/<class>/` 下维护只读封存的 `archived/` 生命周期，由 `.agents/notes/archived/manifest.json` 记录每个归档文件的 SHA-256、`archivedAt`、`disposition` 与 `successor`，并通过根目录 `.rgignore` 从默认代码检索中屏蔽。
 
-只有在以下仓库级条件全部成立时，才引入 archive：
+只有 `implemented` 或 `rejected` note 有资格归档，且必须满足：
 
-1. 完全被取代或归属领域已删除的 note 累积到可测量地削弱 active tree 搜索。
-2. 已为 agent 定义优先搜索 active、再回退搜索历史的行为。
-3. Archive 索引或等价的 owner 映射能保持 successor 可发现。
-4. Pairing、格式、supersession 和入链门禁理解新生命周期。
-5. 该变更作为仓库 process 决策获得批准，而不是根据 note 年龄自行推断。
+- 已被完全取代，或单点怪癖已下沉为源码 `/** @quirk ... */` 与回归测试（`B1`），或领域不变量已升格为 `docs/dev/references/<domain>/README.md` 中的 `INV-<DOMAIN>-NN`（`B2`），或事故已升格至 `docs/dev/postmortem/`（`B3`），或属于无持久架构权衡的机械/UI 修补（`B4`）；
+- 所有独有理由、替代方案、后果与验证事实均已由活跃 successor 吸收；
+- 活跃文档中的入链链接已更新为活跃 owner 或归档路径；并且
+- 人类已确认归档处置。
 
-该生命周期实现后，只有 implemented 或 rejected note 才有资格，并且必须同时满足：
+`proposed` note 永远不能直接进入 `archived/`。归档已沉淀的 note 时运行：
 
-- note 已被完全取代，或其归属系统已整体删除；
-- 当前 owner 已吸收每个独有理由、替代方案、后果和验证事实；
-- successor 和入链链接指向 active owner；并且
-- 人类明确确认 supersession 与 archive 移动。
+```bash
+pnpm agent-notes:archive --note <implemented|rejected path> --disposition <B1|B2|B3|B4|superseded> --successor "<active doc / INV-* / @quirk / test>"
+```
 
-Proposed note 永远不进入 archived。被明确否决的 proposal 在其理由有持久价值时转为 rejected；没有持久价值的未合并探索直接关闭，不增加仓库记录。Archive 支持实现前，完全被取代的 note 仍保持 active 并互相链接；删除旧 note 仍需要明确人类批准。
+该 CLI 会将英文 note 及已有 `.zh.md` 译文一并移入 `.agents/notes/archived/<class>/`，删除活跃的 `.i18n.yaml` 配对 sidecar，并在 `.agents/notes/archived/manifest.json` 中为所有归档文件写入 SHA-256 封存记录。归档文件保持只读并豁免后续翻译/格式/链接维护；`pnpm docs:check-archived` 负责校验每个封存哈希与磁盘一致。
 
 ## 生命周期转换
 
@@ -192,19 +213,22 @@ Proposed note 永远不进入 archived。被明确否决的 proposal 在其理�
 
 `proposed → rejected` 保留被考虑的内容，增加明确 verdict 与证据，并停止所有 implementation layer。未来带新证据的 proposal 应链接 rejected 记录，而不是擦除它。
 
+`implemented|rejected → archived` 通过 `pnpm agent-notes:archive` 封存已沉淀或已取代的 note，保留所有已有 `.zh.md` 译文，并在 `.agents/notes/archived/manifest.json` 中写入匹配的 SHA-256 记录。
+
 Implemented note 持续同步路径、名称、默认值、所有权、失败和验证。实现与 note 不一致时，应判断代码错误还是事实实现发生变化；不要为了满足过时 prose 而保留更差的实现。
 
-发布生命周期移动前，运行 `pnpm agent-notes:check-transition --base <verified-spec-ref> [--head <ref>]`。检查器要求英文、中文和 sidecar 完整移动，只允许 `proposed → implemented|rejected`，在 implemented 转换中逐一映射全部已批准 AC，并要求明确的 rejection reason。它只校验声明的转换；绝不自行决定 proposal 已被拒绝或 stack 已完成。
+发布生命周期移动前，运行 `pnpm agent-notes:check-transition --base <verified-spec-ref> [--head <ref>]`。检查器允许 `proposed → implemented|rejected`（要求英文、中文和 sidecar 完整移动、implemented 转换逐一映射 Spec 中的全部 AC、rejected 转换提供明确否决理由）以及 `implemented|rejected → archived`（要求保留移动前存在的所有语言文件并在 `archived/manifest.json` 中记录匹配的 SHA-256）。它只校验声明的转换；绝不自行决定 proposal 已被拒绝或 stack 已完成。
 
 ## Pairing 与门禁
 
-每条 note 和本 README 都遵循[双语 pairing 契约](../../docs/dev/i18n/README.md)。Agent instruction 文件保持仅英文。
+每条活跃 note（`proposed/`、`implemented/`、`rejected/`）和本 README 都遵循[双语 pairing 契约](../../docs/dev/i18n/README.md)。`.agents/notes/archived/` 下的封存文件豁免后续配对更新。Agent instruction 文件保持仅英文。
 
 运行：
 
 - `pnpm docs:check-notes` 检查格式与生命周期结构。
+- `pnpm docs:check-archived` 检查归档 manifest 的 SHA-256 封存完整性。
 - 生命周期移动时运行 `pnpm agent-notes:check-transition --base <verified-spec-ref>`。
 - 编辑 pair 时运行 `pnpm docs:check-pairing <pair>`。
 - 发布文档变更前运行 `pnpm docs:check`。
 
-[已实现的文档治理决策](implemented/process/2026-08-18-docs-governance-and-spec-workflow.md)归属此工作流。
+[已实现的文档治理决策](implemented/process/2026-08-18-docs-governance-and-spec-workflow.md)与[Agent 上下文工程架构决策](implemented/architecture/2026-12-25-agent-context-engineering-architecture.md)共同归属此工作流。

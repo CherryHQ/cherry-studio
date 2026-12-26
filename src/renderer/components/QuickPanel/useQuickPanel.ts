@@ -1,6 +1,6 @@
 import { use } from 'react'
 
-import { QuickPanelContext } from './QuickPanelProvider'
+import { QuickPanelContext, QuickPanelSessionContext } from './QuickPanelProvider'
 
 export const useQuickPanel = () => {
   const context = use(QuickPanelContext)
@@ -10,5 +10,10 @@ export const useQuickPanel = () => {
   return context
 }
 
-/** Like {@link useQuickPanel}, but returns null instead of throwing when no provider is mounted. */
-export const useOptionalQuickPanel = () => use(QuickPanelContext)
+export const useOptionalQuickPanelSession = () => use(QuickPanelSessionContext)
+
+export const useQuickPanelSession = () => {
+  const session = useOptionalQuickPanelSession()
+  if (!session) throw new Error('useQuickPanelSession must be used within a QuickPanelProvider')
+  return session
+}

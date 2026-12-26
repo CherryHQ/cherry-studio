@@ -11,6 +11,7 @@ const APP_ID = 'com.example.mygame'
 let work: string
 let root: string
 let handler: (request: Request) => Promise<Response>
+const openResponses: Response[] = []
 
 beforeEach(() => {
   work = fs.mkdtempSync(path.join(os.tmpdir(), 'miniapp-proto-'))
@@ -25,14 +26,23 @@ beforeEach(() => {
   fs.writeFileSync(path.join(assets, 'miniAppTheme.css'), ':root { --cs-bg: #fff; }')
   handler = createMiniAppProtocolHandler(APP_ID, (id) => (id === APP_ID ? root : undefined), assets)
 })
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(
+    openResponses
+      .splice(0)
+      .map((res) => (res.body && !res.bodyUsed ? res.body.cancel().catch(() => undefined) : Promise.resolve()))
+  )
   // This file spies on `fs.promises` and there is no global `restoreMocks`: a case that
   // fails before its own `mockRestore` would hand the next one a queued rejection.
   vi.restoreAllMocks()
   fs.rmSync(work, { recursive: true, force: true })
 })
 
-const get = (url: string) => handler(new Request(url))
+const get = async (url: string) => {
+  const res = await handler(new Request(url))
+  openResponses.push(res)
+  return res
+}
 
 describe('mini app protocol handler', () => {
   it('releases the read slot when the guest cancels mid-stream', async () => {
@@ -60,11 +70,13 @@ describe('mini app protocol handler', () => {
 
     // Every active slot held and none consumed: the hog's own next read would queue.
     const held: Response[] = []
-    for (let i = 0; i < 8; i++) held.push(await hog(new Request(`cherry-miniapp://${HOG}/big.bin`)))
+    try {
+      for (let i = 0; i < 8; i++) held.push(await hog(new Request(`cherry-miniapp://${HOG}/big.bin`)))
 
-    await expect(get(`cherry-miniapp://${APP_ID}/index.html`)).resolves.toMatchObject({ status: 200 })
-
-    for (const res of held) await res.body!.cancel()
+      await expect(get(`cherry-miniapp://${APP_ID}/index.html`)).resolves.toMatchObject({ status: 200 })
+    } finally {
+      for (const res of held) await res.body!.cancel().catch(() => undefined)
+    }
   })
 
   it('releases the read slot when the file cannot be opened', async () => {

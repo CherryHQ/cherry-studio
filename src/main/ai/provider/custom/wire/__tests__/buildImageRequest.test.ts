@@ -222,6 +222,21 @@ describe('buildVendorProviderOptions — Google native image family (contribute 
   it.each(['google', 'google-vertex'])('omits automatic imageResolution for %s', (providerId) => {
     expect(engine(providerId, { imageResolution: 'auto', numImages: 1 })).toEqual({})
   })
+
+  it('maps Nano Banana 3 8K resolution, background and svg output into imageConfig', () => {
+    expect(
+      engine('google', { imageResolution: '8K', background: 'transparent', outputFormat: 'svg', numImages: 1 })
+    ).toEqual({
+      google: { imageConfig: { imageSize: '8K', background: 'TRANSPARENT', task: 'SVG_LAYERING' } }
+    })
+    expect(engine('google-vertex', { background: 'opaque', numImages: 1 })).toEqual({
+      vertex: { imageConfig: { background: 'OPAQUE' } }
+    })
+  })
+
+  it('omits automatic background and raster output formats', () => {
+    expect(engine('google', { background: 'auto', outputFormat: 'png', numImages: 1 })).toEqual({})
+  })
 })
 
 describe('buildVendorProviderOptions — DashScope (passthrough, mapped wins)', () => {
@@ -287,6 +302,13 @@ describe('buildVendorProviderOptions — dmxapi (cross-key: dmxapi body + google
 
   it('omits the google sibling key when no aspectRatio / imageResolution is set', () => {
     expect(engine('dmxapi', { negativePrompt: 'x', numImages: 1 })).toEqual({ dmxapi: { negative_prompt: 'x' } })
+  })
+
+  it('routes Nano Banana 3 background and svg output into google.imageConfig only', () => {
+    expect(engine('dmxapi', { background: 'transparent', outputFormat: 'svg', seed: 3, numImages: 1 })).toEqual({
+      dmxapi: { seed: 3 },
+      google: { imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' } }
+    })
   })
 })
 

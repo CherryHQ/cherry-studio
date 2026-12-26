@@ -22,6 +22,9 @@ export function inspectCanonicalWav(audio: Uint8Array): {
   durationSeconds: number
   dataOffset: number
   dataBytes: number
+  formatOffset: number
+  formatBytes: number
+  hasOddChunkBeforeData: boolean
 } {
   if (audio.byteLength > MAX_CANONICAL_WAV_BYTES) invalidAudio()
   if (audio.byteLength < 12) invalidAudio()
@@ -34,7 +37,9 @@ export function inspectCanonicalWav(audio: Uint8Array): {
     invalidAudio()
   }
 
-  let foundFormat = false
+  let formatOffset = 0
+  let formatBytes = 0
+  let hasOddChunkBeforeData = false
   let dataOffset = 0
   let dataSize: number | undefined
   let offset = 12
@@ -47,8 +52,9 @@ export function inspectCanonicalWav(audio: Uint8Array): {
     if (paddedSize > audio.byteLength - payloadOffset) invalidAudio()
 
     if (matchesTag(audio, offset, 'fmt ')) {
-      if (foundFormat || chunkSize < 16) invalidAudio()
-      foundFormat = true
+      if (formatBytes || chunkSize < 16) invalidAudio()
+      formatOffset = payloadOffset
+      formatBytes = chunkSize
       if (
         view.getUint16(payloadOffset, true) !== PCM_FORMAT ||
         view.getUint16(payloadOffset + 2, true) !== CHANNELS ||
@@ -63,11 +69,20 @@ export function inspectCanonicalWav(audio: Uint8Array): {
       if (dataSize !== undefined) invalidAudio()
       dataSize = chunkSize
       dataOffset = payloadOffset
+    } else if (dataSize === undefined && chunkSize % 2 !== 0) {
+      hasOddChunkBeforeData = true
     }
 
     offset = payloadOffset + paddedSize
   }
 
-  if (!foundFormat || dataSize === undefined || dataSize === 0 || dataSize % BLOCK_ALIGN !== 0) invalidAudio()
-  return { durationSeconds: dataSize / BYTE_RATE, dataOffset, dataBytes: dataSize }
+  if (!formatBytes || dataSize === undefined || dataSize === 0 || dataSize % BLOCK_ALIGN !== 0) invalidAudio()
+  return {
+    durationSeconds: dataSize / BYTE_RATE,
+    dataOffset,
+    dataBytes: dataSize,
+    formatOffset,
+    formatBytes,
+    hasOddChunkBeforeData
+  }
 }

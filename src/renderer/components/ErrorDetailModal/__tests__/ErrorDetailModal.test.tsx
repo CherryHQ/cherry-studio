@@ -339,7 +339,8 @@ describe('ErrorDetailContent diagnostics', () => {
     vi.useRealTimers()
   })
 
-  it.each(['Copy', 'View Details'])('shows the %s action label in a tooltip', async (label) => {
+  it('identifies the diagnostic details action on hover', async () => {
+    const label = 'View Details'
     renderErrorDetailContent({ error: providerError })
 
     const button = screen.getByRole('button', { name: label })
@@ -474,6 +475,33 @@ describe('ErrorDetailContent diagnostics', () => {
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
   })
 
+  it.each([422, 429])('shows and copies the saved HTTP status %i for a streaming error', async (statusCode) => {
+    const user = userEvent.setup()
+    renderErrorDetailContent({
+      error: { name: null, message: 'The provider rejected the request.', stack: null, statusCode }
+    })
+
+    await user.click(screen.getByRole('button', { name: 'View Details' }))
+    const details = within(screen.getByRole('dialog'))
+    expect(details.getByText('Status code:')).toBeVisible()
+    expect(details.getByText(String(statusCode))).toBeVisible()
+
+    await user.click(details.getByRole('button', { name: 'Copy' }))
+    expect(await navigator.clipboard.readText()).toContain(`Status code: ${statusCode}`)
+  })
+
+  it('omits a non-HTTP status code from the displayed and copied details', async () => {
+    const user = userEvent.setup()
+    renderErrorDetailContent({ error: { ...providerError, statusCode: 1001 } })
+
+    await user.click(screen.getByRole('button', { name: 'View Details' }))
+    const details = within(screen.getByRole('dialog'))
+    expect(details.queryByText('Status code:')).not.toBeInTheDocument()
+
+    await user.click(details.getByRole('button', { name: 'Copy' }))
+    expect(await navigator.clipboard.readText()).not.toContain('Status code:')
+  })
+
   it('copies the unchanged error text from the nested error details', async () => {
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -491,6 +519,47 @@ describe('ErrorDetailContent diagnostics', () => {
       ['Error name: ProviderError', 'Error message: failed', 'Stack: private stack'].join('\n')
     )
   })
+
+  it.each<SerializedError>([
+    { name: null, message: 'The provider rejected the remainder of the stream', stack: null, statusCode: 400 },
+    { name: null, message: 'Invalid request', stack: null, statusCode: 422 },
+    { name: null, message: 'Too many requests', stack: null, statusCode: 429 },
+    {
+      name: 'AI_DownloadError',
+      message: 'Download failed',
+      stack: null,
+      statusCode: 503,
+      cause: null,
+      url: 'https://example.com',
+      statusText: 'Unavailable'
+    }
+  ])('shows and copies the saved status $statusCode in error details', async (error) => {
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    renderErrorDetailContent({ error })
+    await user.click(screen.getByRole('button', { name: 'View Details' }))
+
+    const details = within(screen.getByRole('dialog', { name: 'Error Details' }))
+    expect(details.getByText('Status code:')).toBeVisible()
+    expect(details.getByText(String(error.statusCode))).toBeVisible()
+    await user.click(details.getByRole('button', { name: 'Copy' }))
+
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`Status code: ${error.statusCode}`))
+  })
+
+  it.each([null, 99, 600, 422.5])(
+    'ignores invalid status %s even when other fields contain numbers',
+    async (statusCode) => {
+      const user = userEvent.setup()
+      renderErrorDetailContent({
+        error: { ...providerError, message: 'Retry in 429 seconds', code: 422, statusCode }
+      })
+      await user.click(screen.getByRole('button', { name: 'View Details' }))
+
+      expect(screen.getByText('private stack')).toBeVisible()
+      expect(screen.queryByText('Status code:')).not.toBeInTheDocument()
+    }
+  )
 
   it('shows a non-JSON error cause as text instead of parsing it as HTML', async () => {
     const user = userEvent.setup()
@@ -869,6 +938,7 @@ describe('ErrorDetailContent diagnostics', () => {
     act(() => {
       showErrorDetailPopup({
         subject: { kind: 'global' },
+        incident: { topicId: 'errored-conversation', messageId: 'errored-message' },
         diagnosticReport: { location: 'Home conversation' },
         error: providerError
       })
@@ -889,6 +959,7 @@ describe('ErrorDetailContent diagnostics', () => {
     await act(async () => {})
     expect(mocks.showDoctor).toHaveBeenCalledWith({
       initialPanel: 'report',
+      incident: { topicId: 'errored-conversation', messageId: 'errored-message' },
       initialDescription: expect.stringContaining('Location: Home conversation')
     })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

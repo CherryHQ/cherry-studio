@@ -1,10 +1,9 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type ComposerContextValue, useActiveComposerOverride } from '@renderer/components/composer/ComposerContext'
-import type { Topic } from '@renderer/types/topic'
-import type { ComposerChatTarget } from '@shared/ai/transport'
 
 import ChatComposerSlot from '../ChatComposerSlot'
 
@@ -21,8 +20,6 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   ChatPlacementComposer: (props: {
     placement: 'home' | 'docked'
     scopeKey: string
-    contextUsage: { contextTokens: number; modelId: string } | null
-    chatTarget?: ComposerChatTarget
     sendDisabled?: boolean
     onConversationControlsChange?: (snapshot: unknown) => void
   }) => {
@@ -45,15 +42,10 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   }
 }))
 
-const topic = { id: 'topic-1' } as Topic
-const chatTarget = { parentAnchorId: 'active-node', mode: 'active-path' } as const
-
 const baseProps = {
   placement: 'docked' as const,
-  topic,
-  contextUsage: { contextTokens: 42, modelId: 'provider::model' as const },
-  onSend: vi.fn(),
-  chatTarget
+  topicId: 'topic-1',
+  onSend: vi.fn()
 }
 
 describe('ChatComposerSlot', () => {
@@ -80,5 +72,29 @@ describe('ChatComposerSlot', () => {
     expect(screen.getByTestId('chat-fallback-composer').closest('[data-composer-primary-layer]')).toHaveAttribute(
       'inert'
     )
+  })
+
+  it('keeps a composer-width override narrow on home even when wide mode is preferred', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode', false)
+    const composerContext: ComposerContextValue = {
+      overrides: [
+        {
+          id: 'tool-permission:approval-2',
+          priority: 90,
+          composerWidth: true,
+          render: () => <div data-testid="permission-card">approve?</div>
+        }
+      ]
+    }
+
+    render(<ChatComposerSlot {...baseProps} placement="home" composerContext={composerContext} />)
+
+    expect(screen.getByTestId('permission-card').closest('.narrow-mode')).toHaveClass(
+      'max-w-[calc(var(--chat-narrow-width,800px)+3rem)]'
+    )
+  })
+
+  afterEach(() => {
+    MockUsePreferenceUtils.resetMocks()
   })
 })

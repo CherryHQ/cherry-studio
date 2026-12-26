@@ -1,6 +1,7 @@
 import { APICallError, RetryError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
@@ -8,11 +9,12 @@ import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { aiErrorCodes } from '@shared/ipc/errors/ai'
-import { IpcError } from '@shared/ipc/errors/IpcError'
+import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
+import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
 const {
   appGetMock,
+  agentService,
   agentSessionMessageService,
   agentSessionService,
   fileEntryService,
@@ -21,10 +23,16 @@ const {
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
   createBuiltinSupportSession,
+  localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
-  agentSessionMessageService: { getSessionMessage: vi.fn() },
+  agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
+  agentSessionMessageService: {
+    getSessionMessage: vi.fn(),
+    getSessionToolOutput: vi.fn(),
+    getSessionToolOutputRange: vi.fn()
+  },
   agentSessionService: { getById: vi.fn() },
   fileEntryService: { findById: vi.fn() },
   messageService: { getById: vi.fn() },
@@ -32,9 +40,15 @@ const {
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
   createBuiltinSupportSession: vi.fn(),
+  localAgentAuthService: {
+    invalidateAgentSubscriptionUsage: vi.fn(),
+    onLocalAgentEnabled: vi.fn(),
+    onLocalAgentDisabled: vi.fn()
+  },
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
+vi.mock('@data/services/AgentService', () => ({ agentService }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
@@ -59,6 +73,7 @@ const aiService = {
   checkModel: vi.fn(),
   embedMany: vi.fn(),
   runTextRequest: vi.fn(),
+  runTextStreamRequest: vi.fn(),
   runImageRequest: vi.fn(),
   abortRequest: vi.fn(),
   listModels: vi.fn(),
@@ -84,15 +99,19 @@ const toolPart = (toolCallId: string, output: unknown) => ({
   output
 })
 
-const fileManager = { read: vi.fn() }
+const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 
-const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn(), closeAgentSessionWarm: vi.fn() }
-const agentSessionRuntimeService = { acquireWarmLease: vi.fn(), releaseWarmLease: vi.fn(), forkSession: vi.fn() }
+const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
+const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
+  deleteActiveSessionsPermanently: vi.fn(),
   restoreSession: vi.fn(),
+  reassignSession: vi.fn(),
+  restoreAgent: vi.fn(),
   reuseOrCreateSession: vi.fn(),
   archiveAgent: vi.fn(),
+  deleteActiveAgentPermanently: vi.fn(),
   archiveAgentSessions: vi.fn(),
   deleteWorkspace: vi.fn()
 }
@@ -109,6 +128,8 @@ const agentJobsService = {
 // WebContentsListener (constructed in the stream_open handler) wires once()/isDestroyed().
 const fakeWebContents = { id: 1, once: vi.fn(), isDestroyed: () => false, send: vi.fn() }
 const windowManager = { getWindow: vi.fn() }
+const ipcApiService = { send: vi.fn() }
+const localAgentInstallService = { onLocalAgentEnabled: vi.fn(), getVersion: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -142,6 +163,12 @@ beforeEach(() => {
         return windowManager
       case 'FileManager':
         return fileManager
+      case 'LocalAgentAuthService':
+        return localAgentAuthService
+      case 'LocalAgentInstallService':
+        return localAgentInstallService
+      case 'IpcApiService':
+        return ipcApiService
       default:
         throw new Error(`Unexpected application.get(${name})`)
     }
@@ -153,18 +180,31 @@ beforeEach(() => {
 const ctx = { senderId: 'w1' }
 
 describe('aiHandlers', () => {
-  it('forwards a native fork request with only the source session and checkpoint message', async () => {
+  it('forwards a native fork request with its target and cancellation identity', async () => {
     agentSessionRuntimeService.forkSession.mockResolvedValue('child')
+    const targetEnvironment = {
+      kind: 'provision' as const,
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'child' }
+    }
     await expect(
       aiHandlers['ai.agent.session.fork'](
         {
           sourceSessionId: 'source',
-          messageId: 'selected'
+          messageId: 'selected',
+          targetEnvironment,
+          operationId: 'operation'
         },
         ctx
       )
     ).resolves.toEqual({ sessionId: 'child' })
-    expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith('source', 'selected')
+    expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith(
+      'source',
+      'selected',
+      targetEnvironment,
+      'operation'
+    )
   })
 
   it.each([
@@ -191,12 +231,27 @@ describe('aiHandlers', () => {
   })
 
   it('delegates mixed-effect Session deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveSessions.mockResolvedValue({ deletedIds: ['session-1'] })
+    agentLifecycleService.archiveSessions.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.session.delete']({ sessionIds: ['session-1'] }, ctx)).resolves.toEqual({
       deletedIds: ['session-1']
     })
     expect(agentLifecycleService.archiveSessions).toHaveBeenCalledWith(['session-1'])
+  })
+
+  it('projects internal cleanup details out of permanent Session deletion', async () => {
+    agentLifecycleService.deleteActiveSessionsPermanently.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+
+    await expect(
+      aiHandlers['ai.agent.session.delete_permanently']({ sessionIds: ['session-1'] }, ctx)
+    ).resolves.toEqual({ deletedIds: ['session-1'] })
+    expect(agentLifecycleService.deleteActiveSessionsPermanently).toHaveBeenCalledWith(['session-1'])
   })
 
   it('delegates Session restoration to the delivery owner', async () => {
@@ -207,6 +262,37 @@ describe('aiHandlers', () => {
     expect(agentLifecycleService.restoreSession).toHaveBeenCalledWith('session-1')
   })
 
+  it('reassigns a Session agent through the lifecycle service', async () => {
+    const reassigned = { id: 'session-1', agentId: 'agent-2' }
+    agentLifecycleService.reassignSession.mockResolvedValue(reassigned)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).resolves.toBe(reassigned)
+    expect(agentLifecycleService.reassignSession).toHaveBeenCalledWith('session-1', { agentId: 'agent-2' })
+  })
+
+  it.each([
+    [
+      'a busy Session',
+      DataApiErrorFactory.resourceLocked('Agent session', 'session-1', 'unsettled work'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    [
+      'a disabled local target Agent',
+      DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    ['a missing target Agent', DataApiErrorFactory.notFound('Agent', 'agent-2'), aiErrorCodes.AI_AGENT_NOT_FOUND],
+    ['a missing Session', DataApiErrorFactory.notFound('Session', 'session-1'), aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND]
+  ])('keeps reassignment of %s an expected, branchable rejection', async (_case, error, code) => {
+    agentLifecycleService.reassignSession.mockRejectedValue(error)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).rejects.toMatchObject({ code, message: error.message })
+  })
+
   it('preserves a branchable error when Session restoration loses the lifecycle race', async () => {
     agentLifecycleService.restoreSession.mockRejectedValue(DataApiErrorFactory.notFound('Session', 'session-1'))
 
@@ -215,14 +301,31 @@ describe('aiHandlers', () => {
     })
   })
 
-  it('delegates mixed-effect Agent deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveAgent.mockResolvedValue({ deleted: true, deletedSessionIds: ['session-1'] })
+  it('projects strict output fields on Agent deletion routes', async () => {
+    agentLifecycleService.archiveAgent.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.delete']({ agentId: 'agent-1', deleteSessions: true }, ctx)).resolves.toEqual({
       deleted: true,
       deletedSessionIds: ['session-1']
     })
     expect(agentLifecycleService.archiveAgent).toHaveBeenCalledWith('agent-1', { archiveSessions: true })
+
+    agentLifecycleService.deleteActiveAgentPermanently.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+    await expect(
+      aiHandlers['ai.agent.delete_permanently']({ agentId: 'agent-1', deleteSessions: true }, ctx)
+    ).resolves.toEqual({
+      deleted: true,
+      deletedSessionIds: ['session-1']
+    })
+    expect(agentLifecycleService.deleteActiveAgentPermanently).toHaveBeenCalledWith('agent-1', true)
   })
 
   it('delegates mixed-effect Agent Session deletion to the delivery owner', async () => {
@@ -292,6 +395,29 @@ describe('aiHandlers', () => {
     expect(result).toBe(out)
   })
 
+  // Catches deltas lost on the way to the caller, or sent to another window, while a one-shot call streams.
+  it('generate_text with streamDeltas pushes each delta to the calling window under its requestId', async () => {
+    const out = { text: 'hello world' }
+    aiService.runTextStreamRequest.mockImplementation(async (_id, _request, onTextDelta: (delta: string) => void) => {
+      onTextDelta('hello ')
+      onTextDelta('world')
+      return out
+    })
+
+    const result = await aiHandlers['ai.text.generate'](
+      { requestId: 'r1', streamDeltas: true, uniqueModelId: 'openai::gpt-4o', prompt: 'hi' },
+      ctx
+    )
+
+    expect(result).toBe(out)
+    expect(ipcApiService.send.mock.calls).toEqual([
+      ['w1', 'ai.text.delta', { requestId: 'r1', delta: 'hello ' }],
+      ['w1', 'ai.text.delta', { requestId: 'r1', delta: 'world' }]
+    ])
+    expect(aiService.runTextStreamRequest.mock.calls[0][1]).not.toHaveProperty('streamDeltas')
+    expect(aiService.runTextRequest).not.toHaveBeenCalled()
+  })
+
   it('generate_image unwraps { requestId, payload } into runImageRequest', async () => {
     const payload = {
       uniqueModelId: 'openai::img' as const,
@@ -307,6 +433,67 @@ describe('aiHandlers', () => {
     expect(aiService.runImageRequest).toHaveBeenCalledWith('r1', payload)
     expect(result).toBe(out)
   })
+
+  it.each([504, 503])(
+    'preserves the safe terminal status after real image SDK retries (terminal %s)',
+    async (status) => {
+      const secret = 'test-only-private-provider-detail'
+      const onFetch = vi.fn(async () =>
+        Response.json(
+          { error: { message: 'Provider unavailable' }, trace: secret },
+          { status, headers: { 'retry-after': '0', 'x-fixture-private': secret } }
+        )
+      )
+      if (status === 503) {
+        onFetch.mockResolvedValueOnce(
+          Response.json(
+            { error: { message: 'Gateway timeout' } },
+            {
+              status: 504,
+              headers: { 'retry-after': '0' }
+            }
+          )
+        )
+      }
+      aiService.runImageRequest.mockImplementationOnce(() =>
+        aiCoreGenerateImage(
+          'openai-compatible',
+          {
+            name: 'fixture',
+            baseURL: 'https://image-fixture.invalid/v1',
+            apiKey: 'fixture-only',
+            fetch: onFetch
+          },
+          { model: 'test-image', prompt: secret, maxRetries: 2, onProviderCallStart: () => () => undefined }
+        )
+      )
+      const outcome: unknown = await aiHandlers['ai.image.generate'](
+        {
+          requestId: 'image-timeout',
+          payload: {
+            uniqueModelId: 'fixture::test-image',
+            prompt: secret,
+            paramValues: {},
+            cleanupPolicy: 'delete_when_unreferenced'
+          }
+        },
+        ctx
+      ).catch((error: unknown) => error)
+      expect(onFetch).toHaveBeenCalledTimes(3)
+      expect(outcome).toBeInstanceOf(IpcError)
+      if (!(outcome instanceof IpcError)) throw new Error('Expected the AI IPC error envelope')
+      const wire = JSON.stringify(outcome.toJSON())
+      const envelope = JSON.parse(wire) as SerializedIpcError
+      const detail = aiErrorDetail(IpcError.fromJSON(envelope))
+      expect(detail).toMatchObject({
+        name: 'AI_RetryError',
+        reason: 'maxRetriesExceeded',
+        lastError: { name: 'AI_APICallError', statusCode: status, responseBody: null, responseHeaders: null },
+        errors: [{ statusCode: 504 }, { statusCode: status }, { statusCode: status }]
+      })
+      expect(wire).not.toContain(secret)
+    }
+  )
 
   it('abort_image delegates to AiService.abortRequest and resolves void', async () => {
     const result = await aiHandlers['ai.image.abort']({ requestId: 'r1' }, ctx)
@@ -544,43 +731,48 @@ describe('aiHandlers — streaming', () => {
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: true, output })
 
     const result = await aiHandlers['ai.tool.get_result'](
-      { topicId: 'agent-session:session-1', messageId: 'assistant-1', toolCallId: 'call-1' },
+      { topicId: 'agent-session:session-1', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
     )
 
-    expect(aiStreamManager.getDeferredToolOutput).toHaveBeenCalledWith('agent-session:session-1', 'call-1')
+    expect(aiStreamManager.getDeferredToolOutput).toHaveBeenCalledWith(
+      'agent-session:session-1',
+      'call-1',
+      'assistant-1'
+    )
     expect(agentSessionMessageService.getSessionMessage).not.toHaveBeenCalled()
-    expect(result).toEqual({ found: true, output })
+    expect(result).toEqual({ status: 'ready', purpose: 'full', output })
   })
 
   it('get_tool_result falls back to the stored agent-session message', async () => {
     const output = { content: 'large stored output' }
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    agentSessionMessageService.getSessionMessage.mockReturnValue({
-      data: { parts: [toolPart('call-1', output)] }
-    })
+    agentSessionMessageService.getSessionToolOutput.mockImplementation((sessionId, messageId, toolCallId) =>
+      sessionId === 'session-1' && messageId === 'assistant-1' && toolCallId === 'call-1'
+        ? { found: true, output }
+        : { found: false }
+    )
 
     const result = await aiHandlers['ai.tool.get_result'](
-      { topicId: 'agent-session:session-1', messageId: 'assistant-1', toolCallId: 'call-1' },
+      { topicId: 'agent-session:session-1', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
     )
 
-    expect(agentSessionMessageService.getSessionMessage).toHaveBeenCalledWith('session-1', 'assistant-1')
-    expect(result).toEqual({ found: true, output })
+    expect(result).toEqual({ status: 'ready', purpose: 'full', output })
   })
 
   it('get_tool_result resolves an ordinary chat topic through the message table', async () => {
     const output = { content: 'large chat output' }
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({ data: { parts: [toolPart('call-1', output)] } })
+    messageService.getById.mockReturnValue({ topicId: 'topic-42', data: { parts: [toolPart('call-1', output)] } })
 
     const result = await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1' },
+      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
     )
 
     expect(messageService.getById).toHaveBeenCalledWith('assistant-1')
-    expect(result).toEqual({ found: true, output })
+    expect(result).toEqual({ status: 'ready', purpose: 'full', output })
   })
 
   it('get_tool_result reports a miss instead of throwing when nothing holds the output', async () => {
@@ -591,10 +783,10 @@ describe('aiHandlers — streaming', () => {
 
     await expect(
       aiHandlers['ai.tool.get_result'](
-        { topicId: 'topic-42', messageId: 'gone', toolCallId: 'call-1' },
+        { topicId: 'topic-42', messageId: 'gone', toolCallId: 'call-1', purpose: 'full' },
         { senderId: null }
       )
-    ).resolves.toEqual({ found: false })
+    ).resolves.toEqual({ status: 'unavailable' })
   })
 
   const persistedEnvelope = {
@@ -611,29 +803,122 @@ describe('aiHandlers — streaming', () => {
 
   it('get_tool_result reconstructs a persisted envelope from the FileManager blob', async () => {
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({ data: { parts: [toolPart('call-1', persistedEnvelope)] } })
+    messageService.getById.mockReturnValue({
+      topicId: 'topic-42',
+      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    })
     fileManager.read.mockResolvedValue({ content: 'the full persisted text', mime: 'text/plain', version: null })
 
     const result = await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1' },
+      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
     )
 
     expect(fileManager.read).toHaveBeenCalledWith('entry-1', { encoding: 'text' })
-    expect(result).toEqual({ found: true, output: 'the full persisted text' })
+    expect(result).toEqual({ status: 'ready', purpose: 'full', output: 'the full persisted text' })
+  })
+
+  it('reads a bounded legacy blob range without hydrating the full output', async () => {
+    const bytes = Buffer.from('汉😀'.repeat(100_000))
+    aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
+    messageService.getById.mockReturnValue({
+      topicId: 'topic-42',
+      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    })
+    fileEntryService.findById.mockReturnValue({
+      id: 'entry-1',
+      origin: 'internal',
+      cleanupPolicy: 'delete_when_unreferenced',
+      ext: 'txt',
+      size: bytes.length
+    })
+    fileManager.readChunk.mockImplementation(async (_id, offset, length) => ({
+      content: bytes.subarray(offset, offset + length)
+    }))
+    const result = await aiHandlers['ai.tool.get_result'](
+      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'text-range' },
+      { senderId: null }
+    )
+    expect(result).toMatchObject({ status: 'ready', purpose: 'text-range', nextCursor: 262143 })
+    if (result.status !== 'ready' || result.purpose !== 'text-range') throw Error('Expected a range')
+    expect(result.text).toBe(bytes.subarray(0, 262143).toString('utf8'))
+    expect(result.text).not.toContain('�')
+    expect(fileManager.read).not.toHaveBeenCalled()
+  })
+
+  it('keeps legacy entity identities, inline values and blob boundaries across bounded pages', async () => {
+    const bodies = new Map([
+      ['entry-1', Buffer.from('first body ' + '汉😀'.repeat(60_000))],
+      ['entry-2', Buffer.from('second body')]
+    ])
+    const skeleton = [
+      { id: 'first-entity', content: 'first excerpt' },
+      { id: 'second-entity', content: 'second excerpt' },
+      { id: 'inline-entity', content: 'inline third body' }
+    ]
+    const blobRefs = [...bodies].map(([fileEntryId, bytes], index) => ({
+      key: `/${index}/content`,
+      fileEntryId,
+      vfsFilename: `vfs_${index}.txt`,
+      head: 'head',
+      tail: 'tail',
+      totalChars: bytes.toString('utf8').length,
+      totalLines: 1
+    }))
+    aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
+    messageService.getById.mockReturnValue({
+      topicId: 'topic-42',
+      data: { parts: [toolPart('call-1', { $persistedToolOutput: { shape: 'entities', skeleton, blobRefs } })] }
+    })
+    fileEntryService.findById.mockImplementation((id) => ({
+      id,
+      origin: 'internal',
+      cleanupPolicy: 'delete_when_unreferenced',
+      ext: 'txt',
+      size: bodies.get(id)!.length
+    }))
+    fileManager.readChunk.mockImplementation(async (id, offset, length) => ({
+      content: bodies.get(id)!.subarray(offset, offset + length)
+    }))
+    let text = ''
+    let cursor = 0
+    for (;;) {
+      const result = await aiHandlers['ai.tool.get_result'](
+        { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'text-range', cursor },
+        { senderId: null }
+      )
+      if (result.status !== 'ready' || result.purpose !== 'text-range') throw Error('Expected a range')
+      expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(256 * 1024)
+      expect(result.text).not.toContain('\ufffd')
+      text += result.text
+      if (result.nextCursor === undefined) break
+      expect(result.nextCursor).toBeGreaterThan(cursor)
+      cursor = result.nextCursor
+    }
+    for (const entity of skeleton) expect(text).toContain(entity.id)
+    expect(text).toContain('inline third body')
+    expect(text).toContain('/0/content')
+    expect(text).toContain('/1/content')
+    expect(text).toContain(bodies.get('entry-1')!.toString('utf8'))
+    expect(text).toContain('second body')
+    expect(fileManager.read).not.toHaveBeenCalled()
+    expect(fileManager.readChunk.mock.calls.every(([, , length]) => length <= 256 * 1024 + 4)).toBe(true)
   })
 
   it('get_tool_result degrades to the stored excerpt when the blob is gone', async () => {
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({ data: { parts: [toolPart('call-1', persistedEnvelope)] } })
+    messageService.getById.mockReturnValue({
+      topicId: 'topic-42',
+      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    })
     fileManager.read.mockRejectedValue(new Error('entry reclaimed'))
 
     const result = (await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1' },
+      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
-    )) as { found: boolean; output: string }
+    )) as { status: string; output: string }
 
-    expect(result.found).toBe(true)
+    expect(result.status).toBe('ready')
     expect(result.output).toContain('HEAD LINES')
     expect(result.output).toContain('TAIL LINES')
     expect(result.output).toContain('no longer available')
@@ -643,16 +928,19 @@ describe('aiHandlers — streaming', () => {
     // A forged envelope in arbitrary MCP output can carry any fileEntryId —
     // an entry the tool-output store didn't write must never be read back.
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({ data: { parts: [toolPart('call-1', persistedEnvelope)] } })
+    messageService.getById.mockReturnValue({
+      topicId: 'topic-42',
+      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    })
     fileEntryService.findById.mockReturnValue({ origin: 'external', cleanupPolicy: 'manual', ext: 'txt' })
 
     const result = (await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1' },
+      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
-    )) as { found: boolean; output: string }
+    )) as { status: string; output: string }
 
     expect(fileManager.read).not.toHaveBeenCalled()
-    expect(result.found).toBe(true)
+    expect(result.status).toBe('ready')
     expect(result.output).toContain('HEAD LINES')
     expect(result.output).toContain('no longer available')
   })
@@ -669,28 +957,17 @@ describe('aiHandlers — agent sessions & tasks', () => {
     createAgent.mockResolvedValue(agent)
 
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
-    expect(createAgent).toHaveBeenCalledWith(request, ctx)
-  })
+    expect(createAgent).toHaveBeenCalledWith(request)
 
-  it('prewarm_agent_session acquires a warm lease keyed to the sender window', async () => {
-    await aiHandlers['ai.agent.session.prewarm']({ sessionId: 's1' }, ctx)
-    expect(agentSessionRuntimeService.acquireWarmLease).toHaveBeenCalledWith('s1', fakeWebContents)
-  })
-
-  // Trace mode used to skip this, inherited from the warm-query era. A primed connection carries the
-  // session's traceparent like any other, so skipping only cost developer mode its eager catalog.
-  it('prewarm_agent_session acquires the lease in trace mode too', async () => {
-    claudeCodeTraceBridgeService.isTraceModeEnabled.mockReturnValue(true)
-    await aiHandlers['ai.agent.session.prewarm']({ sessionId: 's1' }, ctx)
-    expect(agentSessionRuntimeService.acquireWarmLease).toHaveBeenCalledWith('s1', fakeWebContents)
-  })
-
-  // The actual teardown (warm-query park + primed connection) is owned by the runtime service,
-  // which starts it only once no window holds the session.
-  it('close_agent_session_warm releases only the sender window lease', async () => {
-    await aiHandlers['ai.agent.session.close_warm']({ sessionId: 's1' }, ctx)
-    expect(agentSessionRuntimeService.releaseWarmLease).toHaveBeenCalledWith('s1', fakeWebContents)
-    expect(claudeCodeWarmQueryManager.closeAgentSessionWarm).not.toHaveBeenCalled()
+    const localAgent = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    createAgent.mockResolvedValue(localAgent)
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(localAgent)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledWith('kilo')
   })
 
   // Relative paths reported by a session's tools are resolved against that session's workspace,
@@ -700,7 +977,9 @@ describe('aiHandlers — agent sessions & tasks', () => {
 
     await aiHandlers['ai.agent.session.open_path']({ sessionId: 's1', path: 'assets/logo.png' }, ctx)
 
-    expect(openRequestPath).toHaveBeenCalledWith('assets/logo.png', '/home/alice/project')
+    expect(openRequestPath).toHaveBeenCalledExactlyOnceWith('assets/logo.png', '/home/alice/project', {
+      channel: 'ai.agent.session.open_path'
+    })
   })
 
   // A workspace row that is not an absolute path must not steer resolution; the caller's own
@@ -710,7 +989,9 @@ describe('aiHandlers — agent sessions & tasks', () => {
 
     await aiHandlers['ai.agent.session.open_path']({ sessionId: 's1', path: '/opt/out.png' }, ctx)
 
-    expect(openRequestPath).toHaveBeenCalledWith('/opt/out.png', undefined)
+    expect(openRequestPath).toHaveBeenCalledExactlyOnceWith('/opt/out.png', undefined, {
+      channel: 'ai.agent.session.open_path'
+    })
   })
 
   it('respond_tool_approval delegates to AiService with the resolved sender WebContents', async () => {
@@ -731,6 +1012,120 @@ describe('aiHandlers — agent sessions & tasks', () => {
 
     expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload, undefined)
     expect(windowManager.getWindow).not.toHaveBeenCalled()
+  })
+})
+
+describe('aiHandlers — local agent enable-time notifications', () => {
+  it('notifies the installer when update_settings enables a local agent', async () => {
+    agentService.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+    const updated = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    agentService.updateAgent.mockReturnValue(updated)
+
+    await expect(
+      aiHandlers['ai.local_agents.update_settings'](
+        { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+        ctx
+      )
+    ).resolves.toBe(updated)
+
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+  })
+
+  it('does not notify the installer when update_settings keeps an already enabled local agent enabled', async () => {
+    agentService.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    })
+    agentService.updateAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    })
+
+    await aiHandlers['ai.local_agents.update_settings'](
+      { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+      ctx
+    )
+
+    expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('notifies the installer when creating an enabled local agent and skips disabled ones', async () => {
+    const request = {
+      type: 'local' as const,
+      name: 'Kilo',
+      model: null,
+      localRuntime: { enabled: true, presetId: 'kilo' as const }
+    }
+    const created = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    createAgent.mockResolvedValue(created)
+
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(created)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+
+    localAgentInstallService.onLocalAgentEnabled.mockClear()
+    createAgent.mockResolvedValue({
+      id: 'agent-disabled',
+      type: 'local' as const,
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toMatchObject({ id: 'agent-disabled' })
+    expect(localAgentAuthService.onLocalAgentDisabled).toHaveBeenCalledWith('agent-disabled')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('notifies the installer when restoring an enabled local agent and skips disabled ones', async () => {
+    const restored = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    agentLifecycleService.restoreAgent.mockResolvedValue(restored)
+
+    await expect(aiHandlers['ai.agent.restore']({ agentId: 'agent-local' }, ctx)).resolves.toBe(restored)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+
+    localAgentInstallService.onLocalAgentEnabled.mockClear()
+    agentLifecycleService.restoreAgent.mockResolvedValue({
+      id: 'agent-disabled',
+      type: 'local' as const,
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+
+    await aiHandlers['ai.agent.restore']({ agentId: 'agent-disabled' }, ctx)
+    expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-disabled')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('forwards the opt-in autoUpgrade flag on ai.local_agents.version while keeping default lookups read-only', async () => {
+    const version = { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+    localAgentInstallService.getVersion.mockResolvedValue(version)
+
+    await expect(aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true }, ctx)).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenCalledWith('kilo', true, { autoUpgrade: undefined })
+
+    await expect(
+      aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true, autoUpgrade: true }, ctx)
+    ).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenLastCalledWith('kilo', true, { autoUpgrade: true })
   })
 })
 
@@ -835,11 +1230,32 @@ describe('aiHandlers — agent task commands', () => {
     expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND)
   })
 
-  it('delete resolves void on success and maps false to AI_AGENT_TASK_NOT_FOUND', async () => {
+  // Catches the handler dropping the choice to also delete the task's related conversations.
+  it.each([undefined, false, true])('delete forwards deleteConversations %s and resolves void', async (choice) => {
     agentJobsService.deleteTask.mockResolvedValueOnce(true)
-    expect(await aiHandlers['ai.agent.task.delete']({ agentId: 'agent-1', taskId: 'task-1' }, ctx)).toBeUndefined()
-    expect(agentJobsService.deleteTask).toHaveBeenCalledWith('agent-1', 'task-1')
+    const input = {
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      ...(choice === undefined ? {} : { deleteConversations: choice })
+    }
+    expect(await aiHandlers['ai.agent.task.delete'](input, ctx)).toBeUndefined()
+    expect(agentJobsService.deleteTask).toHaveBeenCalledWith('agent-1', 'task-1', { deleteConversations: choice })
+  })
 
+  // Catches a conversation still replying surfacing as a generic failure instead of the archive-busy message.
+  it('delete maps a conversation that blocks archiving to a branchable IPC error', async () => {
+    agentJobsService.deleteTask.mockRejectedValueOnce(new AgentSessionArchiveBusyError(['session-a']))
+    const error = await aiHandlers['ai.agent.task.delete'](
+      { agentId: 'agent-1', taskId: 'task-1', deleteConversations: true },
+      ctx
+    ).catch((caught) => caught)
+    expect(error).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_ARCHIVE_BUSY,
+      data: { sessionIds: ['session-a'] }
+    })
+  })
+
+  it('delete maps false to AI_AGENT_TASK_NOT_FOUND', async () => {
     agentJobsService.deleteTask.mockResolvedValueOnce(false)
     const error = await aiHandlers['ai.agent.task.delete']({ agentId: 'agent-1', taskId: 'gone' }, ctx).catch((e) => e)
     expect(error).toBeInstanceOf(IpcError)

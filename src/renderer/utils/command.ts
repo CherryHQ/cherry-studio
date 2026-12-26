@@ -1,5 +1,11 @@
 import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
-import type { ContextReader, RegisteredCommandDefinition, SupportedPlatform } from '@shared/types/command'
+import type {
+  ContextReader,
+  MenuLocation,
+  MenuPresentationMode,
+  RegisteredCommandDefinition,
+  SupportedPlatform
+} from '@shared/types/command'
 import {
   type CommandId,
   evaluateContextExpr,
@@ -70,7 +76,7 @@ export interface CommandDisplayState {
 
 /**
  * Shared per-command display computation used by {@link useResolvedCommand} and
- * {@link useResolvedCommandMenu}. Renderer concerns (`hasHandler`, `translate`)
+ * menu projections. Renderer concerns (`hasHandler`, `translate`)
  * are injected so the function stays pure.
  */
 export const resolveCommandDisplayState = (
@@ -97,4 +103,14 @@ export const resolveCommandDisplayState = (
       platform: options.platform
     })
   }
+}
+
+export const resolveMenuPresentationMode = (
+  location: MenuLocation,
+  preferredMode: MenuPresentationMode
+): MenuPresentationMode => {
+  if (location === 'app.menu' || location === 'tray.menu') {
+    return 'native'
+  }
+  return preferredMode
 }

@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 
 import matter from 'gray-matter'
-import { parse } from 'yaml'
+import { isMap, parse, parseDocument } from 'yaml'
 
 import { loggerService } from '@logger'
 import type { PluginMetadata } from '@main/utils/plugin'
@@ -111,6 +111,17 @@ function parseLooseValue(raw: string): unknown {
   }
 }
 
+function parseLooseInlineValue(raw: string): unknown {
+  try {
+    // "Use when: the user asks" re-parses as a block mapping; an inline value can only hold a flow one.
+    const node = parseDocument(raw, YAML_PARSE_OPTIONS).contents
+    if (isMap(node) && !node.flow) return raw
+  } catch {
+    // parseLooseValue keeps the raw text of a value YAML rejects.
+  }
+  return parseLooseValue(raw)
+}
+
 function parseFrontmatterLoose(content: string): Record<string, unknown> {
   const lines = content.split(/\r?\n/)
   if (lines.length === 0 || lines[0].trim() !== '---') {
@@ -148,7 +159,7 @@ function parseFrontmatterLoose(content: string): Record<string, unknown> {
       currentKey = keyMatch[1]
       const rest = keyMatch[2].trimStart()
       if (rest.length > 0) {
-        data[currentKey] = parseLooseValue(rest)
+        data[currentKey] = parseLooseInlineValue(rest)
         currentKey = null
       }
       continue
@@ -386,6 +397,11 @@ export async function parseSkillMetadata(
   const allowedTools = toStringArray(data['allowed-tools'] ?? data.allowed_tools)
   const context = toString(data.context)
   const agent = toString(data.agent)
+  const disableModelInvocation = data['disable-model-invocation']
+  // FAILSAFE_SCHEMA leaves scalars as strings; match YAML 1.2 Core Schema true spellings.
+  const isDisableModelInvocation =
+    disableModelInvocation === true ||
+    (typeof disableModelInvocation === 'string' && /^(?:true|True|TRUE)$/.test(disableModelInvocation.trim()))
 
   // Parse tags
   const tags = toStringArray(data.tags)
@@ -423,6 +439,7 @@ export async function parseSkillMetadata(
     tools,
     context,
     agent,
+    ...(isDisableModelInvocation ? { disableModelInvocation: true } : {}),
     category, // "skills" for flat structure
     type: 'skill',
     tags,

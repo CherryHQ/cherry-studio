@@ -89,6 +89,7 @@ jobs:
           echo 'pnpm add @cherrystudio/file-preview@snapshot' >> $GITHUB_STEP_SUMMARY
           echo 'pnpm add @cherrystudio/remote-protocol@snapshot' >> $GITHUB_STEP_SUMMARY
           echo 'pnpm add @cherrystudio/remote-transport@snapshot' >> $GITHUB_STEP_SUMMARY
+          echo 'pnpm add @cherrystudio/gen-ui-protocol@snapshot' >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
         env:
           BRANCH: ${{ github.event.inputs.branch }}

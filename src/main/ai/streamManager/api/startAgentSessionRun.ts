@@ -2,10 +2,11 @@ import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { buildAgentSessionTopicId } from '../../agentSession/topic'
 import { agentChatContextProvider } from '../context/AgentChatContextProvider'
 import type { StreamListener } from '../types'
 
@@ -25,11 +26,16 @@ export async function startAgentSessionRun(input: {
   userParts: CherryMessagePart[]
   listeners: StreamListener[]
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
+  /** Explicit override from a bound channel, scoped to this headless turn. */
+  permissionModeOverride?: AgentPermissionMode
   /** Recipients authorized only for this run; [] deliberately disables notify. */
   trustedNotifyChannels?: readonly NotifyChannel[]
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   requireIdle?: { expectedAgentId: string }
   /** Synchronously assert admission after preparation, inside the message-write transaction. */
-  beforePersist?: () => void
+  beforePersist?: (tx?: DbOrTx) => void
   /** Commit caller-owned durable admission alongside the reserved messages, before activation. */
   onPersist?: (tx: DbOrTx, messages: { assistantMessageId: string; userMessageId: string }) => void
 }): Promise<StartAgentSessionRunResult> {
@@ -56,7 +62,7 @@ export async function startAgentSessionRun(input: {
     if (input.requireIdle) {
       if (
         manager.hasLiveStream(topicId) ||
-        application.get('AgentSessionRuntimeService').isSessionBusy(input.sessionId)
+        application.get('AgentSessionRuntimeService').getSessionBusyState(input.sessionId, { scope: 'foreground' }).busy
       ) {
         result = { mode: 'not-started', reason: 'busy' }
         return
@@ -86,7 +92,13 @@ export async function startAgentSessionRun(input: {
           userMessageParts: input.userParts,
           headless: input.headless === true
         },
-        { trustedNotifyChannels: input.trustedNotifyChannels },
+        {
+          trustedNotifyChannels: input.trustedNotifyChannels,
+          ...(input.wakeupKind ? { wakeupKind: input.wakeupKind } : {}),
+          ...(input.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+          ...(input.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
+          ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
+        },
         {
           hasLiveStream: false,
           requireIdle: input.requireIdle !== undefined,

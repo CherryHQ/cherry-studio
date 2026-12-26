@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
 
 import { evaluateCdpExpression } from './cdpClient'
-import { CHERRYIN_CALLBACK } from './cherryInOauth'
 import { type AppRecord, readCdpTargets } from './lifecycle'
 import { isPathInside, type RunPaths } from './paths'
 import { assertOwnedProcess, findListeningPid, isAlive, MAIN_INSPECTOR_PORT } from './process'
@@ -13,6 +12,43 @@ interface InspectorTarget {
 }
 
 const MAIN_WINDOW_PATH = '/windows/main/index.html'
+
+export const CHERRYIN_CALLBACK = 'http://127.0.0.1:29873/oauth/callback'
+
+// Production bundles minify the main process and mangle export names, so locate the
+// Application singleton through its public API instead of module.exports.application.
+const APPLICATION_EXPRESSION = `(() => {
+  const isApplication = (candidate) => {
+    if (!candidate || typeof candidate !== 'object') return false
+    try {
+      return ['get', 'getOptional', 'getExisting', 'getPath', 'isReady'].every(
+        (method) => typeof candidate[method] === 'function'
+      )
+    } catch {
+      return false
+    }
+  }
+  for (const cachedModule of Object.values(process.mainModule.require('node:module')._cache)) {
+    let exported
+    try {
+      exported = cachedModule?.exports
+    } catch {
+      continue
+    }
+    if (!exported) continue
+    if (isApplication(exported)) return exported
+    for (const key of Object.keys(exported)) {
+      let candidate
+      try {
+        candidate = exported[key]
+      } catch {
+        continue
+      }
+      if (isApplication(candidate)) return candidate
+    }
+  }
+  throw new Error('Cherry Studio application instance is unavailable in the main process')
+})()`
 
 async function ownedMainInspectorUrl(record: AppRecord): Promise<string> {
   if (findListeningPid(record.platform, MAIN_INSPECTOR_PORT) !== record.electronPid) {
@@ -36,6 +72,62 @@ async function ownedMainInspectorUrl(record: AppRecord): Promise<string> {
     throw new Error('Main-process inspector target is not loopback-owned')
   }
   return debuggerUrl.toString()
+}
+
+export async function captureCherryInAuthorizationUrl(
+  record: AppRecord,
+  authorize: () => Promise<void>
+): Promise<string> {
+  assertOwnedProcess(record, record.electronPid, 'electron')
+  const debuggerUrl = await ownedMainInspectorUrl(record)
+  await evaluateCdpExpression(
+    debuggerUrl,
+    `(() => {
+      const { shell } = process.mainModule.require('electron')
+      const original = shell.openExternal
+      const capture = { original, url: undefined }
+      globalThis.__regressionCherryInAuth = capture
+      shell.openExternal = async (url, ...args) => {
+        const target = new URL(url)
+        if (target.origin !== 'https://open.cherryin.ai' || target.pathname !== '/oauth2/auth') {
+          return original.call(shell, url, ...args)
+        }
+        capture.url = target.href
+        shell.openExternal = original
+      }
+    })()`
+  )
+  try {
+    await authorize()
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      const url = await evaluateCdpExpression<string | undefined>(
+        debuggerUrl,
+        'globalThis.__regressionCherryInAuth.url'
+      )
+      if (url) {
+        const callback = new URL(CHERRYIN_CALLBACK)
+        if (
+          new URL(url).searchParams.get('redirect_uri') !== callback.href ||
+          findListeningPid(record.platform, Number(callback.port)) !== record.electronPid
+        ) {
+          throw new Error('CherryIN OAuth callback does not target the owned Electron process')
+        }
+        return url
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+    throw new Error('Cherry Studio did not open the CherryIN authorization page')
+  } finally {
+    await evaluateCdpExpression(
+      debuggerUrl,
+      `(() => {
+        const { shell } = process.mainModule.require('electron')
+        shell.openExternal = globalThis.__regressionCherryInAuth.original
+        delete globalThis.__regressionCherryInAuth
+      })()`
+    )
+  }
 }
 
 export async function inspectOwnedAppEnvironment(record: AppRecord): Promise<{
@@ -152,7 +244,14 @@ export async function requestOwnedAppQuit(record: AppRecord): Promise<void> {
     await ownedMainInspectorUrl(record),
     `(() => {
       const { app } = process.mainModule.require('electron')
-      setImmediate(() => app.quit())
+      const application = ${APPLICATION_EXPRESSION}
+      const activity = application.get('RuntimeActivityService')
+      const deadline = Date.now() + 30000
+      const quitWhenIdle = () => {
+        if (!activity.hasActiveTasks()) app.quit()
+        else if (Date.now() < deadline) setTimeout(quitWhenIdle, 100)
+      }
+      setImmediate(quitWhenIdle)
       return true
     })()`
   )
@@ -163,8 +262,7 @@ export async function hasOwnedAppActiveTasks(record: AppRecord): Promise<boolean
   return evaluateCdpExpression(
     await ownedMainInspectorUrl(record),
     `(() => {
-      const application = Object.values(process.mainModule.require('node:module')._cache)
-        .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+      const application = ${APPLICATION_EXPRESSION}
       return application.get('RuntimeActivityService').hasActiveTasks()
     })()`
   )
@@ -175,8 +273,7 @@ export async function assertOwnedAppIsolation(record: AppRecord, homeDirectory: 
   const directories = await evaluateCdpExpression<Record<string, string | undefined>>(
     await ownedMainInspectorUrl(record),
     `(() => {
-      const application = Object.values(process.mainModule.require('node:module')._cache)
-        .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+      const application = ${APPLICATION_EXPRESSION}
       return {
         home: application.getPath('sys.home'), temp: application.getPath('sys.temp'),
         appData: application.getPath('sys.appdata'),
@@ -200,8 +297,13 @@ export async function setOwnedMainWindowFocus(record: AppRecord, focused: boolea
     await ownedMainInspectorUrl(record),
     `(() => {
       const { app, BrowserWindow } = process.mainModule.require('electron')
-      const window = BrowserWindow.getAllWindows().find(candidate =>
-        new URL(candidate.webContents.getURL()).pathname.endsWith(${JSON.stringify(MAIN_WINDOW_PATH)}))
+      const window = BrowserWindow.getAllWindows().find(candidate => {
+        try {
+          return new URL(candidate.webContents.getURL()).pathname.endsWith(${JSON.stringify(MAIN_WINDOW_PATH)})
+        } catch {
+          return false
+        }
+      })
       if (!window) throw new Error('Owned main window is unavailable')
       if (${JSON.stringify(focused)}) {
         if (${JSON.stringify(record.platform)} === 'macos') {
@@ -261,78 +363,4 @@ export async function prepareWindowsCdpConnection(record: AppRecord): Promise<vo
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
   }
   throw new Error('Non-main Windows CDP targets did not close')
-}
-
-export async function captureCherryInAuthorizationUrl(
-  record: AppRecord,
-  authorize: () => Promise<void>
-): Promise<string> {
-  if (!isAlive(record.electronPid)) throw new Error('Owned Cherry Studio instance is not running')
-  assertOwnedProcess(record, record.electronPid, 'electron')
-  const debuggerUrl = await ownedMainInspectorUrl(record)
-  try {
-    await evaluateCdpExpression(
-      debuggerUrl,
-      `(() => {
-      const { shell } = process.mainModule.require('electron')
-      const original = shell.openExternal
-      const capture = { original, url: undefined }
-      globalThis.__cherryRegressionOauth = capture
-      shell.openExternal = async (url, ...args) => {
-        const target = new URL(url)
-        if (target.origin === 'https://open.cherryin.ai' && target.pathname === '/oauth2/auth') {
-          capture.url = url
-          shell.openExternal = original
-          return
-        }
-        return original.call(shell, url, ...args)
-      }
-    })()`
-    )
-    await authorize()
-    const deadline = Date.now() + 30_000
-    while (Date.now() < deadline) {
-      const url = await evaluateCdpExpression<string | undefined>(
-        debuggerUrl,
-        'globalThis.__cherryRegressionOauth?.url'
-      )
-      if (url) return url
-      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
-    }
-    throw new Error('CherryIN authorization URL was not opened by the owned application')
-  } finally {
-    await evaluateCdpExpression(
-      debuggerUrl,
-      `(() => {
-      const capture = globalThis.__cherryRegressionOauth
-      if (!capture) return
-      process.mainModule.require('electron').shell.openExternal = capture.original
-      delete globalThis.__cherryRegressionOauth
-    })()`
-    )
-  }
-}
-
-export async function sendCherryInCallbackToOwnedApp(record: AppRecord, callback: string): Promise<void> {
-  const url = new URL(callback)
-  if (
-    `${url.origin}${url.pathname}` !== CHERRYIN_CALLBACK ||
-    url.username ||
-    url.password ||
-    url.hash ||
-    !url.searchParams.get('code') ||
-    !url.searchParams.get('state')
-  )
-    throw new Error('CherryIN OAuth returned an invalid application callback')
-  assertOwnedProcess(record, record.electronPid, 'electron')
-  if (findListeningPid(record.platform, Number(url.port)) !== record.electronPid) {
-    throw new Error('Owned Cherry Studio instance does not own the OAuth callback listener')
-  }
-  try {
-    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
-    if (!response.ok) throw new Error('Callback rejected')
-    await response.body?.cancel()
-  } catch {
-    throw new Error('Failed to deliver the OAuth callback to the owned Cherry Studio instance')
-  }
 }

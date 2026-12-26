@@ -219,6 +219,25 @@ describe('InputNumber', () => {
     expect(onBlur).toHaveBeenCalledExactlyOnceWith(1e-6)
   })
 
+  it('restores the smallest representable value on underflow but accepts zero with an exponent', async () => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn()
+    const onBlur = vi.fn()
+    render(<InputNumber aria-label="amount" value={Number.MIN_VALUE} onValueChange={onValueChange} onBlur={onBlur} />)
+    const input = screen.getByRole('spinbutton', { name: 'amount' })
+
+    await user.tripleClick(input)
+    await user.paste('1E-324')
+    expect(onValueChange).not.toHaveBeenCalled()
+    await user.tab()
+    expect(onBlur).toHaveBeenCalledExactlyOnceWith(Number.MIN_VALUE)
+
+    await user.clear(input)
+    await user.type(input, '0e-324')
+    await user.tab()
+    expect(onBlur).toHaveBeenLastCalledWith(0)
+  })
+
   it('rejects a pasted value it cannot parse rather than filtering it', async () => {
     const user = userEvent.setup()
     const onValueChange = vi.fn()
@@ -358,6 +377,31 @@ describe('InputNumber', () => {
     await user.keyboard(key)
 
     expect(input).toHaveValue(expected)
+  })
+
+  // A non-empty draft that is not a number yet (`-`, `1e-`) is not an empty
+  // field: stepping it would overwrite the draft with a bound (with `min={0}`,
+  // Down would land on 0 and the next commit would save a free rate).
+  it.each([
+    ['1e-', '{ArrowDown}', '1e-'],
+    ['1e-', '{ArrowUp}', '1e-'],
+    ['1e', '{ArrowDown}', '1e'],
+    ['-', '{ArrowDown}', '-'],
+    ['1E-324', '{ArrowUp}', '1E-324']
+  ])('leaves the incomplete draft %s alone on %s', async (draft, key, expected) => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn()
+    render(<InputNumber aria-label="amount" min={0} value={2.75} onValueChange={onValueChange} />)
+
+    const input = screen.getByLabelText('amount')
+    await user.click(input)
+    await user.clear(input)
+    await user.type(input, draft)
+    onValueChange.mockClear()
+    await user.keyboard(key)
+
+    expect(input).toHaveValue(expected)
+    expect(onValueChange).not.toHaveBeenCalled()
   })
 
   // Emptying a field that has a saved value is the same empty field as one that

@@ -15,6 +15,7 @@ import { ParallelProvider } from './api/ParallelProvider'
 import { QueritProvider } from './api/QueritProvider'
 import { SearchApiProvider } from './api/SearchApiProvider'
 import { SearxngProvider } from './api/SearxngProvider'
+import { SerpApiProvider } from './api/SerpApiProvider'
 import { SerpKiteProvider } from './api/SerpKiteProvider'
 import { SerplyProvider } from './api/SerplyProvider'
 import { StepfunProvider } from './api/StepfunProvider'
@@ -48,6 +49,7 @@ export const WEB_SEARCH_PROVIDER_REGISTRY = {
   deepseek: DeepSeekProvider,
   desearch: DesearchProvider,
   searchapi: SearchApiProvider,
+  serpapi: SerpApiProvider,
   serpkite: SerpKiteProvider,
   olostep: OlostepProvider,
   duckduckgo: DuckduckgoProvider

@@ -34,7 +34,10 @@ export const WEB_SEARCH_PROVIDER_CATALOG: Readonly<Record<RemoteProviderId, WebS
     yuanbao: provider('yuanbao', 'Yuanbao', [
       capability('searchKeywords', 'required', 'https://api.wsa.cloud.tencent.com')
     ]),
-    stepfun: provider('stepfun', 'StepFun', [capability('searchKeywords', 'required', 'https://api.stepfun.com')]),
+    stepfun: provider('stepfun', 'StepFun', [
+      capability('searchKeywords', 'required', 'https://api.stepfun.com'),
+      capability('searchImages', 'required', 'https://api.stepfun.com')
+    ]),
     bocha: provider('bocha', 'Bocha', [capability('searchKeywords', 'required', 'https://api.bochaai.com')]),
     querit: provider('querit', 'Querit', [
       capability('searchKeywords', 'required', 'https://api.querit.ai'),
@@ -58,6 +61,14 @@ export const WEB_SEARCH_PROVIDER_CATALOG: Readonly<Record<RemoteProviderId, WebS
     desearch: provider('desearch', 'Desearch', [capability('searchKeywords', 'required', 'https://api.desearch.ai')]),
     searchapi: provider('searchapi', 'SearchApi', [
       capability('searchKeywords', 'required', 'https://www.searchapi.io')
+    ]),
+    serpapi: provider('serpapi', 'SerpApi', [
+      Object.freeze({
+        capability: 'searchKeywords',
+        apiKey: 'required',
+        requiresApiHost: false,
+        defaultApiHost: 'https://serpapi.com/search'
+      })
     ]),
     serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')]),
     olostep: provider('olostep', 'Olostep', [

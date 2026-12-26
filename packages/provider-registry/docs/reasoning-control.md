@@ -264,7 +264,7 @@ request scope. Later builders consume that scope rather than repeating adapter o
 The merge order is:
 
 ```text
-profile-generated parameters < assistant customParameters < request callOverrides
+profile-generated parameters < model customParameters < request callOverrides
 ```
 
 This lets explicit per-call input win without allowing stale assistant persistence to override the current send.

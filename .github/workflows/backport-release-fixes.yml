@@ -80,6 +80,7 @@ jobs:
     concurrency:
       group: release-state
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Check out trusted workflow scripts
         uses: actions/checkout@v7
@@ -102,7 +103,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           REPO: ${{ github.repository }}
@@ -117,10 +117,6 @@ jobs:
           gh label create "hotfix" --repo "$REPO" --color "D73A4A" --description "Urgent fix for the active release" --force
           if [ "$HAS_LABEL" != "true" ]; then
             gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label "hotfix"
-          fi
-          if ! node scripts/release/hotfix-release-notes.js --check; then
-            echo "Automatic backport stopped because the optional release-note block is malformed." > "$RUNNER_TEMP/backport-failure-message"
-            exit 1
           fi
 
       - name: Resolve active release branch

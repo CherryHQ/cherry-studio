@@ -1,15 +1,17 @@
 import { memo, useCallback, useMemo, useRef } from 'react'
 
 import { loggerService } from '@logger'
+import { MESSAGE_AVATAR_SIZE } from '@renderer/components/chat/messages/frame/MessageAvatar'
 import { useMessageImageCaptureMessages } from '@renderer/components/chat/messages/hooks/useMessageImageCaptureMessages'
 import MessageImageCaptureHost from '@renderer/components/chat/messages/MessageImageCaptureHost'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentSessionExportTitle, getAgentSessionMessagesForExport } from '@renderer/services/agentSessionExport'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { Topic } from '@renderer/types/topic'
 import { TopicType } from '@renderer/types/topic'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { ModelSnapshot } from '@shared/data/types/message'
 
 import { useAgentMessageListProviderValue } from './agentMessageListAdapter'
@@ -65,10 +67,15 @@ const AgentSessionImageCaptureHost = ({ activeAgent, modelFallback, session }: A
     partsByMessageId,
     assistantProfile: captureTarget.activeAgent
       ? {
+          id: captureTarget.activeAgent.id,
           name: captureTarget.activeAgent.name,
+          avatarIcon: captureTarget.activeAgent.localRuntime ? (
+            <LocalAgentIcon presetId={captureTarget.activeAgent.localRuntime.presetId} size={MESSAGE_AVATAR_SIZE} />
+          ) : undefined,
           avatar: getAgentAvatarFromConfiguration(
             captureTarget.activeAgent.configuration,
-            captureTarget.activeAgent.avatarSrc
+            captureTarget.activeAgent.avatarSrc,
+            captureTarget.activeAgent.id
           )
         }
       : undefined,
@@ -76,7 +83,7 @@ const AgentSessionImageCaptureHost = ({ activeAgent, modelFallback, session }: A
     isLoading: false,
     imageActionConsumer: 'capture',
     messageNavigation: 'anchor',
-    workspacePath: captureTarget.session.workspace?.path
+    workspacePath: getSessionWorkingDirectory(captureTarget.session)
   })
 
   return (

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-18-pi-durable-turn-authority.md
+2026-11-18-pi-durable-turn-authority.md: fb543426c81bdf5830336fa0c2a342abff096d7a
+2026-11-18-pi-durable-turn-authority.zh.md: 222bb9af34c0f4dd130ea33923055d4e728d8858

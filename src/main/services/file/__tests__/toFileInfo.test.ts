@@ -26,7 +26,7 @@ describe('toFileInfo', () => {
       if (key === 'feature.files.data') {
         return filename ? path.join(internalRoot, filename) : internalRoot
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
   })
 

@@ -1,5 +1,9 @@
+import { createHash, randomUUID } from 'node:crypto'
+
 import { net } from 'electron'
 
+import { application } from '@application'
+import { bindAccount, clearAccount } from '@main/services/analytics/attribution'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { ApiKeysResponseSchema, CHERRYIN_CONFIG, validateCherryInApiHost } from '../../CherryInOAuthConfig'
@@ -27,7 +31,7 @@ function resolveCherryInContext(context?: CherryInOAuthContext): { oauthServer: 
   return { oauthServer, apiHost }
 }
 
-async function fetchCherryInApiKeys(accessToken: string, apiHost: string): Promise<string> {
+async function fetchCherryInApiKeys(accessToken: string, apiHost: string) {
   const response = await net.fetch(`${apiHost}/api/v1/oauth/tokens`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -38,16 +42,20 @@ async function fetchCherryInApiKeys(accessToken: string, apiHost: string): Promi
     throw new OAuthServiceError(`Failed to fetch API keys: ${response.status}`)
   }
 
-  const keysArray = ApiKeysResponseSchema.parse(await response.json())
-  const apiKeys = keysArray.filter(Boolean).join(',')
-  if (!apiKeys) {
-    throw new OAuthServiceError('No API keys received')
-  }
-  return apiKeys
+  const rows = ApiKeysResponseSchema.parse(await response.json())
+  // Token row IDs are local retry guards only. Never use the API key as an identity.
+  const ids = rows.flatMap(({ id }) => (id ? [id] : []))
+  const identity = apiHost + '/' + (ids.length ? Math.min(...ids) : randomUUID())
+  const apiKeys = rows
+    .map(({ key }) => key.trim())
+    .filter(Boolean)
+    .join(',')
+  return { apiKeys, identity }
 }
 
 export const cherryInOAuthProvider = {
   providerId: SystemProviderIds.cherryin,
+  disposeSessionResources: () => clearAccount('cherryin'),
   clientId: CHERRYIN_CONFIG.CLIENT_ID,
   transport: {
     hosts: ['127.0.0.1'],
@@ -70,6 +78,25 @@ export const cherryInOAuthProvider = {
   },
   afterPersistTokens: async (tokenData, context) => {
     const { apiHost } = resolveCherryInContext(context)
-    return { apiKeys: await fetchCherryInApiKeys(tokenData.access_token, apiHost) }
+    const accessToken = tokenData.access_token
+    const { apiKeys, identity } = await fetchCherryInApiKeys(accessToken, apiHost)
+    associate(apiHost, accessToken, identity, context)
+    return { apiKeys }
   }
 } satisfies OAuthRuntimeProviderDefinition<CherryInOAuthContext, Pick<CherryInSignInResult, 'apiKeys'>>
+
+function associate(apiHost: string, accessToken: string, identity: string, context?: CherryInOAuthContext) {
+  if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+    const fingerprint = createHash('sha256').update(accessToken).digest('hex')
+    bindAccount('cherryin', identity, async (request) => {
+      const current = await application
+        .get('OAuthRuntimeService')
+        .getValidAccessToken(SystemProviderIds.cherryin, context)
+      if (!current?.accessToken || createHash('sha256').update(current.accessToken).digest('hex') !== fingerprint)
+        throw new Error('CherryIN session changed')
+      const headers = new Headers(request.headers)
+      headers.set('Authorization', 'Bearer ' + current.accessToken)
+      return net.fetch(apiHost + '/api/v1/oauth/experiments/bind', { ...request, headers })
+    })
+  }
+}

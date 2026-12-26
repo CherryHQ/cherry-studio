@@ -72,6 +72,56 @@ describe('Qwen Anthropic web tools', () => {
 })
 
 describe('server-tool model eligibility', () => {
+  it.each(['gemini', 'vertexai'])('serves Neon native tools alongside function calls on %s', (providerId) => {
+    const provider = bundledProviders.providers.find((entry) => entry.id === providerId)! as unknown as Provider
+    const selected = model('gemini-4-neon', { providerId, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+    expect(
+      resolveWebToolRoutes(selected, provider, {
+        webSearchEnabled: true,
+        modelToolsPreferred: true,
+        clientSearchAvailable: false,
+        clientFetchAvailable: false,
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      })
+    ).toMatchObject({ webSearch: 'server', webFetch: 'server' })
+  })
+
+  it.each(['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon'])(
+    'serves Vertex native search and URL context for %s on GenerateContent',
+    (apiModelId) => {
+      const vertex = bundledProviders.providers.find((p) => p.id === 'vertexai')! as unknown as Provider
+      const selected = model(apiModelId, { providerId: 'vertexai', capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+      expect(isBuiltinWebSearchAvailable(selected, vertex, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).toBe(true)
+      expect(isBuiltinWebFetchAvailable(selected, vertex, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).toBe(true)
+      expect(
+        resolveWebToolRoutes(selected, vertex, {
+          webSearchEnabled: true,
+          modelToolsPreferred: true,
+          clientSearchAvailable: false,
+          clientFetchAvailable: false,
+          endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+        })
+      ).toMatchObject({ webSearch: 'server', webFetch: 'server' })
+    }
+  )
+
+  it.each(['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon'])(
+    'keeps Vertex eligibility gates for %s and unlisted siblings',
+    (apiModelId) => {
+      const vertex = bundledProviders.providers.find((p) => p.id === 'vertexai')! as unknown as Provider
+      const embedding = model(apiModelId, { providerId: 'vertexai', capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+      const custom = { id: 'custom', serverTools: [] } as unknown as Provider
+
+      expect(isBuiltinWebSearchAvailable(embedding, vertex, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).toBe(false)
+      expect(isBuiltinWebSearchAvailable(model(apiModelId), custom, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).toBe(false)
+      expect(
+        isBuiltinWebSearchAvailable(model('gemini-4-unlisted'), vertex, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+      ).toBe(false)
+    }
+  )
+
   it.each([
     ['dashscope', 'qwen3-max-preview'],
     ['openai', 'gpt-5.2-chat-latest'],
@@ -160,31 +210,30 @@ describe('server-tool model eligibility', () => {
     }
   )
 
-  it('narrows official DeepSeek web search to its Responses endpoint', () => {
-    const deepseek = {
-      id: 'deepseek',
-      serverTools: [
-        {
-          id: SERVER_TOOL.WEB_SEARCH,
-          modelScope: 'model-dependent',
-          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
-        }
-      ]
-    } as Provider
-    const flash = model('deepseek-flash', { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
-    const route = (endpointType: (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE]) =>
-      resolveWebToolRoutes(flash, deepseek, {
+  describe('official DeepSeek web search', () => {
+    const deepseek = bundledProviders.providers.find((p) => p.id === 'deepseek')! as unknown as Provider
+    const route = (modelId: string, endpointType: (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE]) =>
+      resolveWebToolRoutes(model(modelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }), deepseek, {
         webSearchEnabled: true,
         clientSearchAvailable: true,
         clientFetchAvailable: false,
         modelToolsPreferred: true,
         endpointType
-      })
+      }).webSearch
 
-    expect(route(ENDPOINT_TYPE.OPENAI_RESPONSES)).toMatchObject({ webSearch: 'server' })
-    expect(route(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toMatchObject({ webSearch: 'client' })
-    expect(route(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toMatchObject({ webSearch: 'client' })
-    expect(isBuiltinWebSearchAvailable(model('deepseek-v3.2'), deepseek, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+    it('serves V4 Pro on the Responses endpoint only', () => {
+      expect(route('deepseek-v4-pro', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('server')
+      expect(route('deepseek-v4-pro', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe('client')
+      expect(route('deepseek-v4-pro', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('client')
+    })
+
+    // The API accepts `web_search` for Flash but ignores it, so a server route leaves the model without search.
+    it.each(['deepseek-flash', 'deepseek-flash-latest', 'deepseek-v4-flash', 'deepseek-v4.1-flash', 'deepseek-v3.2'])(
+      'uses the client search tool for %s',
+      (modelId) => {
+        expect(route(modelId, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('client')
+      }
+    )
   })
 
   it('rejects non-chat models even when their ids are otherwise eligible', () => {
@@ -703,4 +752,46 @@ describe('DashScope hosted search endpoint contract', () => {
       }
     }
   )
+})
+
+describe('zai/zhipu GLM native web search (#19633)', () => {
+  const glmFlash = (apiModelId = 'glm-5-3-flash'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+  const glmText = (apiModelId = 'glm-5-3'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 text on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    expect(host.serverTools?.some((tool) => tool.id === SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isServerToolModelEligible(glmText(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), host)).toBe(true)
+  })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 Flash/FlashX on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    // Z.AI's unified Chat Completions schema admits `web_search` alongside
+    // function tools for the whole GLM line, including the Flash family —
+    // the separate-vision-schema exclusion no longer applies.
+    expect(isServerToolModelEligible(glmFlash(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmFlash(), host)).toBe(true)
+    expect(isServerToolModelEligible(glmFlash('glm-5-3-flashx'), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmFlash('glm-5-3-flashx'), host)).toBe(true)
+  })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.4 on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    const glm54 = glmFlash('glm-5-4')
+    expect(isServerToolModelEligible(glm54, host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glm54, host)).toBe(true)
+  })
+
+  it('keeps user-copied providers resolving through their preset when they own no declarations', () => {
+    const copy = {
+      id: 'user-copy-1',
+      presetProviderId: 'zhipu',
+      serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' as const }]
+    } as unknown as Provider
+    expect(isServerToolModelEligible(glmText(), copy, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), copy)).toBe(true)
+  })
 })

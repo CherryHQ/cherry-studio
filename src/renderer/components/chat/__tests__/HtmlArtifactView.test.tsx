@@ -1,9 +1,10 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, ReactNode, Ref, RefObject } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { HtmlArtifactPopupHost } from '../HtmlArtifactPopupContext'
+import { HtmlArtifactPopupHost } from '../HtmlArtifactPopupHost'
 import { HtmlArtifactView } from '../HtmlArtifactView'
 import { ScrollOwnershipProvider } from '../messages/list/ScrollOwnershipContext'
 
@@ -77,7 +78,7 @@ vi.mock('lucide-react', async (importOriginal) => ({
 }))
 vi.mock('@renderer/components/CodeBlockView/HtmlArtifactsPopup', () => ({ default: mocks.HtmlArtifactsPopup }))
 vi.mock('@renderer/components/CodeBlockView/HtmlPreviewFrame', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
     default: mocks.HtmlPreviewFrame
@@ -131,6 +132,8 @@ describe('HtmlArtifactView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUsePreferenceUtils.resetMocks()
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.html_artifact.default_view', 'preview')
     mocks.resizeObserverCallbacks = []
     mocks.createTempFile.mockResolvedValue('/tmp/artifacts-preview.html')
     mocks.ipcRequest.mockResolvedValue(undefined)
@@ -189,7 +192,7 @@ describe('HtmlArtifactView', () => {
     })
     Object.defineProperty(body, 'scrollHeight', {
       configurable: true,
-      get: () => Math.max(contentHeight, iframe.clientHeight)
+      get: () => contentHeight
     })
     Object.defineProperty(body.ownerDocument.documentElement, 'scrollHeight', {
       configurable: true,
@@ -210,6 +213,46 @@ describe('HtmlArtifactView', () => {
       mocks.resizeObserverCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
     }
   }
+
+  it.each([
+    { html: '<p>Static</p>', kind: 'document', isStreaming: false },
+    { html: '<script>run()</script>', kind: 'document', isStreaming: false },
+    { html: '<p>Partial', kind: 'fragment', isStreaming: true }
+  ] as const)('starts and remounts $html as source without preview', (props) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.html_artifact.default_view', 'code')
+    const view = render(<HtmlArtifactView {...props} title="Preview" />)
+    const checkSource = () => {
+      expect(screen.getByTestId('code-viewer').textContent).toBe(props.html)
+      expect(screen.queryByTestId('html-preview-frame')).toBeNull()
+      expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+      expect(screen.queryByTestId('html-artifact-consent-card')).toBeNull()
+    }
+    checkSource()
+    if (!props.isStreaming) {
+      fireEvent.click(screen.getByRole('button', { name: 'html_artifacts.preview' }))
+      expect(
+        screen.getByTestId(props.html.includes('script') ? 'html-artifact-consent-card' : 'html-preview-frame')
+      ).toBeInTheDocument()
+      expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+    }
+    view.unmount()
+    render(<HtmlArtifactView {...props} title="Preview" />)
+    checkSource()
+  })
+
+  it('copies and maximizes source without approving a script on close', async () => {
+    const user = userEvent.setup()
+    const html = ' <script>run()</script> '
+    render(<HtmlArtifactView title="Preview" html={html} />)
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(await navigator.clipboard.readText()).toBe(html)
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+    await user.click(screen.getByRole('button', { name: 'common.maximize' }))
+    await user.click(await screen.findByTestId('html-artifacts-popup-close'))
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.preview' }))
+    expect(screen.getByTestId('html-artifact-consent-card')).toBeInTheDocument()
+    expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+  })
 
   it('switches directly between HTML and code in the message surface', () => {
     render(<HtmlArtifactView html="<h1>Hello</h1>" title="Preview" />)
@@ -832,6 +875,44 @@ describe('HtmlArtifactView', () => {
     }
   })
 
+  it('keeps CSS-generated overflow visible after fitting the iframe and shrinks when the overflow disappears', () => {
+    render(<HtmlArtifactView html="<main>Weather</main>" title="Preview" />)
+
+    const surface = screen.getByTestId('html-artifact-surface')
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    const frameDocument = iframe.contentDocument
+    if (!frameDocument) throw new Error('Expected iframe document')
+
+    const { body, documentElement } = frameDocument
+    body.style.cssText = 'margin:0;border-top:20px solid'
+    const content = frameDocument.createElement('main')
+    body.replaceChildren(content)
+    let overflowHeight = 290
+    Object.defineProperty(iframe, 'clientHeight', { get: () => Number.parseFloat(surface.style.height) })
+    Object.defineProperty(body, 'clientHeight', { value: 180 })
+    Object.defineProperty(body, 'clientTop', { value: 20 })
+    Object.defineProperty(body, 'scrollHeight', { get: () => overflowHeight })
+    Object.defineProperty(documentElement, 'scrollHeight', {
+      get: () => Math.max(overflowHeight + 20, iframe.clientHeight)
+    })
+    vi.spyOn(content, 'getBoundingClientRect').mockReturnValue({ bottom: 200, height: 180, width: 100 } as DOMRect)
+
+    const notifyResize = () => {
+      act(() => {
+        for (const callback of mocks.resizeObserverCallbacks) callback([], {} as ResizeObserver)
+      })
+    }
+
+    fireEvent.load(iframe)
+    expect(surface).toHaveStyle({ height: '310px' })
+    notifyResize()
+    expect(surface).toHaveStyle({ height: '310px' })
+
+    overflowHeight = 180
+    notifyResize()
+    expect(surface).toHaveStyle({ height: '200px' })
+  })
+
   it('drops a remembered overflow extent when the content shrinks', () => {
     // Remembering an overflow extent must not pin the surface after a real content shrink.
     render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
@@ -1290,7 +1371,9 @@ describe('HtmlArtifactView', () => {
     ).join('\n')}\n\n<!-- SOURCE END -->\n\t `
     render(<HtmlArtifactView html={html} title="Preview" />)
 
-    expect(screen.queryByRole('button', { name: 'code_block.copy.source' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(html)
+    writeText.mockClear()
     await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
     await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
 
@@ -1355,13 +1438,13 @@ describe('HtmlArtifactView', () => {
     }
   )
 
-  it.each(['', ' \t\r\n '])('disables source copying for blank html %j and hides it in preview', async (html) => {
+  it.each(['', ' \t\r\n '])('disables source copying for blank html %j in both views', async (html) => {
     const user = userEvent.setup()
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(<HtmlArtifactView html={html} title="Preview" />)
 
-    expect(screen.queryByRole('button', { name: 'code_block.copy.source' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'code_block.copy.source' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
     const copyButton = screen.getByRole('button', { name: 'code_block.copy.source' })
     expect(copyButton).toBeDisabled()

@@ -1,12 +1,9 @@
 import { isToolUIPart } from 'ai'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentType, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { ToastConfig } from '@cherrystudio/ui'
-import {
-  createOverlayRefreshHandoff,
-  useMessageStreamingLayers
-} from '@renderer/components/chat/messages/stream/useMessageStreamingLayers'
+import { loggerService } from '@logger'
 import {
   isAskUserQuestionToolName,
   parseAskUserQuestionToolInput
@@ -17,33 +14,55 @@ import type {
   MessageToolApprovalInput
 } from '@renderer/components/chat/messages/types'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
+import {
+  getQueuedSessionDeliveries,
+  type QueuedSessionDeliveryItem
+} from '@renderer/components/composer/queuedSessionDeliveries'
+import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
 import { useToolApprovalComposerOverrides } from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { AgentComposerSendOptions } from '@renderer/components/composer/variants/AgentComposer'
+import type { PermissionRequestComposerProps } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { cacheService } from '@renderer/data/CacheService'
-import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionSlashCommands } from '@renderer/hooks/agent/useAgentSessionSlashCommands'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { useAgentSessionParts } from '@renderer/hooks/useAgentSessionParts'
 import { useChatWithHistory } from '@renderer/hooks/useChatWithHistory'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
-import {
-  type ConversationHistoryAdapter,
-  useConversationTurnController
-} from '@renderer/hooks/useConversationTurnController'
-import { type ExecutionFinishEvent, useExecutionOverlay } from '@renderer/hooks/useExecutionOverlay'
-import { useTopicOverlayHandoffOnTerminal, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
+import { useConversationTurnController } from '@renderer/hooks/useConversationTurnController'
+import { useHistoryReplies } from '@renderer/hooks/useHistoryReplies'
+import { useLatest } from '@renderer/hooks/useLatest'
+import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
+import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
+import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
+import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { ipcApi } from '@renderer/ipc'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { autoReadService } from '@renderer/services/voice'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
+import type { ExecutionFinishEvent } from '@renderer/types/message'
 import { formatErrorMessage } from '@renderer/utils/error'
-import { mergeMessagesById } from '@renderer/utils/message/mergeMessagesById'
+import { createPartsByMessageId } from '@renderer/utils/message/exportView'
+import { mergeLiveReplies } from '@renderer/utils/message/mergeMessagesById'
+import {
+  activeReplyIds,
+  replyParts,
+  type MessagePartRows,
+  messagePartEntries
+} from '@renderer/utils/message/messagePartRows'
+import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
-import { AGENT_SESSION_CLOSING_CACHE_KEY, agentSessionEditFailureReasons } from '@shared/ai/agentSessionEdit'
+import { agentSessionEditFailureReasons, type AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
+import {
+  isAgentSessionReadinessBlockingScope,
+  type AgentSessionReadinessSnapshot
+} from '@shared/ai/agentSessionReadiness'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import type { AgentType } from '@shared/data/types/agent'
@@ -53,6 +72,40 @@ import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
+
+const editFailureKeys: Record<AgentSessionEditFailureReason, string> = {
+  attachment_unavailable: 'agent.edit_resend.error.attachment_unavailable',
+  busy: 'agent.edit_resend.error.busy',
+  checkpoint_unsupported: 'agent.edit_resend.error.checkpoint_unsupported',
+  close_failed: 'agent.edit_resend.error.close_failed',
+  history_changed: 'agent.edit_resend.error.history_changed',
+  input_unsupported: 'agent.edit_resend.error.input_unsupported',
+  invalid_target: 'agent.edit_resend.error.invalid_target',
+  runtime_unsupported: 'agent.edit_resend.error.runtime_unsupported'
+}
+
+const logger = loggerService.withContext('useAgentChatRuntimeState')
+
+function sameDelivery(previous: QueuedSessionDeliveryItem, next: QueuedSessionDeliveryItem): boolean {
+  return (
+    previous.id === next.id &&
+    previous.senderSessionId === next.senderSessionId &&
+    previous.senderAgentName === next.senderAgentName &&
+    previous.senderSessionName === next.senderSessionName &&
+    previous.previewText === next.previewText
+  )
+}
+
+/** Returns the previous array reference while the delivery items stay equal. */
+function useStableDeliveries(messages: readonly CherryUIMessage[]): QueuedSessionDeliveryItem[] {
+  const next = useMemo(() => getQueuedSessionDeliveries(messages), [messages])
+  const stableRef = useRef(next)
+  const previous = stableRef.current
+  if (previous.length !== next.length || previous.some((item, index) => !sameDelivery(item, next[index]))) {
+    stableRef.current = next
+  }
+  return stableRef.current
+}
 
 type AskUserQuestionApprovalPart = CherryMessagePart & {
   type?: string
@@ -73,6 +126,62 @@ export interface AgentTurnInput {
 export function getAgentTurnParts(input: AgentTurnInput): CherryMessagePart[] {
   const parts = input.options?.body?.userMessageParts
   return parts ?? (input.text ? [{ type: 'text', text: input.text }] : [])
+}
+
+export function buildAgentSubmitStreamRequest(topicId: string, input: AgentTurnInput): AiStreamOpenRequest {
+  return {
+    trigger: 'submit-message',
+    topicId,
+    userMessageParts: getAgentTurnParts(input),
+    reasoningEffort: input.options?.body?.reasoningEffort,
+    serviceTier: input.options?.body?.serviceTier,
+    ...(input.options?.body?.fastMode === true ? { fastMode: true } : {}),
+    ...(input.options?.body?.followUp === true ? { followUp: true } : {}),
+    ...(input.options?.body?.resendUnsentMessageId
+      ? { resendUnsentMessageId: input.options.body.resendUnsentMessageId }
+      : {})
+  }
+}
+
+// AGY rejects prompts while permission is pending. Codex cancel ends in 'aborted', which doesn't drain the queue.
+function waitForApprovalTurnEnd(topicId: string, turnId: string | undefined): Promise<void> {
+  const key = `topic.stream.statuses.${topicId}` as const
+  return new Promise((resolve, reject) => {
+    const finish = (accepted: boolean) => {
+      unsubscribe()
+      clearTimeout(timer)
+      if (accepted) resolve()
+      else reject(new Error('Could not confirm that the approval turn ended'))
+    }
+    const check = () => {
+      const current = cacheService.getShared(key)
+      if (!current || current.turnId !== turnId || current.status === 'error') finish(false)
+      else if (current.status === 'aborted' || current.status === 'done') finish(true)
+    }
+    const timer = setTimeout(() => finish(false), 15000)
+    const unsubscribe = cacheService.subscribe(key, check)
+    check()
+  })
+}
+
+export async function dispatchAgentSessionTurnInBackground(
+  sessionId: string,
+  message?: { text: string },
+  options?: AgentSendOptions
+): Promise<boolean> {
+  try {
+    const ack = await ipcApi.request(
+      'ai.stream.open',
+      buildAgentSubmitStreamRequest(buildAgentSessionTopicId(sessionId), {
+        text: message?.text ?? '',
+        options
+      })
+    )
+    return ack.mode !== 'blocked'
+  } catch (error) {
+    logger.error('Failed to open stream for background agent session turn', error as Error, { sessionId })
+    return false
+  }
 }
 
 function getToolNameFromPart(part: AskUserQuestionApprovalPart): string {
@@ -128,11 +237,15 @@ function hasAskUserQuestionAnswers(part: AskUserQuestionApprovalPart): boolean {
   )
 }
 
+function isAskUserQuestionPart(part: CherryMessagePart): boolean {
+  return isToolUIPart(part) && isAskUserQuestionToolName(getToolNameFromPart(part))
+}
+
 function findAskUserQuestionPartByCallId(
-  partsByMessageId: Record<string, CherryMessagePart[]>,
+  partsByMessageId: MessagePartRows,
   toolCallId: string
 ): AskUserQuestionApprovalPart | undefined {
-  for (const parts of Object.values(partsByMessageId)) {
+  for (const [, parts] of messagePartEntries(partsByMessageId)) {
     for (const part of parts) {
       if (!isToolUIPart(part)) continue
       const toolPart = part as AskUserQuestionApprovalPart
@@ -150,7 +263,7 @@ export interface AgentChatRuntimeState {
   setActiveBranch: ReturnType<typeof useAgentSessionParts>['setActiveBranch']
   uiMessages: CherryUIMessage[]
   historyActions: ReturnType<typeof useAgentSessionParts>['historyActions']
-  partsByMessageId: Record<string, CherryMessagePart[]>
+  partsByMessageId: MessagePartRows
   streamingLayers: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId: Record<string, unknown>
   isLoading: boolean
@@ -164,16 +277,29 @@ export interface AgentChatRuntimeState {
   respondToolApproval: (input: MessageToolApprovalInput) => Promise<void>
   composerContext: ComposerContextValue
   editing?: AgentSessionEditDraft
+  readiness: AgentSessionReadinessSnapshot
   editBusy: boolean
+  turnBusy: boolean
   startEditing: (messageId: string) => Promise<void>
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
+  /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
+  providerQuotaExhausted: boolean
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel: boolean
+  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
+  queuedSessionDeliveries: QueuedSessionDeliveryItem[]
+  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
+  promptSuggestionMessages?: readonly CherryUIMessage[]
 }
 
 interface UseAgentChatRuntimeStateParams {
   sessionId: string
   modelId?: UniqueModelId
   agentType?: AgentType
+  agentName?: string
+  localPresetId?: string
+  permissionRequestComponent?: ComponentType<PermissionRequestComposerProps>
   sessionMessagesEnabled: boolean
   sessionHistoryFetchOnMount?: boolean
   reservedMessages: CherryUIMessage[]
@@ -183,6 +309,9 @@ export function useAgentChatRuntimeState({
   sessionId,
   modelId,
   agentType,
+  agentName,
+  localPresetId,
+  permissionRequestComponent,
   sessionMessagesEnabled,
   sessionHistoryFetchOnMount,
   reservedMessages
@@ -221,7 +350,7 @@ export function useAgentChatRuntimeState({
           : undefined
       const originalError = formatErrorMessage(error)
       const description = editReason
-        ? t(`agent.edit_resend.error.${editReason}`)
+        ? t(editFailureKeys[editReason])
         : forkReason
           ? agentSessionForkReasonLabel(t, forkReason)
           : originalError
@@ -257,8 +386,10 @@ export function useAgentChatRuntimeState({
     [sessionId, t]
   )
   const sessionTopicId = useMemo(() => (sessionId ? buildAgentSessionTopicId(sessionId) : ''), [sessionId])
+  const streamTopicId = useAgentSessionStreamTopic(sessionId)
   const {
     messages: uiMessages,
+    replyHistory,
     historyActions,
     getMessageSiblings,
     setActiveBranch,
@@ -268,8 +399,9 @@ export function useAgentChatRuntimeState({
     loadOlder,
     selectAllPagination,
     refresh,
-    seedReservedMessages,
-    replaceMessageTail,
+    revalidate,
+    refreshReservedMessages,
+    displayIndex,
     deleteMessage: deleteSessionMessage
   } = useAgentSessionParts(sessionId, {
     enabled: sessionMessagesEnabled,
@@ -280,43 +412,35 @@ export function useAgentChatRuntimeState({
 
   useLayoutEffect(() => {
     if (!sessionMessagesEnabled || reservedMessages.length === 0) return
-    void seedReservedMessages(reservedMessages)
-  }, [reservedMessages, seedReservedMessages, sessionMessagesEnabled])
+    void refreshReservedMessages(reservedMessages.map(({ id }) => id)).catch((error) =>
+      logger.warn('Could not refresh reserved history rows', { error })
+    )
+  }, [reservedMessages, refreshReservedMessages, sessionMessagesEnabled])
 
-  const { activeExecutions, setMessages, stop } = useChatWithHistory(sessionTopicId, uiMessages, refresh)
-  const historyAdapter = useMemo<ConversationHistoryAdapter>(
-    () => ({
-      seedReservedMessages,
-      refresh,
-      rollback: refresh
-    }),
-    [refresh, seedReservedMessages]
-  )
+  const { activeExecutions, stop, projection } = useChatWithHistory(streamTopicId, refresh)
   const ensureConversation = useCallback(() => ({ topicId: sessionTopicId }), [sessionTopicId])
   const buildStreamRequest = useCallback(
-    (input: AgentTurnInput, conversation: { topicId: string }): AiStreamOpenRequest => ({
-      trigger: 'submit-message',
-      topicId: conversation.topicId,
-      userMessageParts: getAgentTurnParts(input),
-      reasoningEffort: input.options?.body?.reasoningEffort,
-      serviceTier: input.options?.body?.serviceTier,
-      ...(input.options?.body?.fastMode === true ? { fastMode: true } : {})
-    }),
+    (input: AgentTurnInput, conversation: { topicId: string }): AiStreamOpenRequest =>
+      buildAgentSubmitStreamRequest(conversation.topicId, input),
     []
   )
   const { send } = useConversationTurnController<AgentTurnInput, { topicId: string }>({
     scopeKey: sessionTopicId,
-    historyAdapter,
+    onRollback: refresh,
     ensureConversation,
     buildStreamRequest,
-    onAccepted: (ack) => errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages),
+    onAccepted: async (ack, input) => {
+      errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
+      if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
+      else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
+    },
     onError: (error, input) =>
       input.editTarget
         ? reportEditError(error, input.editTarget.messageId)
         : errorToastsRef.current?.report(error, modelId),
     openStream: async (request, input) => {
       if (!input.editTarget || request.trigger !== 'submit-message') return ipcApi.request('ai.stream.open', request)
-      const ack = await ipcApi.request('ai.agent.session.edit_resend', {
+      return ipcApi.request('ai.agent.session.edit_resend', {
         sessionId,
         target: { messageId: input.editTarget.messageId, version: input.editTarget.version },
         userMessageParts: request.userMessageParts,
@@ -324,12 +448,6 @@ export function useAgentChatRuntimeState({
         serviceTier: request.serviceTier,
         fastMode: request.fastMode
       })
-      if (ack.mode !== 'blocked' && currentSessionRef.current === sessionId) {
-        resetOverlay()
-        setMessages([])
-        await replaceMessageTail(input.editTarget.messageId, ack.reservedMessages ?? [])
-      }
-      return ack
     }
   })
   const sendMessage = useCallback(
@@ -342,9 +460,8 @@ export function useAgentChatRuntimeState({
     async (messageId: string) => {
       await deleteSessionMessage(messageId)
       invalidateCachedMessageUiStates([messageId])
-      setMessages((current) => current.filter((message) => message.id !== messageId))
     },
-    [deleteSessionMessage, setMessages]
+    [deleteSessionMessage]
   )
 
   const handleExecutionFinish = useCallback(
@@ -365,54 +482,62 @@ export function useAgentChatRuntimeState({
     },
     [autoReadEnabled, sessionId]
   )
-  const {
-    overlay,
-    liveAssistants,
-    reset: resetOverlay
-  } = useExecutionOverlay(sessionTopicId, activeExecutions, {
-    onUpdate: (_executionId, event) => {
-      const projected = latestUiMessagesRef.current.find((message) => message.id === event.message.id)
-      const turnOrigin =
-        cacheService.getShared(AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, event.message.id)) ??
-        projected?.metadata?.turnOrigin ??
-        event.message.metadata?.turnOrigin
-      autoReadService.update({ ...event, enabled: autoReadEnabled, scope: sessionTopicId, eligible: !turnOrigin })
-    },
-    onLeave: () => autoReadService.cancelScope(sessionTopicId),
-    onFinish: (executionId, event) => {
-      errorToastsRef.current?.onFinish(executionId, event)
-      handleExecutionFinish(executionId, event)
-    }
+  const { status, isPending } = useTopicStreamStatus(streamTopicId)
+  const liveAssistants = useHistoryReplies(
+    projection,
+    activeExecutions,
+    replyHistory,
+    sessionMessagesEnabled ? status : undefined
+  )
+  useTopicSpeech(streamTopicId, activeExecutions, autoReadEnabled, (_executionId, event) => {
+    const messageId = event.type === 'snapshot' ? event.message.id : event.messageId
+    const turnOrigin =
+      cacheService.getShared(AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, messageId)) ??
+      (event.type === 'snapshot' ? event.message.metadata?.turnOrigin : event.turnOrigin)
+    autoReadService.update({ ...event, enabled: autoReadEnabled, scope: streamTopicId, eligible: !turnOrigin })
   })
-  const { partsByMessageId, streamingLayers } = useMessageStreamingLayers({
-    messages: optimisticMessages ?? uiMessages,
-    overlay,
-    executions: activeExecutions,
-    liveAssistants
+  useTopicCompletion(streamTopicId, activeExecutions, (executionId, event) => {
+    errorToastsRef.current?.onFinish(executionId, event)
+    handleExecutionFinish(executionId, event)
   })
+  const historyPartsByMessageId = useMemo(
+    () => (optimisticMessages ? createPartsByMessageId(optimisticMessages) : persistedPartsByMessageId),
+    [optimisticMessages, persistedPartsByMessageId]
+  )
+  const partsByMessageId = useMemo(
+    () => replyParts(historyPartsByMessageId, liveAssistants),
+    [historyPartsByMessageId, liveAssistants]
+  )
+  const liveMessageIds = useStableStringArray(activeReplyIds(activeExecutions, liveAssistants))
+  const streamingLayers = useMemo(
+    () => ({ historyPartsByMessageId: historyPartsByMessageId, liveMessageIds }),
+    [historyPartsByMessageId, liveMessageIds]
+  )
   const [optimisticAskUserQuestionInputsByToolCallId, setOptimisticAskUserQuestionInputsByToolCallId] = useState<
     Record<string, unknown>
   >({})
 
-  // Deterministic overlay→DB handoff at terminal (see hook docs).
-  useTopicOverlayHandoffOnTerminal(sessionTopicId, createOverlayRefreshHandoff(refresh, resetOverlay), liveAssistants)
-
   // Ref-guarded against <Activity> re-show: hide/show re-runs this effect with
-  // an unchanged sessionTopicId, and the fresh {} literal would defeat React's
+  // an unchanged streamTopicId, and the fresh {} literal would defeat React's
   // setState bail-out and force a re-render on every tab switch.
-  const optimisticInputsResetTopicIdRef = useRef(sessionTopicId)
+  const optimisticInputsResetTopicIdRef = useRef(streamTopicId)
   useEffect(() => {
-    if (optimisticInputsResetTopicIdRef.current === sessionTopicId) return
-    optimisticInputsResetTopicIdRef.current = sessionTopicId
+    if (optimisticInputsResetTopicIdRef.current === streamTopicId) return
+    optimisticInputsResetTopicIdRef.current = streamTopicId
     setOptimisticAskUserQuestionInputsByToolCallId({})
-  }, [sessionTopicId])
+  }, [streamTopicId])
 
+  const approvalParts = useAgentToolParts(
+    Object.keys(optimisticAskUserQuestionInputsByToolCallId).length ? sessionId : undefined,
+    partsByMessageId,
+    isAskUserQuestionPart
+  )
   useEffect(() => {
     setOptimisticAskUserQuestionInputsByToolCallId((current) => {
       let next = current
       let changed = false
       for (const toolCallId of Object.keys(current)) {
-        const sourcePart = findAskUserQuestionPartByCallId(partsByMessageId, toolCallId)
+        const sourcePart = findAskUserQuestionPartByCallId(approvalParts, toolCallId)
         if (!sourcePart || !hasAskUserQuestionAnswers(sourcePart)) continue
         if (!changed) {
           next = { ...current }
@@ -422,7 +547,7 @@ export function useAgentChatRuntimeState({
       }
       return changed ? next : current
     })
-  }, [partsByMessageId])
+  }, [approvalParts])
 
   const removeOptimisticAskUserQuestionInput = useCallback((toolCallId: string) => {
     setOptimisticAskUserQuestionInputsByToolCallId((current) => {
@@ -434,13 +559,8 @@ export function useAgentChatRuntimeState({
   }, [])
 
   const displayMessages = useMemo(
-    () =>
-      optimisticMessages ??
-      mergeMessagesById(
-        uiMessages,
-        liveAssistants.filter((live) => uiMessages.some((message) => message.id === live.id))
-      ),
-    [liveAssistants, optimisticMessages, uiMessages]
+    () => optimisticMessages ?? mergeLiveReplies(uiMessages, liveAssistants, displayIndex, 'omit'),
+    [displayIndex, liveAssistants, optimisticMessages, uiMessages]
   )
 
   const respondToolApproval = useCallback(
@@ -456,6 +576,10 @@ export function useAgentChatRuntimeState({
         }))
       }
 
+      const approvalTurnId =
+        input.denialDelivery === 'followUp'
+          ? cacheService.getShared(`topic.stream.statuses.${streamTopicId}`)?.turnId
+          : undefined
       let result: AiToolApprovalRespondResponse
       try {
         result = await ipcApi.request('ai.tool.respond_approval', {
@@ -463,7 +587,7 @@ export function useAgentChatRuntimeState({
           approved,
           reason,
           updatedInput,
-          topicId: sessionTopicId,
+          topicId: streamTopicId,
           anchorId: match.messageId
         })
       } catch (error) {
@@ -474,39 +598,57 @@ export function useAgentChatRuntimeState({
       if (!result.ok) {
         if (optimisticToolCallId) removeOptimisticAskUserQuestionInput(optimisticToolCallId)
         if (result.reason !== 'undelivered') throw new Error('Tool approval response was not accepted')
-        const answerText = isAskUserQuestionApprovalResponse(input)
+      }
+      const instruction = result.ok && !approved && input.denialDelivery ? reason?.trim() : undefined
+      const text =
+        !result.ok && isAskUserQuestionApprovalResponse(input)
           ? formatAskUserQuestionAnswerMessage(input.updatedInput)
-          : undefined
-        if (answerText) {
-          try {
-            if (!(await sendMessage({ text: answerText }))) throw new Error('Answer message was not accepted')
-          } catch (error) {
-            handOffAgentDraft(sessionId, { text: answerText, tokens: [], files: [], knowledgeBaseIds: [] })
-            throw error
-          }
+          : instruction
+      if (text) {
+        try {
+          if (instruction && input.denialDelivery === 'followUp')
+            await waitForApprovalTurnEnd(streamTopicId, approvalTurnId)
+          if (!(await sendMessage({ text }))) throw new Error('Answer message was not accepted')
+        } catch (error) {
+          handOffAgentDraft(sessionId, { text, tokens: [], files: [], knowledgeBaseIds: [] })
+          throw error
         }
-        await refresh()
-        return
       }
       await refresh()
     },
-    [refresh, removeOptimisticAskUserQuestionInput, sendMessage, sessionId, sessionTopicId]
+    [refresh, removeOptimisticAskUserQuestionInput, sendMessage, sessionId, streamTopicId]
   )
   const toolApprovalComposerOverrides = useToolApprovalComposerOverrides({
+    topicId: streamTopicId,
     partsByMessageId,
     persistedPartsByMessageId,
     streamingLayers,
-    onRespond: respondToolApproval
+    onRespond: respondToolApproval,
+    agentName,
+    localPresetId,
+    permissionRequestComponent
   })
-  const { isPending } = useTopicStreamStatus(sessionTopicId)
-  const sessionClosing = useSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY(sessionId)) === true
-  const editBusy = isPending || sessionClosing || editPending || toolApprovalComposerOverrides.length > 0
+
+  const readiness = useAgentSessionReadiness(sessionId)
+  const editBusy = isPending || readiness.busy || editPending || toolApprovalComposerOverrides.length > 0
+  const turnBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'foreground') ||
+    (readiness.busy && readiness.reason === 'pending_approval')
+  const trimBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'runtime')
+  const editBusyRef = useLatest(editBusy)
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
   }, [])
   const startEditing = useCallback(
     async (messageId: string) => {
-      if (editBusy || editRequestRef.current) return
+      if (editBusyRef.current || editRequestRef.current) return
       editRequestRef.current = true
       setEditPending(true)
       try {
@@ -519,7 +661,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, reportEditError, sessionId]
+    [editBusyRef, reportEditError, sessionId]
   )
   const resendEditedMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
     async (message, options) => {
@@ -538,11 +680,15 @@ export function useAgentChatRuntimeState({
         })
         if (!confirmed || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
           return false
-        const index = uiMessages.findIndex((item) => item.id === editing.messageId)
+        const historyMessages = latestUiMessagesRef.current
+        const index = historyMessages.findIndex((item) => item.id === editing.messageId)
         if (index >= 0) {
           setResendingHistory({
             sessionId,
-            messages: [...uiMessages.slice(0, index), { ...uiMessages[index], parts: getAgentTurnParts(input) }]
+            messages: [
+              ...historyMessages.slice(0, index),
+              { ...historyMessages[index], parts: getAgentTurnParts(input) }
+            ]
           })
         }
         const sent = await send(input)
@@ -557,7 +703,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, editing, reportEditError, send, sessionId, t, uiMessages]
+    [editBusy, editing, reportEditError, send, sessionId, t]
   )
 
   const composerContext = useMemo<ComposerContextValue>(
@@ -567,14 +713,19 @@ export function useAgentChatRuntimeState({
     [toolApprovalComposerOverrides]
   )
 
-  const errorToasts = useConversationErrorToasts(sessionTopicId, {
+  const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
+  const suggestSubscriptionModel = shouldSuggestSubscriptionModel(displayMessages)
+  // Deliveries live on user messages, which live replies never change; avoid rescanning on every chunk.
+  const queuedSessionDeliveries = useStableDeliveries(optimisticMessages ?? uiMessages)
+  // Prompt suggestions only apply to an idle conversation; the composer never needs streaming chunks.
+  const promptSuggestionMessages = isPending ? undefined : displayMessages
+
+  const errorToasts = useConversationErrorToasts(streamTopicId, {
     trimContext: canCompact
       ? async () => {
-          if (isPending || editBusy) return false
-          return (
-            errorToastsRef.current?.waitForFinish(() => send({ text: '/compact' }, { throwOnError: true }), modelId) ??
-            false
-          )
+          if (trimBusy) return false
+          const result = await ipcApi.request('ai.agent.session.run_slash_command', { sessionId, text: '/compact' })
+          return result.accepted
         }
       : undefined
   })
@@ -600,9 +751,15 @@ export function useAgentChatRuntimeState({
     respondToolApproval,
     composerContext,
     editing,
+    readiness,
     editBusy,
+    turnBusy,
     startEditing,
     cancelEditing,
-    resendEditedMessage
+    resendEditedMessage,
+    providerQuotaExhausted,
+    suggestSubscriptionModel,
+    queuedSessionDeliveries,
+    promptSuggestionMessages
   }
 }

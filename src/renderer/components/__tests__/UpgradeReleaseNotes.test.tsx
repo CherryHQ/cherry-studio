@@ -4,8 +4,9 @@ import userEvent from '@testing-library/user-event'
 import type { UpdateInfo } from 'builder-util-runtime'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import releaseHistory from '../../../../resources/cherry-studio/release-history.json'
 import en from '../../i18n/locales/en-us.json'
 import zh from '../../i18n/locales/zh-cn.json'
 
@@ -47,9 +48,9 @@ const response = {
     { version: '2.1.8', releaseNotes: 'New Features\n- Intermediate feature' }
   ]
 }
-const view = (update = info()) => (
+const view = (update = info(), showVersion = false) => (
   <I18nextProvider i18n={i18n}>
-    <UpgradeReleaseNotes releaseInfo={update} />
+    <UpgradeReleaseNotes releaseInfo={update} showVersion={showVersion} />
   </I18nextProvider>
 )
 
@@ -57,6 +58,26 @@ describe('UpgradeReleaseNotes', () => {
   beforeEach(async () => {
     request.mockReset()
     await i18n.changeLanguage('en-US')
+  })
+
+  it('shows the published 2.2.8 manual-skill placeholder and punctuation in both languages', async () => {
+    const release = releaseHistory.find(({ version }) => version === '2.2.8')
+    assert(release)
+    request.mockResolvedValue({
+      ...response,
+      toVersion: '2.2.8',
+      releases: [{ ...release, releaseNotes: release.releaseNotes.replaceAll('`/skill:<name>`', '/skill:<name>') }]
+    })
+
+    render(view(info('2.2.8')))
+    const english = await screen.findByText(/not only when typed as/)
+    expect(english).toBeVisible()
+    expect(english).toHaveTextContent('/skill:<name>.')
+
+    await act(() => i18n.changeLanguage('zh-CN'))
+    const chinese = await screen.findByText(/而不只限于输入/)
+    expect(chinese).toBeVisible()
+    expect(chinese).toHaveTextContent('/skill:<name>。')
   })
 
   it('starts with collapsed versions and supports independent keyboard expansion with complete localized notes', async () => {
@@ -194,6 +215,13 @@ describe('UpgradeReleaseNotes', () => {
     expect(container.querySelector('pre code')?.textContent).toBe('- [Module] example')
   })
 
+  it('labels a single release when the enclosing page does not show its version', async () => {
+    request.mockResolvedValue({ ...response, releases: [response.releases[0]] })
+    render(view(info(), true))
+    expect(await screen.findByText('Rotate keys')).toBeVisible()
+    expect(screen.getByText('v2.1.9', { exact: true })).toBeVisible()
+  })
+
   it('keeps reference destinations and footnote bodies isolated between releases', async () => {
     request.mockResolvedValue({
       ...response,
@@ -223,5 +251,20 @@ describe('UpgradeReleaseNotes', () => {
     expect(new Set(footnotes.map((node) => node.id)).size).toBe(2)
     expect(footnotes[0]).toHaveTextContent('New explanation')
     expect(footnotes[1]).toHaveTextContent('Old explanation')
+  })
+
+  it('renders bundled 2.2.9 release notes list items without entering an error state', async () => {
+    const release = releaseHistory.find(({ version }) => version === '2.2.9')
+    assert(release)
+    request.mockResolvedValue({
+      ...response,
+      toVersion: '2.2.9',
+      releases: [release]
+    })
+
+    const { container } = render(view(info('2.2.9')))
+    expect(await screen.findByText(/Nutstore now lists folders beyond the first page/)).toBeVisible()
+    expect(container.querySelectorAll('ul li').length).toBeGreaterThanOrEqual(9)
+    expect(container.querySelector('[data-cherry-position]')).toBeNull()
   })
 })

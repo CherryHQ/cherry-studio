@@ -1,8 +1,8 @@
-import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 
-import type * as MlxTtsRuntime from '@cherrystudio/mlx-tts'
-import type { TtsModel } from '@cherrystudio/mlx-tts'
+import type * as MlxTtsRuntime from '@mlx-node/tts'
+import type { TtsModel } from '@mlx-node/tts'
+
 import type { TtsInferenceContract, TtsInitData } from '@main/ai/localModel/capabilities/tts/protocol'
 import type {
   UtilityProcessHandlers,
@@ -34,7 +34,7 @@ async function loadModel(modelDir: string): Promise<TtsModel> {
   await disposeTts()
   try {
     runtime ??= (await import(
-      pathToFileURL(createRequire(`${appPath}/`).resolve('@cherrystudio/mlx-tts')).href
+      pathToFileURL(`${appPath}/node_modules/@mlx-node/tts/dist/index.js`).href
     )) as typeof MlxTtsRuntime
     const model = await runtime.loadTtsModel(modelDir)
     cached = { modelDir, model }

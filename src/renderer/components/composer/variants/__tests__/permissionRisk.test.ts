@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
-
-import { getPermissionRiskEffects } from '../permissionRisk'
+import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
 
 describe('getPermissionRiskEffects', () => {
   it('flags recursive deletes as destructive and irreversible', () => {

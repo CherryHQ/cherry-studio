@@ -13,12 +13,14 @@ import type {
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { openExternalWebsite } from '@renderer/services/website'
-import { FILE_TYPE, type FileMetadata } from '@renderer/types/file'
-import type { McpTool } from '@renderer/types/tool'
+import { type FileMetadata } from '@renderer/types/file'
 import { safeOpen } from '@renderer/utils/file/safeOpen'
+import { type MessagePartRows, messagePartsAt, messagePartEntries } from '@renderer/utils/message/messagePartRows'
+import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
+import type { McpTool } from '@shared/types/mcp'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { getFileTypeByExt, isFilePathHandle } from '@shared/utils/file'
 
@@ -35,7 +37,7 @@ type MessageLeafActions = Pick<
 type MessageLeafState = Pick<MessageListState, 'getFileView' | 'isToolAutoApproved'>
 
 interface MessageLeafCapabilitiesParams {
-  partsByMessageId: Record<string, CherryMessagePart[]>
+  partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
 }
 
@@ -64,7 +66,7 @@ async function resolveHandlePath(handle: FileHandle): Promise<AbsoluteFilePath |
   if (isFilePathHandle(handle)) return handle.path
 
   try {
-    return await window.api.file.getPhysicalPath({ id: handle.entryId })
+    return await ipcApi.request('file.get_physical_path', { id: handle.entryId })
   } catch (error) {
     logger.warn('resolveHandlePath: no physical path for entry', { entryId: handle.entryId, error })
     return undefined
@@ -110,31 +112,26 @@ export function useMessageLeafCapabilities({
   const { t } = useTranslation()
   const { preview } = useAttachment()
   const platformActions = useMessagePlatformActions()
-  const historyPartsByMessageId = streamingLayers?.historyPartsByMessageId
-  const historyHasMcpToolParts = useMemo(
-    () =>
-      historyPartsByMessageId
-        ? Object.values(historyPartsByMessageId).some((parts) => parts.some(isMcpToolPart))
-        : false,
-    [historyPartsByMessageId]
-  )
-  const hasMcpToolParts = useMemo(() => {
-    if (!streamingLayers) {
-      return Object.values(partsByMessageId).some((parts) => parts.some(isMcpToolPart))
+  const historyPartsByMessageId = streamingLayers?.historyPartsByMessageId ?? partsByMessageId
+  const historyHasMcpToolParts = useMemo(() => {
+    for (const [, parts] of messagePartEntries(historyPartsByMessageId)) {
+      if (parts.some(isMcpToolPart)) return true
     }
-    if (historyHasMcpToolParts) return true
-    return streamingLayers.liveMessageIds.some((messageId) => partsByMessageId[messageId]?.some(isMcpToolPart))
-  }, [historyHasMcpToolParts, partsByMessageId, streamingLayers])
+    return false
+  }, [historyPartsByMessageId])
+  const hasMcpToolParts =
+    historyHasMcpToolParts ||
+    streamingLayers?.liveMessageIds.some((id) => messagePartsAt(partsByMessageId, id)?.some(isMcpToolPart)) === true
   const { data: mcpServersData } = useQuery('/mcp-servers', { enabled: hasMcpToolParts })
   const mcpServers = useMemo(() => mcpServersData?.items ?? [], [mcpServersData])
 
   const previewFile = useCallback<NonNullable<MessageListActions['previewFile']>>(
-    async (target) => {
+    async (target, opener) => {
       if (getFileTypeByExt(target.ext) === FILE_TYPE.TEXT) {
         // Main owns path resolution; the inline text preview reads the path it hands back.
         const path = await resolveHandlePath(target.handle)
         if (path) {
-          await preview(path, target.name, FILE_TYPE.TEXT, target.ext)
+          await preview(path, target.name, FILE_TYPE.TEXT, target.ext, opener)
           return
         }
       }
@@ -158,9 +155,10 @@ export function useMessageLeafCapabilities({
   }, [])
 
   const subscribeToolProgress = useCallback<NonNullable<MessageListActions['subscribeToolProgress']>>(
-    (toolId, onProgress) => {
+    (toolId, onProgress, topicId) => {
       const removeListener = ipcApi.on('mcp.tool.call_progress', (data) => {
-        if (data.callId === toolId) {
+        if (data.topicId && topicId && data.topicId !== topicId) return
+        if (data.callId === toolId && data.progress >= 0) {
           onProgress(data.progress)
         }
       })
@@ -179,11 +177,11 @@ export function useMessageLeafCapabilities({
   }, [])
 
   const isToolAutoApproved = useCallback<NonNullable<MessageListState['isToolAutoApproved']>>(
-    (tool: McpTool, allowedTools?: string[]) => {
+    (tool: Pick<McpTool, 'id' | 'serverId' | 'name'>, allowedTools?: string[]) => {
       if (allowedTools?.includes(tool.id)) return true
       if (tool.serverId === 'hub') return tool.name === 'list' || tool.name === 'inspect'
       const server = mcpServers.find((item) => item.id === tool.serverId)
-      return server ? !server.disabledAutoApproveTools?.includes(tool.name) : false
+      return server ? resolveMcpSourceToolAccess(server, tool).approval === 'auto' : false
     },
     [mcpServers]
   )
