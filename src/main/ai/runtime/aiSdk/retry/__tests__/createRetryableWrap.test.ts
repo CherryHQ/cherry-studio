@@ -957,6 +957,420 @@ describe('createRetryableWrap', () => {
     expect(requests).toHaveLength(1)
   })
 
+  const legacyConflictRejection =
+    'Function tools with reasoning_effort are not supported. Set reasoning_effort to none.'
+
+  it.each([
+    { label: '#30367 conflict', message: defaultConflictRejection },
+    { label: 'legacy #22003 conflict', message: legacyConflictRejection }
+  ])('sends only two requests [high, none] on structured param=reasoning_effort $label', async ({ message }) => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      if (requests.length === 1) {
+        return Response.json(
+          {
+            error: {
+              message,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'gpt-6.3-astra',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+
+    expect(requests).toHaveLength(2)
+    expect(requests.map((body) => body.reasoning_effort)).toEqual(['high', 'none'])
+  })
+
+  it.each([400, 422])(
+    'stops after two requests [high, none] and restores original conflict 400 on structured conflict when none is rejected with HTTP %i',
+    async (secondaryStatus) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (requests.length === 1) {
+          return Response.json(
+            {
+              error: {
+                message: defaultConflictRejection,
+                type: 'invalid_request_error',
+                param: 'reasoning_effort',
+                code: 'invalid_parameter'
+              }
+            },
+            { status: 400 }
+          )
+        }
+        return Response.json({ error: { message: noneUnsupportedRejection } }, { status: secondaryStatus })
+      }
+      const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+      const model = await resolveLanguageModel(
+        'openai-compatible',
+        { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+        'gpt-6.3-astra',
+        [observeChatBodyPlugin]
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+
+      const caught = await Promise.resolve(
+        wrap(model).doGenerate({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+          providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+        })
+      ).catch(getTerminalModelError)
+
+      expect(requests).toHaveLength(2)
+      expect(requests.map((body) => body.reasoning_effort)).toEqual(['high', 'none'])
+      expect(caught).toMatchObject({ statusCode: 400, message: defaultConflictRejection })
+    }
+  )
+
+  it('chains stream_options.include_usage removal after reasoning_effort none repair in doStream', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      if (requests.length === 1) {
+        return Response.json(
+          {
+            error: {
+              message: legacyConflictRejection,
+              type: 'invalid_request_error',
+              param: 'reasoning_effort',
+              code: 'invalid_parameter'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      if (requests.length === 2) {
+        return Response.json(
+          { error: { message: "Unknown parameter: 'stream_options.include_usage'" } },
+          { status: 400 }
+        )
+      }
+      return new Response(
+        'data: {"id":"ok","object":"chat.completion.chunk","created":0,"model":"gpt-6.3-astra","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', includeUsage: true, fetch },
+      'gpt-6.3-astra',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    const parts = await collectStream(
+      (
+        await wrap(model).doStream({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+          providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+        })
+      ).stream
+    )
+    const text = parts
+      .filter((part): part is { type: 'text-delta'; delta: string } => {
+        return typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text-delta'
+      })
+      .map((part) => part.delta)
+      .join('')
+
+    expect(text).toBe('ok')
+    expect(requests).toHaveLength(3)
+    expect(requests[0].reasoning_effort).toBe('high')
+    expect(requests[0].stream_options).toEqual({ include_usage: true })
+    expect(requests[1].reasoning_effort).toBe('none')
+    expect(requests[1].stream_options).toEqual({ include_usage: true })
+    expect(requests[2].reasoning_effort).toBe('none')
+    expect(requests[2]).not.toHaveProperty('stream_options')
+  })
+
+  it('chains max_tokens to max_completion_tokens conversion after reasoning_effort none repair', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      if (requests.length === 1) {
+        return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+      }
+      if (requests.length === 2) {
+        return Response.json(
+          {
+            error: {
+              message:
+                "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+              param: 'max_tokens'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'relay-alias',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'relay-alias',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [],
+        maxOutputTokens: 512,
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'openai-compatible': { reasoningEffort: 'high' } }
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+
+    expect(requests).toHaveLength(3)
+    expect(requests[0].reasoning_effort).toBe('high')
+    expect(requests[0].max_tokens).toBe(512)
+    expect(requests[1].reasoning_effort).toBe('none')
+    expect(requests[1].max_tokens).toBe(512)
+    expect(requests[2].reasoning_effort).toBe('none')
+    expect(requests[2].max_completion_tokens).toBe(512)
+    expect(requests[2]).not.toHaveProperty('max_tokens')
+  })
+
+  it('chains developerRoleRetry after reasoning_effort none repair on HTTP 422', async () => {
+    const requests: Record<string, unknown>[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      requests.push(body)
+      if (requests.length === 1) {
+        return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+      }
+      if (requests.length === 2) {
+        return Response.json(
+          {
+            message:
+              'Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`, `tool`',
+            type: 'invalid_request_error',
+            param: '',
+            code: 'invalid_request_error'
+          },
+          { status: 422 }
+        )
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'o3',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+    const model = await resolveLanguageModel(
+      'openai-chat',
+      { name: 'openai', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'o3',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [
+          { role: 'system', content: 'Be brief.' },
+          { role: 'user', content: [{ type: 'text', text: 'hi' }] }
+        ],
+        tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }],
+        providerOptions: { openai: { reasoningEffort: 'high', systemMessageMode: 'developer' } }
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+
+    expect(requests).toHaveLength(3)
+    expect((requests[0].messages as Array<{ role: string }>)[0].role).toBe('developer')
+    expect(requests[0].reasoning_effort).toBe('high')
+    expect((requests[1].messages as Array<{ role: string }>)[0].role).toBe('developer')
+    expect(requests[1].reasoning_effort).toBe('none')
+    expect((requests[2].messages as Array<{ role: string }>)[0].role).toBe('system')
+    expect(requests[2].reasoning_effort).toBe('none')
+  })
+
+  it.each([
+    {
+      label: 'HTTP 400 context length exceeded',
+      status: 400,
+      payload: { error: { message: "This model's maximum context length is 128000 tokens." } },
+      expectedMessage: "This model's maximum context length is 128000 tokens."
+    },
+    {
+      label: 'HTTP 422 invalid tool schema',
+      status: 422,
+      payload: { error: { message: "Invalid schema for function 'fs_read': 'properties' is required." } },
+      expectedMessage: "Invalid schema for function 'fs_read': 'properties' is required."
+    },
+    {
+      label: 'HTTP 400 generic ambiguous error',
+      status: 400,
+      payload: { error: { message: 'Bad request' } },
+      expectedMessage: 'Bad request'
+    }
+  ])(
+    'propagates unrelated secondary $label instead of restoring the original conflict error',
+    async ({ status, payload, expectedMessage }) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (requests.length === 1) {
+          return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+        }
+        return Response.json(payload, { status })
+      }
+      const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+      const model = await resolveLanguageModel(
+        'openai-compatible',
+        { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+        'gpt-6.3-astra',
+        [observeChatBodyPlugin]
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+
+      const caught = await Promise.resolve(
+        wrap(model).doGenerate({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+        })
+      ).catch(getTerminalModelError)
+
+      expect(requests).toHaveLength(2)
+      expect(caught).toMatchObject({ statusCode: status, message: expectedMessage })
+    }
+  )
+
+  it.each([
+    {
+      label: 'HTTP 400 structured param=reasoning_effort generic message',
+      status: 400,
+      payload: { error: { param: 'reasoning_effort', message: 'Unsupported value' } }
+    },
+    {
+      label: 'HTTP 422 code=reasoning_off_unsupported',
+      status: 422,
+      payload: { error: { code: 'reasoning_off_unsupported', message: 'Reasoning cannot be disabled.' } }
+    },
+    {
+      label: 'HTTP 400 enum/value message',
+      status: 400,
+      payload: { error: { message: "Invalid value 'none' for 'reasoning_effort'" } }
+    },
+    {
+      label: 'HTTP 422 serde message',
+      status: 422,
+      payload: { message: 'reasoning_effort: unknown variant `none`, expected one of `low`, `medium`, `high`' }
+    },
+    {
+      label: 'HTTP 422 FastAPI validation detail',
+      status: 422,
+      payload: {
+        detail: [{ loc: ['body', 'reasoning_effort'], msg: "Input should be 'low', 'medium' or 'high'", input: 'none' }]
+      }
+    },
+    {
+      label: 'HTTP 400 repeated conflict message',
+      status: 400,
+      payload: { error: { message: defaultConflictRejection } }
+    }
+  ])(
+    'restores original conflict 400 when secondary error rejects injected none ($label)',
+    async ({ status, payload }) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (requests.length === 1) {
+          return Response.json({ error: { message: defaultConflictRejection } }, { status: 400 })
+        }
+        return Response.json(payload, { status })
+      }
+      const fetch = createCustomParamsFetch(withSseKeepaliveFilter(withReasoningParamFallback(providerFetch)), {}, true)
+      const model = await resolveLanguageModel(
+        'openai-compatible',
+        { name: 'custom', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+        'gpt-6.3-astra',
+        [observeChatBodyPlugin]
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+
+      const caught = await Promise.resolve(
+        wrap(model).doGenerate({
+          prompt: [],
+          tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+        })
+      ).catch(getTerminalModelError)
+
+      expect(requests).toHaveLength(2)
+      expect(caught).toMatchObject({ statusCode: 400, message: defaultConflictRejection })
+    }
+  )
+
   it.each([
     {
       envelope: 'nested error envelope',

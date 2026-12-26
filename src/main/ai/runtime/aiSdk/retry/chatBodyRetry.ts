@@ -7,6 +7,7 @@ import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 import { definePlugin } from '@cherrystudio/ai-core'
 import { isChatToolsReasoningEffortConflict } from '@shared/ai/providerError'
 
+import { isReasoningRejectionMessage, isStructuredReasoningParam } from '../../../utils/reasoningParamFallback'
 import { getTerminalModelError } from '../../../utils/retryError'
 
 const chatRepair = Symbol('chatRepair')
@@ -99,6 +100,82 @@ export function applyChatBodyRetry(body: Record<string, unknown>): ChatBodyRetry
   return { modified, disabledReasoning }
 }
 
+const INJECTED_REASONING_NONE_PATTERNS = [
+  /\breasoning_effort\b[^.\n]{0,40}\b(?:must\s+be\s+(?:one\s+of|low|medium|high|minimal)|cannot\s+be(?:\s+set\s+to)?\s+none|does\s+not\s+(?:support|allow)\s+none|(?:is\s+)?not\s+(?:one\s+of|valid|allowed|supported)|unknown\s+variant\s+none)\b/,
+  /\bnone\s+is\s+not\s+(?:one\s+of\b[^.\n]{0,80}|a\s+valid\s+|allowed\s+for\s+|supported\s+for\s+)(?:[^.\n]{0,40}\b)?reasoning_effort\b/,
+  /\b(?:invalid|unsupported|unrecognized|unknown|disallowed)\s+(?:value|option|choice|variant)(?:\s+none)?\s+for\s+(?:(?:request\s+)?(?:parameter|field|argument)\s+)?reasoning_effort\b/
+]
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
+
+function parseErrorPayload(error: APICallError): Record<string, unknown> | undefined {
+  const fromData = asRecord(error.data)
+  if (fromData) return fromData
+  const raw = error.responseBody?.slice(0, MAX_ERROR_LENGTH)
+  if (!raw) return undefined
+  try {
+    return asRecord(JSON.parse(raw))
+  } catch {
+    return undefined
+  }
+}
+
+function isReasoningEffortLoc(loc: unknown[]): boolean {
+  if (loc.at(-1) === 'reasoning_effort') return true
+  return loc.length >= 2 && loc.at(-2) === 'reasoning' && loc.at(-1) === 'effort'
+}
+
+function hasStructuredReasoningEffortDetail(
+  record: Record<string, unknown>,
+  nested: Record<string, unknown> | undefined
+): boolean {
+  const details = [
+    ...(Array.isArray(nested?.details) ? nested.details : []),
+    ...(Array.isArray(record.detail) ? record.detail : [])
+  ]
+  return details.some((item) => {
+    const entry = asRecord(item)
+    return entry !== undefined && Array.isArray(entry.loc) && isReasoningEffortLoc(entry.loc)
+  })
+}
+
+function isReasoningNoneValueMessage(message: string): boolean {
+  const normalized = message.replace(/['"`‘’“”]/g, '').toLowerCase()
+  return INJECTED_REASONING_NONE_PATTERNS.some((pattern) => pattern.test(normalized))
+}
+
+function isInjectedReasoningNoneRejection(error: APICallError): boolean {
+  const record = parseErrorPayload(error)
+  const nested = asRecord(record?.error)
+  const message =
+    nonEmptyString(nested?.message) ??
+    nonEmptyString(nested?.detail) ??
+    nonEmptyString(record?.message) ??
+    nonEmptyString(record?.detail) ??
+    readErrorMessage(error)
+  if (isChatToolsReasoningEffortConflict(message)) return true
+  if (record) {
+    const code = nonEmptyString(nested?.code) ?? nonEmptyString(record.code)
+    if (code?.toLowerCase() === 'reasoning_off_unsupported') return true
+    const param =
+      nonEmptyString(nested?.param) ??
+      nonEmptyString(nested?.parameter) ??
+      nonEmptyString(record.param) ??
+      nonEmptyString(record.parameter)
+    if (param !== undefined) return isStructuredReasoningParam(param)
+    if (hasStructuredReasoningEffortDetail(record, nested)) return true
+  }
+  return isReasoningRejectionMessage(message) || isReasoningNoneValueMessage(message)
+}
+
 async function observeChatBody<T>(repair: ChatRepair | undefined, run: () => PromiseLike<T>): Promise<T> {
   const attempt: ChatBodyAttempt = { ...repair }
   try {
@@ -108,7 +185,8 @@ async function observeChatBody<T>(repair: ChatRepair | undefined, run: () => Pro
       repair?.disableReasoning &&
       repair.originalToolReasoningError &&
       APICallError.isInstance(error) &&
-      (error.statusCode === 400 || error.statusCode === 422)
+      (error.statusCode === 400 || error.statusCode === 422) &&
+      isInjectedReasoningNoneRejection(error)
     ) {
       // Remove the original error so ai-retry cannot match it again and loop.
       failedChatBodies.delete(repair.originalToolReasoningError)

@@ -1,4 +1,5 @@
 import { loggerService } from '@logger'
+import { isChatToolsReasoningEffortConflict } from '@shared/ai/providerError'
 
 const logger = loggerService.withContext('aiCore.utils.reasoningParamFallback')
 
@@ -67,13 +68,24 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
+/** Structured parameter path rooted at a reasoning field (`reasoning`, `reasoning_effort`, `reasoning.effort`). */
+export function isStructuredReasoningParam(param: string): boolean {
+  return STRUCTURED_PARAM_PATTERN.test(param)
+}
+
+/** True when a message directly blames a reasoning parameter or its effort value. */
+export function isReasoningRejectionMessage(message: string): boolean {
+  return isReasoningMessage(message)
+}
+
 /**
  * Classifies a 400 body as rejecting a reasoning parameter. Structured
  * envelopes win: when the provider names the rejected parameter (`error.param`
  * / `error.parameter`), only a path rooted at a reasoning field qualifies, so a
  * 400 blaming `model` is preserved even when the model id itself contains the
  * word. Message-only envelopes qualify when rejection wording directly identifies
- * the complete field as its subject.
+ * the complete field as its subject. Tool-reasoning conflicts (#30367 / #22003)
+ * are excluded so outer repair can switch to `reasoning_effort: 'none'`.
  */
 function isReasoningRejection(errorText: string): boolean {
   let envelope: unknown
@@ -94,19 +106,23 @@ function isReasoningRejection(errorText: string): boolean {
       : record
 
   if (typeof detail === 'string') {
+    if (isChatToolsReasoningEffortConflict(detail)) return false
     return isReasoningMessage(detail)
   }
 
   if (detail && typeof detail === 'object') {
     const obj = detail as Record<string, unknown>
-    const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
-    if (param !== undefined) return STRUCTURED_PARAM_PATTERN.test(param)
     const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail)
+    const conflictMessage = message ?? nonEmptyString(record?.message) ?? nonEmptyString(record?.detail)
+    if (conflictMessage !== undefined && isChatToolsReasoningEffortConflict(conflictMessage)) return false
+    const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
+    if (param !== undefined) return isStructuredReasoningParam(param)
     if (message !== undefined) {
       return isReasoningMessage(message)
     }
   }
 
+  if (isChatToolsReasoningEffortConflict(errorText)) return false
   return isReasoningMessage(errorText)
 }
 

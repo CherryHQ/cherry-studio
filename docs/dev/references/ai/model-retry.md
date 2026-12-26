@@ -54,9 +54,13 @@ reports a Chat Completions conflict between function tools and
 `reasoning_effort`, calls with request repair enabled retry once with
 `reasoning_effort: 'none'` within the existing attempt budget while bypassing
 the inner reasoning-parameter strip fallback. The retry preserves the tools. If
-that retry also fails with HTTP 400 or 422, request repair restores the original
-conflict error instead of surfacing the secondary rejection. Subsequent calls
-start with the configured effort, even for the same model and host.
+that retry fails with an HTTP 400 or 422 that rejects the injected
+`reasoning_effort: 'none'` (or repeats the tool-reasoning conflict), request
+repair restores the original conflict error instead of surfacing the secondary
+rejection; other 400/422 errors pass through so subsequent request repairs (such
+as `stream_options`, `max_tokens`, or `developer` role) and error diagnostics
+still run. Subsequent calls start with the configured effort, even for the same
+model and host.
 
 Chat and trusted desktop Agent/gateway requests can repair an explicit HTTP 400
 or 422 rejection of the `developer` role once on the same model and credential

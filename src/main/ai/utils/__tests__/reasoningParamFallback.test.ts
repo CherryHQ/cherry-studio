@@ -608,4 +608,83 @@ describe('withReasoningParamFallback', () => {
     expect(normalFetch).toHaveBeenCalledTimes(2)
     expect(normalResult).toBe(ok)
   })
+
+  const defaultConflictMessage =
+    "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings."
+  const legacyConflictMessage = 'Function tools with reasoning_effort are not supported. Set reasoning_effort to none.'
+
+  it.each([
+    {
+      label: 'nested #30367 conflict with param reasoning_effort',
+      responseBody: {
+        error: {
+          message: defaultConflictMessage,
+          type: 'invalid_request_error',
+          param: 'reasoning_effort',
+          code: 'invalid_parameter'
+        }
+      }
+    },
+    {
+      label: 'nested legacy #22003 conflict with param reasoning_effort',
+      responseBody: {
+        error: {
+          message: legacyConflictMessage,
+          type: 'invalid_request_error',
+          param: 'reasoning_effort',
+          code: 'invalid_parameter'
+        }
+      }
+    },
+    {
+      label: 'flat JSON conflict with param reasoning_effort',
+      responseBody: {
+        message: defaultConflictMessage,
+        param: 'reasoning_effort'
+      }
+    },
+    {
+      label: 'string error conflict',
+      responseBody: { error: legacyConflictMessage }
+    }
+  ])('does not strip reasoning_effort on tool-reasoning conflict: $label', async ({ responseBody }) => {
+    const original = jsonResponse(400, responseBody)
+    const baseFetch = vi.fn(async () => original)
+    const wrapped = withReasoningParamFallback(baseFetch)
+
+    const result = await wrapped('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'gpt-6.3-astra',
+        reasoning_effort: 'high',
+        tools: [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+      })
+    })
+
+    expect(baseFetch).toHaveBeenCalledTimes(1)
+    expect(result).toBe(original)
+  })
+
+  it('still strips reasoning_effort on #24593 invalid parameter errors when tools are present', async () => {
+    const ok = jsonResponse(200, { choices: [] })
+    const baseFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(400, { error: { message: 'Invalid reasoning_effort', param: 'reasoning_effort' } })
+      )
+      .mockResolvedValueOnce(ok)
+    const wrapped = withReasoningParamFallback(baseFetch)
+    const tools = [{ type: 'function', function: { name: 'fs_read', parameters: { type: 'object' } } }]
+
+    const result = await wrapped('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-6-luna', reasoning_effort: 'high', tools })
+    })
+
+    expect(result).toBe(ok)
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    const retryBody = JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)
+    expect(retryBody).not.toHaveProperty('reasoning_effort')
+    expect(retryBody.tools).toEqual(tools)
+  })
 })
