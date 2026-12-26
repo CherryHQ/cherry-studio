@@ -427,6 +427,26 @@ describe('createGitVcsProvider', () => {
     }
   )
 
+  it.each(['remote.pushDefault', 'branch.topic.pushRemote'])(
+    'refuses to publish a branch when %s points at the current repository',
+    async (key) => {
+      const fork = path.join(tmp, 'fork.git')
+      sh(tmp, 'init', '--bare', '-b', 'main', fork)
+      sh(repo, 'remote', 'add', 'fork', fork)
+      sh(repo, 'checkout', '--no-track', '-b', 'topic')
+      sh(repo, 'config', key, '.')
+
+      await expect(provider.push(repo, { branch: 'topic', setUpstream: true })).rejects.toMatchObject({
+        code: 'GIT_NO_REMOTE',
+        message: expect.stringContaining('current repository')
+      })
+
+      expect(sh(remote, 'branch', '--list', 'topic')).toBe('')
+      expect(sh(fork, 'branch', '--list', 'topic')).toBe('')
+      expect(() => sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toThrow()
+    }
+  )
+
   it('publishes to the only remote when it is not named origin', async () => {
     sh(repo, 'remote', 'rename', 'origin', 'team')
     sh(repo, 'checkout', '--no-track', '-b', 'topic')

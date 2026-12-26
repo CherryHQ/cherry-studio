@@ -197,6 +197,13 @@ async function resolvePublishRemote(git: Git, cwd: string, branch: string, signa
   const configured = (
     await git.run(['for-each-ref', '--format=%(push:remotename)', `refs/heads/${branch}`], { cwd, signal })
   ).trim()
+  if (configured === '.') {
+    throw new PluginError(
+      'GIT_NO_REMOTE',
+      `Cannot publish branch "${branch}": the configured push destination is the current repository; configure a push remote first`,
+      { outcome: 'response-received' }
+    )
+  }
   if (configured) return configured
 
   const remotes = (await git.run(['remote'], { cwd, signal })).split(/\r?\n/).filter(Boolean)
