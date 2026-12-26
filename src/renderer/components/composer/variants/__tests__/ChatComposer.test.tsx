@@ -1,4 +1,4 @@
-import { createMockCacheService, MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { createFollowupQueueHarness } from '@test-mocks/renderer/followupQueue'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
@@ -881,7 +881,6 @@ describe('ChatComposer', () => {
     })
 
     vi.mocked(cacheService.get).mockReset()
-    vi.mocked(cacheService.get).mockReturnValue(undefined)
     vi.mocked(cacheService.set).mockReset()
     vi.mocked(cacheService.getCasual).mockReset()
     vi.mocked(cacheService.setCasual).mockReset()
@@ -1858,9 +1857,11 @@ describe('ChatComposer', () => {
   })
 
   it('restores the topic model selection without keeping unavailable models', async () => {
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1'
-        ? {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
             text: 'cached draft',
             tokens: [],
             files: [],
@@ -1868,8 +1869,9 @@ describe('ChatComposer', () => {
             mentionedModelIds: [model.id, 'missing-provider::missing-model', modelB.id],
             modelMultiSelectMode: true
           }
-        : undefined
-    )
+        ]
+      ]
+    })
 
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
 
@@ -1890,7 +1892,7 @@ describe('ChatComposer', () => {
           mentionedModelIds: [model.id, modelB.id],
           modelMultiSelectMode: true
         }),
-        expect.any(Number)
+        undefined
       )
     })
   })
@@ -2765,56 +2767,21 @@ describe('ChatComposer', () => {
     act(() => {
       mocks.surfaceProps?.onTextChange('real draft')
     })
-    await waitFor(() => {
-      expect(cacheService.set).toHaveBeenCalledWith(
-        'chat.composer_draft.topic-1',
-        {
-          text: 'real draft',
-          tokens: [],
-          files: [],
-          knowledgeBaseIds: [],
-          mentionedModelIds: [],
-          modelMultiSelectMode: false
-        },
-        expect.any(Number)
-      )
-    })
+    expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'real draft' })
     vi.mocked(cacheService.set).mockClear()
-
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('history entry'))
-
-    expect(cacheService.set).not.toHaveBeenCalled()
-
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(true)
     })
-    await waitFor(() => {
-      expect(cacheService.set).toHaveBeenCalledWith(
-        'chat.composer_draft.topic-1',
-        {
-          text: 'real draft',
-          tokens: [],
-          files: [],
-          knowledgeBaseIds: [],
-          mentionedModelIds: [],
-          modelMultiSelectMode: false
-        },
-        expect.any(Number)
-      )
-    })
+    expect(mocks.surfaceProps?.text).toBe('real draft')
+    expect(cacheService.set).not.toHaveBeenCalled()
   })
 
   it('wires ArrowDown input history navigation to restore the entry draft', async () => {
     seedInputHistory(['history entry'])
-
-    // Mirror the live draft on every getDraft() call so navigateHistory can snapshot it.
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: []
-    }))
 
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
 
@@ -2878,35 +2845,22 @@ describe('ChatComposer', () => {
   it('preserves in-progress draftTokens when navigating to history (does not clear them)', async () => {
     seedInputHistory(['history entry'])
 
-    // The entry draft must carry a non-empty token array so we can verify the round-trip
-    // restores it. getDraft() is what handleInputHistoryNavigate calls to snapshot the
-    // current draft — its return value flows into useInputHistory's draftBeforeHistoryRef
-    // and ultimately back into ChatComposer.applyHistoryDraft on ArrowDown.
-    const inProgressSkillToken = {
+    const inProgressSkillToken: ComposerSerializedToken = {
       id: 'skill:pdf',
       kind: 'skill',
       label: 'pdf',
       index: 0,
       textOffset: 0
     }
-    mocks.getDraft.mockImplementation(() => ({
-      text: 'partial @pdf',
-      tokens: [inProgressSkillToken]
-    }))
-
+    const liveDraft = { text: 'partial @pdf', tokens: [inProgressSkillToken] }
+    mocks.getDraft.mockReturnValue(liveDraft)
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    // Pre-condition: no draft tokens yet.
-    expect(mocks.surfaceProps?.draftTokens).toBeUndefined()
-
-    // Enter history. useInputHistory snapshots the entry draft (with the in-progress
-    // skill token) and applies the history content. History has no tokens, so
-    // ChatComposer.applyHistoryDraft sets draftTokens to undefined.
+    act(() => mocks.surfaceProps?.onDraftChange?.(liveDraft))
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('history entry'))
-    expect(mocks.surfaceProps?.draftTokens).toBeUndefined()
+    expect(mocks.surfaceProps?.draftTokens).toEqual([])
 
     // Exit history. The entry draft (with the skill token) must come back.
     act(() => {
@@ -2914,8 +2868,6 @@ describe('ChatComposer', () => {
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('partial @pdf'))
     expect(mocks.surfaceProps?.draftTokens).toEqual([inProgressSkillToken])
-
-    // Reference the local symbol so the lint tool doesn't flag it as unused.
   })
 
   it('clears chat tool state while previewing plain-text history and restores the entry draft tools', async () => {
@@ -2945,7 +2897,10 @@ describe('ChatComposer', () => {
     expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBase])
 
     act(() => {
-      mocks.surfaceProps?.onTextChange('chat draft')
+      mocks.surfaceProps?.onDraftChange?.({
+        text: 'chat draft',
+        tokens: mocks.surfaceProps.tokens.map(serializeComposerToken)
+      })
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('chat draft'))
 
@@ -3007,6 +2962,7 @@ describe('ChatComposer', () => {
     }))
 
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
+    act(() => mocks.surfaceProps?.onTextChange('draft for both models'))
 
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
@@ -3046,10 +3002,10 @@ describe('ChatComposer', () => {
         tokens: [],
         files: [],
         knowledgeBaseIds: [],
-        mentionedModelIds: [model.id],
+        mentionedModelIds: [model.id, modelB.id],
         modelMultiSelectMode: true
       },
-      expect.any(Number)
+      undefined
     )
 
     act(() => {
@@ -3259,11 +3215,14 @@ describe('ChatComposer', () => {
       index: 1,
       textOffset: 0
     } as ComposerSerializedToken
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1'
-        ? { text: 'quoted text follow up', tokens: [cachedFileToken, cachedQuoteToken], files: [cachedFile] }
-        : undefined
-    )
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          { text: 'quoted text follow up', tokens: [cachedFileToken, cachedQuoteToken], files: [cachedFile] }
+        ]
+      ]
+    })
     const onSend = vi.fn().mockResolvedValue(undefined)
 
     render(<ChatComposer topic={topic} onSend={onSend} />)
@@ -3308,10 +3267,7 @@ describe('ChatComposer', () => {
     ])
   })
 
-  it('keeps mounted draft protection after the cached draft expires and clears it with the editor', () => {
-    const expiringCache = createMockCacheService()
-    vi.mocked(cacheService.get).mockImplementation(expiringCache.get)
-    vi.mocked(cacheService.set).mockImplementation(expiringCache.set)
+  it('keeps a mounted draft beyond the idle TTL and clears protection with the editor', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
     const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
@@ -3320,7 +3276,7 @@ describe('ChatComposer', () => {
       expect(readChatDraftPresence(topic.id)).toBe(true)
 
       clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
-      expect(cacheService.get('chat.composer_draft.topic-1')).toBeUndefined()
+      expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'Unsent draft' })
       expect(mocks.surfaceProps?.text).toBe('Unsent draft')
       expect(readChatDraftPresence(topic.id)).toBe(true)
 
@@ -3332,10 +3288,7 @@ describe('ChatComposer', () => {
     }
   })
 
-  it('protects a saved unsent draft while the visible message edit is empty after cache expiry', () => {
-    const expiringCache = createMockCacheService()
-    vi.mocked(cacheService.get).mockImplementation(expiringCache.get)
-    vi.mocked(cacheService.set).mockImplementation(expiringCache.set)
+  it('protects a saved unsent draft behind an empty message edit until 24 hours after release', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
     const message = { id: 'edit-target', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
@@ -3350,9 +3303,14 @@ describe('ChatComposer', () => {
       fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
       act(() => mocks.surfaceProps?.onTextChange(''))
       clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
-      expect(cacheService.get('chat.composer_draft.topic-1')).toBeUndefined()
+      expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'Unsent draft' })
       expect(mocks.surfaceProps?.text).toBe('')
       expect(readChatDraftPresence(topic.id)).toBe(true)
+      view.unmount()
+      clock.mockReturnValue(1000 + 48 * 60 * 60 * 1000)
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+      clock.mockReturnValue(1000 + 49 * 60 * 60 * 1000 + 1)
+      expect(readChatDraftPresence(topic.id)).toBe(false)
     } finally {
       view.unmount()
       clock.mockRestore()
@@ -3387,19 +3345,71 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.text).toBe('topic one draft')
   })
 
+  it('projects a peer draft with ordered duplicate quotes, a file, knowledge and a model without echoing it', async () => {
+    const key = 'chat.composer_draft.topic-1'
+    const base = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
+    mocks.knowledgeBases = [base]
+    const file = {
+      fileTokenSourceId: 'source-1',
+      name: 'doc.pdf',
+      origin_name: 'doc.pdf',
+      blob: new Blob(['pdf']),
+      type: 'document' as const,
+      ext: '.pdf',
+      size: 3
+    }
+    const quote: ComposerSerializedToken = {
+      id: 'q',
+      kind: 'quote',
+      label: 'Quote',
+      promptText: 'same',
+      index: 0,
+      textOffset: 0
+    }
+    const tokens: ComposerSerializedToken[] = [
+      quote,
+      { ...quote, index: 1, textOffset: 5 },
+      { id: 'file:source-1', kind: 'file', label: file.name, index: 2, textOffset: 9 },
+      { id: 'knowledge:base-1', kind: 'knowledge', label: base.name, index: 3, textOffset: 9 }
+    ]
+    const peer = {
+      text: 'same same',
+      tokens,
+      files: [file],
+      knowledgeBaseIds: [base.id],
+      mentionedModelIds: [modelB.id],
+      modelMultiSelectMode: false
+    }
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
+    act(() => cacheService.set(key, peer))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+    expect(mocks.surfaceProps?.draftTokens).toEqual(tokens)
+    expect(mocks.files).toEqual([file])
+    expect(mocks.selectedKnowledgeBases).toEqual([base])
+    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(
+      { text: peer.text, tokens },
+      { emitUpdate: false, resetHistory: true }
+    )
+    view.unmount()
+    expect(cacheService.get(key)).toBe(peer)
+  })
+
   it('restores knowledge tokens and selection from the topic draft cache', async () => {
     const base = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
     mocks.knowledgeBases = [base]
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1'
-        ? {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
             text: 'hello',
             tokens: [{ id: 'knowledge:base-1', kind: 'knowledge', label: 'Base 1', index: 0, textOffset: 0 }],
             files: [],
             knowledgeBaseIds: ['base-1']
           }
-        : ''
-    )
+        ]
+      ]
+    })
 
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
 
@@ -3436,7 +3446,7 @@ describe('ChatComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'chat.composer_draft.topic-1',
       expect.objectContaining({ knowledgeBaseIds: [] }),
-      expect.any(Number)
+      undefined
     )
   })
 
@@ -3497,7 +3507,7 @@ describe('ChatComposer', () => {
       expect(cacheService.set).toHaveBeenCalledWith(
         'chat.composer_draft.topic-1',
         expect.objectContaining({ text: 'first edit', knowledgeBaseIds: ['missing-base'] }),
-        expect.any(Number)
+        undefined
       )
     })
     act(() => mocks.surfaceProps?.onTextChange('second edit'))
@@ -3505,7 +3515,7 @@ describe('ChatComposer', () => {
       expect(cacheService.set).toHaveBeenLastCalledWith(
         'chat.composer_draft.topic-1',
         expect.objectContaining({ text: 'second edit', knowledgeBaseIds: ['missing-base'] }),
-        expect.any(Number)
+        undefined
       )
     })
   })
@@ -3526,9 +3536,9 @@ describe('ChatComposer', () => {
       index: 0,
       textOffset: 0
     } as ComposerSerializedToken
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1' ? { text: '', tokens: [cachedFileToken], files: [cachedFile] } : undefined
-    )
+    MockCacheUtils.setInitialState({
+      memory: [['chat.composer_draft.topic-1', { text: '', tokens: [cachedFileToken], files: [cachedFile] }]]
+    })
 
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
     expect(mocks.files).toEqual([cachedFile])
@@ -3563,7 +3573,7 @@ describe('ChatComposer', () => {
     mocks.selectedKnowledgeBases = [knowledgeBase]
     mocks.getDraft.mockReturnValue({ text: 'quoted text', tokens: [quoteToken, knowledgeToken] })
     act(() => {
-      mocks.surfaceProps?.onTextChange('quoted text')
+      mocks.surfaceProps?.onDraftChange?.({ text: 'quoted text', tokens: [quoteToken, knowledgeToken] })
     })
 
     await waitFor(() => {
@@ -3577,7 +3587,7 @@ describe('ChatComposer', () => {
           mentionedModelIds: [],
           modelMultiSelectMode: false
         },
-        expect.any(Number)
+        undefined
       )
     })
   })
@@ -3602,8 +3612,7 @@ describe('ChatComposer', () => {
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
 
     act(() => {
-      // The editor snapshot can be newer than the React text prop during token synchronization.
-      mocks.surfaceProps?.onTextChange('summarize')
+      mocks.surfaceProps?.onDraftChange?.(liveDraft)
     })
 
     await waitFor(() => {
@@ -3613,41 +3622,9 @@ describe('ChatComposer', () => {
           text: liveDraft.text,
           tokens: liveDraft.tokens
         }),
-        expect.any(Number)
+        undefined
       )
     })
-  })
-
-  it('persists the live draft snapshot when the chat composer unmounts', () => {
-    const knowledgePrompt = 'The user attached knowledge base "Base 1" (id: base-1).'
-    const liveDraft = {
-      text: `summarize ${knowledgePrompt}`,
-      tokens: [
-        {
-          id: 'knowledge:base-1',
-          kind: 'knowledge',
-          label: 'Base 1',
-          promptText: knowledgePrompt,
-          index: 0,
-          textOffset: 'summarize '.length
-        } as ComposerSerializedToken
-      ]
-    }
-    mocks.getDraft.mockReturnValue(liveDraft)
-
-    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-    vi.mocked(cacheService.set).mockClear()
-
-    view.unmount()
-
-    expect(cacheService.set).toHaveBeenCalledWith(
-      'chat.composer_draft.topic-1',
-      expect.objectContaining({
-        text: liveDraft.text,
-        tokens: liveDraft.tokens
-      }),
-      expect.any(Number)
-    )
   })
 
   it('persists token-only draft changes when the serialized text stays unchanged', async () => {
@@ -3671,7 +3648,7 @@ describe('ChatComposer', () => {
 
     mocks.getDraft.mockReturnValue({ text: url, tokens: [linkToken] })
     act(() => {
-      mocks.surfaceProps?.onTokensChange([linkToken])
+      mocks.surfaceProps?.onDraftChange?.({ text: url, tokens: [linkToken] })
     })
 
     await waitFor(() => {
@@ -3685,7 +3662,7 @@ describe('ChatComposer', () => {
           mentionedModelIds: [],
           modelMultiSelectMode: false
         },
-        expect.any(Number)
+        undefined
       )
     })
   })
@@ -3719,7 +3696,7 @@ describe('ChatComposer', () => {
         mentionedModelIds: [],
         modelMultiSelectMode: false
       },
-      expect.any(Number)
+      undefined
     ])
   })
 
@@ -3733,6 +3710,14 @@ describe('ChatComposer', () => {
     } as const
     const parts = [{ type: 'text', text: 'old prompt' }] as any[]
 
+    cacheService.set('chat.composer_draft.topic-1', {
+      text: 'original draft',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    })
     render(
       <MessageEditingProvider>
         <StartEditingOnMount message={message as any} parts={parts} />
@@ -3747,29 +3732,14 @@ describe('ChatComposer', () => {
       mocks.surfaceProps?.onTextChange('edited text')
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('edited text'))
-    expect(cacheService.set).not.toHaveBeenCalledWith(
-      'chat.composer_draft.topic-1',
-      expect.anything(),
-      expect.anything()
-    )
+    expect(cacheService.set).not.toHaveBeenCalledWith('chat.composer_draft.topic-1', expect.anything(), undefined)
 
     act(() => {
       mocks.surfaceProps?.editingState?.onCancel()
     })
 
     await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
-    expect(vi.mocked(cacheService.set).mock.lastCall).toEqual([
-      'chat.composer_draft.topic-1',
-      {
-        text: 'original draft',
-        tokens: [],
-        files: [],
-        knowledgeBaseIds: [],
-        mentionedModelIds: [],
-        modelMultiSelectMode: false
-      },
-      expect.any(Number)
-    ])
+    expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'original draft' })
   })
 
   it('routes new topic shortcuts through the explicit parent action', () => {
@@ -3896,9 +3866,11 @@ describe('ChatComposer', () => {
   })
 
   it('preserves hydrated single-model draft through pending history', async () => {
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1'
-        ? {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
             text: 'saved',
             tokens: [],
             files: [],
@@ -3906,8 +3878,9 @@ describe('ChatComposer', () => {
             mentionedModelIds: [modelB.id],
             modelMultiSelectMode: false
           }
-        : undefined
-    )
+        ]
+      ]
+    })
     const onSend = vi.fn().mockResolvedValue(undefined)
     const view = render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelPending />)
     await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
@@ -3948,9 +3921,11 @@ describe('ChatComposer', () => {
   })
 
   it('restores an explicitly empty multi-select draft without history seeding', async () => {
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1'
-        ? {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
             text: 'saved',
             tokens: [],
             files: [],
@@ -3958,8 +3933,9 @@ describe('ChatComposer', () => {
             mentionedModelIds: [],
             modelMultiSelectMode: true
           }
-        : undefined
-    )
+        ]
+      ]
+    })
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
     await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true'))
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '0')
@@ -3973,9 +3949,11 @@ describe('ChatComposer', () => {
   })
 
   it('keeps an ordinary empty draft available for history seeding', async () => {
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1'
-        ? {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
             text: 'saved',
             tokens: [],
             files: [],
@@ -3983,8 +3961,9 @@ describe('ChatComposer', () => {
             mentionedModelIds: [],
             modelMultiSelectMode: false
           }
-        : undefined
-    )
+        ]
+      ]
+    })
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
     await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
@@ -4246,6 +4225,9 @@ describe('ChatComposer', () => {
       }
     ] as any[]
 
+    MockCacheUtils.setInitialState({
+      memory: [['chat.composer_draft.topic-1', { text: 'original draft', tokens: [], files: [], knowledgeBaseIds: [] }]]
+    })
     render(
       <MessageEditingProvider>
         <StartEditingOnMount message={message as any} parts={parts as any} />
@@ -4307,6 +4289,20 @@ describe('ChatComposer', () => {
     mocks.selectedKnowledgeBases = [liveKnowledgeBase]
     mocks.knowledgeBases = [liveKnowledgeBase]
     mocks.getDraft.mockReturnValue(liveDraft)
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
+            ...liveDraft,
+            files: [liveFile],
+            knowledgeBaseIds: [liveKnowledgeBase.id],
+            mentionedModelIds: [model.id, modelB.id],
+            modelMultiSelectMode: true
+          }
+        ]
+      ]
+    })
     const message = {
       id: 'message-history-edit',
       role: 'user',
@@ -4334,7 +4330,7 @@ describe('ChatComposer', () => {
       mocks.surfaceProps?.editingState?.onCancel()
     })
     await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
-    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(liveDraft)
+    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(liveDraft, { emitUpdate: false, resetHistory: true })
     expect(mocks.files).toEqual([liveFile])
     expect(mocks.mentionedModels).toEqual([model, modelB])
     expect(mocks.selectedKnowledgeBases).toEqual([liveKnowledgeBase])
@@ -4342,7 +4338,7 @@ describe('ChatComposer', () => {
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(false)
     })
-    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(liveDraft)
+    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(liveDraft, { emitUpdate: false, resetHistory: true })
 
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
@@ -4350,7 +4346,7 @@ describe('ChatComposer', () => {
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(true)
     })
-    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(liveDraft)
+    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(liveDraft, { emitUpdate: false, resetHistory: true })
   })
 
   it('locates the edited message from the Composer editing state', async () => {
@@ -4419,12 +4415,18 @@ describe('ChatComposer', () => {
       status: 'success'
     } as const
     const nextTopic = { ...topic, id: 'topic-2' }
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-2'
-        ? { text: 'topic 2 draft', tokens: [], files: [], knowledgeBaseIds: [] }
-        : undefined
-    )
+    MockCacheUtils.setInitialState({
+      memory: [['chat.composer_draft.topic-2', { text: 'topic 2 draft', tokens: [], files: [], knowledgeBaseIds: [] }]]
+    })
     const onSend = vi.fn().mockResolvedValue(undefined)
+    cacheService.set('chat.composer_draft.topic-1', {
+      text: 'original draft',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    })
     const view = render(
       <MessageEditingProvider>
         <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'old' }] as any} />
@@ -4444,18 +4446,7 @@ describe('ChatComposer', () => {
 
     await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
     expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
-    expect(cacheService.set).toHaveBeenCalledWith(
-      'chat.composer_draft.topic-1',
-      {
-        text: 'original draft',
-        tokens: [],
-        files: [],
-        knowledgeBaseIds: [],
-        mentionedModelIds: [],
-        modelMultiSelectMode: false
-      },
-      expect.any(Number)
-    )
+    expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'original draft' })
 
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'topic 2 draft', tokens: [] })
@@ -7292,23 +7283,66 @@ describe('ChatComposer', () => {
       }
     )
   })
+  it('keeps a peer edit made while another tab previews history', () => {
+    seedInputHistory(['previous send'])
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    act(() => mocks.surfaceProps?.onTextChange('original'))
+    act(() => {
+      mocks.surfaceProps?.onInputHistoryNavigate?.('up')
+    })
+    act(() => {
+      const key = 'chat.composer_draft.topic-1'
+      cacheService.set(key, { ...cacheService.get(key)!, text: 'updated in another tab' })
+    })
+    expect(mocks.surfaceProps?.text).toBe('previous send')
+    act(() => mocks.surfaceProps?.onTextChange('edited preview'))
+    expect(mocks.surfaceProps?.text).toBe('edited preview')
+    act(() => {
+      mocks.surfaceProps?.onInputHistoryNavigate?.('down')
+    })
+    expect(mocks.surfaceProps?.text).toBe('updated in another tab')
+  })
+
+  it('keeps an identical sentence retyped by a second editor while a send is pending', async () => {
+    const pending = createDeferred<boolean>()
+    const send = vi.fn(() => pending.promise)
+    mocks.getDraft.mockImplementation((props: ComposerSurfaceProps) => ({ text: props.text, tokens: [] }))
+    const first = render(<ChatComposer topic={topic} onSend={send} />)
+    act(() => mocks.surfaceProps?.onTextChange('same sentence'))
+    let submitted!: Promise<void>
+    act(() => {
+      submitted = mocks.surfaceProps!.onSendDraft({ text: 'same sentence', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    const second = render(<ChatComposer topic={topic} onSend={send} />)
+    const peer = mocks.surfaceProps!
+    act(() => peer.onTextChange('changed'))
+    act(() => peer.onTextChange('same sentence'))
+    await act(async () => {
+      pending.resolve(true)
+      await submitted
+    })
+    second.unmount()
+    first.unmount()
+    render(<ChatComposer topic={topic} onSend={send} />)
+    expect(mocks.surfaceProps?.text).toBe('same sentence')
+  })
+
   it('clears only the originating topic draft cache when an in-flight direct send resolves after switching topics', async () => {
-    const drafts = new Map<string, unknown>([
-      [
-        'chat.composer_draft.topic-2',
-        {
-          text: 'topic 2 draft',
-          tokens: [],
-          files: [],
-          knowledgeBaseIds: ['kb-2'],
-          mentionedModelIds: [],
-          modelMultiSelectMode: false
-        }
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-2',
+          {
+            text: 'topic 2 draft',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: ['kb-2'],
+            mentionedModelIds: [],
+            modelMultiSelectMode: false
+          }
+        ]
       ]
-    ])
-    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-      drafts.set(key, value)
     })
     mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
       text: surfaceProps?.text ?? '',
@@ -7341,7 +7375,7 @@ describe('ChatComposer', () => {
     })
 
     expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
-    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({
+    expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({
       text: '',
       tokens: [],
       files: []
@@ -7834,7 +7868,10 @@ describe('ChatComposer', () => {
     })
     const cached = drafts.get('chat.composer_draft.topic-1') as any
     expect(cached.text, 'the submitted text revision is consumed').toBe('')
-    expect(cached.tokens, 'only the late image token survives').toHaveLength(1)
+    expect(cached.tokens, 'only the rebased late image token survives').toMatchObject([
+      { kind: 'file', index: 0, textOffset: 0 }
+    ])
+    expect(cacheService.get('chat.composer_draft.topic-2')).toBeUndefined()
     expect(cached.files, 'the image excluded from the queued payload must survive').toMatchObject([
       expect.objectContaining({ origin_name: 'generated.png', type: 'image' })
     ])

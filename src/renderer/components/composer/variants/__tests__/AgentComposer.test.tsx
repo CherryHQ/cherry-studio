@@ -940,7 +940,6 @@ describe('AgentComposer', () => {
     vi.mocked(ComposerDraftModule.serializeComposerDocument).mockReset()
     vi.mocked(ComposerDraftModule.serializeComposerDocument).mockReturnValue({ text: '', tokens: [] })
     vi.mocked(cacheService.get).mockReset()
-    vi.mocked(cacheService.get).mockReturnValue(undefined)
     vi.mocked(cacheService.has).mockReset()
     vi.mocked(cacheService.has).mockReturnValue(false)
     vi.mocked(cacheService.set).mockReset()
@@ -1976,6 +1975,34 @@ describe('AgentComposer', () => {
     expect(getQueueDock()).toBeFalsy()
   })
 
+  it('clears the originating session on acceptance even after the submitting editor closes', async () => {
+    const pending = createDeferred<boolean>()
+    mocks.sendMessage.mockReturnValueOnce(pending.promise)
+    const composer = (
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const view = render(composer)
+    act(() => mocks.surfaceProps?.onTextChange('sent once'))
+    let submitted!: Promise<void>
+    act(() => {
+      submitted = mocks.surfaceProps!.onSendDraft({ text: 'sent once', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+    view.unmount()
+    await act(async () => {
+      pending.resolve(true)
+      await submitted
+    })
+    render(composer)
+    expect(mocks.surfaceProps?.text).toBe('')
+  })
+
   it('keeps the draft and leaves the queue empty when a steer send fails while streaming', async () => {
     mocks.sendMessage.mockRejectedValueOnce(new Error('send failed'))
     render(
@@ -2004,7 +2031,7 @@ describe('AgentComposer', () => {
     expect(vi.mocked(cacheService.set)).toHaveBeenLastCalledWith(
       'agent.composer_draft.session_session-1',
       expect.objectContaining({ text: 'hello' }),
-      expect.anything()
+      undefined
     )
   })
 
@@ -3137,43 +3164,49 @@ describe('AgentComposer', () => {
     )
   })
 
-  it('keeps the editor usable during workspace creation and restores the cancelled turn alongside new edits', async () => {
-    const acceptance = createDeferred<boolean>()
-    mocks.sendMessage.mockImplementationOnce(() => acceptance.promise)
-    agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
-      pluginId: 'example',
-      provisionerId: 'example',
-      labelKey: 'label',
-      options: {}
-    })
-    try {
-      render(
-        <AgentComposer
-          agentId="agent-1"
-          sessionId="session-1"
-          sendMessage={mocks.sendMessage}
-          stop={mocks.stop}
-          isStreaming={false}
-        />
-      )
-      mocks.getDraft.mockReturnValue({ text: 'first', tokens: [] })
-      let submitted!: Promise<void>
-      act(() => {
-        submitted = mocks.surfaceProps!.onSendDraft({ text: 'first', tokens: [] }) as Promise<void>
+  it.each(['keep open', 'close'] as const)(
+    'restores the cancelled turn alongside new edits during workspace creation (%s)',
+    async (action) => {
+      const acceptance = createDeferred<boolean>()
+      mocks.sendMessage.mockImplementationOnce(() => acceptance.promise)
+      agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
+        pluginId: 'example',
+        provisionerId: 'example',
+        labelKey: 'label',
+        options: {}
       })
-      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
-      expect(mocks.surfaceProps?.editable).toBe(true)
-      expect(mocks.surfaceProps?.text).toBe('')
-      mocks.getDraft.mockReturnValue({ text: 'new edits', tokens: [] })
-      await act(async () => {
-        acceptance.resolve(false)
-        await submitted
-      })
-      expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'new edits\nfirst', tokens: [] })
-    } finally {
-      agentWorkspaceProvisioningService.reset()
+      try {
+        const composer = (
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        )
+        const view = render(composer)
+        act(() => mocks.surfaceProps?.onTextChange('first'))
+        let submitted!: Promise<void>
+        act(() => {
+          submitted = mocks.surfaceProps!.onSendDraft({ text: 'first', tokens: [] }) as Promise<void>
+        })
+        await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+        expect(mocks.surfaceProps?.editable).toBe(true)
+        expect(mocks.surfaceProps?.text).toBe('')
+        act(() => mocks.surfaceProps?.onTextChange('new edits'))
+        if (action === 'close') view.unmount()
+        await act(async () => {
+          acceptance.resolve(false)
+          await submitted
+        })
+        if (action === 'close') render(composer)
+        expect(mocks.surfaceProps?.text).toBe('new edits\nfirst')
+      } finally {
+        agentWorkspaceProvisioningService.reset()
+      }
     }
-  })
+  )
 
   it('wires input history navigation into the composer surface', async () => {
     seedInputHistory(['previous agent prompt'])
@@ -3715,16 +3748,11 @@ describe('AgentComposer', () => {
 
     const inProgressSkillToken = {
       id: 'skill:pdf',
-      kind: 'skill',
+      kind: 'skill' as const,
       label: 'pdf',
       index: 0,
       textOffset: 0
     }
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: [inProgressSkillToken]
-    }))
-
     render(
       <AgentComposer
         agentId="agent-1"
@@ -3735,8 +3763,7 @@ describe('AgentComposer', () => {
       />
     )
 
-    // Pre-condition: no skill tokens yet.
-    expect(mocks.surfaceProps?.tokens ?? []).toEqual([])
+    act(() => mocks.surfaceProps?.onDraftChange?.({ text: '', tokens: [inProgressSkillToken] }))
 
     // Enter history.
     act(() => {
@@ -3748,8 +3775,6 @@ describe('AgentComposer', () => {
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(true)
     })
-    // applyHistoryDraft rebuilds skill tokens via getCachedSkillTokens(historyDraft.tokens).
-    // The entry draft had tokens: [skill:pdf], so on ArrowDown that token should reappear.
     await waitFor(() => {
       const tokens = mocks.surfaceProps?.tokens ?? []
       expect(tokens).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'skill:pdf' })]))
@@ -3811,7 +3836,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       draftCacheKey,
       expect.objectContaining({ text: 'history entry' }),
-      expect.any(Number)
+      undefined
     )
 
     act(() => {
@@ -3848,25 +3873,21 @@ describe('AgentComposer', () => {
       ],
       knowledgeBaseIds: []
     }
-    let drafts: Map<string, unknown>
-
     beforeEach(() => {
-      drafts = new Map<string, unknown>([
-        [
-          draftCacheKey,
-          {
-            text: 'Already here',
-            tokens: [],
-            files: [],
-            knowledgeBaseIds: [],
-            workspaceKey: 'workspace-1\0/workspace',
-            agentId: 'agent-1'
-          }
+      MockCacheUtils.setInitialState({
+        memory: [
+          [
+            draftCacheKey,
+            {
+              text: 'Already here',
+              tokens: [],
+              files: [],
+              knowledgeBaseIds: [],
+              workspaceKey: 'workspace-1\0/workspace',
+              agentId: 'agent-1'
+            }
+          ]
         ]
-      ])
-      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-        drafts.set(key, value)
       })
       mocks.getDraft.mockImplementation(() => ({ text: mocks.surfaceProps?.text ?? '', tokens: [] }))
     })
@@ -3892,13 +3913,26 @@ describe('AgentComposer', () => {
         expect.arrayContaining([expect.objectContaining({ id: 'quote:1', textOffset: 'Already here\n'.length })])
       )
       expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ id: 'file:pasted-1' })])
-      const saved = drafts.get(draftCacheKey) as { text: string; files: { blob?: Blob }[] }
+      const saved = cacheService.get(draftCacheKey)!
       expect(saved.text).toBe(`Already here\n${handedOver.text}`)
       expect(saved.files[0].blob).toMatchObject({ size: 3, type: 'image/png' })
 
-      mocks.getDraft.mockReturnValue({ text: 'final draft after handoff', tokens: [] })
+      act(() => mocks.surfaceProps?.onTextChange('final draft after handoff'))
       view.unmount()
-      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'final draft after handoff' })
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'final draft after handoff' })
+    })
+
+    it('waits for committed IME text before appending a handoff', () => {
+      renderComposer()
+      act(() => mocks.surfaceProps?.onCompositionChange?.(true))
+      act(() => handOffAgentDraft('session-1', handedOver))
+      expect(mocks.surfaceProps?.text).toBe('Already here')
+      act(() => {
+        mocks.surfaceProps?.onTextChange('Already here 输入')
+        mocks.surfaceProps?.onCompositionChange?.(false)
+      })
+      expect(mocks.surfaceProps?.text).toBe(`Already here 输入\n${handedOver.text}`)
+      expect(mocks.surfaceProps?.draftTokens?.[0].textOffset).toBe('Already here 输入\n'.length)
     })
 
     it('takes one that arrived before the composer mounted', async () => {
@@ -3931,7 +3965,7 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ id: 'file:source-file-1' })])
 
     act(() => {
-      mocks.surfaceProps?.onTextChange('agent draft')
+      mocks.surfaceProps?.onDraftChange?.({ ...mocks.getDraft(), text: 'agent draft' })
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('agent draft'))
 
@@ -3955,11 +3989,6 @@ describe('AgentComposer', () => {
     // skills and files already step aside for exactly this reason.
     seedInputHistory(['history entry'])
     mocks.knowledgeBases = [knowledgeBaseOne]
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: mocks.surfaceProps?.tokens.map((token, index) => ({ ...token, index, textOffset: 0 })) ?? []
-    }))
-
     render(
       <AgentComposer
         agentId="agent-1"
@@ -3972,7 +4001,7 @@ describe('AgentComposer', () => {
 
     void act(() => mocks.setSelectedKnowledgeBases([knowledgeBaseOne]))
     act(() => {
-      mocks.surfaceProps?.onTextChange('agent draft')
+      mocks.surfaceProps?.onDraftChange?.({ text: 'agent draft', tokens: [knowledgeBaseToken(knowledgeBaseOne)] })
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('agent draft'))
     expect(mocks.surfaceProps?.tokens).toEqual([
@@ -4930,13 +4959,20 @@ describe('AgentComposer', () => {
       textOffset: pdfSkillToken.promptText.length + 1
     }
     const cachedText = `${pdfSkillToken.promptText} ${staleSkillPrompt} ${folderPrompt} keep this`
-    vi.mocked(cacheService.get).mockReturnValue({
-      text: cachedText,
-      tokens: [cachedPdfSkillToken, cachedStaleSkillToken, cachedFolderToken, cachedFileToken],
-      files: [file],
-      knowledgeBaseIds: [],
-      workspaceKey: 'workspace-old\0/old-workspace',
-      agentId: 'agent-1'
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_session-1',
+          {
+            text: cachedText,
+            tokens: [cachedPdfSkillToken, cachedStaleSkillToken, cachedFolderToken, cachedFileToken],
+            files: [file],
+            knowledgeBaseIds: [],
+            workspaceKey: 'workspace-old\0/old-workspace',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
     })
     mocks.availableSkills = [pdfSkill]
     mocks.availableSkillsLoading = true
@@ -5001,11 +5037,9 @@ describe('AgentComposer', () => {
       index: 0,
       textOffset: 0
     }
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'agent.composer_draft.session_feedback-session'
-        ? { text: 'preserved ordinary draft', tokens: [] }
-        : undefined
-    )
+    MockCacheUtils.setInitialState({
+      memory: [['agent.composer_draft.session_feedback-session', { text: 'preserved ordinary draft', tokens: [] }]]
+    })
 
     const view = render(
       <AgentComposer
@@ -5023,7 +5057,9 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(cacheService.get).not.toHaveBeenCalledWith('agent.composer_draft.session_feedback-session')
+    expect(cacheService.get('agent.composer_draft.session_feedback-session')).toMatchObject({
+      text: 'preserved ordinary draft'
+    })
     expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill.')
     expect(mocks.surfaceProps?.tokens).toContainEqual(expect.objectContaining({ id: 'skill:issue-reporter' }))
     expect(mocks.surfaceProps?.draftTokens).toEqual([issueReporterToken])
@@ -5038,7 +5074,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
   })
 
@@ -5144,7 +5180,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
   })
 
@@ -5180,7 +5216,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.objectContaining({ text: 'a follow-up question' }),
-      expect.anything()
+      undefined
     )
   })
 
@@ -5207,7 +5243,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
 
     await act(async () => {
@@ -5225,7 +5261,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.objectContaining({ text: 'a follow-up question' }),
-      expect.anything()
+      undefined
     )
   })
 
@@ -5234,9 +5270,11 @@ describe('AgentComposer', () => {
     async ({ evictAcceptance }) => {
       const onSent = vi.fn()
       let observedQueuedItemId = ''
-      vi.mocked(cacheService.get).mockImplementation((key: string) =>
-        key === 'agent.composer_draft.session_feedback-session'
-          ? {
+      MockCacheUtils.setInitialState({
+        memory: [
+          [
+            'agent.composer_draft.session_feedback-session',
+            {
               text: 'ordinary draft',
               tokens: [],
               files: [],
@@ -5244,8 +5282,9 @@ describe('AgentComposer', () => {
               workspaceKey: '',
               agentId: 'agent-1'
             }
-          : undefined
-      )
+          ]
+        ]
+      })
       const initialDraft = { text: 'Use the issue-reporter skill.', tokens: [] }
       const Harness = ({ sessionId }: { sessionId: string }) => {
         const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
@@ -5310,12 +5349,12 @@ describe('AgentComposer', () => {
       expect(cacheService.set).toHaveBeenCalledWith(
         'agent.composer_draft.session_feedback-session',
         expect.objectContaining({ text: 'a follow-up question' }),
-        expect.anything()
+        undefined
       )
       expect(cacheService.set).not.toHaveBeenCalledWith(
         'agent.composer_draft.session_feedback-session',
         expect.objectContaining({ text: 'Use the issue-reporter skill.' }),
-        expect.anything()
+        undefined
       )
     }
   )
@@ -5734,7 +5773,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
   })
 
@@ -5815,28 +5854,26 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_session-1',
       expect.objectContaining({ knowledgeBaseIds: [] }),
-      expect.any(Number)
+      undefined
     )
   })
 
   it('persists the latest agent draft when the session changes before knowledge bases finish loading', async () => {
     const draftCacheKey = 'agent.composer_draft.session_session-1'
-    const drafts = new Map<string, unknown>([
-      [
-        draftCacheKey,
-        {
-          text: 'cached agent draft',
-          tokens: [],
-          files: [],
-          knowledgeBaseIds: ['pending-kb'],
-          workspaceKey: 'workspace-1\0/workspace',
-          agentId: 'agent-1'
-        }
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          draftCacheKey,
+          {
+            text: 'cached agent draft',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: ['pending-kb'],
+            workspaceKey: 'workspace-1\0/workspace',
+            agentId: 'agent-1'
+          }
+        ]
       ]
-    ])
-    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-      drafts.set(key, value)
     })
     mocks.knowledgeBasesLoading = true
 
@@ -5863,13 +5900,13 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(drafts.get(draftCacheKey)).toMatchObject({
+    expect(cacheService.get(draftCacheKey)).toMatchObject({
       text: 'latest agent draft',
       knowledgeBaseIds: ['pending-kb']
     })
   })
 
-  it('persists the surface-serialized draft on unmount, not the shadow token state', async () => {
+  it('publishes managed chips before unmount and preserves them on release', async () => {
     // A managed-sync dispatch (panel pick / hydration) inserts the chip while onTokensChange is
     // suppressed, so persisting the shadow token state would strand its sentence as visible prose.
     const draftCacheKey = 'agent.composer_draft.session_session-1'
@@ -5901,13 +5938,10 @@ describe('AgentComposer', () => {
       />
     )
 
-    // The managed-sync upward propagation: editor text changes, tokens never reported.
     await act(async () => {
-      mocks.surfaceProps?.onTextChange(`hello ${knowledgePrompt}`)
+      mocks.surfaceProps?.onDraftChange?.({ text: serializedText, tokens: [chipToken] })
     })
 
-    // Every writer — periodic and unmount — must store the serialized pair, even where the text
-    // state has fallen behind the editor serialization the pair was captured from.
     expect(drafts.get(draftCacheKey)).toEqual(
       expect.objectContaining({
         text: serializedText,
@@ -5930,11 +5964,6 @@ describe('AgentComposer', () => {
     async (action) => {
       mocks.useRealToolState = true
       const draftCacheKey = 'agent.composer_draft.session_session-1'
-      const drafts = new Map<string, unknown>()
-      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-        drafts.set(key, value)
-      })
       const renderComposer = () =>
         render(
           <AgentComposer
@@ -5949,13 +5978,13 @@ describe('AgentComposer', () => {
       const work = renderComposer()
       const workSurface = mocks.surfaceProps
       act(() => workSurface?.onTextChange('draft A'))
-      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
 
       const scheduled = renderComposer()
       await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft A'))
       const scheduledSurface = mocks.surfaceProps
       act(() => scheduledSurface?.onTextChange('draft B'))
-      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
 
       work.rerender(
         <AgentComposer
@@ -5966,7 +5995,7 @@ describe('AgentComposer', () => {
           isStreaming={false}
         />
       )
-      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
       if (action === 'switch-agent') {
         work.rerender(
           <AgentComposer
@@ -5981,15 +6010,15 @@ describe('AgentComposer', () => {
       }
       if (action === 'edit') {
         act(() => workSurface?.onTextChange('draft C'))
-        await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft C' }))
+        await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft C' }))
       }
       work.unmount()
-      expect(drafts.get(draftCacheKey)).toMatchObject({ text: action === 'edit' ? 'draft C' : 'draft B' })
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: action === 'edit' ? 'draft C' : 'draft B' })
 
       act(() => scheduledSurface?.onTextChange('draft B final'))
-      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B final' }))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B final' }))
       scheduled.unmount()
-      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B final' })
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B final' })
 
       const reopened = renderComposer()
       expect(mocks.surfaceProps?.text).toBe('draft B final')
@@ -6002,11 +6031,6 @@ describe('AgentComposer', () => {
     async (action) => {
       mocks.useRealToolState = true
       const draftCacheKey = 'agent.composer_draft.session_session-1'
-      const drafts = new Map<string, unknown>()
-      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-        drafts.set(key, value)
-      })
       const composer = (mode: 'visible' | 'hidden', agentId = 'agent-1') => (
         <KeepAliveActivity mode={mode}>
           <AgentComposer
@@ -6022,26 +6046,29 @@ describe('AgentComposer', () => {
       const work = render(composer('visible'))
       const workSurface = mocks.surfaceProps
       act(() => workSurface?.onTextChange('draft A'))
-      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
       work.rerender(composer('hidden'))
 
       const scheduled = render(composer('visible'))
       act(() => mocks.surfaceProps?.onTextChange('draft B'))
-      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
       scheduled.rerender(composer('hidden'))
 
       work.rerender(composer('visible'))
-      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+      expect(mocks.surfaceProps?.text).toBe('draft B')
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
       if (action === 'switch-agent') {
         work.rerender(composer('visible', 'agent-2'))
         expect(mocks.surfaceProps?.text).toBe('draft B')
       }
       if (action === 'edit') {
-        act(() => mocks.surfaceProps?.onTextChange('draft C'))
-        await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft C' }))
+        act(() => mocks.surfaceProps?.onTextChange(`${mocks.surfaceProps.text} extended`))
+        await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B extended' }))
       }
       work.unmount()
-      expect(drafts.get(draftCacheKey)).toMatchObject({ text: action === 'edit' ? 'draft C' : 'draft B' })
+      expect(cacheService.get(draftCacheKey)).toMatchObject({
+        text: action === 'edit' ? 'draft B extended' : 'draft B'
+      })
       scheduled.unmount()
     }
   )
@@ -6099,7 +6126,7 @@ describe('AgentComposer', () => {
     const cachedToken = { ...knowledgeBaseToken(knowledgeBaseOne), promptText }
     mocks.selectedKnowledgeBases = [knowledgeBaseOne]
     act(() => {
-      mocks.surfaceProps?.onTextChange(`${promptText} keep this`)
+      mocks.surfaceProps?.onDraftChange?.({ text: `${promptText} keep this`, tokens: [cachedToken] })
       mocks.surfaceProps?.onTokensChange?.([cachedToken])
     })
 
@@ -6114,7 +6141,7 @@ describe('AgentComposer', () => {
           workspaceKey: 'workspace-1\0/workspace',
           agentId: 'agent-1'
         },
-        expect.any(Number)
+        undefined
       )
     })
   })
@@ -6187,18 +6214,14 @@ describe('AgentComposer', () => {
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('session two draft'))
     expect(mocks.selectedKnowledgeBases).toEqual([])
     expect(mocks.files).toEqual([])
-    expect(cacheService.set).toHaveBeenCalledWith(
-      'agent.composer_draft.session_session-1',
-      {
-        text: 'session one draft',
-        tokens: [knowledgeBaseToken(knowledgeBaseOne), cachedFileToken, pdfSkillToken],
-        files: [file],
-        knowledgeBaseIds: [knowledgeBaseOne.id],
-        workspaceKey: 'workspace-1\0/workspace',
-        agentId: 'agent-1'
-      },
-      expect.any(Number)
-    )
+    expect(cacheService.get('agent.composer_draft.session_session-1')).toMatchObject({
+      text: 'session one draft',
+      tokens: [knowledgeBaseToken(knowledgeBaseOne), cachedFileToken, pdfSkillToken],
+      files: [file],
+      knowledgeBaseIds: [knowledgeBaseOne.id],
+      workspaceKey: 'workspace-1\0/workspace',
+      agentId: 'agent-1'
+    })
     view.rerender(
       <AgentComposer
         agentId="agent-1"
@@ -7001,7 +7024,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_session-1',
       expect.objectContaining({ text: 'queued agent draft' }),
-      expect.anything()
+      undefined
     )
 
     act(() => {
@@ -7117,7 +7140,7 @@ describe('AgentComposer', () => {
     )
 
     act(() => {
-      mocks.surfaceProps?.onTextChange('draft message')
+      mocks.surfaceProps?.onDraftChange?.({ text: 'draft message', tokens: mocks.draftTokens ?? [] })
       mocks.surfaceProps?.onTokensChange(mocks.draftTokens ?? [])
     })
 
@@ -7153,7 +7176,7 @@ describe('AgentComposer', () => {
         workspaceKey: 'workspace-1\0/workspace',
         agentId: 'agent-1'
       },
-      86400000
+      undefined
     )
     expect(toast.errorFromException).not.toHaveBeenCalled()
   })
@@ -7261,7 +7284,8 @@ describe('AgentComposer', () => {
 
     mocks.getDraft.mockReturnValue({ text: '', tokens: [] })
     await restore(false)
-    expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'Queued question', tokens: [] })
+    expect(mocks.surfaceProps?.text).toBe('Queued question')
+    expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('Queued question')
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
   })
 

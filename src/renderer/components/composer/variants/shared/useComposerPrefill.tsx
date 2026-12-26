@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { useEffect, useEffectEvent, useId } from 'react'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, ControlRow } from '@cherrystudio/ui'
@@ -15,6 +15,7 @@ type PrefillActions = Pick<ComposerSurfaceActions, 'getDraft' | 'focus'>
 type ComposerPrefillOptions = {
   topicId: string
   enabled: boolean
+  revision?: object
   replaceDraft: (text: string) => void
 }
 
@@ -37,15 +38,26 @@ const pendingPrefills = new Map<string, string>()
  */
 export function useComposerPrefill(
   actionsRef: RefObject<PrefillActions>,
-  { topicId, enabled, replaceDraft }: ComposerPrefillOptions
+  { topicId, enabled, revision, replaceDraft }: ComposerPrefillOptions
 ): void {
   const { t } = useTranslation()
   const layerActive = useComposerLayerActive()
   const dontAskId = useId()
 
+  const generation = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      generation.current++
+    },
+    [enabled, layerActive, revision, topicId]
+  )
+
   const prefill = useEffectEvent(async (text: string) => {
+    const target = generation.current
     const draft = actionsRef.current.getDraft()
-    const focusComposer = () => actionsRef.current.focus('end')
+    const focusComposer = () => {
+      if (generation.current === target) actionsRef.current.focus('end')
+    }
     const hasDraft = draft.text.trim() || draft.tokens.length > 0
     if (hasDraft && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
       let hideNextTime = false
@@ -68,7 +80,7 @@ export function useComposerPrefill(
         okText: t('chat.input.prefill.replace'),
         focusOnClose: focusComposer
       })
-      if (!confirmed) return
+      if (!confirmed || generation.current !== target) return
       // Only a confirmed replace remembers the choice; cancelling keeps asking.
       if (hideNextTime) cacheService.setPersist('ui.composer.prefill_confirm_hidden', true)
     }

@@ -2,6 +2,7 @@ import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 
 import type { ComposerSerializedToken } from '../../tokens'
 import {
@@ -9,7 +10,7 @@ import {
   hasChatDraftContent,
   readChatDraftCache,
   readChatDraftPresence,
-  registerChatDraftPresence,
+  getChatDraftCacheKey,
   writeChatDraftCache
 } from '../chat/chatDraftCache'
 
@@ -92,38 +93,17 @@ describe('chatDraftCache', () => {
     expect(readChatDraftCache('topic-a')).toEqual(draft)
   })
 
-  it('keeps concurrent mounted composers independent and falls back to cache after unregistering', () => {
-    const releaseEmpty = registerChatDraftPresence('topic-a', () => false)
-    const releaseDraft = registerChatDraftPresence('topic-a', () => true)
-    const releaseOther = registerChatDraftPresence('topic-b', () => true)
+  it('keeps temporary edits out of the topic indicator without masking an ordinary draft', () => {
+    const key = getChatDraftCacheKey('topic-a')
+    const release = composerDraftService.protectEdit(key)
     try {
-      expect(readChatDraftPresence('topic-a')).toBe(true)
-      releaseDraft()
       expect(readChatDraftPresence('topic-a')).toBe(false)
-      expect(readChatDraftPresence('topic-b')).toBe(true)
       writeChatDraftCache('topic-a', { ...readChatDraftCache('topic-a'), text: 'Cached draft' })
-      expect(readChatDraftPresence('topic-a')).toBe(false)
-      releaseEmpty()
       expect(readChatDraftPresence('topic-a')).toBe(true)
     } finally {
-      releaseEmpty()
-      releaseDraft()
-      releaseOther()
+      release()
     }
-    expect(readChatDraftPresence('topic-b')).toBe(false)
-  })
-
-  it('keeps a remounted composer registered when an earlier cleanup runs again', () => {
-    const releasePrevious = registerChatDraftPresence('topic-a', () => false)
-    releasePrevious()
-    const releaseCurrent = registerChatDraftPresence('topic-a', () => true)
-    try {
-      releasePrevious()
-      expect(readChatDraftPresence('topic-a')).toBe(true)
-    } finally {
-      releaseCurrent()
-    }
-    expect(readChatDraftPresence('topic-a')).toBe(false)
+    expect(readChatDraftPresence('topic-a')).toBe(true)
   })
 
   it('detects editor tools and explicit model selection as draft content', () => {

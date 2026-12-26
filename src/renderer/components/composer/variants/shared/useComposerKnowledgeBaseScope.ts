@@ -11,7 +11,7 @@ import {
 
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
-import type { ComposerDraftToken } from '../../tokens'
+import type { ComposerDraftToken, ComposerSerializedToken } from '../../tokens'
 import { composerKnowledgeBaseTokenId, knowledgeBaseToComposerToken } from './composerTokens'
 
 const KNOWLEDGE_BASE_IDS_KEY_SEPARATOR = '\u0000'
@@ -51,7 +51,7 @@ interface UseComposerKnowledgeBaseScopeResult {
   /** Ids to persist with the draft, including saved ids that are not selectable right now. */
   knowledgeBaseIdsRef: RefObject<string[]>
   /** Folds the current selection into `knowledgeBaseIdsRef`, keeping ids that are unavailable for now. */
-  syncKnowledgeBaseIds: () => void
+  syncKnowledgeBaseIds: (tokens?: readonly ComposerSerializedToken[]) => void
   /** Synchronously re-seeds `knowledgeBaseIdsRef` after the previous draft scope has been persisted. */
   resetKnowledgeBaseDraftScope: (nextInitialIds: readonly string[]) => void
 }
@@ -166,20 +166,28 @@ export function useComposerKnowledgeBaseScope({
   )
 
   // Keep draft persistence callbacks synchronized with availability and selection changes.
-  const syncKnowledgeBaseIds = useCallback(() => {
-    const selectedKnowledgeBaseIds = selectedKnowledgeBasesInScope.map((base) => base.id)
-    const selectedKnowledgeBaseIdsKey = JSON.stringify(selectedKnowledgeBaseIds)
-    if (observedKnowledgeBaseSelectionKeyRef.current === null) {
-      observedKnowledgeBaseSelectionKeyRef.current = selectedKnowledgeBaseIdsKey
-    } else if (observedKnowledgeBaseSelectionKeyRef.current !== selectedKnowledgeBaseIdsKey) {
-      observedKnowledgeBaseSelectionKeyRef.current = selectedKnowledgeBaseIdsKey
-      const selectableKnowledgeBaseIdSet = new Set(selectableKnowledgeBases.map((base) => base.id))
-      const unresolvedKnowledgeBaseIds = knowledgeBaseIdsRef.current.filter(
-        (id) => !selectableKnowledgeBaseIdSet.has(id)
-      )
-      knowledgeBaseIdsRef.current = [...new Set([...unresolvedKnowledgeBaseIds, ...selectedKnowledgeBaseIds])]
-    }
-  }, [selectableKnowledgeBases, selectedKnowledgeBasesInScope])
+  const syncKnowledgeBaseIds = useCallback(
+    (tokens?: readonly ComposerSerializedToken[]) => {
+      if (!isKnowledgeBaseDraftHydrated) return
+      const tokenIds = tokens && new Set(tokens.filter((token) => token.kind === 'knowledge').map((token) => token.id))
+      const selected = tokenIds
+        ? selectableKnowledgeBases.filter((base) => tokenIds.has(composerKnowledgeBaseTokenId(base)))
+        : selectedKnowledgeBasesInScope
+      const selectedKnowledgeBaseIds = selected.map((base) => base.id)
+      const selectedKnowledgeBaseIdsKey = JSON.stringify(selectedKnowledgeBaseIds)
+      if (!tokens && observedKnowledgeBaseSelectionKeyRef.current === null) {
+        observedKnowledgeBaseSelectionKeyRef.current = selectedKnowledgeBaseIdsKey
+      } else if (observedKnowledgeBaseSelectionKeyRef.current !== selectedKnowledgeBaseIdsKey) {
+        observedKnowledgeBaseSelectionKeyRef.current = selectedKnowledgeBaseIdsKey
+        const selectableKnowledgeBaseIdSet = new Set(selectableKnowledgeBases.map((base) => base.id))
+        const unresolvedKnowledgeBaseIds = knowledgeBaseIdsRef.current.filter(
+          (id) => !selectableKnowledgeBaseIdSet.has(id)
+        )
+        knowledgeBaseIdsRef.current = [...new Set([...unresolvedKnowledgeBaseIds, ...selectedKnowledgeBaseIds])]
+      }
+    },
+    [isKnowledgeBaseDraftHydrated, selectableKnowledgeBases, selectedKnowledgeBasesInScope]
+  )
 
   const resetKnowledgeBaseDraftScope = useCallback((nextInitialIds: readonly string[]) => {
     lastDraftScopeKeyRef.current = effectiveDraftScopeKeyRef.current

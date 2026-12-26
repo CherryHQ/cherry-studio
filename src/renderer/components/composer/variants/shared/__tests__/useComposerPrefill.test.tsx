@@ -73,6 +73,17 @@ describe('useComposerPrefill', () => {
     }
   }
 
+  it('ignores a pending replacement after switching conversations', async () => {
+    const { tickAndAnswer } = holdDialog()
+    const view = render(<Composer initialText="my text" />)
+    await prefill(TOPIC_ID, 'replacement')
+    view.rerender(<Composer topicId="topic-b" />)
+    await tickAndAnswer(true)
+
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('my text')
+    expect(screen.getByTestId('focused')).toHaveTextContent('false')
+  })
+
   it('fills an empty draft and focuses the composer without asking', async () => {
     render(<Composer />)
 

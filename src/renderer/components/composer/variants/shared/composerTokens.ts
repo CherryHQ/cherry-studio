@@ -77,3 +77,10 @@ export function getComposerTokenIds(tokens: readonly ComposerSerializedToken[], 
 export function hasComposerToken(tokens: readonly ComposerSerializedToken[], id: string) {
   return tokens.some((token) => token.id === id)
 }
+
+export function filesForDraft(files: ComposerAttachment[], tokens: readonly ComposerSerializedToken[]) {
+  if (!files.length) return files
+  const remaining = getComposerTokenIds(tokens, 'file')
+  const attached = files.filter((file) => remaining.delete(composerFileTokenId(file)))
+  return attached.length === files.length ? files : attached
+}
