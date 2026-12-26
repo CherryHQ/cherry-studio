@@ -69,6 +69,7 @@ import { FirecrawlIcon } from './firecrawl'
 import { FireworksIcon } from './fireworks'
 import { FlowithIcon } from './flowith'
 import { GammaIcon } from './gamma/gamma'
+import { GenmagicIcon } from './genmagic/genmagic'
 import { GensparkIcon } from './genspark'
 import { GiteeAiIcon } from './gitee-ai'
 import { GithubIcon } from './github'
@@ -251,6 +252,7 @@ export const PROVIDER_ICON_CATALOG = {
   fireworks: FireworksIcon,
   flowith: FlowithIcon,
   gamma: GammaIcon,
+  genmagic: GenmagicIcon,
   genspark: GensparkIcon,
   'gitee-ai': GiteeAiIcon,
   github: GithubIcon,

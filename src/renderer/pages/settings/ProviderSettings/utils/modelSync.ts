@@ -13,6 +13,7 @@ import {
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isNewApiProvider } from '@shared/utils/provider'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('ProviderModelSync')
 
@@ -58,18 +59,26 @@ export function toCreateModelDto(
 ): CreateModelDto {
   const modelId = getRawModelId(model)
   const resolvedEndpointTypes = endpointTypes?.length ? endpointTypes : model.endpointTypes
-  const capabilities = !model.presetModelId && model.capabilities?.length ? model.capabilities : undefined
+  const preserveLiveGatewayMeta = providerId === SystemProviderIds.genmagic
+  const capabilities =
+    preserveLiveGatewayMeta && model.capabilities !== undefined
+      ? model.capabilities
+      : !model.presetModelId && model.capabilities?.length
+        ? model.capabilities
+        : undefined
 
   return {
     providerId,
     modelId,
     name: model.name,
     group: model.group,
-    ...(capabilities ? { capabilities: [...capabilities] } : {}),
+    ...(capabilities !== undefined ? { capabilities: [...capabilities] } : {}),
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
-    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {})
+    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+    ...(preserveLiveGatewayMeta && model.maxOutputTokens ? { maxOutputTokens: model.maxOutputTokens } : {}),
+    ...(preserveLiveGatewayMeta && model.pricing ? { pricing: model.pricing } : {})
   }
 }
 
@@ -135,11 +144,23 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     // Fetchers use the raw id when the API has no display name; only then use the registry name.
     const keepFetchedName = !!base.name && base.name !== base.apiModelId
 
+    const preserveLiveGatewayMeta = providerId === SystemProviderIds.genmagic
+
     for (const field of REGISTRY_FIELDS) {
       if (field === 'endpointTypes' && base.endpointTypes?.length) {
         continue
       }
       if (field === 'name' && keepFetchedName) {
+        continue
+      }
+      if (
+        preserveLiveGatewayMeta &&
+        (field === 'contextWindow' || field === 'maxOutputTokens' || field === 'pricing') &&
+        base[field] !== undefined
+      ) {
+        continue
+      }
+      if (preserveLiveGatewayMeta && field === 'capabilities' && base.capabilities !== undefined) {
         continue
       }
       const value = registry[field]

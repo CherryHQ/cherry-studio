@@ -70,6 +70,7 @@ export const PROVIDER_ICON_LOADERS = {
   fireworks: () => import('./fireworks').then(({ FireworksIcon }) => FireworksIcon),
   flowith: () => import('./flowith').then(({ FlowithIcon }) => FlowithIcon),
   gamma: () => import('./gamma/gamma').then(({ GammaIcon }) => GammaIcon),
+  genmagic: () => import('./genmagic/genmagic').then(({ GenmagicIcon }) => GenmagicIcon),
   genspark: () => import('./genspark').then(({ GensparkIcon }) => GensparkIcon),
   'gitee-ai': () => import('./gitee-ai').then(({ GiteeAiIcon }) => GiteeAiIcon),
   github: () => import('./github').then(({ GithubIcon }) => GithubIcon),
