@@ -83,7 +83,7 @@ function BashOutputBody({ parsed }: { parsed: ParsedBashOutput }) {
           <div id={`${id}-stdout`} className="mb-1 text-xs font-medium text-muted-foreground">
             {t('message.tools.sections.stdout')}
           </div>
-          <LazyTerminalOutput content={parsed.stdout} maxHeight="20rem" />
+          <LazyTerminalOutput preserveReading readingSlot="stdout" content={parsed.stdout} maxHeight="20rem" />
         </section>
       )}
       {parsed.stderr && (
@@ -91,7 +91,7 @@ function BashOutputBody({ parsed }: { parsed: ParsedBashOutput }) {
           <div id={`${id}-stderr`} className="mb-1 text-xs font-medium text-error">
             {t('message.tools.sections.stderr')}
           </div>
-          <LazyTerminalOutput content={parsed.stderr} maxHeight="20rem" />
+          <LazyTerminalOutput preserveReading readingSlot="stderr" content={parsed.stderr} maxHeight="20rem" />
         </section>
       )}
       {parsed.tool_use_error && (

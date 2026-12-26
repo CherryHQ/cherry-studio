@@ -14,14 +14,15 @@ export interface LazyTerminalOutputProps {
   content: string
   commandMode?: boolean
   preserveReading?: boolean
+  readingSlot?: string
   maxHeight?: string
   className?: string
 }
 
 /** Lazy-loaded wrapper keeping `ansi-to-react` outside the synchronous tool presenter chunk. */
-export function LazyTerminalOutput({ preserveReading, ...props }: LazyTerminalOutputProps) {
+export function LazyTerminalOutput({ preserveReading, readingSlot, ...props }: LazyTerminalOutputProps) {
   const live = useIsStreaming()
-  const reading = useTerminalReading(preserveReading)
+  const reading = useTerminalReading(preserveReading, readingSlot)
   return (
     <Suspense fallback={null}>
       <StreamText initialLength={reading?.shown} live={live} source={props.content} settings={sourceCode}>
