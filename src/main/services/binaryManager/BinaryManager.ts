@@ -13,7 +13,6 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
-import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
 import {
   dedupePathSegments,
@@ -48,7 +47,6 @@ import type {
   BinaryAvailability,
   BinaryInstallByNameRequest,
   BinaryOperation,
-  BinaryOperations,
   BinaryRemoveRequest,
   BinaryRemoveResult,
   BinaryToolInstalledSizes,
@@ -58,6 +56,7 @@ import { Semaphore } from '@shared/utils/async'
 
 import { claudeNpmRegistries, resolveClaudeNpmPackage } from './claudeNpm'
 import { sanitizedCommandError } from './commandError'
+import { LocalizableError, renderLocalizableMessage, type LocalizableMessage } from './localizableMessage'
 import { installToolDependencies } from './pipDependencies'
 import { provideManagedPython } from './pythonRuntime'
 import { SYSTEM_TOOL_LOCATIONS } from './systemToolLocations'
@@ -137,6 +136,18 @@ const windows64BitAssetPattern = (arch: 'x64' | 'arm64') =>
 // snapshots, so this belongs to CacheService's internal tier rather than its
 // cross-window shared mirror.
 const BINARY_OPERATIONS_CACHE_KEY = 'feature.binary.install_states'
+
+// Session counter distinguishing failure records of the same tool from one
+// another (see `setOperation`); it never persists, and records stored by an
+// earlier session simply lack a seq.
+let operationSeq = 0
+
+/**
+ * The operation record main stores, which may carry the structured failure
+ * detail for later re-rendering. The shared snapshot type never exposes the
+ * detail: every read renders it into plain text before leaving main.
+ */
+type StoredBinaryOperation = BinaryOperation & { errorDetail?: LocalizableMessage }
 const INSTALLED_SIZES_CACHE_KEY = 'feature.binary.installed_sizes'
 const INSTALLED_SIZE_TTL_MS = 300_000
 const INSTALLED_SIZE_NULL_TTL_MS = 30_000
@@ -591,7 +602,8 @@ export class BinaryManager extends BaseService {
   public async getToolSnapshots(requestedNames: string[]): Promise<Record<string, BinaryToolSnapshot>> {
     const definitions = this.getCustomDefinitions()
     const customDefinitions = definitions.filter((definition) => !FIXED_CATALOG.has(definition.name))
-    const operations = application.get('CacheService').get<BinaryOperations>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
+    const operations =
+      application.get('CacheService').get<Record<string, StoredBinaryOperation>>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
     const definitionsByName = new Map(customDefinitions.map((definition) => [definition.name, definition]))
     const candidates = new Map<string, string>()
     const addCandidate = (name: string, tool: string) => {
@@ -754,12 +766,14 @@ export class BinaryManager extends BaseService {
         (!derivedTool.application || derivedTool.application.status === 'absent') &&
         (availability.source === 'system' || availability.source === 'bundled')
       const staleInFlight = this.isStaleInFlightOperation(name, operation?.status)
+      const snapshotOperation =
+        operation && !staleFailedInstall && !staleInFlight ? this.renderOperation(operation) : undefined
       snapshots[name] = {
         name,
         ...(definitionsByName.has(name) ? { definition: definitionsByName.get(name)! } : {}),
         availability,
         ...(derivedTool.application ? { application: derivedTool.application } : {}),
-        ...(operation && !staleFailedInstall && !staleInFlight ? { operation } : {})
+        ...(snapshotOperation ? { operation: snapshotOperation } : {})
       }
     }
     return snapshots
@@ -931,7 +945,8 @@ export class BinaryManager extends BaseService {
       ...FIXED_CATALOG,
       ...customDefinitions.map((definition) => [definition.name, definition] as const)
     ])
-    const operations = application.get('CacheService').get<BinaryOperations>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
+    const operations =
+      application.get('CacheService').get<Record<string, StoredBinaryOperation>>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
     const installed: Record<string, MiseInstallEntry[]> = {}
     let queryFailed = false
     if (this.miseBin) {
@@ -1430,20 +1445,24 @@ export class BinaryManager extends BaseService {
     }
   }
 
-  /** Reports which installation check failed, using the same facts as the tool snapshot. */
-  private async getRecipeRunnabilityFailure(name: string, tool: string): Promise<string | undefined> {
+  /**
+   * Reports which installation check failed as its catalog key, using the same
+   * facts as the tool snapshot. The key lets the recorded failure re-render in
+   * the language current when it is later displayed.
+   */
+  private async getRecipeRunnabilityFailure(name: string, tool: string): Promise<LocalizableMessage | undefined> {
     const { stdout } = await this.runMise(['ls', '--json', tool])
     const entries = this.parseMiseEntries(stdout)
     const activeEntry = entries.find((entry) => entry.active)
-    if (!activeEntry) return t('binary.verification.no_active_installation')
+    if (!activeEntry) return { key: 'binary.verification.no_active_installation' }
 
     const runnable = await this.resolveRunnableShim(name, tool)
-    if (!runnable) return t('binary.verification.no_runnable_shim')
+    if (!runnable) return { key: 'binary.verification.no_runnable_shim' }
     if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
-      return t('binary.verification.unverified_installation')
+      return { key: 'binary.verification.unverified_installation' }
     }
     if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
-      return t('binary.verification.missing_runtime_dependency')
+      return { key: 'binary.verification.missing_runtime_dependency' }
     }
     return undefined
   }
@@ -2005,11 +2024,14 @@ export class BinaryManager extends BaseService {
   }
 
   /** Main-owned session operation state; every transition triggers a renderer refresh. */
-  private setOperation(name: string, operation: BinaryOperation | null) {
+  private setOperation(name: string, operation: StoredBinaryOperation | null) {
     const cacheService = application.get('CacheService')
-    const operations = { ...cacheService.get<BinaryOperations>(BINARY_OPERATIONS_CACHE_KEY) }
+    const operations = { ...cacheService.get<Record<string, StoredBinaryOperation>>(BINARY_OPERATIONS_CACHE_KEY) }
     if (operation) {
-      operations[name] = operation
+      // A failure record carries a session-unique seq so a renderer holding one
+      // failure's diagnostic can match that record and only that record when a
+      // snapshot re-renders it; a later failure of the same tool gets its own.
+      operations[name] = operation.status === 'failed' ? { ...operation, seq: ++operationSeq } : operation
     } else {
       delete operations[name]
     }
@@ -2020,6 +2042,19 @@ export class BinaryManager extends BaseService {
   // Abandoned markers must not override live availability; queued mutations still count as active.
   private isStaleInFlightOperation(name: string, status: string | undefined): boolean {
     return (status === 'installing' || status === 'removing') && !this.activeMutations.has(name)
+  }
+
+  /**
+   * The operation a snapshot reports: for a recorded failure carrying its
+   * structured form, the message re-renders in the language current at read
+   * time, so text captured under one language follows the app language switch.
+   * The structured detail stays internal to the stored record — the snapshot
+   * keeps reporting the plain rendered text.
+   */
+  private renderOperation(operation: StoredBinaryOperation): BinaryOperation {
+    if (operation.status !== 'failed' || !operation.errorDetail) return operation
+    const { errorDetail, ...rest } = operation
+    return { ...rest, error: renderLocalizableMessage(errorDetail) }
   }
 
   /** Resolve the code-owned fixed definition for a name, if the app ships one. */
@@ -2093,7 +2128,12 @@ export class BinaryManager extends BaseService {
     // actually applied the request; the value itself is not consumed.
     await this.installWithMise(definition, targetVersion, definitions)
     const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
-    if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
+    if (failure) {
+      throw new LocalizableError({
+        key: 'binary.verification.after_install',
+        params: { name: definition.name, reason: failure }
+      })
+    }
 
     // Only explicit updates clean versions no longer referenced by mise.
     if (targetVersion) {
@@ -2109,7 +2149,10 @@ export class BinaryManager extends BaseService {
       await this.runMise(['reshim'])
       const failureAfterPruning = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
       if (failureAfterPruning) {
-        throw new Error(t('binary.verification.after_prune', { name: definition.name, reason: failureAfterPruning }))
+        throw new LocalizableError({
+          key: 'binary.verification.after_prune',
+          params: { name: definition.name, reason: failureAfterPruning }
+        })
       }
     }
   }
@@ -2172,7 +2215,11 @@ export class BinaryManager extends BaseService {
 
   private async installByNameImpl(name: string, targetVersion: string | undefined): Promise<void> {
     const outcome = await this.mutationMutex.runExclusive(
-      async (): Promise<{ kind: 'done' } | { kind: 'reject' | 'failed'; error: string }> => {
+      async (): Promise<
+        | { kind: 'done' }
+        | { kind: 'reject'; error: string }
+        | { kind: 'failed'; error: string; errorDetail?: LocalizableMessage }
+      > => {
         try {
           const definition = this.resolveDefinition(name)
           if (!definition) return { kind: 'reject', error: `Unknown tool: ${name}` }
@@ -2222,7 +2269,11 @@ export class BinaryManager extends BaseService {
           await this.applyDefinition(definition, targetVersion, definitions)
           return { kind: 'done' }
         } catch (err) {
-          return { kind: 'failed', error: err instanceof Error ? err.message : String(err) }
+          return {
+            kind: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+            ...(err instanceof LocalizableError ? { errorDetail: err.detail } : {})
+          }
         }
       }
     )
@@ -2238,6 +2289,7 @@ export class BinaryManager extends BaseService {
         status: 'failed',
         action: 'install',
         error: outcome.error,
+        ...(outcome.errorDetail ? { errorDetail: outcome.errorDetail } : {}),
         ...(targetVersion ? { targetVersion } : {})
       })
       throw new Error(outcome.error)
@@ -2294,7 +2346,7 @@ export class BinaryManager extends BaseService {
     let persisted = false
     try {
       const result = await this.mutationMutex.runExclusive(
-        async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+        async (): Promise<{ ok: true } | { ok: false; error: string; errorDetail?: LocalizableMessage }> => {
           // Re-validate against the current custom registry under the lock.
           this.validateCustomDefinition(definition, this.getCustomDefinitions())
           // Persist-first: the definition is durable before any backend command
@@ -2349,13 +2401,24 @@ export class BinaryManager extends BaseService {
             await this.applyDefinition(definition, undefined, definitions)
             return { ok: true }
           } catch (err) {
-            return { ok: false, error: err instanceof Error ? err.message : String(err) }
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+              ...(err instanceof LocalizableError ? { errorDetail: err.detail } : {})
+            }
           }
         }
       )
       this.setOperation(
         definition.name,
-        result.ok ? null : { status: 'failed', action: 'install', error: result.error }
+        result.ok
+          ? null
+          : {
+              status: 'failed',
+              action: 'install',
+              error: result.error,
+              ...(result.errorDetail ? { errorDetail: result.errorDetail } : {})
+            }
       )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

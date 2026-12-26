@@ -170,7 +170,46 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   const [showAddDialog, setShowAddDialog] = useState(false)
   const [showInstallSettings, setShowInstallSettings] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<{ name: string; runtime: boolean; custom: boolean } | null>(null)
-  const [installError, setInstallError] = useState<BinaryOperationError | null>(null)
+  // The dialog error carries `fromOperation` when it was set from a failed
+  // operation record. Only such an error may take the record's re-rendered
+  // message — an error raised for another event (a blocked cleanup, a failed
+  // custom add) must not be reworded by an unrelated operation of the same tool.
+  const [installError, setInstallError] = useState<
+    (BinaryOperationError & { fromOperation?: boolean; operationSeq?: number }) | null
+  >(null)
+  // A dialog error raised from a failed operation shows the record's message as
+  // main re-renders it: in the language current at read time, so the text follows
+  // a language switch instead of replaying the wording captured at failure. Only
+  // the record the dialog was opened for may reword it — matched by its stamped
+  // seq, so a later failure of the same tool and action leaves the open dialog's
+  // diagnostic alone. And once the record has reworded the dialog, a later
+  // refresh that moves the record on (a retry elsewhere, a success, a new
+  // failure sequence) keeps the last wording the record gave: the fallback to
+  // the captured message would step a dialog that already learned the app's new
+  // language back into the language of the failure.
+  const lastReRenderedMessageRef = useRef<string | null>(null)
+  const displayedErrorSourceRef = useRef<
+    (BinaryOperationError & { fromOperation?: boolean; operationSeq?: number }) | null
+  >(null)
+  if (displayedErrorSourceRef.current !== installError) {
+    displayedErrorSourceRef.current = installError
+    lastReRenderedMessageRef.current = null
+  }
+  const displayedInstallError = useMemo(() => {
+    if (!installError?.fromOperation) return installError
+    const operation = snapshots[installError.name]?.operation
+    const matched =
+      operation?.status === 'failed' &&
+      operation.seq !== undefined &&
+      operation.seq === installError.operationSeq &&
+      operation.action === installError.action
+    if (matched && operation) {
+      lastReRenderedMessageRef.current = operation.error
+      return { ...installError, message: operation.error }
+    }
+    const reRendered = lastReRenderedMessageRef.current
+    return reRendered ? { ...installError, message: reRendered } : installError
+  }, [installError, snapshots])
   // A custom tool whose backend cleanup was blocked: preserve the typed result so
   // the second confirmation can explain why cleanup stopped before offering the
   // explicitly destructive definition-only escape hatch.
@@ -185,7 +224,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
     custom: false
   })
   if (deleteTarget) deleteTargetRef.current = deleteTarget
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const mountedRef = useRef(true)
   const resolutionRequestIdRef = useRef(0)
@@ -258,9 +297,15 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
     [refreshState, t]
   )
 
+  // Snapshots carry the operation diagnostics main rendered at read time, so
+  // they are language-bearing state: a language change must re-read them, or an
+  // open failure dialog (and the card rows) keep the previous wording even as
+  // the translated controls around them switch (#27492). Main's
+  // PreferenceService already holds the new language before the renderer's
+  // i18n hears of it, so the re-read renders in the language the user chose.
   useEffect(() => {
     void refreshState()
-  }, [refreshState])
+  }, [refreshState, i18n.language])
 
   useEffect(() => {
     // Update-version data is only rendered in the full view; mini mode (mounted
@@ -496,7 +541,9 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
                   setInstallError({
                     name: tool.name,
                     message,
-                    action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install'
+                    action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install',
+                    operationSeq: snapshot?.operation?.status === 'failed' ? snapshot.operation.seq : undefined,
+                    fromOperation: true
                   })
                 }
                 // Retry carries the failed operation's target so it can reattempt an update.
@@ -536,7 +583,9 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
                 setInstallError({
                   name: snapshot.name,
                   message,
-                  action: snapshot.operation?.status === 'failed' ? snapshot.operation.action : 'install'
+                  action: snapshot.operation?.status === 'failed' ? snapshot.operation.action : 'install',
+                  operationSeq: snapshot.operation?.status === 'failed' ? snapshot.operation.seq : undefined,
+                  fromOperation: true
                 })
               }
               onInstall={() =>
@@ -554,7 +603,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
       </SettingGroup>
       <AddToolDialog open={showAddDialog} onOpenChange={setShowAddDialog} onAdd={handleAddCustomTool} />
       <InstallSettingsDialog open={showInstallSettings} onOpenChange={setShowInstallSettings} />
-      <BinaryInstallErrorDialog error={installError} onOpenChange={(open) => !open && setInstallError(null)} />
+      <BinaryInstallErrorDialog error={displayedInstallError} onOpenChange={(open) => !open && setInstallError(null)} />
       <ConfirmDialog
         open={!!deleteTarget}
         onOpenChange={(open) => !open && setDeleteTarget(null)}

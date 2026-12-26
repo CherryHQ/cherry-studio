@@ -5,8 +5,16 @@ export type BinaryOperation =
   | { status: 'installing' }
   | { status: 'removing' }
   // `targetVersion` is retained only for a failed one-shot update so Retry can
-  // repeat the same targeted install instead of a name-only no-op.
-  | { status: 'failed'; action: 'install' | 'remove'; error: string; targetVersion?: string }
+  // repeat the same targeted install instead of a name-only no-op. `seq` stamps
+  // the failure record itself, so a consumer holding one failure's diagnostic
+  // can tell a re-render of that record from a later failure of the same tool.
+  | {
+      status: 'failed'
+      action: 'install' | 'remove'
+      error: string
+      targetVersion?: string
+      seq?: number
+    }
 
 export type BinaryOperations = Record<string, BinaryOperation>
 

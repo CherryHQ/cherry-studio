@@ -117,7 +117,9 @@ function collectSourceFiles(dir: string, acc: string[] = [], excludedDirs?: Read
 /**
  * Verify that every `t('some.key')` call in files that import `t` from `@main/i18n`
  * resolves to a string in the main catalog. This catches the common drift where main code
- * starts using a key the small main catalog does not carry.
+ * starts using a key the small main catalog does not carry. Files that store
+ * diagnostics as LocalizableMessage objects spend their keys as `key:` property
+ * literals instead, so those literals are collected the same way.
  *
  * A non-literal key — `t(someVar)`, a template string, a ternary — cannot be checked
  * against the catalog statically, so it is reported as a loud failure rather than skipped
@@ -129,7 +131,9 @@ function checkMainKeyCoverage(mainBaseJson: I18N): void {
   const dynamic = new Set<string>()
   for (const file of collectSourceFiles(mainSrcDir)) {
     const content = fs.readFileSync(file, 'utf-8')
-    if (!content.includes('@main/i18n')) continue
+    // A file spending stored-diagnostic keys carries no '@main/i18n' import, so
+    // its `key:` properties would otherwise escape the catalog check entirely.
+    if (!content.includes('@main/i18n') && !content.includes('localizableMessage')) continue
     const rel = path.relative(mainSrcDir, file)
     const calls = collectMainTranslationKeys(api, content, file)
     for (const snippet of calls.dynamic) dynamic.add(`${snippet}…  (${rel})`)

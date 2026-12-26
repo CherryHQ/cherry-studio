@@ -32,7 +32,10 @@ const translationMock = vi.hoisted(() => ({
   t: (key: string, options?: { details?: string; dependents?: string }) => {
     const interpolation = options?.details ?? options?.dependents
     return interpolation ? `${key} ${interpolation}` : key
-  }
+  },
+  // The component re-reads language-bearing snapshots when this changes
+  // (#27492); react-i18next owns the real object's re-render trigger.
+  i18n: { language: 'en-US' }
 }))
 
 const setSnapshots = (records: Record<string, BinaryToolSnapshot>) => {
@@ -1011,6 +1014,59 @@ describe('EnvironmentDependencies', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('mise failed')
     expect(screen.getByRole('dialog')).toHaveTextContent('network timeout')
     expect(screen.getByRole('dialog')).toHaveTextContent('settings.dependencies.installErrorHint')
+  })
+
+  it('re-reads snapshots when the app language changes (#27492)', async () => {
+    setSnapshots({ uv: miseSnapshot('uv') })
+    const { rerender } = render(<EnvironmentDependencies />)
+    await screen.findByText('uv')
+    const readsAfterMount = ipcMocks.snapshots.mock.calls.length
+    expect(readsAfterMount).toBeGreaterThan(0)
+
+    translationMock.i18n.language = 'zh-CN'
+    rerender(<EnvironmentDependencies />)
+    await waitFor(() => expect(ipcMocks.snapshots.mock.calls.length).toBeGreaterThan(readsAfterMount))
+  })
+
+  it('keeps the re-rendered diagnostic when the record moves on, instead of reverting languages', async () => {
+    setSnapshots({
+      uv: {
+        name: 'uv',
+        availability: { source: 'none' },
+        operation: { status: 'failed', action: 'install', seq: 1, error: 'captured in English' }
+      }
+    })
+    render(<EnvironmentDependencies />)
+    fireEvent.click(await screen.findByText('settings.dependencies.viewErrorDetails'))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('captured in English')
+
+    // A refresh re-renders the recorded failure in the language current at read time.
+    setSnapshots({
+      uv: {
+        name: 'uv',
+        availability: { source: 'none' },
+        operation: { status: 'failed', action: 'install', seq: 1, error: '以当前语言重渲染' }
+      }
+    })
+    await act(async () => {
+      ipcEventHandlers.get('binary.availability_changed')?.(undefined)
+    })
+    expect(await screen.findByRole('dialog')).toHaveTextContent('以当前语言重渲染')
+
+    // The record moves on (a retry elsewhere takes it over): the dialog keeps
+    // the wording it already learned rather than stepping back to the capture.
+    setSnapshots({
+      uv: {
+        name: 'uv',
+        availability: { source: 'none' },
+        operation: { status: 'installing' }
+      }
+    })
+    await act(async () => {
+      ipcEventHandlers.get('binary.availability_changed')?.(undefined)
+    })
+    expect(screen.getByRole('dialog')).toHaveTextContent('以当前语言重渲染')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('captured in English')
   })
 
   it('renders an in-flight install when mounting mid-operation', async () => {

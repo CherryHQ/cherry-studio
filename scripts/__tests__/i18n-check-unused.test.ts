@@ -8,6 +8,7 @@ import {
   assertNoUnusedI18nKeys,
   collectUsedI18nKeys,
   collectUsedI18nKeysFromSource,
+  collectUsedMainI18nKeysFromSource,
   createUnusedI18nResult,
   findSourceFiles,
   type I18N,
@@ -140,6 +141,30 @@ describe('i18n-check-unused', () => {
       expect([...collectUsedI18nKeysFromSource(sourceFile, localeKeys)].sort()).toEqual([
         'richEditor.commands.bold.description',
         'richEditor.commands.bold.title'
+      ])
+    })
+  })
+
+  describe('collectUsedMainI18nKeysFromSource', () => {
+    it('spends keys returned as stored diagnostic values, not unrelated key properties', () => {
+      const localeKeys = new Set([
+        'binary.verification.no_active_installation',
+        'binary.verification.no_runnable_shim',
+        'cache.entry'
+      ])
+      const sourceFile = createSourceFile(
+        `import { type LocalizableMessage } from './localizableMessage'
+          function runnabilityFailure(): LocalizableMessage | undefined {
+            return { key: 'binary.verification.no_runnable_shim' }
+          }
+          const factory = () => ({ key: 'binary.verification.no_active_installation' })
+          const cache = { key: 'cache.entry' }`,
+        'binary.ts'
+      )
+
+      expect([...collectUsedMainI18nKeysFromSource(sourceFile, localeKeys)].sort()).toEqual([
+        'binary.verification.no_active_installation',
+        'binary.verification.no_runnable_shim'
       ])
     })
   })

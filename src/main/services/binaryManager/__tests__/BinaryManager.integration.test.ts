@@ -180,11 +180,14 @@ if (command === 'use') {
       expect(result.content).toContainEqual(
         expect.objectContaining({ type: 'text', text: expect.stringContaining(error) })
       )
+      // A failed record carries its monotonic seq stamp, so a consumer holding
+      // one failure's diagnostic can tell it from a later failure of the tool.
       expect((await service.getToolSnapshots(['uv'])).uv.operation).toEqual({
         status: 'failed',
         action: 'install',
         error,
-        targetVersion: '0.13.4'
+        targetVersion: '0.13.4',
+        seq: expect.any(Number)
       })
       await expect(service.getToolInventory()).resolves.toContainEqual({
         name: 'uv',
