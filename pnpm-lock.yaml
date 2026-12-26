@@ -3451,9 +3451,6 @@ importers:
       '@cherrystudio/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@tanstack/react-virtual':
-        specifier: ^3.13.24
-        version: 3.13.24(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: ^0.545.0
         version: 0.545.0(react@19.3.1)

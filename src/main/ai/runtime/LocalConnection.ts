@@ -18,6 +18,7 @@ import { subagentDelegationEquals } from '@shared/ai/agentSubagentDelegation'
 import {
   ElicitationFormSchema,
   elicitationChoices,
+  elicitationQuestionSlots,
   elicitationValidator,
   type ElicitationContent
 } from '@shared/ai/elicitation'
@@ -453,13 +454,17 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     } catch {
       throw new RangeError('Invalid elicitation schema')
     }
-    const questions = Object.entries(parsed.data.properties).map(([id, field]) => ({
-      id,
-      question: field.title ?? id,
-      header: field.title ?? id,
-      options: elicitationChoices(field),
-      multiSelect: field.type === 'array'
-    }))
+    const questions = elicitationQuestionSlots(parsed.data).map(({ id, field, otherField }) => {
+      const options = elicitationChoices(field)
+      return {
+        id,
+        question: field.title ?? id,
+        header: field.title ?? id,
+        options,
+        multiSelect: field.type === 'array',
+        ...(options.length > 0 && !otherField && { allowCustomAnswer: false })
+      }
+    })
     const id = toolCallId ?? randomUUID()
     const input = {
       questions: questions.length

@@ -2139,6 +2139,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       }
       return
     }
+    if (scenario === 'elicitation-paired-other') {
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          message: 'The agent has 2 questions.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q0: { type: 'string', title: 'Link style?', enum: ['Relative', 'Absolute'] },
+              q0_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Link style?' },
+              q1: { type: 'string', title: 'Confirm?', enum: ['Yes', 'No'] }
+            }
+          }
+        }
+      })
+      return
+    }
     if (scenario.startsWith('elicitation')) {
       emit({
         id: 'elicitation',
