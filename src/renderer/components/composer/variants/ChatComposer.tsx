@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import { Eraser, ScanLine } from 'lucide-react'
 import mime from 'mime'
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -113,6 +114,7 @@ import { ChatModelControl } from './chat/ChatConversationControls'
 import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
+  isChatDraftCacheCurrent,
   readChatDraftCache,
   registerChatDraftPresence,
   writeChatDraftCache
@@ -597,6 +599,7 @@ const ChatComposerInner = ({
   const isStartingNewContext = startingNewContextScopeKeys.includes(draftCacheScopeKey)
   const [savingEditingSessionId, setSavingEditingSessionId] = useState<number | null>(null)
   const [text, setText] = useState(() => initialDraft.text)
+  const lastPersistedDraftRef = useRef(initialDraft)
   const [draftTokens, setDraftTokens] = useState<ComposerSerializedToken[] | undefined>(() =>
     initialDraft.tokens.length ? initialDraft.tokens : undefined
   )
@@ -874,7 +877,7 @@ const ChatComposerInner = ({
     if (!historyPreview.draft) return
 
     const visibleDraft = actionsRef.current.getDraft()
-    writeChatDraftCache(draftCacheScopeKey, {
+    lastPersistedDraftRef.current = writeChatDraftCache(draftCacheScopeKey, {
       text: visibleDraft.text,
       tokens: visibleDraft.tokens,
       files: filesRef.current,
@@ -1176,13 +1179,17 @@ const ChatComposerInner = ({
     if (editingMessage) return
     syncKnowledgeBaseIds()
     const draft = actionsRef.current.getDraft()
-    writeChatDraftCache(draftCacheScopeKey, {
+    const nextDraft = {
       text: draft.text,
       tokens: draft.tokens,
       files,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       ...mentionedModelDraftRef.current
-    })
+    }
+    // Activity replays effects when a tab resumes. Only a local change can supersede another tab's draft.
+    const previous = lastPersistedDraftRef.current
+    if (isEqual(nextDraft, previous) && !isChatDraftCacheCurrent(draftCacheScopeKey, previous)) return
+    lastPersistedDraftRef.current = writeChatDraftCache(draftCacheScopeKey, nextDraft)
   }, [
     actionsRef,
     draftCacheScopeKey,
@@ -1227,10 +1234,11 @@ const ChatComposerInner = ({
 
   const persistFinalDraft = useEffectEvent((targetScopeKey: string) => {
     if (isInputHistoryActive) return
+    if (!isChatDraftCacheCurrent(targetScopeKey, lastPersistedDraftRef.current)) return
     const savedDraft = savedDraftBeforeEditingRef.current
     if (editingMessage && !savedDraft) return
     const draft = savedDraft ? { text: savedDraft.text, tokens: savedDraft.draftTokens } : surfaceGetDraftRef.current()
-    writeChatDraftCache(targetScopeKey, {
+    lastPersistedDraftRef.current = writeChatDraftCache(targetScopeKey, {
       text: draft.text,
       tokens: draft.tokens,
       files: savedDraft?.files ?? filesRef.current,
@@ -1270,6 +1278,7 @@ const ChatComposerInner = ({
     setFastMode(false)
 
     const nextDraft = readChatDraftCache(nextScopeKey)
+    lastPersistedDraftRef.current = nextDraft
     resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
     mentionedModelDraftRef.current = {
       mentionedModelIds: [...nextDraft.mentionedModelIds],

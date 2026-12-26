@@ -1,3 +1,5 @@
+import { isEqual } from 'es-toolkit/compat'
+
 import { cacheService } from '@data/CacheService'
 import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import { isUniqueModelId } from '@shared/data/types/model'
@@ -39,6 +41,11 @@ export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
   }
 }
 
+export function isChatDraftCacheCurrent(topicId: string, expected: ChatComposerDraftCache): boolean {
+  const cached = cacheService.get(getChatDraftCacheKey(topicId))
+  return cached === undefined || isEqual(cached, expected)
+}
+
 export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
   return (
     draft.text.length > 0 ||
@@ -60,16 +67,14 @@ export function subscribeChatDraftCache(topicId: string, listener: () => void): 
 }
 
 export function writeChatDraftCache(topicId: string, draft: ChatComposerDraftCache) {
-  cacheService.set(
-    getChatDraftCacheKey(topicId),
-    {
-      text: draft.text,
-      tokens: [...draft.tokens],
-      files: [...draft.files],
-      knowledgeBaseIds: [...draft.knowledgeBaseIds],
-      mentionedModelIds: [...draft.mentionedModelIds],
-      modelMultiSelectMode: draft.modelMultiSelectMode
-    },
-    DRAFT_CACHE_TTL
-  )
+  const snapshot = {
+    text: draft.text,
+    tokens: [...draft.tokens],
+    files: [...draft.files],
+    knowledgeBaseIds: [...draft.knowledgeBaseIds],
+    mentionedModelIds: [...draft.mentionedModelIds],
+    modelMultiSelectMode: draft.modelMultiSelectMode
+  }
+  cacheService.set(getChatDraftCacheKey(topicId), snapshot, DRAFT_CACHE_TTL)
+  return snapshot
 }
