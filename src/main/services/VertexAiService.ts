@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { GoogleAuth } from 'google-auth-library'
 
 interface ServiceAccountCredentials {
@@ -18,8 +20,48 @@ function loadGoogleAuth(): Promise<typeof GoogleAuth> {
   return (googleAuthPromise ??= import('google-auth-library').then(({ GoogleAuth }) => GoogleAuth))
 }
 
+interface CachedAuthClient {
+  projectId: string
+  keyHash: string
+  auth: GoogleAuth
+}
+
 export class VertexAiService {
-  private authClients: Map<string, GoogleAuth> = new Map()
+  private authClients: Map<string, CachedAuthClient> = new Map()
+
+  private buildCacheKey(projectId: string, clientEmail: string): string {
+    return `${projectId}\0${clientEmail}`
+  }
+
+  private hashPrivateKey(formattedPrivateKey: string): string {
+    return createHash('sha256').update(formattedPrivateKey).digest('hex')
+  }
+
+  private async getOrCreateAuthClient(
+    projectId: string,
+    clientEmail: string,
+    formattedPrivateKey: string
+  ): Promise<{ cacheKey: string; auth: GoogleAuth }> {
+    const cacheKey = this.buildCacheKey(projectId, clientEmail)
+    const keyHash = this.hashPrivateKey(formattedPrivateKey)
+    const cached = this.authClients.get(cacheKey)
+    if (cached && cached.keyHash === keyHash) {
+      return { cacheKey, auth: cached.auth }
+    }
+
+    const GoogleAuth = await loadGoogleAuth()
+    const auth = new GoogleAuth({
+      credentials: {
+        private_key: formattedPrivateKey,
+        client_email: clientEmail
+      },
+      projectId,
+      scopes: [REQUIRED_VERTEX_AI_SCOPE]
+    })
+
+    this.authClients.set(cacheKey, { projectId, keyHash, auth })
+    return { cacheKey, auth }
+  }
 
   /**
    * 格式化私钥，确保它包含正确的PEM头部和尾部
@@ -65,32 +107,17 @@ export class VertexAiService {
       throw new Error('Service account credentials are required')
     }
 
-    // 创建缓存键
-    const cacheKey = `${projectId}-${serviceAccount.clientEmail}`
-
-    // 检查是否已有客户端实例
-    let auth = this.authClients.get(cacheKey)
-
-    if (!auth) {
-      try {
-        // 格式化私钥
-        const formattedPrivateKey = this.formatPrivateKey(serviceAccount.privateKey)
-
-        // 创建新的认证客户端
-        const GoogleAuth = await loadGoogleAuth()
-        auth = new GoogleAuth({
-          credentials: {
-            private_key: formattedPrivateKey,
-            client_email: serviceAccount.clientEmail
-          },
-          projectId,
-          scopes: [REQUIRED_VERTEX_AI_SCOPE]
-        })
-
-        this.authClients.set(cacheKey, auth)
-      } catch (formatError: any) {
-        throw new Error(`Invalid private key format: ${formatError.message}`)
-      }
+    let cacheKey: string
+    let auth: GoogleAuth
+    try {
+      const formattedPrivateKey = this.formatPrivateKey(serviceAccount.privateKey)
+      ;({ cacheKey, auth } = await this.getOrCreateAuthClient(
+        projectId,
+        serviceAccount.clientEmail,
+        formattedPrivateKey
+      ))
+    } catch (formatError: any) {
+      throw new Error(`Invalid private key format: ${formatError.message}`)
     }
 
     try {
@@ -108,7 +135,9 @@ export class VertexAiService {
       return headers
     } catch (error: any) {
       // 如果认证失败，清除缓存的客户端
-      this.authClients.delete(cacheKey)
+      if (this.authClients.get(cacheKey)?.auth === auth) {
+        this.authClients.delete(cacheKey)
+      }
       throw new Error(`Failed to authenticate with service account: ${error.message}`)
     }
   }
@@ -121,28 +150,21 @@ export class VertexAiService {
     }
 
     const formattedPrivateKey = this.formatPrivateKey(serviceAccount.privateKey)
+    const { cacheKey, auth } = await this.getOrCreateAuthClient(
+      projectId,
+      serviceAccount.clientEmail,
+      formattedPrivateKey
+    )
 
-    const cacheKey = `${projectId}-${serviceAccount.clientEmail}`
-
-    let auth = this.authClients.get(cacheKey)
-
-    if (!auth) {
-      const GoogleAuth = await loadGoogleAuth()
-      auth = new GoogleAuth({
-        credentials: {
-          private_key: formattedPrivateKey,
-          client_email: serviceAccount.clientEmail
-        },
-        projectId,
-        scopes: [REQUIRED_VERTEX_AI_SCOPE]
-      })
-
-      this.authClients.set(cacheKey, auth)
+    try {
+      const accessToken = await auth.getAccessToken()
+      return accessToken || ''
+    } catch (error) {
+      if (this.authClients.get(cacheKey)?.auth === auth) {
+        this.authClients.delete(cacheKey)
+      }
+      throw error
     }
-
-    const accessToken = await auth.getAccessToken()
-
-    return accessToken || ''
   }
 
   /**
@@ -150,12 +172,11 @@ export class VertexAiService {
    */
   clearAuthCache(projectId: string, clientEmail?: string): void {
     if (clientEmail) {
-      const cacheKey = `${projectId}-${clientEmail}`
-      this.authClients.delete(cacheKey)
+      this.authClients.delete(this.buildCacheKey(projectId, clientEmail))
     } else {
       // 清理该项目的所有缓存
-      for (const [key] of this.authClients) {
-        if (key.startsWith(`${projectId}-`)) {
+      for (const [key, entry] of this.authClients) {
+        if (entry.projectId === projectId) {
           this.authClients.delete(key)
         }
       }
