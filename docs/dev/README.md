@@ -107,6 +107,7 @@
 | [Chat Reference](./references/chat/README.md) | Chat domain contract — shared renderer modules, message tree, conversation sorting, composer modes, ordinary-chat context invariants, and navigation |
 | [Composer Rich Clipboard](./references/chat/composer-rich-clipboard.md) | Private clipboard format that preserves composer tokens across copy/paste between message surfaces and the composer |
 | [Conversation Sorting, Composer Modes, and Ordinary Chat Context](./references/chat/conversation-and-context.md) | Detailed reference for conversation list sorting, Agent mode controls, next-prompt suggestions, and ordinary persisted chat context budgets and overflow recovery |
+| [Conversation Handoff Note](./references/chat/conversation-handoff.md) | Reusable conversation handoff note - threshold offer, editable review, explicit save, and new-conversation attachment |
 | [Message Tree](./references/chat/message-tree.md) | Message-tree model for topic chat: adjacency list, virtual root, sibling groups, invariants, delete semantics |
 
 ### Command

@@ -2292,8 +2292,15 @@ export class MessageService {
     return result.map((r) => r.id)
   }
 
+  /** Read a topic-scoped root-to-node path with one ancestor traversal. */
+  getTopicPathToNode(topicId: string, nodeId: string): Message[] {
+    const db = application.get('DbService').getDb()
+    this.getActiveTopicTx(db, topicId)
+    return this.getRowsInOrderTx(db, this.getPathIdsToNodeTx(db, nodeId, { topicId })).map(rowToMessage)
+  }
+
   /**
-   * Get path from root to a node
+   * Get path from root to a node.
    *
    * Uses recursive CTE to fetch all ancestors in a single query,
    * avoiding N+1 query problem for deep message trees.

@@ -5,7 +5,7 @@ import { mockUseDataChange, mockUseInvalidateCache, mockUseMutation } from '@tes
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { act, type ReactNode } from 'react'
+import { act, createElement, type ReactNode } from 'react'
 import { getI18n } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,6 +27,7 @@ import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import type { ComposerChatTarget } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { Model } from '@shared/data/types/model'
 
 import ChatContent from '../ChatContent'
 
@@ -594,6 +595,50 @@ describe('ChatContent', () => {
     view.rerender(<ChatContent topic={topic} />)
 
     expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+  })
+
+  it('shows the offer when a high-usage multi-model sibling is not active', function () {
+    const highUsageReply = {
+      ...createUiMessage('high-usage-reply', 'assistant'),
+      metadata: {
+        parentId: 'user-turn',
+        siblingsGroupId: 7,
+        modelId: 'provider::model-a',
+        stats: { contextTokens: 180_000 }
+      }
+    } as CherryUIMessage
+    const activeLowUsageReply = {
+      ...createUiMessage('active-low-usage-reply', 'assistant'),
+      metadata: {
+        parentId: 'user-turn',
+        siblingsGroupId: 7,
+        modelId: 'provider::model-b',
+        stats: { contextTokens: 90_000 }
+      }
+    } as CherryUIMessage
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [highUsageReply, activeLowUsageReply],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: activeLowUsageReply.id,
+      rootId: 'root-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+    const modelCandidates = [
+      { id: 'provider::model-a', contextWindow: 200_000 },
+      { id: 'provider::model-b', contextWindow: 300_000 }
+    ] as unknown as Model[]
+    render(
+      createElement(ChatContent, {
+        topic: { ...topic, activeNodeId: activeLowUsageReply.id },
+        composerModelCandidates: modelCandidates
+      })
+    )
+    expect(screen.getByRole('status')).toBeInTheDocument()
   })
 
   it('suggests a subscription model to the composer while the latest reply failed at its provider', () => {

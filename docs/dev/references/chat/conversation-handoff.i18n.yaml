@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write docs/dev/references/chat/conversation-handoff.md
+conversation-handoff.md: 0c2e1f451495380e66b9deb862600366c10c5e15
+conversation-handoff.zh.md: 6eb9e884215127ee7bec09d79aee799c8c912f0c

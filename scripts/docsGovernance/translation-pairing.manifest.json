@@ -10,6 +10,7 @@
     "docs/dev/references/architecture/README.md",
     "docs/dev/references/binary-manager/README.md",
     "docs/dev/references/chat/README.md",
+    "docs/dev/references/chat/conversation-handoff.md",
     "docs/dev/references/command/README.md",
     "docs/dev/references/components/README.md",
     "docs/dev/references/data/README.md",

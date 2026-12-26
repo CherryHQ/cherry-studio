@@ -11,6 +11,10 @@ import type { ResourcePaneConfig, ResourcePaneCountButtonProps } from '@renderer
 import { AgentResourceList } from '@renderer/components/chat/resourceList/AgentResourceList'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import { ConversationBackButton } from '@renderer/components/chat/shell/ConversationBackButton'
+import {
+  getAgentDraftCacheKey,
+  writeAgentDraftCache
+} from '@renderer/components/composer/variants/agent/agentDraftCache'
 import type { AgentComposerLaunchOptions } from '@renderer/components/composer/variants/AgentComposer'
 import {
   createRecentSessionEntryFromSession,
@@ -93,6 +97,16 @@ function isSystemWorkspaceSession(session: AgentSessionEntity | null | undefined
     (session.workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM ||
       (!session.workspaceId && session.workspace?.type !== AGENT_WORKSPACE_TYPE.USER))
   )
+}
+
+function getWorkspaceSourceFromSession(session: AgentSessionEntity): AgentSessionWorkspaceSource {
+  if (session.workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
+    return { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+  }
+
+  return session.workspaceId
+    ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: session.workspaceId }
+    : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
 }
 
 const AgentPage = () => {
@@ -420,11 +434,33 @@ const AgentPage = () => {
   )
 
   const resolveEmptySession = useCallback(
-    async (
-      agentId: string,
-      workspace: AgentSessionWorkspaceSource = { type: AGENT_WORKSPACE_TYPE.SYSTEM }
-    ): Promise<AgentSessionEntity> => {
-      const result = await reuseOrCreateSession(agentId, workspace)
+    async (agentId: string, defaults: CreateAgentSessionDefaults = {}): Promise<AgentSessionEntity> => {
+      const workspace: AgentSessionWorkspaceSource =
+        defaults.workspace ??
+        (defaults.handoffDraft && visibleSession?.agentId === agentId
+          ? getWorkspaceSourceFromSession(visibleSession)
+          : { type: AGENT_WORKSPACE_TYPE.SYSTEM })
+      // A handoff destination holds its reviewed draft only in the session-keyed
+      // draft cache, so an unnamed, message-less session reads as an empty
+      // placeholder: a later new-conversation action would count it as reusable
+      // and delete the older duplicate, orphaning the draft. A durable name
+      // excludes it from that cleanup.
+      const handoffSessionName = (draft: CreateAgentSessionDefaults['handoffDraft']): string => {
+        const line = draft?.text
+          .split('\n')
+          .map((candidate) => candidate.replace(/^#+\s*/, '').trim())
+          .find((candidate) => candidate.length > 0)
+        return line?.slice(0, 60) || t('handoff.new')
+      }
+      const result = defaults.handoffDraft
+        ? {
+            session: await dataApiService.post('/agent-sessions', {
+              body: { agentId, name: handoffSessionName(defaults.handoffDraft), workspace }
+            }),
+            created: true,
+            deletedDuplicateSessionIds: []
+          }
+        : await reuseOrCreateSession(agentId, workspace)
 
       closeConversationTabs('agents', result.deletedDuplicateSessionIds)
       if (result.created || result.deletedDuplicateSessionIds.length > 0) {
@@ -440,7 +476,7 @@ const AgentPage = () => {
 
       return result.session
     },
-    [closeConversationTabs, invalidateCache, reuseOrCreateSession]
+    [closeConversationTabs, invalidateCache, reuseOrCreateSession, t, visibleSession]
   )
 
   const activateEnvironmentSession = useCallback(
@@ -474,7 +510,13 @@ const AgentPage = () => {
           return null
         }
 
-        const session = await resolveEmptySession(agentId, defaults.workspace)
+        const session = await resolveEmptySession(agentId, defaults)
+        if (defaults.handoffDraft)
+          writeAgentDraftCache(getAgentDraftCacheKey(session.id), {
+            ...defaults.handoffDraft,
+            agentId,
+            workspaceKey: `${session.workspaceId ?? ''}\0${session.workspace?.path ?? ''}`
+          })
         activateSession(session, agentId)
         return session
       } catch (err) {
@@ -567,7 +609,10 @@ const AgentPage = () => {
         visibleSession?.agentId === agentId && isUserWorkspaceSession(visibleSession)
           ? visibleSession.workspaceId
           : undefined
-      return resolveEmptySession(agentId, workspaceId ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId } : undefined)
+      return resolveEmptySession(
+        agentId,
+        workspaceId ? { workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId } } : undefined
+      )
     },
     [resolveEmptySession, visibleSession]
   )
@@ -593,7 +638,7 @@ const AgentPage = () => {
       // still visible (which reads as a black/white flash + the dialog reopening).
       setAgentCreateOpen(false)
       try {
-        const session = await resolveEmptySession(agentId, pendingSessionDefaults?.workspace)
+        const session = await resolveEmptySession(agentId, pendingSessionDefaults ?? undefined)
         activateSession(session, agentId)
       } catch (err) {
         logger.error('Failed to create agent session after agent creation', err as Error, { agentId })
