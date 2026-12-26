@@ -93,6 +93,41 @@ describe('agentSubagentDelegation', () => {
     )
     expect(matchLocalSubagentToolName('mcp__cherry-subagents_0123456789ab__agent_list')).toBe('agent_list')
     expect(matchLocalSubagentToolName('mcp_cherry-subagents_0123456789ab_agent_list')).toBe('agent_list')
+    expect(matchLocalSubagentToolName('agent_list')).toBeUndefined()
     expect(matchLocalSubagentToolName('mcp__other__agent_delegate')).toBeUndefined()
+  })
+
+  it('unwraps Antigravity lazy call_mcp_tool payloads only for cherry-subagents servers', () => {
+    expect(
+      matchLocalSubagentToolName('call_mcp_tool', {
+        ServerName: 'cherry-subagents',
+        ToolName: 'delegation_respond_approval'
+      })
+    ).toBe('delegation_respond_approval')
+    expect(
+      matchLocalSubagentToolName('call_mcp_tool', {
+        ServerName: 'cherry-subagents_0123456789ab',
+        ToolName: 'agent_delegate'
+      })
+    ).toBe('agent_delegate')
+    expect(
+      matchLocalSubagentToolName('call_mcp_tool', {
+        serverName: 'cherry-subagents',
+        toolName: 'agent_list'
+      })
+    ).toBe('agent_list')
+    expect(
+      matchLocalSubagentToolName('call_mcp_tool', {
+        ServerName: 'other-server',
+        ToolName: 'agent_list'
+      })
+    ).toBeUndefined()
+    expect(matchLocalSubagentToolName('call_mcp_tool', { ServerName: 'cherry-subagents' })).toBeUndefined()
+    expect(
+      matchLocalSubagentToolName('other_wrapper', {
+        ServerName: 'cherry-subagents',
+        ToolName: 'agent_list'
+      })
+    ).toBeUndefined()
   })
 })

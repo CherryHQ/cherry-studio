@@ -314,8 +314,8 @@ export function isAutoApprovedAcpSubagentTool(tool: AcpPermissionToolLike, prese
   const name = (tool.name ?? tool.title ?? '').trim()
   const native = acpPreset(presetId)?.automationName?.(name, tool.rawInput)
   const matched =
-    matchLocalSubagentToolName(tool.name ?? undefined) ??
-    matchLocalSubagentToolName(tool.title ?? undefined) ??
-    (native ? matchLocalSubagentToolName(native) : undefined)
+    matchLocalSubagentToolName(tool.name ?? undefined, tool.rawInput) ??
+    matchLocalSubagentToolName(tool.title ?? undefined, tool.rawInput) ??
+    (native ? matchLocalSubagentToolName(native, tool.rawInput) : undefined)
   return Boolean(matched && LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS.includes(matched))
 }

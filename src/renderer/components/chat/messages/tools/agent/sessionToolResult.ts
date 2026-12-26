@@ -34,9 +34,9 @@ export interface SessionCreateResult {
   }
 }
 
-function isSessionCreateToolName(toolName: string | undefined): boolean {
+function isSessionCreateToolName(toolName: string | undefined, input?: unknown): boolean {
   if (!toolName) return false
-  if (matchLocalSubagentToolName(toolName) === AGENT_DELEGATE_TOOL_NAME) return true
+  if (matchLocalSubagentToolName(toolName, input) === AGENT_DELEGATE_TOOL_NAME) return true
   const stripped = stripCherryBuiltinPrefixes(toolName)
   return stripped === SESSION_CREATE_TOOL_NAME || stripped === AGENT_DELEGATE_TOOL_NAME
 }
@@ -76,7 +76,7 @@ export function extractDelegationReceiptFromToolView(view: ToolCallView): Sessio
 export function isDelegationToolCall(view: ToolCallView): boolean {
   const { wireName } = view.identity
   if (
-    matchLocalSubagentToolName(wireName) === AGENT_DELEGATE_TOOL_NAME ||
+    matchLocalSubagentToolName(wireName, view.input) === AGENT_DELEGATE_TOOL_NAME ||
     stripCherryBuiltinPrefixes(wireName) === AGENT_DELEGATE_TOOL_NAME
   ) {
     return true
@@ -93,7 +93,7 @@ export function isCherrySessionToolResponse(view: ToolCallView): boolean {
   if (isDelegationToolCall(view)) return true
   const { wireName, mcp } = view.identity
   const isSessionTool =
-    isSessionCreateToolName(wireName) ||
+    isSessionCreateToolName(wireName, view.input) ||
     isSessionSendToolName(wireName) ||
     isSessionSearchToolName(wireName) ||
     isSessionReadToolName(wireName)

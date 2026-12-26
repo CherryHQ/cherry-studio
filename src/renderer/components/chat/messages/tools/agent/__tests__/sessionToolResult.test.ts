@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   getSessionCreateTargetAgentName,
+  isDelegationToolCall,
   parseSessionCreateResult,
   parseSessionReadDetail,
   parseSessionReadResult,
@@ -170,5 +171,25 @@ describe('session_create ownership', () => {
     expect(getSessionCreateTargetAgentName(result)).toBeUndefined()
     expect(parseSessionCreateResult('{invalid JSON')).toBeUndefined()
     expect(parseSessionCreateResult({ ok: true })).toBeUndefined()
+  })
+})
+
+describe('isDelegationToolCall', () => {
+  it('recognizes Antigravity lazy-wrapped agent_delegate calls without treating other subagent tools as delegation', () => {
+    const view = (toolName: string) => ({
+      id: 'tool-1',
+      identity: {
+        toolCallId: 'call-1',
+        wireName: 'call_mcp_tool',
+        displayName: 'call_mcp_tool',
+        toolType: 'mcp' as const
+      },
+      input: { ServerName: 'cherry-subagents', ToolName: toolName },
+      execution: { phase: 'running' as const },
+      turnEnded: false
+    })
+
+    expect(isDelegationToolCall(view('agent_delegate'))).toBe(true)
+    expect(isDelegationToolCall(view('delegation_respond_approval'))).toBe(false)
   })
 })

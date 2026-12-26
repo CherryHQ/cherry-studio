@@ -15,12 +15,52 @@ export type LocalSubagentToolName =
 
 const LOCAL_SUBAGENT_TOOL_NAME_PATTERN =
   /^(?:mcp__)?(?:mcp_)?cherry[-_]subagents(?:_[0-9a-f]{12})?(?:__|\s*:\s*|\/|-|_|\.)(agent_list|agent_delegate|delegation_cancel|delegation_respond_approval)$/i
+const LOCAL_SUBAGENT_SERVER_NAME_PATTERN = /^cherry[-_]subagents(?:_[0-9a-f]{12})?$/i
+const LAZY_MCP_TOOL_WRAPPER_NAMES = new Set(['call_mcp_tool', 'callmcptool', 'mcp_call_tool'])
+const LOCAL_SUBAGENT_TOOL_NAMES = new Set<LocalSubagentToolName>([
+  'agent_list',
+  'agent_delegate',
+  'delegation_cancel',
+  'delegation_respond_approval'
+])
 
-/** Recognize `cherry-subagents` MCP tool names across ACP, Codex, Claude Code, and Cursor wire formats. */
-export function matchLocalSubagentToolName(toolName: string | undefined): LocalSubagentToolName | undefined {
-  if (!toolName) return undefined
+function matchBareLocalSubagentToolName(toolName: string): LocalSubagentToolName | undefined {
+  const normalized = toolName.trim().toLowerCase() as LocalSubagentToolName
+  return LOCAL_SUBAGENT_TOOL_NAMES.has(normalized) ? normalized : undefined
+}
+
+function matchDirectLocalSubagentToolName(toolName: string): LocalSubagentToolName | undefined {
   const match = LOCAL_SUBAGENT_TOOL_NAME_PATTERN.exec(toolName.trim())
   return match?.[1]?.toLowerCase() as LocalSubagentToolName | undefined
+}
+
+function readStringField(input: unknown, keys: readonly string[]): string | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  for (const key of keys) {
+    const value = (input as Record<string, unknown>)[key]
+    if (typeof value === 'string' && value.trim()) return value
+  }
+  return undefined
+}
+
+function matchLazyMcpSubagentTool(rawInput: unknown): LocalSubagentToolName | undefined {
+  const serverName = readStringField(rawInput, ['ServerName', 'serverName', 'server_name'])
+  const toolName = readStringField(rawInput, ['ToolName', 'toolName', 'tool_name'])
+  if (!serverName || !toolName || !LOCAL_SUBAGENT_SERVER_NAME_PATTERN.test(serverName.trim())) return undefined
+  return matchBareLocalSubagentToolName(toolName) ?? matchDirectLocalSubagentToolName(toolName)
+}
+
+/** Recognize `cherry-subagents` MCP tool names across ACP, Codex, Claude Code, and Cursor wire formats. */
+export function matchLocalSubagentToolName(
+  toolName: string | undefined,
+  rawInput?: unknown
+): LocalSubagentToolName | undefined {
+  if (!toolName) return undefined
+  const direct = matchDirectLocalSubagentToolName(toolName)
+  if (direct) return direct
+  // Antigravity can route eager MCP tools through its generic lazy wrapper even after opting in.
+  if (LAZY_MCP_TOOL_WRAPPER_NAMES.has(toolName.trim().toLowerCase())) return matchLazyMcpSubagentTool(rawInput)
+  return undefined
 }
 
 export const AgentSubagentMemberSchema = z.strictObject({
