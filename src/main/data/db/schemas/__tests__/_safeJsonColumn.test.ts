@@ -63,6 +63,44 @@ describe('_safeJsonColumn', () => {
     ])
   })
 
+  it('decodes valid UTF-8 JSON Buffers and falls back on invalid BLOBs (F3)', () => {
+    const listener = vi.fn()
+    setMalformedJsonReadListener(listener)
+
+    expect(fixtureTable.data.mapFromDriverValue(Buffer.from('{"ok":true,"count":2}', 'utf8'))).toEqual({
+      ok: true,
+      count: 2
+    })
+    expect(fixtureTable.optionalMeta.mapFromDriverValue(Buffer.from('{"id":"1"}', 'utf8'))).toEqual({ id: '1' })
+    expect(listener).not.toHaveBeenCalled()
+
+    expect(fixtureTable.data.mapFromDriverValue(Buffer.from([0xff, 0xfe]))).toEqual({})
+    expect(fixtureTable.optionalMeta.mapFromDriverValue(Buffer.from('{"broken":', 'utf8'))).toBeNull()
+    expect(fixtureTable.data.mapFromDriverValue(Buffer.from('[]', 'utf8'))).toEqual({})
+
+    expect(listener.mock.calls.map(([event]) => [event.column, event.reason, event.rawLength > 0])).toEqual([
+      ['data', 'syntax-error', true],
+      ['optional_meta', 'syntax-error', true],
+      ['data', 'invalid-type', true]
+    ])
+  })
+
+  it('rejects embedded NUL text values and omits raw error text from events (F4/F5)', () => {
+    const listener = vi.fn()
+    setMalformedJsonReadListener(listener)
+
+    expect(fixtureTable.optionalMeta.mapFromDriverValue('{} \0trailing')).toBeNull()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener.mock.calls[0][0]).toMatchObject({ column: 'optional_meta', reason: 'syntax-error' })
+
+    const canary = 'PRIVATE_CANARY_TOKEN_9876'
+    expect(fixtureTable.data.mapFromDriverValue(`${canary}{"broken":`)).toEqual({})
+    expect(listener).toHaveBeenCalledTimes(2)
+    const privacyEvent = listener.mock.calls[1][0] as Record<string, unknown>
+    expect('errorMessage' in privacyEvent).toBe(false)
+    expect(JSON.stringify(privacyEvent)).not.toContain(canary)
+  })
+
   it('captures malformed read events without invoking default listener and forwards on error', () => {
     const listener = vi.fn()
     setMalformedJsonReadListener(listener)

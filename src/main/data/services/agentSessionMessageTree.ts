@@ -2,7 +2,13 @@ import { isToolUIPart } from 'ai'
 import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
-import { captureMalformedJsonReads, type MalformedJsonReadEvent } from '@data/db/schemas/_safeJsonColumn'
+import {
+  captureMalformedJsonReads,
+  isNullablePlainJsonObject,
+  isPlainJsonObject,
+  isSafeJsonDriverValueMalformed,
+  type MalformedJsonReadEvent
+} from '@data/db/schemas/_safeJsonColumn'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import {
   agentSessionMessagePartTable as messageParts,
@@ -30,7 +36,7 @@ const MALFORMED_JSON_RECOVERY =
 /** Emits row-level warnings only when a captured read actually hit malformed JSON. */
 export function reportMalformedAgentSessionMessageRows(
   db: DbOrTx,
-  sessionId: string,
+  sessionId: string | undefined,
   messageIds: readonly string[],
   events: readonly MalformedJsonReadEvent[],
   log = logger
@@ -39,29 +45,40 @@ export function reportMalformedAgentSessionMessageRows(
   const uniqueIds = [...new Set(messageIds)]
   let reported = 0
   for (let index = 0; index < uniqueIds.length; index += SQLITE_INARRAY_CHUNK) {
+    const idChunk = uniqueIds.slice(index, index + SQLITE_INARRAY_CHUNK)
+    // Pull raw driver values so JS validation matches `safeJsonText.fromDriver` (e.g. embedded NUL, UTF-8 BLOB).
     const inspected = db
       .select({
         id: messages.id,
         sessionId: messages.sessionId,
-        dataMalformed: sql<number>`CASE WHEN NOT json_valid(${messages.data}) OR json_type(${messages.data}) != 'object' THEN 1 ELSE 0 END`,
-        messageSnapshotMalformed: sql<number>`CASE WHEN ${messages.messageSnapshot} IS NOT NULL AND (NOT json_valid(${messages.messageSnapshot}) OR json_type(${messages.messageSnapshot}) NOT IN ('object', 'null')) THEN 1 ELSE 0 END`,
-        statsMalformed: sql<number>`CASE WHEN ${messages.stats} IS NOT NULL AND (NOT json_valid(${messages.stats}) OR json_type(${messages.stats}) NOT IN ('object', 'null')) THEN 1 ELSE 0 END`,
-        deliveryMalformed: sql<number>`CASE WHEN ${messages.delivery} IS NOT NULL AND (NOT json_valid(${messages.delivery}) OR json_type(${messages.delivery}) NOT IN ('object', 'null')) THEN 1 ELSE 0 END`
+        rawData: sql<unknown>`${messages.data}`,
+        rawMessageSnapshot: sql<unknown>`${messages.messageSnapshot}`,
+        rawStats: sql<unknown>`${messages.stats}`,
+        rawDelivery: sql<unknown>`${messages.delivery}`
       })
       .from(messages)
       .where(
-        and(
-          eq(messages.sessionId, sessionId),
-          inArray(messages.id, uniqueIds.slice(index, index + SQLITE_INARRAY_CHUNK))
-        )
+        sessionId !== undefined
+          ? and(eq(messages.sessionId, sessionId), inArray(messages.id, idChunk))
+          : inArray(messages.id, idChunk)
       )
       .all()
     for (const row of inspected) {
       const malformedColumns: string[] = []
-      if (row.dataMalformed === 1) malformedColumns.push('data')
-      if (row.messageSnapshotMalformed === 1) malformedColumns.push('message_snapshot')
-      if (row.statsMalformed === 1) malformedColumns.push('stats')
-      if (row.deliveryMalformed === 1) malformedColumns.push('delivery')
+      if (isSafeJsonDriverValueMalformed(row.rawData, { nullable: false, validate: isPlainJsonObject })) {
+        malformedColumns.push('data')
+      }
+      if (
+        isSafeJsonDriverValueMalformed(row.rawMessageSnapshot, { nullable: true, validate: isNullablePlainJsonObject })
+      ) {
+        malformedColumns.push('message_snapshot')
+      }
+      if (isSafeJsonDriverValueMalformed(row.rawStats, { nullable: true, validate: isNullablePlainJsonObject })) {
+        malformedColumns.push('stats')
+      }
+      if (isSafeJsonDriverValueMalformed(row.rawDelivery, { nullable: true, validate: isNullablePlainJsonObject })) {
+        malformedColumns.push('delivery')
+      }
       if (malformedColumns.length === 0) continue
       reported += 1
       log.warn('Malformed JSON in agent_session_message row; degraded column(s) to fallback values', {
@@ -74,7 +91,7 @@ export function reportMalformedAgentSessionMessageRows(
   }
   if (reported === 0) {
     log.warn('Malformed JSON in agent_session_message column; degraded to fallback value', {
-      sessionId,
+      ...(sessionId !== undefined ? { sessionId } : {}),
       columns: [...new Set(events.map((event) => event.column))],
       eventCount: events.length,
       recovery: MALFORMED_JSON_RECOVERY

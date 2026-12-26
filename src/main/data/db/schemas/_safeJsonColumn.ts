@@ -14,8 +14,53 @@ export interface MalformedJsonReadEvent {
   readonly table: string
   readonly column: string
   readonly reason: MalformedJsonReadReason
-  readonly errorMessage?: string
   readonly rawLength: number
+}
+
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
+
+export type DecodeSafeJsonResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly reason: MalformedJsonReadReason; readonly rawLength: number }
+
+export function decodeSafeJsonDriverValue<T>(
+  raw: unknown,
+  validate?: (value: unknown) => boolean
+): DecodeSafeJsonResult<T> {
+  let text: string
+  let rawLength: number
+  if (typeof raw === 'string') {
+    text = raw
+    rawLength = raw.length
+  } else if (raw instanceof Uint8Array) {
+    rawLength = raw.byteLength
+    try {
+      text = utf8Decoder.decode(raw)
+    } catch {
+      return { ok: false, reason: 'syntax-error', rawLength }
+    }
+  } else {
+    return { ok: false, reason: 'non-string-value', rawLength: 0 }
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { ok: false, reason: 'syntax-error', rawLength }
+  }
+  if (validate && !validate(parsed)) {
+    return { ok: false, reason: 'invalid-type', rawLength }
+  }
+  return { ok: true, value: parsed as T }
+}
+
+export function isSafeJsonDriverValueMalformed(
+  raw: unknown,
+  options: { readonly nullable: boolean; readonly validate?: (value: unknown) => boolean }
+): boolean {
+  if (raw === null) return !options.nullable
+  return !decodeSafeJsonDriverValue(raw, options.validate).ok
 }
 
 export type MalformedJsonReadListener = (event: MalformedJsonReadEvent) => void
@@ -76,38 +121,18 @@ export function safeJsonText<T>(options: SafeJsonColumnOptions<T>) {
       return JSON.stringify(value)
     },
     fromDriver(raw) {
-      if (typeof raw !== 'string') {
+      const decoded = decodeSafeJsonDriverValue<T>(raw, options.validate)
+      if (!decoded.ok) {
+        // Omit parser error text: V8 excerpts malformed input into SyntaxError.message.
         recordMalformedJsonRead({
           table: options.table,
           column: options.column,
-          reason: 'non-string-value',
-          rawLength: 0
+          reason: decoded.reason,
+          rawLength: decoded.rawLength
         })
         return options.fallback()
       }
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(raw)
-      } catch (err) {
-        recordMalformedJsonRead({
-          table: options.table,
-          column: options.column,
-          reason: 'syntax-error',
-          errorMessage: err instanceof Error ? err.message : String(err),
-          rawLength: raw.length
-        })
-        return options.fallback()
-      }
-      if (options.validate && !options.validate(parsed)) {
-        recordMalformedJsonRead({
-          table: options.table,
-          column: options.column,
-          reason: 'invalid-type',
-          rawLength: raw.length
-        })
-        return options.fallback()
-      }
-      return parsed as T
+      return decoded.value
     }
   })()
 }
