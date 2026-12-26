@@ -1238,9 +1238,7 @@ function resolveAinestraEndpointTypes(
 const ainestraFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.ainestra),
   fetch: async (provider, signal) => {
-    const baseUrl = formatApiHost(
-      withoutTrailingApiVersion(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))
-    )
+    const baseUrl = formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))
     const response = await getFromApi({
       url: `${baseUrl}/models`,
       headers: defaultHeaders(provider),

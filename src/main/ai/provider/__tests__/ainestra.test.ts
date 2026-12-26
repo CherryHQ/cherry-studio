@@ -1,5 +1,4 @@
-import type * as AiSdkProviderUtils from '@ai-sdk/provider-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readProviderRegistry } from '@cherrystudio/provider-registry/node'
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
@@ -18,14 +17,12 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
   })
 }))
 
-const { resolveApiKeyMock, getRotatedApiKeyMock, getAuthConfigMock, getByProviderIdMock, aiSdkGetFromApiMock } =
-  vi.hoisted(() => ({
-    resolveApiKeyMock: vi.fn(),
-    getRotatedApiKeyMock: vi.fn<(providerId: string) => string>(),
-    getAuthConfigMock: vi.fn<(providerId: string) => AuthConfig | null>(),
-    getByProviderIdMock: vi.fn(),
-    aiSdkGetFromApiMock: vi.fn()
-  }))
+const { resolveApiKeyMock, getRotatedApiKeyMock, getAuthConfigMock, getByProviderIdMock } = vi.hoisted(() => ({
+  resolveApiKeyMock: vi.fn(),
+  getRotatedApiKeyMock: vi.fn<(providerId: string) => string>(),
+  getAuthConfigMock: vi.fn<(providerId: string) => AuthConfig | null>(),
+  getByProviderIdMock: vi.fn()
+}))
 
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
@@ -55,26 +52,18 @@ vi.mock('@main/ai/utils/customFetch', async () => {
   }
 })
 
-vi.mock('@ai-sdk/provider-utils', async (importOriginal) => {
-  const actual = await importOriginal<typeof AiSdkProviderUtils>()
-  return {
-    ...actual,
-    getFromApi: aiSdkGetFromApiMock
-  }
-})
-
 const { listModels } = await import('../listModels')
 const { providerToAiSdkConfig } = await import('../config')
 
-function buildAinestraProvider(overrides: Partial<Provider> = {}): Provider {
+function buildRegistryProvider(presetId: string, overrides: Partial<Provider> = {}): Provider {
   const registry = readProviderRegistry(`${process.cwd()}/packages/provider-registry/data/providers.json`)
-  const preset = registry.providers.find((entry) => entry.id === 'ainestra')
+  const preset = registry.providers.find((entry) => entry.id === presetId)
   if (!preset) {
-    throw new Error('Expected ainestra preset in provider registry')
+    throw new Error(`Expected ${presetId} preset in provider registry`)
   }
   return makeProvider({
-    id: 'ainestra',
-    presetProviderId: 'ainestra',
+    id: presetId,
+    presetProviderId: presetId,
     name: preset.name,
     defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
     endpointConfigs: preset.endpointConfigs,
@@ -93,7 +82,16 @@ function toPersistedModel(discovered: Partial<Model>, overrides: Partial<Model> 
   })
 }
 
+function jsonResponse(payload: unknown): Response {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { 'content-type': 'application/json' }
+  })
+}
+
 describe('Ainestra Cloud multi-protocol discovery and endpoint routing', () => {
+  let fetchMock: ReturnType<typeof vi.fn<typeof globalThis.fetch>>
+
   beforeEach(() => {
     vi.clearAllMocks()
     getRotatedApiKeyMock.mockReturnValue('sk-ainestra-test')
@@ -102,26 +100,29 @@ describe('Ainestra Cloud multi-protocol discovery and endpoint routing', () => {
       apiKeySelection: { attribution: 'unknown' }
     })
     getAuthConfigMock.mockReturnValue(null)
+    fetchMock = vi.fn<typeof globalThis.fetch>()
+    vi.stubGlobal('fetch', fetchMock)
   })
 
-  it('discovers mixed-platform models via /v1/models and preserves /v1/messages when default switches to Gemini', async () => {
-    const mixedCatalog = {
-      value: {
-        data: [
-          { id: 'claude-kiro/claude-sonnet-4-6', platform: 'anthropic', owned_by: 'anthropic' },
-          { id: 'gemini-3.8-flash', platform: 'gemini', owned_by: 'google' },
-          { id: 'gpt-6.2-sol', platform: 'openai', owned_by: 'openai' }
-        ]
-      }
-    }
-    aiSdkGetFromApiMock.mockResolvedValue(mixedCatalog)
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
 
-    // 1. Discover under the stock configuration (openai-chat-completions default)
-    const stockProvider = buildAinestraProvider()
+  it('discovers mixed-platform models via real schema parsing and preserves /v1 endpoints when default switches to Gemini', async () => {
+    const mixedCatalog = {
+      data: [
+        { id: 'claude-kiro/claude-sonnet-4-6', platform: 'anthropic', owned_by: 'anthropic' },
+        { id: 'gemini-3.8-flash', platform: 'gemini', owned_by: 'google' },
+        { id: 'gpt-6.2-sol', platform: 'openai', owned_by: 'openai' }
+      ]
+    }
+    fetchMock.mockImplementation(async () => jsonResponse(mixedCatalog))
+
+    // 1. Discover under the stock configuration through real getFromApi + AinestraModelsResponseSchema
+    const stockProvider = buildRegistryProvider('ainestra')
     const initialListing = await listModels(stockProvider)
-    expect(aiSdkGetFromApiMock).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'https://api.ainestracloud.com/v1/models' })
-    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://api.ainestracloud.com/v1/models')
 
     const claudeModel = initialListing.models.find((m) => m.apiModelId === 'claude-kiro/claude-sonnet-4-6')
     const geminiModel = initialListing.models.find((m) => m.apiModelId === 'gemini-3.8-flash')
@@ -132,16 +133,14 @@ describe('Ainestra Cloud multi-protocol discovery and endpoint routing', () => {
     expect(openaiModel?.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES])
 
     // 2. Switch defaultChatEndpoint to Google Generate Content and refresh discovery:
-    // ainestraFetcher must still win ahead of geminiFetcher and call /v1/models (not /v1beta/models).
-    aiSdkGetFromApiMock.mockClear()
-    const geminiDefaultProvider = buildAinestraProvider({
+    // ainestraFetcher must still win ahead of geminiFetcher and request /v1/models (not /v1beta/models).
+    fetchMock.mockClear()
+    const geminiDefaultProvider = buildRegistryProvider('ainestra', {
       defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
     })
     const refreshedListing = await listModels(geminiDefaultProvider)
-    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
-    expect(aiSdkGetFromApiMock).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'https://api.ainestracloud.com/v1/models' })
-    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://api.ainestracloud.com/v1/models')
     expect(refreshedListing.models.map((m) => m.apiModelId)).toEqual([
       'claude-kiro/claude-sonnet-4-6',
       'gemini-3.8-flash',
@@ -175,7 +174,7 @@ describe('Ainestra Cloud multi-protocol discovery and endpoint routing', () => {
     expect(geminiConfig.providerId).toBe('google')
     expect(geminiConfig.providerSettings).toMatchObject({ baseURL: 'https://api.ainestracloud.com/v1beta' })
 
-    const responsesDefaultProvider = buildAinestraProvider({
+    const responsesDefaultProvider = buildRegistryProvider('ainestra', {
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES
     })
     const responsesConfig = await providerToAiSdkConfig(
@@ -184,5 +183,45 @@ describe('Ainestra Cloud multi-protocol discovery and endpoint routing', () => {
     )
     expect(responsesConfig.providerId).toBe('open-responses')
     expect(responsesConfig.providerSettings).toMatchObject({ url: 'https://api.ainestracloud.com/v1/responses' })
+  })
+
+  it('preserves an explicitly configured API version segment during discovery', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({
+        data: [{ id: 'gpt-6.2-sol', platform: 'openai', owned_by: 'openai' }]
+      })
+    )
+
+    const baseProvider = buildRegistryProvider('ainestra')
+    const versionedRelayProvider = buildRegistryProvider('ainestra', {
+      endpointConfigs: {
+        ...baseProvider.endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          ...baseProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+          baseUrl: 'https://relay.example/tenant/v2'
+        }
+      }
+    })
+
+    await listModels(versionedRelayProvider)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://relay.example/tenant/v2/models')
+  })
+
+  it('keeps native Ollama formatting intact when Ollama uses Anthropic Messages as its default endpoint', async () => {
+    const ollamaAnthropicProvider = buildRegistryProvider('ollama', {
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+    const inheritedModel = makeModel({
+      id: 'ollama::qwen3:8b',
+      providerId: 'ollama',
+      apiModelId: 'qwen3:8b',
+      name: 'qwen3:8b',
+      endpointTypes: undefined
+    })
+
+    const config = await providerToAiSdkConfig(ollamaAnthropicProvider, inheritedModel)
+    expect(config.providerId).toBe('ollama')
+    expect(config.providerSettings).toMatchObject({ baseURL: 'http://localhost:11434/api' })
   })
 })
