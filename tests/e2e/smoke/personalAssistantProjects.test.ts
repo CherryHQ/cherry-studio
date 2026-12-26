@@ -620,6 +620,83 @@ test('keeps a direct handoff, another project question and out-of-order results 
   evidence.south = { work: southWork.workRef, answer }
 })
 
+for (const timing of ['before', 'after'] as const) {
+  test(`cancels a recovered project worker ${timing} answering its question`, async ({ desktop }) => {
+    const { first, model } = desktop
+    await openAssistant(first.page)
+    const project = await createProject(first.page, 'Pending report')
+    const prompt = 'Prepare the weekly report for Pending report and ask which language to use.'
+    await send(first.page, prompt)
+    const available = await currentProjectWork(model, await model.user('receive the report request', prompt))
+    const target = available.catalog.workspaces.find((item) => item.name === project.name && item.project === 'active')
+    if (!target) throw new Error('The requested project was not discoverable')
+    const dispatch = model.call(available.request, 'assign the project worker', paTools.dispatch, {
+      workspace_id: target.workspace_id,
+      title,
+      message: prompt
+    })
+    const worker = await workerRequest(model, prompt)
+    const work = await newlyAcceptedWork(first.page, project.workspaceId)
+    await expectDelegationSettled(surface(first.page), model, work, dispatch)
+    const [original] = revisions(work.workRef)
+    const question = 'Which language should I use?'
+    const call = model.call(worker, 'ask for the report language', 'AskUserQuestion', {
+      questions: [
+        {
+          header: 'Language',
+          question,
+          options: [
+            { label: 'English', description: 'English draft' },
+            { label: 'Chinese', description: 'Chinese draft' }
+          ]
+        }
+      ]
+    })
+    const pending = (page: Page) =>
+      surface(page).getByRole('region', { name: 'Questions from Agent' }).filter({ hasText: question })
+    await expect(pending(first.page)).toBeVisible({ timeout })
+    const stop = 'Cancel this weekly report.'
+    await send(first.page, stop)
+    const page = await desktop.restart(await model.user('hold the cancellation across restart', stop))
+    const turn = await model.user('resume the cancellation request', stop)
+    await expect(pending(page)).toBeVisible({ timeout })
+    if (timing === 'after') {
+      await pending(page)
+        .getByRole('button', { name: /English/ })
+        .click()
+      expect(toolText(await model.follow('hold the resumed worker', call), call)).toContain(`"${question}" = "English"`)
+    }
+    const input_id = modelInputId(inspectRequest(turn).currentUserText)
+    const listed = await currentProjectWork(model, turn, input_id)
+    expect(listed.catalog.work).toMatchObject([{ delivery_id: original.deliveryId }])
+    const cancelled = await callTool(model, listed.request, 'cancel only the recovered worker', paTools.cancel, {
+      input_id,
+      delivery_id: original.deliveryId
+    })
+    expect(JSON.parse(toolText(cancelled.request, cancelled.call))).toEqual({
+      requested: true,
+      delivery_id: original.deliveryId
+    })
+    await expect(pending(page)).toHaveCount(0)
+    const ack = await callTool(model, cancelled.request, 'acknowledge cancellation', paTools.publish, {
+      input_id,
+      message: 'Cancellation requested.'
+    })
+    model.answer(ack.request, 'settle the cancellation request', privateText)
+    const receipt = await model.next(
+      'receive the cancellation outcome',
+      ({ latestRole, latestText }) =>
+        latestRole === 'user' && latestText.includes(original.deliveryId) && latestText.includes('status="cancelled"')
+    )
+    model.answer(receipt, 'settle the cancellation receipt', privateText)
+    await expect
+      .poll(() => receiptRows(original.deliveryId).map((row) => row.status), { timeout })
+      .toEqual(['consumed'])
+    expect((await conversation(page)).work).toMatchObject([{ workRef: work.workRef, status: 'cancelled' }])
+    expect(model.unexpectedRequests()).toBe(0)
+  })
+}
+
 for (const delivery of ['separate answers', 'one two-file answer'] as const) {
   test(`replays the first admission after a crash and dispatches the second item for ${delivery}`, async ({
     desktop

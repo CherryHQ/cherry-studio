@@ -1015,6 +1015,56 @@ describe('interrupting a delivery', () => {
     return fixture(interrupt, true, undefined, undefined, undefined, undefined, { delivery: true })
   }
 
+  it.each(['single', 'shared', 'background', 'ended'] as const)(
+    'checks the recovered delivery owner before stopping a %s run',
+    async (scenario) => {
+      const interrupt = vi.fn(async (emit: (event: AgentRuntimeEvent) => Promise<void>) => {
+        await emit({ type: 'turn-complete', status: 'paused' })
+        await emit({ type: 'stop-confirmed' })
+      })
+      const startRuntimeTurn = vi.fn<(turn: StartRuntimeTurnInput) => void>()
+      MockApplicationUtils.setService('AiStreamManager', { startRuntimeTurn, pauseRuntimeTurn: () => false })
+      const f = await fixture(interrupt, true)
+      await settleFirstTurn(f)
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'sender', agentId: 'agent', workspaceId: 'workspace', name: 'Sender', orderKey: 'a1' })
+        .run()
+      const user = messages.acceptSessionDelivery({
+        senderAgentId: 'agent',
+        senderSessionId: 'sender',
+        receiverSessionId: 'root',
+        replyPolicy: 'completion',
+        content: 'Pending delivery'
+      })
+      const reply = messages.saveMessage({
+        sessionId: 'root',
+        parentId: user.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      application.get('DbService').withWriteTx((tx) => messages.claimSessionDeliveryTx(tx, 'root', user.id, reply.id))
+      prepareNativeSubmission('root', user.id, f.context.id)
+      messages.linkReply('root', [user.id], reply.id)
+      if (scenario === 'shared') {
+        const steer = savedUser(user.id, 'Unrelated instruction')
+        prepareNativeSubmission('root', steer.id, f.context.id)
+        messages.linkReply('root', [steer.id], reply.id)
+      }
+      await f.emit({
+        type: 'autonomous-turn-state',
+        state: 'started',
+        origin: { kind: 'background-work' },
+        recoveredInputId: user.id,
+        ...(scenario === 'background' && { sourceToolCallIds: ['independent-task'] })
+      })
+      await expect.poll(() => startRuntimeTurn.mock.calls[0]?.[0].request.messageId).toBe(reply.id)
+      if (scenario === 'ended') messages.transitionSessionDelivery('root', user.id, 'consumed')
+      expect(await f.service.interruptDelivery('root', f.reply.id)).toBe(false)
+      expect(await f.service.interruptDelivery('root', reply.id)).toBe(scenario === 'single')
+      expect(interrupt).toHaveBeenCalledTimes(scenario === 'single' ? 1 : 0)
+    }
+  )
+
   it('stops the exact delivery and leaves the ordinary follow-up available to run', async () => {
     let next: StartRuntimeTurnInput | undefined
     MockApplicationUtils.setService('AiStreamManager', {

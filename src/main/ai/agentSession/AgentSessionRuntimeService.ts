@@ -438,6 +438,7 @@ type AgentSessionRun = {
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
   continuedInBackground?: boolean
+  recoveredDeliveryContextId?: string
 }
 
 type QueuedAgentSessionInput = {
@@ -2442,6 +2443,27 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
   }
 
+  private ownsRecoveredDelivery(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun, contextId: string): boolean {
+    const { execution } = entry.runtimeState
+    if (
+      execution.kind !== 'autonomous-turn' ||
+      execution.ownership !== 'active' ||
+      execution.deferred ||
+      execution.reply.terminal ||
+      turn.recoveredDeliveryContextId !== contextId ||
+      turn.userMessage.delivery?.turnRef !== turn.runId
+    )
+      return false
+
+    // Durable names one resumed input. A steer may also have shared its reply before the crash.
+    const inputs = agentSessionMessageService.pendingReplyInputs({
+      sessionId: entry.sessionId,
+      runId: turn.runId,
+      deliveryInputId: turn.userMessage.id
+    })
+    return inputs.length === 1 && inputs[0].inputId === turn.userMessage.id && inputs[0].contextId === contextId
+  }
+
   /**
    * Interrupt the exact delivery owned by the caller's topic lock. The connection stays reserved
    * until native acknowledgement, so a late interrupt cannot hit a successor.
@@ -2459,7 +2481,6 @@ export class AgentSessionRuntimeService extends BaseService {
       turn.taskIds.length !== 1 ||
       turn.taskIds[0] !== turn.userMessage.id ||
       turn.continuedInBackground ||
-      state.execution.kind !== 'turn' ||
       entry.pendingInputs?.size ||
       entry.goal?.status.armed === true ||
       hasAgentSessionRuntimeBackgroundWork(state) ||
@@ -2467,13 +2488,11 @@ export class AgentSessionRuntimeService extends BaseService {
     )
       return false
     const connection = this.currentConnection(entry)
-    if (
-      !connection?.retainOnStop ||
-      !connection.interrupt ||
-      !connection.contextId ||
-      agentSessionMessageService.inputBinding(sessionId, turn.userMessage.id)?.contextId !== connection.contextId
-    )
-      return false
+    if (!connection?.retainOnStop || !connection.interrupt || !connection.contextId) return false
+    if (state.execution.kind === 'turn') {
+      if (agentSessionMessageService.inputBinding(sessionId, turn.userMessage.id)?.contextId !== connection.contextId)
+        return false
+    } else if (!this.ownsRecoveredDelivery(entry, turn, connection.contextId)) return false
 
     const confirmation = Promise.withResolvers<void>()
     const stopping: NonNullable<AgentSessionRuntimeEntry['stopping']> = {
@@ -5562,6 +5581,16 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(background || connection?.managedSchedule ? { runId: assistantMessageId } : {})
     })
     if (background) turn.projection = projection
+    if (
+      entry.agentType === 'pi-durable' &&
+      background &&
+      recoveredReply &&
+      !event.sourceToolCallIds?.length &&
+      !event.targetReplyId &&
+      !turn.managedScheduleRunId &&
+      turn.userMessage.delivery
+    )
+      turn.recoveredDeliveryContextId = connection?.contextId
     this.clearIdleTimer(entry)
     void this.notifyTurnBefore(entry, turn, 'already-running')
     this.applyRuntimeStateEvent(entry, {
