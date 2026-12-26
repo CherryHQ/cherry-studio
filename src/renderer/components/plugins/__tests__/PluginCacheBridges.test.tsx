@@ -326,7 +326,7 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     // 2. User changes a small view setting that fits in storage before restarting.
     setPluginUiPersistCacheValue(pluginId, 'view_mode', 'compact')
     expect(window.localStorage.getItem(pluginUiPersistCacheEntryStorageKey(pluginId, 'view_mode'))).toBe(
-      JSON.stringify('compact')
+      JSON.stringify({ v: 'compact' })
     )
 
     // 3. Space becomes available and the app restarts: remaining legacy keys MUST still migrate
@@ -337,7 +337,7 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     expect(readPluginUiPersistCacheValue(pluginId, 'view_mode')).toBe('compact')
     expect(readPluginUiPersistCacheValue(pluginId, 'query_pref')).toBe('legacy-query')
     expect(window.localStorage.getItem(pluginUiPersistCacheEntryStorageKey(pluginId, 'query_pref'))).toBe(
-      JSON.stringify('legacy-query')
+      JSON.stringify({ v: 'legacy-query' })
     )
     expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({})
 
@@ -347,5 +347,74 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     resetPluginUiPersistCacheForTests()
     expect(readPluginUiPersistCacheValue(pluginId, 'stale')).toBeUndefined()
     expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({})
+  })
+
+  it('does not resurrect a legacy key reset to undefined after failed migration', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-undefined-tombstone'
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { big_pref: 'legacy-big', other_pref: 'legacy-other' }
+    })
+
+    const originalSetItem = Storage.prototype.setItem
+    const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      if (value.includes('legacy-big')) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return originalSetItem.call(this, key, value)
+    })
+
+    expect(readPluginUiPersistCacheValue(pluginId, 'big_pref')).toBe('legacy-big')
+
+    // User resets `big_pref` to undefined and writes another small key before restarting.
+    setPluginUiPersistCacheValue(pluginId, 'big_pref', undefined)
+    setPluginUiPersistCacheValue(pluginId, 'small_pref', 'ok')
+    expect(readPluginUiPersistCacheValue(pluginId, 'big_pref')).toBeUndefined()
+
+    // Restart with space available: `big_pref` stays undefined while `other_pref` migrates cleanly.
+    quotaSpy.mockRestore()
+    resetPluginUiPersistCacheForTests()
+
+    expect(readPluginUiPersistCacheValue(pluginId, 'big_pref')).toBeUndefined()
+    expect(readPluginUiPersistCacheValue(pluginId, 'other_pref')).toBe('legacy-other')
+    expect(readPluginUiPersistCacheValue(pluginId, 'small_pref')).toBe('ok')
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({})
+    // Tombstone cleaned up once legacy bucket retired.
+    expect(window.localStorage.getItem(pluginUiPersistCacheEntryStorageKey(pluginId, 'big_pref'))).toBeNull()
+  })
+
+  it('preserves BOM-prefixed keys distinctly from non-BOM legacy keys during migration', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-bom'
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { pref: 'plain-value' }
+    })
+    window.localStorage.setItem(
+      pluginUiPersistCacheEntryStorageKey(pluginId, '\uFEFFpref'),
+      JSON.stringify({ v: 'bom-value' })
+    )
+
+    expect(readPluginUiPersistCacheValue(pluginId, '\uFEFFpref')).toBe('bom-value')
+    expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('plain-value')
+
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, '\uFEFFpref')).toBe('bom-value')
+    expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('plain-value')
+  })
+
+  it('rejects uncloneable or non-JSON usePersistCache values before mutating state or notifying', () => {
+    const { broadcastSync } = installHostApiMocks()
+    const pluginId = 'fixture.persist-validate'
+    setPluginUiPersistCacheValue(pluginId, 'pref', 'initial')
+    broadcastSync.mockClear()
+
+    expect(() => setPluginUiPersistCacheValue(pluginId, 'pref', { fn: () => 1 })).toThrowError(PluginError)
+    expect(() => setPluginUiPersistCacheValue(pluginId, 'pref', { count: 1n })).toThrowError(PluginError)
+    expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('initial')
+    expect(broadcastSync).not.toHaveBeenCalled()
   })
 })

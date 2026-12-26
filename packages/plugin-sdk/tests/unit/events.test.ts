@@ -147,11 +147,18 @@ describe('defineEvents and cloneability validation', () => {
     }
   })
 
-  it('keeps legacy schema-less defineEvent tokens compatible', () => {
-    const legacy = defineEvent<{ count: number }>('fixture.events', 'legacy')
+  it('keeps legacy schema-less defineEvent tokens compatible including BigInt and rejects Proxies or uncloneable Error causes', () => {
+    const legacy = defineEvent<{ count: number | bigint }>('fixture.events', 'legacy')
     expect(hasPluginEventSchema(legacy)).toBe(false)
     expect(validatePluginEventPayload(legacy, { count: 7 })).toEqual({ count: 7 })
+    expect(validatePluginEventPayload(legacy, { count: 42n })).toEqual({ count: 42n })
     expect(() => validatePluginEventPayload(legacy, { fn: () => {} })).toThrowError(
+      expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+    )
+    expect(() => assertPluginValueCloneable(new Proxy({}, {}))).toThrowError(
+      expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+    )
+    expect(() => assertPluginValueCloneable(new Error('boom', { cause: () => 1 }))).toThrowError(
       expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
     )
   })

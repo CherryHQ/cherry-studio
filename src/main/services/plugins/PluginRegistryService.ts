@@ -273,8 +273,12 @@ export class PluginRegistryService extends BaseService {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
     const cacheEpoch = this.clearPluginCacheStorage(pluginId)
-    this.purgePluginCacheDirectory(pluginId)
-    this.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
+    // Broadcast committed epoch invalidation even if physical directory removal fails.
+    try {
+      this.purgePluginCacheDirectory(pluginId)
+    } finally {
+      this.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
+    }
   }
 
   /**
@@ -989,8 +993,8 @@ export class PluginRegistryService extends BaseService {
     return {
       get: <T>(key: string): T | undefined => this.persistCacheStore.get<T>(pluginId, key),
       set: (key, value, opts) => {
-        if (isStale()) return
-        this.persistCacheStore.set(pluginId, key, value, opts)
+        if (isStale()) return false
+        return this.persistCacheStore.set(pluginId, key, value, opts)
       },
       delete: (key) => {
         if (isStale()) return

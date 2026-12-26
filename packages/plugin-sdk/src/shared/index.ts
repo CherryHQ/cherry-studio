@@ -242,7 +242,7 @@ function isInstanceOfGlobal(value: object, globalName: string): boolean {
 }
 
 function isCloneableLeafObject(value: object): boolean {
-  if (value instanceof Date || value instanceof RegExp || value instanceof Error) return true
+  if (value instanceof Date || value instanceof RegExp) return true
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return true
   if (isInstanceOfGlobal(value, 'URL') || isInstanceOfGlobal(value, 'Blob')) return true
   return false
@@ -270,8 +270,8 @@ function visitCloneableValue(
 ): void {
   if (value === null || value === undefined) return
   const type = typeof value
-  if (type === 'string' || type === 'number' || type === 'boolean') return
-  if (type === 'function' || type === 'symbol' || type === 'bigint') {
+  if (type === 'string' || type === 'number' || type === 'boolean' || type === 'bigint') return
+  if (type === 'function' || type === 'symbol') {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} contains non-serializable ${type}`, {
       outcome: 'not-dispatched'
     })
@@ -313,6 +313,18 @@ function visitCloneableValue(
     for (const item of obj.values()) {
       visitCloneableValue(item, visiting, visited, depth + 1, maxDepth, label)
     }
+  } else if (obj instanceof Error) {
+    if ('cause' in obj) {
+      visitCloneableValue((obj as { cause?: unknown }).cause, visiting, visited, depth + 1, maxDepth, label)
+    }
+    if (Object.getOwnPropertySymbols(obj).length > 0) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} contains non-serializable symbol keys`, {
+        outcome: 'not-dispatched'
+      })
+    }
+    for (const item of Object.values(obj as unknown as Record<string, unknown>)) {
+      visitCloneableValue(item, visiting, visited, depth + 1, maxDepth, label)
+    }
   } else {
     if (Object.getOwnPropertySymbols(obj).length > 0) {
       throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} contains non-serializable symbol keys`, {
@@ -329,7 +341,8 @@ function visitCloneableValue(
 
 /**
  * Validates that a value can cross Electron structured-clone IPC boundaries in O(N) time,
- * rejecting functions, symbols, bigints, Promises, WeakMap/WeakSet, DOM nodes, cycles, and deep graphs.
+ * rejecting functions, symbols, Promises, WeakMap/WeakSet, Proxies, uncloneable Error causes,
+ * DOM nodes, cycles, and deep graphs while preserving structured-clone types such as BigInt.
  */
 export function assertPluginValueCloneable(
   value: unknown,
@@ -337,6 +350,20 @@ export function assertPluginValueCloneable(
   maxDepth = MAX_CLONEABLE_DEPTH
 ): void {
   visitCloneableValue(value, new WeakSet(), new WeakSet(), 0, maxDepth, label)
+  if (value !== null && typeof value === 'object') {
+    // oxlint-disable-next-line no-restricted-properties -- transport cloneability probe (rejects Proxy/host objects before IPC)
+    const clone = (globalThis as { readonly structuredClone?: (input: unknown) => unknown }).structuredClone
+    if (typeof clone === 'function') {
+      try {
+        clone(value)
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} is not structured-cloneable: ${detail}`, {
+          outcome: 'not-dispatched'
+        })
+      }
+    }
+  }
 }
 
 export function isDefinedPluginEvent(value: unknown): value is PluginEventToken<unknown> {

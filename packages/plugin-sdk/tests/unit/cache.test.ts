@@ -168,9 +168,45 @@ describe('createPluginCache', () => {
     ns.set('a', 'newer-memory-only')
     expect(persist.store.has('repo:v1:a')).toBe(false)
 
-    // Simulate entries left in memory from an earlier activation before clear().
+    // Simulate entries left in memory and persist from an earlier activation before clear().
     memory.store.set('repo\0legacy-from-prev-activation', { value: 'old' })
+    persist.store.set('repo:v1:legacy-from-prev-activation', 'old-disk')
     ns.clear()
     expect(memory.store.has('repo\0legacy-from-prev-activation')).toBe(false)
+    expect(persist.store.has('repo:v1:legacy-from-prev-activation')).toBe(false)
+  })
+
+  it('evicts stale persist entries when a newer write exceeds persist quota', async () => {
+    const memory = createHandle()
+    const basePersist = createHandle()
+    let rejectPersist = false
+    const persist: PluginCacheHandle = {
+      ...basePersist.handle,
+      set(key, value, opts) {
+        if (rejectPersist) return false
+        basePersist.handle.set(key, value, opts)
+        return true
+      }
+    }
+    const factory = createPluginCache({ memoryCache: memory.handle, persistCache: persist })
+    const ns = factory.namespace<string>('quota', { persist: true, persistKeyPrefix: 'quota:' })
+
+    ns.set('k1', 'old-persisted')
+    expect(basePersist.handle.get('quota:k1')).toBe('old-persisted')
+
+    // Newer write fits memory but persist rejects it -> stale disk value MUST be deleted.
+    rejectPersist = true
+    ns.set('k1', 'new-large-value')
+    expect(ns.get('k1')).toBe('new-large-value')
+    expect(basePersist.handle.get('quota:k1')).toBeUndefined()
+
+    // Same guarantee for loader commits: after L1 eviction, obsolete disk value never resurrects.
+    rejectPersist = false
+    await ns.read('k2', async () => 'old-loader-disk')
+    expect(basePersist.handle.get('quota:k2')).toBe('old-loader-disk')
+
+    rejectPersist = true
+    await ns.read('k2', async () => 'new-loader-large', { force: true })
+    expect(basePersist.handle.get('quota:k2')).toBeUndefined()
   })
 })

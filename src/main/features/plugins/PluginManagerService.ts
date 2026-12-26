@@ -1300,8 +1300,11 @@ export class PluginManagerService extends BaseService {
       return
     }
     const cacheEpoch = registry.clearPluginCacheStorage(pluginId)
-    registry.purgePluginCacheDirectory(pluginId)
-    registry.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
+    try {
+      registry.purgePluginCacheDirectory(pluginId)
+    } finally {
+      registry.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
+    }
   }
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {

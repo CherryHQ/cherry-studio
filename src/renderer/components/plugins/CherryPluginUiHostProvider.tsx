@@ -13,15 +13,17 @@ import { type BoundPluginScope, type PluginUiHostBridge, PluginUiHostProvider } 
 import type { PluginQueryOptions, PluginQueryResult, UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
+import { loggerService } from '@logger'
 import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
+import { useHostPluginQuery } from '@renderer/hooks/plugins/useHostPluginQuery'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   readPluginUiPersistCacheValue,
   setPluginUiPersistCacheValue,
   subscribePluginUiPersistCache
 } from '@renderer/services/plugins/pluginUiPersistCache'
-import { PluginQueryHostManager, useHostPluginQuery } from '@renderer/services/plugins/pluginUiQuery'
+import { PluginQueryHostManager } from '@renderer/services/plugins/pluginUiQuery'
 import {
   isBoxedPluginSharedValue,
   PLUGIN_UI_SHARED_CACHE_MAX_KEYS,
@@ -159,6 +161,8 @@ async function invokePluginRpc(
   }
 }
 
+const logger = loggerService.withContext('CherryPluginUiHostProvider')
+
 function subscribePluginEvent<TPayload>(
   pluginId: string,
   event: string,
@@ -180,7 +184,12 @@ function subscribePluginEvent<TPayload>(
             ...(envelope.version !== undefined ? { version: envelope.version } : {})
           }
         : undefined
-    listener(envelope.payload as TPayload, envelope.scope, meta)
+    try {
+      listener(envelope.payload as TPayload, envelope.scope, meta)
+    } catch (error) {
+      // Isolate throwing subscribers so one listener cannot abort ipcApi fan-out to later query invalidators.
+      logger.warn(`Plugin UI event subscriber failed for "${pluginId}:${event}"`, error as Error)
+    }
   })
 }
 
@@ -228,9 +237,10 @@ export function CherryPluginUiHostProvider({
       useQuery,
       useContextKey: usePluginContextKeyBridge,
       useTranslation: usePluginTranslationBridge,
+      wrapScope: (scopeChildren) => <SWRConfig value={swrConfigValue}>{scopeChildren}</SWRConfig>,
       DiffViewComponent: LazyPluginDiffView
     }
-  }, [queryManager, registry])
+  }, [queryManager, registry, swrConfigValue])
 
   useEffect(() => {
     const store = new DisposableStore()
@@ -271,9 +281,12 @@ export function CherryPluginUiHostProvider({
     })
   })
 
+  // Anchor SWRGlobalState for queryManager.cache once for this host's lifetime without wrapping
+  // host application children (so host useDataApi stays on SWR's default global cache).
   return (
-    <SWRConfig value={swrConfigValue}>
+    <>
+      <SWRConfig value={swrConfigValue}>{null}</SWRConfig>
       <PluginUiHostProvider bridge={bridge}>{children}</PluginUiHostProvider>
-    </SWRConfig>
+    </>
   )
 }
