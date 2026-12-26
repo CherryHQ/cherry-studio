@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, ScrollArea } from '@cherrystudio/ui'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi } from '@renderer/ipc'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
@@ -47,9 +47,9 @@ export function DeferredToolDetails({
       ) : (
         <div>
           {fallbackText && (
-            <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">
-              {fallbackText}
-            </pre>
+            <ScrollArea className="max-h-80">
+              <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs">{fallbackText}</pre>
+            </ScrollArea>
           )}
           <span role="status">{t('message.tools.noData')}</span>
         </div>
