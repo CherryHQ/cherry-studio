@@ -98,7 +98,14 @@ export default defineConfig({
       {
         extends: true,
         resolve: {
-          alias: rendererConfig.resolve.alias
+          alias: {
+            '@cherrystudio/plugin-sdk/server/agent': resolve(
+              __dirname,
+              'packages/plugin-sdk/src/server/agent/index.ts'
+            ),
+            '@cherrystudio/plugin-sdk/server': resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts'),
+            ...rendererConfig.resolve.alias
+          }
         },
         test: {
           name: 'scripts',
