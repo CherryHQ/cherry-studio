@@ -2094,6 +2094,7 @@
   "error.diagnosis.auto_tool_choice_unsupported": "Dostawca odrzucił wywołania narzędzi. Poproś administratora serwera o włączenie --enable-auto-tool-choice i skonfigurowanie --tool-call-parser lub wyłącz opcję „Narzędzie” dla tego modelu w ustawieniach dostawcy.",
   "error.diagnosis.bad_request": "Żądanie do dostawcy nie powiodło się (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Ten dostawca wyłączył Chat Completions. Przełącz ten model na OpenAI Responses API w ustawieniach dostawcy i spróbuj ponownie.",
+  "error.diagnosis.chat_tools_reasoning_effort_conflict": "Chat Completions nie obsługuje używania narzędzi z włączonym rozumowaniem dla tego modelu. Przełącz ten model na OpenAI Responses API w ustawieniach dostawcy albo wyłącz rozumowanie lub narzędzia i spróbuj ponownie.",
   "error.diagnosis.codex_model_unsupported": "Codex nie może użyć tego modelu z bieżącym kontem lub wersją CLI. Przełącz model lub zaktualizuj CLI w Usługach agentów i spróbuj ponownie.",
   "error.diagnosis.content": "Treść została zablokowana przez system bezpieczeństwa, zmodyfikuj ją i spróbuj ponownie",
   "error.diagnosis.context_length": "Dostawca odrzucił żądanie z powodu przekroczenia limitu danych wejściowych lub kontekstu. Skróć tekst lub rozpocznij nowy czat.",

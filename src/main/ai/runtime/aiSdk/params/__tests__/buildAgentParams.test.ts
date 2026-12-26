@@ -5311,4 +5311,34 @@ describe('model custom reasoning opt-out vocabulary', () => {
     ])
     expect(body).toHaveProperty('reasoning_effort', 'none')
   })
+
+  it('attaches observeChatBodyPlugin and chat fetch wrapping for implicit openai-compatible routes', async () => {
+    const innerFetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        id: 'r1',
+        created: 0,
+        model: 'gpt-6.3-astra',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    )
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: {
+        providerId: 'openai-compatible',
+        providerSettings: { baseURL: 'https://relay.test/v1', apiKey: 'test-key', fetch: innerFetch }
+      },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+
+    const params = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      assistant: makeAssistant(),
+      signal: undefined,
+      provider: makeProvider({ defaultChatEndpoint: undefined }),
+      model: makeModel({ apiModelId: 'gpt-6.3-astra' })
+    })
+
+    expect(params.endpointType).toBeUndefined()
+    expect(params.plugins.some((plugin) => plugin.name === 'observe-chat-body')).toBe(true)
+    expect(params.sdkConfig.providerSettings.fetch).not.toBe(innerFetch)
+  })
 })

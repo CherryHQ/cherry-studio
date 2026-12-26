@@ -2059,6 +2059,7 @@
   "error.diagnosis.auto_tool_choice_unsupported": "Furnizorul a respins apelurile de instrumente. Cere administratorului serverului să activeze --enable-auto-tool-choice și să configureze --tool-call-parser sau dezactivează „Instrument” pentru acest model în setările furnizorului.",
   "error.diagnosis.bad_request": "Solicitarea către furnizor a eșuat (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Acest furnizor a dezactivat Chat Completions. Comutați acest model la OpenAI Responses API în setările furnizorului, apoi încercați din nou.",
+  "error.diagnosis.chat_tools_reasoning_effort_conflict": "Chat Completions nu acceptă utilizarea instrumentelor cu raționamentul activat pe acest model. Comutați acest model la OpenAI Responses API în setările furnizorului, sau dezactivați raționamentul ori instrumentele și încercați din nou.",
   "error.diagnosis.codex_model_unsupported": "Codex nu poate folosi acest model cu contul sau versiunea CLI actuală. Schimbați modelul sau actualizați CLI în Servicii pentru agenți și încercați din nou.",
   "error.diagnosis.content": "Conținutul a fost blocat de sistemul de siguranță; modifică-l și încearcă din nou",
   "error.diagnosis.context_length": "Furnizorul a respins solicitarea deoarece depășește limita de intrare sau de context. Scurtați textul sau începeți o conversație nouă.",

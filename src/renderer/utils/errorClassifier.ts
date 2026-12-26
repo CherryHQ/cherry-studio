@@ -4,7 +4,8 @@ import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
-  isAutoToolChoiceUnsupported
+  isAutoToolChoiceUnsupported,
+  isChatToolsReasoningEffortConflict
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -345,6 +346,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
+    if (isChatToolsReasoningEffortConflict(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.chat_tools_reasoning_effort_conflict',
         navTarget: navTargetFor('bad_request', providerId)
       }
     }

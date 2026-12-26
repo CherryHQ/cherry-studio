@@ -7,6 +7,7 @@ import { toExecutionFailure } from '../executionFailure'
 import {
   extractProviderErrorFromValidationValue,
   getSafeProviderErrorMessage,
+  isChatToolsReasoningEffortConflict,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
   stripClaudeCodeRejectionPrefix
@@ -1193,5 +1194,26 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
         message: 'not an error'
       })
     ).toBeUndefined()
+  })
+})
+
+describe('isChatToolsReasoningEffortConflict', () => {
+  it.each([
+    "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings.",
+    'On this model, function tools conflict with the default ‘reasoning_effort’ in Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings.',
+    'Function tools conflicts with reasoning_effort on /v1/chat/completions.',
+    'Function tools conflict with default “reasoning_effort” when using /v1/responses instead.',
+    "Function tools with reasoning_effort are not supported for relay-alias in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+  ])('matches explicit conflict message: %s', (message) => {
+    expect(isChatToolsReasoningEffortConflict(message)).toBe(true)
+  })
+
+  it.each([
+    'invalid reasoning_effort',
+    "Unsupported value: 'reasoning_effort' does not support 'none' with this model",
+    "On this model, function tools conflict with the default 'reasoning_effort'.",
+    'Function tools are not supported in Chat Completions.'
+  ])('ignores non-matching message: %s', (message) => {
+    expect(isChatToolsReasoningEffortConflict(message)).toBe(false)
   })
 })

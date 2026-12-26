@@ -5,6 +5,7 @@ import { APICallError } from 'ai'
 import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 
 import { definePlugin } from '@cherrystudio/ai-core'
+import { isChatToolsReasoningEffortConflict } from '@shared/ai/providerError'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 
@@ -12,13 +13,20 @@ const chatRepair = Symbol('chatRepair')
 interface ChatRepair {
   useCompletion?: boolean
   disableReasoning?: boolean
+  originalToolReasoningError?: APICallError
 }
 type ChatProviderOptions = ProviderOptions & { [chatRepair]?: ChatRepair }
 
 interface ChatBodyAttempt extends ChatRepair {
   sentToolReasoning?: boolean
+  sentToolDefaultReasoning?: boolean
   sentLegacy?: number
   sentCompletion?: number
+}
+
+export interface ChatBodyRetryResult {
+  modified: boolean
+  disabledReasoning: boolean
 }
 
 const chatBodyAttempt = new AsyncLocalStorage<ChatBodyAttempt>()
@@ -54,26 +62,41 @@ function readErrorMessage(error: APICallError): string {
   return raw
 }
 
-export function applyChatBodyRetry(body: Record<string, unknown>): void {
+export function applyChatBodyRetry(body: Record<string, unknown>): ChatBodyRetryResult {
   const attempt = chatBodyAttempt.getStore()
-  if (!attempt) return
+  if (!attempt) return { modified: false, disabledReasoning: false }
+  let modified = false
+  let disabledReasoning = false
   if (attempt.useCompletion && positiveBudget(body.max_tokens)) {
     body.max_completion_tokens ??= body.max_tokens
     delete body.max_tokens
+    modified = true
   }
+  const hasFunctionTools = Array.isArray(body.tools) && body.tools.some((tool) => tool?.type === 'function')
   const effort = body.reasoning_effort
-  if (
-    typeof effort === 'string' &&
-    effort.trim() &&
-    effort.trim().toLowerCase() !== 'none' &&
-    Array.isArray(body.tools) &&
-    body.tools.some((tool) => tool?.type === 'function')
-  ) {
-    if (attempt.disableReasoning) body.reasoning_effort = 'none'
-    else attempt.sentToolReasoning = true
+  const normalizedEffort = typeof effort === 'string' ? effort.trim().toLowerCase() : undefined
+  if (hasFunctionTools && normalizedEffort !== 'none') {
+    if (effort === undefined) {
+      if (attempt.disableReasoning) {
+        body.reasoning_effort = 'none'
+        modified = true
+        disabledReasoning = true
+      } else {
+        attempt.sentToolDefaultReasoning = true
+      }
+    } else if (typeof effort === 'string' && effort.trim()) {
+      if (attempt.disableReasoning) {
+        body.reasoning_effort = 'none'
+        modified = true
+        disabledReasoning = true
+      } else {
+        attempt.sentToolReasoning = true
+      }
+    }
   }
   attempt.sentLegacy = positiveBudget(body.max_tokens) ? body.max_tokens : undefined
   attempt.sentCompletion = positiveBudget(body.max_completion_tokens) ? body.max_completion_tokens : undefined
+  return { modified, disabledReasoning }
 }
 
 async function observeChatBody<T>(repair: ChatRepair | undefined, run: () => PromiseLike<T>): Promise<T> {
@@ -81,6 +104,16 @@ async function observeChatBody<T>(repair: ChatRepair | undefined, run: () => Pro
   try {
     return await chatBodyAttempt.run(attempt, run)
   } catch (error) {
+    if (
+      repair?.disableReasoning &&
+      repair.originalToolReasoningError &&
+      APICallError.isInstance(error) &&
+      (error.statusCode === 400 || error.statusCode === 422)
+    ) {
+      // Remove the original error so ai-retry cannot match it again and loop.
+      failedChatBodies.delete(repair.originalToolReasoningError)
+      throw repair.originalToolReasoningError
+    }
     if (APICallError.isInstance(error) && error.statusCode === 400) failedChatBodies.set(error, attempt)
     throw error
   }
@@ -112,7 +145,8 @@ export function chatBodyRetry(maxRetries: number): Retryable<LanguageModel> {
     const attempt = failedChatBodies.get(error)
     if (!attempt) return
 
-    const message = readErrorMessage(error).toLowerCase().replace(/['"`]/g, '')
+    const rawMessage = readErrorMessage(error)
+    const message = rawMessage.toLowerCase().replace(/['"`]/g, '')
     const requiresCompletion = /\bmax_tokens\b/.test(message) && /\buse max_completion_tokens instead\b/.test(message)
     const rejectsBoth = /\bmax_tokens and max_completion_tokens at the same time is not supported\b/.test(message)
     const previous: ChatProviderOptions = current.options.providerOptions ?? {}
@@ -124,11 +158,13 @@ export function chatBodyRetry(maxRetries: number): Retryable<LanguageModel> {
     ) {
       repair.useCompletion = true
     } else if (
-      attempt.sentToolReasoning &&
-      /\bfunction tools with reasoning_effort are not supported\b/.test(message) &&
-      /\bset reasoning_effort to none\b/.test(message)
+      (attempt.sentToolReasoning || attempt.sentToolDefaultReasoning) &&
+      !attempt.disableReasoning &&
+      !repair.disableReasoning &&
+      isChatToolsReasoningEffortConflict(rawMessage)
     ) {
       repair.disableReasoning = true
+      repair.originalToolReasoningError = error
     } else return
 
     const providerOptions: ChatProviderOptions = { ...current.options.providerOptions, [chatRepair]: repair }

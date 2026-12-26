@@ -47,11 +47,15 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
-When a Chat Completions request includes function tools and a non-empty
-`reasoning_effort` other than `none`, some relays reject the combination with
-HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
-`none`, calls with request repair enabled retry once with that value within
-the existing attempt budget. The retry preserves the tools. Subsequent calls
+When a Chat Completions request includes function tools with default (omitted)
+or non-`none` `reasoning_effort`, some relays reject the combination with HTTP
+400. If the error explicitly recommends setting `reasoning_effort` to `none`, or
+reports a Chat Completions conflict between function tools and
+`reasoning_effort`, calls with request repair enabled retry once with
+`reasoning_effort: 'none'` within the existing attempt budget while bypassing
+the inner reasoning-parameter strip fallback. The retry preserves the tools. If
+that retry also fails with HTTP 400 or 422, request repair restores the original
+conflict error instead of surfacing the secondary rejection. Subsequent calls
 start with the configured effort, even for the same model and host.
 
 Chat and trusted desktop Agent/gateway requests can repair an explicit HTTP 400

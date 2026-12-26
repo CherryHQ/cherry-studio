@@ -485,7 +485,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     // The innermost adapter classifies failures before recovery or retry can observe them.
     plugins: [
       ...contributions.modelAdapters,
-      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBodyPlugin] : []),
+      ...(isChatCompletionsRoute(endpointType, sdkConfig.providerId) ? [observeChatBodyPlugin] : []),
       providerErrorBoundaryPlugin
     ],
     system,
@@ -522,6 +522,13 @@ const OPENAI_DEVELOPER_ROLE_PROVIDERS: ReadonlySet<string> = new Set([
   'aihubmix',
   'dmxapi'
 ])
+
+function isChatCompletionsRoute(endpointType: EndpointType | undefined, sdkProviderId: string): boolean {
+  return (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+    (endpointType === undefined && sdkProviderId === 'openai-compatible')
+  )
+}
 
 /**
  * Explicit `dialect.developerRole` always wins. When absent, custom providers
@@ -952,7 +959,7 @@ function buildAgentOptions(
     model,
     provider
   )
-  const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const chatCompletions = isChatCompletionsRoute(endpointType, sdkConfig.providerId)
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
   const customBodyParams = chatCompletions ? omit(sanitized.bodyParams, ['stream_options']) : sanitized.bodyParams
   // Capture only filtered body parameters; a fetch closure cannot be sanitized later.
