@@ -5,6 +5,7 @@ export interface ParsedGitRemoteUrl {
   readonly repoName: string
   readonly relativeTargetSegments: readonly string[]
   readonly canonicalKey: string
+  readonly repositoryKey: string
 }
 
 const SUPPORTED_URL_SCHEMES = new Set(['https:', 'http:', 'ssh:', 'git:'])
@@ -56,7 +57,7 @@ export function parseGitRemoteUrl(raw: string): ParsedGitRemoteUrl | null {
   }
 
   let host: string | null = null
-  let segments: readonly string[] | null = null
+  let repositoryPath = ''
 
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
     const schemeEnd = trimmed.indexOf('://')
@@ -95,7 +96,7 @@ export function parseGitRemoteUrl(raw: string): ParsedGitRemoteUrl | null {
     } catch {
       return null
     }
-    segments = parseRepoSegments(decodedPath)
+    repositoryPath = decodedPath
   } else {
     const match = trimmed.match(SCP_REMOTE_PATTERN)
     if (!match) return null
@@ -105,13 +106,15 @@ export function parseGitRemoteUrl(raw: string): ParsedGitRemoteUrl | null {
       return null
     }
     host = normalizeHost(rawHost)
-    segments = parseRepoSegments(rawPath)
+    repositoryPath = rawPath
   }
 
+  const segments = parseRepoSegments(repositoryPath)
   if (!host || !segments || segments.length === 0) {
     return null
   }
 
+  const repositoryKey = `${host}/${repositoryPath.replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase()}`
   const repoName = segments[segments.length - 1]
   const safeHostDir = host.replace(/:/g, '_')
   const relativeTargetSegments = host === 'github.com' && segments.length === 2 ? segments : [safeHostDir, ...segments]
@@ -123,7 +126,8 @@ export function parseGitRemoteUrl(raw: string): ParsedGitRemoteUrl | null {
     segments,
     repoName,
     relativeTargetSegments,
-    canonicalKey
+    canonicalKey,
+    repositoryKey
   }
 }
 
