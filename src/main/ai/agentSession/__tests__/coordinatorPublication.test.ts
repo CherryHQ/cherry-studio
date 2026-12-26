@@ -217,6 +217,15 @@ describe('Personal Assistant public conversation', () => {
     const origin = host.receive(receipt.id)
     expect(publications.work(work.workRef)).toMatchObject({ status: 'completed', revision: 1 })
     expect(claimMissingResponses([origin])).toEqual([])
+    const lookup = createCoordinatorTools().find((tool) => tool.name === 'list_work')!
+    const signal = new AbortController().signal
+    const byWork = { work_id: work.workRef }
+    const outOfScope = await lookup.execute(origin, { ...byWork, workspace_id: 'not-authorized' }, signal)
+    expect(outOfScope).toMatchObject({ isError: true, output: expect.stringContaining('omit workspace_id') })
+    expect(outOfScope.output).not.toContain('not-authorized')
+    expect(JSON.parse((await lookup.execute(origin, byWork, signal)).output).work).toMatchObject([
+      { delivery_id: work.deliveryId, receipt: { message_id: receipt.id, delivered: false } }
+    ])
     const tool = createCoordinatorTools().find((t) => t.name === 'send_to_user')!
     const send = (args: Record<string, unknown>) =>
       tool.execute(origin, { message: 'Report is ready', ...args }, new AbortController().signal)
@@ -354,6 +363,12 @@ describe('Personal Assistant public conversation', () => {
       if (explicit) await expect(publishToUser(delayed, { message: '1517 again' })).rejects.toThrow()
       settle(delayed)
       expect(publications.work(work.workRef).blocker).toBe(explicit ? undefined : 'needs_review')
+      const followUp = input('check-result', 'Which results did you deliver?')
+      const query = createCoordinatorTools().find((tool) => tool.name === 'list_work')!
+      const detail = await query.execute(followUp, { work_id: work.workRef }, new AbortController().signal)
+      expect(JSON.parse(detail.output).work).toMatchObject([
+        { delivery_id: work.deliveryId, receipt: { outcome: 'success', delivered: explicit } }
+      ])
     }
   )
   it('covers only the named results after the combined answer commits across receipt turns', async () => {
@@ -415,8 +430,18 @@ describe('Personal Assistant public conversation', () => {
     ]) {
       expect((await deliver([one.deliveryId, invalid])).isError).toBe(true)
     }
-    expect((await deliver(ids, 'progress')).isError).toBe(true)
-    expect((await deliver(ids, 'notice')).isError).toBe(true)
+    const invalidCoverage = await deliver([one.deliveryId, 'not-a-result'])
+    expect(invalidCoverage.output).toContain('covered_delivery_ids')
+    expect(invalidCoverage.output).not.toContain('not-a-result')
+    for (const kind of ['progress', 'notice']) {
+      expect(await deliver(ids, kind)).toMatchObject({ isError: true, output: expect.stringContaining('kind=answer') })
+    }
+    const missingRevision = await send.execute(
+      origin,
+      { message: 'Summary', work_id: one.workRef, covered_delivery_ids: ids },
+      new AbortController().signal
+    )
+    expect(missingRevision).toMatchObject({ isError: true, output: expect.stringContaining('expected_revision') })
     expect((await deliver(ids)).isError).toBeFalsy()
     await publishToUser(origin, { message: 'Summary', covered_delivery_ids: ids })
     settle(origin)

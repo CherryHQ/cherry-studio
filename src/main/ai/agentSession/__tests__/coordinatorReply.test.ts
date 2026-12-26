@@ -247,6 +247,12 @@ describe('scoped project replies', () => {
     expect(options).toHaveLength(2)
     const first = options.find((row) => row.title === reportAcceptance)!.assignment_id
     await expect(replyToParent(active, done)).rejects.toMatchObject({ code: 'AMBIGUOUS_TARGET', choices: options })
+    const queued = await findTool('reply').execute(
+      active,
+      { ...done, assignment_id: b.deliveryId },
+      new AbortController().signal
+    )
+    expect(queued).toMatchObject({ isError: true, output: expect.stringContaining('not started') })
     expect(replies()).toHaveLength(0)
     settle(active)
     const next = projectHost.receive(b.deliveryId)
@@ -639,9 +645,17 @@ describe('scoped project replies', () => {
     const turn = owner.receive(all()[0].deliveryId)
     const reply = findTool('reply')
     expect(await reply.execute(turn, { ...done, sessionId: host.sessionId }, signal)).toMatchObject({ isError: true })
-    expect(await reply.execute(turn, { message: 'missing outcome', final: true }, signal)).toMatchObject({
-      isError: true
-    })
+    for (const [invalid, field] of [
+      [{ message: 'missing outcome', final: true }, 'outcome'],
+      [{ ...done, final: false }, 'outcome'],
+      [{ ...done, outcome: 'failed', attachments: [{ delivery_id: 'd', file_entry_id: 'f' }] }, 'attachments'],
+      [{ ...done, assignment_id: 'not-a-current-assignment' }, 'assignment_id']
+    ] as const) {
+      const result = await reply.execute(turn, invalid, signal)
+      expect(result.isError).toBe(true)
+      expect(result.output).toContain(field)
+      expect(result.output).not.toContain('not-a-current-assignment')
+    }
     expect(replies()).toHaveLength(0)
     const committed = await reply.execute(turn, done, signal)
     expect(JSON.parse(committed.output)).toMatchObject({ reported: true })

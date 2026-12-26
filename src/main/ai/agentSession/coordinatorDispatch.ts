@@ -13,7 +13,7 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { activeAssignmentDeliveryTx, currentChildWorkTx, readAssignmentTx } from '@data/services/assistantAssignments'
-import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
+import { assertProjectWorkAllowedTx, findProjectTx } from '@data/services/assistantProjects'
 import {
   assistantPublicationService as publications,
   projectWorkTitleTx
@@ -44,14 +44,9 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { assertMaterialReader } from './coordinatorMaterialAccess'
-import { selectedProjectTx } from './coordinatorProjects'
+import { selectedProjectTx, workQueryScopeTx } from './coordinatorProjects'
 import { closeCancelledAssignment, latestProjectProgressTx, listParentAssignments } from './coordinatorReply'
-import {
-  assertCoordinatorTurn,
-  assertScheduledDispatchTx,
-  readScheduledCoordinateTx,
-  type TrustedTurn
-} from './paAccess'
+import { assertCoordinatorTurn, assertScheduledDispatchTx, type TrustedTurn } from './paAccess'
 
 export type WorkInput = {
   message: string
@@ -650,14 +645,12 @@ function workIdentity(work: AssistantWorkRow) {
 }
 
 /** IDs locate objects. Only the current source, binding and persisted work authorize their use. */
-export function listWorkTargets(origin: TrustedTurn, workId?: string) {
-  assertCoordinatorTurn(origin)
+export function listWorkTargets(origin: TrustedTurn, workId?: string, queryWorkspaceId?: string) {
   const current = new Map<string, AssistantWorkRow>()
   const files = new Map<string, Set<string>>()
   const db = application.get('DbService').getDb()
-  const scheduled = origin.scheduledRun ? readScheduledCoordinateTx(db, origin) : undefined
-  const scope = scheduled ? scheduled.dispatchWorkspaceId : selectedProjectTx(db, origin)
-  const project = scope ? readProjectTx(db, scope).scope : undefined
+  const { scheduled, project } = workQueryScopeTx(db, origin, queryWorkspaceId)
+  const scope = project?.workspaceId
   const binding = pa.getCoordinatorBindingTx(db, origin.sessionId)
   const asProject = binding?.workspaceId !== undefined
   const projectTurn = asProject ? pa.projectTurnTx(db, origin.sessionId, origin.sourceRef, origin.turnRef) : undefined
@@ -676,9 +669,12 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
       if (asProject && !scheduled && work.parentDeliveryId !== (projectTurn?.parent.deliveryId ?? null)) return []
       const assignment = readAssignmentTx(db, work.deliveryId)
       let card: ReturnType<typeof publications.work> | undefined
+      let delivered: boolean | undefined
       try {
         if (!privateSource) {
-          card = reader.resolve(work.workRef, scope).card
+          const currentWork = reader.resolve(work.workRef, scope)
+          card = currentWork.card
+          if (workId && !work.parentDeliveryId) delivered = currentWork.delivered()
           if (card.revision !== work.revision || card.blocker === 'unavailable') return []
         } else {
           works.verifyTx(db, work, origin.sessionId, work.sessionId)
@@ -705,7 +701,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
           ...workIdentity(work),
           ...(progress && { progress }),
           ...(receipt && {
-            receipt: { message_id: receipt.messageId, outcome: receipt.outcome, message: receipt.message }
+            receipt: { message_id: receipt.messageId, outcome: receipt.outcome, message: receipt.message, delivered }
           }),
           title: card?.title ?? (scope ? projectWorkTitleTx(db, work) : work.title),
           status: blocked ? 'blocked' : assignment ? assignmentStatus : status,

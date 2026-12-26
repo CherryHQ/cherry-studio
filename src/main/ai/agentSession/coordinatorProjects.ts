@@ -1,7 +1,7 @@
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { DbOrTx } from '@data/db/types'
-import { findProjectCreationTx } from '@data/services/assistantProjects'
+import { findProjectCreationTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -19,21 +19,25 @@ export function selectedProjectTx(tx: DbOrTx, origin: Pick<TrustedTurn, 'session
   return binding.workspaceId ?? selected?.workspaceId
 }
 
-/** Look up authorized work at the time of the decision, without copying other conversations. */
-export function readProjectBrief(origin: TrustedTurn, workspaceId: string) {
-  assertCoordinatorTurn(origin)
-  const tx = application.get('DbService').getDb()
-  const selected = origin.scheduledRun
-    ? readScheduledCoordinateTx(tx, origin).dispatchWorkspaceId
-    : selectedProjectTx(tx, origin)
-  if (origin.scheduledRun && selected !== workspaceId) throw DataApiErrorFactory.notFound('Project')
-  const scope = pa.resolveProject(workspaceId)
-  if (
-    (selected !== undefined && selected !== workspaceId) ||
-    scope.state !== 'active' ||
-    scope.binding === 'needs_repair'
-  )
+/** A read filter never changes the admitted scope of later actions. */
+export function workQueryScopeTx(tx: DbOrTx, origin: TrustedTurn, workspaceId?: string) {
+  const scheduled = origin.scheduledRun ? readScheduledCoordinateTx(tx, origin) : undefined
+  if (!scheduled) assertCoordinatorTurn(origin)
+  const selected = scheduled ? scheduled.dispatchWorkspaceId : selectedProjectTx(tx, origin)
+  if (workspaceId !== undefined && workspaceId !== selected) {
+    if (scheduled || selected !== undefined || !pa.isCoordinatorUserInput(origin.sessionId, origin.sourceRef, tx))
+      throw DataApiErrorFactory.notFound('Project')
+    assertCoordinatorTurn(origin, { interactiveOnly: true })
+  }
+  const scope = workspaceId ?? selected
+  const project = scope ? readProjectTx(tx, scope).scope : undefined
+  if (workspaceId !== undefined && (project?.state !== 'active' || project.binding === 'needs_repair'))
     throw DataApiErrorFactory.notFound('Project')
+  return { scheduled, project }
+}
+
+export function readProjectBrief(origin: TrustedTurn, workspaceId: string) {
+  workQueryScopeTx(application.get('DbService').getDb(), origin, workspaceId)
   return publications.works(workspaceId)
 }
 

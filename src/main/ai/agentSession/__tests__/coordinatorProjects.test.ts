@@ -288,6 +288,13 @@ describe('project scopes', () => {
     const aIdentity = pa.ensureProjectCoordinator(a.workspaceId)
     const origin = host.next('inspect', 'Summarize A.')
     const brief = readProjectBrief(origin, a.workspaceId)
+    const list = createCoordinatorTools().find((tool) => tool.name === 'list_work')!
+    const read = (work_id?: string) =>
+      list.execute(origin, { workspace_id: a.workspaceId, work_id }, new AbortController().signal)
+    const result = await read()
+    expect(JSON.parse(result.output).work).toMatchObject([{ work_id: original.workRef, revision: 1 }])
+    expect(result.output).not.toContain(different.workRef)
+    expect((await read(different.workRef)).isError).toBe(true)
     expect(brief).toMatchObject([
       { workRef: original.workRef, revision: 1, title: 'Write the report.', status: 'accepted' }
     ])
@@ -312,6 +319,34 @@ describe('project scopes', () => {
     expect(readProjectBrief(origin, a.workspaceId)).toEqual([])
   })
 
+  it('looks up current project rules by ID without binding it or changing the global input', async () => {
+    const a = create('Reports')
+    const b = create('Reports')
+    const host = seedCoordinatorTurn(dbh.db)
+    const turn = host.next('lookup', 'Check the saved rules.')
+    publications.recordInputTx(dbh.db, turn.sessionId, turn.sourceRef)
+    const list = createCoordinatorTools().find((tool) => tool.name === 'list_work')!
+    const lookup = (id: string) => list.execute(turn, { workspace_id: id }, new AbortController().signal)
+    const facts = readCoordinatorFacts(turn.sessionId, turn.sourceRef)
+    pa.updateProject(b.workspaceId, { expectedRevision: b.revision, instructions: 'Require approval.' })
+    const updated = pa.updateProject(a.workspaceId, { expectedRevision: a.revision, instructions: 'Record only.' })
+    const result = await lookup(a.workspaceId)
+    expect(result.isError).toBeFalsy()
+    expect(JSON.parse(result.output)).toMatchObject({
+      project: { workspace_id: a.workspaceId, revision: updated.revision, instructions: 'Record only.' }
+    })
+    expect(result.output).not.toContain('Require approval.')
+    expect(result.output).not.toContain(b.workspaceId)
+    expect(JSON.parse((await lookup(b.workspaceId)).output).project.instructions).toBe('Require approval.')
+    expect(listWorkTargets(turn).visible.project).toBeUndefined()
+    expect(readCoordinatorFacts(turn.sessionId, turn.sourceRef)).toEqual(facts)
+    expect(pa.resolveProject(a.workspaceId).binding).toBe('unbound')
+    expect(host.kick).not.toHaveBeenCalled()
+    pa.updateProject(a.workspaceId, { expectedRevision: updated.revision, state: 'paused' })
+    expect((await lookup(a.workspaceId)).isError).toBe(true)
+    expect((await lookup('not-a-project')).isError).toBe(true)
+  })
+
   it('keeps an admitted project selection on the global turn and never silently substitutes a different workspace', async () => {
     const a = create('Reports')
     const b = create('Reports')
@@ -327,6 +362,10 @@ describe('project scopes', () => {
     expect(JSON.stringify(facts)).not.toContain(b.workspaceId)
     await expect(dispatchWork(turn, { message: 'Prepare the report.', workspace_id: b.workspaceId })).rejects.toThrow()
     expect(() => readProjectBrief(turn, b.workspaceId)).toThrow()
+    const list = createCoordinatorTools().find((tool) => tool.name === 'list_work')!
+    const lookup = await list.execute(turn, { workspace_id: b.workspaceId }, new AbortController().signal)
+    expect(lookup.isError).toBe(true)
+    expect(lookup.output).not.toContain(b.workspaceId)
     const direct = await dispatchWork(turn, { message: 'Prepare the report.' })
     expect(sessions.getById(direct.sessionId).workspace.id).toBe(a.workspaceId)
     expect(pa.resolveProject(a.workspaceId).binding).toBe('unbound')

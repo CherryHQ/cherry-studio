@@ -126,6 +126,8 @@ export function listParentAssignments(origin: TrustedTurn) {
   })
 }
 
+export class InvalidReplyError extends Error {}
+
 export class AssignmentChoiceRequired extends Error {
   readonly code = 'AMBIGUOUS_TARGET'
   constructor(readonly choices: ReturnType<typeof listParentAssignments>) {
@@ -234,12 +236,11 @@ function reportTx(
   const kind = input.final ? 'final' : 'progress'
   const needsAttention = !input.final && input.needs_attention === true
   const message = input.message.trim()
-  if (
-    !message ||
-    input.final !== (input.outcome !== undefined) ||
-    (input.attachments?.length && (!origin || (input.outcome !== 'success' && input.outcome !== 'partial')))
-  )
-    unavailable()
+  if (!message) unavailable()
+  if (input.final !== (input.outcome !== undefined))
+    throw new InvalidReplyError('Include outcome for final=true. Omit outcome for a progress report.')
+  if (input.attachments?.length && (!origin || (input.outcome !== 'success' && input.outcome !== 'partial')))
+    throw new InvalidReplyError('Return attachments only with a final success or partial outcome.')
   const startId = work.deliveryId
   const fingerprint = createHash('sha256')
     .update(
@@ -347,7 +348,14 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply) {
     const match = input.assignment_id
       ? available.find(({ choice }) => choice.assignment_id === input.assignment_id)
       : available[0]
-    if (!match || match.status === 'accepted') unavailable()
+    if (match?.status === 'accepted')
+      throw new InvalidReplyError(
+        'This assignment has not started yet. Wait for its input. Do not poll or redirect the report.'
+      )
+    if (!match)
+      throw new InvalidReplyError(
+        'No eligible assignment. Use the assignment_id from list_work.assignments for this input. Do not repeat closed work.'
+      )
     if (
       !match.obligation.outcome &&
       pa.projectTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)?.mode === 'settle' &&

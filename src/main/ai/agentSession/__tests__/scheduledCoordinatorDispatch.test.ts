@@ -466,6 +466,7 @@ describe('scheduled coordinator work delivery', () => {
     await expect(dispatchWork(origin, { message: 'Verify risks.', target_session_id: 'existing' })).rejects.toThrow()
     await expect(dispatchWork(origin, { message: 'Verify risks.', workspace_id: workspaceId })).rejects.toThrow()
     expect(() => readProjectBrief(origin, workspaceId)).toThrow()
+    expect(() => listWorkTargets(origin, undefined, workspaceId)).toThrow()
     await expect(
       coordinateProject(origin, { project: workspaceId, message: instruction, acceptance: 'Verify risks.' })
     ).rejects.toThrow()
@@ -540,6 +541,8 @@ describe('scheduled coordinator work delivery', () => {
     const projects = listWorkTargets(origin).visible.workspaces
     expect(projects).toHaveLength(1)
     expect(() => readProjectBrief(origin, unrelated)).toThrow()
+    expect(() => listWorkTargets(origin, undefined, unrelated)).toThrow()
+    expect(listWorkTargets(origin, undefined, workspaceId).visible.project?.workspace_id).toBe(workspaceId)
     expect(mayDispatchScheduledWork(db, origin, 'coordinate_project')).toBe(true)
     const request = {
       project: workspaceId,

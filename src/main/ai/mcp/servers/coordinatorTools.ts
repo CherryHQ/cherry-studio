@@ -22,10 +22,16 @@ import {
   listCoordinatorPlans
 } from '@main/ai/agentSession/coordinatorPlans'
 import { declareUserText, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
-import { AssignmentChoiceRequired, AssignmentNotReady, replyToParent } from '@main/ai/agentSession/coordinatorReply'
+import {
+  AssignmentChoiceRequired,
+  AssignmentNotReady,
+  InvalidReplyError,
+  replyToParent
+} from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
 
 import { createCoordinatorHistoryTools, HistoryInputCorrection } from './coordinatorHistoryTools'
@@ -125,7 +131,11 @@ function toolFailure(error: unknown, input?: MaterialRequest) {
     const hints = new Set(error.fields.map((field) => planHints.get(field)).filter(Boolean))
     return { isError: true, output: [...hints].join(' ') || 'Check the plan fields and their allowed combinations.' }
   }
-  if (error instanceof DispatchInputCorrection || error instanceof HistoryInputCorrection)
+  if (
+    error instanceof DispatchInputCorrection ||
+    error instanceof HistoryInputCorrection ||
+    error instanceof InvalidReplyError
+  )
     return { isError: true, output: error.message }
   if (error instanceof AssignmentChoiceRequired)
     return { isError: true, output: JSON.stringify({ code: error.code, choices: error.choices }) }
@@ -464,12 +474,25 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ...createCoordinatorHistoryTools(tool),
     tool(
       'list_work',
-      'Find authorized work with its original item numbers, selected-input attachment references, result files and available targets. Reuse known IDs. Specify work_id to inspect one item and its latest progress. Never guess a recipient.',
-      z.strictObject({ input_id, work_id: id.optional() }),
-      (origin, args) =>
-        !args.input_id && (origin.sourceRefs?.length ?? 0) > 1
-          ? { requests: origin.sourceRefs }
-          : listWorkTargets(origin, args.work_id).visible
+      'Find authorized work, attachments and available targets. For saved project rules, find the active workspace here, then pass workspace_id to read project.instructions without delegating. Use work_id to inspect progress and the receipt. For a public result, receipt.delivered indicates whether delivery to the user is already recorded. Never guess a recipient.',
+      z.strictObject({
+        input_id,
+        work_id: id.optional(),
+        workspace_id: id
+          .optional()
+          .describe('Read this active project only. Omit on a receipt. Does not select a target for later actions.')
+      }),
+      (origin, args) => {
+        if (!args.input_id && (origin.sourceRefs?.length ?? 0) > 1) return { requests: origin.sourceRefs }
+        try {
+          return listWorkTargets(origin, args.work_id, args.workspace_id).visible
+        } catch (error) {
+          if (!args.workspace_id || !isDataApiNotFoundError(error)) throw error
+          throw new DispatchInputCorrection(
+            'Unavailable in this scope. To inspect a receipt, use its current input_id and work_id and omit workspace_id.'
+          )
+        }
+      }
     ),
     delegationTool(
       'dispatch_work',
@@ -482,7 +505,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     delegationTool(
       'coordinate_project',
-      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request text is included automatically. Each assignment requires title, workspace_id and acceptance. Include message for specific instructions.',
+      'Ask a project coordinator to manage related work and report back. Use for project decisions or coordination across work. For saved rules alone, use list_work with workspace_id. The current user request text is included automatically. Each assignment requires title, workspace_id and acceptance. Include message for specific instructions.',
       projectRequest,
       projectRequest.omit({ input_id: true }),
       resolveProject,
@@ -494,7 +517,9 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
       'Report to the assigning coordinator. Routine progress is recorded without waking the owner. Send one final outcome only after checking the result. Use list_work to disambiguate assignments.',
       z.strictObject({
         input_id,
-        assignment_id: id.optional(),
+        assignment_id: id
+          .optional()
+          .describe('Use list_work.assignments[].assignment_id when multiple assignments are open.'),
         message: z.string().trim().min(1),
         final: z.boolean(),
         needs_attention: z
@@ -504,7 +529,10 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
             'For non-final reports only. Request a decision or help now. Private schedules record progress without waking the owner.'
           ),
         end_turn: endTurn,
-        outcome: z.enum(['success', 'partial', 'failed', 'cancelled']).optional(),
+        outcome: z
+          .enum(['success', 'partial', 'failed', 'cancelled'])
+          .optional()
+          .describe('Required for a final report. Omit for progress.'),
         attachments: resultAttachments
       }),
       async (origin, args) => {
@@ -520,7 +548,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     tool(
       'send_to_user',
-      'Send user-visible text in Personal Assistant. Use answer for a response, progress for a durable update. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
+      'Send user-visible text in Personal Assistant. For a result on the original user input, set covered_delivery_ids. For its own receipt use that receipt as input_id. Use answer for a response, progress for a durable update. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
       z.strictObject({
         input_id,
         message: z.string().trim().min(1),
@@ -532,12 +560,26 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
           .max(MAX_WORK_ITEMS)
           .optional()
           .describe(
-            'List the delivery_id of each successful result this answer covers from the same request, even for one result. Include the current result when replying to a receipt.'
+            'On a user input, name every successful delivery_id this answer covers, even a single result. Replying to the current receipt alone needs no list. For a combined answer include the current result.'
           ),
         ...workVersion
       }),
       async (origin, args) => {
-        if (!origin.scheduledRun) return declareUserText(origin, args)
+        if (!origin.scheduledRun) {
+          try {
+            return declareUserText(origin, args)
+          } catch (error) {
+            if (!isDataApiNotFoundError(error)) throw error
+            if ((args.work_id === undefined) !== (args.expected_revision === undefined))
+              throw new DispatchInputCorrection('Supply work_id and expected_revision together or omit both.')
+            if (!args.covered_delivery_ids) throw error
+            if (args.kind && args.kind !== 'answer')
+              throw new DispatchInputCorrection('Only kind=answer can include covered_delivery_ids.')
+            throw new DispatchInputCorrection(
+              'Cannot verify covered_delivery_ids. Use distinct successful delivery_id values for the same request, including the current receipt. Check list_work with work_id before resending a result.'
+            )
+          }
+        }
         if (args.work_id || args.expected_revision || args.covered_delivery_ids)
           throw new DispatchInputCorrection('Use schedule_request_delivery for a scheduled result.')
         await requestPlanDelivery(origin, { message: args.message })
