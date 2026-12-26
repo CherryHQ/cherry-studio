@@ -609,10 +609,12 @@ export function ModelSelector(props: ModelSelectorProps) {
   const [searchText, setSearchText] = useState('')
   const deferredSearchText = useDeferredValue(searchText)
   const [focusedItemKey, _setFocusedItemKey] = useState('')
+  const focusedItemKeyRef = useRef('')
   const [hasActivatedLazyData, setHasActivatedLazyData] = useState(openProp === true && mountStrategy === 'lazy-keep')
   // 用 startTransition 包裹：滚动时虚拟列表内部可能已进入 layout lifecycle（flushSync），
   // 此时 onMouseEnter 同步 setState 会与之冲突，转为 transition 避免竞争。
   const setFocusedItemKey = useCallback((key: string) => {
+    focusedItemKeyRef.current = key
     startTransition(() => _setFocusedItemKey(key))
   }, [])
   const inputRef = useRef<HTMLInputElement>(null)
@@ -1206,7 +1208,8 @@ export function ModelSelector(props: ModelSelectorProps) {
     const row = target.closest<HTMLElement>('[data-model-selector-item-key]')
     if (!row || !container.contains(row)) return null
     const key = row.dataset.modelSelectorItemKey
-    return key && navigableItemsRef.current.some((item) => item.key === key) ? key : null
+    if (!key || key === focusedItemKeyRef.current) return null
+    return navigableItemsRef.current.some((item) => item.key === key) ? key : null
   }, [])
 
   const resolvePointerNavigableItem = useCallback((): ModelSelectorNavigableItem | null => {
@@ -1239,26 +1242,22 @@ export function ModelSelector(props: ModelSelectorProps) {
     currentTarget,
     target
   }) => {
-    lastPointerRef.current = { x: clientX, y: clientY }
-    if (isDraggingPinned) return
-    const pointer = programmaticScrollPointerRef.current
-    if (pointer === null) {
-      if (!isProgrammaticScrollRef.current && pendingProgrammaticScrollTopRef.current === null) return
-      cancelProgrammaticScroll()
-      if (isScrollingRef.current) {
-        shouldSyncPointerOnScrollIdleRef.current = true
-        return
-      }
-      const key = resolveTargetNavigableItemKey(currentTarget, target)
-      if (key) setFocusedItemKey(key)
+    if (isDraggingPinned) {
+      lastPointerRef.current = { x: clientX, y: clientY }
       return
     }
-    if (isSamePointerPoint(pointer, clientX, clientY)) return
+    const prevPointer = lastPointerRef.current
+    const suppressedPointer = programmaticScrollPointerRef.current
+    const hasProgrammaticGuard = isProgrammaticScrollRef.current || pendingProgrammaticScrollTopRef.current !== null
+    if (suppressedPointer !== null) {
+      if (isSamePointerPoint(suppressedPointer, clientX, clientY)) return
+    } else if (!hasProgrammaticGuard && isSamePointerPoint(prevPointer, clientX, clientY)) {
+      return
+    }
 
-    // Moving within the row revealed under the pointer won't trigger another mouseenter.
-    programmaticScrollPointerRef.current = null
+    lastPointerRef.current = { x: clientX, y: clientY }
+    if (suppressedPointer !== null || hasProgrammaticGuard) cancelProgrammaticScroll()
     if (isScrollingRef.current) {
-      cancelProgrammaticScroll()
       shouldSyncPointerOnScrollIdleRef.current = true
       return
     }
@@ -1294,6 +1293,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         endScroll()
         const pointerItem = resolvePointerNavigableItem()
         if (pointerItem) {
+          focusedItemKeyRef.current = pointerItem.key
           _setFocusedItemKey(pointerItem.key)
           handleSelectItem(pointerItem)
           return
@@ -1499,10 +1499,10 @@ export function ModelSelector(props: ModelSelectorProps) {
       const handleMouseEnter: MouseEventHandler<HTMLDivElement> = ({ clientX, clientY }) => {
         if (isDraggingPinned) return
         const hasCoords = clientX !== 0 || clientY !== 0
-        if (hasCoords) lastPointerRef.current = { x: clientX, y: clientY }
         const pointer = programmaticScrollPointerRef.current
         // Chromium may dispatch mouseenter under a stationary pointer even after scroll idle.
         if (pointer && (!hasCoords || isSamePointerPoint(pointer, clientX, clientY))) return
+        if (hasCoords) lastPointerRef.current = { x: clientX, y: clientY }
         if (isScrollingRef.current) {
           if (pointer !== null) {
             cancelProgrammaticScroll()
@@ -1513,7 +1513,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         if (pointer === null && (isProgrammaticScrollRef.current || pendingProgrammaticScrollTopRef.current !== null)) {
           return
         }
-        programmaticScrollPointerRef.current = null
+        if (pointer !== null) cancelProgrammaticScroll()
         setFocusedItemKey(item.key)
       }
 

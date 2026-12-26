@@ -868,3 +868,144 @@ it('keeps the selected model when stationary mouseenter hits another row before 
   fireEvent.keyDown(window, { key: 'Enter' })
   expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[25].model)
 })
+
+it('focuses and confirms a hovered row after intra-row movement following a delayed opening scroll', async () => {
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+    configurable: true,
+    value: function (this: HTMLElement, options: ScrollToOptions) {
+      if (this.scrollTop === (options.top ?? 0)) return
+      this.scrollTop = options.top ?? 0
+    }
+  })
+
+  const onSelect = vi.fn()
+  const view = (open: boolean) => (
+    <ModelSelector
+      open={open}
+      multiple={false}
+      value={items[25].model}
+      trigger={<button type="button">Choose model</button>}
+      onSelect={onSelect}
+    />
+  )
+  const { rerender } = render(view(false))
+  rerender(view(true))
+
+  const activeOption = () =>
+    document.getElementById(
+      document.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? ''
+    )
+  const viewport = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.dynamic-virtual-list')
+    expect(el).not.toBeNull()
+    expect(el!.scrollTop).toBeGreaterThan(700)
+    expect(activeOption()).toHaveTextContent('Model 25')
+    return el!
+  })
+
+  await act(() => vi.advanceTimersByTimeAsync(160))
+  fireEvent.scroll(viewport)
+
+  const otherRow = await waitFor(() => screen.getByText('Model 28'))
+  fireEvent.mouseEnter(otherRow, { clientX: 80, clientY: 120 })
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  // Subpixel jitter should not steal focus before real pointer movement.
+  fireEvent(otherRow, new MouseEvent('pointermove', { bubbles: true, clientX: 80.5, clientY: 120 }))
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  fireEvent(otherRow, new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 120 }))
+  expect(activeOption()).toHaveTextContent('Model 28')
+
+  fireEvent.keyDown(window, { key: 'Enter' })
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[28].model)
+})
+
+it('focuses and confirms a hovered row after intra-row movement following an opening scroll', async () => {
+  const onSelect = vi.fn()
+  const view = (open: boolean) => (
+    <ModelSelector
+      open={open}
+      multiple={false}
+      value={items[25].model}
+      trigger={<button type="button">Choose model</button>}
+      onSelect={onSelect}
+    />
+  )
+  const { rerender } = render(view(false))
+  rerender(view(true))
+
+  const activeOption = () =>
+    document.getElementById(
+      document.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? ''
+    )
+  await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.dynamic-virtual-list')
+    expect(el).not.toBeNull()
+    expect(el!.scrollTop).toBeGreaterThan(700)
+    expect(activeOption()).toHaveTextContent('Model 25')
+  })
+
+  const otherRow = screen.getByText('Model 28')
+  fireEvent.mouseEnter(otherRow, { clientX: 80, clientY: 120 })
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  // Subpixel jitter should not steal focus before real pointer movement.
+  fireEvent(otherRow, new MouseEvent('pointermove', { bubbles: true, clientX: 80.5, clientY: 120 }))
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  fireEvent(otherRow, new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 120 }))
+  expect(activeOption()).toHaveTextContent('Model 28')
+
+  fireEvent.keyDown(window, { key: 'Enter' })
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[28].model)
+})
+
+it('returns focus to the previously hovered row only after real intra-row movement following ArrowDown', async () => {
+  const onSelect = vi.fn()
+  render(
+    <ModelSelector
+      open
+      multiple={false}
+      value={items[0].model}
+      trigger={<button type="button">Choose model</button>}
+      onSelect={onSelect}
+    />
+  )
+
+  const activeOption = () =>
+    document.getElementById(
+      document.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? ''
+    )
+  const viewport = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.dynamic-virtual-list')
+    expect(el).not.toBeNull()
+    return el!
+  })
+  await act(() => vi.advanceTimersByTimeAsync(150))
+
+  const row1 = screen.getByText('Model 1')
+  fireEvent.mouseEnter(row1, { clientX: 80, clientY: 54 })
+  expect(activeOption()).toHaveTextContent('Model 1')
+
+  fireEvent.keyDown(window, { key: 'ArrowDown' })
+  await waitFor(() => expect(activeOption()).toHaveTextContent('Model 2'))
+  await act(() => vi.advanceTimersByTimeAsync(160))
+  expect(viewport.scrollTop).toBe(0)
+
+  // Subpixel jitter should keep the keyboard focus until the pointer actually moves.
+  fireEvent(row1, new MouseEvent('pointermove', { bubbles: true, clientX: 80.5, clientY: 54 }))
+  expect(activeOption()).toHaveTextContent('Model 2')
+
+  fireEvent(row1, new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 54 }))
+  expect(activeOption()).toHaveTextContent('Model 1')
+
+  fireEvent.keyDown(window, { key: 'Enter' })
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[1].model)
+})
