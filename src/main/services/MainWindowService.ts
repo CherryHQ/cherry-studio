@@ -531,15 +531,25 @@ export class MainWindowService extends BaseService {
   private setupWindowPresentation(main: BrowserWindow): void {
     const launch = this.initialLaunch
     this.initialLaunch = undefined
+    const contents = main.webContents
+    let throttlingEnabled = false
+    const enableBackgroundThrottling = () => {
+      if (throttlingEnabled || main.isDestroyed() || contents.isDestroyed()) return
+      throttlingEnabled = true
+      contents.setBackgroundThrottling(true)
+    }
+
     main.once('ready-to-show', () => {
-      main.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
+      contents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
     })
     if (!launch) {
-      main.once('ready-to-show', () => main.show())
+      main.once('ready-to-show', () => {
+        main.show()
+        enableBackgroundThrottling()
+      })
       return
     }
 
-    const contents = main.webContents
     let requested = launch === 'foreground'
     let drawable = false
     let presentation: 'hidden' | 'main' | 'error' = 'hidden'
@@ -570,6 +580,8 @@ export class MainWindowService extends BaseService {
       main.show()
     }
     const update = () => {
+      // Initial paint finished (including hidden tray launches), so Chromium can now throttle when occluded.
+      if (drawable && content === 'painted') enableBackgroundThrottling()
       if (!requested || presentation === 'error') return
       if (content === 'failed') {
         presentation = 'error'
