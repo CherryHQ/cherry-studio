@@ -732,6 +732,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
  * with, or readable by the renderer.
  */
 export type MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': Record<string, { fingerprint: string; checkedAt: number }>
   'skill.subscription.catalogs': Record<string, SkillSubscriptionSnapshot>
   // ZIP-derived contents only; installed state still comes from the skill library.
   'skill.marketplace.members': Record<string, MarketplaceSkillMember[]>
@@ -762,6 +763,7 @@ export type MainPersistCacheSchema = {
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': {},
   'skill.subscription.catalogs': {},
   'skill.marketplace.members': {},
   'browser.favicons': {},

@@ -41,6 +41,7 @@ import {
 import { McpOAuthClientProvider } from '../oauth/provider'
 import { oauthServerUrlHash } from '../oauth/storage'
 import { getBuiltinAutoInstallEnv } from '../servers/factory'
+import { connectWithStdioHint } from '../stdioLegacyHint'
 import { ClientMcpConnection } from './ClientMcpConnection'
 import type { McpConnection, McpConnectionEvents } from './McpConnection'
 
@@ -318,6 +319,7 @@ export async function createExternalMcpConnection({
   log,
   connectTimeoutMs,
   versionMode = 'auto',
+  stdioServerKey,
   oauthCoordinator = new McpOAuthCoordinator(),
   allowInteractiveAuthorization = true,
   authorizationWindowId,
@@ -330,6 +332,7 @@ export async function createExternalMcpConnection({
   log: ExternalMcpConnectionLog
   connectTimeoutMs: number
   versionMode?: 'auto' | 'legacy'
+  stdioServerKey?: string
   oauthCoordinator?: McpOAuthCoordinator
   allowInteractiveAuthorization?: boolean
   authorizationWindowId?: string
@@ -588,15 +591,29 @@ export async function createExternalMcpConnection({
 
   const connectWithOAuth = async (
     candidate: McpServerType | undefined,
-    versionMode: 'auto' | 'legacy'
+    versionMode: 'auto' | 'legacy',
+    usePrior = false
   ): Promise<{ connection: ClientMcpConnection; authenticated: boolean }> => {
     let connection = createClient(appVersion, events, versionMode)
     activeConnection = connection
     let transport = await createTransport(candidate)
+    const stdio = transport instanceof StdioClientTransport ? transport : undefined
+    const { signal } = initialAuthorization
+    // The SDK's disposable probe ignores the request signal, but observes close() on the session transport.
+    const stopProbe = () => void stdio?.close().catch(() => undefined)
     try {
+      if (stdio) {
+        signal.throwIfAborted()
+        signal.addEventListener('abort', stopProbe, { once: true })
+      }
       await authProvider.withAuthorizationFlow(() =>
-        connection.connect(transport, { timeout: connectTimeoutMs, signal: initialAuthorization.signal })
+        connection.connect(transport, {
+          timeout: connectTimeoutMs,
+          signal,
+          prior: usePrior ? { kind: 'legacy' } : undefined
+        })
       )
+      if (stdio) signal.throwIfAborted()
       return { connection, authenticated: false }
     } catch (error) {
       if (
@@ -621,7 +638,10 @@ export async function createExternalMcpConnection({
         }
       }
       await connection.close().catch(() => undefined)
+      if (stdio) signal.throwIfAborted()
       throw error
+    } finally {
+      if (stdio) signal.removeEventListener('abort', stopProbe)
     }
   }
 
@@ -631,7 +651,16 @@ export async function createExternalMcpConnection({
 
     for (const candidate of candidates) {
       try {
-        const { connection, authenticated } = await connectWithOAuth(candidate, versionMode)
+        const { connection, authenticated } =
+          stdioServerKey && !server.baseUrl && versionMode === 'auto'
+            ? await connectWithStdioHint(
+                server.id,
+                stdioServerKey,
+                appVersion,
+                initialAuthorization.signal,
+                (usePrior) => connectWithOAuth(candidate, versionMode, usePrior)
+              )
+            : await connectWithOAuth(candidate, versionMode)
         if (authenticated) log.info('Server authenticated', { era: connection.era })
         else log.info('Server connected', { era: connection.era, serverVersion: connection.serverVersion })
         return finishConnection(connection)
