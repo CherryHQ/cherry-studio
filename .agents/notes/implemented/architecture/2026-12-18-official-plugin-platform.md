@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-18-official-plugin-platform.zh.md)
 
+[External plugin UI](../../proposed/architecture/2026-12-27-plugin-ui-surfaces.md) proposes replacing the external React entry and renderer linking described below. The proposal leaves server trust, distribution and installation decisions in place.
+
 ## Problem
 
 GitHub currently ships through the [server bootstrap](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [window bootstrap](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts). Moving only its files outside the application loses its trusted module identity, styles and checkout path. Treating a downloaded manifest as a built-in would let an ordinary import request execution privileges.
