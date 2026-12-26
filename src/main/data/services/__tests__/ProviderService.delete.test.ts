@@ -11,10 +11,12 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pinTable } from '@data/db/schemas/pin'
+import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { pinService } from '@data/services/PinService'
@@ -472,5 +474,51 @@ describe('ProviderService.delete — preset protection boundary', () => {
 
   it('throws notFound when the provider row does not exist (no silent zero-row delete)', async () => {
     expect(() => providerService.delete('does-not-exist')).toThrow(/not found/i)
+  })
+
+  it('clears the saved compression model preference atomically and syncs PreferenceService when deleting its provider', async () => {
+    const [openaiWorkOrderKey, gpt4oOrderKey] = generateOrderKeySequence(2)
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'openai-work',
+      presetProviderId: 'openai',
+      name: 'OpenAI Work',
+      orderKey: openaiWorkOrderKey
+    })
+    const targetModelId = createUniqueModelId('openai-work', 'gpt-4o')
+    await dbh.db.insert(userModelTable).values({
+      id: targetModelId,
+      providerId: 'openai-work',
+      modelId: 'gpt-4o',
+      name: 'GPT-4o',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: gpt4oOrderKey
+    })
+    await dbh.db.insert(preferenceTable).values({
+      scope: 'default',
+      key: 'chat.context_settings.compress.model_id',
+      value: targetModelId
+    })
+
+    const syncCommittedValue = vi.fn().mockResolvedValue(undefined)
+    const prefService = application.get('PreferenceService') as {
+      syncCommittedValue?: typeof syncCommittedValue
+    }
+    const prevSyncCommittedValue = prefService.syncCommittedValue
+    prefService.syncCommittedValue = syncCommittedValue
+    try {
+      providerService.delete('openai-work')
+    } finally {
+      prefService.syncCommittedValue = prevSyncCommittedValue
+    }
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(eq(preferenceTable.key, 'chat.context_settings.compress.model_id'))
+      .get()
+    expect(row?.value).toBeNull()
+    expect(syncCommittedValue).toHaveBeenCalledTimes(1)
+    expect(syncCommittedValue).toHaveBeenCalledWith('chat.context_settings.compress.model_id', null)
   })
 })

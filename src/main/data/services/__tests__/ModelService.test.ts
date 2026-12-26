@@ -2607,22 +2607,23 @@ describe('ModelService — deleting the saved compression model', () => {
     ['delete', () => modelService.delete('openai', 'gpt-4o')],
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
-  ])('%s clears chat.context_settings.compress.model_id atomically when it matches the deleted model', async (_, deleteModel) => {
-    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
-    await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
-    await dbh.db
-      .insert(preferenceTable)
-      .values({ scope: 'default', key: compressModelPrefKey, value: modelId })
+  ])(
+    '%s clears chat.context_settings.compress.model_id atomically when it matches the deleted model',
+    async (_, deleteModel) => {
+      await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+      await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
+      await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: modelId })
 
-    deleteModel()
+      deleteModel()
 
-    const row = dbh.db
-      .select({ value: preferenceTable.value })
-      .from(preferenceTable)
-      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
-      .get()
-    expect(row?.value).toBeNull()
-  })
+      const row = dbh.db
+        .select({ value: preferenceTable.value })
+        .from(preferenceTable)
+        .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+        .get()
+      expect(row?.value).toBeNull()
+    }
+  )
 
   it('leaves chat.context_settings.compress.model_id untouched when deleting a different model', async () => {
     const otherModelId = createUniqueModelId('openai', 'gpt-5')
@@ -2633,9 +2634,7 @@ describe('ModelService — deleting the saved compression model', () => {
         modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
         modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
       ])
-    await dbh.db
-      .insert(preferenceTable)
-      .values({ scope: 'default', key: compressModelPrefKey, value: otherModelId })
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: otherModelId })
 
     modelService.delete('openai', 'gpt-4o')
 
@@ -2656,9 +2655,7 @@ describe('ModelService — deleting the saved compression model', () => {
         modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
         modelRow('openai', 'gpt-4o ', { id: paddedModelId, name: 'GPT-4o padded' })
       ])
-    await dbh.db
-      .insert(preferenceTable)
-      .values({ scope: 'default', key: compressModelPrefKey, value: paddedModelId })
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: paddedModelId })
 
     modelService.delete('openai', 'gpt-4o')
 

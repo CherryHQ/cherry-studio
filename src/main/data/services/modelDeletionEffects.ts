@@ -97,13 +97,11 @@ export function notifyModelsDeleted(
   if (uniqueModelIds.length === 0) return
   if (options?.clearedCompressModelPreference) {
     const preferenceService = application.get('PreferenceService')
-    void Promise.resolve(preferenceService.syncCommittedValue?.(COMPRESS_MODEL_PREFERENCE_KEY, null)).catch(
-      (error) => {
-        logger.warn('Failed to sync cleared compression model preference after model deletion', {
-          error: error instanceof Error ? error.message : String(error)
-        })
-      }
-    )
+    void Promise.resolve(preferenceService.syncCommittedValue?.(COMPRESS_MODEL_PREFERENCE_KEY, null)).catch((error) => {
+      logger.warn('Failed to sync cleared compression model preference after model deletion', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+    })
   }
   const uniqueSessionIds = [...new Set(sessionIds)]
   notifyDataApiDataChange([

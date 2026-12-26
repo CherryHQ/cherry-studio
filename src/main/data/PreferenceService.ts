@@ -441,7 +441,7 @@ export class PreferenceService extends BaseService {
    */
   public async syncCommittedValue<K extends UnifiedPreferenceKeyType>(
     key: K,
-    value: UnifiedPreferenceValueType<K>
+    value: UnifiedPreferenceType[K]
   ): Promise<void> {
     const route = this.resolveKey(key)
     if (route.store !== 'preference') return
