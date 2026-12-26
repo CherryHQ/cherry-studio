@@ -6438,6 +6438,7 @@
   "settings.mcp.managedByPluginDescription": "Setările de conexiune sunt gestionate de pluginul „{{pluginId}}”. Dezinstalează-l sau actualizează-l din setările Pluginuri.",
   "settings.mcp.managedByPluginTitle": "Gestionat de plugin",
   "settings.mcp.marketplaces": "Piețe",
+  "settings.mcp.more.allmcps": "Director servere MCP AllMCPs",
   "settings.mcp.more.awesome": "Listă curatoriată servere MCP",
   "settings.mcp.more.composio": "Instrumente dezvoltare MCP Composio",
   "settings.mcp.more.glama": "Director servere MCP Glama",

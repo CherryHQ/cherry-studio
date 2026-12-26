@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "Connection settings are managed by plugin \"{{pluginId}}\". Uninstall or update it from Plugins settings.",
   "settings.mcp.managedByPluginTitle": "Managed by plugin",
   "settings.mcp.marketplaces": "Marketplaces",
+  "settings.mcp.more.allmcps": "AllMCPs MCP Server Directory",
   "settings.mcp.more.awesome": "Curated MCP Server List",
   "settings.mcp.more.composio": "Composio MCP Development Tools",
   "settings.mcp.more.glama": "Glama MCP Server Directory",

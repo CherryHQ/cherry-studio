@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "連線設定由外掛「{{pluginId}}」管理，請至外掛設定中解除安裝或更新。",
   "settings.mcp.managedByPluginTitle": "由外掛託管",
   "settings.mcp.marketplaces": "市場",
+  "settings.mcp.more.allmcps": "AllMCPs MCP 伺服器目錄",
   "settings.mcp.more.awesome": "精選的 MCP 伺服器清單",
   "settings.mcp.more.composio": "Composio MCP 開發工具",
   "settings.mcp.more.glama": "Glama MCP 伺服器目錄",

@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "Les paramètres de connexion sont gérés par le plugin « {{pluginId}} ». Désinstallez-le ou mettez-le à jour depuis les paramètres des Plugins.",
   "settings.mcp.managedByPluginTitle": "Géré par un plugin",
   "settings.mcp.marketplaces": "Places de marché",
+  "settings.mcp.more.allmcps": "Répertoire des serveurs MCP AllMCPs",
   "settings.mcp.more.awesome": "Liste sélectionnée de serveurs MCP",
   "settings.mcp.more.composio": "Outils de développement Composio MCP",
   "settings.mcp.more.glama": "Répertoire des serveurs MCP Glama",

@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "连接设置由插件“{{pluginId}}”管理，请在插件设置中卸载或更新。",
   "settings.mcp.managedByPluginTitle": "由插件托管",
   "settings.mcp.marketplaces": "市场",
+  "settings.mcp.more.allmcps": "AllMCPs MCP 服务器目录",
   "settings.mcp.more.awesome": "精选的 MCP 服务器列表",
   "settings.mcp.more.composio": "Composio MCP 开发工具",
   "settings.mcp.more.glama": "Glama MCP 服务器目录",

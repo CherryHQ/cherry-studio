@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "As definições de ligação são geridas pelo plugin \"{{pluginId}}\". Desinstale ou atualize-o nas definições de Plugins.",
   "settings.mcp.managedByPluginTitle": "Gerido por plugin",
   "settings.mcp.marketplaces": "Mercados",
+  "settings.mcp.more.allmcps": "Diretório de servidores MCP AllMCPs",
   "settings.mcp.more.awesome": "Lista selecionada de servidores MCP",
   "settings.mcp.more.composio": "Ferramentas de desenvolvimento MCP Composio",
   "settings.mcp.more.glama": "Pasta de servidores MCP Glama",

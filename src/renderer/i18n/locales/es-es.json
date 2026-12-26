@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "La configuración de conexión está gestionada por el complemento \"{{pluginId}}\". Desinstálalo o actualízalo desde los ajustes de Complementos.",
   "settings.mcp.managedByPluginTitle": "Gestionado por un complemento",
   "settings.mcp.marketplaces": "Mercados",
+  "settings.mcp.more.allmcps": "Catálogo de servidores MCP de AllMCPs",
   "settings.mcp.more.awesome": "Lista seleccionada de servidores MCP",
   "settings.mcp.more.composio": "Herramienta de desarrollo Composio MCP",
   "settings.mcp.more.glama": "Catálogo de servidores MCP de Glama",

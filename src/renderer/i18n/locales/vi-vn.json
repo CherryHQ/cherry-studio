@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "Cấu hình kết nối do plugin \"{{pluginId}}\" quản lý. Hãy gỡ cài đặt hoặc cập nhật từ phần cài đặt Plugin.",
   "settings.mcp.managedByPluginTitle": "Do plugin quản lý",
   "settings.mcp.marketplaces": "Thị trường",
+  "settings.mcp.more.allmcps": "Danh mục Máy chủ MCP AllMCPs",
   "settings.mcp.more.awesome": "Danh sách máy chủ MCP được chọn lọc",
   "settings.mcp.more.composio": "Công cụ phát triển MCP Composio",
   "settings.mcp.more.glama": "Danh mục Máy chủ MCP Glama",

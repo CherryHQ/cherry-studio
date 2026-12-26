@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "Bağlantı ayarları \"{{pluginId}}\" eklentisi tarafından yönetiliyor. Eklentiler ayarlarından kaldırın veya güncelleyin.",
   "settings.mcp.managedByPluginTitle": "Eklenti tarafından yönetiliyor",
   "settings.mcp.marketplaces": "Pazar Yerleri",
+  "settings.mcp.more.allmcps": "AllMCPs MCP Sunucusu Dizini",
   "settings.mcp.more.awesome": "Seçilmiş MCP Sunucusu Listesi",
   "settings.mcp.more.composio": "Composio MCP Geliştirme Araçları",
   "settings.mcp.more.glama": "Glama MCP Sunucusu Dizini",

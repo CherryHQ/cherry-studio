@@ -6433,6 +6433,7 @@
   "settings.mcp.managedByPluginDescription": "การตั้งค่าการเชื่อมต่อถูกจัดการโดยปลั๊กอิน \"{{pluginId}}\" ถอนการติดตั้งหรืออัปเดตได้จากการตั้งค่าปลั๊กอิน",
   "settings.mcp.managedByPluginTitle": "จัดการโดยปลั๊กอิน",
   "settings.mcp.marketplaces": "ตลาด",
+  "settings.mcp.more.allmcps": "ไดเรกทอรี MCP Server ของ AllMCPs",
   "settings.mcp.more.awesome": "รายการ MCP Server ที่คัดสรรมา",
   "settings.mcp.more.composio": "เครื่องมือพัฒนา MCP ของ Composio",
   "settings.mcp.more.glama": "ไดเรกทอรี MCP Server ของ Glama",
