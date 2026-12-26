@@ -2,10 +2,9 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { ToolResultEntry } from '@earendil-works/pi-durable'
 import { expect, it } from 'vitest'
 
-import { harnessContract } from '@cherrystudio/agent-behavior/testing'
-
 import { pages } from '../src/behavior/history'
 import { openDurableHarness } from './behaviorHarness'
+import { harnessContract } from './contract/cases'
 
 const cases = [
   'a fork answers each call of its fork point with the placeholder result',

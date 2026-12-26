@@ -13,6 +13,8 @@ import { isMcpContentBlock } from '@shared/utils/mcp'
 export type ToolType = 'mcp' | 'builtin' | 'provider'
 
 export type ToolMetadata = {
+  connector?: string
+  title?: string
   description?: string
   name?: string
   serverId?: string
@@ -39,6 +41,7 @@ export function extractOutputMetadata(output: unknown): { response: unknown; met
   if ('content' in output || metadata) {
     const normalizedMeta: ToolMetadata | undefined = metadata
       ? {
+          title: typeof metadata.title === 'string' ? metadata.title : undefined,
           description: typeof metadata.description === 'string' ? metadata.description : undefined,
           name: typeof metadata.name === 'string' ? metadata.name : undefined,
           serverId: typeof metadata.serverId === 'string' ? metadata.serverId : undefined,

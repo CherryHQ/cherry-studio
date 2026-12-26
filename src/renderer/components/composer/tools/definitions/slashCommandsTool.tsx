@@ -154,9 +154,13 @@ const slashCommandsTool = defineTool({
               : undefined)
           const name = cmd.command.replace(/^\//, '')
           const skillToken = cmd.skill ? createComposerSkillCommandToken(cmd.command, cmd.description) : undefined
-          const label =
-            skillToken?.label ??
-            (isGoal ? t('agent.input.goal_mode.title') : presentation ? t(presentation.title, name) : name)
+          const label = skillToken
+            ? cmd.command
+            : isGoal
+              ? t('agent.input.goal_mode.title')
+              : presentation
+                ? t(presentation.title, name)
+                : name
           const Icon = skillToken ? ToolCase : (presentation?.icon ?? (isGoal ? Target : Command))
 
           return {
@@ -171,6 +175,7 @@ const slashCommandsTool = defineTool({
               slashCommandsLabel,
               cmd.command,
               ...(name === label ? [] : [name]),
+              ...(skillToken && skillToken.label !== name ? [skillToken.label] : []),
               ...(descriptionKey ? getQuickPanelSearchAliases(t, descriptionKey) : [])
             ],
             icon: <Icon size={16} />,

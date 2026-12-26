@@ -1,3 +1,4 @@
+import { createInstance } from 'i18next'
 import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -6,7 +7,7 @@ import { readCachedCherryCallMeta, readCachedCherryMeta } from '../cherryMetaCac
 import { normalizeToolOutput } from '../normalizeToolOutput'
 import { getCanonicalCoreDisplayToolName, projectToolCall } from '../projectToolCall'
 import { MAX_PARTIAL_JSON_LENGTH, parsePartialToolInput, truncateToolText } from '../textBudget'
-import { getToolCallErrorText, isToolCallError, settleToolCallView } from '../toolCallView'
+import { getToolCallErrorText, isToolCallError, settleToolCallView, toolDisplayTitle } from '../toolCallView'
 
 function makeToolPart(overrides: Record<string, unknown>): CherryMessagePart {
   return {
@@ -21,6 +22,28 @@ function makeToolPart(overrides: Record<string, unknown>): CherryMessagePart {
 }
 
 describe('projectToolCall', () => {
+  it('localizes built-in MCP calls without relabeling external tools with the same name', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'zh-CN',
+      keySeparator: false,
+      resources: { 'zh-CN': { translation: { 'agent.tools.builtin.kb_list.label': '浏览知识库' } } }
+    })
+    const call = (serverId: string) =>
+      projectToolCall(
+        makeToolPart({
+          toolName: 'mcp__' + serverId + '__kb_list',
+          callProviderMetadata: {
+            cherry: { tool: { type: 'mcp', serverId, name: 'kb_list', title: 'Browse library' } }
+          }
+        })
+      )!.identity
+    const builtin = call('cherry_tools')
+    expect(toolDisplayTitle(builtin, i18n.t)).toBe('浏览知识库')
+    expect(builtin.mcp?.toolName).toBe('kb_list')
+    expect(toolDisplayTitle(call('external'), i18n.t)).toBe('Browse library')
+  })
+
   it('returns null for non-tool parts or missing toolCallId without fallbackId', () => {
     expect(projectToolCall({ type: 'text', text: 'hi' })).toBeNull()
     expect(projectToolCall(makeToolPart({ toolCallId: '' }))).toBeNull()
@@ -33,6 +56,13 @@ describe('projectToolCall', () => {
     const second = projectToolCall(part, 'p1')
     expect(first).toBe(second)
     expect(projectToolCall(part, 'p2')).not.toBe(first)
+  })
+
+  it('distinguishes Pi executions that reuse a tool call ID across tasks', () => {
+    const execution = (toolTaskId: string) =>
+      projectToolCall(makeToolPart({ toolCallId: 'bash', callProviderMetadata: { pi: { toolTaskId } } }))!.identity
+    expect(execution('first')).toMatchObject({ toolCallId: 'bash', toolTaskId: 'first' })
+    expect(execution('second')).toMatchObject({ toolCallId: 'bash', toolTaskId: 'second' })
   })
 
   it('keeps wireName separate from canonical displayName and preserves parentToolCallId + mcp identity', () => {
@@ -319,5 +349,67 @@ describe('normalizeToolOutput & textBudget', () => {
     expect(parsePartialToolInput('x'.repeat(MAX_PARTIAL_JSON_LENGTH + 1))).toBeUndefined()
     expect(truncateToolText('abcdef', 3)).toEqual({ text: 'abc', truncated: true, originalLength: 6 })
     expect(truncateToolText('abc', 10)).toEqual({ text: 'abc', truncated: false, originalLength: 3 })
+  })
+})
+
+describe('plan result failures', () => {
+  describe.each(['TaskUpdate', 'UpdateAlias'])('%s', (toolName) => {
+    it.each([
+      { success: false, taskId: '1', updatedFields: [], error: 'Task unavailable' },
+      { success: false, content: 'Task unavailable' },
+      { success: false, content: [{ type: 'text', text: 'Task unavailable' }] },
+      { success: false, content: undefined, error: 'Task unavailable' },
+      { success: false, metadata: { type: 'provider' }, error: 'Task unavailable' }
+    ])('recognizes unsuccessful results %j', (output) => {
+      const part = makeToolPart({
+        toolName,
+        output,
+        ...(toolName === 'UpdateAlias' && {
+          callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'update' } } }
+        })
+      })
+      expect(projectToolCall(part)?.execution).toMatchObject({ phase: 'error', errorText: 'Task unavailable' })
+    })
+  })
+  it('prefers a successful TaskUpdate result over stale canonical output', () => {
+    const part = makeToolPart({
+      toolName: 'TaskUpdate',
+      output: { success: true, metadata: { type: 'provider' } },
+      callProviderMetadata: {
+        cherry: { canonicalTool: { kind: 'task_control', action: 'update', output: { success: false } } }
+      }
+    })
+    expect(projectToolCall(part)?.execution.phase).toBe('done')
+  })
+  it.each([
+    { isError: true, content: 'Cannot save' },
+    { isError: true, content: undefined, error: 'Cannot save' }
+  ])('preserves explicit TodoWrite errors when unwrapping $content', (output) => {
+    expect(projectToolCall(makeToolPart({ toolName: 'TodoWrite', output }))?.execution).toMatchObject({
+      phase: 'error',
+      errorText: 'Cannot save'
+    })
+  })
+  it('keeps deferred failures expandable', () => {
+    const output = { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: 'call-1' } }
+    const part = makeToolPart({
+      toolName: 'TodoWrite',
+      output,
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'todo_write', todos: [], status: 'failed' } } }
+    })
+    expect(projectToolCall(part)?.execution).toMatchObject({
+      phase: 'error',
+      output: { storage: 'deferred', ref: output }
+    })
+  })
+  it.each([
+    ['Read', { success: false }],
+    ['Read', { success: false, content: 'Not found' }],
+    ['TaskUpdate', { success: true, content: 'Updated task #1' }],
+    ['TaskUpdate', { success: true, status: 'failed' }],
+    ['TodoWrite', { error: 'note' }],
+    ['TaskList', 'failed']
+  ])('keeps normal %s results successful', (toolName, output) => {
+    expect(projectToolCall(makeToolPart({ toolName, output }))?.execution.phase).toBe('done')
   })
 })

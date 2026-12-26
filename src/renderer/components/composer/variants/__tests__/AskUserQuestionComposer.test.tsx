@@ -4,10 +4,14 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { TabRouteActiveContext, TabRouteReadyContext } from '@renderer/hooks/tab'
 import { toast } from '@renderer/services/toast'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import AskUserQuestionComposer, { type AskUserQuestionComposerRequest } from '../AskUserQuestionComposer'
+import AskUserQuestionComposer, {
+  type AskUserQuestionComposerRequest,
+  createAskUserQuestionComposerOverride
+} from '../AskUserQuestionComposer'
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
@@ -195,7 +199,9 @@ describe('AskUserQuestionComposer', () => {
       }
     }
     render(<AskUserQuestionComposer request={request} onRespond={onRespond} />)
-    expect(screen.getByText('Configure task')).toBeInTheDocument()
+    expect(screen.queryByText('Configure task')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pi')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /local_agents.elicitation_yes/ }))
     expect(onRespond).not.toHaveBeenCalled()
     expect(screen.getByText('Enabled *')).toBeInTheDocument()
@@ -236,6 +242,102 @@ describe('AskUserQuestionComposer', () => {
     )
   })
 
+  it('keeps paired elicitation choice and _other input on one page without redundant preamble copy', async () => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn()
+    const request = makeRequest([
+      {
+        id: 'q0',
+        question: 'Route link style?',
+        header: 'Route link style?',
+        options: [
+          { id: 'relative', label: 'Relative' },
+          { id: 'absolute', label: 'Absolute' }
+        ],
+        multiSelect: false
+      },
+      {
+        id: 'q1',
+        question: 'Included directories?',
+        header: 'Included directories?',
+        options: [
+          { id: 'docs', label: 'docs' },
+          { id: 'guides', label: 'guides' }
+        ],
+        multiSelect: true
+      }
+    ])
+    request.input.elicitation = {
+      agentName: 'Antigravity ACP Server',
+      message: 'The agent has 2 questions.',
+      schema: {
+        type: 'object',
+        properties: {
+          q0: {
+            type: 'string',
+            title: 'Route link style?',
+            oneOf: [
+              { const: 'relative', title: 'Relative' },
+              { const: 'absolute', title: 'Absolute' }
+            ]
+          },
+          q0_other: {
+            type: 'string',
+            title: 'Other',
+            description: 'Optional free-form answer to: Route link style?'
+          },
+          q1: {
+            type: 'array',
+            title: 'Included directories?',
+            items: {
+              anyOf: [
+                { const: 'docs', title: 'docs' },
+                { const: 'guides', title: 'guides' }
+              ]
+            }
+          },
+          q1_other: {
+            type: 'string',
+            title: 'Other',
+            description: 'Optional free-form answer to: Included directories?'
+          }
+        }
+      }
+    }
+
+    render(<AskUserQuestionComposer request={request} onRespond={onRespond} />)
+
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(screen.queryByText('Antigravity ACP Server')).not.toBeInTheDocument()
+    expect(screen.queryByText('The agent has 2 questions.')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Relative/ })).toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox'), 'Use root-relative paths')
+    await user.click(screen.getAllByRole('button', { name: 'Next' })[0])
+
+    expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /docs/ }))
+    await user.type(screen.getByRole('textbox'), 'Also README')
+    await user.click(screen.getAllByRole('button', { name: 'Submit' }).at(-1)!)
+
+    expect(onRespond).toHaveBeenCalledWith(
+      expect.objectContaining({
+        approved: true,
+        updatedInput: expect.objectContaining({
+          answers: {
+            q0: 'Use root-relative paths',
+            q1: 'docs'
+          },
+          elicitationContent: {
+            q0_other: 'Use root-relative paths',
+            q1: ['docs'],
+            q1_other: 'Also README'
+          }
+        })
+      })
+    )
+  })
+
   // Unsubmitted answers are cached per approval id, so the harness must not leak
   // one test's draft into the next one.
   beforeEach(() => {
@@ -261,6 +363,97 @@ describe('AskUserQuestionComposer', () => {
       within(winston).getByText((_, element) => element?.textContent === description && element.children.length === 0)
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Pino$/ })).toBeInTheDocument()
+  })
+
+  it('advances the pending question with a numbered shortcut from the focused conversation tab', async () => {
+    const user = userEvent.setup()
+    const override = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    const { unmount } = render(
+      <>
+        <button type="button">Question conversation</button>
+        {override.render({})}
+      </>
+    )
+    const tab = screen.getByRole('button', { name: 'Question conversation' })
+    await user.click(tab)
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+    await user.keyboard('{Alt>}[Digit2]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+    expect(tab).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(screen.getByRole('button', { name: /Pino/, pressed: true })).toBeVisible()
+
+    await user.click(screen.getByRole('textbox'))
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+
+    const option = screen.getByRole('button', { name: /Winston/ })
+    option.focus()
+    fireEvent.keyDown(option, { altKey: true, code: 'Digit1', isComposing: true })
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+
+    unmount()
+    expect(fireEvent.keyDown(document.body, { altKey: true, code: 'Digit1' })).toBe(true)
+  })
+
+  it('leaves textboxes and other decisions alone and consumes only matching numbers', () => {
+    const override = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    render(
+      <>
+        <div role="textbox" aria-label="Editor" />
+        <div data-composer-decision="">
+          <button type="button">Other decision</button>
+        </div>
+        {override.render({})}
+      </>
+    )
+    const shortcut = { altKey: true, code: 'Digit1' }
+    expect(fireEvent.keyDown(screen.getByText('Other decision'), shortcut)).toBe(true)
+    expect(fireEvent.keyDown(screen.getByRole('textbox', { name: 'Editor' }), shortcut)).toBe(true)
+    expect(fireEvent.keyDown(document.body, { ...shortcut, code: 'Digit9' })).toBe(true)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(false)
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+  })
+
+  it('routes numbers to the focused delegated question without answering the main question', () => {
+    const main = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    const delegated = vi.fn()
+    render(
+      <>
+        {main.render({})}
+        <AskUserQuestionComposer
+          request={makeRequest([{ ...questions[0], question: 'Delegated', options: [{ label: 'Local' }] }])}
+          onRespond={delegated}
+        />
+      </>
+    )
+    const local = screen.getByRole('button', { name: /Local/ })
+    local.focus()
+    fireEvent.keyDown(local, { altKey: true, code: 'Digit2' })
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+    fireEvent.keyDown(local, { altKey: true, code: 'Digit1' })
+    expect(delegated).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+  })
+
+  it('waits for an active and ready conversation before handling numbers', () => {
+    const main = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    const view = (active: boolean, ready: boolean) => (
+      <TabRouteActiveContext value={active}>
+        <TabRouteReadyContext value={ready}>{main.render({})}</TabRouteReadyContext>
+      </TabRouteActiveContext>
+    )
+    const { rerender } = render(view(false, true))
+    const shortcut = { altKey: true, code: 'Digit1' }
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(view(true, false))
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(view(true, true))
+    fireEvent.keyDown(document.body, shortcut)
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
   })
 
   it('keeps Space and Enter toggling a multi-select option without submitting', async () => {
@@ -292,29 +485,15 @@ describe('AskUserQuestionComposer', () => {
     )
   })
 
-  it('bounds the complete panel to the stage and lets only the option list shrink', () => {
-    const stage = document.createElement('div')
-    stage.setAttribute('data-composer-stage', '')
-    Object.defineProperty(stage, 'clientHeight', { value: 512, configurable: true })
-    document.body.appendChild(stage)
-    render(<AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />, { container: stage })
-
-    const headingRow = screen.getByRole('heading', { name: 'Choose logger' }).parentElement!
-    const card = headingRow.parentElement!
-    const list = screen.getByRole('button', { name: /Winston/ }).parentElement!
-    const answerRow = screen.getByRole('button', { name: 'Skip' }).parentElement!
-
-    // The complete-panel bound must leave the heading and growing answer outside the shrinking
-    // list; when those fixed regions exhaust the budget, the panel scrolls and the list keeps
-    // a readable floor instead of collapsing.
-    expect(card.style.maxHeight).toBe('512px')
-    expect(card).toHaveClass('flex', 'min-h-0', 'flex-col', 'overflow-y-auto', 'overscroll-contain')
-    expect(card).not.toHaveClass('overflow-hidden')
-    expect(list).toHaveClass('min-h-24', 'flex-auto', 'overflow-y-auto')
-    expect(list).not.toHaveClass('min-h-0')
-    expect(list).not.toHaveClass('max-h-[50vh]')
-    expect(headingRow).toHaveClass('shrink-0')
-    expect(answerRow).toHaveClass('shrink-0')
+  it('keeps the answer available when collapsing the question and restores the question', () => {
+    render(<AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />)
+    const field = screen.getByRole('textbox')
+    fireEvent.change(field, { target: { value: 'keep this answer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.collapse' }))
+    expect(screen.queryByRole('heading', { name: 'Choose logger' })).toBeNull()
+    expect(field).toHaveValue('keep this answer')
+    fireEvent.click(screen.getByRole('button', { name: 'common.expand' }))
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
   })
 
   it('subtracts the root computed padding from the stage height budget', () => {
@@ -333,7 +512,9 @@ describe('AskUserQuestionComposer', () => {
       root.style.paddingBottom = '18px'
       fireEvent.resize(window)
 
-      const card = screen.getByRole('heading', { name: 'Choose logger' }).parentElement!.parentElement!
+      const card = screen
+        .getByRole('heading', { name: 'Choose logger' })
+        .closest<HTMLElement>('[data-composer-decision]')!
       // Root padding shares the stage budget with the card, keeping the heading inside the stage.
       expect(card.style.maxHeight).toBe('494px')
     } finally {
@@ -341,11 +522,13 @@ describe('AskUserQuestionComposer', () => {
     }
   })
 
-  it('leaves the panel unbounded when there is no measurable stage', () => {
+  it('limits the panel to the viewport when there is no measurable stage', () => {
     render(<AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />)
 
-    const card = screen.getByRole('heading', { name: 'Choose logger' }).parentElement!.parentElement!
-    expect(card.style.maxHeight).toBe('')
+    const card = screen
+      .getByRole('heading', { name: 'Choose logger' })
+      .closest<HTMLElement>('[data-composer-decision]')!
+    expect(card.style.maxHeight).toBe('75vh')
   })
 
   it('auto advances after option selection and submits a custom input as an answer option', async () => {

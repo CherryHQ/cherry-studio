@@ -2,6 +2,7 @@ import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { CompactThread, OperationResult } from '@cherrystudio/agent-runtime'
+import type { AcpLaunch, AcpModelSelection, AcpModelSelectionContext } from '@cherrystudio/agent-runtime-acp/profile'
 import {
   type AcpBackgroundTask,
   type AcpHarnessAdapter,
@@ -97,7 +98,8 @@ function isBackgroundCapableAntigravityTool(update: { readonly kind?: unknown; r
 }
 
 type TranscriptLineEvent =
-  | { type: 'SYSTEM_MESSAGE'; finishedTaskIds: string[] }
+  | { type: 'SYSTEM_MESSAGE'; finishedTaskIds: string[]; clearAll?: boolean }
+  | { type: 'BACKGROUND_TASKS_CLEARED' }
   | { type: 'PLANNER_RESPONSE'; done: boolean }
   | { type: 'BACKGROUND_TASK_STARTED'; taskId: string; description?: string; outputFile?: string }
 
@@ -123,21 +125,34 @@ function parseTranscriptWakeLine(line: string): TranscriptLineEvent | undefined 
   const record = parsed as Record<string, unknown>
   if (record.type === 'SYSTEM_MESSAGE') {
     const content = typeof record.content === 'string' ? record.content : ''
+    const clearAll = /All your subagents and background tasks have been stopped/i.test(content)
     const finishedTaskIds: string[] = []
-    const idMatch = /Task id "([^"]+)" finished/.exec(content)
+    const idMatch = /Task id "([^"]+)" (?:finished|was cancel(?:l)?ed|failed|stopped|timed out|exited)\b/i.exec(content)
     if (idMatch?.[1]) finishedTaskIds.push(idMatch[1])
-    if (finishedTaskIds.length === 0 && content.includes('finished with result:')) {
+    if (
+      finishedTaskIds.length === 0 &&
+      /(?:finished|was cancel(?:l)?ed|failed|stopped|timed out|exited) with result:/i.test(content)
+    ) {
       const senderMatch = /\bsender=([^\s\r\n]+)/.exec(content)
-      if (senderMatch?.[1]) finishedTaskIds.push(senderMatch[1])
+      if (senderMatch?.[1] && senderMatch[1] !== 'system') finishedTaskIds.push(senderMatch[1])
     }
-    return { type: 'SYSTEM_MESSAGE', finishedTaskIds }
+    return { type: 'SYSTEM_MESSAGE', finishedTaskIds, ...(clearAll && { clearAll: true }) }
   }
   if (record.type === 'GENERIC') {
     const content = typeof record.content === 'string' ? record.content : ''
-    const idMatch = /Tool is running as a background task with task id:\s*([^\s\r\n]+)/.exec(content)
+    if (
+      /^(?:Created At:[^\r\n]*\r?\n)?(?:Completed At:[^\r\n]*\r?\n)?No background tasks are currently running\./.test(
+        content
+      )
+    ) {
+      return { type: 'BACKGROUND_TASKS_CLEARED' }
+    }
+    if (record.status !== undefined && record.status !== 'RUNNING') return undefined
+    const idMatch =
+      /^(?:Created At:[^\r\n]*\r?\n)?Tool is running as a background task with task id:\s*([^\s\r\n]+)/.exec(content)
     if (!idMatch?.[1]) return undefined
-    const descMatch = /Task Description:\s*([^\r\n]+)/.exec(content)
-    const logMatch = /Task logs are available at:\s*(file:\/\/[^\s\r\n]+)/.exec(content)
+    const descMatch = /^Task Description:\s*([^\r\n]+)/m.exec(content)
+    const logMatch = /^Task logs are available at:\s*(file:\/\/[^\s\r\n]+)/m.exec(content)
     return {
       type: 'BACKGROUND_TASK_STARTED',
       taskId: idMatch[1],
@@ -215,6 +230,7 @@ export function createAntigravityAdapter(
     typeof options === 'function' ? { readCheckpoint: options } : (options ?? {})
   return {
     ...antigravityPermissions,
+    denialFollowUp: true,
     hostMutations: 'disabled',
     projectToolCall: projectAntigravityToolCall,
     bind({ agent, agentInfo, sessionId, emitUpdate, nativeTurn, backgroundTasks }) {
@@ -247,6 +263,12 @@ export function createAntigravityAdapter(
         }
         return candidates.length === 1 ? candidates[0][0] : undefined
       }
+      const clearAllBackgroundTasks = () => {
+        for (const task of activeBackgroundTasks.values()) {
+          if (task.toolCallId) activeCommandTools.delete(task.toolCallId)
+        }
+        activeBackgroundTasks.clear()
+      }
       const ensureWakeTranscriptWatcher = () => {
         if (
           stopWatchingWakeTranscript ||
@@ -267,12 +289,18 @@ export function createAntigravityAdapter(
                 description: parsed.description ?? parsed.taskId,
                 ...(parsed.outputFile && { outputFile: parsed.outputFile })
               })
+            } else if (parsed.type === 'BACKGROUND_TASKS_CLEARED') {
+              clearAllBackgroundTasks()
             } else if (parsed.type === 'SYSTEM_MESSAGE') {
-              sawWakeSystemMessage = true
-              for (const taskId of parsed.finishedTaskIds) {
-                const removed = activeBackgroundTasks.get(taskId)
-                if (removed?.toolCallId) activeCommandTools.delete(removed.toolCallId)
-                activeBackgroundTasks.delete(taskId)
+              if (parsed.clearAll) {
+                clearAllBackgroundTasks()
+              } else {
+                sawWakeSystemMessage = true
+                for (const taskId of parsed.finishedTaskIds) {
+                  const removed = activeBackgroundTasks.get(taskId)
+                  if (removed?.toolCallId) activeCommandTools.delete(removed.toolCallId)
+                  activeBackgroundTasks.delete(taskId)
+                }
               }
             } else if (parsed.type === 'PLANNER_RESPONSE' && parsed.done && sawWakeSystemMessage) {
               sawWakeSystemMessage = false
@@ -382,7 +410,11 @@ export function createAntigravityAdapter(
             if (update.status === 'completed') {
               const targetId = pendingKillTasks.get(update.toolCallId)
               pendingKillTasks.delete(update.toolCallId)
-              if (targetId && activeBackgroundTasks.delete(targetId)) flushBackgroundTasks()
+              if (targetId) {
+                const removed = activeBackgroundTasks.get(targetId)
+                if (removed?.toolCallId) activeCommandTools.delete(removed.toolCallId)
+                if (activeBackgroundTasks.delete(targetId)) flushBackgroundTasks()
+              }
             } else if (update.status === 'failed') {
               pendingKillTasks.delete(update.toolCallId)
             }
@@ -425,5 +457,15 @@ export function createAntigravityAdapter(
 
 export const antigravityPreset = {
   id: antigravityCli.id,
-  protocol: createAntigravityAdapter()
+  protocol: createAntigravityAdapter(),
+  selectModel(
+    configured: string | undefined,
+    launch: AcpLaunch,
+    context?: AcpModelSelectionContext
+  ): AcpModelSelection {
+    if (context?.unsupported && !context.required) return {}
+    return { model: configured ?? launch.nativeModel }
+  }
 }
+
+export { readAntigravitySubscriptionUsage } from './accountUsage'

@@ -26,13 +26,16 @@ export async function startAgentSessionRun(input: {
   userParts: CherryMessagePart[]
   listeners: StreamListener[]
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   /** Explicit override from a bound channel, scoped to this headless turn. */
   permissionModeOverride?: AgentPermissionMode
   /** Recipients authorized only for this run; [] deliberately disables notify. */
   trustedNotifyChannels?: readonly NotifyChannel[]
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   requireIdle?: { expectedAgentId: string }
   /** Synchronously assert admission after preparation, inside the message-write transaction. */
-  beforePersist?: () => void
+  beforePersist?: (tx?: DbOrTx) => void
   /** Commit caller-owned durable admission alongside the reserved messages, before activation. */
   onPersist?: (tx: DbOrTx, messages: { assistantMessageId: string; userMessageId: string }) => void
 }): Promise<StartAgentSessionRunResult> {
@@ -59,7 +62,7 @@ export async function startAgentSessionRun(input: {
     if (input.requireIdle) {
       if (
         manager.hasLiveStream(topicId) ||
-        application.get('AgentSessionRuntimeService').isSessionBusy(input.sessionId)
+        application.get('AgentSessionRuntimeService').getSessionBusyState(input.sessionId, { scope: 'foreground' }).busy
       ) {
         result = { mode: 'not-started', reason: 'busy' }
         return
@@ -91,6 +94,9 @@ export async function startAgentSessionRun(input: {
         },
         {
           trustedNotifyChannels: input.trustedNotifyChannels,
+          ...(input.wakeupKind ? { wakeupKind: input.wakeupKind } : {}),
+          ...(input.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+          ...(input.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
           ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
         },
         {

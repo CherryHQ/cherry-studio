@@ -1,3 +1,5 @@
+import { clampSurrogateBoundary } from '@shared/utils/text'
+
 /**
  * Reads a human-readable error message from a failed `Response`.
  *
@@ -17,6 +19,6 @@ export async function readErrorMessage(response: Response, fallback?: string): P
     const parsed = JSON.parse(text) as { error?: { message?: string }; message?: string }
     return parsed.error?.message || parsed.message || fallbackMessage
   } catch {
-    return text.slice(0, 300) || fallbackMessage
+    return text.slice(0, clampSurrogateBoundary(text, 300)) || fallbackMessage
   }
 }

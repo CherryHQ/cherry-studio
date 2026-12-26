@@ -19,6 +19,11 @@ describe('resolveProviderIconRef', () => {
 })
 
 describe('resolveModelIconRef — pattern boundaries (#10, #11, #12)', () => {
+  it('resolves MiniCPM release IDs and display names to the same model mark', () => {
+    expect(resolveModelIconRef('minicpm5-15b-a2.5b-q4_k_m')?.key).toBe('minicpm')
+    expect(resolveModelIconRef('MiniCPM5 15B A2.5B')?.key).toBe('minicpm')
+  })
+
   it('sensenova is not preempted by the broader nova pattern (#10)', () => {
     expect(resolveModelIconRef('sensenova-v6')?.key).toBe('sensenova')
     expect(resolveModelIconRef('nova-pro')?.key).toBe('nova')
@@ -104,6 +109,14 @@ describe('vendor-pattern parity with VENDOR_PATTERNS (icon routing drift)', () =
     // guard: not matched inside another word
     expect(resolveModelToProviderIconRef('mano3')?.key).not.toBe('openai')
   })
+
+  it('Liquid lfm-* and lfm2.5-* ids route to the Liquid provider icon', () => {
+    expect(resolveModelToProviderIconRef('lfm-40b')?.key).toBe('liquid')
+    expect(resolveModelToProviderIconRef('lfm2.5-1.2b-q4_k_m')?.key).toBe('liquid')
+    expect(resolveIconRef('LFM2.5-1.2B-Instruct', 'local-llm')).toEqual(
+      expect.objectContaining({ kind: 'provider', key: 'liquid' })
+    )
+  })
 })
 
 describe('resolveIconRef — full fallback chain', () => {
@@ -117,6 +130,8 @@ describe('resolveIconRef — full fallback chain', () => {
 // New OpenAI model IDs must resolve to their own artwork instead of an older family fallback.
 describe('latest OpenAI model artwork', () => {
   it.each([
+    ['gpt-6.3-astra', 'gpt-6-3-astra'],
+    ['gpt-6-astra', 'gpt-6-astra'],
     ['gpt-6.2-astra', 'gpt-6-2-astra'],
     ['gpt-6.2-sol', 'gpt-6-2-sol'],
     ['gpt-6.1-sol', 'gpt-6-1-sol'],
@@ -141,5 +156,45 @@ describe('latest OpenAI model artwork', () => {
     for (const id of [modelId, modelId.replaceAll('.', '-'), `openai/${modelId}`]) {
       expect(resolveIconRef(id, 'openai')).toEqual(expect.objectContaining({ kind: 'model', key }))
     }
+  })
+})
+
+describe('GPT-6 model icon boundaries', () => {
+  it.each([
+    ['openai/gpt-6-3-astra', 'gpt-6-3-astra'],
+    ['openai/gpt-6.3-astra:free', 'gpt-6-3-astra'],
+    ['gpt-6-3-astra-healthcare', 'gpt-6-3-astra'],
+    ['gpt-6.2-astra-pro', 'gpt-6-2-astra'],
+    ['gpt-6-astra-pro', 'gpt-6-astra']
+  ])('keeps dedicated artwork for %s', (id, key) => {
+    expect(resolveModelIconRef(id)).toMatchObject({ kind: 'model', key })
+  })
+
+  it.each([
+    'gpt-6.3-astral',
+    'gpt-6-3-astral',
+    'openai/gpt-6.3-astral',
+    'gpt-6.3-astral-mini',
+    'gpt-6.3-astra2',
+    'gpt-6.2-astral',
+    'gpt-6.2-solstice',
+    'gpt-6.1-solstice',
+    'gpt-6.1-terrain',
+    'gpt-6-astral',
+    'gpt-6-solstice',
+    'gpt-6-lunar',
+    'gpt-6-cyberpunk'
+  ])('falls back to generic OpenAI artwork for %s', (id) => {
+    expect(resolveModelIconRef(id)).toBeUndefined()
+    expect(resolveIconRef(id, 'custom-openai')).toMatchObject({ kind: 'provider', key: 'openai' })
+  })
+
+  it.each(['gpt-6-solar', 'gpt-6.1-solar', 'gpt-6.2-solar'])('does not treat %s as GPT-6 Sol', (id) => {
+    expect(resolveModelIconRef(id)).not.toEqual(expect.objectContaining({ key: expect.stringMatching(/^gpt-6/) }))
+  })
+
+  it('rejects an embedded GPT-6 ID without a leading separator', () => {
+    expect(resolveModelIconRef('mygpt-6.3-astra')).toBeUndefined()
+    expect(resolveIconRef('mygpt-6.3-astra', 'custom-openai')).toBeUndefined()
   })
 })

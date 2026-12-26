@@ -20,6 +20,10 @@ import type { appRequestSchemas } from '@shared/ipc/schemas/app'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
+  'app.quit_confirmation.ack': async ({ requestId }, { senderId }) =>
+    application.get('RuntimeQuitConfirmationService').acknowledgePrompt(requestId, senderId),
+  'app.quit_confirmation.respond': async ({ requestId, decision }, { senderId }) =>
+    application.get('RuntimeQuitConfirmationService').respondPrompt(requestId, decision, senderId),
   'app.edition.get': async () => desktopRegionService.getEdition(),
   'app.mobile.get_android_download_url': async () => getAndroidDownloadUrl(await regionService.getCountry()),
   'app.get_info': async () => ({

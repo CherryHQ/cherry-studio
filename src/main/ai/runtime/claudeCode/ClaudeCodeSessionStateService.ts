@@ -95,6 +95,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
       return existing
     }
     const snapshot = await createClaudeAgentToolPolicySnapshot(agent, options)
+    snapshot.permissionModePending = 'startup'
     this.toolPolicySnapshots.set(sessionId, snapshot)
     return snapshot
   }

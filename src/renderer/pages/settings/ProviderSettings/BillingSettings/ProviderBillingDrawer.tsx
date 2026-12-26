@@ -64,7 +64,7 @@ export default function ProviderBillingDrawer({ provider, onClose }: { provider:
     setDraftValue(custom)
   }
   const [saving, setSaving] = useState(false)
-  const parsed = ProviderBillingSchema.safeParse(draft)
+  const parsed = ProviderBillingSchema.safeParse(editedDraft ?? { ...draft, periods: billing.periods })
   const errors: Record<string, string> = {}
   const errorMessages = {
     overlap: t('settings.provider.billing.overlap'),

@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -15,17 +16,20 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
-import { createSkillsServer } from '@main/ai/mcp/servers/skills'
+import { registerSkillMarketplace } from '@main/ai/mcp/servers/skills'
 import { SkillInstaller } from '@main/ai/skills/SkillInstaller'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { PluginError } from '@main/utils/markdownParser'
 import * as remoteFetch from '@main/utils/remoteFetch'
 import type * as ShellEnvModule from '@main/utils/shellEnv'
 import { SkillImportError } from '@main/utils/skillErrors'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 import { marketplaceSkillNamespace } from '@shared/utils/cherrySkillMarketplace'
 
@@ -112,13 +116,9 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') {
         return {
-          stopServer: vi.fn().mockResolvedValue(undefined),
-          removeServer: vi.fn().mockResolvedValue(undefined),
-          cleanupRemovedServer: vi.fn().mockResolvedValue(undefined)
+          reconcilePluginServers: vi.fn().mockResolvedValue(undefined),
+          removePluginServers: (_id: string, commit: () => Promise<unknown>) => commit()
         }
-      }
-      if (name === 'McpCatalogService') {
-        return { clearSharedToolsCache: vi.fn(), refreshTools: vi.fn().mockResolvedValue(undefined) }
       }
       if (name === 'IpcApiService') return { broadcast: vi.fn() }
       if (name === 'CacheService') {
@@ -133,7 +133,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         return {
           get: (key: string) => {
             if (key === 'agent.skills.external_export.enabled') return false
-            if (key === 'feature.plugins.disabled_ids') return []
+
             return undefined
           },
           set: vi.fn()
@@ -238,7 +238,11 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
           return { tempDir: fetchedRoot, skillDir, sourceUrl: rawUrl }
         })
 
-        const client = await connectMcpTestClient(() => createSkillsServer(AGENT_ID))
+        const client = await connectMcpTestClient(() => {
+          const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+          registerSkillMarketplace(server, AGENT_ID)
+          return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS)
+        })
         const install = () =>
           client.callTool({ name: 'install_skill', arguments: { install_source: `github:${rawUrl}` } })
         try {
@@ -252,8 +256,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
 
           const result = scenario === 'fresh' ? first : await install()
           expect(result.isError).toBeFalsy()
-          const [row] = await dbh.db.select().from(agentGlobalSkillTable)
-          expect(row).toMatchObject({ id: skill.id, isEnabled: scenario !== 'skill disabled' })
+          expect(pluginComponentService.getByTarget('skill', skill.id)?.enabled).toBe(scenario !== 'skill disabled')
           expect(pluginInstallationService.getById(pluginId)?.installState).toBe(
             scenario === 'plugin disabled' ? 'installed-disabled' : 'installed-enabled'
           )
@@ -596,17 +599,54 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(page.items[0]).not.toHaveProperty('longDescription')
 
       servePackage({ 'one/SKILL.md': '---\nname: one\n---\n# One', 'two/SKILL.md': '---\nname: two\n---\n# Two' })
-      const detail = await getMarketplaceSkill(itemId, true)
+      const detail = await manager.getMarketplaceSkillDetail(itemId)
       expect(detail.membersKnown).toBe(true)
       expect(detail.members).toEqual([
         { path: 'one', name: 'one' },
         { path: 'two', name: 'two' }
       ])
       expect(dbh.db.select().from(agentGlobalSkillTable).all()).toEqual([])
-      expect((await getMarketplaceSkill(itemId, true)).members).toEqual(detail.members)
+      expect((await manager.getMarketplaceSkillDetail(itemId)).members).toEqual(detail.members)
 
       vi.mocked(net.fetch).mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 429 }))
       await expect(getMarketplaceSkill(itemId)).rejects.toThrow('CherryIN HTTP 429')
+    })
+
+    it('discards the previous revision when a collection changes between preview and install', async () => {
+      servePackage({ 'old/SKILL.md': '---\nname: old\n---\n# Old' })
+      await manager.getMarketplaceSkillDetail(itemId)
+      const updated = servePackage({ 'new/SKILL.md': '---\nname: new\n---\n# New' })
+      updated.version = '2.0'
+      const result = await manager.installMarketplaceSkill(itemId, ['new'])
+      expect(result.installed.map((s) => s.name)).toEqual(['new'])
+      expect(remoteFetch.fetchRemoteFile).toHaveBeenCalledTimes(2)
+    })
+
+    it('reuses the preview for a selection and preserves earlier members on the next install', async () => {
+      servePackage({
+        'one/SKILL.md': '---\nname: one\ndescription: First tool\n---\n# One',
+        'two/SKILL.md': '---\nname: two\n---\n# Two'
+      })
+      const detail = await manager.getMarketplaceSkillDetail(itemId)
+      expect(detail.members[0]).toMatchObject({ path: 'one', description: 'First tool' })
+      const pending = manager.installMarketplaceSkill(itemId, ['two'])
+      await expect(manager.installMarketplaceSkill(itemId, ['one'])).rejects.toThrow(/selection/)
+      const first = await pending
+      expect(first.installed.map((s) => s.name)).toEqual(['two'])
+      expect(first.members).toHaveLength(2)
+      expect(remoteFetch.fetchRemoteFile).toHaveBeenCalledOnce()
+      await expect(manager.installMarketplaceSkill(itemId, ['unknown'])).rejects.toThrow(/selection/)
+      const folder = skillService.getInstalledSkillDirectory(first.installed[0])
+      await fs.promises.writeFile(path.join(folder, 'notes.txt'), 'keep')
+      const second = await manager.installMarketplaceSkill(itemId, ['one'])
+      expect(
+        await fs.promises.readFile(
+          path.join(skillService.getInstalledSkillDirectory(second.alreadyInstalled[0]), 'notes.txt'),
+          'utf8'
+        )
+      ).toBe('keep')
+      expect(second.installed.map((s) => s.name)).toEqual(['one'])
+      expect(second.alreadyInstalled.map((s) => s.id)).toEqual([first.installed[0].id])
     })
 
     it('installs a root descriptor via PluginManagerService without enabling agents', async () => {
@@ -653,7 +693,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
           return {
             get: (key: string) => {
               if (key === 'agent.skills.external_export.enabled') return true
-              if (key === 'feature.plugins.disabled_ids') return []
+
               return undefined
             },
             set: vi.fn()
@@ -699,10 +739,13 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       })
 
       await expect(
-        manager.installPackageDirect({ kind: 'local_dir', target: v2Dir }, { pluginIdOverride: 'relocate-tools' })
+        manager.installPackageDirect(
+          { kind: 'local_dir', target: v2Dir },
+          { pluginIdOverride: 'relocate-tools', allowUpgrade: true }
+        )
       ).rejects.toThrow(/simulated tx failure after disk swap/)
 
-      // backupDir must already be restored to pkgDir before relinkPluginSkillsMirrors runs,
+      // backupDir must already be restored to pkgDir before relinkPluginSkillMirrors runs,
       // leaving both Claude and external export mirrors pointing to valid restored v1 files.
       expect(fs.readFileSync(claudeMirror, 'utf8')).toContain('# v1')
       expect(fs.readFileSync(externalMirror, 'utf8')).toContain('# v1')
@@ -894,6 +937,54 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       const secondZip = await installSubscriptionSkill(manager, zipDetail)
       expect(secondZip.installed).toEqual([])
       expect(secondZip.alreadyInstalled).toHaveLength(2)
+
+      const claudePluginDetail: MarketplaceSkillDetail = {
+        ...ghDetail,
+        id: 'claude-plugin-entry',
+        name: { en: 'code-review', zh: null },
+        isCollection: true,
+        membersKnown: true,
+        members: [{ path: '', name: 'code-review' }],
+        subscription: {
+          sourceId: 'claude-mkt',
+          kind: 'github',
+          url: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        }
+      }
+      const installDirectSpy = vi.spyOn(manager, 'installPackageDirect').mockResolvedValueOnce({
+        id: 'code-review-plugin',
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'remote',
+        display: { displayName: 'code-review' },
+        skills: [{ id: 'review', name: 'review', relativeDir: 'skills/review' }],
+        mcpServers: [],
+        diagnostics: []
+      })
+      const projectedSkill = {
+        id: 'projected-review-1',
+        name: 'review',
+        source: 'plugin' as const,
+        sourcePluginId: 'code-review-plugin',
+        sourcePluginSkillPath: 'skills/review',
+        sourceUrl: claudePluginDetail.subscription!.url
+      } as Awaited<ReturnType<typeof skillService.list>>[number]
+      vi.spyOn(skillService, 'list').mockResolvedValueOnce([projectedSkill])
+
+      const claudeResult = await installSubscriptionSkill(manager, claudePluginDetail)
+      expect(installDirectSpy).toHaveBeenCalledWith(
+        {
+          kind: 'url',
+          target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        },
+        { allowUpgrade: false, initialMcpEnabled: false }
+      )
+      expect(claudeResult.failed).toEqual([])
+      expect(claudeResult.installed).toEqual([projectedSkill])
+      expect(claudeResult.members).toEqual([{ path: 'skills/review', name: 'review' }])
     })
   })
 })

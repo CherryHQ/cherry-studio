@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     'chat.narrow_mode.resizable': false,
     'chat.message.thought.auto_collapse': true,
     'chat.message.keep_intermediate_text': false,
+    'chat.message.expand_live_process': false,
     'chat.message.user_content.default_expanded': false,
     'chat.message.multi_model.style': 'horizontal',
     'chat.message.math.single_dollar': true,
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => ({
     'chat.input.paste_long_text_threshold': 1500,
     'chat.message.render_as_markdown': false,
     'chat.message.show_outline': false,
+    'chat.message.show_header': true,
     'chat.message.scroll_to_bottom_on_send': true,
     'chat.code.show_line_numbers': false,
     'chat.code.collapsible': false,
@@ -66,6 +68,8 @@ vi.mock('@data/hooks/usePreference', () => ({
   ]
 }))
 
+vi.mock('../MessageStylePreview', () => ({ default: () => null }))
+
 vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
 }))
@@ -84,7 +88,7 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const { InputNumber } = await importOriginal<typeof CherryStudioUi>()
+  const { InputNumber, SegmentedControl } = await importOriginal<typeof CherryStudioUi>()
   type SelectProps = { value?: string; onValueChange?: (value: string) => void }
   const SelectContext = createContext<SelectProps>({})
 
@@ -92,6 +96,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     CustomTag: ({ children }: PropsWithChildren) => <span>{children}</span>,
     Divider: ({ className }: { className?: string }) => <hr className={className} />,
     InputNumber,
+    SegmentedControl,
     Flex: ({ children, className }: PropsWithChildren<{ className?: string }>) => (
       <div className={className}>{children}</div>
     ),
@@ -107,10 +112,14 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </button>
       )
     },
-    SelectTrigger: ({ children, 'aria-label': ariaLabel }: PropsWithChildren<{ 'aria-label'?: string }>) => {
+    SelectTrigger: ({
+      children,
+      disabled,
+      'aria-label': ariaLabel
+    }: PropsWithChildren<{ disabled?: boolean; 'aria-label'?: string }>) => {
       const { value } = use(SelectContext)
       return (
-        <button type="button" aria-label={ariaLabel} data-value={value}>
+        <button type="button" disabled={disabled} aria-label={ariaLabel} data-value={value}>
           {children}
         </button>
       )
@@ -150,12 +159,19 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.input.context_usage_format'] = getDefaultValue('chat.input.context_usage_format')
     mocks.preferenceValues['chat.message.scroll_to_bottom_on_send'] = true
     mocks.preferenceValues['chat.message.font_size'] = 14
+    mocks.preferenceValues['chat.message.style'] = 'plain'
+    mocks.preferenceValues['chat.message.show_header'] = true
     mocks.preferenceValues['chat.narrow_mode'] = true
     mocks.preferenceValues['chat.narrow_mode.resizable'] = false
     mocks.preferenceValues['chat.message.user_content.default_expanded'] = false
     mocks.preferenceValues['chat.input.paste_long_text_as_file'] = false
     mocks.preferenceValues['chat.input.paste_long_text_threshold'] = 1500
     mocks.preferenceValues['chat.message.keep_intermediate_text'] = false
+    mocks.preferenceValues['chat.message.expand_live_process'] = false
+    mocks.preferenceValues['chat.code.fancy_block'] = true
+    mocks.preferenceValues['chat.code.html_artifact.default_view'] = getDefaultValue(
+      'chat.code.html_artifact.default_view'
+    )
     mocks.loadThemeNames.mockClear()
     mocks.setPreference.mockClear()
   })
@@ -176,6 +192,20 @@ describe('ChatPreferenceSections', () => {
     const autoItems = screen.getAllByText('chat.settings.code_theme.cherry_default')
     expect(autoItems.map((item) => item.getAttribute('data-value'))).toEqual(['auto', 'auto'])
     expect(screen.queryByText('auto')).toBeNull()
+  })
+
+  it('retains the HTML view after remount and disables it when fancy blocks are off', async () => {
+    const user = userEvent.setup()
+    const name = 'chat.settings.html_artifact_default_view.label'
+    const view = render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.code.html_artifact.default_view', 'code')
+    view.unmount()
+    mocks.preferenceValues['chat.code.fancy_block'] = false
+    render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'code')
+    expect(screen.getByRole('button', { name })).toBeDisabled()
   })
 
   it('defaults to compact context usage and reads the saved exact format after remounting', async () => {
@@ -296,6 +326,34 @@ describe('ChatPreferenceSections', () => {
     await user.click(toggle)
 
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.keep_intermediate_text', true)
+  })
+
+  it('lets the user toggle expanding live process steps from message settings', async () => {
+    const user = userEvent.setup()
+    render(<ChatPreferenceSections />)
+
+    const toggle = screen.getByRole('button', { name: 'settings.messages.expand_live_process.label' })
+    expect(toggle).toHaveAttribute('data-checked', 'false')
+    await user.click(toggle)
+
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.expand_live_process', true)
+  })
+
+  it('lets the user hide message headers only in bubble style and keeps the choice', async () => {
+    const user = userEvent.setup()
+    mocks.preferenceValues['chat.message.style'] = 'bubble'
+    const { rerender } = render(<ChatPreferenceSections />)
+
+    const toggle = screen.getByRole('button', { name: 'settings.messages.show_header.label' })
+    expect(toggle).toHaveAttribute('data-checked', 'true')
+    await user.click(toggle)
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.show_header', false)
+
+    await user.click(screen.getByRole('radio', { name: 'message.message.style.plain' }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.style', 'plain')
+    rerender(<ChatPreferenceSections />)
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAttribute('data-checked', 'false')
   })
 
   it('syncs the font-size slider draft when the preference changes externally', async () => {

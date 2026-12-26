@@ -1,14 +1,15 @@
+import { Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Spinner } from '@cherrystudio/ui'
-import Link from '@renderer/components/chat/messages/markdown/Link'
-import Favicon from '@renderer/components/icons/FallbackFavicon'
 import { webSearchInputSchema, type WebSearchOutputItem, webSearchOutputSchema } from '@shared/ai/builtinTools'
 
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { DEFAULT_TOOL_TEXT_BUDGET, truncateToolText } from '../model/textBudget'
 import { getToolCallRawOutput, isToolCallActive, isToolCallError, type ToolCallView } from '../model/toolCallView'
+import { WebProviderMark } from '../shared/ProviderMark'
 import { useToolCallPreview } from '../useToolCallPreview'
+import { SourceLink } from '../webSearch/SourceLink'
+import { sourceUrl } from './sourceUrl'
 
 const MAX_LOOSE_WEB_SEARCH_ITEMS = 50
 
@@ -16,21 +17,12 @@ interface NormalizedWebSearchItem {
   id: string | number
   url: string
   title: string
+  snippet?: string
 }
 
 interface ExtractedWebSearchDisplay {
   items: readonly NormalizedWebSearchItem[] | null
   fallbackText?: string
-}
-
-/** Split a result URL into the favicon hostname (keeps `www.`) and the display domain (drops it). */
-function parseResultUrl(url: string): { hostname: string; domain: string } {
-  try {
-    const hostname = new URL(url).hostname
-    return { hostname, domain: hostname.replace(/^www\./, '') }
-  } catch {
-    return { hostname: '', domain: url }
-  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -85,7 +77,8 @@ function extractLooseWebSearchItems(candidate: unknown): readonly NormalizedWebS
     const url = entry.url.trim()
     const rawId = typeof entry.id === 'string' || typeof entry.id === 'number' ? entry.id : `${url}#${idx}`
     const title = typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : url
-    items.push({ id: rawId, url, title })
+    const snippet = entry.snippet ?? entry.content
+    items.push({ id: rawId, url, title, snippet: typeof snippet === 'string' ? snippet : undefined })
   }
   return items.length > 0 ? items : null
 }
@@ -112,7 +105,8 @@ function extractWebSearchDisplay(view: ToolCallView, rawOutput: unknown): Extrac
       items: outputParse.data.map((item: WebSearchOutputItem) => ({
         id: item.id,
         url: item.url,
-        title: item.title || item.url
+        title: item.title || item.url,
+        snippet: item.content
       }))
     }
   }
@@ -158,32 +152,13 @@ const MessageWebSearchToolLabel = ({
         ? t('message.websearch.fetch_empty')
         : t('message.websearch.fetch_complete', { count: display.items.length })
 
-  if (isToolCallError(view)) {
-    return (
-      <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5">
-        <span className="min-w-0 truncate">{query}</span>
-        <span className="shrink-0 text-danger">{t('message.tools.error')}</span>
-      </span>
-    )
-  }
-
-  if (isToolCallActive(view)) {
-    return (
-      <Spinner
-        text={
-          <span className="flex min-w-0 items-center gap-1 py-0.5 text-[13px] leading-5">
-            {t('message.searching')}
-            <span className="min-w-0 truncate">{query}</span>
-          </span>
-        }
-      />
-    )
-  }
-
+  const error = isToolCallError(view)
+  const status = error ? t('message.tools.error') : isToolCallActive(view) ? t('message.searching') : resultText
   return (
-    <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5 transition-colors duration-150 group-hover/tool:text-foreground">
-      <span className="min-w-0 truncate">{query || resultText}</span>
-      {query && <span className="shrink-0 text-foreground-tertiary">{resultText}</span>}
+    <span className="flex min-w-0 items-center gap-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground">
+      <WebProviderMark output={rawOutput} fallback={<Search size={14} aria-hidden className="shrink-0" />} />
+      {query && <span className="min-w-0 truncate">{sourceUrl(query)?.label ?? query}</span>}
+      <span className={error ? 'text-destructive' : 'shrink-0 text-foreground-tertiary'}>{status}</span>
     </span>
   )
 }
@@ -192,6 +167,15 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
   const { view } = useToolCallPreview(originalView)
   const rawOutput = getToolCallRawOutput(view)
   const display = extractWebSearchDisplay(view, rawOutput)
+  // Group only identical targets for display. Citation ids stay in the original result.
+  if (display.items) {
+    const seen = new Set<string>()
+    display.items = display.items.filter(({ url }) => {
+      if (seen.has(url)) return false
+      seen.add(url)
+      return true
+    })
+  }
   const hasResults =
     view.execution.phase === 'done' && ((display.items?.length ?? 0) > 0 || Boolean(display.fallbackText))
   const label = <MessageWebSearchToolLabel view={view} rawOutput={rawOutput} display={display} />
@@ -203,7 +187,8 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
       <ToolRowFrame
         phase={view.execution.phase}
         variant="light"
-        chevron="none"
+        chevron="always"
+        disclosureKey={`search:${view.id}`}
         className="message-tools-container border-none"
         contentTestId={`collapse-content-${view.id}`}
         header={label}
@@ -225,17 +210,32 @@ export const MessageWebSearchToolBody = ({ display }: { display: ExtractedWebSea
 
   return (
     <ul className="flex flex-col gap-0.5 p-0 text-[13px] leading-5 [&>li]:m-0 [&>li]:p-0">
-      {display.items.map((result) => {
-        const { hostname, domain } = parseResultUrl(result.url)
+      {display.items.map((result, index) => {
+        const source = sourceUrl(result.url)
+        const title = result.title === result.url ? source?.label : result.title
+        const content = (
+          <>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span aria-hidden className="text-xs tabular-nums text-muted-foreground">
+                {index + 1}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{title || result.url.split(/[?#]/)[0].replace(/.*@/, '')}</span>
+              {source && <span className="max-w-[40%] truncate text-muted-foreground">{source.domain}</span>}
+            </span>
+            {result.snippet && result.snippet !== title && (
+              <span className="line-clamp-2 pl-4 text-xs text-muted-foreground">{result.snippet.slice(0, 280)}</span>
+            )}
+          </>
+        )
         return (
-          <li key={result.id}>
-            <Link
-              href={result.url}
-              className="-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 no-underline transition-colors hover:bg-accent">
-              {hostname && <Favicon hostname={hostname} alt={result.title || domain} />}
-              <span className="min-w-0 flex-1 truncate text-foreground">{result.title || result.url}</span>
-              <span className="max-w-[40%] shrink-0 truncate text-foreground-tertiary">{domain}</span>
-            </Link>
+          <li key={result.url}>
+            {source ? (
+              <SourceLink href={source.href} className="block rounded-md px-2 py-1 no-underline hover:bg-accent">
+                {content}
+              </SourceLink>
+            ) : (
+              <div className="px-2 py-1">{content}</div>
+            )}
           </li>
         )
       })}

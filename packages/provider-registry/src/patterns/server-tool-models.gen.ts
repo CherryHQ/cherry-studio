@@ -35,6 +35,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-5',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
           'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
@@ -153,6 +154,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-5',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
           'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
@@ -210,10 +212,12 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-4-8-fast',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
-          'claude-sonnet-5-5'
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6'
         ]
       }
     ],
@@ -232,10 +236,12 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-4-8-fast',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
-          'claude-sonnet-5-5'
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6'
         ]
       }
     ]
@@ -506,10 +512,12 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-4-7',
           'claude-opus-4-8',
           'claude-opus-4-8-fast',
+          'claude-opus-5-6',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
-          'claude-sonnet-5-5'
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6'
         ]
       }
     ]
@@ -1201,6 +1209,14 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
       }
     ]
   },
+  'qwen-token-plan': {
+    'web-search': [
+      {
+        ids: ['qwen3-6-flash', 'qwen3-6-plus', 'qwen3-7-max', 'qwen3-7-plus', 'qwen3-8-flash', 'qwen3-8-max'],
+        endpointTypes: ['openai-chat-completions', 'openai-responses']
+      }
+    ]
+  },
   qwencloud: {
     'web-search': [
       {
@@ -1331,6 +1347,43 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
           'gemini-pro-latest'
+        ]
+      }
+    ]
+  },
+  zai: {
+    'web-search': [
+      {
+        ids: [
+          'glm-4',
+          'glm-4-1v',
+          'glm-4-5',
+          'glm-4-5-air',
+          'glm-4-5-flash',
+          'glm-4-5v',
+          'glm-4-6',
+          'glm-4-6v',
+          'glm-4-7',
+          'glm-4-7-flash',
+          'glm-4-7-flashx',
+          'glm-4-7-maas',
+          'glm-4-air',
+          'glm-4-airx',
+          'glm-4-flash',
+          'glm-4-flashx',
+          'glm-4-long',
+          'glm-4-plus',
+          'glm-5',
+          'glm-5-1',
+          'glm-5-2',
+          'glm-5-2-fast',
+          'glm-5-3',
+          'glm-5-3-fast',
+          'glm-5-3-flash',
+          'glm-5-3-flashx',
+          'glm-5-4',
+          'glm-5-maas',
+          'glm-5-turbo'
         ]
       }
     ]

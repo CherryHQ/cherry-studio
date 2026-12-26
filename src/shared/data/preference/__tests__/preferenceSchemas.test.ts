@@ -5,6 +5,10 @@ import { DefaultPreferences } from '../preferenceSchemas'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '../preferenceTypes'
 
 describe('DefaultPreferences', () => {
+  it('keeps HTML preview as the default for existing users', () => {
+    expect(DefaultPreferences.default['chat.code.html_artifact.default_view']).toBe('preview')
+  })
+
   it('keeps notification history enabled while sound, usage popups and an unset budget remain opt-in', () => {
     const defaults = DefaultPreferences.default as Record<string, unknown>
     expect({
@@ -59,10 +63,9 @@ describe('DefaultPreferences', () => {
     const sidebarShortcutsDefault: PreferenceSchemas['default']['ui.sidebar_shortcut'] = [
       'agents',
       'assistants',
-      'scheduled_tasks',
       'translate',
       'paintings',
-      'knowledge'
+      'marketplace'
     ].map((resourceId) => {
       const target: SidebarShortcutTarget = {
         kind: 'resource',

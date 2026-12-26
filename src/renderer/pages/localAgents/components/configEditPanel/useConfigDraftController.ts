@@ -13,6 +13,7 @@ import {
 } from '@renderer/services/cliConfig'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import type { CliConfigConnection, CliConfigFileDraft, CliConfigGatewayContext } from '@shared/cliConfig'
 import { safeCreateUniqueModelId, sanitizeCliConfigBlob, validateCliConfigDraftForWrite } from '@shared/cliConfig'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -278,7 +279,7 @@ export function useConfigDraftController({
           commitDraft({
             ...current,
             config: sanitizedConfig,
-            error: error instanceof Error ? error.message : String(error)
+            error: getErrorMessage(error)
           })
         }
       } else {
@@ -310,7 +311,7 @@ export function useConfigDraftController({
       try {
         validateCliConfigDraftForWrite(files)
       } catch (error) {
-        commitDraft({ ...current, files, error: error instanceof Error ? error.message : String(error) })
+        commitDraft({ ...current, files, error: getErrorMessage(error) })
         return
       }
 

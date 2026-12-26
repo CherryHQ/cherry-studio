@@ -6,10 +6,11 @@ import { loggerService } from '@logger'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
+import { createLocalError } from '@shared/utils/localError'
 
-import { appendAgentAttachmentPaths, withAgentContext } from './agentUserContent'
+import { appendAgentAttachmentPaths, withAgentContext, wrapAgentSessionDeliveryContent } from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
 
 const logger = loggerService.withContext('ai:localContent')
@@ -54,6 +55,10 @@ export async function buildLocalPromptContent(
       textParts.push(part.text)
       continue
     }
+    if (isScheduledRunReportPart(part)) {
+      textParts.push(part.data.report)
+      continue
+    }
     if (part.type !== 'file') {
       throw new Error(`Unsupported local agent input: ${part.type}`)
     }
@@ -61,7 +66,7 @@ export async function buildLocalPromptContent(
     const rawPath = localFilePath(part)
     const readablePath = rawPath ? await verifyLocalFile(rawPath) : undefined
     const unavailable = () =>
-      new Error(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
+      createLocalError(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
     const kind = part.mediaType.startsWith('image/')
       ? 'image'
       : part.mediaType.startsWith('audio/')
@@ -115,7 +120,10 @@ export async function buildLocalPromptContent(
     attachments.push({ filename: part.filename, path: readablePath })
   }
 
-  const combinedText = appendAgentAttachmentPaths(textParts.join('\n'), attachments)
+  const combinedText = wrapAgentSessionDeliveryContent(
+    message,
+    appendAgentAttachmentPaths(textParts.join('\n'), attachments)
+  )
   const content: LocalPromptBlock[] = []
   if (combinedText.length > 0 || (textParts.length > 0 && mediaBlocks.length === 0)) {
     content.push({ type: 'text', text: combinedText })
@@ -135,7 +143,7 @@ async function verifyLocalFile(filePath: string): Promise<string | undefined> {
 // later. Retry the inline briefly before giving up.
 const INLINE_RETRY_DELAYS_MS = [150, 300, 600]
 
-async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
+export async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
   for (let attempt = 0; ; attempt++) {
     const materialized = await materializeNativeFilePart(part)
     const parsed = materialized?.url ? parseDataUrl(materialized.url) : null

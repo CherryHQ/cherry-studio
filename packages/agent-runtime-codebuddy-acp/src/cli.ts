@@ -49,7 +49,7 @@ export const codeBuddyCli = {
   launchBinding: { kind: 'overlay-home', variable: 'CODEBUDDY_CONFIG_DIR' },
   terminalArgs: [],
   modelConfig: { tool: 'codebuddy-code', target: 'codebuddy-settings', overrides: ['CODEBUDDY_MODEL'] },
-  name: 'Codebuddy Code',
+  name: 'WorkBuddy Code',
   protocol: 'acp',
   executable: 'codebuddy',
   npmPackage: '@tencent-ai/codebuddy-code',

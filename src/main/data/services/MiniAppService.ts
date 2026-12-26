@@ -29,6 +29,7 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateMiniAppDto, UpdateMiniAppDto } from '@shared/data/api/schemas/miniApps'
 import { PRESETS_MINI_APPS } from '@shared/data/presets/miniApps'
+import type { FileEntryId } from '@shared/data/types/file'
 import type { MiniApp, MiniAppId, SiteMiniApp } from '@shared/data/types/miniApp'
 import { type MiniAppManifest, MiniAppManifestSchema, resolveLocalizedText } from '@shared/types/miniAppManifest'
 
@@ -86,10 +87,12 @@ const joinedMiniApp = () =>
       version: miniAppInstallationTable.version,
       manifestJson: miniAppInstallationTable.manifestJson,
       aiModelId: miniAppInstallationTable.aiModelId,
-      aiQuickModelId: miniAppInstallationTable.aiQuickModelId
+      aiQuickModelId: miniAppInstallationTable.aiQuickModelId,
+      logoFileId: miniAppLogoFileRefTable.fileEntryId
     })
     .from(miniAppTable)
     .leftJoin(miniAppInstallationTable, eq(miniAppInstallationTable.appId, miniAppTable.appId))
+    .leftJoin(miniAppLogoFileRefTable, eq(miniAppLogoFileRefTable.sourceId, miniAppTable.appId))
 
 /** The columns the LEFT JOIN adds. Null on a site row, which joins to nothing. */
 type InstallationExtras = {
@@ -97,6 +100,7 @@ type InstallationExtras = {
   manifestJson: MiniAppManifest | null
   aiModelId: string | null
   aiQuickModelId: string | null
+  logoFileId?: FileEntryId | null
 }
 
 /** Convert a DB row to the public MiniApp DTO. */
@@ -108,7 +112,8 @@ function rowToMiniApp(row: MiniAppRow & InstallationExtras): MiniApp {
   // slot → no lookup. A present id is never dangling (the ref row's
   // `file_entry_id` FK is `on delete cascade`), so letting `getUrl` throw
   // surfaces a real invariant break instead of swallowing it.
-  const logoFileId = getSingleFileRefId(miniAppLogoFileRefTable, clean.appId)
+  const logoFileId =
+    row.logoFileId !== undefined ? row.logoFileId : getSingleFileRefId(miniAppLogoFileRefTable, clean.appId)
   const base = {
     appId: brandId(clean.appId),
     name: clean.name,

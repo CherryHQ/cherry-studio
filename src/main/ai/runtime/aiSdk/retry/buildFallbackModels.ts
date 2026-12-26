@@ -22,6 +22,7 @@ import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
@@ -42,6 +43,7 @@ import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
 import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
+import { canRepairAutoToolChoice } from './chatAutoToolChoiceRetry'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -83,9 +85,14 @@ const FALLBACK_CALL_OPTION_KEYS = [
 ] as const satisfies readonly (keyof AgentOptions & keyof FallbackCallOptions)[]
 
 /** Lifts the per-fallback call-option overrides from a fallback's resolved `AgentOptions`. */
-function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions {
+function pickFallbackCallOptions(options: AgentOptions, stripStopSequences = false): FallbackCallOptions {
   return {
-    ...Object.fromEntries(FALLBACK_CALL_OPTION_KEYS.map((key) => [key, options[key]])),
+    ...Object.fromEntries(
+      FALLBACK_CALL_OPTION_KEYS.map((key) => [
+        key,
+        stripStopSequences && key === 'stopSequences' ? undefined : options[key]
+      ])
+    ),
     providerOptions: options.providerOptions ?? {}
   }
 }
@@ -121,6 +128,11 @@ export function buildFallbackModels(args: BuildFallbackModelsArgs): FallbackReso
     }
     if (configuredId === args.primaryUniqueModelId) {
       logger.info('skipping fallback equal to the active model', { uniqueModelId: configuredId })
+      continue
+    }
+    // A routed model has no model of its own to call; only its router turns it into real models.
+    if (modelRouterRegistry.get(configuredId)) {
+      logger.info('skipping a routed model as a fallback', { uniqueModelId: configuredId })
       continue
     }
     if (seen.has(configuredId)) {
@@ -237,9 +249,16 @@ async function resolveFallback(
       : resolved
   return {
     model: fallbackModel,
+    providerId: provider.id,
+    modelId: model.apiModelId ?? model.id,
+    uniqueModelId,
     replayRouteId,
-    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
-    options: pickFallbackCallOptions(options),
+    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
+    repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
+    options: pickFallbackCallOptions(
+      options,
+      args.request.allowCallerFallbacks === true && endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+    ),
     repairToolCall: options.repairToolCall
   }
 }
