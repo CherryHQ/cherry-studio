@@ -98,7 +98,10 @@ export async function getDirectoryContents(token: string, target: string): Promi
     const text = await response.text()
 
     const result = parseXml<WebDAVResponse>(text)
-    const rawResponses = result?.multistatus?.response
+    if (result?.multistatus == null) {
+      throw new Error('Invalid Nutstore PROPFIND response: missing multistatus')
+    }
+    const rawResponses = result.multistatus.response
     const items = rawResponses ? (Array.isArray(rawResponses) ? rawResponses : [rawResponses]) : []
 
     // 跳过第一个条目（当前目录）
@@ -157,8 +160,13 @@ function getOkProps(propstat: WebDAVEntry['propstat']): WebDAVProp | undefined {
     return undefined
   }
   const propstats = Array.isArray(propstat) ? propstat : [propstat]
-  const okPropstat = propstats.find((entry) => /\b200\b/.test(entry?.status ?? ''))
-  return okPropstat?.prop ?? propstats.find((entry) => entry?.prop)?.prop
+  let props: WebDAVProp | undefined
+  for (const entry of propstats) {
+    if (entry?.prop && /^HTTP\/\d+(?:\.\d+)?\s+2\d{2}(?:\s|$)/i.test(entry.status ?? '')) {
+      props = { ...props, ...entry.prop }
+    }
+  }
+  return props ?? propstats.find((entry) => entry?.prop)?.prop
 }
 
 function safeDecodeURIComponent(value: string): string {

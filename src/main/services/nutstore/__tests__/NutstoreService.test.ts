@@ -149,6 +149,20 @@ describe('getDirectoryContents', () => {
     await expect(getDirectoryContents('token-123', '/backups')).rejects.toThrow(/401/)
   })
 
+  it('rejects a login page even with HTTP 200', async () => {
+    vi.mocked(net.fetch).mockResolvedValueOnce(new Response('<html>Sign in</html>'))
+    await expect(getDirectoryContents('token', '/')).rejects.toThrow(/multistatus/)
+  })
+
+  it('rejects the entire listing when a later page lacks the WebDAV root', async () => {
+    const first = buildPropfindXml('/dav/', [{ href: '/dav/photos/', name: 'photos', isDir: true }])
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce(new Response(first, { status: 207, headers: { Link: '<?page=2>; rel="next"' } }))
+      .mockResolvedValueOnce(new Response('<error/>', { status: 207 }))
+
+    await expect(getDirectoryContents('token', '/')).rejects.toThrow(/multistatus/)
+  })
+
   it('refuses cross-origin Link rel="next" URLs without forwarding Basic credentials', async () => {
     const page1Xml = buildPropfindXml('/dav/backups/', [
       { href: '/dav/backups/folder-a/', name: 'folder-a', isDir: true }
@@ -202,7 +216,7 @@ describe('getDirectoryContents', () => {
     ])
   })
 
-  it('parses WebDAV entries with multiple propstat blocks (200 OK + 404 Not Found) and empty multistatus', async () => {
+  it('merges successful propstats, ignores failed properties and accepts empty multistatus', async () => {
     const multiPropstatXml = `<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:">
   <D:response>
@@ -221,8 +235,13 @@ describe('getDirectoryContents', () => {
     <D:propstat>
       <D:prop>
         <D:displayname>sub-dir</D:displayname>
-        <D:resourcetype><D:collection/></D:resourcetype>
         <D:getlastmodified>Thu, 24 Dec 2026 00:00:00 GMT</D:getlastmodified>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop>
+        <D:resourcetype><D:collection/></D:resourcetype>
       </D:prop>
       <D:status>HTTP/1.1 200 OK</D:status>
     </D:propstat>
