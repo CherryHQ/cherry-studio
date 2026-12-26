@@ -458,4 +458,58 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
     )
     expect(screen.getByTestId('slot-2').textContent).toBe('plugin-1')
   })
+
+  it('evicts inactive cached queries when a subscribed event arrives while unmounted', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const authChanged = defineEvent<{ user: string }>(pluginId, 'auth.changed')
+    let activeUser = 'alice'
+    const fetcher = vi.fn(async () => `${activeUser}-private-pr`)
+
+    function PrivatePrPanel() {
+      const q = usePluginQuery({
+        key: 'private-pr-detail',
+        fetcher,
+        events: [authChanged],
+        staleTimeMs: 60_000
+      })
+      return <output data-testid="pr-title">{q.data ?? 'loading'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <PrivatePrPanel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('pr-title').textContent).toBe('alice-private-pr'))
+
+    // Close panel -> query entry moves to inactive LRU.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <div />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Switch account to Bob while panel is closed -> `auth.changed` MUST evict Alice's inactive entry.
+    activeUser = 'bob'
+    act(() => emitEvent('auth.changed', { user: 'bob' }))
+
+    // Reopen panel within 60s staleTimeMs -> MUST NOT show Alice's retained private PR and MUST refetch as Bob.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <PrivatePrPanel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    expect(screen.getByTestId('pr-title').textContent).not.toBe('alice-private-pr')
+    await waitFor(() => expect(screen.getByTestId('pr-title').textContent).toBe('bob-private-pr'))
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
 })

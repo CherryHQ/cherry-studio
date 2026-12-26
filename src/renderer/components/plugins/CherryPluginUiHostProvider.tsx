@@ -274,6 +274,10 @@ export function CherryPluginUiHostProvider({
     void registry.sync(summary)
   })
 
+  useIpcOn('plugin.event', (envelope) => {
+    queryManager.handleEvent(envelope.pluginId, envelope.event, envelope.visibility)
+  })
+
   useIpcOn('plugin.storage_cleared', (event) => {
     // Main broadcast already reaches every window; clear local caches without rebroadcast loops.
     clearPluginUiCaches(event.pluginId, event.scope, registry, event.scope === 'cache' ? event.cacheEpoch : undefined, {

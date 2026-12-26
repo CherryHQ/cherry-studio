@@ -141,6 +141,8 @@ export class PluginQueryHostManager {
   private readonly failureCounts = new Map<string, number>()
   private readonly updatedAtMap = new Map<string, number>()
   private readonly flightSeqs = new Map<string, number>()
+  private readonly eventKeyToSwrKeys = new Map<string, Set<string>>()
+  private readonly swrKeyToEventKeys = new Map<string, Set<string>>()
   private readonly barrierUnsubs = new Map<string, () => void>()
   private readonly lastBarriers = new Map<string, PluginBarrierSnapshot>()
 
@@ -149,10 +151,24 @@ export class PluginQueryHostManager {
     maxInactivePerPlugin = PLUGIN_QUERY_MAX_INACTIVE_ENTRIES
   ) {
     this.cache = new PartitionedPluginSwrCache(maxInactivePerPlugin, (evictedKey) => {
-      this.updatedAtMap.delete(evictedKey)
-      this.failureCounts.delete(evictedKey)
-      this.flightSeqs.delete(evictedKey)
+      this.clearKeyMetadata(evictedKey)
     })
+  }
+
+  private clearKeyMetadata(swrKey: string): void {
+    this.updatedAtMap.delete(swrKey)
+    this.failureCounts.delete(swrKey)
+    this.flightSeqs.delete(swrKey)
+    const eventKeys = this.swrKeyToEventKeys.get(swrKey)
+    if (eventKeys) {
+      for (const eventKey of eventKeys) {
+        const keys = this.eventKeyToSwrKeys.get(eventKey)
+        if (!keys) continue
+        keys.delete(swrKey)
+        if (keys.size === 0) this.eventKeyToSwrKeys.delete(eventKey)
+      }
+      this.swrKeyToEventKeys.delete(swrKey)
+    }
   }
 
   ensureBarrierSubscription(pluginId: string): void {
@@ -199,7 +215,43 @@ export class PluginQueryHostManager {
     for (const key of [...this.flightSeqs.keys()]) {
       if (key.startsWith(prefix)) this.flightSeqs.delete(key)
     }
+    for (const key of [...this.swrKeyToEventKeys.keys()]) {
+      if (key.startsWith(prefix)) this.clearKeyMetadata(key)
+    }
     this.cache.clearPlugin(pluginId)
+  }
+
+  /** Tracks event dependencies per key so inactive LRU entries are evicted when invalidating events arrive. */
+  registerQueryEvents(swrKey: string, eventKeys: readonly string[]): void {
+    if (eventKeys.length === 0) return
+    let trackedEvents = this.swrKeyToEventKeys.get(swrKey)
+    if (!trackedEvents) {
+      trackedEvents = new Set()
+      this.swrKeyToEventKeys.set(swrKey, trackedEvents)
+    }
+    for (const eventKey of eventKeys) {
+      trackedEvents.add(eventKey)
+      let swrKeys = this.eventKeyToSwrKeys.get(eventKey)
+      if (!swrKeys) {
+        swrKeys = new Set()
+        this.eventKeyToSwrKeys.set(eventKey, swrKeys)
+      }
+      swrKeys.add(swrKey)
+    }
+  }
+
+  /** Evicts inactive cached queries subscribed to an arriving event so remounts never serve stale or cross-account data. */
+  handleEvent(pluginId: string, event: string, visibility?: 'private' | 'public'): void {
+    const eventKey = `${pluginId}:${event}`
+    const swrKeys = this.eventKeyToSwrKeys.get(eventKey)
+    if (!swrKeys) return
+    for (const swrKey of [...swrKeys]) {
+      const ownerPluginId = extractPluginId(swrKey)
+      if (ownerPluginId !== pluginId && visibility !== 'public') continue
+      if (this.cache.isKeyActive(swrKey)) continue
+      this.cache.delete(swrKey)
+      this.clearKeyMetadata(swrKey)
+    }
   }
 
   acquireKey(swrKey: string): () => void {
@@ -319,6 +371,8 @@ export class PluginQueryHostManager {
     this.failureCounts.clear()
     this.updatedAtMap.clear()
     this.flightSeqs.clear()
+    this.eventKeyToSwrKeys.clear()
+    this.swrKeyToEventKeys.clear()
     this.cache.clearAll()
   }
 }
