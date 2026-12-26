@@ -20,6 +20,10 @@ describe('ProviderListSearchField', () => {
 
     render(<ProviderListSearchField value="openai" disabled={false} onValueChange={onValueChange} />)
 
+    expect(screen.getByRole('textbox', { name: 'settings.provider.search' })).toHaveAttribute(
+      'aria-label',
+      'settings.provider.search'
+    )
     fireEvent.click(screen.getByRole('button', { name: 'common.clear' }))
 
     expect(onValueChange).toHaveBeenCalledWith('')
