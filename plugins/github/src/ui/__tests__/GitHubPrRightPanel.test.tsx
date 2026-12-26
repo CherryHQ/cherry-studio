@@ -15,6 +15,7 @@ import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcC
 import { dispatchGitHubWorkspaceRefresh } from '../events'
 import { clearAllGitHubUiCaches, syncGitHubIdentity } from '../githubDataCache'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
+import { clearMockPluginQueries, useMockPluginEvent, useMockPluginQuery } from './mockPluginQuery'
 
 const mockWorkspaceStatus = vi.fn()
 const mockPrDetail = vi.fn()
@@ -58,7 +59,8 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useAgent: () => ({ turns: { submit: (...args: unknown[]) => mockSubmitTurn(...args) } }),
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePersistCache: <T,>(_key: string, initial: T) => [initial, vi.fn()] as const,
-  usePluginEvent: () => {},
+  usePluginEvent: (token: never, handler: never) => useMockPluginEvent(token, handler),
+  usePluginQuery: (opts: never) => useMockPluginQuery(opts),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
@@ -261,7 +263,7 @@ function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
 
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
-    clearAllGitHubUiCaches()
+    clearMockPluginQueries()
     mockRpcClient.pr.artifacts.mockReset()
     mockRpcClient.pr.artifactCredential.mockReset().mockResolvedValue('alice-credential')
     vi.stubGlobal(
@@ -283,7 +285,7 @@ describe('GitHubPrRightPanel', () => {
     vi.unstubAllGlobals()
     cleanup()
     vi.restoreAllMocks()
-    clearAllGitHubUiCaches()
+    clearMockPluginQueries()
   })
 
   it('surfaces prError instead of No open PR and initializes inline draft default from settings', async () => {
@@ -816,5 +818,26 @@ describe('GitHubPrRightPanel', () => {
 
     expect(mockSubmitTurn).not.toHaveBeenCalled()
     expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('forwards AbortSignal and force on workspace PR detail queries and manual refresh', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(makeDetail())
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(mockPrDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: '/ws', number: 50, force: false }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
+    await waitFor(() =>
+      expect(mockPrDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ workspacePath: '/ws', number: 50, force: true }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+    )
   })
 })

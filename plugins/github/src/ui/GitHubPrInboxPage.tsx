@@ -28,6 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   useAgent,
   usePersistCache,
+  usePluginEvent,
   usePluginRpcClient,
   usePluginTranslation,
   useWindow
@@ -52,6 +53,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
+import { githubEvents } from '../events'
 import type {
   AccountPrCategory,
   AccountPrFilter,
@@ -673,6 +675,15 @@ export function GitHubPrInboxPage() {
     },
     [client, getListQuery, loadErrorMessage, loadPage, resetPerAccountState]
   )
+
+  const handleSemanticPrEvent = useCallback(() => {
+    invalidatePrCaches()
+    void loadInbox(true, false, displayedInbox)
+  }, [displayedInbox, loadInbox])
+
+  usePluginEvent(githubEvents.tokens['github.pr.updated'], handleSemanticPrEvent)
+  usePluginEvent(githubEvents.tokens['github.pr.merged'], handleSemanticPrEvent)
+  usePluginEvent(githubEvents.tokens['github.auth.changed'], handleSemanticPrEvent)
 
   const listQuery = useMemo(() => getListQuery(accountKey), [accountKey, getListQuery])
   const currentQueryKey = accountKey ? prInboxCacheKey({ ...listQuery, identityKey: accountKey }) : null
