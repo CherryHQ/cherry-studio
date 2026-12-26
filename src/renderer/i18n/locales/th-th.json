@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "กำลังบีบอัดคอนเท็กซ์…",
   "chat.compaction.failed": "การบีบอัดบริบทล้มเหลว",
   "chat.compaction.failed_continuing": "การบีบอัดอัตโนมัติล้มเหลว กำลังดำเนินการต่อโดยใช้บริบทที่ไม่ได้บีบอัด",
+  "chat.compaction.model_unavailable": "บีบอัดบริบทไม่สำเร็จ โปรดตรวจสอบโมเดลบีบอัดและการกำหนดค่าผู้ให้บริการในการตั้งค่าการจัดการบริบท การสนทนาจะดำเนินต่อไปโดยไม่บีบอัดบริบท",
   "chat.conversation.new": "แชทใหม่",
   "chat.default.name": "ผู้ช่วย Cherry",
   "chat.default.topic.name": "สนทนาเริ่มต้น",

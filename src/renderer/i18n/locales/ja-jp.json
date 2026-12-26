@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "コンテキストを圧縮中…",
   "chat.compaction.failed": "コンテキストの圧縮に失敗しました",
   "chat.compaction.failed_continuing": "自動圧縮に失敗しました。未圧縮のコンテキストで続行します。",
+  "chat.compaction.model_unavailable": "コンテキストの圧縮に失敗しました。コンテキスト管理設定で圧縮モデルとプロバイダーの設定を確認してください。会話は圧縮せずに続行されます。",
   "chat.conversation.new": "新しいチャット",
   "chat.default.name": "Cherry アシスタント",
   "chat.default.topic.name": "デフォルトトピック",

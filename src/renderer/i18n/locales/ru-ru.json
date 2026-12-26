@@ -1119,6 +1119,7 @@
   "chat.compaction.compacting": "Уплотнение контекста…",
   "chat.compaction.failed": "Не удалось сжать контекст",
   "chat.compaction.failed_continuing": "Не удалось автоматически сжать контекст. Работа продолжается с несжатым контекстом.",
+  "chat.compaction.model_unavailable": "Не удалось сжать контекст. Проверьте модель сжатия и настройки её провайдера в настройках управления контекстом. Разговор продолжится без сжатия.",
   "chat.conversation.new": "Новый чат",
   "chat.default.name": "Ассистент Cherry",
   "chat.default.topic.name": "Топик по умолчанию",

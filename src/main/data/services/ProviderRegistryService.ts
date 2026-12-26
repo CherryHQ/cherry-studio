@@ -534,6 +534,7 @@ export function mergePresetModel(
     endpointTypes,
     supportsStreaming: true,
     reasoning,
+    ...(presetModel.realtimeOnly ? { supportsChat: false } : {}),
     ...(catalogOverride?.supportsFastMode ? { supportsFastMode: true } : {}),
     ...(serviceTierControl ? { requestControls: { serviceTier: projectServiceTierControl(serviceTierControl) } } : {}),
     parameterSupport: projectModelParameterSupport(parameterSupport),

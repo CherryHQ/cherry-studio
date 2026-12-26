@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "Compacting context…",
   "chat.compaction.failed": "Context compaction failed",
   "chat.compaction.failed_continuing": "Automatic compaction failed. Continuing with the uncompressed context.",
+  "chat.compaction.model_unavailable": "Context compression failed. Check the compression model and its provider configuration in context management settings. The conversation will continue without compression.",
   "chat.conversation.new": "New Chat",
   "chat.default.name": "Cherry Assistant",
   "chat.default.topic.name": "Default Conversation",

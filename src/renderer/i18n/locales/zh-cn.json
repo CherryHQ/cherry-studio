@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "正在压缩上下文…",
   "chat.compaction.failed": "上下文压缩失败",
   "chat.compaction.failed_continuing": "自动压缩失败，已使用未压缩上下文继续。",
+  "chat.compaction.model_unavailable": "上下文压缩失败。请在上下文管理设置中检查压缩模型及其提供商配置。对话将继续，但不会压缩上下文。",
   "chat.conversation.new": "新对话",
   "chat.default.name": "Cherry 助手",
   "chat.default.topic.name": "默认对话",

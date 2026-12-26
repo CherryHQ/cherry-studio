@@ -125,6 +125,35 @@ describe('shared model capability helpers', () => {
       expect(isNonChatModel(multimodalChatModel)).toBe(false)
     })
 
+    it('keeps text chat with audio generation selectable unless the provider vetoes chat', () => {
+      const chat = {
+        ...multimodalChatModel,
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.AUDIO_GENERATION]
+      }
+      expect(isNonChatModel(chat)).toBe(false)
+      expect(isNonChatModel({ ...chat, supportsChat: false })).toBe(true)
+      expect(isNonChatModel({ ...chat, endpointTypes: [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH] })).toBe(true)
+      expect(isNonChatModel({ ...chat, outputModalities: ['audio'] })).toBe(true)
+      expect(isNonChatModel({ ...chat, inputModalities: ['audio'] })).toBe(true)
+    })
+
+    it('does not infer transport from a chat model’s family or wire ID', () => {
+      const chat = {
+        ...multimodalChatModel,
+        family: 'live-chat',
+        apiModelId: 'vendor/live-chat',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.AUDIO_GENERATION]
+      }
+      expect(isNonChatModel(chat)).toBe(false)
+      expect(isGatewayRoutableModel(chat)).toBe(true)
+    })
+
+    it('honors explicit chat support for an audio model without function calling', () => {
+      const model = { ...multimodalChatModel, capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION] }
+      expect(isNonChatModel(model)).toBe(true)
+      expect(isNonChatModel({ ...model, supportsChat: true })).toBe(false)
+    })
+
     it('classifies dedicated speech-to-text / text-to-speech by explicit capability', () => {
       expect(isSpeechToTextModel(createModel([MODEL_CAPABILITY.AUDIO_TRANSCRIPT]))).toBe(true)
       expect(isTextToSpeechModel(createModel([MODEL_CAPABILITY.AUDIO_GENERATION]))).toBe(true)

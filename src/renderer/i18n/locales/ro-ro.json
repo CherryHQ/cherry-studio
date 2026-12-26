@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "Compactarea contextului…",
   "chat.compaction.failed": "Comprimarea contextului a eșuat",
   "chat.compaction.failed_continuing": "Comprimarea automată a eșuat. Conversația continuă cu contextul necomprimat.",
+  "chat.compaction.model_unavailable": "Comprimarea contextului a eșuat. Verificați modelul de comprimare și configurația furnizorului său în setările de gestionare a contextului. Conversația va continua fără comprimare.",
   "chat.conversation.new": "Chat nou",
   "chat.default.name": "Asistent Cherry",
   "chat.default.topic.name": "Subiect implicit",

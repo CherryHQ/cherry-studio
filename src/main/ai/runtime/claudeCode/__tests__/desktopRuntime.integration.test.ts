@@ -1331,7 +1331,7 @@ it('joins native steer to the shared answer while keeping foreground child histo
   ).resolves.toMatchObject({ status: 'acknowledged' })
   await expect
     .poll(() =>
-      test.nativeInputs.some((state) => state.inputId === second.message.id && state.facts.includes('dispatch-started'))
+      test.nativeInputs.some((state) => state.inputId === second.message.id && state.facts.includes('queued'))
     )
     .toBe(true)
   child.reply.block({ type: 'text', text: 'Independent child answer' })

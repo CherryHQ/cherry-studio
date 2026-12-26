@@ -65,6 +65,11 @@ describe('CompactionAnchorBlock', () => {
     expect(second).toHaveTextContent('Check inventory.md.')
   })
 
+  it('shows configuration guidance for an unavailable compression model', () => {
+    render(<CompactionAnchorBlock data={{ status: 'failed', phase: 'turn-start', reason: 'model-unavailable' }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('chat.compaction.model_unavailable')
+  })
+
   it.each(['turn-start', 'in-loop'] as const)('announces fail-open compaction for %s', (phase) => {
     render(<CompactionAnchorBlock data={{ status: 'failed', phase, reason: 'summary-failed' }} />)
     expect(screen.getByRole('alert')).toHaveTextContent('chat.compaction.failed_continuing')

@@ -997,7 +997,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       { id: topicId, topicId },
       assistantContextOverride
     )
-    const on = contextSettings.enabled && contextSettings.compress.enabled && Boolean(compressionModel)
+    const on = contextSettings.enabled && contextSettings.compress.enabled
     const serve = (rows_: typeof effective) => ({
       messages: rows_.map((r) => this.toServed(r)),
       retainedContext,
@@ -1017,7 +1017,14 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       }
     }
     if (!on) return serve(effective)
-    if (!compressionModel) return serve(effective)
+    if (!compressionModel) {
+      compactionSink(`compression-model:${topicId}`, {
+        status: 'failed',
+        reason: 'model-unavailable',
+        phase: 'turn-start'
+      })
+      return serve(effective)
+    }
 
     // `contextWindow` is optional on `Model` (custom / v1-imported / CherryAI
     // rows can omit it). Without one there is no budget to compact against —

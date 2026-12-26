@@ -945,6 +945,7 @@ class ModelService {
           : undefined
 
         const updates: Partial<Model> = {}
+        if (registryModel?.supportsChat === false) updates.supportsChat = false
         if (imageGeneration) updates.imageGeneration = imageGeneration
         if (model.description === undefined && registryModel?.description !== undefined) {
           updates.description = registryModel.description

@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "Compattazione del contesto…",
   "chat.compaction.failed": "Compattazione del contesto non riuscita",
   "chat.compaction.failed_continuing": "Compressione automatica non riuscita. Si continua con il contesto non compresso.",
+  "chat.compaction.model_unavailable": "Compressione del contesto non riuscita. Nelle impostazioni di gestione del contesto, controlla il modello di compressione e la configurazione del suo provider. La conversazione continuerà senza compressione.",
   "chat.conversation.new": "Nuova chat",
   "chat.default.name": "Assistente Cherry",
   "chat.default.topic.name": "Conversazione predefinita",

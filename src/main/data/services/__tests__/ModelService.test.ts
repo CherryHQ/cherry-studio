@@ -1452,6 +1452,21 @@ describe('ModelService.list — registry enrichment', () => {
     expect(storedAfterRegistryUpdate).toEqual(storedBeforeRegistryUpdate)
   })
 
+  it('applies the realtime chat veto to imported models even under a neutral alias', () => {
+    dbh.db.insert(userProviderTable).values(providerRow('gateway', 'Gateway')).run()
+    dbh.db
+      .insert(userModelTable)
+      .values(modelRow('gateway', 'voice', { presetModelId: null }))
+      .run()
+    resolveModelMock.mockReturnValue({
+      presetModel: { id: 'voice', name: 'Voice', realtimeOnly: true },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    })
+
+    expect(modelService.list({ providerId: 'gateway' })[0].supportsChat).toBe(false)
+  })
+
   it('hydrates missing registry metadata when a custom model later gains a registry match', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     modelService.create([

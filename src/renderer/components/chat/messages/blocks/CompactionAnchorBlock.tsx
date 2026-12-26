@@ -60,7 +60,9 @@ const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
       : t('chat.compaction.compacted', { count: saved })
   const caption = failed ? (
     <span role="alert" className="text-warning">
-      {t('chat.compaction.failed_continuing')}
+      {data.reason === 'model-unavailable'
+        ? t('chat.compaction.model_unavailable')
+        : t('chat.compaction.failed_continuing')}
     </span>
   ) : summary ? (
     <HoverCard openDelay={160} closeDelay={160}>

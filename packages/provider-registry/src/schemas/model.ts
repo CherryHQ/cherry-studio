@@ -500,6 +500,8 @@ export const ModelConfigSchema = z.object({
     })
     .optional(),
   endpointTypes: looseArray(EndpointTypeSchema).optional(),
+  /** Requires a realtime session even when text and tool calls are supported. */
+  realtimeOnly: z.boolean().optional(),
 
   // Limits
   contextWindow: z.number().optional(),

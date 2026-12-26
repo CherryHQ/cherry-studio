@@ -10355,6 +10355,7 @@
           "perMillionTokens": 4.5
         }
       },
+      "realtimeOnly": true,
       "reasoning": {
         "controls": [
           {
@@ -10650,7 +10651,8 @@
           "currency": "USD",
           "perMillionTokens": 21
         }
-      }
+      },
+      "realtimeOnly": true
     },
     {
       "capabilities": ["audio-recognition", "file-input"],
@@ -10888,7 +10890,8 @@
           "currency": "USD",
           "perMillionTokens": 4.5
         }
-      }
+      },
+      "realtimeOnly": true
     },
     {
       "capabilities": ["function-call", "audio-recognition", "audio-generation", "file-input"],
@@ -10910,7 +10913,8 @@
           "currency": "USD",
           "perMillionTokens": 4.5
         }
-      }
+      },
+      "realtimeOnly": true
     },
     {
       "capabilities": ["function-call", "reasoning", "image-recognition", "file-input"],
@@ -21068,7 +21072,8 @@
       "metadata": {},
       "name": "GPT-Live 1",
       "outputModalities": ["text", "audio"],
-      "ownedBy": "openai"
+      "ownedBy": "openai",
+      "realtimeOnly": true
     },
     {
       "capabilities": ["function-call", "reasoning", "image-recognition", "structured-output", "file-input"],
@@ -21298,7 +21303,8 @@
           "currency": "USD",
           "perMillionTokens": 16
         }
-      }
+      },
+      "realtimeOnly": true
     },
     {
       "capabilities": ["function-call", "audio-recognition", "audio-generation", "file-input"],
@@ -21324,7 +21330,8 @@
           "currency": "USD",
           "perMillionTokens": 24
         }
-      }
+      },
+      "realtimeOnly": true
     },
     {
       "capabilities": ["function-call", "reasoning", "audio-recognition", "audio-generation", "file-input"],
@@ -21351,6 +21358,7 @@
           "perMillionTokens": 24
         }
       },
+      "realtimeOnly": true,
       "reasoning": {
         "controls": [
           {
@@ -21385,7 +21393,8 @@
           "currency": "USD",
           "perMillionTokens": 2.4
         }
-      }
+      },
+      "realtimeOnly": true
     },
     {
       "capabilities": ["audio-recognition", "file-input"],
@@ -27168,5 +27177,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "46c86ea26ec57129"
+  "version": "d41f39cf43fb799c"
 }

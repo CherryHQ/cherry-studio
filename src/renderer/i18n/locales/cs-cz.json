@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "Zkracování kontextu…",
   "chat.compaction.failed": "Zkrácení kontextu se nezdařilo",
   "chat.compaction.failed_continuing": "Automatická komprese selhala. Pokračujeme s nekomprimovaným kontextem.",
+  "chat.compaction.model_unavailable": "Komprese kontextu selhala. V nastavení správy kontextu zkontrolujte model pro kompresi a konfiguraci jeho poskytovatele. Konverzace bude pokračovat bez komprese.",
   "chat.conversation.new": "Nový chat",
   "chat.default.name": "Asistent Cherry",
   "chat.default.topic.name": "Výchozí konverzace",

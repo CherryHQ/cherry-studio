@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "Kontext wird komprimiert…",
   "chat.compaction.failed": "Kontextkomprimierung fehlgeschlagen",
   "chat.compaction.failed_continuing": "Automatische Komprimierung fehlgeschlagen. Der unkomprimierte Kontext wird weiterverwendet.",
+  "chat.compaction.model_unavailable": "Die Kontextkomprimierung ist fehlgeschlagen. Prüfen Sie das Komprimierungsmodell und seine Anbieterkonfiguration in den Einstellungen zur Kontextverwaltung. Das Gespräch wird ohne Komprimierung fortgesetzt.",
   "chat.conversation.new": "Neuer Chat",
   "chat.default.name": "Cherry-Assistent",
   "chat.default.topic.name": "Standardthema",

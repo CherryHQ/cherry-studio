@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "Compactage du contexte…",
   "chat.compaction.failed": "Échec de la compression du contexte",
   "chat.compaction.failed_continuing": "La compression automatique a échoué. La conversation continue avec le contexte non compressé.",
+  "chat.compaction.model_unavailable": "La compression du contexte a échoué. Vérifiez le modèle de compression et la configuration de son fournisseur dans les paramètres de gestion du contexte. La conversation continuera sans compression.",
   "chat.conversation.new": "Nouveau chat",
   "chat.default.name": "Assistant Cherry",
   "chat.default.topic.name": "Sujet par défaut",

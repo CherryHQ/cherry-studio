@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "컨텍스트 압축 중…",
   "chat.compaction.failed": "컨텍스트 압축 실패",
   "chat.compaction.failed_continuing": "자동 압축에 실패했습니다. 압축하지 않은 컨텍스트로 계속합니다.",
+  "chat.compaction.model_unavailable": "컨텍스트 압축에 실패했습니다. 컨텍스트 관리 설정에서 압축 모델과 해당 제공업체의 구성을 확인하세요. 압축 없이 대화를 계속합니다.",
   "chat.conversation.new": "새 채팅",
   "chat.default.name": "Cherry 어시스턴트",
   "chat.default.topic.name": "기본 대화",

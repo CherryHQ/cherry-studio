@@ -18,6 +18,7 @@ import { resolveSdkConfig } from '@main/ai/provider/sdkConfig'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { isNonChatModel } from '@shared/utils/model'
 
 import type { ConversationRef } from '../types'
 import { resolveContextWindow } from './resolveContextWindow'
@@ -66,8 +67,8 @@ export async function resolveCompressionModel(
     return null
   }
 
-  if (model.supportsChat === false) {
-    logger.warn('compression model does not support chat', { providerId, modelId })
+  if (isNonChatModel(model)) {
+    logger.warn('compression requires a chat model', { providerId, modelId })
     return null
   }
 

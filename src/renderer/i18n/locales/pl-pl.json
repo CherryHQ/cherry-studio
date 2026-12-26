@@ -1119,6 +1119,7 @@
   "chat.compaction.compacting": "Zagęszczanie kontekstu…",
   "chat.compaction.failed": "Nie udało się zagęścić kontekstu",
   "chat.compaction.failed_continuing": "Automatyczna kompresja nie powiodła się. Rozmowa jest kontynuowana z nieskompresowanym kontekstem.",
+  "chat.compaction.model_unavailable": "Kompresja kontekstu nie powiodła się. W ustawieniach zarządzania kontekstem sprawdź model kompresji i konfigurację jego dostawcy. Rozmowa będzie kontynuowana bez kompresji.",
   "chat.conversation.new": "Nowy czat",
   "chat.default.name": "Asystent Cherry",
   "chat.default.topic.name": "Domyślna rozmowa",

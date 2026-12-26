@@ -751,6 +751,25 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     ])
   }
 
+  it('keeps the full history and a warning for each reply when the compressor is unavailable', async () => {
+    fiveBigTurns()
+    compressionOn(null)
+    const { messages, prepared } = await makeHistory('u3', [
+      DEFAULT_MODEL_ID,
+      createUniqueModelId('openai', 'other-model')
+    ])
+    expect(messages.map((message) => message.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3'])
+    expect(prepared.models).toHaveLength(2)
+    for (const model of prepared.models) {
+      expect(model.compactionAnchors).toEqual([
+        {
+          id: 'compression-model:topic-1',
+          data: { status: 'failed', reason: 'model-unavailable', phase: 'turn-start' }
+        }
+      ])
+    }
+  })
+
   it.each(['reply', 'error'])('projects and archives a failed turn-start fold on desktop %s', async (outcome) => {
     const { AiStreamManager } = await import('../../AiStreamManager')
     const { messageService } = await import('@main/data/services/MessageService')
@@ -1220,6 +1239,7 @@ function inLoopScope(contextWindow: number): RequestScope {
     model: makeModel(DEFAULT_MODEL_ID, contextWindow),
     provider: makeProvider({ id: 'openai', defaultChatEndpoint: 'openai-chat-completions', endpointConfigs: {} }),
     contextSettings: DEFAULT_CONTEXT_SETTINGS,
+    hasMessageAnchor: true,
     compressionModel: { languageModel: new MockLanguageModelV3({ modelId: 'compression-model' }), contextWindow },
     signal: undefined,
     registry: new ToolRegistry(),

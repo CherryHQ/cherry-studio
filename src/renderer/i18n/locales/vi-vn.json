@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "Đang nén ngữ cảnh…",
   "chat.compaction.failed": "Nén ngữ cảnh thất bại",
   "chat.compaction.failed_continuing": "Nén tự động không thành công. Tiếp tục với ngữ cảnh chưa nén.",
+  "chat.compaction.model_unavailable": "Nén ngữ cảnh thất bại. Kiểm tra mô hình nén và cấu hình nhà cung cấp trong cài đặt quản lý ngữ cảnh. Cuộc trò chuyện sẽ tiếp tục mà không nén.",
   "chat.conversation.new": "Cuộc trò chuyện mới",
   "chat.default.name": "Trợ lý Cherry",
   "chat.default.topic.name": "Chủ đề Mặc định",

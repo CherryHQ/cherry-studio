@@ -1093,6 +1093,7 @@
   "chat.compaction.compacting": "A compactar contexto…",
   "chat.compaction.failed": "Falha na compactação do contexto",
   "chat.compaction.failed_continuing": "A compressão automática falhou. A conversa continua com o contexto sem compressão.",
+  "chat.compaction.model_unavailable": "A compressão do contexto falhou. Verifique o modelo de compressão e a configuração do respetivo fornecedor nas definições de gestão do contexto. A conversa continuará sem compressão.",
   "chat.conversation.new": "Novo Chat",
   "chat.default.name": "Assistente Cherry",
   "chat.default.topic.name": "Tópico Padrão",
