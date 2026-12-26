@@ -149,9 +149,14 @@ function translatePluginTitleKey(
   return String(i18n?.t ? i18n.t(titleKey, { ns: namespaces }) : t(titleKey, { ns: namespaces }))
 }
 
+export type WorkbenchFlowTabKind = 'subagent' | 'shell' | 'workflow'
+
 export interface WorkbenchFlowTabMeta {
   readonly toolCallId: string
   readonly title: string
+  readonly agentId?: string
+  readonly role?: string
+  readonly flowKind?: WorkbenchFlowTabKind
   readonly status?: AgentRunTask['status']
 }
 
@@ -184,6 +189,9 @@ export type WorkbenchOpenTab =
       readonly key: string
       readonly toolCallId: string
       readonly label: string
+      readonly agentId?: string
+      readonly role?: string
+      readonly flowKind?: WorkbenchFlowTabKind
       readonly status?: AgentRunTask['status']
     }
   | {
@@ -976,6 +984,9 @@ export function AgentWorkbenchProvider({
         key: `flow:${flowTab.toolCallId}`,
         toolCallId: flowTab.toolCallId,
         label: flowTab.title,
+        agentId: flowTab.agentId,
+        role: flowTab.role,
+        flowKind: flowTab.flowKind,
         status: flowTab.status
       })
     }
