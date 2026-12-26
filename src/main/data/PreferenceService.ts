@@ -436,6 +436,27 @@ export class PreferenceService extends BaseService {
   }
 
   /**
+   * Sync the in-memory cache and notify listeners after a preference row was updated
+   * directly inside an external SQLite write transaction.
+   */
+  public async syncCommittedValue<K extends UnifiedPreferenceKeyType>(
+    key: K,
+    value: UnifiedPreferenceValueType<K>
+  ): Promise<void> {
+    const route = this.resolveKey(key)
+    if (route.store !== 'preference') return
+
+    const cacheKey = route.key
+    if (!(cacheKey in this.cache)) return
+
+    const oldValue = this.cache[cacheKey]
+    if (isEqual(oldValue, value)) return
+
+    ;(this.cache as Record<string, unknown>)[cacheKey] = value
+    await this.notifyChange(key, value, oldValue)
+  }
+
+  /**
    * Get multiple preferences at once from memory cache
    * Fast synchronous access - no database queries
    * @param keys Array of preference keys to retrieve

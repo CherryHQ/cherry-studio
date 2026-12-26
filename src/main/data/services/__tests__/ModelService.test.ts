@@ -14,6 +14,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pinTable } from '@data/db/schemas/pin'
+import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
@@ -2600,30 +2601,27 @@ describe('ModelService — deleting a model an agent runs on', () => {
 describe('ModelService — deleting the saved compression model', () => {
   const dbh = setupTestDatabase()
   const modelId = createUniqueModelId('openai', 'gpt-4o')
+  const compressModelPrefKey = 'chat.context_settings.compress.model_id'
 
   it.each([
     ['delete', () => modelService.delete('openai', 'gpt-4o')],
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
-  ])('%s clears chat.context_settings.compress.model_id when it matches the deleted model', async (_, deleteModel) => {
+  ])('%s clears chat.context_settings.compress.model_id atomically when it matches the deleted model', async (_, deleteModel) => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
+    await dbh.db
+      .insert(preferenceTable)
+      .values({ scope: 'default', key: compressModelPrefKey, value: modelId })
 
-    const prefGet = vi.mocked(application.get('PreferenceService').get)
-    const prefSet = vi.mocked(application.get('PreferenceService').set)
-    const originalGet = prefGet.getMockImplementation()!
-    prefGet.mockImplementation((key: string) => {
-      if (key === 'chat.context_settings.compress.model_id') return modelId
-      return null
-    })
-    prefSet.mockClear()
+    deleteModel()
 
-    try {
-      deleteModel()
-      expect(prefSet).toHaveBeenCalledWith('chat.context_settings.compress.model_id', null)
-    } finally {
-      prefGet.mockImplementation(originalGet)
-    }
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(row?.value).toBeNull()
   })
 
   it('leaves chat.context_settings.compress.model_id untouched when deleting a different model', async () => {
@@ -2635,22 +2633,50 @@ describe('ModelService — deleting the saved compression model', () => {
         modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
         modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
       ])
+    await dbh.db
+      .insert(preferenceTable)
+      .values({ scope: 'default', key: compressModelPrefKey, value: otherModelId })
 
-    const prefGet = vi.mocked(application.get('PreferenceService').get)
-    const prefSet = vi.mocked(application.get('PreferenceService').set)
-    const originalGet = prefGet.getMockImplementation()!
-    prefGet.mockImplementation((key: string) => {
-      if (key === 'chat.context_settings.compress.model_id') return otherModelId
-      return null
-    })
-    prefSet.mockClear()
+    modelService.delete('openai', 'gpt-4o')
 
-    try {
-      modelService.delete('openai', 'gpt-4o')
-      expect(prefSet).not.toHaveBeenCalledWith('chat.context_settings.compress.model_id', null)
-    } finally {
-      prefGet.mockImplementation(originalGet)
-    }
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(row?.value).toBe(otherModelId)
+  })
+
+  it('preserves trailing whitespace identity when comparing compression model ids', async () => {
+    const paddedModelId = createUniqueModelId('openai', 'gpt-4o ')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
+        modelRow('openai', 'gpt-4o ', { id: paddedModelId, name: 'GPT-4o padded' })
+      ])
+    await dbh.db
+      .insert(preferenceTable)
+      .values({ scope: 'default', key: compressModelPrefKey, value: paddedModelId })
+
+    modelService.delete('openai', 'gpt-4o')
+
+    const afterUnpaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(afterUnpaddedDelete?.value).toBe(paddedModelId)
+
+    modelService.delete('openai', 'gpt-4o ')
+
+    const afterPaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(afterPaddedDelete?.value).toBeNull()
   })
 })
 
