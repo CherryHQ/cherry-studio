@@ -1142,6 +1142,17 @@ describe('McpServerService', () => {
           .items.map((s) => s.id)
           .sort()
       ).toEqual(['fs-1', 'healthy-active', 'perm-1'])
+
+      // Embedded NUL after valid JSON passes SQLite json_valid() but fails JS JSON.parse(): must fail closed too.
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET env = ? WHERE id = ?`)
+        .run('{"WORKSPACE_ROOT":"/custom/root"}\0', 'fs-1')
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET skill_permissions = ? WHERE id = ?`)
+        .run('{"skill://secret/SKILL.md":"disabled"}\0', 'perm-1')
+      expect(mcpServerService.getById('fs-1').isActive).toBe(false)
+      expect(mcpServerService.getById('perm-1').isActive).toBe(false)
+      expect(mcpServerService.list({ isActive: true }).items.map((s) => s.id)).toEqual(['healthy-active'])
     })
   })
 })

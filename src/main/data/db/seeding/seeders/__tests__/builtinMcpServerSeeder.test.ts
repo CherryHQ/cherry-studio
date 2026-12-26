@@ -145,5 +145,26 @@ describe('BuiltinMcpServerSeeder', () => {
       headers: string | null
     }
     expect(raw.headers).toBe('{malformed')
+
+    await insert({
+      id: 'legacy-bad-env',
+      name: BuiltinMcpServerNames.mcpAutoInstall,
+      type: 'inMemory',
+      reference: 'https://docs.cherry-ai.com/advanced-basic/mcp/auto-install',
+      command: 'npx',
+      args: ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json'],
+      provider: 'CherryAI'
+    })
+    dbh.sqlite.prepare(`UPDATE mcp_server SET env = '{malformed' WHERE id = ?`).run('legacy-bad-env')
+
+    new BuiltinMcpServerSeeder().run(dbh.db)
+
+    const [envRow] = await dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, 'legacy-bad-env'))
+    expect(envRow.installSource).toBeNull()
+    expect(envRow.type).toBe('inMemory')
+    const rawEnv = dbh.sqlite.prepare('SELECT env FROM mcp_server WHERE id = ?').get('legacy-bad-env') as {
+      env: string | null
+    }
+    expect(rawEnv.env).toBe('{malformed')
   })
 })

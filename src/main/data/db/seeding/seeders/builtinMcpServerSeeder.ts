@@ -62,7 +62,7 @@ export class BuiltinMcpServerSeeder implements ISeeder {
             row: mcpServerTable,
             envIsNull: sql<number>`${mcpServerTable.env} is null`,
             headersIsNull: sql<number>`${mcpServerTable.headers} is null`,
-            argsIsValidJson: sql<number>`${mcpServerTable.args} is null or json_valid(${mcpServerTable.args})`
+            argsIsValidJson: sql<number>`${mcpServerTable.args} is null or (typeof(${mcpServerTable.args}) = 'text' and instr(cast(${mcpServerTable.args} as blob), x'00') = 0 and json_valid(${mcpServerTable.args}))`
           })
           .from(mcpServerTable)
           .where(and(eq(mcpServerTable.name, preset.name), eq(mcpServerTable.type, 'inMemory')))

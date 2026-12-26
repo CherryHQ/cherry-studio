@@ -38,13 +38,14 @@ import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:McpServerService')
 
-// Fail closed when any execution or policy JSON column holds unparseable text so a row
-// with truncated env/args/headers/skill_permissions cannot activate with silently dropped config.
+// Fail closed when any execution or policy JSON column holds unparseable text (including
+// values with embedded NUL bytes that SQLite json_valid() truncates at the C-string terminator
+// while JS JSON.parse() rejects) so a row cannot activate with silently dropped config.
 const hasValidJsonConfig = sql`(
-  (${mcpServerTable.args} is null or json_valid(${mcpServerTable.args}))
-  and (${mcpServerTable.env} is null or json_valid(${mcpServerTable.env}))
-  and (${mcpServerTable.headers} is null or json_valid(${mcpServerTable.headers}))
-  and (${mcpServerTable.skillPermissions} is null or json_valid(${mcpServerTable.skillPermissions}))
+  (${mcpServerTable.args} is null or (typeof(${mcpServerTable.args}) = 'text' and instr(cast(${mcpServerTable.args} as blob), x'00') = 0 and json_valid(${mcpServerTable.args})))
+  and (${mcpServerTable.env} is null or (typeof(${mcpServerTable.env}) = 'text' and instr(cast(${mcpServerTable.env} as blob), x'00') = 0 and json_valid(${mcpServerTable.env})))
+  and (${mcpServerTable.headers} is null or (typeof(${mcpServerTable.headers}) = 'text' and instr(cast(${mcpServerTable.headers} as blob), x'00') = 0 and json_valid(${mcpServerTable.headers})))
+  and (${mcpServerTable.skillPermissions} is null or (typeof(${mcpServerTable.skillPermissions}) = 'text' and instr(cast(${mcpServerTable.skillPermissions} as blob), x'00') = 0 and json_valid(${mcpServerTable.skillPermissions})))
 )`
 
 // Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
