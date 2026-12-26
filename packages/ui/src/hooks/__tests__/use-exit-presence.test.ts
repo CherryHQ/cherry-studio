@@ -47,6 +47,24 @@ describe('useExitPresence', () => {
     expect(result.current).toEqual({ value: null, isPresent: false })
   })
 
+  it('retains an undefined payload instead of treating it as absent', async () => {
+    vi.useFakeTimers()
+    const initialProps: { value: string | undefined | null } = { value: null }
+    const { result, rerender } = renderHook(
+      ({ value }: { value: string | undefined | null }) => useExitPresence(value, 120),
+      {
+        initialProps
+      }
+    )
+    rerender({ value: undefined })
+    expect(result.current).toEqual({ value: undefined, isPresent: true })
+    rerender({ value: null })
+    await act(() => vi.advanceTimersByTime(119))
+    expect(result.current).toEqual({ value: undefined, isPresent: true })
+    await act(() => vi.advanceTimersByTime(1))
+    expect(result.current).toEqual({ value: null, isPresent: false })
+  })
+
   it('keeps function-valued payloads intact without invoking them', async () => {
     vi.useFakeTimers()
     const payload = vi.fn(() => 'value')
