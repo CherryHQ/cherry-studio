@@ -1219,7 +1219,7 @@ describe('OnboardingPage', () => {
     await user.click(screen.getByRole('button', { name: 'settings.provider.get_api_key' }))
     expect(cloudMocks.ipcRequest).toHaveBeenCalledWith(
       'system.shell.open_external_website',
-      'https://open.cherryin.ai/console/token'
+      'https://open.cherryin.net/console/token'
     )
   })
 })

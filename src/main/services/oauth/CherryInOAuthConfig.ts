@@ -1,8 +1,10 @@
 import * as z from 'zod'
 
+import { CHERRYIN_ALLOWED_HOSTS } from '@shared/utils/cherryin'
+
 export const CHERRYIN_CONFIG = {
   CLIENT_ID: '2a348c87-bae1-4756-a62f-b2e97200fd6d',
-  ALLOWED_HOSTS: ['https://open.cherryin.ai', 'https://open.cherryin.dev'],
+  ALLOWED_HOSTS: CHERRYIN_ALLOWED_HOSTS,
   REDIRECT_URI: 'http://127.0.0.1:29873/oauth/callback',
   CALLBACK_PORT: 29873,
   CALLBACK_PATH: '/oauth/callback',

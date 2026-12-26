@@ -7198,7 +7198,7 @@
   "settings.provider.oauth.cherryIn.login_button": "CherryIN ile yetkilendir",
   "settings.provider.oauth.cherryIn.missing_keys": "Yetkilendirme tamamlandı. Kullanılabilir API anahtarı yok. default grubunda bir anahtar oluşturup tekrar yetkilendirin.",
   "settings.provider.oauth.cherryIn.not_logged_in": "Giriş yapılmadı",
-  "settings.provider.oauth.cherryIn.service_attribution": "Bu hizmet <link>open.cherryin.ai</link> tarafından sağlanmaktadır",
+  "settings.provider.oauth.cherryIn.service_attribution": "Bu hizmet <link>{{host}}</link> tarafından sağlanmaktadır",
   "settings.provider.oauth.cherryIn.tagline": "Giriş yaptıktan sonra tüm model hizmetleri kullanılabilir",
   "settings.provider.oauth.description": "Bu hizmet <website>{{provider}}</website> tarafından sağlanmaktadır",
   "settings.provider.oauth.error": "Kimlik doğrulama başarısız oldu",

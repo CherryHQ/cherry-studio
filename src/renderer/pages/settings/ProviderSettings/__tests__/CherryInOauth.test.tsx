@@ -87,14 +87,92 @@ describe('CherryInOauth', () => {
     render(<CherryInOauth providerId="cherryin" />)
 
     await waitFor(() => {
-      expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_balance', { apiHost: 'https://open.cherryin.ai' })
+      expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_balance', { apiHost: 'https://open.cherryin.net' })
     })
 
     expect(screen.getByText('Siin')).toBeInTheDocument()
     expect(screen.getByText('siin@gmail.com')).toBeInTheDocument()
     expect(screen.getByText('Pro')).toBeInTheDocument()
     expect(screen.getByText('$128.50')).toBeInTheDocument()
-    expect(screen.getByText(/open\.cherryin\.ai/)).toBeInTheDocument()
+    // Attribution text and href both follow the selected host.
+    expect(screen.getByText(/open\.cherryin\.net/)).toBeInTheDocument()
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://open.cherryin.net')
+  })
+
+  it('uses the host stored in endpointConfigs for balance and top-up, not the default (#26842)', async () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'cherryin',
+        name: 'CherryIN',
+        apiKeys: [{ id: 'oauth-1', label: 'OAuth', isEnabled: true }],
+        isEnabled: true,
+        endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://open.cherryin.ai/v1' } }
+      },
+      updateProvider: vi.fn(),
+      addApiKey: vi.fn(),
+      deleteApiKey: vi.fn()
+    })
+
+    render(<CherryInOauth providerId="cherryin" />)
+
+    await waitFor(() => {
+      expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_balance', {
+        apiHost: 'https://open.cherryin.ai'
+      })
+    })
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /充值|Top Up/i }))
+    expect(ipcApiRequestMock).toHaveBeenCalledWith(
+      'system.shell.open_external_website',
+      'https://open.cherryin.ai/console/topup'
+    )
+  })
+
+  it('ignores a stale balance response after the host switches mid-flight', async () => {
+    const providerFor = (baseUrl?: string) => ({
+      provider: {
+        id: 'cherryin',
+        name: 'CherryIN',
+        apiKeys: [{ id: 'oauth-1', label: 'OAuth', isEnabled: true }],
+        isEnabled: true,
+        ...(baseUrl ? { endpointConfigs: { 'openai-chat-completions': { baseUrl } } } : {})
+      },
+      updateProvider: vi.fn(),
+      addApiKey: vi.fn(),
+      deleteApiKey: vi.fn()
+    })
+
+    let resolveStale!: (value: typeof DEFAULT_BALANCE) => void
+    let balanceCalls = 0
+    ipcApiRequestMock.mockImplementation((route: string) => {
+      if (route === 'cherryin.get_balance') {
+        balanceCalls += 1
+        if (balanceCalls === 1) {
+          return new Promise<typeof DEFAULT_BALANCE>((resolve) => {
+            resolveStale = resolve
+          })
+        }
+        return Promise.resolve({ ...DEFAULT_BALANCE, balance: 222 })
+      }
+      if (route === 'oauth.has_token') return Promise.resolve(true)
+      return Promise.resolve(undefined)
+    })
+
+    useProviderMock.mockReturnValue(providerFor())
+    const { rerender } = render(<CherryInOauth providerId="cherryin" />)
+    await waitFor(() => expect(balanceCalls).toBe(1))
+
+    useProviderMock.mockReturnValue(providerFor('https://open.cherryin.ai'))
+    rerender(<CherryInOauth providerId="cherryin" />)
+    expect(await screen.findByText('$222.00')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveStale({ ...DEFAULT_BALANCE, balance: 111 })
+    })
+
+    expect(screen.getByText('$222.00')).toBeInTheDocument()
+    expect(screen.queryByText('$111.00')).not.toBeInTheDocument()
   })
 
   it('keeps balance fetch failures quiet and shows the empty balance state', async () => {
@@ -120,7 +198,7 @@ describe('CherryInOauth', () => {
     render(<CherryInOauth providerId="cherryin" />)
 
     await waitFor(() => {
-      expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_balance', { apiHost: 'https://open.cherryin.ai' })
+      expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_balance', { apiHost: 'https://open.cherryin.net' })
     })
     expect(toast.error).not.toHaveBeenCalled()
     expect(screen.getByText('-')).toBeInTheDocument()
@@ -154,7 +232,7 @@ describe('CherryInOauth', () => {
     await user.click(screen.getByRole('button', { name: /Get API Key|获取密钥/i }))
     expect(ipcApiRequestMock).toHaveBeenCalledWith(
       'system.shell.open_external_website',
-      'https://open.cherryin.ai/console/token'
+      'https://open.cherryin.net/console/token'
     )
   })
 
@@ -191,7 +269,8 @@ describe('CherryInOauth', () => {
     const cancelButton = screen.getByRole('button', { name: /取消|Cancel/i })
     expect(cancelButton).toBeEnabled()
     expect(oauthWithCherryInMock).toHaveBeenCalledWith(expect.any(Function), {
-      oauthServer: 'https://open.cherryin.ai',
+      oauthServer: 'https://open.cherryin.net',
+      apiHost: 'https://open.cherryin.net',
       requestId: expect.any(String)
     })
 
@@ -262,7 +341,7 @@ describe('CherryInOauth', () => {
       expect(toast.success).toHaveBeenCalled()
     })
 
-    expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.logout', { apiHost: 'https://open.cherryin.ai' })
+    expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.logout', { apiHost: 'https://open.cherryin.net' })
     expect(ipcApiRequestMock).toHaveBeenCalledWith('oauth.has_token', { providerId: 'cherryin' })
     expect(deleteApiKey).toHaveBeenCalledTimes(2)
     expect(deleteApiKey).toHaveBeenNthCalledWith(1, 'oauth-1')
@@ -333,7 +412,7 @@ describe('CherryInOauth', () => {
     await user.click(screen.getByRole('button', { name: /充值|Top Up/i }))
     expect(ipcApiRequestMock).toHaveBeenCalledWith(
       'system.shell.open_external_website',
-      'https://open.cherryin.ai/console/topup'
+      'https://open.cherryin.net/console/topup'
     )
     ipcApiRequestMock.mockClear()
 
@@ -341,7 +420,7 @@ describe('CherryInOauth', () => {
     await screen.findByText('$256.00')
     expect(ipcApiRequestMock).toHaveBeenCalledTimes(1)
     expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_balance', {
-      apiHost: 'https://open.cherryin.ai'
+      apiHost: 'https://open.cherryin.net'
     })
 
     ipcApiRequestMock.mockClear()

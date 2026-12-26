@@ -2,6 +2,7 @@ import { ENDPOINT_TYPE, type EndpointType, type Model, type RuntimeModelPricing 
 import type { Provider } from '@shared/data/types/provider'
 import type { ProviderBilling } from '@shared/data/types/providerBilling'
 
+import { CHERRYIN_ALLOWED_HOSTNAMES } from './cherryin'
 import { getRawModelId } from './model'
 
 const deepseekModels = ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']
@@ -157,7 +158,7 @@ export function getDefaultProviderBilling(
     const parsed = new URL(url ?? '')
     if (parsed.protocol !== 'https:' || parsed.port) return undefined
     if (isDeepSeek && parsed.hostname === 'api.deepseek.com') return { ...weekdayBilling, source: 'deepseek' }
-    if (isCherryIn && ['open.cherryin.net', 'open.cherryin.ai', 'open.cherryin.cc'].includes(parsed.hostname)) {
+    if (isCherryIn && CHERRYIN_ALLOWED_HOSTNAMES.includes(parsed.hostname)) {
       return cherryInPeakRates.has(modelId) ? CHERRYIN_WEEKDAY_BILLING : cherryInUnscheduledBilling
     }
   } catch {

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-24-cherryin-host-source-of-truth.md
+2026-12-24-cherryin-host-source-of-truth.md: 5ce02c2d5735386f913114f6a7c790a7bf509334
+2026-12-24-cherryin-host-source-of-truth.zh.md: 9ddbb63d4276509ba50fa53be8d87fe397ab1a4f
