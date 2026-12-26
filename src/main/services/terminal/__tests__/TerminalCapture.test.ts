@@ -65,4 +65,21 @@ describe('TerminalCapture', () => {
     }
     expect(count).toBe(4200)
   })
+
+  it('releases the backing ring while keeping the cursor and bounded read semantics', () => {
+    const capture = new TerminalCapture(8)
+    capture.append(Buffer.from('abcdefghij'))
+    capture.release()
+    capture.append(Buffer.from('ignored'))
+    expect(capture.read(0, 8)).toEqual({ start: 10, next: 10, end: 10, truncated: true, data: new Uint8Array() })
+    expect(capture.read(10, 8)).toEqual({ start: 10, next: 10, end: 10, truncated: false, data: new Uint8Array() })
+    expect(capture.readSourceRun(0, 8)).toEqual({
+      start: 10,
+      next: 10,
+      end: 10,
+      truncated: true,
+      data: new Uint8Array(),
+      source: 'terminal'
+    })
+  })
 })

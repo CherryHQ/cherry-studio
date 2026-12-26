@@ -80,3 +80,23 @@ it('separates executable paths and ignores a late response from the previous ins
   await act(async () => finishOld(available))
   expect(result.current).toMatchObject({ current: '3.0.0', canUpgrade: false })
 })
+
+it('keeps latest version lookups read-only unless autoUpgrade is explicitly enabled', async () => {
+  vi.mocked(ipcApi.request).mockResolvedValueOnce(installed).mockResolvedValueOnce(available)
+  const readOnly = renderHook(() => useLocalAgentVersion('kilo', '/bin/kilo'))
+  await waitFor(() => expect(readOnly.result.current).toMatchObject(available))
+  expect(ipcApi.request).toHaveBeenNthCalledWith(1, 'ai.local_agents.version', { presetId: 'kilo', latest: false })
+  expect(ipcApi.request).toHaveBeenNthCalledWith(2, 'ai.local_agents.version', { presetId: 'kilo', latest: true })
+  readOnly.unmount()
+
+  vi.mocked(ipcApi.request).mockReset().mockResolvedValueOnce(installed).mockResolvedValueOnce(available)
+  const optIn = renderHook(() => useLocalAgentVersion('kilo', '/bin/kilo', { autoUpgrade: true }))
+  await waitFor(() =>
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', {
+      presetId: 'kilo',
+      latest: true,
+      autoUpgrade: true
+    })
+  )
+  optIn.unmount()
+})

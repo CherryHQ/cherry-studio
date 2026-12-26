@@ -104,7 +104,8 @@ export const githubServerPlugin = defineServerPlugin({
             input.method,
             input.deleteBranch,
             context.signal,
-            input.expectedRepo
+            input.expectedRepo,
+            input.bypassBranchProtection
           )
         )
       },
@@ -182,7 +183,8 @@ export const githubServerPlugin = defineServerPlugin({
             input.headRefName,
             context.signal,
             input.headRefOid,
-            input.host
+            input.host,
+            input.bypassBranchProtection
           )
         ),
         setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {

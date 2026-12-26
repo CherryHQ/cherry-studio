@@ -7,6 +7,7 @@ import {
   readCliConfigFiles,
   updateCliConfigDraftConfig
 } from '@renderer/services/cliConfig'
+import { getErrorMessage } from '@renderer/utils/error'
 import type { CliConfigConnection, CliConfigFileDraft, CliConfigGatewayContext } from '@shared/cliConfig'
 import { sanitizeCliConfigBlob } from '@shared/cliConfig'
 import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
@@ -148,7 +149,7 @@ export async function createManagedConfigDraft({
       files: files ?? [],
       connection: null,
       mode: 'managed',
-      error: error instanceof Error ? error.message : String(error)
+      error: getErrorMessage(error)
     }
   }
 }
@@ -226,7 +227,7 @@ export async function loadInitialConfigDraft({
     return {
       ...initialDraftSeed,
       files: rawFiles,
-      error: error instanceof Error ? error.message : String(error)
+      error: getErrorMessage(error)
     }
   }
 }

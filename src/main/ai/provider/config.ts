@@ -17,6 +17,7 @@ import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/pr
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -39,9 +40,11 @@ import {
 } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
+import { declaredUpstreamBodyLimit } from '../messages/outboundMediaBudget'
 import type { ProviderConfig } from '../types'
 import { type AppProviderId, appProviderIds, type AppProviderSettingsMap } from '../types'
 import { customFetch } from '../utils/customFetch'
+import { withGzipRequestBody } from '../utils/gzipRequestBody'
 import {
   getBaseUrl,
   getExtraHeaders,
@@ -50,12 +53,21 @@ import {
   routeToEndpoint
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
+import { withRequestBodyLimitGuard } from '../utils/requestBodyLimitGuard'
+import { withResponsesSseNormalizer } from '../utils/responsesSseNormalizer'
 import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
-import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
+import {
+  CODEX_SKIP_WEBSOCKET,
+  CODEX_TOPIC_HEADER,
+  buildCodexRequestHeaders,
+  prepareCodexBody,
+  resolveCodexSessionId
+} from './codex'
 import { getCodexClientVersion } from './codexClientVersion'
+import { codexWebSocketPool } from './codexWebSocket'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { COMMAND_CODE_SESSION_HEADER } from './conversationHeader'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
@@ -260,7 +272,7 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const builders: ConfigBuilderEntry[] = [
-    { match: (p) => p.id === SystemProviderIds.copilot, build: withProviderAuth('oauth', buildCopilotConfig) },
+    { match: (p) => matchesPreset(p, SystemProviderIds.copilot), build: withProviderAuth('oauth', buildCopilotConfig) },
     {
       match: (p) => matchesPreset(p, SystemProviderIds.opencode),
       build: withSelectedApiKey(buildOpenCodeGoConfig)
@@ -287,6 +299,15 @@ export async function resolveProviderAiSdkConfig(
         providerId: LOCAL_EMBEDDING_PROVIDER_ID,
         endpoint: ctx.endpoint,
         providerSettings: {}
+      }))
+    },
+    // Local chat runs in the `inference.llm` utility process, so it has no endpoint either.
+    {
+      match: (p) => p.id === LOCAL_LLM_PROVIDER_ID,
+      build: withoutCredential((ctx) => ({
+        providerId: LOCAL_LLM_PROVIDER_ID,
+        endpoint: ctx.endpoint,
+        providerSettings: ctx.utilityTask ? { utilityTask: true } : {}
       }))
     },
     { match: (p) => isOllamaProvider(p), build: withSelectedApiKey(buildOllamaConfig) },
@@ -477,7 +498,15 @@ export async function resolveProviderAiSdkConfig(
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  const isResponsesEndpoint = endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  const streamFetch = isOpenAICompatibleChat
+    ? withSseKeepaliveFilter(baseFetch)
+    : isResponsesEndpoint
+      ? withResponsesSseNormalizer(baseFetch)
+      : baseFetch
+  const declaredBodyLimit = declaredUpstreamBodyLimit(provider)
+  config.providerSettings.fetch =
+    declaredBodyLimit !== undefined ? withRequestBodyLimitGuard(streamFetch, declaredBodyLimit) : streamFetch
 
   return {
     config,
@@ -549,8 +578,10 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
     getBaseUrl(ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://chatgpt.com/backend-api/codex'
   const baseURL = rawBaseUrl.replace(/\/+$/, '')
 
+  const headers = { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
   return {
     providerId: 'openai',
+    conversationHeader: CODEX_TOPIC_HEADER,
     endpoint: ctx.endpoint,
     providerSettings: {
       ...ctx.baseConfig,
@@ -558,18 +589,26 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
       // The SDK rejects an empty key; the real bearer token is injected per
       // request in the custom fetch below, overriding this placeholder.
       apiKey: 'codex-oauth',
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
+      headers,
       fetch: buildCodexFetch()
     }
   }
 }
 
 export function buildCodexFetch() {
-  // Token fetch + not-signed-in guard + 401 force-refresh retry live in
-  // OAuthRuntimeService.authenticatedFetch; this wrapper only shapes the codex
-  // request (headers + body coercion), re-applied with the fresh token on retry.
-  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    application.get('OAuthRuntimeService').authenticatedFetch(
+  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const { body, parsed } = prepareCodexBody(init?.body)
+    const sessionId = resolveCodexSessionId(init?.headers, parsed)
+    const url = new URL(input instanceof Request ? input.url : input)
+    const streaming =
+      sessionId &&
+      !Reflect.get(init ?? {}, CODEX_SKIP_WEBSOCKET) &&
+      init?.method === 'POST' &&
+      parsed?.stream === true &&
+      url.pathname.endsWith('/responses') &&
+      ['https:', 'http:'].includes(url.protocol)
+
+    return application.get('OAuthRuntimeService').authenticatedFetch(
       OPENAI_CODEX_PROVIDER_ID,
       (creds) => ({
         input,
@@ -578,14 +617,22 @@ export function buildCodexFetch() {
           headers: buildCodexRequestHeaders(
             init?.headers,
             { accessToken: creds.accessToken, accountId: creds.accountId ?? null },
-            getCodexClientVersion()
+            getCodexClientVersion(),
+            sessionId
           ),
-          body: coerceCodexRequestBody(init?.body)
+          body
         }
       }),
-      customFetch,
+      async (target, request) => {
+        if (streaming) {
+          const response = await codexWebSocketPool.send(url, request, application.get('ProxyService').appliedProxyKey)
+          if (response) return response
+        }
+        return customFetch(target, request)
+      },
       { notSignedInMessage: 'Not signed in to OpenAI Codex. Open the provider settings and sign in again.' }
     )
+  }
 }
 
 /**
@@ -848,6 +895,15 @@ function mapCherryinEndpointType(epType: string | undefined): CherryInProviderSe
   }
 }
 
+// Matches official CherryIN gateway hosts in providerBillingDefaults.ts; custom relays stay uncompressed.
+const CHERRYIN_GZIP_HOSTS = new Set(['open.cherryin.net', 'open.cherryin.ai', 'open.cherryin.cc'])
+
+function isOfficialCherryinRequest(input: RequestInfo | URL): boolean {
+  const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  const parsed = URL.parse(target)
+  return parsed !== null && parsed.protocol === 'https:' && !parsed.port && CHERRYIN_GZIP_HOSTS.has(parsed.hostname)
+}
+
 function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
   const provider = ctx.actualProvider
   const anthropicBaseURL = formatApiHost(provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl)
@@ -863,7 +919,8 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
       endpointType: cherryinEndpointType,
       anthropicBaseURL,
       geminiBaseURL,
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
+      fetch: withGzipRequestBody(customFetch, { shouldCompress: isOfficialCherryinRequest })
     }
   }
 }
@@ -946,6 +1003,11 @@ function buildAzureConfig(
   }
 }
 
+/**
+ * @quirk groq-compatible-strip-reasoning-content: Strip reasoning_content from assistant history when origin is https://api.groq.com
+ * @why Patched @ai-sdk/openai-compatible emits reasoning_content on every assistant message, which Groq rejects with HTTP 400 on custom compatible providers
+ * @revisit When @ai-sdk/openai-compatible stops emitting empty reasoning_content or Groq accepts the field
+ */
 function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(body.messages)) return body
 

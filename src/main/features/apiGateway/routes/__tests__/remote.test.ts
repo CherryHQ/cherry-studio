@@ -55,7 +55,10 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const factory = mockApplicationFactory({
     AiStreamManager: { hasLiveStream: () => false, hasUnsettledTopicWork: () => false, addListener: () => false },
-    AgentSessionRuntimeService: { isSessionBusy: () => false }
+    AgentSessionRuntimeService: {
+      getSessionBusyState: () => ({ busy: false }),
+      isSessionBusy: () => false
+    }
   } as never)
   const get = factory.application.get.bind(factory.application)
   factory.application.get = ((name: string) =>

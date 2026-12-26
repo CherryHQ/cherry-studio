@@ -85,7 +85,7 @@ const NoteText = ({ children }: { children: React.ReactNode }) => (
 export const MessageGenerateImageToolTitle = ({ view: originalView }: { view: ToolCallView }) => {
   const { view } = useToolCallPreview(originalView)
   const { t } = useTranslation()
-  const { addGeneratedImageToComposer } = useOptionalMessageListActions() ?? {}
+  const { addGeneratedImageToComposer } = useOptionalMessageListActions('tool') ?? {}
   const rawOutput = getToolCallRawOutput(view)
   const { inlineUrls, items } = useMemo(() => parseGeneratedImageOutput(rawOutput), [rawOutput])
   const { images: resolvedImages, failed: resolveFailed } = useGeneratedImageUrls(items)

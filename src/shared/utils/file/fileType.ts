@@ -22,5 +22,5 @@ export const fileTypeMap: Readonly<Record<string, FileType>> = buildFileTypeMap(
 export function getFileTypeByExt(ext: string): FileType {
   const normalized = ext.replace(/^\./, '').toLowerCase()
   if (!normalized) return FILE_TYPE.OTHER
-  return fileTypeMap[normalized] ?? FILE_TYPE.OTHER
+  return Object.hasOwn(fileTypeMap, normalized) ? fileTypeMap[normalized] : FILE_TYPE.OTHER
 }

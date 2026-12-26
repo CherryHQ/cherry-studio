@@ -52,6 +52,40 @@ describe('generated plugin schemas', () => {
     }
   })
 
+  it.each(['^one.0.0', '>='])('rejects the malformed engine operand %s in generated schemas', (range) => {
+    const plugin = load('examples/minimal.json')
+    const extension = plugin.extensions['com.cherryai.studio']
+    for (const field of ['sdk', 'cherry']) {
+      const modified = { ...extension, engines: { ...extension.engines, [field]: range } }
+      expect(validateExtension(modified)).toBe(false)
+      const manifest = { ...plugin, extensions: { 'com.cherryai.studio': modified } }
+      expect(validatePlugin(manifest)).toBe(false)
+      expect(() => parseOfficialManifest(JSON.stringify(manifest))).toThrow('Invalid version range')
+    }
+  })
+
+  it.each([
+    '^1.0.0 || ^2.0.0',
+    '>=2.3.0 <3',
+    '1.2 - 2.3',
+    '~ > 1',
+    '*>=1.2.3',
+    '^ = 1',
+    'v1.2.3',
+    '^1.2.3-beta.1+build.2',
+    '*',
+    '||',
+    '9007199254740991.0.0'
+  ])('preserves the valid engine range %s in generated schemas and the CLI', (range) => {
+    const plugin = load('examples/minimal.json')
+    const extension = plugin.extensions['com.cherryai.studio']
+    const modified = { ...extension, engines: { sdk: range, cherry: range } }
+    expect(validateExtension(modified)).toBe(true)
+    const manifest = { ...plugin, extensions: { 'com.cherryai.studio': modified } }
+    expect(validatePlugin(manifest)).toBe(true)
+    expect(() => parseOfficialManifest(JSON.stringify(manifest))).not.toThrow()
+  })
+
   it('declares the dialect only at the resource root while retaining the manifest property', () => {
     const plugin = load('plugin.schema.json')
     expect(plugin.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
@@ -97,23 +131,32 @@ describe('generated plugin schemas', () => {
       platform: 'universal',
       engines: { sdk: '^1', cherry: '^2' },
       capabilityDigest: 'd'.repeat(64),
-      assetUrl:
-        'https://github.com/CherryHQ/cherry-studio-plugins/releases/download/cherry.sample-v1.0.0/cherry.sample-1.0.0.cherry',
-      length: 1024,
-      sha256: 'a'.repeat(64)
+      assetUrl: 'https://registry.npmjs.org/@cherrystudio/official-sample/-/official-sample-1.0.0.tgz',
+      integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
+      tarballLength: 900
     }
     const catalog = {
       sequence: 1,
       expiresAt: 1900000000,
       releases: [release],
       minimumSafeVersions: { 'cherry.sample': '1.0.0' },
-      revocations: [{ pluginId: 'cherry.sample', sha256: 'b'.repeat(64) }]
+      revocations: [{ pluginId: 'cherry.sample', integrity: release.integrity }]
     }
     expect(validateCatalog(catalog)).toBe(true)
+    for (const range of ['^one.0.0', '>=']) {
+      for (const field of ['sdk', 'cherry']) {
+        const invalidRelease = { ...release, engines: { ...release.engines, [field]: range } }
+        expect(validateCatalog({ ...catalog, releases: [invalidRelease] })).toBe(false)
+      }
+    }
+    for (const range of ['^1.0.0 || ^2.0.0', '>=2.3.0 <3']) {
+      const validRelease = { ...release, engines: { sdk: range, cherry: range } }
+      expect(validateCatalog({ ...catalog, releases: [validRelease] })).toBe(true)
+    }
     for (const change of [
-      { sha256: 'invalid' },
-      { length: 0 },
-      { assetUrl: 'https://example.org/pkg.cherry' },
+      { integrity: 'invalid' },
+      { tarballLength: 0 },
+      { assetUrl: 'https://example.org/pkg.tgz' },
       { pluginId: 'builtin.sample' }
     ]) {
       expect(validateCatalog({ ...catalog, releases: [{ ...release, ...change }] })).toBe(false)

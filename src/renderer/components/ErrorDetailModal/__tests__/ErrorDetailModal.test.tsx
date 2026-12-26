@@ -339,7 +339,8 @@ describe('ErrorDetailContent diagnostics', () => {
     vi.useRealTimers()
   })
 
-  it.each(['Copy', 'View Details'])('shows the %s action label in a tooltip', async (label) => {
+  it('identifies the diagnostic details action on hover', async () => {
+    const label = 'View Details'
     renderErrorDetailContent({ error: providerError })
 
     const button = screen.getByRole('button', { name: label })
@@ -493,6 +494,7 @@ describe('ErrorDetailContent diagnostics', () => {
   })
 
   it.each<SerializedError>([
+    { name: null, message: 'The provider rejected the remainder of the stream', stack: null, statusCode: 400 },
     { name: null, message: 'Invalid request', stack: null, statusCode: 422 },
     { name: null, message: 'Too many requests', stack: null, statusCode: 429 },
     {
@@ -504,13 +506,18 @@ describe('ErrorDetailContent diagnostics', () => {
       url: 'https://example.com',
       statusText: 'Unavailable'
     }
-  ])('shows the saved status $statusCode once in error details', async (error) => {
+  ])('shows and copies the saved status $statusCode in error details', async (error) => {
     const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
     renderErrorDetailContent({ error })
     await user.click(screen.getByRole('button', { name: 'View Details' }))
 
-    expect(screen.getByText('Status code:')).toBeVisible()
-    expect(screen.getByText(String(error.statusCode))).toBeVisible()
+    const details = within(screen.getByRole('dialog', { name: 'Error Details' }))
+    expect(details.getByText('Status code:')).toBeVisible()
+    expect(details.getByText(String(error.statusCode))).toBeVisible()
+    await user.click(details.getByRole('button', { name: 'Copy' }))
+
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`Status code: ${error.statusCode}`))
   })
 
   it.each([null, 99, 600, 422.5])(

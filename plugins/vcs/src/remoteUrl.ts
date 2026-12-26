@@ -132,7 +132,7 @@ export function isValidGitBranchName(branch: string): boolean {
   if (INVALID_BRANCH_CHARS.test(branch) || hasControlChar(branch)) return false
   if (branch.startsWith('/') || branch.endsWith('/') || branch.includes('//')) return false
   if (branch.includes('..') || branch.includes('@{') || branch.endsWith('.')) return false
-  if (branch === '@' || branch.endsWith('.lock')) return false
+  if (branch === '@' || branch === 'HEAD' || branch.endsWith('.lock')) return false
   const parts = branch.split('/')
   return parts.every((part) => Boolean(part) && !part.startsWith('.') && !part.endsWith('.lock'))
 }

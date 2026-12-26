@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { useSharedCacheValue } from '@data/hooks/useCache'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion'
 import { ipcApi } from '@renderer/ipc'
@@ -34,6 +35,10 @@ export function AgentErrorUpgrade({ agentId }: { agentId: string }) {
   const [result, setResult] = useState<{ ok: boolean; message: string }>()
   const pending = useRef(false)
   const version = useLocalAgentVersion(presetId, path)
+  const sharedInstallingAgents = useSharedCacheValue('feature.local_agent.installing')
+  const sharedInstalling = presetId ? sharedInstallingAgents?.[presetId] : undefined
+  const isUpgrading = upgrading || sharedInstalling !== undefined
+  const targetVersion = sharedInstalling?.targetVersion ?? version?.latest
 
   useEffect(() => {
     if (!presetId) return
@@ -50,7 +55,8 @@ export function AgentErrorUpgrade({ agentId }: { agentId: string }) {
   }, [presetId])
 
   const upgrade = async () => {
-    if (!presetId || !version?.canUpgrade || !version.latest || pending.current) return
+    if (!presetId || !version?.canUpgrade || !version.latest || pending.current || sharedInstalling !== undefined)
+      return
     pending.current = true
     setUpgrading(true)
     setResult(undefined)
@@ -75,18 +81,24 @@ export function AgentErrorUpgrade({ agentId }: { agentId: string }) {
   if (!presetId) return null
   return (
     <>
-      {(upgrading || (version?.canUpgrade && version.latest && !result?.ok)) && (
+      {((isUpgrading && (targetVersion || sharedInstalling !== undefined)) ||
+        (version?.canUpgrade && version.latest && !result?.ok)) && (
         <Button
           size="sm"
           variant="outline"
-          disabled={upgrading}
-          aria-busy={upgrading}
+          disabled={isUpgrading}
+          aria-busy={isUpgrading}
           onClick={(event) => {
             event.stopPropagation()
             void upgrade()
           }}>
-          {upgrading && <Loader2 className="size-3.5 animate-spin" />}
-          Codex CLI · {t(upgrading ? 'code.upgrading_to' : 'code.upgrade_to', { version: version?.latest })}
+          {isUpgrading && <Loader2 className="size-3.5 animate-spin" />}
+          Codex CLI ·{' '}
+          {isUpgrading
+            ? targetVersion
+              ? t('code.upgrading_to', { version: targetVersion })
+              : t('local_agents.installing')
+            : t('code.upgrade_to', { version: version?.latest })}
         </Button>
       )}
       {result && (

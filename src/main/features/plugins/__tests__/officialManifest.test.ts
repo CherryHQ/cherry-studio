@@ -81,6 +81,7 @@ describe('official plugin manifest', () => {
       [{ name: 'builtin.sample' }, '/name'],
       [{ name: 'cherry.a--b' }, '/name'],
       [{ version: '01.2.3' }, '/version'],
+      [{ version: '1.0.0-rc.9007199254740992' }, '/version'],
       [{ version: undefined }, '/version'],
       [{ $schema: 'https://invalid.example' }, '/$schema'],
       [{ official: true }, '/official'],

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
 import { useOverviewDisclosure } from '@renderer/components/chat/agent/useOverviewDisclosure'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 
 export function OverviewSection({
@@ -40,9 +41,9 @@ export function OverviewSection({
                   {icon}
                 </span>
               )}
-              <span className="min-w-0 flex-1 truncate" title={title}>
-                {title}
-              </span>
+              <OverflowTitle title={title}>
+                <span className="min-w-0 flex-1 truncate">{title}</span>
+              </OverflowTitle>
               {summary != null && (
                 <span
                   className={cn(
@@ -57,9 +58,7 @@ export function OverviewSection({
             </AccordionTrigger>
             {action && <div className="absolute end-6 flex items-center">{action}</div>}
           </div>
-          <AccordionContent className="pt-0 pb-1 ps-5.5 text-xs font-normal text-foreground/80">
-            {children}
-          </AccordionContent>
+          <AccordionContent className="pt-0 pb-1 text-xs font-normal text-foreground/80">{children}</AccordionContent>
         </AccordionItem>
       </Accordion>
     </section>

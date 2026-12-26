@@ -507,6 +507,18 @@ const DATA_BELOW_AI_ZONE = {
   message:
     'data/ sits below ai/ and must not import it; move the module down into data/, utils/ or @shared. architecture/main-process.md §3.'
 }
+const DATA_BELOW_SERVICES_ZONE = {
+  target: 'src/main/data',
+  from: 'src/main/services',
+  message:
+    'data/ sits below services/ and must not import it; move the module down into data/, utils/ or @shared, or move orchestration up into services/. architecture/main-process.md §3.'
+}
+const DATA_BELOW_FEATURES_ZONE = {
+  target: 'src/main/data',
+  from: 'src/main/features',
+  message:
+    'data/ sits below features/ and must not import it; move the module down into data/, utils/ or @shared, or move orchestration up into features/. architecture/main-process.md §3.'
+}
 // Resolved against the node project: tsconfig.web.json maps @logger / @data/* to renderer files.
 const mainBoundarySettings = {
   'import-x/resolver-next': [
@@ -590,7 +602,10 @@ export const overrides = [
     files: ['src/main/data/**/*.{ts,tsx,js,jsx}'],
     excludeFiles: [...MAIN_DATA_TEST_FILES, DATA_AI_DEVIATION_FILE],
     rules: {
-      'import-boundaries/no-restricted-paths': ['error', { basePath: ROOT_DIR, zones: [DATA_BELOW_AI_ZONE] }]
+      'import-boundaries/no-restricted-paths': [
+        'error',
+        { basePath: ROOT_DIR, zones: [DATA_BELOW_AI_ZONE, DATA_BELOW_SERVICES_ZONE, DATA_BELOW_FEATURES_ZONE] }
+      ]
     }
   },
   {
@@ -599,7 +614,14 @@ export const overrides = [
     rules: {
       'import-boundaries/no-restricted-paths': [
         'error',
-        { basePath: ROOT_DIR, zones: [{ ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork/index.ts'] }] }
+        {
+          basePath: ROOT_DIR,
+          zones: [
+            { ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork/index.ts'] },
+            DATA_BELOW_SERVICES_ZONE,
+            DATA_BELOW_FEATURES_ZONE
+          ]
+        }
       ]
     }
   },

@@ -16,6 +16,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
 import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
@@ -30,6 +31,7 @@ import {
   MAX_ARG_VALUE_LENGTH,
   parsePartialToolInput
 } from '../model/textBudget'
+import { toolDisplayTitle } from '../model/toolCallView'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
@@ -154,7 +156,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const [progress, setProgress] = useState<number>(0)
   const [taskStatusMessage, setTaskStatusMessage] = useState<string | null>(null)
   const { setTimeoutTimer } = useTimer()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress
@@ -227,6 +229,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
     }
   }
 
+  const compactPreview = use(CompactLivePreviewContext)
   const deniedApproval =
     approval ??
     (execution.phase === 'denied'
@@ -240,7 +243,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
         variant="light"
         chevron="always"
         disclosureKey={`mcp:${id}`}
-        defaultExpanded={isStreaming}
+        defaultExpanded={!compactPreview && isStreaming}
         approval={deniedApproval}
         contentTestId={`collapse-content-${id}`}
         className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
@@ -248,7 +251,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
           <MessageTitleLabel>
             <TitleContent>
               <ToolName className="min-w-0 items-center gap-1">
-                <ToolIdentity identity={identity} />
+                <ToolIdentity identity={identity} label={toolDisplayTitle(identity, t)} />
                 {!isDone && !isError && taskStatusMessage && (
                   <span className="truncate text-xs font-normal text-muted-foreground">· {taskStatusMessage}</span>
                 )}
@@ -277,14 +280,12 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
         actions={
           (isDone || isError) &&
           copyText && (
-            <Tooltip content={t('common.copy')} delay={500}>
-              <ActionButton
-                className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
-                onClick={() => void copyContent(id)}
-                aria-label={t('common.copy')}>
-                {copiedMap[id] ? t('common.copied') : t('common.copy')}
-              </ActionButton>
-            </Tooltip>
+            <ActionButton
+              className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
+              onClick={() => void copyContent(id)}
+              aria-label={t('common.copy')}>
+              {copiedMap[id] ? t('common.copied') : t('common.copy')}
+            </ActionButton>
           )
         }
         renderBody={() => (

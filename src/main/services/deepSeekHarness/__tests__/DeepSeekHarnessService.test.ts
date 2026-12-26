@@ -191,6 +191,7 @@ describe('DeepSeekHarnessService', () => {
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     mocks.providerGet.mockReturnValue(provider)
@@ -416,9 +417,50 @@ describe('DeepSeekHarnessService', () => {
       '/mock/home/.dsh',
       expect.objectContaining({ modelId: 'claude-sonnet' })
     )
+    expect(mocks.writeConfig.mock.calls[0][1]).not.toHaveProperty('supportsDeveloperRole')
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(service.getStatus()).toEqual({ status: 'stopped' })
   })
+
+  it.each([false, true])(
+    'propagates endpoint dialect.developerRole (%s) into direct DSH OpenAI projections',
+    async (developerRole) => {
+      const openAiProvider = {
+        ...provider,
+        id: 'relay',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example/v1',
+            ...(developerRole ? { dialect: { developerRole: true } } : {})
+          }
+        }
+      }
+      const openAiModel = {
+        ...model,
+        id: 'relay::deepseek-r1',
+        providerId: 'relay',
+        apiModelId: 'deepseek-r1',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }
+      mocks.providerGet.mockReturnValue(openAiProvider)
+      mocks.modelGet.mockReturnValue(openAiModel)
+
+      await new DeepSeekHarnessService().applyModel({
+        ...startInput,
+        uniqueModelId: 'relay::deepseek-r1'
+      })
+
+      expect(mocks.writeConfig).toHaveBeenCalledWith(
+        '/mock/home/.dsh',
+        expect.objectContaining({
+          protocol: 'openai-completions',
+          modelId: 'deepseek-r1',
+          supportsDeveloperRole: developerRole
+        })
+      )
+    }
+  )
 
   async function withGatewayHome(
     run: (context: {
@@ -858,6 +900,8 @@ describe('DeepSeekHarnessService', () => {
 
   it('terminates the complete Windows process tree before accepting wrapper exit', async () => {
     mocks.isWin = true
+    // The shared runtime reads the Node platform directly when terminating the process tree.
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }))
     const child = spawnChild((process) => process.stdout.write('dsh web: http://127.0.0.1:43123\n'))
     mocks.execFile.mockImplementationOnce(
       (
@@ -899,6 +943,28 @@ describe('DeepSeekHarnessService', () => {
     await stop
     expect(processKill).toHaveBeenNthCalledWith(1, -child.pid, 'SIGTERM')
     expect(processKill).toHaveBeenNthCalledWith(2, -child.pid, 'SIGKILL')
+  })
+
+  it('fails startup without spawning when the agent installation is being updated', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'LocalAgentInstallService') {
+        return {
+          acquirePresetLaunchLease: () => {
+            throw new Error('Local agent is being updated')
+          }
+        }
+      }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const service = new DeepSeekHarnessService()
+
+    await expect(service.start(startInput)).resolves.toEqual({
+      success: false,
+      message: 'Local agent is being updated'
+    })
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(service.getStatus()).toEqual({ status: 'error' })
   })
 
   it('uses child exit confirmation during application shutdown without probing HTTP again', async () => {
