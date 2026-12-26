@@ -2161,6 +2161,7 @@
   "error.status": "Durum Kodu",
   "error.statusCode": "Durum Kodu",
   "error.statusText": "Durum Metni",
+  "error.stream_ended_before_tool_completed": "Akış, modelin araç çağrısı tamamlanmadan sona erdi, bu yüzden bu turun nihai yanıtı yok. Turu yeniden deneyin; tekrarlanırsa sağlayıcının bağlantısını kontrol edin.",
   "error.stream_paused": "Duraklatıldı",
   "error.text": "Metin",
   "error.toolInput": "Araç Girdisi",

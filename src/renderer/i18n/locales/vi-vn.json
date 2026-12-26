@@ -2161,6 +2161,7 @@
   "error.status": "Mã Trạng thái",
   "error.statusCode": "Mã trạng thái",
   "error.statusText": "Văn bản trạng thái",
+  "error.stream_ended_before_tool_completed": "Luồng kết thúc trước khi lệnh gọi công cụ của mô hình hoàn tất, nên lượt này không có câu trả lời cuối. Hãy thử lại lượt; nếu lặp lại, kiểm tra kết nối nhà cung cấp.",
   "error.stream_paused": "Tạm dừng",
   "error.text": "Văn bản",
   "error.toolInput": "Đầu vào công cụ",

@@ -2161,6 +2161,7 @@
   "error.status": "Codice di stato",
   "error.statusCode": "Codice di stato",
   "error.statusText": "Testo di stato",
+  "error.stream_ended_before_tool_completed": "Lo stream è terminato prima del completamento della chiamata allo strumento del modello, quindi questo turno non ha una risposta finale. Riprova il turno; se succede ripetutamente, controlla la connessione del provider.",
   "error.stream_paused": "In pausa",
   "error.text": "Testo",
   "error.toolInput": "Input dello strumento",

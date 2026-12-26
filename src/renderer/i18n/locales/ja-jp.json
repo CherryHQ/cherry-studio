@@ -2161,6 +2161,7 @@
   "error.status": "ステータスコード",
   "error.statusCode": "ステータスコード",
   "error.statusText": "状態テキスト",
+  "error.stream_ended_before_tool_completed": "モデルのツール呼び出しが完了する前にストリームが終了したため、このターンの最終回答はありません。ターンを再試行してください。繰り返す場合はプロバイダーの接続を確認してください。",
   "error.stream_paused": "応答を一時停止しました",
   "error.text": "テキスト",
   "error.toolInput": "ツール入力",

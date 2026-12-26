@@ -2161,6 +2161,7 @@
   "error.status": "Code d'état",
   "error.statusCode": "Code d'état",
   "error.statusText": "Texte d'état",
+  "error.stream_ended_before_tool_completed": "Le flux s'est terminé avant la fin de l'appel d'outil du modèle ; ce tour n'a donc pas de réponse finale. Réessayez le tour ; si cela se répète, vérifiez la connexion du fournisseur.",
   "error.stream_paused": "Interrompu",
   "error.text": "texte",
   "error.toolInput": "entrée de l'outil",

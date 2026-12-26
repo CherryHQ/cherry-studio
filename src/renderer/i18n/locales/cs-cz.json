@@ -2164,6 +2164,7 @@
   "error.status": "Stavový kód",
   "error.statusCode": "Stavový kód",
   "error.statusText": "Stavový text",
+  "error.stream_ended_before_tool_completed": "Stream skončil dříve, než se dokončilo volání nástroje modelu, takže toto kolo nemá konečnou odpověď. Kolo opakujte; pokud se to opakuje, zkontrolujte připojení poskytovatele.",
   "error.stream_paused": "Pozastaveno",
   "error.text": "Text",
   "error.toolInput": "Vstup nástroje",

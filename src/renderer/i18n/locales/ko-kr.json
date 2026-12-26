@@ -2161,6 +2161,7 @@
   "error.status": "상태 코드",
   "error.statusCode": "상태 코드",
   "error.statusText": "상태 텍스트",
+  "error.stream_ended_before_tool_completed": "모델의 도구 호출이 완료되기 전에 스트림이 종료되어 이 턴의 최종 답변이 없습니다. 턴을 다시 시도하고, 반복되면 공급자 연결을 확인하세요.",
   "error.stream_paused": "일시 중지됨",
   "error.text": "텍스트",
   "error.toolInput": "도구 입력",

@@ -2164,6 +2164,7 @@
   "error.status": "Cod stare",
   "error.statusCode": "Cod stare",
   "error.statusText": "Text stare",
+  "error.stream_ended_before_tool_completed": "Fluxul s-a încheiat înainte ca apelul de instrument al modelului să se termine, deci această rulare nu are un răspuns final. Reîncercați rularea; dacă se repetă, verificați conexiunea furnizorului.",
   "error.stream_paused": "Întrerupt",
   "error.text": "Text",
   "error.toolInput": "Intrare instrument",

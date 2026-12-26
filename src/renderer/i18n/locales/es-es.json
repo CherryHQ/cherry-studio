@@ -2161,6 +2161,7 @@
   "error.status": "Estado",
   "error.statusCode": "Código de estado",
   "error.statusText": "Texto de estado",
+  "error.stream_ended_before_tool_completed": "El flujo terminó antes de que terminara la llamada a la herramienta del modelo, así que este turno no tiene respuesta final. Reintenta el turno; si ocurre repetidamente, revisa la conexión del proveedor.",
   "error.stream_paused": "Interrumpido",
   "error.text": "Texto",
   "error.toolInput": "Herramienta de entrada",

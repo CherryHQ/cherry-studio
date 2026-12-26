@@ -2161,6 +2161,7 @@
   "error.status": "狀態碼",
   "error.statusCode": "狀態碼",
   "error.statusText": "狀態文字",
+  "error.stream_ended_before_tool_completed": "串流在模型工具呼叫完成前結束，此輪沒有最終回答。請重試此輪；若反覆出現，請檢查供應商的連線。",
   "error.stream_paused": "回應已暫停",
   "error.text": "文字",
   "error.toolInput": "工具輸入",

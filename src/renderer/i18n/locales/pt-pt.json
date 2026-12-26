@@ -2161,6 +2161,7 @@
   "error.status": "Código de status",
   "error.statusCode": "Código de status",
   "error.statusText": "Texto de estado",
+  "error.stream_ended_before_tool_completed": "O fluxo terminou antes de a chamada de ferramenta do modelo terminar, pelo que esta vez não tem resposta final. Repita a vez; se acontecer repetidamente, verifique a ligação do fornecedor.",
   "error.stream_paused": "Interrompido",
   "error.text": "texto",
   "error.toolInput": "ferramenta de entrada",

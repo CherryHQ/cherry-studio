@@ -2195,6 +2195,7 @@
   "error.status": "Kod statusu",
   "error.statusCode": "Kod statusu",
   "error.statusText": "Tekst statusu",
+  "error.stream_ended_before_tool_completed": "Strumień zakończył się przed ukończeniem wywołania narzędzia przez model, więc ta tura nie ma ostatecznej odpowiedzi. Ponów turę; jeśli się to powtarza, sprawdź połączenie z dostawcą.",
   "error.stream_paused": "Wstrzymano",
   "error.text": "Tekst",
   "error.toolInput": "Dane wejściowe narzędzia",

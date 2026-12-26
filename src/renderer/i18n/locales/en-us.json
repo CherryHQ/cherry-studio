@@ -2161,6 +2161,7 @@
   "error.status": "Status Code",
   "error.statusCode": "Status Code",
   "error.statusText": "Status Text",
+  "error.stream_ended_before_tool_completed": "The stream ended before the model's tool call finished, so this turn has no final answer. Retry the turn; if it keeps happening, check the provider's connection.",
   "error.stream_paused": "Paused",
   "error.text": "Text",
   "error.toolInput": "Tool Input",

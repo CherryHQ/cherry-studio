@@ -2161,6 +2161,7 @@
   "error.status": "Statuscode",
   "error.statusCode": "Statuscode",
   "error.statusText": "Statustext",
+  "error.stream_ended_before_tool_completed": "Der Stream endete, bevor der Tool-Aufruf des Modells abgeschlossen war, daher gibt es in diesem Durchgang keine endgültige Antwort. Wiederholen Sie den Durchgang; falls es wiederholt passiert, prüfen Sie die Verbindung des Anbieters.",
   "error.stream_paused": "Unterbrochen",
   "error.text": "Text",
   "error.toolInput": "Tool-Eingabe",
