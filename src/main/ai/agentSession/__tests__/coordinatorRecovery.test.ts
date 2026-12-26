@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { observeCoordinatorDeliveries, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,9 +16,12 @@ import {
 } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
+import { openAssignmentsTx } from '@data/services/assistantAssignments'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
 import { coordinateProject } from '../coordinatorAssignments'
@@ -80,6 +83,89 @@ describe('coordinator responsibility recovery', () => {
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
     return origin
   }
+
+  async function consumedAssignments() {
+    const other = workspaces.findOrCreateByPath(await mkdtemp(path.join(root, 'other-'))).id
+    pa.enableProject({ workspaceId: other })
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, { ...reserve('Verify risks.'), project: other })
+    settle(seedCoordinatorTurn(dbh.db, project).receive(a.deliveryId))
+    settle(seedCoordinatorTurn(dbh.db, other).receive(b.deliveryId))
+    return openAssignmentsTx(dbh.db).map(({ work }) => work)
+  }
+
+  it.each(['verification', 'notice insertion', 'notice validation'])(
+    'recovers an independent project in the same sweep after a failure during %s',
+    async (step) => {
+      const [first, second] = await consumedAssignments()
+      const kick = observeCoordinatorDeliveries()
+      const notify = vi.spyOn(publications, 'notify')
+      const fault =
+        step === 'notice validation' ? DataApiErrorFactory.notFound('Notice') : new Error('Assignment recovery failed')
+      if (step === 'verification') {
+        vi.spyOn(assistantWorkService, 'verifyTx').mockImplementationOnce(() => {
+          throw fault
+        })
+      } else {
+        const insert = messages.acceptCoordinatorNoticeTx.bind(messages)
+        vi.spyOn(messages, 'acceptCoordinatorNoticeTx').mockImplementationOnce((tx, input) => {
+          insert(tx, input)
+          throw fault
+        })
+      }
+
+      await expect(reconcileAssignments()).rejects.toBe(fault)
+      expect(state(first.deliveryId)).toMatchObject({ needsReview: false, reviewDeliveryId: null })
+      const review = state(second.deliveryId)?.reviewDeliveryId
+      expect(review).toBeTruthy()
+      expect(replies().map((row) => row.id)).toEqual([review])
+      expect(kick).toHaveBeenCalledExactlyOnceWith(second.sessionId)
+      expect(notify).toHaveBeenCalledOnce()
+
+      await reconcileAssignments()
+      expect(state(first.deliveryId)?.reviewDeliveryId).toBeTruthy()
+      expect(state(second.deliveryId)?.reviewDeliveryId).toBe(review)
+      expect(replies()).toHaveLength(2)
+      for (const work of [first, second]) {
+        expect(messages.getSessionMessage(work.sessionId, work.deliveryId).delivery?.status).toBe('consumed')
+      }
+    }
+  )
+
+  it('stops on a database failure without treating the assignment as unresolved', async () => {
+    await consumedAssignments()
+    const fault = DataApiErrorFactory.database(new Error('Database unavailable'))
+    vi.spyOn(assistantWorkService, 'verifyTx').mockImplementationOnce(() => {
+      throw fault
+    })
+    await expect(reconcileAssignments()).rejects.toBe(fault)
+    expect(replies()).toHaveLength(0)
+    expect(openAssignmentsTx(dbh.db).map(({ assignment }) => assignment.needsReview)).toEqual([false, false])
+  })
+
+  it.each(['pause', 'transaction failure'])('publishes committed reviews before stopping for a %s', async (reason) => {
+    const [first, second] = await consumedAssignments()
+    const notify = vi.spyOn(publications, 'notify')
+    const fault = new Error('Transaction unavailable')
+    const manager = { isWriteQuiesced: false }
+    MockApplicationUtils.setService('AiStreamManager', manager)
+    const publish = messages.publishDeliveryChanges.bind(messages)
+    vi.spyOn(messages, 'publishDeliveryChanges').mockImplementationOnce((changes) => {
+      publish(changes)
+      if (reason === 'pause') manager.isWriteQuiesced = true
+      else
+        vi.spyOn(application.get('DbService'), 'withWriteTx').mockImplementationOnce(() => {
+          throw fault
+        })
+    })
+
+    if (reason === 'pause') await reconcileAssignments()
+    else await expect(reconcileAssignments()).rejects.toBe(fault)
+    expect(notify).toHaveBeenCalledOnce()
+    expect(state(first.deliveryId)?.reviewDeliveryId).toBeTruthy()
+    expect(state(second.deliveryId)?.reviewDeliveryId).toBeNull()
+  })
 
   it('defers review only for the assignment with queued or in-flight parent help', async () => {
     const origin = begin()

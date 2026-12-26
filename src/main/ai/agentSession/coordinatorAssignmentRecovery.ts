@@ -1,9 +1,11 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
+import { DrizzleQueryError } from 'drizzle-orm/errors'
 
 import { application } from '@application'
 import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
 import { assistantAssignmentTable as assignments, type AssistantWorkRow } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
+import { classifyDatabaseFailure } from '@data/failureFacts'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import {
   activeAssignmentDeliveryTx,
@@ -16,6 +18,7 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { isCancellation } from '@shared/utils/errorReporting'
 
 import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { closeExpiredScheduleAssignmentTx, closeFailedProjectStartTx } from './coordinatorReply'
@@ -102,12 +105,32 @@ function checkTx(tx: DbOrTx, work: AssistantWorkRow, now: number) {
       return 'unresolved' as const
     }
     const parentId = messages.branchTip(sessionId, deliveryId, tx)
+    return { senderAgentId: owner.agentId, senderMessageId: assignment.replyAnchor, parentId }
+  } catch (error) {
+    if (isDataApiError(error) && error.status < 500) return 'unresolved' as const
+    throw error
+  }
+}
+
+class AssignmentRecoveryError extends Error {}
+
+function reconcileAssignmentTx(tx: DbOrTx, work: AssistantWorkRow) {
+  try {
+    const check = checkTx(tx, work, Date.now())
+    if (!check) return
+    const { deliveryId } = work
+    if (check === 'unresolved' || check === 'failed-start') {
+      const assignment = readAssignmentTx(tx, deliveryId)
+      if (!assignment || assignment.outcome) return
+      if (check === 'failed-start')
+        return closeFailedProjectStartTx(tx, work, assignment) ?? needsReview(tx, deliveryId)
+      if (!works.isScheduledDeliveryTx(tx, deliveryId)) return needsReview(tx, deliveryId)
+      return closeExpiredScheduleAssignmentTx(tx, work, assignment)
+    }
     const notice = messages.acceptCoordinatorNoticeTx(tx, {
-      senderAgentId: owner.agentId,
-      senderSessionId: ownerSessionId,
-      senderMessageId: assignment.replyAnchor,
-      receiverSessionId: sessionId,
-      parentId,
+      ...check,
+      senderSessionId: work.ownerSessionId,
+      receiverSessionId: work.sessionId,
       projectEvent: { kind: 'review', startId: deliveryId, sourceId: work.sourceId, fingerprint: deliveryId },
       content:
         'Review this open assignment once. Use list_work to check accepted items and results. Do not repeat accepted work. Report the verified outcome or a blocker with reply.'
@@ -120,35 +143,50 @@ function checkTx(tx: DbOrTx, work: AssistantWorkRow, now: number) {
       .run()
     return { notice }
   } catch (error) {
-    if (isDataApiError(error)) return 'unresolved' as const
-    throw error
+    if (
+      isCancellation(error) ||
+      (isDataApiError(error) && error.status >= 500) ||
+      error instanceof DrizzleQueryError ||
+      classifyDatabaseFailure(error).reason.startsWith('sqlite_')
+    )
+      throw error
+    // Only failures inside this assignment can be deferred. BEGIN, COMMIT and ROLLBACK must still stop the sweep.
+    throw new AssignmentRecoveryError('Could not recover project assignment', { cause: error })
   }
 }
 
 /** Reconcile durable facts after native recovery. A consumed start is never replayed. */
 export async function reconcileAssignments(sessionId?: string): Promise<void> {
   const service = application.get('AgentSessionDeliveryService')
-  if (service.isWriteQuiesced || application.get('AiStreamManager').isWriteQuiesced) return
+  const paused = () => service.isWriteQuiesced || application.get('AiStreamManager').isWriteQuiesced
+  if (paused()) return
   const db = application.get('DbService')
   const open = openAssignmentsTx(db.getDb(), { sessionId })
+  const failures: unknown[] = []
   let changed = false
-  for (const { work } of open) {
-    const result = db.withWriteTx((tx) => {
-      const check = checkTx(tx, work, Date.now())
-      if (check !== 'unresolved' && check !== 'failed-start') return check
-      const assignment = readAssignmentTx(tx, work.deliveryId)
-      if (!assignment || assignment.outcome) return
-      if (check === 'failed-start')
-        return closeFailedProjectStartTx(tx, work, assignment) ?? needsReview(tx, work.deliveryId)
-      if (!works.isScheduledDeliveryTx(tx, work.deliveryId)) return needsReview(tx, work.deliveryId)
-      return closeExpiredScheduleAssignmentTx(tx, work, assignment)
-    })
-    if (!result) continue
-    changed = true
-    if (result.notice) {
-      messages.publishDeliveryChanges([result.notice])
-      publishCoordinatorDelivery('receipt', result.notice)
+  try {
+    for (const { work } of open) {
+      if (paused()) break
+      let result
+      try {
+        result = db.withWriteTx((tx) => reconcileAssignmentTx(tx, work))
+      } catch (error) {
+        if (!(error instanceof AssignmentRecoveryError)) throw error
+        failures.push(error.cause)
+        continue
+      }
+      if (!result) continue
+      changed = true
+      if (result.notice) {
+        messages.publishDeliveryChanges([result.notice])
+        publishCoordinatorDelivery('receipt', result.notice)
+      }
     }
+  } catch (error) {
+    failures.push(error)
+  } finally {
+    if (changed) publications.notify()
   }
-  if (changed) publications.notify()
+  if (failures.length === 1) throw failures[0]
+  if (failures.length) throw new AggregateError(failures, 'Could not recover project assignments')
 }
