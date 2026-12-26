@@ -450,8 +450,22 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
 
   const errorBag = error as Record<string, unknown>
-  if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
-    return classify(resolveProviderCategory(errorBag.providerErrorCategory))
+  // Text-only stream errors can carry the provider status in the leading error-code marker.
+  const streamStatus =
+    error.streamStage === 'response-stream'
+      ? /^\s*Error code:\s*(429|503)(?=\s|:|$)/i.exec(error.message ?? '')?.[1]
+      : undefined
+  const numStatus = getErrorHttpStatus(error) ?? (streamStatus ? Number(streamStatus) : undefined)
+  const providerCategory = errorBag.providerErrorCategory
+  if (
+    (numStatus === undefined || numStatus === 400) &&
+    (!isErrorCategory(providerCategory) || ['unknown', 'bad_request', 'payload'].includes(providerCategory)) &&
+    /\bimage(?:['’]s)? aspect ratio exceeds \d+\s*:\s*\d+\b/i.test(getSafeProviderErrorMessage(error))
+  ) {
+    return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+  }
+  if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
+    return classify(resolveProviderCategory(providerCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
@@ -463,12 +477,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
     return model
   }
-  // Text-only stream errors can carry the provider status in the leading error-code marker.
-  const streamStatus =
-    error.streamStage === 'response-stream'
-      ? /^\s*Error code:\s*(429|503)(?=\s|:|$)/i.exec(error.message ?? '')?.[1]
-      : undefined
-  const numStatus = getErrorHttpStatus(error) ?? (streamStatus ? Number(streamStatus) : undefined)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

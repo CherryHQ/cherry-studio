@@ -1938,6 +1938,63 @@ describe('buildAgentParams standard model parameters', () => {
     expect(requests[0].body).not.toHaveProperty('store')
   })
 
+  it('strips Gemini 3.x top-k custom parameters before serializing a native Gemini request', async () => {
+    const baseURL = 'https://generativelanguage.googleapis.com/v1beta'
+    const requests: { url: string; body: Record<string, unknown> }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        candidates: [{ content: { role: 'model', parts: [{ text: 'Gemini answer' }] }, finishReason: 'STOP' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'google', providerSettings: { baseURL, apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, contextOwner: 'caller' },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: { [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google' } }
+      }),
+      model: makeModel({
+        id: 'gemini::gemini-3.6-flash',
+        providerId: 'gemini',
+        apiModelId: 'gemini-3.6-flash',
+        customParameters: [
+          { name: 'top_k', type: 'number', value: 5 },
+          { name: 'google', type: 'json', value: JSON.stringify({ topK: 7, top_k: 7, user: 'probe-user' }) },
+          {
+            name: 'safetySettings',
+            type: 'json',
+            value: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+          }
+        ]
+      })
+    })
+    const model = createGoogleGenerativeAI({
+      baseURL,
+      apiKey: 'test-key',
+      fetch: result.sdkConfig.providerSettings.fetch
+    })('gemini-3.6-flash')
+    const response = await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: result.options.providerOptions
+    })
+    expect(response.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'Gemini answer' }))
+    expect(requests).toHaveLength(1)
+    expect(requests[0].body).toMatchObject({
+      safetySettings: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+    })
+    expect(requests[0].body).not.toHaveProperty('top_k')
+    expect(requests[0].body).not.toHaveProperty('topK')
+    expect(result.options.providerOptions?.google).toMatchObject({ user: 'probe-user' })
+    expect(result.options.providerOptions?.google).not.toHaveProperty('topK')
+    expect(result.options.providerOptions?.google).not.toHaveProperty('top_k')
+  })
+
   it('keeps disabled stream usage off when a saved custom parameter supplies stream_options', async () => {
     const bodies: unknown[] = []
     const fetch: typeof globalThis.fetch = async (_url, init) => {
@@ -5148,5 +5205,110 @@ describe('assistant automation tool selection', () => {
     expect(requests).toHaveLength(1)
     const automation = requests[0].tools.find((entry) => entry.function.name === 'automation_repl')
     expectDescription(automation?.function.description, false, true)
+  })
+})
+
+describe('model custom reasoning opt-out vocabulary', () => {
+  async function sendCustomReasoning(
+    endpoint: EndpointType,
+    apiModelId: string,
+    customParameters: Model['customParameters'],
+    providerId = 'openai'
+  ) {
+    let body: Record<string, unknown> = {}
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      body = JSON.parse(String(init?.body))
+      throw new Error('request captured')
+    }
+    const sdkId = endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic' : 'openai'
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: sdkId, providerSettings: { apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const result = await buildAgentParams({
+      provider: makeProvider({ id: providerId, defaultChatEndpoint: endpoint }),
+      model: makeModel({
+        id: createUniqueModelId(providerId, apiModelId),
+        providerId,
+        apiModelId,
+        presetModelId:
+          apiModelId === 'uncatalogued-model' ? undefined : apiModelId.replace(/^openai\//, '').replaceAll('.', '-'),
+        endpointTypes: [endpoint],
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        customParameters
+      }),
+      request: { conversation: CONVERSATION },
+      signal: undefined
+    })
+    if (apiModelId.includes('astra')) {
+      expect(result.options.providerOptions ?? {}).not.toHaveProperty('openai.reasoningEffort', 'none')
+    }
+    const config = { apiKey: 'test-key', fetch: result.sdkConfig.providerSettings.fetch }
+    const model =
+      endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ? createAnthropic(config)(apiModelId)
+        : endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES
+          ? createOpenAI(config).responses(apiModelId)
+          : createOpenAI(config).chat(apiModelId)
+    await expect(
+      model.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+        providerOptions: result.options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+    return body
+  }
+
+  it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.ANTHROPIC_MESSAGES])(
+    'omits unsupported raw effort on %s without changing valid custom values',
+    async (endpoint) => {
+      for (const apiModelId of ['gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra']) {
+        for (const value of ['none', 'high']) {
+          const body = await sendCustomReasoning(endpoint, apiModelId, [
+            { name: 'reasoning_effort', type: 'string', value }
+          ])
+          if (value === 'none') {
+            expect(body).not.toHaveProperty('reasoning_effort')
+            expect(body).not.toHaveProperty('reasoning.effort', 'none')
+          } else if (endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) {
+            expect(body).toHaveProperty('reasoning.effort', 'high')
+          } else expect(body).toHaveProperty('reasoning_effort', 'high')
+        }
+      }
+    }
+  )
+
+  it.each(['openai/gpt-6-astra', 'openai/gpt-6.3-astra'])(
+    'omits the invalid flat override on the CherryIN Messages alias %s',
+    async (apiModelId) => {
+      const body = await sendCustomReasoning(
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        apiModelId,
+        [{ name: 'reasoning_effort', type: 'string', value: 'none' }],
+        'cherryin'
+      )
+      expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it.each([{ effort: 'none' }, { effort: 'none', format: { type: 'text' } }, { effort: 'high' }])(
+    'filters only an unsupported output_config effort (%j)',
+    async (value) => {
+      const original = { ...value }
+      const body = await sendCustomReasoning(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gpt-6.3-astra', [
+        { name: 'output_config', type: 'json', value }
+      ])
+      if (value.effort === 'high') expect(body.output_config).toEqual({ effort: 'high' })
+      else if ('format' in value) expect(body.output_config).toEqual({ format: { type: 'text' } })
+      else expect(body).not.toHaveProperty('output_config')
+      expect(value).toEqual(original)
+    }
+  )
+
+  it.each(['gpt-5.2', 'uncatalogued-model'])('preserves custom opt-outs for %s', async (apiModelId) => {
+    const body = await sendCustomReasoning(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, apiModelId, [
+      { name: 'reasoning_effort', type: 'string', value: 'none' }
+    ])
+    expect(body).toHaveProperty('reasoning_effort', 'none')
   })
 })

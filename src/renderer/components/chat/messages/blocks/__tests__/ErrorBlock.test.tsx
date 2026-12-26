@@ -784,6 +784,34 @@ required service tier.`
     expect(screen.getByText(heading)).toBeInTheDocument()
   })
 
+  it.each([
+    ['current', enUS, { streamStage: 'response-stream', reason: 'no-final-answer' }],
+    ['saved', zhCN, {}]
+  ])('explains %s durable stop that left a tool call open instead of an unknown error', (_, catalog, metadata) => {
+    mocks.actions = { diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add('error.stream_ended_before_tool_completed')
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: 'Durable response ended: stop',
+          stack: null,
+          ...metadata
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(catalog['error.stream_ended_before_tool_completed'])).toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText('Durable response ended: stop')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
+  })
+
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
     const i18nKey = 'tool_call_limit_reached'
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')

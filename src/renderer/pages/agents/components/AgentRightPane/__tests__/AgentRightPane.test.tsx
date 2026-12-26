@@ -3270,7 +3270,7 @@ describe('AgentRightPane', () => {
       within(screen.getByTestId('agent-task-progress-details')).getByText('Patching scheduler')
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    const plan = screen.getByText('Collect diagnostics', { selector: 'ol li span' }).closest('ol')!
+    const plan = within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByRole('list')
     expect(within(plan).getByText('Patching scheduler')).toBeInTheDocument()
 
     const synthesizedPlan = planPart([
