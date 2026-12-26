@@ -93,6 +93,43 @@ describe('per-guest browser inspection', () => {
     expect(JSON.stringify(large.messages).length).toBeLessThanOrEqual(40_000)
   })
 
+  it('keeps surrogate pairs intact when capping page text', () => {
+    const { session, log, request, emit } = setup()
+    const pair = '😀'
+    const cutPair = (char: string) => char.repeat(1999) + pair
+    log(cutPair('a'))
+    emit('Runtime.consoleAPICalled', {
+      type: 'log',
+      timestamp: 1,
+      executionContextId: 1,
+      args: [
+        { type: 'string', value: 'x'.repeat(1000) },
+        { type: 'string', value: 'y'.repeat(997) },
+        { type: 'string', value: pair }
+      ]
+    })
+    emit('Runtime.consoleAPICalled', {
+      type: 'log',
+      timestamp: 1,
+      executionContextId: 1,
+      args: [{ type: 'object', description: cutPair('d') }]
+    })
+    emit('Runtime.exceptionThrown', {
+      timestamp: 2,
+      exceptionDetails: { text: 'Uncaught', exception: { description: cutPair('b') } }
+    })
+    request('failed')
+    emit('Network.loadingFailed', { requestId: 'failed', errorText: cutPair('c') })
+    const messages = session.consoleMessages().messages.map((entry) => entry.text)
+    expect(messages.slice(0, 3)).toEqual([
+      'a'.repeat(1999),
+      `${'x'.repeat(1000)} ${'y'.repeat(997)} `,
+      'd'.repeat(1999)
+    ])
+    expect(messages[3]).toBe('b'.repeat(1999))
+    expect(session.networkRequests().requests[0].error).toBe('c'.repeat(1999))
+  })
+
   it('formats remote objects without invoking page getters or retaining handles', () => {
     const { session, emit } = setup()
     emit('Runtime.consoleAPICalled', {
