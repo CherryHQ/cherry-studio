@@ -25,7 +25,7 @@ export const INTERNAL_EVENTS_SERVER_NAME = 'Cherry Studio Events'
 export type SeededWatchOutcome = 'kill_switch' | 'server_changed' | 'circuit_breaker' | { transportError: string }
 
 export interface SeededMcpEventWatch {
-  /** Identifies the watch in the returned list. */
+  /** Names the entry for the caller; the returned summaries carry no key and are not in spec order. */
   key: string
   scope: 'session' | 'agent'
   eventName: string
@@ -41,7 +41,8 @@ export interface SeededMcpEventWatch {
  * are paused with `pauseSubscription`, the write `invalidateForServerChange` and `runExternalLoop` perform.
  * No model, network or external MCP server is involved.
  *
- * @returns the Agent's watches as the DataApi projects them, with every outcome but the kill switch applied.
+ * @returns the Agent's watches as the DataApi projects them (newest-updated first, not in spec order), with every
+ *   outcome but the kill switch applied.
  */
 export async function seedOwnedMcpEventWatches(
   app: RegressionApp,

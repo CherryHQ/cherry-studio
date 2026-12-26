@@ -141,8 +141,17 @@ export async function mcpEventPauseReasonLocalization(
     }, owner)
     return McpEventSubscriptionSummarySchema.array().parse(data)
   }
-  const byKey = (watches: McpEventSubscriptionSummary[], spec: SeededMcpEventWatch[], key: WatchKey) =>
-    watches.find((watch) => watch.eventName === spec.find((candidate) => candidate.key === key)?.eventName)
+  /**
+   * The saved watch of one spec entry: the DataApi lists are ordered by `updatedAt` (newest first), not by spec order,
+   * and the kill-switch and standing watches share `knowledge.index_ready`, so only (scope, eventName) identifies one.
+   */
+  const byKey = (watches: McpEventSubscriptionSummary[], spec: SeededMcpEventWatch[], key: WatchKey) => {
+    const entry = spec.find((candidate) => candidate.key === key)
+    if (!entry) throw new Error(`No spec entry for ${key}`)
+    const matches = watches.filter((watch) => watch.scope === entry.scope && watch.eventName === entry.eventName)
+    expect(matches, `${key}: exactly one saved watch must carry ${entry.scope}:${entry.eventName}`).toHaveLength(1)
+    return matches[0]!
+  }
   /** Opens the session's Overview and its Automations accordion in the current language. */
   const openAutomations = async (current: Language): Promise<Locator> => {
     const labels = LABELS[current]
@@ -233,7 +242,7 @@ export async function mcpEventPauseReasonLocalization(
       instruction: 'Report the connected channel.',
       outcome: 'circuit_breaker'
     },
-    // The standing trigger shares its event with the kill-switch watch; only its badge tells the rows apart.
+    // The standing trigger shares its event with the kill-switch watch; its scope and badge tell the two apart.
     {
       key: 'external',
       scope: 'agent',
@@ -298,7 +307,7 @@ export async function mcpEventPauseReasonLocalization(
     expect(byKey(seeded, spec, 'kill_switch')).toMatchObject({ status: 'active', lastError: null, lastErrorCode: null })
     // The switch pauses every active watch in the app; the case's kill-switch watch is the one still active.
     const activeBefore = (await listWatches()).filter((watch) => watch.status === 'active')
-    expect(activeBefore.map((watch) => watch.id)).toContain(byKey(seeded, spec, 'kill_switch')?.id)
+    expect(activeBefore.map((watch) => watch.id)).toContain(byKey(seeded, spec, 'kill_switch').id)
     const killed = (await page.evaluate(() => window.api.ipcApi.request('mcp.events.kill_all'))) as IpcResult<number>
     expect(killed.ok, JSON.stringify(killed)).toBe(true)
     if (!killed.ok) throw new Error(killed.error.message)

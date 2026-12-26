@@ -189,8 +189,17 @@ export async function scheduledRunProcessTaskNameTooltip(
   const tooltipFor = (name: string) => page.getByRole('tooltip').filter({ hasText: name })
   const widths = (name: Locator) =>
     name.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }))
-  /** The pointer rests on the footer Close button between pointer and keyboard steps; it has no tooltip. */
-  const parkPointer = () => closeButton().hover()
+  /**
+   * Rests the pointer on the footer Close button, which has no tooltip. Radix closes hoverable content only on a
+   * pointer move after the leave that lands outside the trigger-to-content grace area, and it listens for that move
+   * only after the pointermove of the same jump: one hover() of Close leaves a tooltip open, so the pointer stops in
+   * the empty window corner, clear of any grace area, on the way.
+   */
+  const parkPointer = async () => {
+    await closeButton().hover()
+    await page.mouse.move(1, (await page.evaluate(() => window.innerHeight)) - 1)
+    await closeButton().hover()
+  }
   const focusedStop = () =>
     page.evaluate((stops) => {
       const element = document.activeElement
