@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AddNewTopicPayload } from '@renderer/components/composer/variants/shared/composerProviderActions'
@@ -214,6 +214,20 @@ describe('ConversationHandoff', () => {
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
     expect(ipcApi.request).toHaveBeenCalledWith('ai.text.abort', expect.anything())
     expect(save).not.toHaveBeenCalled()
+  })
+  it('aborts the old session request and never shows its late draft in the new session', async () => {
+    const late = Promise.withResolvers<string>()
+    vi.mocked(ipcApi.request).mockReturnValueOnce(late.promise)
+    const { rerender } = render(<ConversationHandoff sessionId="first" modelId={modelId} hasMessages />)
+    fireEvent.click(screen.getByText('handoff.create'))
+    fireEvent.click(screen.getByText('handoff.generate'))
+    rerender(<ConversationHandoff sessionId="second" modelId={modelId} hasMessages />)
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.text.abort', { requestId: expect.any(String) })
+    await act(async () => late.resolve('late private draft'))
+    fireEvent.click(screen.getByText('handoff.create'))
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByText('handoff.generate'))
+    expect(await screen.findByRole('textbox')).toHaveValue('## Goals\nContinue the task')
   })
   it('keeps errors retryable and has no controls for empty conversations', async () => {
     const { rerender } = render(<ConversationHandoff sessionId="empty" modelId={modelId} hasMessages={false} />)
