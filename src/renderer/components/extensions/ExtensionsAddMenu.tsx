@@ -1,5 +1,5 @@
 import { ChevronDown, FileJson, Package, Plus, Rss, ScanSearch, Sparkles } from 'lucide-react'
-import { type Ref, useRef } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -16,10 +16,7 @@ import { useExtensionsContext } from './ExtensionsContext'
 
 export type ExtensionsAddMenuContext = 'plugins' | 'skills' | 'mcp' | 'sources'
 
-export function ExtensionsAddMenu({
-  context,
-  triggerRef
-}: { context?: ExtensionsAddMenuContext; triggerRef?: Ref<HTMLButtonElement> } = {}) {
+export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuContext } = {}) {
   const { t } = useTranslation()
   const { openInstallPackage, openAddCustomMcp, openCreateSkill, openLocalScan, openAddSource } = useExtensionsContext()
 
@@ -45,11 +42,11 @@ export function ExtensionsAddMenu({
         variant="default"
         size="sm"
         className="h-8 gap-1.5"
-        ref={triggerRef}
+        aria-label={t('marketplace.subscription.add')}
         onClick={(event) => openAddSource({ returnFocusTo: event.currentTarget })}
         data-testid="extensions-add-menu-trigger">
         <Plus className="size-3.5" aria-hidden />
-        <span>{t('marketplace.subscription.add')}</span>
+        <span>{t('common.add')}</span>
       </Button>
     )
   }

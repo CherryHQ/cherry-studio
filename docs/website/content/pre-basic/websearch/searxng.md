@@ -26,7 +26,7 @@ CherryStudio 支持通过 SearXNG 进行网络搜索，SearXNG 是一个可本�
 
 安装后选择一个镜像存储路径：
 
-<figure><img src="../../assets/f7572e7242786dec7c27bb91.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/27f9aef192d09d6b5fe47c73.webp" alt=""><figcaption></figcaption></figure>
 
 #### 2. 搜索并拉取 SearXNG 镜像
 
@@ -38,13 +38,13 @@ CherryStudio 支持通过 SearXNG 进行网络搜索，SearXNG 是一个可本�
 
 <figure><img src="../../assets/5dafa0076ead5eeb692be20b.webp" alt=""><figcaption></figcaption></figure>
 
-<figure><img src="../../assets/b1fe9a5844d2d6f7bc0a838a.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/ee195311231414fe180b0597.webp" alt=""><figcaption></figcaption></figure>
 
 #### 3. 运行镜像
 
 拉取成功后来到 **images** 页面：
 
-<figure><img src="../../assets/7c1012848c3c6094596c91a1.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/1999cbf57b81beae1b296202.webp" alt=""><figcaption></figcaption></figure>
 
 选择拉取的镜像点击运行：
 
@@ -52,15 +52,15 @@ CherryStudio 支持通过 SearXNG 进行网络搜索，SearXNG 是一个可本�
 
 打开设置项进行配置：
 
-<figure><img src="../../assets/0d16c62b496005cda1bffce3.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/690593bc8d567973702383a2.webp" alt=""><figcaption></figcaption></figure>
 
 以 `8085` 端口为例：
 
-<figure><img src="../../assets/9886d746078c3285007a8da6.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/0e7c25a86936bbbb18562228.webp" alt=""><figcaption></figcaption></figure>
 
 运行成功后点击链接即可打开 SearXNG 的前端界面：
 
-<figure><img src="../../assets/4a60cdbf629c607c929177a0.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/f570ab526343c07e58b8cb26.webp" alt=""><figcaption></figcaption></figure>
 
 出现这个页面说明部署成功：
 
@@ -273,7 +273,7 @@ SearXNG 本地或在服务器部署成功后，接下来是 CherryStudio 的相�
 
 回到 Docker，来到 Files 标签页找到镜像中找到带标签的文件夹：
 
-<figure><img src="../../assets/c60179784ede7bfc8e494149.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/5429ac948b914c393c4d7131.webp" alt=""><figcaption></figcaption></figure>
 
 展开后继续往下翻，会发现另一个带标签的文件夹：
 

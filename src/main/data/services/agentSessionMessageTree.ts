@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { and, asc, desc, eq, getTableColumns, inArray, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -444,26 +444,40 @@ export function hydrateAgentSessionMessagePartRefsTx(
   partIds: readonly string[] | undefined,
   shouldHydratePart: (part: CherryMessagePart) => boolean
 ): CherryMessagePart[] {
-  let hydratedParts: CherryMessagePart[] | undefined
+  const candidates: Array<{ index: number; part: TerminalTool; refPartId: string }> = []
   for (const [index, part] of parts.entries()) {
     if (!hasDeferredResult(part) || !shouldHydratePart(part)) continue
-    const refPartId = deferredToolRefPartId(part) ?? partIds?.[index] ?? ''
-    const stored = db
-      .select({ output: toolOutputs.output })
+    candidates.push({ index, part, refPartId: deferredToolRefPartId(part) ?? partIds?.[index] ?? '' })
+  }
+  if (candidates.length === 0) return parts
+
+  const toolCallIds = [...new Set(candidates.map((c) => c.part.toolCallId))]
+  const outputsByKey = new Map<string, unknown>()
+  for (let i = 0; i < toolCallIds.length; i += SQLITE_INARRAY_CHUNK) {
+    const rows = db
+      .select({ toolCallId: toolOutputs.toolCallId, partId: toolOutputs.partId, output: toolOutputs.output })
       .from(toolOutputs)
       .where(
         and(
           eq(toolOutputs.messageId, messageId),
-          eq(toolOutputs.toolCallId, part.toolCallId),
-          or(eq(toolOutputs.partId, refPartId), eq(toolOutputs.partId, ''))
+          inArray(toolOutputs.toolCallId, toolCallIds.slice(i, i + SQLITE_INARRAY_CHUNK))
         )
       )
-      .orderBy(desc(toolOutputs.partId))
-      .limit(1)
-      .get()
-    if (!stored) continue
+      .all()
+    for (const row of rows) {
+      outputsByKey.set(`${row.toolCallId}\0${row.partId}`, row.output)
+    }
+  }
+
+  let hydratedParts: CherryMessagePart[] | undefined
+  for (const { index, part, refPartId } of candidates) {
+    const specificKey = refPartId ? `${part.toolCallId}\0${refPartId}` : undefined
+    const legacyKey = `${part.toolCallId}\0`
+    const key =
+      specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+    if (!key) continue
     hydratedParts ??= [...parts]
-    hydratedParts[index] = hydrateResult(part, stored.output)
+    hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
   }
   return hydratedParts ?? parts
 }
@@ -585,4 +599,181 @@ export function advanceAgentSessionHeadTx(db: DbOrTx, sessionId: string, parentI
     .set({ activeNodeId: messageId })
     .where(and(eq(sessions.id, sessionId), eq(sessions.activeNodeId, parentId)))
     .run()
+}
+
+interface VerifiedBranchEntry {
+  readonly token: string
+  readonly head: string
+  readonly ancestors: Set<string>
+  /** Oldest boundary ID of a verified `pos`-isolated suffix -> minimum `pos` strictly above that boundary. */
+  readonly posSuffixMinByBoundary: Map<string, number>
+}
+
+const VERIFIED_BRANCH_CACHE_LIMIT = 16
+const verifiedBranchCache = new WeakMap<object, Map<string, VerifiedBranchEntry>>()
+
+export function readBranchCacheToken(db: DbOrTx): string | null {
+  const [row] = db.all<{ tc: number; dv: number }>(
+    sql`SELECT total_changes() AS tc, (SELECT data_version FROM pragma_data_version) AS dv`
+  )
+  return row && typeof row.tc === 'number' && typeof row.dv === 'number' ? `${row.tc}:${row.dv}` : null
+}
+
+function getOrCreateVerifiedBranch(db: DbOrTx, sessionId: string, head: string, token: string): VerifiedBranchEntry {
+  let bySession = verifiedBranchCache.get(db)
+  if (!bySession) {
+    bySession = new Map()
+    verifiedBranchCache.set(db, bySession)
+  }
+  const existing = bySession.get(sessionId)
+  if (existing && existing.token === token && existing.head === head) {
+    return existing
+  }
+  if (bySession.size >= VERIFIED_BRANCH_CACHE_LIMIT) {
+    const oldestKey = bySession.keys().next().value
+    if (oldestKey !== undefined) bySession.delete(oldestKey)
+  }
+  const created: VerifiedBranchEntry = {
+    token,
+    head,
+    ancestors: new Set(),
+    posSuffixMinByBoundary: new Map()
+  }
+  bySession.set(sessionId, created)
+  return created
+}
+
+export function getVerifiedBranchEntry(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  token?: string | null
+): VerifiedBranchEntry | undefined {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  if (!resolvedToken) return undefined
+  const entry = verifiedBranchCache.get(db)?.get(sessionId)
+  return entry && entry.token === resolvedToken && entry.head === head ? entry : undefined
+}
+
+export function recordVerifiedBranchAncestors(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  ids: Iterable<string>,
+  token?: string | null
+): void {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  if (!resolvedToken) return
+  const entry = getOrCreateVerifiedBranch(db, sessionId, head, resolvedToken)
+  for (const id of ids) entry.ancestors.add(id)
+}
+
+export function recordVerifiedPosSuffix(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  boundaryId: string,
+  minPosAbove: number,
+  token?: string | null
+): void {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  if (!resolvedToken) return
+  const entry = getOrCreateVerifiedBranch(db, sessionId, head, resolvedToken)
+  entry.posSuffixMinByBoundary.set(boundaryId, minPosAbove)
+}
+
+export interface AgentSessionPathWalkRow {
+  readonly id: string
+  readonly parentId: string | null
+  readonly role: string
+  readonly createdAt: number
+}
+
+/**
+ * Walks at most `maxNodes` rows backward along `parent_id` without materializing the full branch.
+ * Stops early at `root`/missing parent; deduplicates in order so corrupt cycles still terminate.
+ */
+export function walkAgentSessionPathOrderChunk(
+  db: DbOrTx,
+  sessionId: string,
+  startId: string,
+  maxNodes: number,
+  requireStartNotStaged: boolean
+): { rows: AgentSessionPathWalkRow[]; reachedEnd: boolean } {
+  if (maxNodes <= 0) return { rows: [], reachedEnd: false }
+  const startFilter = requireStartNotStaged ? sql`AND json_extract(data, '$.stagedFollowup') IS NULL` : sql``
+  const raw = db.all<AgentSessionPathWalkRow>(sql`
+    WITH RECURSIVE walk(id, parent_id, role, created_at, depth) AS (
+      SELECT id, parent_id, role, created_at, 0
+      FROM agent_session_message
+      WHERE session_id = ${sessionId} AND id = ${startId} ${startFilter}
+      UNION ALL
+      SELECT m.id, m.parent_id, m.role, m.created_at, w.depth + 1
+      FROM walk w
+      JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
+      WHERE w.parent_id IS NOT NULL AND w.depth < ${maxNodes - 1}
+    )
+    SELECT id, parent_id AS parentId, role, created_at AS createdAt FROM walk
+  `)
+  if (raw.length === 0) return { rows: [], reachedEnd: true }
+  const seen = new Set<string>()
+  const rows: AgentSessionPathWalkRow[] = []
+  let hitCycle = false
+  for (const row of raw) {
+    if (seen.has(row.id)) {
+      hitCycle = true
+      break
+    }
+    seen.add(row.id)
+    rows.push(row)
+  }
+  const last = rows.at(-1)
+  // Reaching fewer than `maxNodes` rows means the last parent link was NULL or dangling.
+  const reachedEnd = hitCycle || !last || last.parentId === null || raw.length < maxNodes
+  return { rows, reachedEnd }
+}
+
+/** Checks whether `targetId` lies on `head`'s non-staged path within `maxSteps` parent hops. */
+export function isAncestorOnAgentSessionPath(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  targetId: string,
+  maxSteps: number,
+  token?: string | null
+): 'ancestor' | 'not-ancestor' | 'unknown' {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  const cached = getVerifiedBranchEntry(db, sessionId, head, resolvedToken)
+  if (cached?.ancestors.has(targetId)) return 'ancestor'
+  const raw = db.all<{ id: string; parentId: string | null }>(sql`
+    WITH RECURSIVE walk(id, parent_id, depth) AS (
+      SELECT id, parent_id, 0
+      FROM agent_session_message
+      WHERE session_id = ${sessionId} AND id = ${head}
+        AND json_extract(data, '$.stagedFollowup') IS NULL
+      UNION ALL
+      SELECT m.id, m.parent_id, w.depth + 1
+      FROM walk w
+      JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
+      WHERE w.id != ${targetId} AND w.parent_id IS NOT NULL AND w.depth < ${maxSteps}
+    )
+    SELECT id, parent_id AS parentId FROM walk
+  `)
+  if (raw.length === 0) return 'not-ancestor'
+  const seen = new Set<string>()
+  for (const row of raw) {
+    if (seen.has(row.id)) {
+      recordVerifiedBranchAncestors(db, sessionId, head, seen, resolvedToken)
+      return 'not-ancestor'
+    }
+    seen.add(row.id)
+    if (row.id === targetId) {
+      recordVerifiedBranchAncestors(db, sessionId, head, seen, resolvedToken)
+      return 'ancestor'
+    }
+  }
+  recordVerifiedBranchAncestors(db, sessionId, head, seen, resolvedToken)
+  const last = raw.at(-1)!
+  if (last.parentId === null || raw.length <= maxSteps) return 'not-ancestor'
+  return 'unknown'
 }

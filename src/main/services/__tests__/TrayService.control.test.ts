@@ -45,6 +45,7 @@ beforeEach(() => {
 it('constructs tray actions from real stopped, active and unconfirmed controls', async () => {
   let failClose = false
   const client = {
+    getCapabilities: async () => ({ platform: 'darwin', capabilities: [] }),
     openAppSession: async ({ appId }: { appId: string }) => ({
       id: appId,
       app: { id: appId, name: appId === 'one' ? 'Editor' : 'Browser' },
@@ -112,4 +113,9 @@ it('constructs tray actions from real stopped, active and unconfirmed controls',
     label: 'tray.computer_use.stop',
     enabled: false
   })
+  const acknowledge = menu().find((item) => item.label === 'tray.computer_use.all_apps:tray.computer_use.unconfirmed')
+    ?.submenu?.[0]
+  expect(acknowledge).toMatchObject({ label: 'tray.computer_use.allow', enabled: true })
+  acknowledge?.click?.()
+  expect(service.getControls()).toEqual([])
 })

@@ -28,7 +28,10 @@ describe('parseScheduledTaskResult', () => {
   it.each([
     ['plain text', `Job created:\n${TASK_JSON}`],
     ['an MCP text content list', { content: [{ type: 'text', text: `Job updated:\n${TASK_JSON}` }] }],
-    ['a content string', { content: `Job created:\n${TASK_JSON}` }]
+    ['a content string', { content: `Job created:\n${TASK_JSON}` }],
+    ['a result followed by a note', `Job created:\n${TASK_JSON}\n\nNote: this task is not bound here.`],
+    ['a pause', `Job paused:\n${TASK_JSON}`],
+    ['a resume', `Job resumed:\n${TASK_JSON}`]
   ])('reads the written task from %s', (_label, output) => {
     expect(parseScheduledTaskResult(output)).toEqual({ taskId: 'task-1', name: 'Gold price' })
   })
@@ -49,6 +52,16 @@ describe('scheduled task tool results', () => {
 
     expect(isScheduledTaskResultPart(cronPart())).toBe(true)
     expect(getScheduledTaskResult(view!)).toEqual({ taskId: 'task-1', name: 'Gold price' })
+  })
+
+  it.each(['pause', 'resume'])('shows the task card after a cron %s', (action) => {
+    const part = cronPart({
+      input: { action, id: 'task-1' },
+      output: { content: `Job ${action}d:\n${TASK_JSON}`, metadata: CHERRY_TOOLS_METADATA }
+    })
+
+    expect(isScheduledTaskResultPart(part)).toBe(true)
+    expect(getScheduledTaskResult(projectToolCall(part)!)).toEqual({ taskId: 'task-1', name: 'Gold price' })
   })
 
   it('keeps a write in the result lane before its deferred output has loaded', () => {

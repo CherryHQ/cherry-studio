@@ -10,7 +10,7 @@ Cherry Support 运行在 Claude Code 运行时上，权限模式是 `acceptEdits
 
 以后其他 Agent 也会需要沙箱，包括 Assistant、用户自建的 Agent，可能还有 Pi 运行时。如果每个 Agent 都各写一份完整的沙箱配置，安全不变式就会被复制到每个 Agent 里，漏掉一处就重新打开一个缺口。例如没开严格模式时，Full Access 会静默放行白名单外的主机。
 
-[保留根会话审批并标识子智能体请求](../../implemented/bug-fix/2026-11-12-agent-shell-approval-boundary.md) 认为系统沙箱是更大的边界改动，当时推迟了。本 Spec 接手这项推迟的工作：定义一份供所有 Agent 扩展的基础策略，并且只为 Cherry Support 启用。
+[保留根会话审批并标识子智能体请求](../../archived/bug-fix/2026-11-12-agent-shell-approval-boundary.md) 认为系统沙箱是更大的边界改动，当时推迟了。本 Spec 接手这项推迟的工作：定义一份供所有 Agent 扩展的基础策略，并且只为 Cherry Support 启用。
 
 ## 提案
 

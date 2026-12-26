@@ -83,4 +83,45 @@ describe('createFeishuHttpInstance', () => {
 
     await expect(http.post('https://example.com', { a: 1 })).rejects.toThrow('Feishu HTTP 400: invalid file')
   })
+
+  it('forwards the instance AbortSignal to fetch and rejects when aborted', async () => {
+    const controller = new AbortController()
+    fetchMock.mockImplementationOnce(
+      (_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal
+          if (signal?.aborted) {
+            reject(new DOMException('Aborted', 'AbortError'))
+            return
+          }
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+        })
+    )
+
+    const http = createFeishuHttpInstance({ signal: controller.signal })
+    const requestPromise = http.get('https://open.feishu.cn/open-apis/bot/v3/info')
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.signal).toBe(controller.signal)
+
+    controller.abort()
+    await expect(requestPromise).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('combines instance and per-request AbortSignals when both are provided', async () => {
+    const instanceController = new AbortController()
+    const requestController = new AbortController()
+    const http = createFeishuHttpInstance({ signal: instanceController.signal })
+
+    await http.get('https://open.feishu.cn/open-apis/bot/v3/info', {
+      signal: requestController.signal
+    } as unknown as Parameters<typeof http.get>[1])
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+    expect(init.signal.aborted).toBe(false)
+
+    requestController.abort()
+    expect(init.signal.aborted).toBe(true)
+  })
 })

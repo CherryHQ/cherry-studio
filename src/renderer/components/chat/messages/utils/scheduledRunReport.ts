@@ -1,6 +1,3 @@
-import dayjs from 'dayjs'
-import type { TFunction } from 'i18next'
-
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
@@ -30,14 +27,7 @@ export function getScheduledRunReport(
   return message.delivery?.scheduledRun ?? message.scheduledRunReport
 }
 
-/** The text that stands in for a report wherever the transcript shows it. */
-export function formatScheduledRunReportLabel(
-  t: TFunction,
-  run: AgentSessionScheduledRun,
-  senderSessionName?: string
-): string {
-  return t('agent.session_delivery.scheduled_run.label', {
-    task: run.taskName ?? (senderSessionName?.trim() || run.taskId),
-    time: dayjs(run.firedAt).format('MM/DD HH:mm')
-  })
+/** The task a report came from: its recorded name, else the run session's name, else its ID. */
+export function scheduledRunReportTaskName(run: AgentSessionScheduledRun, senderSessionName?: string): string {
+  return run.taskName ?? (senderSessionName?.trim() || run.taskId)
 }

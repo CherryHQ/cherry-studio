@@ -61,7 +61,7 @@ export function Panel({
             {title && <div className="truncate text-sm leading-5 font-medium text-foreground">{title}</div>}
             {description && <div className="mt-0.5 text-xs leading-5 text-muted-foreground">{description}</div>}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+          {actions && <div className="flex shrink-0 items-center gap-1 empty:hidden">{actions}</div>}
         </div>
       )}
       <div data-slot="chat-panel-body" className={cn('min-w-0', paddingClassNames[padding], bodyClassName)}>

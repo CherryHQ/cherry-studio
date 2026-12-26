@@ -38,8 +38,8 @@ export const testProjects = [
   'provider-registry',
   'web-search',
   'scripts',
-  'agent-behavior',
   'agent-runtime',
+  'agent-runtime-pi',
   'agent-runtime-pi-acp',
   'agent-runtime-pi-durable',
   'agent-runtime-acp',
@@ -55,7 +55,8 @@ export const testProjects = [
   'sandbox',
   'protocol',
   'plugin-sdk',
-  'plugins'
+  'plugins',
+  'docs-content-mapper'
 ]
 
 export const checkTasks = {
@@ -85,6 +86,7 @@ export const checkTasks = {
       }
     ])
   ),
+  'types-agent-runtime-pi': { group: 'types', args: ['--filter', '@cherrystudio/agent-runtime-pi', 'typecheck'] },
   'types-agent-runtime-pi-acp': {
     group: 'types',
     args: ['--filter', '@cherrystudio/agent-runtime-pi-acp', 'typecheck']
@@ -99,7 +101,6 @@ export const checkTasks = {
     group: 'types',
     args: ['--filter', '@cherrystudio/agent-runtime-claude-code', 'typecheck']
   },
-  'types-agent-behavior': { group: 'types', args: ['--filter', '@cherrystudio/agent-behavior', 'typecheck'] },
   'types-remote-protocol': { group: 'types', args: ['--filter', '@cherrystudio/remote-protocol', 'typecheck'] },
   'types-remote-transport': { group: 'types', args: ['--filter', '@cherrystudio/remote-transport', 'typecheck'] },
   'types-gen-ui-protocol': { group: 'types', args: ['--filter', '@cherrystudio/gen-ui-protocol', 'typecheck'] },
@@ -110,6 +111,8 @@ export const checkTasks = {
   'types-protocol': { group: 'types', args: ['--filter', '@cherrystudio/protocol', 'typecheck'] },
   'types-plugin-sdk': { group: 'types', args: ['--filter', '@cherrystudio/plugin-sdk', 'typecheck'] },
   'types-plugin-vcs': { group: 'types', args: ['--filter', '@cherrystudio/plugin-vcs', 'typecheck'] },
+  'types-plugin-github': { group: 'types', args: ['--filter', '@cherrystudio/plugin-github', 'typecheck'] },
+  'types-docs-content-mapper': { group: 'types', args: ['--filter', '@cherrystudio/docs-content-mapper', 'typecheck'] },
   'i18n-catalog': { group: 'i18n', args: ['i18n:check'] },
   'i18n-unused': { group: 'i18n', args: ['i18n:unused:check'] },
   'i18n-hardcoded': { group: 'i18n', args: ['i18n:hardcoded:strict'] }
@@ -120,18 +123,18 @@ const consumers = {
   renderer: ['renderer'],
   shared: testProjects,
   aiCore: ['aiCore', 'main', 'preload', 'renderer'],
-  'agent-behavior': ['agent-behavior', 'agent-runtime-pi-durable', 'main'],
   'agent-runtime': [
     'agent-runtime',
-    'agent-behavior',
+    'agent-runtime-pi',
     'agent-runtime-pi-acp',
     'agent-runtime-pi-durable',
     'agent-runtime-acp',
     'agent-runtime-claude-code',
     'main'
   ],
-  'agent-runtime-pi-durable': ['agent-runtime-pi-durable'],
+  'agent-runtime-pi-durable': ['agent-runtime-pi-durable', 'main'],
   'agent-runtime-acp': ['agent-runtime-acp', 'agent-runtime-pi-acp', 'main'],
+  'agent-runtime-pi': ['agent-runtime-pi'],
   'agent-runtime-pi-acp': ['agent-runtime-pi-acp', 'main'],
   ...Object.fromEntries(acpAdapters.map((name) => [name, ['main', 'renderer', 'shared']])),
   'agent-runtime-codex': ['agent-runtime-codex', 'shared', 'renderer', 'main'],
@@ -152,13 +155,20 @@ const consumers = {
   protocol: ['protocol', 'plugin-sdk', 'plugins', 'main', 'renderer'],
   'plugin-sdk': ['plugin-sdk', 'plugins', 'main', 'renderer'],
   plugins: ['plugins'],
+  'docs-content-mapper': ['docs-content-mapper', 'scripts'],
   scripts: ['scripts']
 }
 
 function scopeFor(file) {
   if (file.startsWith('resources/')) return 'all'
   if (file.startsWith('docs/website/')) return 'docs'
-  if (file === 'docs/dev/sources-index.json' || file === '.github/website-docs-sync-plan.json') return 'docs'
+  if (
+    file === 'docs/dev/sources-index.json' ||
+    file === 'docs/dev/doc-budgets.json' ||
+    file === '.github/website-docs-sync-plan.json'
+  )
+    return 'docs'
+  if (file === '.agents/notes/archived/manifest.json') return 'docs'
   if (
     file === 'CONTRIBUTING.i18n.yaml' ||
     ((file.startsWith('docs/') || file.startsWith('.agents/notes/')) && file.endsWith('.i18n.yaml'))
@@ -243,7 +253,6 @@ export function createPlan(files, fullReason) {
       add('types-node', file)
     if (affected.includes('renderer')) add('types-web', file)
     if (affected.includes('aiCore')) add('types-aicore', file)
-    if (affected.includes('agent-behavior')) add('types-agent-behavior', file)
     if (affected.includes('agent-runtime-pi-durable')) add('types-agent-runtime-pi-durable', file)
     if (affected.includes('agent-runtime-claude-code')) add('types-agent-runtime-claude-code', file)
     if (scope === 'agent-runtime-codex') add('types-agent-runtime-codex', file)
@@ -251,6 +260,7 @@ export function createPlan(files, fullReason) {
     for (const adapter of acpAdapters) {
       if (scope === adapter || affected.includes('agent-runtime-acp')) add('types-' + adapter, file)
     }
+    if (affected.includes('agent-runtime-pi')) add('types-agent-runtime-pi', file)
     if (affected.includes('agent-runtime-pi-acp')) add('types-agent-runtime-pi-acp', file)
     if (affected.includes('agent-runtime-acp')) add('types-agent-runtime-acp', file)
     if (affected.includes('agent-runtime')) add('types-agent-runtime', file)
@@ -264,8 +274,10 @@ export function createPlan(files, fullReason) {
     if (affected.includes('cherry-avatar')) add('types-cherry-avatar', file)
     if (affected.includes('protocol')) add('types-protocol', file)
     if (affected.includes('plugin-sdk')) add('types-plugin-sdk', file)
+    if (affected.includes('docs-content-mapper')) add('types-docs-content-mapper', file)
     if (affected.includes('plugins')) {
       add('types-plugin-vcs', file)
+      add('types-plugin-github', file)
       add('types-node', file)
       add('types-web', file)
     }

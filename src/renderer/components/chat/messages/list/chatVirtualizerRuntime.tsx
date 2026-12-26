@@ -44,7 +44,7 @@ import { type FollowingReason, type ReadingReason, useViewportFollowState } from
 export interface MessageVirtualListHandle {
   scrollToBottom(): void
   scrollToTop(behavior?: ScrollBehavior): void
-  scrollToKey(key: string, align?: 'start' | 'center' | 'end'): void
+  scrollToKey(key: string, align?: 'start' | 'center' | 'end', behavior?: 'instant'): void
   /** Base item for adjacent navigation: the latest item while following, otherwise the current explicit target. */
   getNavigationBaseKey(): string | null
   /** Smooth-scroll `element` to the requested viewport alignment, then freeze the viewport on it. */
@@ -102,6 +102,7 @@ interface FreezeAnchor {
 }
 
 interface ExplicitNavigationBase {
+  instant?: boolean
   key: string
   topicId?: string
 }
@@ -280,9 +281,9 @@ export function useChatVirtualizerRuntime<T>({
     return getItemKeyRef.current(list[index], index)
   }, [])
   const rememberNavigationBase = useCallback(
-    (key: string) => {
+    (key: string, instant = false) => {
       if (!scrollerRef.current || findDataIndexByKey(key) < 0) return
-      explicitNavigationBaseRef.current = { key, topicId }
+      explicitNavigationBaseRef.current = { key, topicId, instant }
     },
     [findDataIndexByKey, topicId]
   )
@@ -340,14 +341,26 @@ export function useChatVirtualizerRuntime<T>({
       if (!el || !handle || itemsRef.current.length === 0) return
       if (bottomScrollAnimatingRef.current && behavior !== 'smooth') return
       smoothScroll.cancel()
-      const target = getRealBottom(el, bottomFollowInsetRef.current)
-      const isAwayFromBottom = Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
-      if (isAwayFromBottom) {
-        suppressNextAutoscrollConfirm()
+      // Streaming updates follow the live edge through virtua's cached item offsets.
+      // Measuring the scroller here would force style and layout on every mutation.
+      const needsGeometry = behavior === 'smooth' || autoscrollCandidateRef.current || autoscrollActiveRef.current
+      if (needsGeometry) {
+        const target = getRealBottom(el, bottomFollowInsetRef.current)
+        const isAwayFromBottom = Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
+        if (isAwayFromBottom) {
+          suppressNextAutoscrollConfirm()
+        }
+        // Virtua must own the scroll so pending measurements cannot discard
+        // historical rows as though the user had scrolled past them.
+        bottomScrollAnimatingRef.current = behavior === 'smooth' && isAwayFromBottom
+      } else {
+        bottomScrollAnimatingRef.current = false
       }
-      // Virtua must own the scroll so pending measurements cannot discard
-      // historical rows as though the user had scrolled past them.
-      bottomScrollAnimatingRef.current = behavior === 'smooth' && isAwayFromBottom
+      /**
+       * @quirk virtua-scroll-to-index-bottom: Follow bottom via VirtualizerHandle.scrollToIndex(lastIndex, { align: 'end' }) instead of setting DOM scrollTop
+       * @why Writing DOM scrollTop directly overshoots unmeasured rows and causes Virtua to drop trailing buffer and unmount historical messages
+       * @revisit Permanent Virtua programmatic scroll contract
+       */
       handle.scrollToIndex(itemsRef.current.length - 1, { align: 'end', smooth: bottomScrollAnimatingRef.current })
       if (
         bottomScrollAnimatingRef.current &&
@@ -365,6 +378,23 @@ export function useChatVirtualizerRuntime<T>({
     isFollowing: viewportFollow.isFollowing,
     stickToBottom: stickToEffectiveBottom
   })
+  const autoStickFrameRef = useRef<number | null>(null)
+  const cancelAutoStickFrame = useCallback(() => {
+    if (autoStickFrameRef.current === null) return
+    cancelAnimationFrame(autoStickFrameRef.current)
+    autoStickFrameRef.current = null
+  }, [])
+  const flushAutoStick = useCallback(() => {
+    cancelAutoStickFrame()
+    autoStick.onContentSizeChange()
+  }, [autoStick, cancelAutoStickFrame])
+  const requestAutoStick = useCallback(() => {
+    if (autoStickFrameRef.current !== null) return
+    autoStickFrameRef.current = requestAnimationFrame(() => {
+      autoStickFrameRef.current = null
+      autoStick.onContentSizeChange()
+    })
+  }, [autoStick])
 
   const updateScrollToBottomButtonVisibility = useCallback(() => {
     const el = scrollerRef.current
@@ -405,7 +435,11 @@ export function useChatVirtualizerRuntime<T>({
       const el = scrollerRef.current
       const handle = vlistHandleRef.current
       if (!el || !handle) return
-      const semantic = resolveSemanticAnchor(preferredAnchor)
+      // A user message grows above its bottom toggle. Only top disclosures reveal a row below.
+      const trigger = preferredAnchor?.hasAttribute('data-expands-down')
+        ? preferredAnchor.querySelector<HTMLElement>('[aria-expanded]')
+        : null
+      const semantic = resolveSemanticAnchor(trigger ?? preferredAnchor)
       const visibleIndex = handle.findItemIndex(el.scrollTop)
       const fallbackIndex = Math.min(Math.max(visibleIndex, 0), itemsRef.current.length - 1)
       const semanticIndex = semantic ? findDataIndexByKey(semantic.itemKey) : -1
@@ -417,11 +451,17 @@ export function useChatVirtualizerRuntime<T>({
       }
       const scrollerTop = el.getBoundingClientRect().top
       const element = semantic?.element ?? null
+      // Reserve one row below a newly opened trigger. Never recenter a reader's viewport.
+      let top = element ? element.getBoundingClientRect().top - scrollerTop : null
+      if (top !== null && trigger?.getAttribute('aria-expanded') === 'false') {
+        const available = el.clientHeight - trigger.getBoundingClientRect().height - 36
+        top = Math.min(top, Math.max(0, available))
+      }
       freezeAnchorRef.current = {
         itemKey,
         offsetInItem: el.scrollTop - (Math.max(0, topPadding) + handle.getItemOffset(itemIndex)),
         element,
-        elementViewportTop: element ? element.getBoundingClientRect().top - scrollerTop : null
+        elementViewportTop: top
       }
     },
     [findDataIndexByKey, getDataKeyAtIndex, resolveSemanticAnchor, topPadding]
@@ -760,7 +800,7 @@ export function useChatVirtualizerRuntime<T>({
         // the frozen viewport.
         maintainFreezeScrollRange()
       }
-      autoStick.onContentSizeChange()
+      flushAutoStick()
       if (shouldHoldRestingViewport) {
         // The single writer while the user drives: hold the frozen viewport
         // against whatever just resized (streaming growth, block toggles,
@@ -774,7 +814,7 @@ export function useChatVirtualizerRuntime<T>({
           reassertFreeze()
         }
       }
-      updateScrollToBottomButtonVisibility()
+      if (!viewportFollow.isFollowing()) updateScrollToBottomButtonVisibility()
     })
     observer.observe(content)
     // Also observe the scroller — the composer can expand (long paste) and
@@ -784,7 +824,7 @@ export function useChatVirtualizerRuntime<T>({
     if (scroller) observer.observe(scroller)
     return () => observer.disconnect()
   }, [
-    autoStick,
+    flushAutoStick,
     isUserScrollIntentPending,
     maintainFreezeScrollRange,
     reassertFreeze,
@@ -796,10 +836,23 @@ export function useChatVirtualizerRuntime<T>({
     const content = contentRef.current
     if (!content || typeof MutationObserver === 'undefined') return
 
-    const observer = new MutationObserver(() => autoStick.onContentSizeChange())
+    // Text updates arrive many times per frame while streaming; coalesce them into
+    // one live-edge reconciliation. Structural additions (new messages or blocks)
+    // still reconcile before paint.
+    const observer = new MutationObserver((records) => {
+      const addedElement = records.some(
+        (record) =>
+          record.type === 'childList' && [...record.addedNodes].some((node) => node.nodeType === Node.ELEMENT_NODE)
+      )
+      if (addedElement) flushAutoStick()
+      else requestAutoStick()
+    })
     observer.observe(content, { childList: true, characterData: true, subtree: true })
-    return () => observer.disconnect()
-  }, [autoStick])
+    return () => {
+      observer.disconnect()
+      cancelAutoStickFrame()
+    }
+  }, [cancelAutoStickFrame, flushAutoStick, requestAutoStick])
 
   // Initial scroll on mount is owned by `useScrollPositionMemory` above: it
   // restores the saved anchor for this topic, or scrolls to the newest message
@@ -1058,9 +1111,10 @@ export function useChatVirtualizerRuntime<T>({
         takeUserControl('navigation', getPreferredAnchor?.() ?? null)
       }
 
-      if (behavior === 'smooth') {
+      // An initial locate can precede Virtua's handle. Resolve on the first frame without interpolating.
+      if (behavior === 'smooth' || !vlistHandleRef.current) {
         readNavigationActiveRef.current = true
-        smoothScroll.scrollTo(resolveTarget, { onComplete: finish })
+        smoothScroll.scrollTo(resolveTarget, { frames: behavior === 'smooth' ? undefined : 1, onComplete: finish })
       } else {
         const target = resolveTarget()
         if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
@@ -1094,21 +1148,33 @@ export function useChatVirtualizerRuntime<T>({
 
   const scrollToElement = useCallback(
     (element: HTMLElement, align: 'start' | 'center' = 'start') => {
-      const itemKey = element.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
-      if (itemKey) rememberNavigationBase(itemKey)
+      const item = element.closest<HTMLElement>('[data-message-key]')
+      const itemKey = item?.dataset.messageKey
+      const base = explicitNavigationBaseRef.current
+      const instant = base?.instant && base.key === itemKey && base.topicId === topicId
+      if (itemKey) rememberNavigationBase(itemKey, instant)
+      // Remeasurement can recycle the target before the animation reaches it.
+      const rect = element.getBoundingClientRect()
+      const offsetInItem = item ? rect.top - item.getBoundingClientRect().top : 0
       navigateForReading(
         (scroller) => {
-          if (!element.isConnected) return scroller.scrollTop
+          if (!element.isConnected) {
+            const handle = vlistHandleRef.current
+            const index = itemKey ? findDataIndexByKey(itemKey) : -1
+            if (!handle || index < 0) return scroller.scrollTop
+            const start = Math.max(0, topPadding) + handle.getItemOffset(index) + offsetInItem
+            return align === 'center' ? start - (scroller.clientHeight - rect.height) / 2 : start
+          }
           const elementRect = element.getBoundingClientRect()
           const scrollerRect = scroller.getBoundingClientRect()
           const start = scroller.scrollTop + elementRect.top - scrollerRect.top
           return align === 'center' ? start - (scroller.clientHeight - elementRect.height) / 2 : start
         },
-        'smooth',
+        instant ? 'instant' : 'smooth',
         () => (element.isConnected ? element : null)
       )
     },
-    [navigateForReading, rememberNavigationBase]
+    [findDataIndexByKey, navigateForReading, rememberNavigationBase, topPadding, topicId]
   )
 
   const scrollToRange = useCallback(
@@ -1148,9 +1214,9 @@ export function useChatVirtualizerRuntime<T>({
     (): MessageVirtualListHandle => ({
       scrollToBottom,
       scrollToTop,
-      scrollToKey: (key, align = 'start') => {
+      scrollToKey: (key, align = 'start', requestedBehavior) => {
         if (findDataIndexByKey(key) < 0) return
-        rememberNavigationBase(key)
+        rememberNavigationBase(key, requestedBehavior === 'instant')
         const resolveTarget = (scroller: HTMLElement) => {
           const handle = vlistHandleRef.current
           const idx = findDataIndexByKey(key)
@@ -1171,9 +1237,10 @@ export function useChatVirtualizerRuntime<T>({
         // into an instant jump.
         const scroller = scrollerRef.current
         const behavior: ScrollBehavior =
-          scroller &&
-          Math.abs(clampToReachable(scroller, resolveTarget(scroller)) - scroller.scrollTop) >
-            scroller.clientHeight * LONG_JUMP_VIEWPORTS
+          requestedBehavior === 'instant' ||
+          (scroller &&
+            Math.abs(clampToReachable(scroller, resolveTarget(scroller)) - scroller.scrollTop) >
+              scroller.clientHeight * LONG_JUMP_VIEWPORTS)
             ? 'instant'
             : 'smooth'
         navigateForReading(resolveTarget, behavior, () => {

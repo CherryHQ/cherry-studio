@@ -477,6 +477,12 @@ export const mockUseDataChange = vi.fn(
 )
 
 /**
+ * Mock invalidateDataApiCache helper
+ * Matches actual signature: invalidateDataApiCache(keys?) => Promise<void>
+ */
+export const mockInvalidateDataApiCache = vi.fn(async (_keys?: string | string[] | boolean): Promise<void> => {})
+
+/**
  * Mock useInvalidateCache hook
  * Matches actual signature: useInvalidateCache() => (keys?) => Promise<any>
  */
@@ -572,6 +578,7 @@ export const MockUseDataApi = {
   useInfiniteFlatItems: mockUseInfiniteFlatItems,
   usePaginatedQuery: mockUsePaginatedQuery,
   useDataChange: mockUseDataChange,
+  invalidateDataApiCache: mockInvalidateDataApiCache,
   useInvalidateCache: mockUseInvalidateCache,
   useReadCache: mockUseReadCache,
   useWriteCache: mockUseWriteCache,
@@ -596,6 +603,7 @@ export const MockUseDataApiUtils = {
     mockUseInfiniteFlatItems.mockImplementation(defaultMockUseInfiniteFlatItems)
     mockUsePaginatedQuery.mockClear()
     mockUseDataChange.mockClear()
+    mockInvalidateDataApiCache.mockClear()
     mockUseInvalidateCache.mockClear()
     mockUseReadCache.mockClear()
     mockUseWriteCache.mockClear()

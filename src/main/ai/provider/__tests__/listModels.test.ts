@@ -14,6 +14,7 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { isNonChatModel } from '@shared/utils/model'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
@@ -1097,6 +1098,32 @@ describe('listModels — openRouterFetcher image models', () => {
     expect(models.map((model) => model.apiModelId)).toEqual(['typesafe/jev-router'])
   })
 
+  it('reports OpenRouter exclusions once unless another endpoint retains the ID', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({
+        value: {
+          data: [
+            { id: 'vendor/new', output: ['decision'] },
+            { id: 'shared', output: ['decision'] }
+          ]
+        }
+      })
+      .mockResolvedValue({
+        value: {
+          data: [
+            { id: 'vendor/new', output: ['decision'] },
+            { id: 'shared', output: ['text'] }
+          ]
+        }
+      })
+
+    const result = await listModels(makeOpenRouterProvider())
+
+    expect(result.models.map((model) => model.apiModelId)).toEqual(['shared'])
+    expect(result.excludedModelIds).toEqual(['vendor/new'])
+    expect(result.skippedModels).toBeUndefined()
+  })
+
   it('preserves chat-capable Jev Router without filtering unrelated model names', async () => {
     const provider = makeOpenRouterProvider()
     const chatIds = ['typesafe/jev-router', 'other/jev-chat', 'vendor/jevil', 'TYPESAFE/JEV-ROUTER']
@@ -1376,9 +1403,10 @@ describe('listModels — OpenAI-compatible output modalities', () => {
       context_length: 0
     }))
 
-    const { models, skippedModels } = await listCatalog([...supported, ...decisions], 'radeon-cloud')
+    const { models, skippedModels, excludedModelIds } = await listCatalog([...supported, ...decisions], 'radeon-cloud')
 
     expect(models).toMatchObject(supported.map(({ id, name }) => ({ apiModelId: id, name, isEnabled: true })))
+    expect(excludedModelIds).toEqual(['Clef', 'd3', 'd3-flash'])
     expect(skippedModels).toBeUndefined()
   })
 
@@ -1414,7 +1442,8 @@ describe('listModels — OpenAI-compatible output modalities', () => {
       { id: 'unknown', output: [null, 42, ' '] }
     ]
 
-    const { models } = await listCatalog(data)
+    const { models, excludedModelIds } = await listCatalog(data)
+    expect(excludedModelIds).toBeUndefined()
 
     expect(models.map((model) => model.apiModelId)).toEqual(data.map((model) => model.id))
   })
@@ -1519,6 +1548,30 @@ describe('listModels — newApiFetcher endpoint types', () => {
     const { models } = await listModels(provider)
 
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+  })
+
+  it('ignores prototype-named endpoint routing metadata', async () => {
+    const provider = makeProvider({
+      id: 'new-api',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://newapi.example.com/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'prototype-endpoint-model',
+            supported_endpoint_types: ['constructor', '__proto__', 'openai']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models).toHaveLength(1)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
   })
 })
 
@@ -2261,7 +2314,7 @@ describe('listModels — Poe declared chat endpoints', () => {
     ['claude-sonnet-5.5', ['/v1/chat/completions'], [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
     ['claude-opus-4.8', ['/v1/responses', '/v1/chat/completions', '/v1/messages'], claudeEndpoints],
     ['nano-banana-2', ['/v1/responses'], [ENDPOINT_TYPE.OPENAI_RESPONSES]],
-    ['veo-3.1', ['/v1/videos'], undefined],
+    ['opaque-video-bot-23521', ['/v1/videos'], [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]],
     ['unknown-path', ['/future/path'], undefined],
     ['claude-opus-4.8', [], claudeEndpoints],
     ['claude-opus-4.8', undefined, claudeEndpoints],
@@ -2285,7 +2338,11 @@ describe('listModels — Poe declared chat endpoints', () => {
       expect(models).toHaveLength(1)
       expect(models[0]).toMatchObject({ apiModelId: id, name: id, ownedBy: 'Example owner' })
       expect(models[0].endpointTypes).toEqual(endpointTypes)
-      expect(models[0].capabilities).toEqual([])
+      if (id === 'opaque-video-bot-23521') {
+        expect(isNonChatModel(makeModel(models[0]))).toBe(true)
+      } else {
+        expect(models[0].capabilities).toEqual([])
+      }
     }
   )
 

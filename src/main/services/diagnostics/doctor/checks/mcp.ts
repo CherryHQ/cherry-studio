@@ -63,6 +63,17 @@ export const mcpServersConnected = defineDoctorCheck({
       const runtime = application.get('McpRuntimeService')
       if (!runtime.isReady) throw new Error('MCP runtime is not ready')
       await runtime.restartServer(target)
+      let latest: McpServer
+      try {
+        latest = mcpServerService.getById(target)
+      } catch {
+        return { status: 'failed', message: 'MCP server was removed' }
+      }
+      if (!latest.isActive) return { status: 'failed', message: 'MCP server is disabled' }
+      const status = application.get('CacheService').getShared(`mcp.status.${target}`)
+      if (status?.state !== 'connected') {
+        return { status: 'failed', message: status?.lastError ?? 'MCP server restart did not complete' }
+      }
       return { status: 'fixed' }
     }
   }

@@ -3,16 +3,26 @@ import { describe, expect, it } from 'vitest'
 import type { AccountPullRequestDetail, PullRequestCheck } from '../../server/rpcContract'
 import { reviewDraftStore } from '../prReviewDraftStore'
 import {
+  countUnresolvedThreadsByFile,
+  summarizeChecks,
+  formatCheckDuration,
   applyReactionToggle,
   buildConversation,
   findMarkdownTaskCheckboxOffset,
   groupChecks,
+  groupChecksByWorkflow,
+  canBypassMergeRequirements,
+  resolveMergeBlock,
   resolvePrimaryAction,
   selectionToDraftAnchor,
   toggleMarkdownTaskAtOffset
 } from '../prReviewLogic'
 
-function check(name: string, normalizedState: PullRequestCheck['normalizedState']): PullRequestCheck {
+function check(
+  name: string,
+  normalizedState: PullRequestCheck['normalizedState'],
+  workflowName: string | null = null
+): PullRequestCheck {
   return {
     id: name,
     name,
@@ -21,7 +31,7 @@ function check(name: string, normalizedState: PullRequestCheck['normalizedState'
     normalizedState,
     detailsUrl: null,
     runId: null,
-    workflowName: null
+    workflowName
   }
 }
 
@@ -82,6 +92,41 @@ describe('resolvePrimaryAction', () => {
         checksSummary: { state: 'PENDING', total: 105, passed: 104, failed: 0, pending: 1, truncated: true }
       })
     ).toBe('enable-auto-merge')
+  })
+})
+
+describe('merge blockers and admin bypass', () => {
+  const detail: Parameters<typeof resolveMergeBlock>[0] = {
+    ...openPr,
+    allowedMergeMethods: ['squash'],
+    viewerIsAdmin: true
+  } satisfies Parameters<typeof resolveMergeBlock>[0]
+
+  it('classifies branch-protection requirements as bypassable only for admins', () => {
+    expect(resolveMergeBlock({ ...detail, mergeStateStatus: 'BLOCKED' })).toEqual({
+      kind: 'status',
+      reasonKey: 'pr.merge.blocked_status',
+      bypassable: true
+    })
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'BLOCKED' })).toBe(true)
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'BLOCKED', viewerIsAdmin: false })).toBe(false)
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'BEHIND' })).toBe(true)
+    expect(canBypassMergeRequirements({ ...detail, mergeStateStatus: 'CLEAN' })).toBe(false)
+  })
+
+  it('never allows bypassing draft, conflict, or disabled-method blockers', () => {
+    expect(resolveMergeBlock({ ...detail, isDraft: true })).toMatchObject({ kind: 'draft', bypassable: false })
+    expect(resolveMergeBlock({ ...detail, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })).toMatchObject({
+      kind: 'conflicts',
+      bypassable: false
+    })
+    expect(resolveMergeBlock({ ...detail, allowedMergeMethods: [] })).toMatchObject({
+      kind: 'no_methods',
+      bypassable: false
+    })
+    expect(canBypassMergeRequirements({ ...detail, isDraft: true })).toBe(false)
+    expect(canBypassMergeRequirements({ ...detail, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })).toBe(false)
+    expect(canBypassMergeRequirements({ ...detail, allowedMergeMethods: [] })).toBe(false)
   })
 })
 
@@ -218,5 +263,106 @@ describe('reviewDraftStore', () => {
     reviewDraftStore.clearAll()
     expect(reviewDraftStore.get('o/r#1').comments).toEqual([])
     expect(reviewDraftStore.get('o/r#2').comments).toEqual([])
+  })
+})
+
+describe('countUnresolvedThreadsByFile', () => {
+  const thread = (id: string, path: string, isResolved: boolean) => ({
+    id,
+    path,
+    line: 10,
+    startLine: null,
+    side: 'RIGHT' as const,
+    isResolved,
+    isOutdated: false,
+    comments: []
+  })
+
+  it('counts only unresolved threads per non-empty file path', () => {
+    const counts = countUnresolvedThreadsByFile([
+      thread('t1', 'src/a.ts', false),
+      thread('t2', 'src/a.ts', true),
+      thread('t3', 'src/a.ts', false),
+      thread('t4', 'src/b.ts', false),
+      thread('t5', '', false)
+    ])
+
+    expect(counts.get('src/a.ts')).toBe(2)
+    expect(counts.get('src/b.ts')).toBe(1)
+    expect(counts.has('')).toBe(false)
+  })
+
+  it('returns an empty map when every thread is resolved', () => {
+    expect(countUnresolvedThreadsByFile([thread('t1', 'src/a.ts', true)]).size).toBe(0)
+  })
+})
+
+describe('summarizeChecks', () => {
+  it('separates skipped/neutral from passed checks and derives overallState', () => {
+    expect(summarizeChecks([])).toEqual({
+      failed: 0,
+      pending: 0,
+      passed: 0,
+      skipped: 0,
+      total: 0,
+      overallState: 'NONE'
+    })
+
+    expect(
+      summarizeChecks([
+        check('build', 'SUCCESS'),
+        check('lint', 'SKIPPED'),
+        check('notes', 'NEUTRAL'),
+        check('unit', 'FAILURE'),
+        check('cancel', 'CANCELLED'),
+        check('e2e', 'PENDING')
+      ])
+    ).toEqual({
+      failed: 2,
+      pending: 1,
+      passed: 1,
+      skipped: 2,
+      total: 6,
+      overallState: 'FAILURE'
+    })
+
+    expect(summarizeChecks([check('skip', 'SKIPPED'), check('neutral', 'NEUTRAL')])).toEqual({
+      failed: 0,
+      pending: 0,
+      passed: 0,
+      skipped: 2,
+      total: 2,
+      overallState: 'SUCCESS'
+    })
+  })
+})
+
+describe('formatCheckDuration', () => {
+  it('formats durations cleanly and ignores inverted or invalid timestamps', () => {
+    expect(formatCheckDuration('2026-12-11T04:25:00Z', '2026-12-11T04:25:42Z')).toBe('42s')
+    expect(formatCheckDuration('2026-12-11T04:25:00Z', '2026-12-11T04:28:00Z')).toBe('3m')
+    expect(formatCheckDuration('2026-12-11T04:25:00Z', '2026-12-11T04:28:09Z')).toBe('3m 9s')
+    expect(formatCheckDuration('2026-12-11T04:00:00Z', '2026-12-11T05:05:00Z')).toBe('1h 5m')
+    expect(formatCheckDuration('2026-12-11T04:28:28Z', '2026-12-11T04:28:19Z')).toBeNull()
+    expect(formatCheckDuration(null, '2026-12-11T04:28:19Z')).toBeNull()
+    expect(formatCheckDuration('not-a-date', '2026-12-11T04:28:19Z')).toBeNull()
+  })
+})
+
+describe('groupChecksByWorkflow', () => {
+  it('orders workflow groups by severity, sorts jobs inside each group, and marks skipped-only groups', () => {
+    const groups = groupChecksByWorkflow([
+      check('translate', 'SKIPPED', 'GitHub Content Translator'),
+      check('changes', 'SUCCESS', 'CI'),
+      check('test-1', 'PENDING', 'Build'),
+      check('vercel', 'SUCCESS', null),
+      check('test-2', 'FAILURE', 'CI'),
+      check('lint', 'SKIPPED', 'CI')
+    ])
+
+    expect(groups.map((g) => g.workflowName)).toEqual(['CI', 'Build', null, 'GitHub Content Translator'])
+    expect(groups[0].checks.map((c) => c.name)).toEqual(['test-2', 'changes', 'lint'])
+    expect(groups[0].skippedOnly).toBe(false)
+    expect(groups[3].skippedOnly).toBe(true)
   })
 })

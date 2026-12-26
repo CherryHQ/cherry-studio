@@ -33,10 +33,11 @@
   },
   "scripts": {
     "test": "pnpm --workspace-root test:protocol",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/protocol/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/protocol/tsconfig.json"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   }
 }

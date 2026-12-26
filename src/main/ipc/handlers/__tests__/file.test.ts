@@ -22,6 +22,7 @@ const {
   assertOutsideManagedStorageMutationMock,
   copyNewMock,
   extractTextMock,
+  saveFileMock,
   getMetadataByPathMock,
   readByPathMock,
   readChunkByPathMock,
@@ -36,6 +37,7 @@ const {
   assertOutsideManagedStorageMutationMock: vi.fn(),
   copyNewMock: vi.fn(),
   extractTextMock: vi.fn(),
+  saveFileMock: vi.fn(),
   getMetadataByPathMock: vi.fn(),
   readByPathMock: vi.fn(),
   readChunkByPathMock: vi.fn(),
@@ -46,7 +48,9 @@ const {
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@main/services/notesDirectory', () => ({ validateNotesDirectory: validateNotesDirectoryMock }))
-vi.mock('@main/services/FileStorage', () => ({ fileStorage: { extractText: extractTextMock } }))
+vi.mock('@main/services/FileStorage', () => ({
+  fileStorage: { extractText: extractTextMock, save: saveFileMock }
+}))
 vi.mock('@main/utils/file', async (importOriginal) => ({
   ...(await importOriginal<typeof FileUtilsModule>()),
   copyNew: copyNewMock
@@ -139,6 +143,13 @@ const directoryTreeManager = {
   rename: vi.fn()
 }
 
+const fileSaveStreamService = {
+  open: vi.fn(),
+  write: vi.fn(),
+  finish: vi.fn(),
+  abort: vi.fn()
+}
+
 const senderWebContents = { id: 7 }
 const windowManager = { getWindow: vi.fn() }
 
@@ -151,6 +162,7 @@ beforeEach(() => {
   appGetMock.mockImplementation((name: string) => {
     if (name === 'FileManager') return fileManager
     if (name === 'DirectoryTreeManager') return directoryTreeManager
+    if (name === 'FileSaveStreamService') return fileSaveStreamService
     if (name === 'WindowManager') return windowManager
     if (name === 'PreferenceService') return MockMainPreferenceService.getInstance()
     throw new Error(`Unexpected application.get(${name})`)
@@ -294,12 +306,10 @@ describe('fileHandlers', () => {
       options: { mode: 'range', offset: 0, length: 1, withContentHash: true }
     } as const
     // @ts-expect-error — an entry handle cannot request a bound content hash
-    const invalidEntry: InputFor<'file.read'> = entryHash
+    entryHash satisfies InputFor<'file.read'>
     // @ts-expect-error — range reads cannot request a bound content hash
-    const invalidRange: InputFor<'file.read'> = rangeHash
-    void valid
-    void invalidEntry
-    void invalidRange
+    rangeHash satisfies InputFor<'file.read'>
+    expect(valid.options?.withContentHash).toBe(true)
   })
 
   it('reads binary content from a managed entry through the generic FileHandle route', async () => {
@@ -445,6 +455,42 @@ describe('fileHandlers', () => {
       )
     ).rejects.toThrow('managed storage')
     expect(copyNewMock).not.toHaveBeenCalled()
+  })
+
+  it('batch_stat returns file and directory stats and null for missing paths without warn logs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cherry-batch-stat-'))
+    const filePath = join(dir, 'sample.txt') as AbsoluteFilePath
+    const dirPath = dir as AbsoluteFilePath
+    const missingPath = join(dir, 'does-not-exist') as AbsoluteFilePath
+    try {
+      await writeFile(filePath, 'hello')
+
+      const result = await fileHandlers['file.batch_stat']({ paths: [filePath, dirPath, missingPath, filePath] }, ctx)
+
+      expect(result[filePath]).toEqual({
+        kind: 'file',
+        size: 5,
+        createdAt: expect.any(Number),
+        modifiedAt: expect.any(Number)
+      })
+      expect(result[dirPath]).toEqual({
+        kind: 'directory',
+        size: expect.any(Number),
+        createdAt: expect.any(Number),
+        modifiedAt: expect.any(Number)
+      })
+      expect(result[missingPath]).toBeNull()
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('batch_stat schema rejects relative paths', async () => {
+    const { fileRequestSchemas } = await import('@shared/ipc/schemas/file')
+    const schema = fileRequestSchemas['file.batch_stat'].input
+    expect(schema.safeParse({ paths: ['relative/file.ts'] }).success).toBe(false)
+    expect(schema.safeParse({ paths: ['/tmp/file.ts'] }).success).toBe(true)
   })
 
   it('batch_get_metadata dispatches FileHandle items inside the IPC adapter', async () => {
@@ -651,6 +697,28 @@ describe('fileHandlers', () => {
     expect((error as IpcError).code).toBe(fileErrorCodes.DIRECTORY_TREE_STOPPED)
   })
 
+  it('classifies file.tree.create EISDIR as an expected environment failure instead of file_operation_failed', async () => {
+    const eisdir = Object.assign(
+      new Error("EISDIR: illegal operation on a directory, watch '\\\\wsl.localhost\\Ubuntu-24.04\\repo'"),
+      { code: 'EISDIR' }
+    )
+    directoryTreeManager.create.mockRejectedValueOnce(eisdir)
+
+    await expect(
+      fileHandlers['file.tree.create']({ rootPath: '/tmp/ws' as AbsoluteFilePath, options: undefined }, windowCtx)
+    ).rejects.toBe(eisdir)
+
+    const entry = mockMainLoggerService.error.mock.calls.at(-1)![1]
+    expect(entry.operation).toBe('file.tree.create')
+    expect(entry.failure).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'eisdir',
+      outcome: 'failed'
+    })
+    expect(getSentryLogContext(entry)).toBeUndefined()
+  })
+
   it('delegates activate / dispose / rename with the caller as the claimed owner', async () => {
     directoryTreeManager.activateTree.mockReturnValueOnce(true)
     directoryTreeManager.rename.mockReturnValueOnce(true)
@@ -686,5 +754,64 @@ describe('fileHandlers', () => {
     expect(directoryTreeManager.activateTree).not.toHaveBeenCalled()
     expect(directoryTreeManager.rename).not.toHaveBeenCalled()
     expect(directoryTreeManager.dispose).not.toHaveBeenCalled()
+  })
+
+  it('file.save_stream routes forward owner windowId to FileSaveStreamService and enforce chunk limit', async () => {
+    const { FILE_IPC_MAX_SAVE_CHUNK_BYTES, fileRequestSchemas } = await import('@shared/ipc/schemas/file')
+
+    fileSaveStreamService.open.mockResolvedValueOnce({ streamId: 'stream-1' })
+    await expect(
+      fileHandlers['file.save_stream.open'](
+        {
+          name: 'report.csv',
+          filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+        },
+        windowCtx
+      )
+    ).resolves.toEqual({ streamId: 'stream-1' })
+    expect(fileSaveStreamService.open).toHaveBeenLastCalledWith('win-1', {
+      name: 'report.csv',
+      filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+    })
+
+    const chunk = new Uint8Array([80, 75, 3, 4])
+    fileSaveStreamService.write.mockResolvedValueOnce(undefined)
+    await expect(
+      fileHandlers['file.save_stream.write']({ streamId: 'stream-1', chunk }, windowCtx)
+    ).resolves.toBeUndefined()
+    expect(fileSaveStreamService.write).toHaveBeenLastCalledWith('win-1', 'stream-1', chunk)
+
+    fileSaveStreamService.finish.mockResolvedValueOnce('/tmp/report.csv')
+    await expect(fileHandlers['file.save_stream.finish']({ streamId: 'stream-1' }, windowCtx)).resolves.toBe(
+      '/tmp/report.csv'
+    )
+    expect(fileSaveStreamService.finish).toHaveBeenLastCalledWith('win-1', 'stream-1')
+
+    fileSaveStreamService.abort.mockResolvedValueOnce(undefined)
+    await expect(fileHandlers['file.save_stream.abort']({ streamId: 'stream-1' }, windowCtx)).resolves.toBeUndefined()
+    expect(fileSaveStreamService.abort).toHaveBeenLastCalledWith('win-1', 'stream-1')
+
+    const writeSchema = fileRequestSchemas['file.save_stream.write'].input
+    expect(
+      writeSchema.safeParse({ streamId: 'stream-1', chunk: new Uint8Array(FILE_IPC_MAX_SAVE_CHUNK_BYTES) }).success
+    ).toBe(true)
+    expect(
+      writeSchema.safeParse({ streamId: 'stream-1', chunk: new Uint8Array(FILE_IPC_MAX_SAVE_CHUNK_BYTES + 1) }).success
+    ).toBe(false)
+  })
+
+  it('file.save_stream rejects requests without a managed window sender', async () => {
+    await expect(fileHandlers['file.save_stream.open']({ name: 'report.csv' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
+    await expect(
+      fileHandlers['file.save_stream.write']({ streamId: 'stream-1', chunk: new Uint8Array([1]) }, ctx)
+    ).rejects.toThrow('managed window sender')
+    await expect(fileHandlers['file.save_stream.finish']({ streamId: 'stream-1' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
+    await expect(fileHandlers['file.save_stream.abort']({ streamId: 'stream-1' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
   })
 })

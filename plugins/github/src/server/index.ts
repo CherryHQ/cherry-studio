@@ -1,17 +1,20 @@
 import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
-import { vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
+import { gitProviderId, vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
 
+import { GITHUB_CLONE_PROGRESS_EVENT } from '../events'
+import { pluginIdentity } from '../identity'
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
 import { createGhCliGitHubAdapter } from './githubAdapter'
 import { githubRpcContract } from './rpcContract'
 import { readGitHubSettings } from './settings'
 
-export const GITHUB_PLUGIN_ID = 'builtin.github'
+export const GITHUB_PLUGIN_ID = pluginIdentity.id
 
 export const githubServerPlugin = defineServerPlugin({
-  id: GITHUB_PLUGIN_ID,
+  ...pluginIdentity,
+  hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
   setup(ctx) {
     const getSettings = () => readGitHubSettings(ctx.storage)
     const cli = createGhCliRunner({
@@ -20,9 +23,13 @@ export const githubServerPlugin = defineServerPlugin({
       getSettings
     })
     const adapter = createGhCliGitHubAdapter(cli, {
-      getVcsProvider: () => ctx.getProviders(vcsProviderToken)[0] ?? null,
+      getVcsProvider: () =>
+        ctx.getProviders(vcsProviderToken).find((provider) => provider.id === gitProviderId) ?? null,
       getSettings,
-      memoryCache: ctx.memoryCache
+      memoryCache: ctx.memoryCache,
+      persistCache: ctx.persistCache,
+      dataDir: ctx.paths.data,
+      reposDir: ctx.paths.userAssets
     })
 
     const os = implement(githubRpcContract).$context<CallContext>()
@@ -32,18 +39,25 @@ export const githubServerPlugin = defineServerPlugin({
       },
       workspace: {
         status: os.workspace.status.handler(({ input, context }) =>
-          adapter.getWorkspaceStatus(input.workspacePath, context.signal)
+          adapter.getWorkspaceStatus(input.workspacePath, {
+            signal: context.signal,
+            sessionId: input.sessionId,
+            force: input.force
+          })
         )
       },
       pr: {
         detail: os.pr.detail.handler(({ input, context }) =>
-          adapter.getPullRequestDetail(input.workspacePath, input.number, context.signal)
+          adapter.getPullRequestDetail(input.workspacePath, input.number, context.signal, {
+            sessionId: input.sessionId,
+            expectedRepo: input.expectedRepo
+          })
         ),
         checkLog: os.pr.checkLog.handler(({ input, context }) =>
           adapter.getCheckLog(
             input.workspacePath,
             input.runId,
-            { jobId: input.jobId, jobName: input.jobName },
+            { jobId: input.jobId, jobName: input.jobName, host: input.host, owner: input.owner, repo: input.repo },
             context.signal
           )
         ),
@@ -90,7 +104,8 @@ export const githubServerPlugin = defineServerPlugin({
             input.method,
             input.deleteBranch,
             context.signal,
-            input.expectedRepo
+            input.expectedRepo,
+            input.bypassBranchProtection
           )
         )
       },
@@ -105,7 +120,14 @@ export const githubServerPlugin = defineServerPlugin({
       inbox: {
         list: os.inbox.list.handler(({ input, context }) => adapter.listAccountPullRequests(input, context.signal)),
         detail: os.inbox.detail.handler(({ input, context }) =>
-          adapter.getRepoPullRequestDetail(input.owner, input.repo, input.number, context.signal, input.force)
+          adapter.getRepoPullRequestDetail(
+            input.owner,
+            input.repo,
+            input.number,
+            context.signal,
+            input.force,
+            input.host
+          )
         ),
         diff: os.inbox.diff.handler(({ input, context }) =>
           adapter.getRepoPullRequestDiff(
@@ -126,12 +148,13 @@ export const githubServerPlugin = defineServerPlugin({
             input.event,
             input.body,
             context.signal,
-            { comments: input.comments, commitId: input.commitId }
+            { comments: input.comments, commitId: input.commitId },
+            input.host
           )
           return { ok: true }
         }),
         comment: os.inbox.comment.handler(async ({ input, context }) => {
-          await adapter.addRepoComment(input.owner, input.repo, input.number, input.body, context.signal)
+          await adapter.addRepoComment(input.owner, input.repo, input.number, input.body, context.signal, input.host)
           return { ok: true }
         }),
         replyThread: os.inbox.replyThread.handler(async ({ input, context }) => {
@@ -141,12 +164,13 @@ export const githubServerPlugin = defineServerPlugin({
             input.number,
             input.threadId,
             input.body,
-            context.signal
+            context.signal,
+            input.host
           )
           return { ok: true }
         }),
         resolveThread: os.inbox.resolveThread.handler(async ({ input, context }) => {
-          await adapter.setRepoReviewThreadResolved(input.threadId, input.resolved, context.signal)
+          await adapter.setRepoReviewThreadResolved(input.threadId, input.resolved, context.signal, input.host)
           return { ok: true }
         }),
         merge: os.inbox.merge.handler(({ input, context }) =>
@@ -158,7 +182,9 @@ export const githubServerPlugin = defineServerPlugin({
             input.deleteBranch,
             input.headRefName,
             context.signal,
-            input.headRefOid
+            input.headRefOid,
+            input.host,
+            input.bypassBranchProtection
           )
         ),
         setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {
@@ -234,7 +260,48 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal
           )
           return { ok: true }
-        })
+        }),
+        matchLocalWorkspaces: os.inbox.matchLocalWorkspaces.handler(async ({ input, context }) => ({
+          matches: await adapter.matchLocalWorkspaces(input.owner, input.repo, input.workspacePaths, context.signal)
+        })),
+        cloneRepo: os.inbox.cloneRepo.handler(({ input, context }) =>
+          adapter.cloneRepo(input.owner, input.repo, context.signal, {
+            onProgress: input.operationId
+              ? (update) => {
+                  ctx.events.emit(
+                    GITHUB_CLONE_PROGRESS_EVENT,
+                    {
+                      operationId: input.operationId!,
+                      ...update
+                    },
+                    { operationId: input.operationId! }
+                  )
+                }
+              : undefined
+          })
+        )
+      },
+      repos: {
+        list: os.repos.list.handler(({ input, context }) => adapter.listAccountRepos(input, context.signal)),
+        preflightClone: os.repos.preflightClone.handler(({ input, context }) =>
+          adapter.preflightCloneRepo(input.owner, input.repo, context.signal)
+        ),
+        clone: os.repos.clone.handler(({ input, context }) =>
+          adapter.cloneRepo(input.owner, input.repo, context.signal, {
+            onProgress: input.operationId
+              ? (update) => {
+                  ctx.events.emit(
+                    GITHUB_CLONE_PROGRESS_EVENT,
+                    {
+                      operationId: input.operationId!,
+                      ...update
+                    },
+                    { operationId: input.operationId! }
+                  )
+                }
+              : undefined
+          })
+        )
       },
       issues: {
         list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
@@ -285,3 +352,5 @@ export const githubServerPlugin = defineServerPlugin({
     ctx.hooks.tap(agentContextProviderHook, createGitHubAgentContextProvider(adapter, { getSettings }))
   }
 })
+
+export default githubServerPlugin

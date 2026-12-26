@@ -26,8 +26,6 @@ vi.mock('@cherrystudio/ui', async () => {
       size?: string
       variant?: string
     }) => {
-      void size
-      void variant
       return (
         <button type="button" {...props}>
           {children}

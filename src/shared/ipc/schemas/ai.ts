@@ -55,8 +55,10 @@ import {
 } from '@shared/data/api/schemas/agentSessions'
 import {
   AgentSessionWorkspaceSourceSchema,
+  AgentWorkspaceCreateDefaultsSchema,
   AgentWorkspaceEntitySchema,
-  AgentWorkspaceNameSchema
+  CreateEmptyAgentWorkspaceSchema,
+  RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
@@ -297,6 +299,7 @@ const composerFollowupPayloadSchema = z.strictObject({
   attachments: z.array(composerQueuedAttachmentSchema).optional(),
   mentionedModels: mentionedModelIdsSchema,
   reasoningEffort: ReasoningEffortOptionSchema.optional(),
+  reasoningEffortSelection: ReasoningEffortOptionSchema.optional(),
   serviceTier: ServiceTierSelectionSchema.optional(),
   fastMode: z.boolean().optional(),
   chatTarget: z
@@ -314,8 +317,6 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
 
 const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('inherit') }),
-  z.strictObject({ kind: z.literal('workspace-root') }),
-  z.strictObject({ kind: z.literal('existing'), environmentId: z.uuid() }),
   z.strictObject({
     kind: z.literal('provision'),
     pluginId: z.string().trim().min(1),
@@ -646,8 +647,13 @@ export const aiRequestSchemas = {
     output: LocalAgentUninstallResultSchema
   }),
   'ai.local_agents.version': defineRoute({
-    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
-    output: z.object({ current: z.string().optional(), latest: z.string().optional(), canUpgrade: z.boolean() })
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean(), autoUpgrade: z.boolean().optional() }),
+    output: z.object({
+      current: z.string().optional(),
+      latest: z.string().optional(),
+      canUpgrade: z.boolean(),
+      upgradeHint: z.string().optional()
+    })
   }),
   'ai.local_agents.install': defineRoute({
     input: z.object({
@@ -890,10 +896,15 @@ export const aiRequestSchemas = {
     output: z.custom<ReusableAgentSessionPlaceholdersResponse>()
   }),
   'ai.agent.workspace.register': defineRoute({
-    input: z.strictObject({
-      path: z.string().trim().pipe(AbsoluteFilePathSchema),
-      name: AgentWorkspaceNameSchema.optional()
-    }),
+    input: RegisterAgentWorkspaceSchema,
+    output: AgentWorkspaceEntitySchema
+  }),
+  'ai.agent.workspace.get_create_defaults': defineRoute({
+    input: z.void(),
+    output: AgentWorkspaceCreateDefaultsSchema
+  }),
+  'ai.agent.workspace.create_empty': defineRoute({
+    input: CreateEmptyAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
   }),
   'ai.agent.workspace.delete': defineRoute({
@@ -979,7 +990,8 @@ export const aiRequestSchemas = {
     output: ScheduledTaskEntitySchema
   }),
   'ai.agent.task.delete': defineRoute({
-    input: agentTaskRefSchema,
+    // deleteConversations also moves the task's related conversations to the Recycle Bin.
+    input: agentTaskRefSchema.extend({ deleteConversations: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.task.run': defineRoute({

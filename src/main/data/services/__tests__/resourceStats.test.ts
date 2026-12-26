@@ -189,7 +189,7 @@ describe('Agent stats', () => {
     seedSession('s-1', 'reviewer')
     seedSession('s-2', 'reviewer')
     seedSession('s-deleted', 'reviewer', { deletedAt: NOW })
-    seedSession('s-task-run', 'reviewer', { taskId: daily })
+    seedSession('s-task-run', 'reviewer', { type: 'background', taskId: daily })
     seedSession('s-background', 'reviewer', { type: 'background' })
     seedSession('s-other', 'writer')
     seedRun(daily, NOW - DAY)

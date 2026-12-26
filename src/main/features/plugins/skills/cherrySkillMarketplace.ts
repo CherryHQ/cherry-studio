@@ -16,7 +16,11 @@ import {
   type MarketplaceSkillDetail,
   type MarketplaceSkillPage
 } from '@shared/types/skillMarketplace'
-import { CHERRY_SKILL_MARKETPLACE_URL, summarizeMarketplaceSkill } from '@shared/utils/cherrySkillMarketplace'
+import {
+  CHERRY_SKILL_MARKETPLACE_URL,
+  marketplaceRevision,
+  summarizeMarketplaceSkill
+} from '@shared/utils/cherrySkillMarketplace'
 
 import {
   assertSkillDirectoryWithinLimits,
@@ -26,6 +30,7 @@ import {
   safeRemoveDirectory,
   validateRepositorySkillDirectory
 } from './skillInstallArchive'
+import { SkillPackagePreview } from './SkillPackagePreview'
 
 const MAX_MARKETPLACE_JSON_BYTES = 16 * 1024 * 1024
 
@@ -62,11 +67,19 @@ async function readMarketplaceJson(response: Response): Promise<unknown> {
   }
 }
 
-const cachedMembersSchema = z.array(z.object({ path: z.string(), name: z.string() })).nonempty()
+const cachedMembersSchema = z
+  .array(z.object({ path: z.string(), name: z.string(), description: z.string().optional() }))
+  .nonempty()
+
+export function createMarketplacePreview() {
+  return new SkillPackagePreview(marketplaceRevision, downloadMarketplaceSkill)
+}
+
+export type MarketplacePackagePreview = ReturnType<typeof createMarketplacePreview>
 
 function summarizeSkill(skill: CherrySkill, cachedMembers?: Record<string, unknown>) {
   const cached = cachedMembers ?? application.get('CacheService').getPersist('skill.marketplace.members')
-  const members = cachedMembersSchema.safeParse(cached?.[skill.id])
+  const members = cachedMembersSchema.safeParse(cached?.[marketplaceRevision(skill)])
   return summarizeMarketplaceSkill(skill, members.success ? members.data : undefined)
 }
 
@@ -82,17 +95,18 @@ export async function listMarketplaceSkills(input: { offset: number; limit: numb
   return { items: page.items.map((skill) => summarizeSkill(skill, cachedMembers)), pagination: page.pagination }
 }
 
-export async function getMarketplaceSkill(id: string, readMembers = false): Promise<MarketplaceSkillDetail> {
+export async function getMarketplaceSkill(
+  id: string,
+  preview?: MarketplacePackagePreview
+): Promise<MarketplaceSkillDetail> {
   const skill = await readMarketplace(
     `${CHERRY_SKILL_MARKETPLACE_URL}/api/skills/${encodeURIComponent(id)}`,
     async (response) => CherrySkillDetailSchema.parse(await readMarketplaceJson(response))
   )
   if (skill.id !== id) throw new Error('CherryIN skill is unavailable')
   const detail = { ...summarizeSkill(skill), longDescription: skill.longDescription }
-  if (readMembers && detail.hasPackage && !detail.membersKnown) {
-    const downloaded = await downloadMarketplaceSkill(detail)
-    await safeRemoveDirectory(downloaded.tempDir)
-  }
+  if (!preview || !detail.hasPackage || detail.membersKnown) return detail
+  await preview.inspect(detail)
   return { ...summarizeSkill(skill), longDescription: skill.longDescription }
 }
 
@@ -155,7 +169,12 @@ export async function downloadSkillPackage(url: string, collection = false) {
         await fs.rename(skillDir, stagedDir)
         skillDir = stagedDir
       }
-      directories.push({ path: memberPath, name: metadata.name, skillDir })
+      directories.push({
+        path: memberPath,
+        name: metadata.name,
+        ...(isCollection && metadata.description ? { description: metadata.description } : {}),
+        skillDir
+      })
     }
     return { tempDir, directories }
   } catch (error) {
@@ -170,10 +189,20 @@ export async function downloadMarketplaceSkill(skill: MarketplaceSkillDetail) {
     CHERRY_SKILL_MARKETPLACE_URL + '/api/skills/' + encodeURIComponent(skill.id) + '/download',
     skill.tags.includes('collection')
   )
-  const cache = application.get('CacheService')
-  cache.setPersist('skill.marketplace.members', {
-    ...cache.getPersist('skill.marketplace.members'),
-    [skill.id]: downloaded.directories.map(({ path, name }) => ({ path, name }))
-  })
-  return downloaded
+  try {
+    const cache = application.get('CacheService')
+    const entries = { ...cache.getPersist('skill.marketplace.members') }
+    const prefix = JSON.stringify(skill.id) + ':'
+    for (const key of Object.keys(entries)) if (key === skill.id || key.startsWith(prefix)) delete entries[key]
+    entries[marketplaceRevision(skill)] = downloaded.directories.map(({ path, name, description }) => ({
+      path,
+      name,
+      description
+    }))
+    cache.setPersist('skill.marketplace.members', entries)
+    return downloaded
+  } catch (error) {
+    await safeRemoveDirectory(downloaded.tempDir)
+    throw error
+  }
 }

@@ -5,8 +5,13 @@ import { forkCheckpointReader } from '@main/ai/runtime/registry'
 
 import { getEditFailure, inspectForkBoundary } from './historyActions'
 
-export function readHistoryActions(sessionId: string, messageIds: readonly string[]) {
-  const session = agentSessionService.getById(sessionId)
+export function readHistoryActions(
+  sessionId: string,
+  messageIds: readonly string[],
+  knownSession?: { agentId?: string | null }
+) {
+  if (messageIds.length === 0) return new Map()
+  const session = knownSession ?? agentSessionService.getById(sessionId)
   const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
   const reader = agent ? forkCheckpointReader(agent.type) : undefined
   return new Map(

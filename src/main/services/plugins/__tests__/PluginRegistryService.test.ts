@@ -11,6 +11,7 @@ import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError, PluginErrorCode } from '@ch
 import {
   type CallContext,
   defineCollectorHook,
+  defineEvent,
   defineProvider,
   defineServerPlugin,
   implement,
@@ -19,6 +20,7 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { PluginManagerService } from '@main/features/plugins'
@@ -90,6 +92,7 @@ describe('PluginRegistryService', () => {
   }
 
   afterEach(() => {
+    vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
@@ -166,7 +169,8 @@ describe('PluginRegistryService', () => {
     })
 
     const summary = await service.registerPlugin(plugin)
-    expect(capturedCtx.paths.home).toBe(application.getPath('cherry.home'))
+    expect(capturedCtx.paths.userAssets).toBe(application.getPath('feature.plugins.user_assets', plugin.id))
+    expect(capturedCtx.paths).not.toHaveProperty('home')
     expect(summary).toMatchObject({
       runtimeState: 'active',
       generation: 1
@@ -248,6 +252,50 @@ describe('PluginRegistryService', () => {
     })
   })
 
+  it('enforces defineEvent token ownership on events.emit', async () => {
+    const ownEvent = defineEvent<{ count: number }>('fixture.owner', 'updated')
+    const publicEvent = defineEvent<{ count: number }>('fixture.owner', 'announced', { visibility: 'public' })
+    const foreignEvent = defineEvent<{ count: number }>('fixture.foreign', 'updated')
+    let ownerCtx!: ServerPluginContext
+
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.owner',
+        setup(ctx) {
+          ownerCtx = ctx
+        }
+      })
+    )
+
+    ownerCtx.events.emit(ownEvent, { count: 1 }, { resourceId: 'r1' })
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.event', {
+      pluginId: 'fixture.owner',
+      event: 'updated',
+      visibility: 'private',
+      payload: { count: 1 },
+      scope: { resourceId: 'r1' }
+    })
+
+    ownerCtx.events.emit(publicEvent, { count: 4 })
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.event', {
+      pluginId: 'fixture.owner',
+      event: 'announced',
+      visibility: 'public',
+      payload: { count: 4 }
+    })
+
+    broadcastSpy.mockClear()
+    const forgedToken = { pluginId: 'fixture.owner', event: 'updated', visibility: 'private' }
+    expect(() => ownerCtx.events.emit(forgedToken as typeof ownEvent, { count: 2 })).toThrow(PluginError)
+    try {
+      ownerCtx.events.emit(foreignEvent, { count: 3 })
+      expect.unreachable('expected PERMISSION_DENIED for foreign defineEvent token')
+    } catch (error) {
+      expect(error).toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    }
+    expect(broadcastSpy).not.toHaveBeenCalled()
+  })
+
   describe('RPC ownership', () => {
     const pluginId = 'fixture.rpc'
     const request = { pluginId, path: ['ping'], callId: 'same-id', input: { value: 'write' } }
@@ -262,7 +310,11 @@ describe('PluginRegistryService', () => {
       vi.spyOn(application, 'get').mockImplementation((name) => {
         if (name === 'PluginRegistryService') return service
         if (name === 'WindowManager')
-          return { onWindowDestroyed: destroyed.event, onWindowReleasedToPool: pooled.event } as never
+          return {
+            getWindow: () => ({ isDestroyed: () => false }),
+            onWindowDestroyed: destroyed.event,
+            onWindowReleasedToPool: pooled.event
+          } as never
         return baseGet(name)
       })
       const entries = [Promise.withResolvers<AbortSignal>(), Promise.withResolvers<AbortSignal>()]
@@ -578,6 +630,20 @@ describe('PluginRegistryService', () => {
   describe('ctx.storage, ctx.secrets, generation fence, and plugin.clear_data IPC', () => {
     setupTestDatabase()
 
+    beforeEach(() => {
+      const registerPlugin = service.registerPlugin.bind(service)
+      vi.spyOn(service, 'registerPlugin').mockImplementation((mod, options) => {
+        application
+          .get('DbService')
+          .getDb()
+          .insert(pluginTable)
+          .values({ id: mod.id, source: 'local', enabled: true })
+          .onConflictDoNothing()
+          .run()
+        return registerPlugin(mod, options)
+      })
+    })
+
     function seedSessionRow(id: string): void {
       const db = application.get('DbService').getDb()
       db.insert(agentWorkspaceTable)
@@ -607,11 +673,6 @@ describe('PluginRegistryService', () => {
         code: 'PERMISSION_DENIED'
       })
       expect(service.getPluginSettings(pluginId)).toEqual({ generation: 0, values: {} })
-      service.writeAtom(pluginId, 'draft', { version: 1, value: 'value' })
-      await service.deactivatePlugin(pluginId)
-      expect(() => service.writeAtom(pluginId, 'draft', 'late')).toThrow()
-      await service.activatePlugin(pluginId)
-      expect(service.readAtom(pluginId, 'draft')).toEqual({ version: 1, value: 'value' })
     })
 
     it('isolates storage/secrets per plugin, fences stale handles on disable, separates clear_cache from clear_data, and exposes no secret read IPC', async () => {
@@ -871,6 +932,76 @@ describe('PluginRegistryService', () => {
       })
       const summary = service.getRuntime(pluginId)
       expect(summary?.runtimeState).toBe('active')
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({
+          id: pluginId,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          generation: summary.generation,
+          revision: expect.any(Number)
+        })
+      )
+    })
+
+    it('broadcasts incremented revision and generation after clearData so multiple open windows renew their trusted callers', async () => {
+      const pluginId = 'fixture.clear.windows'
+      await service.registerPlugin(defineServerPlugin({ id: pluginId, setup() {} }))
+      const manager = managerFor(pluginId)
+
+      const initialSummary = manager.listPlugins().find((item) => item.id === pluginId)!
+      expect(initialSummary.runtimeState).toBe('active')
+      const initialGeneration = initialSummary.generation
+      const initialRevision = initialSummary.revision ?? 0
+
+      // Simulate two open windows that synced the initial plugin list before clearData.
+      const windowStates = [
+        { id: 'win-1', generation: initialGeneration, revision: initialRevision },
+        { id: 'win-2', generation: initialGeneration, revision: initialRevision }
+      ]
+      for (const win of windowStates) {
+        expect(service.resolveTrustedPluginCaller(pluginId, win.generation)).toMatchObject({ ok: true })
+      }
+
+      broadcastSpy.mockClear()
+      await manager.clearData(pluginId)
+
+      const stateChangedCalls = broadcastSpy.mock.calls.filter(([channel]) => channel === 'plugin.state_changed')
+      expect(stateChangedCalls).toHaveLength(1)
+      const update = stateChangedCalls[0][1] as {
+        id: string
+        installState: string
+        runtimeState: string
+        generation: number
+        revision: number
+      }
+      expect(update).toMatchObject({
+        id: pluginId,
+        installState: 'installed-enabled',
+        runtimeState: 'active'
+      })
+      expect(update.generation).toBeGreaterThan(initialGeneration)
+      expect(update.revision).toBeGreaterThan(initialRevision)
+
+      // Old captured generations from both open windows are fenced out by Main.
+      for (const win of windowStates) {
+        expect(service.resolveTrustedPluginCaller(pluginId, win.generation)).toMatchObject({
+          ok: false,
+          error: expect.objectContaining({ code: PluginErrorCode.UNAVAILABLE })
+        })
+      }
+
+      // Both windows adopt the broadcasted generation and resume trusted calls cleanly.
+      for (const win of windowStates) {
+        if (update.revision > win.revision) {
+          win.revision = update.revision
+          win.generation = update.generation
+        }
+        expect(service.resolveTrustedPluginCaller(pluginId, win.generation)).toMatchObject({
+          ok: true,
+          caller: { kind: 'plugin', pluginId, generation: update.generation }
+        })
+      }
     })
 
     it('enforces consistent settings key bounds up to MAX_PLUGIN_SETTING_KEY_LENGTH and rejects or filters reserved keys safely', async () => {
@@ -1100,5 +1231,21 @@ describe('PluginRegistryService', () => {
     await expect(capturedCtx.system.shellEnv()).rejects.toMatchObject({
       code: PluginErrorCode.UNAVAILABLE
     })
+  })
+
+  it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
+    const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
+    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs', 'builtin.github']))
+
+    for (const mod of builtins) {
+      const summary = await service.registerPlugin(mod)
+      expect(summary.runtimeState, `${mod.id} faulted: ${summary.lastError ?? 'unknown error'}`).toBe('active')
+      expect(summary.lastError).toBeUndefined()
+    }
+
+    for (const mod of builtins) {
+      await service.deactivatePlugin(mod.id)
+      expect(service.getRuntime(mod.id).runtimeState).toBe('disposed')
+    }
   })
 })

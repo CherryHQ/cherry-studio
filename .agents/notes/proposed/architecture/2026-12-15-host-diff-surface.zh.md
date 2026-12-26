@@ -54,7 +54,7 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 |---|---|---|
 | 使用完整宿主体验 | 挂载 `AgentChatSlot` | 打开宿主 `DiffReviewPanel` |
 | 保留自己的布局 | 为已有会话挂载 `AgentConversation` | 在插件工具栏下挂载 `PluginDiffView` |
-| 自行组织数据 | 用 `AgentClient` 提交或取消任务 | 依赖公开差异数据组织文件列表和统计 |
+| 自行组织数据 | 用 `api.agent.turns` 提交或取消任务 | 依赖公开差异数据组织文件列表和统计 |
 | 向宿主贡献能力 | 注册会话 Slot 或回合 Hook | 向 `agentDiffSourcePoint` 注册数据源 |
 
 例如 Git 可以控制目标分支、暂存、提交和回合筛选。文件内容交给宿主渲染，复用主题、选区、标注和工作线程。停用插件时撤销它的贡献，宿主仍能显示工具调用产生的差异。

@@ -22,6 +22,7 @@ import * as z from 'zod'
 import { KB_READ_TOOL_NAME, kbGrepOutputSchema, kbReadInputSchema, kbReadOutputSchema } from '@shared/ai/builtinTools'
 
 import {
+  KNOWLEDGE_READ_TITLE,
   KNOWLEDGE_READ_DESCRIPTION,
   knowledgeLookupErrorSchema,
   knowledgeReadModelOutput,
@@ -37,6 +38,7 @@ export { KB_READ_TOOL_NAME }
 const knowledgeReadResultSchema = z.union([kbReadOutputSchema, kbGrepOutputSchema, knowledgeLookupErrorSchema])
 
 const kbReadTool = tool({
+  title: KNOWLEDGE_READ_TITLE,
   description: KNOWLEDGE_READ_DESCRIPTION,
   inputSchema: kbReadInputSchema,
   outputSchema: knowledgeReadResultSchema,

@@ -15,7 +15,6 @@ import {
   EmptyState,
   ScrollArea,
   Sortable,
-  Tooltip,
   useDndReorder
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -289,18 +288,16 @@ const McpServersList: FC = () => {
           <>
             {!extensionsCtx && <EnvironmentDependencies mini />}
             <DropdownMenu open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
-              <Tooltip content={t('settings.mcp.filter.label')} asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t('settings.mcp.filter.label')}
-                    className={cn('size-8', filter === 'all' ? 'text-muted-foreground' : 'text-primary')}>
-                    <Filter className="size-3.25" aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-              </Tooltip>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t('settings.mcp.filter.label')}
+                  className={cn('size-8', filter === 'all' ? 'text-muted-foreground' : 'text-primary')}>
+                  <Filter className="size-3.25" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-36">
                 <DropdownMenuRadioGroup
                   value={filter}
@@ -320,7 +317,7 @@ const McpServersList: FC = () => {
               onSearch={setSearchText}
               value={searchText}
               placeholder={t('common.search')}
-              tooltip={t('settings.mcp.search.tooltip')}
+              label={t('settings.mcp.search.tooltip')}
               variant="settings"
             />
             {extensionsCtx ? (

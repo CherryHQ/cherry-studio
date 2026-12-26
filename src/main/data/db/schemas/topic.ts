@@ -1,3 +1,4 @@
+import { asc, desc, sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
@@ -36,8 +37,12 @@ export const topicTable = sqliteTable(
     ...createUpdateDeleteTimestamps
   },
   (t) => [
-    index('topic_last_activity_at_idx').on(t.lastActivityAt),
-    index('topic_updated_at_idx').on(t.updatedAt),
+    index('topic_last_activity_at_id_idx').on(desc(t.lastActivityAt), asc(t.id)),
+    index('topic_updated_at_id_idx').on(desc(t.updatedAt), asc(t.id)),
+    index('topic_created_at_id_idx').on(desc(t.createdAt), asc(t.id)),
+    index('topic_deleted_at_id_idx')
+      .on(desc(t.deletedAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NOT NULL`),
     orderKeyIndex('topic')(t),
     index('topic_assistant_id_idx').on(t.assistantId),
     index('topic_group_id_idx').on(t.groupId)

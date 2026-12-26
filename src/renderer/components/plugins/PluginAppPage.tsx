@@ -2,7 +2,8 @@ import type { ReactNode } from 'react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { appLaunchpadPageSlot, PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
   type UiPluginRegistry,
@@ -29,7 +30,7 @@ export function PluginAppPage({
   const { t } = useTranslation()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const entry = useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return registry
       .getExtensions(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginId && item.contribution.id === pageId)

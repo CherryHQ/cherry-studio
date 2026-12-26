@@ -1,12 +1,27 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type { DefaultModelSelectorProps } from '@renderer/components/DefaultModelSelector'
 import { MIN_COMPRESS_THRESHOLD_PERCENT, MIN_TRUNCATE_THRESHOLD } from '@shared/data/types/contextSettings'
+import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+
+const createModel = (overrides: Partial<Model> = {}): Model => ({
+  id: 'custom::decisions',
+  providerId: 'custom',
+  apiModelId: 'decisions',
+  name: 'Decisions 1.13',
+  capabilities: [],
+  supportsStreaming: true,
+  isEnabled: true,
+  isHidden: false,
+  ...overrides
+})
 
 const prefs = vi.hoisted(() => ({
-  model: undefined as { name: string; supportsChat: boolean } | undefined,
+  model: undefined as Model | undefined,
   modelLoading: false,
   state: {} as Record<string, unknown>,
   setters: {} as Record<string, ReturnType<typeof vi.fn>>
@@ -42,8 +57,16 @@ vi.mock('@renderer/hooks/useProvider', () => ({ useProviders: () => ({ providers
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@renderer/components/DefaultModelSelector', () => ({
-  DefaultModelSelector: ({ model, placeholder }: { model?: { name: string }; placeholder: string }) => (
-    <button type="button">{model?.name ?? placeholder}</button>
+  DefaultModelSelector: ({ model, placeholder, onSelect }: DefaultModelSelectorProps) => (
+    <>
+      <button type="button">{model?.name ?? placeholder}</button>
+      <button type="button" onClick={() => onSelect(createModel())}>
+        Select Decisions
+      </button>
+      <button type="button" onClick={() => onSelect(undefined)}>
+        Clear selection
+      </button>
+    </>
   )
 }))
 
@@ -66,7 +89,7 @@ describe('ContextManagementSettings', () => {
 
   it('flags a saved compression model rejected by the runtime without clearing the preference', () => {
     prefs.state['chat.context_settings.compress.model_id'] = 'custom::decisions'
-    prefs.model = { name: 'Decisions 1.13', supportsChat: false }
+    prefs.model = createModel({ name: 'Decisions 1.13', supportsChat: false })
     const { rerender } = render(<ContextManagementSettings />)
 
     expect(screen.getByRole('button', { name: 'Decisions 1.13' })).toBeEnabled()
@@ -75,9 +98,56 @@ describe('ContextManagementSettings', () => {
     )
     expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
 
-    prefs.model = { name: 'Decisions 1.13', supportsChat: true }
+    prefs.model = createModel({ name: 'Decisions 1.13', supportsChat: true })
     rerender(<ContextManagementSettings />)
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps the saved model and warns only while it is embedding-only', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::mcv-embedding'
+    prefs.model = createModel({
+      id: 'custom::mcv-embedding',
+      apiModelId: 'mcv-embedding',
+      name: 'MCV Embedding Only',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    const { rerender } = render(<ContextManagementSettings />)
+
+    expect(screen.getByRole('button', { name: 'MCV Embedding Only' })).toBeEnabled()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'settings.models.context_management.compress_model_unavailable'
+    )
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+
+    prefs.model = { ...prefs.model, capabilities: [], endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] }
+    rerender(<ContextManagementSettings />)
+
+    expect(screen.getByRole('button', { name: 'MCV Embedding Only' })).toBeEnabled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+  })
+
+  it('accepts a saved chat model without an explicit supportsChat flag', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::decisions'
+    prefs.model = createModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+    render(<ContextManagementSettings />)
+
+    expect(screen.getByRole('button', { name: 'Decisions 1.13' })).toBeEnabled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('writes the new compression model ID and clears it back to follow-current', async () => {
+    const user = userEvent.setup()
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::old'
+    prefs.model = createModel({ id: 'custom::old', apiModelId: 'old', name: 'Old' })
+    render(<ContextManagementSettings />)
+    const setter = prefs.setters['chat.context_settings.compress.model_id']
+
+    await user.click(screen.getByRole('button', { name: 'Select Decisions' }))
+    expect(setter).toHaveBeenLastCalledWith('custom::decisions')
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(setter).toHaveBeenLastCalledWith(null)
   })
 
   it('flags a saved compression model that no longer exists instead of showing follow-current silently', () => {

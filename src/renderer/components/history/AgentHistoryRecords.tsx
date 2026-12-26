@@ -9,12 +9,15 @@ import type { ResolvedAction } from '@renderer/components/chat/actions/menuPrese
 import { useSessionMenuPreset } from '@renderer/components/chat/actions/useSessionMenuActions'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
+import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
+import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
+import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
@@ -126,6 +129,8 @@ const AgentHistoryRecords = ({
   } = useAgentSessionsSource()
   const { agents } = useAgents()
   const { updateSession } = useUpdateSession()
+  const { deleteTask } = useDeleteTask()
+  const boundTasks = useBoundTasks()
   const { items: optimisticSessions, rename: renameSessionOptimistically } = useOptimisticResourceName(sessions)
 
   const isSessionPinned = useCallback((sessionId: string) => pinIdBySessionId.has(sessionId), [pinIdBySessionId])
@@ -197,6 +202,17 @@ const AgentHistoryRecords = ({
     async (id: string) => {
       if (isSessionPinned(id)) return
 
+      const tasks = boundTasks.get(id) ?? []
+      let deleteBoundTask = false
+      if (tasks.length > 0) {
+        const choice = await boundConversationArchivePopup.show({
+          conversationName: historySessionLabel(sessionItems.find((candidate) => candidate.id === id)?.name),
+          taskNames: tasks.map((task) => task.name)
+        })
+        if (!choice) return
+        deleteBoundTask = choice.deleteTask
+      }
+
       const success = await deleteSession(id)
       if (!success) return
 
@@ -222,10 +238,14 @@ const AgentHistoryRecords = ({
             refresh: reload
           })
       })
+      if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
     },
     [
       activeRecordId,
+      boundTasks,
       deleteSession,
+      deleteTask,
+      historySessionLabel,
       isSessionPinned,
       onActiveSessionChange,
       reload,
@@ -245,6 +265,7 @@ const AgentHistoryRecords = ({
       if (permanentDeleteLockRef.current) return Promise.resolve()
       permanentDeleteLockRef.current = true
       const current = sessionItemsRef.current.find((session) => session.id === id)
+      const tasks = boundTasks.get(id) ?? []
       return permanentDeletePopup
         .show({
           kind: 'conversation',
@@ -252,8 +273,9 @@ const AgentHistoryRecords = ({
           workspace: current?.workspace,
           environment: current?.environment,
           sessionId: id,
+          boundTaskNames: tasks.map((task) => task.name),
           name: historySessionLabel(current?.name),
-          action: async () => {
+          action: async (deleteBoundTask) => {
             if (pinIdBySessionIdRef.current.has(id)) {
               throw new Error(t('recycle_bin.delete.pinned'))
             }
@@ -278,6 +300,7 @@ const AgentHistoryRecords = ({
                     : t('recycle_bin.delete.stale')
                 )
               }
+              if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
 
               const activeId = activeRecordIdRef.current
               const clearedDuringDelete = activeId == null && wasActiveAtStart
@@ -301,7 +324,9 @@ const AgentHistoryRecords = ({
         })
     },
     [
+      boundTasks,
       deleteSessionWithOutcome,
+      deleteTask,
       historySessionLabel,
       onActiveSessionChange,
       onLocalPermanentDeletePendingChange,
@@ -441,7 +466,7 @@ const AgentHistoryRecords = ({
             className="rounded-full object-cover"
             fallback={
               <EmojiIcon
-                emoji={getAgentAvatarFromConfiguration(agent?.configuration)}
+                emoji={getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)}
                 size={20}
                 className="text-foreground"
               />
@@ -511,7 +536,7 @@ const AgentHistoryRecords = ({
                   className="rounded-full object-cover"
                   fallback={
                     <EmojiIcon
-                      emoji={getAgentAvatarFromConfiguration(agent?.configuration)}
+                      emoji={getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)}
                       size={16}
                       className="text-foreground"
                     />

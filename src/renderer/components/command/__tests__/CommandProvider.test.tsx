@@ -66,13 +66,13 @@ function dispatchShortcut(init: KeyboardEventInit) {
 describe('CommandProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    for (const key of Object.keys(preferenceValues)) {
-      delete preferenceValues[key]
-    }
   })
 
   afterEach(() => {
     cleanup()
+    for (const key of Object.keys(preferenceValues)) {
+      delete preferenceValues[key]
+    }
   })
 
   it('executes the matching command from keyboard input', () => {
@@ -232,19 +232,67 @@ describe('CommandProvider', () => {
     const onExecute = vi.fn()
     renderProvider(
       <>
-        <RegisteredCommand command="topic.create" onExecute={onExecute} />
+        <RegisteredCommand command="chat.message.search" onExecute={onExecute} />
         <div contentEditable="true" data-testid="editable" />
       </>
     )
 
     fireEvent.keyDown(screen.getByTestId('editable'), {
-      key: 'n',
-      code: 'KeyN',
+      key: 'f',
+      code: 'KeyF',
       ctrlKey: true,
       cancelable: true
     })
 
     expect(onExecute).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { key: 'n', ctrlKey: true },
+    { key: 'n', metaKey: true },
+    { key: 'u', ctrlKey: true },
+    { key: 'u', metaKey: true }
+  ])('leaves drafts untouched until focus leaves the editor for %j', (shortcut) => {
+    if (shortcut.key === 'u') {
+      preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'U'], enabled: true }
+    }
+    const createTopic = vi.fn()
+    renderProvider(
+      <>
+        <RegisteredCommand command="topic.create" onExecute={createTopic} />
+        <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning>
+          <span>Rich draft</span>
+        </div>
+        <textarea defaultValue="Plain draft" />
+        <input defaultValue="Short draft" />
+        <button type="button">Topics</button>
+      </>
+    )
+
+    const event = { ...shortcut, code: shortcut.key === 'n' ? 'KeyN' : 'KeyU', cancelable: true }
+    function expectIgnored(target: HTMLElement) {
+      const allowed = fireEvent.keyDown(target, event)
+      expect(createTopic).not.toHaveBeenCalled()
+      expect(allowed).toBe(true)
+    }
+
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    editor.focus()
+    expectIgnored(editor)
+    expectIgnored(screen.getByText('Rich draft'))
+    expect(editor).toHaveTextContent('Rich draft')
+
+    for (const draft of ['Plain draft', 'Short draft']) {
+      const field = screen.getByDisplayValue(draft)
+      field.focus()
+      expectIgnored(field)
+      expect(field).toHaveValue(draft)
+    }
+
+    const button = screen.getByRole('button', { name: 'Topics' })
+    button.focus()
+    expect(fireEvent.keyDown(button, event)).toBe(false)
+    expect(createTopic).toHaveBeenCalledOnce()
   })
 })
 

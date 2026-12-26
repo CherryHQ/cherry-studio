@@ -351,7 +351,8 @@ export class KnowledgeItemService {
       LEFT JOIN knowledge_item parent
         ON parent.base_id = child.base_id
        AND parent.id = child.group_id
-      WHERE child.status = 'deleting'
+      WHERE child.status != 'completed'
+        AND child.status = 'deleting'
         AND (
           child.group_id IS NULL
           OR parent.id IS NULL
@@ -397,7 +398,12 @@ export class KnowledgeItemService {
     const updatedRows = db
       .update(knowledgeItemTable)
       .set({ status: 'failed', error: reason })
-      .where(inArray(knowledgeItemTable.status, [...KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES]))
+      .where(
+        and(
+          sql`${knowledgeItemTable.status} != 'completed'`,
+          inArray(knowledgeItemTable.status, [...KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES])
+        )
+      )
       .returning({ id: knowledgeItemTable.id })
       .all()
 
@@ -893,7 +899,13 @@ export class KnowledgeItemService {
       visited.add(containerId)
 
       const [containerRow] = tx
-        .select()
+        .select({
+          id: knowledgeItemTable.id,
+          type: knowledgeItemTable.type,
+          status: knowledgeItemTable.status,
+          error: knowledgeItemTable.error,
+          groupId: knowledgeItemTable.groupId
+        })
         .from(knowledgeItemTable)
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
         .limit(1)
@@ -923,21 +935,16 @@ export class KnowledgeItemService {
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.groupId, containerId)))
         .all()
 
-      if (Number(stats?.activeCount ?? 0) > 0) {
-        tx.update(knowledgeItemTable)
-          .set({ status: 'processing', error: null })
-          .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
-          .run()
+      const nextStatus: KnowledgeItemStatus =
+        Number(stats?.activeCount ?? 0) > 0
+          ? 'processing'
+          : Number(stats?.failedCount ?? 0) > 0
+            ? 'failed'
+            : 'completed'
+      const nextError = nextStatus === 'failed' ? CONTAINER_CHILD_FAILURE_ERROR : null
 
-        if (containerRow.groupId) {
-          queue.push(containerRow.groupId)
-        }
-        continue
-      }
-
-      const nextStatus: KnowledgeItemStatus = Number(stats?.failedCount ?? 0) > 0 ? 'failed' : 'completed'
       tx.update(knowledgeItemTable)
-        .set({ status: nextStatus, error: nextStatus === 'failed' ? CONTAINER_CHILD_FAILURE_ERROR : null })
+        .set({ status: nextStatus, error: nextError })
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
         .run()
 

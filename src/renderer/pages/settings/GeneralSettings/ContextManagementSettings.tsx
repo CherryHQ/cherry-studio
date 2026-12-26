@@ -68,6 +68,7 @@ export const ContextManagementSettings = () => {
   // "follow current model" placeholder, but the runtime still resolves the saved id and
   // skips compression — flag it like any other unusable compression model.
   const compressModelMissing = !!compressModelId && !compressModelLoading && !compressModel
+  const compressModelUnavailable = compressModelMissing || (compressModel != null && isNonChatModel(compressModel))
   const { providers } = useProviders({ enabled: true })
 
   // `undefined` is the selector's CLEAR signal — swallowing it left no way
@@ -204,7 +205,7 @@ export const ContextManagementSettings = () => {
                     noneOptionLabel={t('settings.models.context_management.compress_model_follow')}
                   />
                 </div>
-                {(compressModelMissing || compressModel?.supportsChat === false) && (
+                {compressModelUnavailable && (
                   <SettingHelpText role="status" className="basis-full">
                     {t('settings.models.context_management.compress_model_unavailable')}
                   </SettingHelpText>

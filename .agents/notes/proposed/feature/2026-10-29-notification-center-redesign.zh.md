@@ -21,7 +21,7 @@ Status: proposed
 | 通知中心 | 入口、未读圆点、抽屉、统一列表、已有通知存储和官方公告 | AC1–AC10 |
 | 任务结果 | 紧凑任务展示、运行结果、送达规则和结果跳转 | AC11–AC14 |
 
-账号菜单行为仍由[账号菜单缓存与交互](../../implemented/bug-fix/2026-10-29-account-menu-cache.md)说明。本方案在该体验旁增加通知入口，不重新设计账号操作。
+账号菜单行为仍由[账号菜单缓存与交互](../../archived/bug-fix/2026-10-29-account-menu-cache.md)说明。本方案在该体验旁增加通知入口，不重新设计账号操作。
 
 已批准的实现将业务生产者与投递职责分开。`ConversationNotificationService` 拥有 AI 完成、非成功结果和审批订阅；`UsageBudgetNotificationService` 拥有用量订阅、每日阈值和预算周期。两者均依赖 `NotificationService`。后者负责通知偏好、前台策略、持久化调用和投递，在 WhenReady 服务中只依赖 `ConversationNavigationService`。`notificationActivation.ts` 负责目标校验与导航。`NotificationRecordService` 继续拥有持久化记录和结果消费职责。
 

@@ -16,6 +16,7 @@ export const REMOTE_PROVIDER_IDS = Object.freeze([
   'deepseek',
   'desearch',
   'searchapi',
+  'serpapi',
   'serpkite'
 ] as const)
 
@@ -32,6 +33,7 @@ export type WebSearchProviderMetadata = Readonly<{
   type: 'api' | 'mcp'
   capabilities: readonly Readonly<{
     capability: WebSearchCapability
+    /** Whether the caller can configure the endpoint. */
     requiresApiHost: boolean
     defaultApiHost?: string
     apiKey: 'required' | 'optional' | 'unused'
@@ -54,6 +56,7 @@ export type WebSearchCall = CallBase &
           apiHost?: string
           maxResults: number
           useDefaultResultCount?: boolean
+          engine?: string
           engines?: readonly string[]
           excludeDomains?: readonly string[]
         }>

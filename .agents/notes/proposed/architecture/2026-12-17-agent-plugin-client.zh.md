@@ -10,6 +10,8 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 ## Proposal
 
+[官方插件提案](2026-12-18-official-plugin-platform.md)保留这些客户端入口，将结构化页面上下文和撤权检查移至 Harness 请求边界。
+
 ### 选择接入方式
 
 沿用[统一插件系统](2026-12-02-plugin-module-boundaries.md)的能力分类。以下三种方式共享宿主的会话与回合运行时。页面可以完全不接入智能体。
@@ -18,29 +20,43 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 |---|---|---|
 | `AgentChatSlot`，例如笔记侧栏 | 稳定的 `resourceId`、名称、当前上下文，可选已有会话 | 挂载完整聊天，按需创建会话，通过 `onSessionCreated` 通知页面 |
 | `AgentConversation`，例如 PR 评审抽屉 | 已选定的 `sessionId`、上下文和可选工具栏 | 渲染该会话的消息、输入和流式更新 |
-| `AgentClient`，例如自绘翻译页 | 选择智能体，创建或查找会话，提交或取消任务 | 校验请求，复用既有审批、运行与取消流程 |
+| `api.agent`，例如自绘翻译页 | 选择智能体，创建或查找会话，提交或取消任务 | 校验请求，复用既有审批、运行与取消流程 |
 
 `AgentChatSlot` 由页面挂载。`agentRightPanelSlot` 则由宿主挂载，插件向其中注册内容。前者消费宿主 UI，后者扩展宿主 UI。笔记和翻译仅为接入示例。
 
 ### 拆分客户端契约和 React 接入
 
-可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。只有渲染进程插件获得 `api.ui`。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
+可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。渲染进程按领域增加窗口交互命令。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
+
+`plugin-sdk/src/api` 只依赖 ES。每个领域声明一份操作契约（如 `AgentHostContract`），在 `HostApiContract` 中显式组合。操作路径是类型受限的元组，决定参数、返回值和进度类型。SDK 在提交时复制页面上下文，绑定取消信号，隔离进度回调异常。窗口方法由各领域组合，同时提供 [`api/window`](../../../../packages/plugin-sdk/src/api/window/index.ts)（`window.notify` 与 `window.openExternalUrl`），由渲染进程宿主适配器执行 Zod 校验。
+
+宿主装配 Provider 与底层桥接（`PluginUiHostProvider`、`PluginScopeProvider`、`useOptionalPluginUiHostBridge`、`usePluginScopeId`、`createPluginRpcClient`、`AgentSessionPluginProvider` 与 `AgentSurfaceProvider`）已拆至 `@cherrystudio/plugin-sdk/host`（通过自定义 `cherry-host` 导出条件隔离，插件默认无法解析）。`<PluginScopeProvider>` 在闭包中冻结按能力裁剪的 `BoundPluginScope`，因此 `@cherrystudio/plugin-sdk/ui` 中的 Hook 不再提供 `explicitPluginId` 越权参数；同时移除 `useHostActions`、`AgentSessionActions.sendAgentPrompt`、`PluginHostBridge` 与 `PluginSessionHost`。跨插件事件订阅与宿主事件广播使用不可伪造的 `defineEvent()` 令牌，并由 `PluginRegistryService` 校验事件归属。
+
+### 宿主调用与扩展边界
+
+- 服务端插件在主进程内调用，交互方式为 `headless`。可信渲染进程使用 `plugin.host.*`，主进程根据发送窗口确定交互对象，并检查内置插件的 ID 和激活代次。插件重启后旧请求失效。宿主页面使用独立绑定。当前隔离插件没有调用入口。
+- 两端共享主进程的 Agent 和 Workspace 实现。`sessions.create` 接收完整的 `CreateAgentSessionInput`，由主进程决定是否创建隔离环境。主进程校验会话资格、筛选公开字段、转换错误并解析实时流主题。提交结果只表示回合是否受理。数据变更由 DataApi 通知各窗口。
+- 增加操作时只改领域契约、客户端及其处理器。新增领域时在 SDK 和主进程显式装配。传输层负责请求、取消和进度。新增传输方式不会改动领域操作。插件间调用继续走 `plugin.rpc.*`。
+
+清除启用中的内置插件数据时，主进程先停用旧实例，再尝试重新激活。重启结束后向所有窗口发布最新状态与激活代次。窗口通过 `plugin.state_changed` 更换客户端，缓存清理事件只负责清缓存。旧客户端的引用保持失效。异步校验期间如果调用方失效，在进入领域处理器之前终止调用。已受理的回合继续由会话管理。
 
 服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
 
-渲染进程插件作用域内的 `usePluginApi`、`useAgent` 和 `useWorkspace` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。`@cherrystudio/plugin-sdk/ui/agent` 中的 `useAgentClient` 保留旧调用形式。
+渲染进程插件作用域内的 `usePluginApi`、`useAgent`、`useWorkspace` 和 `useWindow` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。
 
-目标是在 `packages/plugin-sdk/src/api/` 中按所有者定义客户端。以下路径表示源码归属。对外导入路径以包导出表为准。
+客户端实现在 `packages/plugin-sdk/src/api/` 下按领域组织。对外导入路径以包导出表为准。
 
 | 目标目录 | 操作与边界 |
 |---|---|
-| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用 |
-| `api/workspace` | `workspace.list`、`workspace.register` 和环境操作。创建会话可附带环境请求，进度和取消只作用于该次操作 |
-| `api/ui` | `pickDirectory`、`openSession`、`confirmSessionDeletion`。宿主处理交互、确认和清理，插件不自行删除目录 |
-| `ui/agent` | React 绑定、会话组件与工作台扩展点。通过宿主适配器获取客户端 |
+| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用。渲染进程还可以调用 `sessions.open` 和 `sessions.requestDeletion`。宿主确认后执行永久删除和环境清理。 |
+| `api/workspace` | `workspace.list` 和 `workspace.register`。通过 `agent.sessions.create` 请求环境，进度和取消只作用于该次操作 |
+| `api/files` | 渲染进程通过 `files.pickDirectory` 选择目录，取消时返回空值。注册工作区是独立操作 |
+| `api/window` | 渲染进程通过 `useWindow()` 调用经 `rendererPluginApi` 校验的 `window.notify` 与 `window.openExternalUrl`，替代 `useHostActions()` |
+| `host` | 仅宿主使用的装配入口（受 `cherry-host` 条件保护的 `@cherrystudio/plugin-sdk/host`）：包含 `PluginUiHostProvider`、`PluginScopeProvider`、`AgentSessionPluginProvider`、`AgentSurfaceProvider`、`createPluginRpcClient`、`useOptionalPluginUiHostBridge` 与 `usePluginScopeId` |
+| `ui/agent` | 消费由 `host` 提供的上下文（`AgentSurfaceProvider` 只提供聊天组件）；插件作用域失效时，组件不能改用宿主页面权限 |
 | `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |
 
-先将共享值归入 `protocol`，再让旧入口转出同一份客户端类型。为新入口配置包导出、运行环境检查和消费者测试后，迁移调用方。旧入口与新入口不能各自维护一份接口或启动不同的运行时。
+值类型由 `protocol` 定义，插件通过 `@cherrystudio/plugin-sdk/api` 引入。SDK 尚未发布，变更契约时同步迁移所有仓库内调用方。独立测试用模拟宿主验证客户端，无需 React、Electron 或数据库。
 
 ### 一次评审如何执行
 
@@ -52,7 +68,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 ### 自绘页面示例
 
-以下示例使用实现栈已有的类型入口。由调用者先检查客户端是否可用，并在用户提交时读取选区。返回值表示提交是否成功，不能用来判断模型是否已经完成回答。
+在提交时读取选区。返回值表示回合是否受理，模型回答会在之后异步完成。
 
 ```ts
 import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
@@ -64,7 +80,9 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### 检查边界
 
-依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。通过正反例检查，禁止 `api/` 反向依赖 React 和 `ui/`。是否能接入第二个消费者、是否正确释放资源，交给集成测试验证。
+- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) 与 [GitHub 模块边界测试](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译各自的服务端和 UI，再验证禁止 `@cherrystudio/plugin-sdk/host` 与其他非法导入。
+- **审查依赖**。`api/` 只依赖纯 ES 能力。`plugin-contract/contract-owner` 检查跨包导入（含插件中禁止导入 `@cherrystudio/plugin-sdk/host`）、提供者标识和部分复制的协议字段。`plugin-contract/client-owner` 检查重复的客户端、契约、`plugin-sdk/src/ui` 禁止导出宿主装配符号，以及已退役的兼容逃生出口（`useHostActions`、`PluginHostActions`、`sendAgentPrompt`、`PluginHostBridge`、`PluginSessionHost`、`useRegisterPluginSender`）。`plugin-contract/host-boundary` 限制原始传输调用和业务依赖。静态检查不能判断两个不同名称是否代表同一业务概念。
+- **验证行为**。用同一组输入核对服务端和窗口端的结果。让两个窗口跨越一次插件重启，验证新客户端可用、旧引用失效、进度只到达发起窗口。再验证校验中取消、执行中取消和已受理回合的不同结果。
 
 ## Alternatives considered
 

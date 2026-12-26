@@ -4,6 +4,8 @@ import {
   type CatalogManifest,
   CatalogManifestSchema,
   isCatalogManifestCompatible,
+  LocalRuntimeListSchema,
+  LocalModelListSchema,
   ModelListSchema,
   ProviderModelListSchema,
   REGISTRY_SCHEMA_VERSION,
@@ -11,7 +13,7 @@ import {
   type RemoteRegistryFileName
 } from '@cherrystudio/provider-registry/node'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { notifyDataApiDataChange } from '@main/data/dataApiDataChange'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { probeOverrideSnapshot, readActiveOverrideManifest } from '@main/data/services/utils/registryDataPaths'
@@ -34,7 +36,7 @@ export const REGISTRY_URL_GITHUB = `https://raw.githubusercontent.com/CherryHQ/c
 export const REGISTRY_URL_GITCODE = `https://raw.gitcode.com/CherryHQ/cherry-studio/raw/${encodeURIComponent(REMOTE_BRANCH)}/${REMOTE_SUBPATH}`
 
 /**
- * The mirror an update cycle fetches from; the network doctor probes the same one.
+ * The network doctor probes the preferred mirror for an update cycle.
  * Unknown egress keeps the updater's historical GitCode fallback.
  */
 export const resolveRegistryBaseUrl = async (): Promise<string> =>
@@ -46,6 +48,8 @@ const MANIFEST_FILE = 'manifest.json'
 // read, so an accepted download is guaranteed loadable. Typed structurally
 // (only `version` is read here) to sidestep the schemas' distinct outputs.
 const SCHEMA_BY_FILE: Record<RemoteRegistryFileName, { parse: (data: unknown) => { version: string } }> = {
+  'local-models.json': LocalModelListSchema,
+  'local-runtimes.json': LocalRuntimeListSchema,
   'models.json': ModelListSchema,
   'provider-models.json': ProviderModelListSchema
 }
@@ -84,6 +88,9 @@ interface StagedFile {
 @Injectable('ProviderRegistryUpdaterService')
 @ServicePhase(Phase.WhenReady)
 export class ProviderRegistryUpdaterService extends BaseService {
+  private readonly updated = new Emitter<void>()
+  readonly onDidUpdate = this.updated.event
+
   protected onReady(): void {
     // Dev/test never auto-download — an override under userData would silently
     // shadow the source catalog a developer just regenerated. `check()` is still
@@ -100,8 +107,13 @@ export class ProviderRegistryUpdaterService extends BaseService {
   /** Run one update cycle: fetch → compatibility+revision validate → apply → notify. Never throws. */
   public async check(): Promise<void> {
     try {
-      const result = await this.fetchAndValidate()
-      if (!result) return
+      const primary = await resolveRegistryBaseUrl()
+      let result = await this.fetchAndValidate(primary)
+      if (result === 'unavailable' && primary === REGISTRY_URL_GITCODE) {
+        // Mirrors can lag independently. Restart from the origin manifest to avoid mixing revisions.
+        result = await this.fetchAndValidate(REGISTRY_URL_GITHUB)
+      }
+      if (!result || result === 'unavailable') return
       const { staged, manifest, manifestBody } = result
       const currentManifest = readActiveOverrideManifest()
       if (
@@ -115,6 +127,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
       }
       const files = Object.fromEntries(staged.map((s) => [s.file, s.body])) as Record<RemoteRegistryFileName, string>
       await writeProviderRegistrySnapshot(files, manifestBody)
+      this.updated.fire()
       notifyDataApiDataChange(REGISTRY_DATA_CHANGE_EFFECTS)
       logger.info(`registry update: applied ${staged.map((s) => `${s.file}@${s.version}`).join(', ')}`)
     } catch (error) {
@@ -123,15 +136,17 @@ export class ProviderRegistryUpdaterService extends BaseService {
   }
 
   /**
-   * Fetch and validate the manifest + remote-safe files. Returns `null` when
-   * compatibility, monotonic revision, download, or validation checks fail.
+   * Only transport failures permit a retry. Reject incompatible, stale or malformed snapshots as a unit.
    */
-  private async fetchAndValidate(): Promise<{
-    staged: StagedFile[]
-    manifest: CatalogManifest
-    manifestBody: string
-  } | null> {
-    const baseUrl = await resolveRegistryBaseUrl()
+  private async fetchAndValidate(baseUrl: string): Promise<
+    | {
+        staged: StagedFile[]
+        manifest: CatalogManifest
+        manifestBody: string
+      }
+    | 'unavailable'
+    | null
+  > {
     const headers = {
       'User-Agent': generateUserAgent(),
       'Cache-Control': 'no-cache',
@@ -143,13 +158,13 @@ export class ProviderRegistryUpdaterService extends BaseService {
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         return await response.text()
       } catch (error) {
-        logger.warn(`registry update: fetch failed for ${name}, skipping cycle`, error as Error)
+        logger.warn(`registry update: fetch failed for ${baseUrl}/${name}`, error as Error)
         return null
       }
     }
 
     const manifestBody = await fetchText(MANIFEST_FILE)
-    if (manifestBody === null) return null
+    if (manifestBody === null) return 'unavailable'
     const manifest = this.parseManifest(manifestBody)
     if (!manifest) return null
     if (!isCatalogManifestCompatible(manifest, app.getVersion())) {
@@ -172,8 +187,9 @@ export class ProviderRegistryUpdaterService extends BaseService {
 
     const staged: StagedFile[] = []
     for (const file of REMOTE_REGISTRY_FILES) {
+      if ((file === 'local-models.json' || file === 'local-runtimes.json') && !(file in manifest.files)) continue
       const body = await fetchText(file)
-      if (body === null) return null
+      if (body === null) return 'unavailable'
       let version: string
       try {
         version = this.parseVersion(file, body)

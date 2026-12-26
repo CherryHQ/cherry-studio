@@ -71,7 +71,12 @@ vi.mock('@data/services/AgentService', () => ({
 }))
 vi.mock('@main/ai/agents/taskRunSession', () => ({ openTaskRunSession: mockOpenRunSession }))
 vi.mock('@data/services/AgentTaskRunService', () => ({
-  agentTaskRunService: { recordRunSessionTx: vi.fn(), recordReportOutcomeTx: vi.fn(), notifyRunChange: vi.fn() }
+  agentTaskRunService: {
+    getById: vi.fn(() => null),
+    recordRunSessionTx: vi.fn(),
+    recordReportOutcomeTx: vi.fn(),
+    notifyRunChange: vi.fn()
+  }
 }))
 vi.mock('@data/services/JobScheduleService', () => ({
   jobScheduleService: { getById: vi.fn(), getByIdTx: vi.fn() }

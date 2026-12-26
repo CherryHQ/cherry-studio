@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import { CherryCloudModelSelector } from '../CherryCloudModelSelector'
+import { registerCherryCloudModelPresentation } from '../modelPresentation'
 
 vi.unmock('@cherrystudio/ui')
 vi.mock('@renderer/components/VirtualList', () => ({
@@ -39,10 +40,12 @@ vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
 }))
 const availability = vi.hoisted(() => ({
   hidesEveryModel: true,
-  amdLocked: [] as { id: string; display_name: string; available_features: ('chat' | 'translate')[] }[]
+  amdLocked: [] as { id: string; display_name: string; available_features: ('chat' | 'translate')[] }[],
+  freeModelIds: [] as string[]
 }))
 const mockIsModelHidden = () => availability.hidesEveryModel
-const mockIsModelFree = (model: { providerId: string }) => model.providerId === 'cherryai'
+const mockIsModelFree = (model: { id: string; providerId: string }) =>
+  model.providerId === 'cherryai' || availability.freeModelIds.includes(model.id)
 const mockIsModelUnavailable = () => false
 const mockGetModelDescription = () => undefined
 const mockSignInRequiredModels: never[] = []
@@ -68,6 +71,7 @@ beforeEach(() => {
   plans.phase = 'signed-out'
   plans.activePaid = undefined
   plans.data = undefined
+  availability.freeModelIds = []
   mockUseQuery.mockReturnValue({
     data: [],
     isLoading: false,
@@ -211,6 +215,38 @@ describe('AMD free models', () => {
       // Signing in finishes the click: the model the row stood for becomes the selection.
       await waitFor(() => expect(onSelect).toHaveBeenCalledWith(freeModel))
       expect(startCherryCloudSubscription).not.toHaveBeenCalled()
+    } finally {
+      availability.hidesEveryModel = true
+      availability.amdLocked = []
+    }
+  })
+  it('keeps locked AMD rows out of a picker that disables offers, as the subscription recovery picker does', async () => {
+    plans.phase = 'signed-in'
+    availability.hidesEveryModel = false
+    availability.amdLocked = [{ id: 'amd/qwen', display_name: 'AMD Qwen', available_features: ['chat', 'translate'] }]
+    const providers = [provider('cherryai', 'CherryAI')]
+    const models = [model('cherryai', 'qwen')]
+    mockUseQuery.mockImplementation((path: string) => ({
+      data: path === '/models' ? models : path === '/providers' ? providers : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(async () => undefined),
+      mutate: vi.fn(async () => undefined)
+    }))
+    try {
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <CherryCloudModelSelector
+            multiple={false}
+            open
+            showSubscriptionOffers={false}
+            onSelect={vi.fn()}
+            trigger={<button type="button">Models</button>}
+          />
+        </SWRConfig>
+      )
+      expect(await screen.findByText('qwen')).toBeInTheDocument()
+      expect(screen.queryByText('AMD Qwen')).not.toBeInTheDocument()
     } finally {
       availability.hidesEveryModel = true
       availability.amdLocked = []
@@ -457,7 +493,7 @@ describe('Subscribed plan models', () => {
   })
 
   // The plan name replaces the locked Subscription tag, so subscribers see which models their plan covers.
-  it('labels models the active plan includes with the plan name, and only those', async () => {
+  it('labels models the active plan includes with the plan name, and only those', () => {
     renderSubscribed(
       {
         state: 'active',
@@ -476,8 +512,6 @@ describe('Subscribed plan models', () => {
     expect(screen.queryByText('models.type.subscription')).not.toBeInTheDocument()
     // The rows carry the plan name, so the group header no longer repeats it.
     expect(screen.getAllByText('Flash')).toHaveLength(1)
-    // The selector shows one provider group at a time.
-    await userEvent.click(screen.getByTestId('model-selector-group-provider-openai'))
     expect(within(row('openai::gpt-4')).queryByText('Flash')).not.toBeInTheDocument()
   })
 
@@ -517,5 +551,98 @@ describe('Subscribed plan models', () => {
     renderSubscribed(billingPlus([]), [model('cherryai-subscription', 'cn-model')])
     expect(within(row('cherryai-subscription::cn-model')).queryByText('Plus')).not.toBeInTheDocument()
     expect(screen.getByText('Plus')).toBeInTheDocument()
+  })
+})
+
+describe('Cherry Cloud Auto', () => {
+  const autoId = 'cherryai-subscription::auto'
+  const model = (providerId: string, modelId: string, name = modelId) => ({
+    id: `${providerId}::${modelId}`,
+    providerId,
+    name,
+    // Auto's row stores the union of its candidates' capabilities.
+    capabilities: ['image-recognition', 'reasoning', 'function-call'],
+    isEnabled: true,
+    isHidden: false
+  })
+  const provider = (id: string) => ({ id, name: id, apiKeys: [], authType: 'api-key', settings: {}, isEnabled: true })
+  const flash = (modelIds: string[]) => ({
+    state: 'active',
+    plan: {
+      id: 'b6a3c1f0-6a0e-4c43-9d5e-2f7f3c1d2a10',
+      display_name: 'Flash',
+      is_free: false,
+      models: modelIds.map((id) => ({ id, display_name: id, available_features: ['chat', 'translate'] }))
+    },
+    quota_pools: []
+  })
+  const renderWithAuto = (activePaid: unknown = flash(['claude'])) => {
+    registerCherryCloudModelPresentation()
+    plans.phase = 'signed-in'
+    plans.activePaid = activePaid
+    availability.hidesEveryModel = false
+    // Auto is synced after the plan models, so only the selector can put it first.
+    const models = [
+      model('cherryai', 'qwen'),
+      model('cherryai-subscription', 'claude'),
+      model('cherryai-subscription', 'auto', '默认')
+    ]
+    const providers = [provider('cherryai'), provider('cherryai-subscription')]
+    mockUseQuery.mockImplementation((path: string) => ({
+      data: path === '/models' ? models : path === '/providers' ? providers : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(async () => undefined),
+      mutate: vi.fn(async () => undefined)
+    }))
+    render(
+      <CherryCloudModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        trigger={<button type="button">Models</button>}
+      />
+    )
+    return screen.getByTestId(`model-selector-item-${autoId}`)
+  }
+  afterEach(() => {
+    availability.hidesEveryModel = true
+  })
+
+  it('lists Auto first among the Cloud models', () => {
+    renderWithAuto()
+    const ids = screen
+      .getAllByTestId(/^model-selector-item-/)
+      .map((row) => row.getAttribute('data-testid')?.replace('model-selector-item-', ''))
+    expect(ids).toEqual([autoId, 'cherryai-subscription::claude', 'cherryai::qwen'])
+  })
+
+  // Each turn runs on a different real model, so the union of their capabilities would promise too much.
+  it('shows no capability chips on Auto', () => {
+    const autoRow = renderWithAuto()
+    const claudeRow = screen.getByTestId('model-selector-item-cherryai-subscription::claude')
+    expect(claudeRow.querySelector('.lucide-eye')).not.toBeNull()
+    for (const icon of ['.lucide-eye', '.lucide-lightbulb', '.lucide-wrench']) {
+      expect(autoRow.querySelector(icon)).toBeNull()
+    }
+  })
+
+  it('labels a paid Auto with the active plan, whatever the plan is called', () => {
+    const autoRow = renderWithAuto({ ...flash(['claude']), plan: { ...flash(['claude']).plan, display_name: 'Max' } })
+    expect(within(autoRow).getByText('Max')).toBeInTheDocument()
+  })
+
+  it('labels a free Auto as Free instead of with the plan', () => {
+    availability.freeModelIds = [autoId]
+    const autoRow = renderWithAuto()
+    expect(within(autoRow).getByText('models.type.free')).toBeInTheDocument()
+    expect(within(autoRow).queryByText('Flash')).not.toBeInTheDocument()
+  })
+
+  // The group header names the plan when no row can; Auto must not repeat it there.
+  it('leaves the plan to the group header when the plan models are unknown', () => {
+    const autoRow = renderWithAuto(flash([]))
+    expect(within(autoRow).queryByText('Flash')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Flash')).toHaveLength(1)
   })
 })

@@ -190,7 +190,7 @@ export class AgentJobsService extends BaseService {
     const jobManager = application.get('JobManager')
     const { id } = application.get('DbService').withWriteTx((tx) => {
       const workspace = chosenSessionId
-        ? this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId, null)
+        ? this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId)
         : form.workspace
       const created = jobManager.registerJobScheduleTx(tx, {
         type: AGENT_TASK_TYPE,
@@ -204,8 +204,8 @@ export class AgentJobsService extends BaseService {
           workspace,
           reuseRevision: 0
         },
-        // Reuse configuration lives in metadata; the sticky session itself is
-        // a constrained relation owned by AgentSessionService.
+        // Reuse configuration lives in metadata; the bound conversation is a
+        // flagged link in agent_task_conversation.
         metadata: writeTaskSessionReuse(undefined, {
           enabled: form.reuseSession === true,
           revision: 0
@@ -218,7 +218,7 @@ export class AgentJobsService extends BaseService {
       }
       return created
     })
-    agentTaskService.notifyReadModelChange([id], 'membership')
+    agentTaskService.notifyReadModelChange([id], 'membership', { sessionLinksChanged: Boolean(chosenSessionId) })
     jobManager.syncJobScheduleTimerById(id)
 
     const entity = agentTaskService.getTask(agentId, id)
@@ -310,7 +310,7 @@ export class AgentJobsService extends BaseService {
     })
     // Unconditional: the projection carries name/prompt/trigger too, and
     // updateTx always bumps updatedAt — a silent rename strands IM/MCP windows.
-    agentTaskService.notifyReadModelChange([taskId])
+    agentTaskService.notifyReadModelChange([taskId], 'projection', { sessionLinksChanged: reuseConfigChanged })
     if (schedulePatch.trigger !== undefined) {
       jobManager.syncJobScheduleTimerById(taskId)
     }
@@ -366,7 +366,7 @@ export class AgentJobsService extends BaseService {
   }
 
   /** @returns `false` when the task is not found / not owned by `agentId` (no distinction — no existence leak). */
-  async deleteTask(agentId: string, taskId: string): Promise<boolean> {
+  async deleteTask(agentId: string, taskId: string, options: { deleteConversations?: boolean } = {}): Promise<boolean> {
     return this.taskLocks.runExclusive(taskId, async () => {
       const existing = this.getActiveTask(agentId, taskId)
       if (!existing) return false
@@ -375,16 +375,20 @@ export class AgentJobsService extends BaseService {
       await jobs.pauseJobScheduleById(taskId)
       let deleted: boolean
       try {
-        for (const job of jobService.list({ scheduleId: taskId, status: ['pending', 'delayed', 'running'] })) {
-          await jobs.cancel(job.id, 'Task deleted')
-        }
-        deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId)
+        deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId, {
+          ...options,
+          onAdmitted: async () => {
+            for (const job of jobService.list({ scheduleId: taskId, status: ['pending', 'delayed', 'running'] })) {
+              await jobs.cancel(job.id, 'Task deleted')
+            }
+          }
+        })
       } catch (error) {
         if (wasEnabled) jobs.resumeJobScheduleById(taskId)
         throw error
       }
       if (deleted) {
-        agentTaskService.notifyReadModelChange([taskId], 'membership')
+        agentTaskService.notifyReadModelChange([taskId], 'membership', { sessionLinksChanged: true })
         logger.info('Task deleted', { taskId, agentId })
       }
       return deleted
@@ -454,27 +458,18 @@ export class AgentJobsService extends BaseService {
         expectedAgentId: params.agentId
       })
     })
-    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId])
+    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId], 'projection', { sessionLinksChanged: true })
     return bound
   }
 
   /**
    * The workspace of a conversation chosen as a task's bound conversation (#21190). It must be a live
-   * conversation of the task's Agent that no other task uses; the task shares its workspace.
+   * conversation of the task's Agent, which other tasks may also bind; the task shares its workspace.
    */
-  private chosenConversationWorkspaceTx(
-    tx: DbOrTx,
-    agentId: string,
-    sessionId: string,
-    taskId: string | null
-  ): AgentSessionWorkspaceSource {
+  private chosenConversationWorkspaceTx(tx: DbOrTx, agentId: string, sessionId: string): AgentSessionWorkspaceSource {
     const facts = agentSessionService.getTaskBindingFactsTx(tx, sessionId)
     if (!facts || facts.type !== 'conversation' || facts.agentId !== agentId) {
       throw new Error(`Conversation not found: ${sessionId}`)
-    }
-    if (facts.taskId !== null && facts.taskId !== taskId) {
-      const owner = jobScheduleService.getByIdTx(tx, facts.taskId)
-      throw new Error(`The conversation is already used by the scheduled task "${owner?.name ?? facts.taskId}"`)
     }
     return facts.workspace
   }
@@ -486,7 +481,7 @@ export class AgentJobsService extends BaseService {
     taskId: string,
     sessionId: string
   ): AgentSessionWorkspaceSource {
-    const workspace = this.chosenConversationWorkspaceTx(tx, agentId, sessionId, taskId)
+    const workspace = this.chosenConversationWorkspaceTx(tx, agentId, sessionId)
     agentSessionService.clearTaskScheduleTx(tx, taskId)
     if (!agentSessionService.bindTaskScheduleTx(tx, { sessionId, taskScheduleId: taskId, expectedAgentId: agentId })) {
       throw new Error(`Conversation not found: ${sessionId}`)
