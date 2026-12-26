@@ -55,6 +55,34 @@ describe('proxy endpoint normalization', () => {
     })
   })
 
+  it('keeps invalid UTF-8 escapes literal while decoding valid percent escapes from raw credentials', () => {
+    expect(normalizeProxyEndpoint('socks5://user:p%FF:@proxy.example:1080')).toEqual({
+      kind: 'socks',
+      version: 5,
+      host: 'proxy.example',
+      port: 1080,
+      userId: 'user',
+      password: 'p%FF:',
+      url: 'socks5://user:p%25FF%3A@proxy.example:1080',
+      displayOrigin: 'socks5://proxy.example:1080'
+    })
+    expect(normalizeProxyEndpoint('socks5://user:p%ss%3A@proxy.example:1080')).toEqual({
+      kind: 'socks',
+      version: 5,
+      host: 'proxy.example',
+      port: 1080,
+      userId: 'user',
+      password: 'p%ss:',
+      url: 'socks5://user:p%25ss%3A@proxy.example:1080',
+      displayOrigin: 'socks5://proxy.example:1080'
+    })
+    expect(normalizeProxyEndpoint('http://user:p%é@proxy.example:8080')).toEqual({
+      kind: 'http',
+      url: 'http://user:p%25%C3%A9@proxy.example:8080',
+      displayOrigin: 'http://proxy.example:8080'
+    })
+  })
+
   it('rejects a SOCKS endpoint without a port before it leaves the main process', () => {
     expect(() => normalizeProxyEndpoint('socks5://proxy.example')).toThrow('SOCKS proxy URL must include a valid port')
   })
