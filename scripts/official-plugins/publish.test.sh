@@ -86,6 +86,7 @@ snapshot() {
 node --import tsx scripts/official-plugins/cli.ts schemas "$fixture/generated"
 tag=$(jq -er .schemaTag src/main/features/plugins/package/official/distribution.json)
 snapshot uninitialized
+expect_failure run_step verify-schemas
 export BOOTSTRAP=false
 expect_failure run_step schemas
 [[ -z $(git -C "$fixture/remote" for-each-ref) ]]
@@ -112,9 +113,13 @@ git -C "$fixture/remote" rev-parse --verify refs/heads/catalog >/dev/null
 snapshot recovered
 run_step schemas
 export BOOTSTRAP=false
+snapshot next-version
+echo changed > "$RUNNER_TEMP/schemas/examples/github.json"
+run_step verify-schemas
 snapshot changed
 echo ' ' >> "$RUNNER_TEMP/schemas/extension.schema.json"
 expect_failure run_step schemas
+expect_failure run_step verify-schemas
 [[ $(git -C "$fixture/remote" rev-parse "refs/tags/$tag") == "$published" ]]
 git -C "$fixture/remote" branch "$tag" main
 # Consumers follow the URL already published in the manifest, without a new publisher preflight.
@@ -122,6 +127,7 @@ schema_url=$(jq -er '.extensions["com.cherryai.studio"]["$schema"]' "$fixture/ge
 curl -o "$fixture/extension.json" "$schema_url"
 cmp "$fixture/extension.json" "$fixture/generated/extension.schema.json"
 snapshot shadow
+expect_failure run_step verify-schemas
 expect_failure run_step schemas
 git -C "$fixture/remote" branch -D "$tag"
 echo 'Atomic bootstrap, anonymous schema readback and immutable retry checks passed'

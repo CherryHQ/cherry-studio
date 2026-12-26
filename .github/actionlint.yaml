@@ -19,3 +19,5 @@ paths:
     ignore: *concurrency-queue-ignore
   .github/workflows/plugin-release.yml:
     ignore: *concurrency-queue-ignore
+  .github/workflows/plugin-schemas.yml:
+    ignore: *concurrency-queue-ignore
