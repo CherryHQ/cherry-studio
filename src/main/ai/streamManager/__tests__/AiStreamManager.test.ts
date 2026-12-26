@@ -4002,13 +4002,11 @@ describe('AiStreamManager', () => {
     it('pauses the idle timer while a tool is awaiting approval — a long deliberation is not killed', async () => {
       // `IdleTimeoutController` is nothing but a `setTimeout`, so faking only
       // setTimeout/clearTimeout puts the watchdog entirely under test control
-      // while `readUIMessageStream`'s accumulator keeps its real microtask /
-      // setImmediate scheduling. Without this the test was a race: the re-arm
-      // had to beat a 30ms wall clock (#17703).
+      // while `pipeMessageStream` keeps real microtask / setImmediate scheduling.
       useWatchdogTimers()
 
-      const controlled = controlledStream()
-      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+      const controlled = controlledMessageSource()
+      mockStreamText.mockImplementationOnce(async () => controlled.source)
 
       const listener = new FakeListener('l:a')
       startSingle(mgr, {
@@ -4018,19 +4016,17 @@ describe('AiStreamManager', () => {
         listeners: [listener]
       })
 
-      // The approval-request chunk flows through the loop's onChunk callback, which re-arms the
-      // idle watchdog to the generous approval bound (default 2 h). The stream then stays open with
-      // no further chunks (the human is deliberating).
-      controlled.enqueue({ type: 'start' })
-      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
+      // In-stream approval waits live on the `messages` (Agent Session) path, which switches the
+      // watchdog to the generous approval bound (default 2 h) while waiting for the human.
+      controlled.enqueue({ type: 'control', chunk: { type: 'start' } })
+      controlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' }
+      })
 
-      // Wait for the listener to have actually seen the approval chunk: that is
-      // the re-arm, and it is a state rather than an interval. The fake clock is
-      // frozen meanwhile, so the 30ms watchdog cannot fire behind our back.
       await flushUntil(() => listener.chunks.length >= 2)
 
-      // Only now let the clock jump — 10s is 300x the idle timeout, and still
-      // far short of the 2h approval bound, so a live re-arm means no abort.
+      // 10s is 300x the stream idle timeout, and still far short of the 2h approval bound.
       await vi.advanceTimersByTimeAsync(10_000)
 
       expect(listener.pausedResults).toHaveLength(0)
@@ -4043,8 +4039,8 @@ describe('AiStreamManager', () => {
       // can't be what fires.
       const boundedMgr = createManager({ approvalIdleTimeoutMs: 40 })
 
-      const controlled = controlledStream()
-      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+      const controlled = controlledMessageSource()
+      mockStreamText.mockImplementationOnce(async () => controlled.source)
 
       const listener = new FakeListener('l:a')
       startSingle(boundedMgr, {
@@ -4054,11 +4050,12 @@ describe('AiStreamManager', () => {
         listeners: [listener]
       })
 
-      controlled.enqueue({ type: 'start' })
-      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
+      controlled.enqueue({ type: 'control', chunk: { type: 'start' } })
+      controlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' }
+      })
 
-      // Wait for the approval chunk to land (the re-arm) before moving the clock —
-      // otherwise this only ever proves *some* timer fired, not the approval bound.
       await flushUntil(() => listener.chunks.length >= 2)
 
       // No approval response ever arrives (window closed/crashed) → the approval bound fires.
@@ -4066,34 +4063,6 @@ describe('AiStreamManager', () => {
       await flushUntil(() => boundedMgr.inspect('a')!.status === 'aborted')
 
       expect(boundedMgr.inspect('a')!.status).toBe('aborted')
-    })
-
-    it('reads chat.stream.approval_idle_timeout_minutes preference for pending approvals (chunks path)', async () => {
-      useWatchdogTimers()
-      preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 480)
-
-      const controlled = controlledStream()
-      mockStreamText.mockImplementationOnce(async () => controlled.stream)
-
-      const listener = new FakeListener('l:a')
-      startSingle(mgr, {
-        topicId: 'a',
-        modelId: 'provider-a::model-a',
-        request: { ...req('a'), requestOptions: { timeout: 60_000 } },
-        listeners: [listener]
-      })
-
-      controlled.enqueue({ type: 'start' })
-      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
-      await flushUntil(() => listener.chunks.length >= 2)
-
-      // Past the old 120-minute bound: must remain alive under 480-minute setting.
-      await vi.advanceTimersByTimeAsync(121 * 60 * 1000)
-      expect(mgr.inspect('a')!.status).not.toBe('aborted')
-
-      await vi.advanceTimersByTimeAsync(359 * 60 * 1000)
-      await flushUntil(() => mgr.inspect('a')!.status === 'aborted')
-      expect(mgr.inspect('a')!.status).toBe('aborted')
     })
 
     it('reads chat.stream.approval_idle_timeout_minutes preference for pending approvals (messages path)', async () => {
@@ -4131,8 +4100,8 @@ describe('AiStreamManager', () => {
       useWatchdogTimers()
       preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 0)
 
-      const controlled = controlledStream()
-      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+      const controlled = controlledMessageSource()
+      mockStreamText.mockImplementationOnce(async () => controlled.source)
 
       const listener = new FakeListener('l:a')
       startSingle(mgr, {
@@ -4142,8 +4111,11 @@ describe('AiStreamManager', () => {
         listeners: [listener]
       })
 
-      controlled.enqueue({ type: 'start' })
-      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
+      controlled.enqueue({ type: 'control', chunk: { type: 'start' } })
+      controlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' }
+      })
       await flushUntil(() => listener.chunks.length >= 2)
 
       // 24 hours with no response must NOT abort while waiting for approval.
@@ -4164,8 +4136,8 @@ describe('AiStreamManager', () => {
       useWatchdogTimers()
       preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 0)
 
-      const controlled = controlledStream()
-      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+      const controlled = controlledMessageSource()
+      mockStreamText.mockImplementationOnce(async () => controlled.source)
 
       const listener = new FakeListener('l:a')
       startSingle(mgr, {
@@ -4175,9 +4147,15 @@ describe('AiStreamManager', () => {
         listeners: [listener]
       })
 
-      controlled.enqueue({ type: 'start' })
-      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' })
-      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-2', approvalId: 'a-2' })
+      controlled.enqueue({ type: 'control', chunk: { type: 'start' } })
+      controlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-1', approvalId: 'a-1' }
+      })
+      controlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-2', approvalId: 'a-2' }
+      })
       await flushUntil(() => listener.chunks.length >= 3)
 
       // Resolving only 1 of 2 keeps the approval wait active (timer remains paused).
@@ -4190,6 +4168,51 @@ describe('AiStreamManager', () => {
       await vi.advanceTimersByTimeAsync(5_000)
       await flushUntil(() => listener.pausedResults.length > 0)
       expect(mgr.inspect('a')!.status).toBe('aborted')
+    })
+
+    it('rearms the finite stream idle timeout when a part-put tool outcome clears the last pending approval', async () => {
+      useWatchdogTimers()
+      preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 0)
+
+      const controlled = controlledMessageSource()
+      mockStreamText.mockImplementationOnce(async () => controlled.source)
+
+      const listener = new FakeListener('l:part-outcome')
+      startSingle(mgr, {
+        topicId: 'part-outcome',
+        modelId: 'provider-a::model-a',
+        request: { ...req('part-outcome'), requestOptions: { timeout: 5_000 } },
+        listeners: [listener]
+      })
+
+      controlled.enqueue({ type: 'control', chunk: { type: 'start' } })
+      controlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-part', approvalId: 'a-part' }
+      })
+      await flushUntil(() => listener.chunks.length >= 2)
+
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
+      expect(mgr.inspect('part-outcome')!.status).not.toBe('aborted')
+
+      controlled.enqueue({
+        type: 'part-put',
+        partId: 'tool-1',
+        archiveMessageId: 'reply',
+        part: {
+          type: 'dynamic-tool',
+          toolName: 'Read',
+          toolCallId: 'tc-part',
+          input: {},
+          state: 'output-available',
+          output: 'ok'
+        }
+      })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(mgr.inspect('part-outcome')!.status).not.toBe('aborted')
+      await vi.advanceTimersByTimeAsync(1)
+      await flushUntil(() => listener.pausedResults.length > 0)
+      expect(mgr.inspect('part-outcome')!.status).toBe('aborted')
     })
 
     it('applies chat.stream.idle_timeout_minutes while preserving requestOptions.timeout precedence', async () => {
@@ -4235,24 +4258,98 @@ describe('AiStreamManager', () => {
       useWatchdogTimers()
       preferenceServiceError = new Error('PreferenceService not ready')
 
-      const controlled = controlledStream()
-      mockStreamText.mockImplementationOnce(async () => controlled.stream)
-      const listener = new FakeListener('l:fallback')
+      // `messages` path: approval wait falls back to 120 min even with a short 5s stream timeout.
+      const msgControlled = controlledMessageSource()
+      mockStreamText.mockImplementationOnce(async () => msgControlled.source)
+      const msgListener = new FakeListener('l:fallback-msg')
       startSingle(mgr, {
-        topicId: 'fallback',
+        topicId: 'fallback-msg',
         modelId: 'provider-a::model-a',
-        request: req('fallback'),
-        listeners: [listener]
+        request: { ...req('fallback-msg'), requestOptions: { timeout: 5_000 } },
+        listeners: [msgListener]
       })
-      controlled.enqueue({ type: 'start' })
-      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-fb', approvalId: 'a-fb' })
-      await flushUntil(() => listener.chunks.length >= 2)
+      msgControlled.enqueue({ type: 'control', chunk: { type: 'start' } })
+      msgControlled.enqueue({
+        type: 'control',
+        chunk: { type: 'tool-approval-request', toolCallId: 'tc-fb', approvalId: 'a-fb' }
+      })
+      await flushUntil(() => msgListener.chunks.length >= 2)
 
       await vi.advanceTimersByTimeAsync(119 * 60 * 1000)
-      expect(mgr.inspect('fallback')!.status).not.toBe('aborted')
+      expect(mgr.inspect('fallback-msg')!.status).not.toBe('aborted')
       await vi.advanceTimersByTimeAsync(60 * 1000 + 1)
+      await flushUntil(() => msgListener.pausedResults.length > 0)
+      expect(mgr.inspect('fallback-msg')!.status).toBe('aborted')
+
+      // `chunks` path: stream idle falls back to 120 min when no requestOptions.timeout is set.
+      const chunksControlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => chunksControlled.stream)
+      const chunksListener = new FakeListener('l:fallback-chunks')
+      startSingle(mgr, {
+        topicId: 'fallback-chunks',
+        modelId: 'provider-a::model-a',
+        request: req('fallback-chunks'),
+        listeners: [chunksListener]
+      })
+      chunksControlled.enqueue({ type: 'start', messageId: 'reply-fb-chunks' })
+      await flushUntil(() => chunksListener.chunks.length >= 1)
+
+      await vi.advanceTimersByTimeAsync(119 * 60 * 1000)
+      expect(mgr.inspect('fallback-chunks')!.status).not.toBe('aborted')
+      await vi.advanceTimersByTimeAsync(60 * 1000 + 1)
+      await flushUntil(() => chunksListener.pausedResults.length > 0)
+      expect(mgr.inspect('fallback-chunks')!.status).toBe('aborted')
+    })
+
+    it('keeps the finite stream idle timeout on ordinary chat (chunks) streams even when approval timeout is 0', async () => {
+      useWatchdogTimers()
+      preferenceStore.set('chat.stream.approval_idle_timeout_minutes', 0)
+
+      const controlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+      const onModelTransportFailure = vi.fn()
+      const listener = new FakeListener('l:chunks-stall')
+      mgr.send({
+        topicId: 'chunks-stall',
+        models: [
+          {
+            modelId: 'provider-a::model-a',
+            request: {
+              ...req('chunks-stall'),
+              requestOptions: { timeout: 5_000, onModelTransportFailure }
+            }
+          }
+        ],
+        listeners: [listener]
+      })
+
+      controlled.enqueue({ type: 'start', messageId: 'reply-chunks-approval' })
+      controlled.enqueue({
+        type: 'tool-input-start',
+        toolCallId: 'tc-chat-1',
+        toolName: 'mcp_search',
+        dynamic: true
+      })
+      controlled.enqueue({
+        type: 'tool-input-available',
+        toolCallId: 'tc-chat-1',
+        toolName: 'mcp_search',
+        input: { query: 'test' },
+        dynamic: true
+      })
+      controlled.enqueue({ type: 'tool-approval-request', toolCallId: 'tc-chat-1', approvalId: 'a-chat-1' })
+      await flushUntil(() => listener.chunks.length >= 4)
+
+      await vi.advanceTimersByTimeAsync(5_000)
       await flushUntil(() => listener.pausedResults.length > 0)
-      expect(mgr.inspect('fallback')!.status).toBe('aborted')
+
+      expect(listener.pausedResults).toHaveLength(1)
+      expect(listener.pausedResults[0].status).toBe('paused')
+      expect(mgr.inspect('chunks-stall')!.status).toBe('aborted')
+      expect(onModelTransportFailure).toHaveBeenCalledWith('interrupted')
+      expect(mockMainLoggerService.error.mock.calls.filter(([msg]) => msg === 'Message accumulation failed')).toEqual(
+        []
+      )
     })
   })
 

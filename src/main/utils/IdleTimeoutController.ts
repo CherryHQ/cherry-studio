@@ -9,13 +9,11 @@
 
 import { MAX_SAFE_TIMEOUT_MS } from '@shared/ai/streamTimeouts'
 
-/** Lightweight handle exposing only the reset / pause / cleanup callbacks. */
+/** Lightweight handle exposing only the reset / cleanup callbacks. */
 export interface IdleTimeoutHandle {
   /** Restart the countdown. Pass `durationMs` to arm a one-off window (e.g. a generous
    *  human-approval wait), `null` to disable until rearmed, or omit to use the configured timeout. */
   reset: (durationMs?: number | null) => void
-  /** Clear the countdown without aborting until a later `reset()`. */
-  pause: () => void
   cleanup: () => void
 }
 
@@ -42,11 +40,6 @@ export class IdleTimeoutController {
     this.clearTimer()
     if (durationMs === null) return
     this.startTimer(durationMs ?? this.timeoutMs)
-  }
-
-  /** Clear the timer without aborting; used while waiting on an unbounded tool approval. */
-  pause = (): void => {
-    this.clearTimer()
   }
 
   /** Clean up the timer (e.g. when the stream finishes normally). */

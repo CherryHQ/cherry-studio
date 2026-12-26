@@ -2607,21 +2607,17 @@ export class AiStreamManager extends BaseService {
         exec.finalMessage = withResolvedApprovals(withCompactionAnchors(result.finalMessage, exec), exec)
       exec.readMessage = undefined
     } else {
-      const { stream: idleStream, idle } = withIdleTimeout(source.stream, exec.abortController, timeoutMs)
+      // Ordinary Chat (`chunks`) approvals are answered after the stream ends via continuation,
+      // so the live stream is still waiting on the upstream provider and keeps its finite timeout.
+      const { stream: idleStream } = withIdleTimeout(source.stream, exec.abortController, timeoutMs)
       const lastIncoming = request.messages?.at(-1)
-      exec.rearmIdle = () => idle.reset(timeoutMs)
-      try {
-        result = await pipeStreamLoop(withReasoningTimingMetadata(idleStream), signal, {
-          onChunk: (chunk) => {
-            this.onChunk(topicId, modelId, chunk, exec)
-            if (exec.pendingApprovalToolCallIds?.size) idle.reset(this.resolveApprovalIdleTimeoutMs())
-          },
-          accumulatorSeed: lastIncoming?.role === 'assistant' ? (lastIncoming as CherryUIMessage) : undefined,
-          onAccumulatedSnapshot: publishMessage
-        })
-      } finally {
-        exec.rearmIdle = undefined
-      }
+      result = await pipeStreamLoop(withReasoningTimingMetadata(idleStream), signal, {
+        onChunk: (chunk) => {
+          this.onChunk(topicId, modelId, chunk, exec)
+        },
+        accumulatorSeed: lastIncoming?.role === 'assistant' ? (lastIncoming as CherryUIMessage) : undefined,
+        onAccumulatedSnapshot: publishMessage
+      })
     }
 
     exec.timings.completedAt = result.broadcastCompletedAt

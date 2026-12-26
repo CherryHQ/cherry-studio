@@ -214,7 +214,7 @@ describe('withIdleTimeout', () => {
     expect((controller.signal.reason as DOMException).name).toBe('TimeoutError')
   })
 
-  it('disables the idle timer on idle.pause() until rearmed', async () => {
+  it('disables the idle timer on idle.reset(null) until explicitly rearmed with idle.reset()', async () => {
     const src = makeControllableStream<number>()
     const controller = new AbortController()
 
@@ -224,7 +224,7 @@ describe('withIdleTimeout', () => {
     src.push(1)
     await reader.read()
 
-    idle.pause()
+    idle.reset(null)
     vi.advanceTimersByTime(24 * 60 * 60 * 1000)
     expect(controller.signal.aborted).toBe(false)
 

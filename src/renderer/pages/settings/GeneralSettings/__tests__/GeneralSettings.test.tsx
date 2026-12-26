@@ -922,4 +922,52 @@ describe('GeneralSettings', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('chat.stream.idle_timeout_minutes')).toBe(480)
     })
   })
+
+  it('shows an error toast when saving timeout preferences fails', async () => {
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
+    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
+    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+
+    mockUsePreference.mockImplementation((key, options) => {
+      const [value, save] = defaultPreferenceImplementation(key, options)
+      if (String(key) === 'chat.stream.approval_idle_timeout_minutes') {
+        return [
+          value,
+          async () => {
+            throw new Error('Cannot save approval timeout')
+          }
+        ]
+      }
+      if (String(key) === 'chat.stream.idle_timeout_minutes') {
+        return [
+          value,
+          async () => {
+            throw new Error('Cannot save stream idle timeout')
+          }
+        ]
+      }
+      return [value, save]
+    })
+
+    render(<GeneralSettings />)
+
+    const approvalRow = document.getElementById('setting-general-tool-approval-timeout')
+    const approvalTrigger = within(approvalRow!).getByRole('combobox', {
+      name: 'settings.runtime.approval_timeout.label'
+    })
+    fireEvent.pointerDown(approvalTrigger)
+    fireEvent.click(approvalTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.no_timeout' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cannot save approval timeout'))
+
+    const streamRow = document.getElementById('setting-general-stream-idle-timeout')
+    const streamTrigger = within(streamRow!).getByRole('combobox', {
+      name: 'settings.runtime.stream_idle_timeout.label'
+    })
+    fireEvent.pointerDown(streamTrigger)
+    fireEvent.click(streamTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.hours_8' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cannot save stream idle timeout'))
+  })
 })

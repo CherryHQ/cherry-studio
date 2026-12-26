@@ -75,7 +75,7 @@ export function withIdleTimeout<T>(
   })
 
   // `idle` lets a consumer override the bound for a legitimate long wait (e.g. human tool approval).
-  // `idle.reset(null)` / `idle.pause()` is reserved for the user-opted "no timeout while waiting for
-  // approval" mode; the next chunk or an explicit `idle.reset()` restores the finite stream timeout.
+  // `idle.reset(null)` is reserved for the user-opted "no timeout while waiting for approval" mode;
+  // the next chunk or an explicit `idle.reset()` restores the finite stream timeout.
   return { stream, idle }
 }

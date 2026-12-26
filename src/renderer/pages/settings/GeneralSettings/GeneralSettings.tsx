@@ -661,7 +661,9 @@ const GeneralSettings: FC = () => {
             onValueChange={(value) => {
               const parsed = Number.parseInt(value, 10)
               if (Number.isNaN(parsed)) return
-              void setApprovalIdleTimeoutMinutes(normalizeApprovalIdleTimeoutMinutes(parsed))
+              void setApprovalIdleTimeoutMinutes(normalizeApprovalIdleTimeoutMinutes(parsed)).catch((error) => {
+                toast.error(formatErrorMessage(error))
+              })
             }}>
             <SelectTrigger
               size="sm"
@@ -691,7 +693,9 @@ const GeneralSettings: FC = () => {
             onValueChange={(value) => {
               const parsed = Number.parseInt(value, 10)
               if (Number.isNaN(parsed)) return
-              void setStreamIdleTimeoutMinutes(normalizeStreamIdleTimeoutMinutes(parsed))
+              void setStreamIdleTimeoutMinutes(normalizeStreamIdleTimeoutMinutes(parsed)).catch((error) => {
+                toast.error(formatErrorMessage(error))
+              })
             }}>
             <SelectTrigger
               size="sm"
