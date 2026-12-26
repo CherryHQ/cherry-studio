@@ -17,6 +17,8 @@ interface Source {
 /** A window owns one live source per scope, regardless of which slots happen to be mounted. */
 export class SurfaceViews {
   private readonly sources = new Map<string, Source>()
+  private readonly selected = new Map<string, string | null>()
+  private readonly panelListeners = new Set<() => void>()
   private readonly off: () => void
   private timer?: ReturnType<typeof setInterval>
   private retired = false
@@ -28,6 +30,25 @@ export class SurfaceViews {
     this.off = ipcApi.on('plugin.surface.reset', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.reset()
     })
+  }
+
+  readonly onNavigation = (listener: () => void) => {
+    this.panelListeners.add(listener)
+    return () => {
+      this.panelListeners.delete(listener)
+    }
+  }
+
+  target(scope: Scope) {
+    return this.selected.get(JSON.stringify(scope))
+  }
+
+  async navigate(scope: Scope, gesture?: SurfaceGesture) {
+    const token = gesture && (await ipcApi.request('plugin.surface.select', gesture))
+    if (this.retired || (gesture && this.current(scope)?.owner.instance !== gesture.instance)) return false
+    this.selected.set(JSON.stringify(scope), token ?? null)
+    for (const notify of this.panelListeners) notify()
+    return true
   }
 
   current(scope: Scope) {
@@ -97,6 +118,8 @@ export class SurfaceViews {
   }
 
   reset() {
+    this.selected.clear()
+    for (const notify of this.panelListeners) notify()
     for (const source of this.sources.values()) {
       void this.release(source.owner)
       source.owner = { ...source.owner, instance: crypto.randomUUID() }
@@ -109,6 +132,8 @@ export class SurfaceViews {
 
   dispose() {
     this.retired = true
+    this.selected.clear()
+    this.panelListeners.clear()
     this.off()
     this.stop()
     const sources = [...this.sources.values()]

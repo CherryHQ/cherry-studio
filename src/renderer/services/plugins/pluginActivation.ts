@@ -22,13 +22,14 @@ import { compileMenu, compileBinding, type CommandBatch } from '@renderer/servic
 
 import type { Extension, parseUiManifest } from './pluginManifest'
 import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
+import type { SurfaceViews } from './surfaceViews'
 
 export type Activate = (event: string) => Promise<{
   run(command: string, target: CommandTarget, args?: unknown, signal?: AbortSignal): Promise<void>
   dispose(): void
 }>
 type Manifest = ReturnType<typeof parseUiManifest>
-export type UiModule = UiPluginModule | (Manifest & { activate?: Activate })
+export type UiModule = UiPluginModule | (Manifest & { activate?: Activate; views?: SurfaceViews })
 export interface SlotEntry extends Extension {
   readonly pluginId: string
   readonly sequence: number
@@ -212,6 +213,11 @@ export function activateUiPlugin(
         onDispose: (cleanup) => store.addCleanup(cleanup)
       })
     } else {
+      if (mod.views) {
+        const { views } = mod
+        store.addCleanup(() => views.dispose())
+        cacheClearListeners.add(() => views.reset())
+      }
       for (const { point, contribution } of mod.extensions) contribute(point, contribution)
       if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))
     }

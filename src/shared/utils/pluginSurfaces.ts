@@ -2,6 +2,15 @@ import * as z from 'zod'
 
 import { GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
+import { pluginResources, pluginSettings } from './pluginManifest'
+
+const field = pluginSettings.shape.schema.element.extend({
+  key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
+  descriptionKey: z.string().min(1).max(256).optional(),
+  placeholderKey: z.string().min(1).max(256).optional(),
+  sectionKey: z.string().min(1).max(256).optional(),
+  inputKind: z.enum(['text', 'code', 'path', 'directory']).optional()
+})
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
 const actionRef = z.string().min(1).max(256)
@@ -12,6 +21,15 @@ export const surfaceDeclaration = z
       .array(contribution.extend({ launchpad: z.boolean().optional() }))
       .min(1)
       .max(16),
+    i18n: pluginResources.optional(),
+    settings: pluginSettings
+      .extend({
+        schema: z
+          .array(field)
+          .max(64)
+          .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
+      })
+      .optional(),
     badge: contribution.optional(),
     summary: contribution.optional(),
     header: contribution.extend({ route: id.optional() }).optional()
