@@ -1,6 +1,7 @@
 import type { Protocol } from 'devtools-protocol'
 
 import { redactUrlParams } from '@shared/utils/redaction'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { sanitizeSnapshotUrl } from '../snapshot/serializeSnapshot'
 import type { CdpEvent } from './cdpAllowList'
@@ -30,10 +31,14 @@ function sanitizeInspectionUrl(input: string): string {
   return redactUrlParams(sanitizeSnapshotUrl(input), ['code', 'signature'])
 }
 
+function truncateText(text: string, limit: number): string {
+  return text.slice(0, clampSurrogateBoundary(text, limit))
+}
+
 function remoteText(arg: Protocol.Runtime.RemoteObject): string {
   if (arg.value === null) return 'null'
-  if (['string', 'number', 'boolean'].includes(typeof arg.value)) return String(arg.value).slice(0, MAX_TEXT)
-  return (arg.unserializableValue ?? arg.description ?? arg.type).slice(0, MAX_TEXT)
+  if (['string', 'number', 'boolean'].includes(typeof arg.value)) return truncateText(String(arg.value), MAX_TEXT)
+  return truncateText(arg.unserializableValue ?? arg.description ?? arg.type, MAX_TEXT)
 }
 
 function boundedEntries<T>(entries: T[]) {
@@ -61,17 +66,20 @@ export class BrowserInspection {
             : params.type === 'warning'
               ? 'warning'
               : 'info',
-        text: params.args.slice(0, 20).map(remoteText).join(' ').slice(0, MAX_TEXT),
+        text: truncateText(params.args.slice(0, 20).map(remoteText).join(' '), MAX_TEXT),
         timestamp: params.timestamp,
-        url: sanitizeInspectionUrl(params.stackTrace?.callFrames[0]?.url ?? '').slice(0, MAX_TEXT)
+        url: truncateText(sanitizeInspectionUrl(params.stackTrace?.callFrames[0]?.url ?? ''), MAX_TEXT)
       })
     } else if (method === 'Runtime.exceptionThrown') {
       const exception = params.exceptionDetails
       this.addMessage({
         level: 'error',
-        text: (exception.exception?.description ?? exception.text).slice(0, MAX_TEXT),
+        text: truncateText(exception.exception?.description ?? exception.text, MAX_TEXT),
         timestamp: params.timestamp,
-        url: sanitizeInspectionUrl(exception.url ?? exception.stackTrace?.callFrames[0]?.url ?? '').slice(0, MAX_TEXT)
+        url: truncateText(
+          sanitizeInspectionUrl(exception.url ?? exception.stackTrace?.callFrames[0]?.url ?? ''),
+          MAX_TEXT
+        )
       })
     } else if (method === 'Network.requestWillBeSent') {
       const previous = this.requests.findLast((request) => request.requestId === params.requestId)
@@ -81,8 +89,8 @@ export class BrowserInspection {
       }
       this.requests.push({
         requestId: params.requestId,
-        method: params.request.method.slice(0, 80),
-        url: sanitizeInspectionUrl(params.request.url).slice(0, MAX_TEXT),
+        method: truncateText(params.request.method, 80),
+        url: truncateText(sanitizeInspectionUrl(params.request.url), MAX_TEXT),
         type: params.type,
         state: 'pending'
       })
@@ -100,7 +108,7 @@ export class BrowserInspection {
       } else if (method === 'Network.loadingFinished') request.state = 'completed'
       else {
         request.state = 'failed'
-        request.error = params.errorText.slice(0, MAX_TEXT)
+        request.error = truncateText(params.errorText, MAX_TEXT)
       }
     }
   }
