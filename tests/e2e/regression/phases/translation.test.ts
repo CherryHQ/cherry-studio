@@ -234,7 +234,7 @@ test(...caseDefinition('MP-82'), async ({ app, mainWindow: page }, testInfo) => 
     await closeSettings(page)
     await selectSidebarApp(page, 'Translation')
     await expect(view).toBeVisible()
-    await view.locator('[data-selector-shell-root="true"] > button').click()
+    await view.locator('[data-selector-root="true"] > button').click()
     await selectVisibleModel(page, app.config.customProvider.chatModel, providerId)
     await input.fill('')
 
@@ -369,7 +369,7 @@ test(...caseDefinition('MP-83'), async ({ app, mainWindow: page }, testInfo) => 
     await closeSettings(page)
     await selectSidebarApp(page, 'Translation')
     await expect(view).toBeVisible()
-    await view.locator('[data-selector-shell-root="true"] > button').click()
+    await view.locator('[data-selector-root="true"] > button').click()
     await selectVisibleModel(page, app.config.customProvider.chatModel, providerId)
     await input.fill('')
     await drop(sample)
@@ -652,7 +652,7 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
   const selectModel = async (modelId: string) => {
     await openSettingsSection(page, 'Default Model')
     const row = page.locator('#setting-model-translate-model')
-    await row.locator('[data-selector-shell-root="true"] > button').click()
+    await row.locator('[data-selector-root="true"] > button').click()
     await selectVisibleModel(page, modelId, providerId)
     await expect(row).toContainText(modelId)
     await expect

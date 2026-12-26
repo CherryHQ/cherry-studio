@@ -13,7 +13,7 @@ async function selectTranslationModel(
   providerId: string
 ): Promise<void> {
   await selectSidebarApp(page, 'Translation')
-  await page.locator('[data-ui~="translate.view"] [data-selector-shell-root="true"] > button').click()
+  await page.locator('[data-ui~="translate.view"] [data-selector-root="true"] > button').click()
   await selectVisibleModel(page, model, providerId)
   const targetLanguage = page.getByRole('button', { name: /^Target Language\b/ })
   if (!(await targetLanguage.textContent())?.includes('Chinese')) {
