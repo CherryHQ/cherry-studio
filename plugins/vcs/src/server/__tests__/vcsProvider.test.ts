@@ -409,6 +409,31 @@ describe('createGitVcsProvider', () => {
     expect((await provider.getStatus(repo)).upstream).toBe('origin/main')
   })
 
+  it.each(['remote.pushDefault', 'branch.topic.pushRemote'])(
+    'publishes a new branch to %s instead of origin',
+    async (key) => {
+      const fork = path.join(tmp, 'fork.git')
+      sh(tmp, 'init', '--bare', '-b', 'main', fork)
+      sh(repo, 'remote', 'add', 'fork', fork)
+      sh(repo, 'checkout', '--no-track', '-b', 'topic')
+      sh(repo, 'config', 'remote.pushDefault', 'origin')
+      sh(repo, 'config', key, 'fork')
+
+      await provider.push(repo, { branch: 'topic', setUpstream: true })
+
+      expect(sh(remote, 'branch', '--list', 'topic')).toBe('')
+      expect(sh(fork, 'rev-parse', 'refs/heads/topic')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+      expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('fork/topic')
+    }
+  )
+
+  it('publishes to the only remote when it is not named origin', async () => {
+    sh(repo, 'remote', 'rename', 'origin', 'team')
+    sh(repo, 'checkout', '--no-track', '-b', 'topic')
+    await provider.push(repo, { branch: 'topic', setUpstream: true })
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('team/topic')
+  })
+
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {
     await provider.checkoutBranch(repo, { branch: 'feat/push', create: true })
     await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')

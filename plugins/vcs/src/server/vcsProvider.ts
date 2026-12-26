@@ -192,6 +192,17 @@ async function resolveDefaultBranchName(
   return branch
 }
 
+async function resolvePublishRemote(git: Git, cwd: string, branch: string, signal?: AbortSignal): Promise<string> {
+  // Git resolves branch.pushRemote, remote.pushDefault and branch.remote even before the upstream exists.
+  const configured = (
+    await git.run(['for-each-ref', '--format=%(push:remotename)', `refs/heads/${branch}`], { cwd, signal })
+  ).trim()
+  if (configured) return configured
+
+  const remotes = (await git.run(['remote'], { cwd, signal })).split(/\r?\n/).filter(Boolean)
+  return remotes.length === 1 ? remotes[0] : 'origin'
+}
+
 async function readPushConfig(
   git: Git,
   root: string,
@@ -722,19 +733,16 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const root = await requireRoot(cwd, callOpts)
       const args = ['push']
       if (input?.forceWithLease) args.push('--force-with-lease')
-      const remote = input?.remote?.trim()
+      let remote = input?.remote?.trim()
       const branch = input?.branch?.trim()
       const remoteBranch = input?.remoteBranch?.trim()
-      if (remote) assertSafeRef(remote, 'remote')
       if (branch) assertSafeRef(branch, 'branch')
       if (remoteBranch) assertSafeRef(remoteBranch, 'remote branch')
 
-      if (input?.setUpstream && branch) {
-        const targetRemote = remote || 'origin'
-        const refspec =
-          remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
-        args.push('-u', targetRemote, refspec)
-      } else if (remote && branch) {
+      if (input?.setUpstream && branch && !remote) remote = await resolvePublishRemote(git, root, branch, signal)
+      if (remote) assertSafeRef(remote, 'remote')
+      if (remote && branch) {
+        if (input?.setUpstream) args.push('-u')
         const refspec =
           remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
         args.push(remote, refspec)
