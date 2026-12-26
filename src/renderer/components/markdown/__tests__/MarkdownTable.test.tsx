@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { faviconService } from '@renderer/services/FaviconService'
 
 import { AppMarkdown } from '../AppMarkdown'
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
@@ -120,20 +121,52 @@ it('preserves body headers, line breaks and labelled links in exported table dat
   ])
 })
 
-it('preserves labelled links whose label matches the URL path segment', async () => {
-  const user = userEvent.setup()
+it('keeps grouped headers, line items and the footer in their displayed Excel columns', async () => {
   const exportTableAsExcel = vi.fn().mockResolvedValue(true)
   render(
     <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
       <AppMarkdown>
-        {
-          '<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td><a href="https://example.com/Docs">Docs</a></td></tr></tbody></table>'
-        }
+        {'<table><thead><tr><th rowspan="2">Order</th><th colspan="2">Invoice</th></tr>' +
+          '<tr><th>Item</th><th>USD</th></tr></thead>' +
+          '<tbody><tr><th rowspan="0">A-01</th><td>Tea</td><td>12</td></tr>' +
+          '<tr><td>Coffee</td><td>8</td></tr></tbody>' +
+          '<tfoot><tr><th colspan="2">Total</th><td>20</td></tr></tfoot></table>'}
       </AppMarkdown>
     </MarkdownHostProvider>
   )
-  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
-  expect(exportTableAsExcel).toHaveBeenCalledWith([['Name'], ['[Docs](https://example.com/Docs)']])
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'common.export.excel' }))
+  expect(exportTableAsExcel).toHaveBeenCalledWith([
+    ['Order', 'Invoice', ''],
+    ['', 'Item', 'USD'],
+    ['A-01', 'Tea', '12'],
+    ['', 'Coffee', '8'],
+    ['Total', '', '20']
+  ])
+})
+
+it('preserves labelled links whose label matches the URL path segment', async () => {
+  const resolveFavicon = vi
+    .spyOn(faviconService, 'resolve')
+    .mockResolvedValueOnce('https://icon.horse/icon/example.com')
+  try {
+    const user = userEvent.setup()
+    const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+    const { container } = render(
+      <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+        <AppMarkdown>
+          {
+            '<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td><a href="https://example.com/Docs">Docs</a></td></tr></tbody></table>'
+          }
+        </AppMarkdown>
+      </MarkdownHostProvider>
+    )
+    await waitFor(() => expect(container.querySelector('.markdown-link-favicon img')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+    expect(exportTableAsExcel).toHaveBeenCalledWith([['Name'], ['[Docs](https://example.com/Docs)']])
+  } finally {
+    resolveFavicon.mockRestore()
+  }
 })
 
 it('preserves alignment and escaped pipes in later rows when streaming finishes', () => {
@@ -145,4 +178,34 @@ it('preserves alignment and escaped pipes in later rows when streaming finishes'
   view.rerender(<AppMarkdown>{source}</AppMarkdown>)
   expect(screen.getAllByRole('row').at(-1)).toBe(row)
   expect(screen.getAllByRole('columnheader')).toHaveLength(2)
+})
+
+it.each([383, 384])('exports the trailing amount after a row span with a final span of %i', async (span) => {
+  const user = userEvent.setup()
+  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+  const cells = '<td rowspan="2" colspan="1000">Item</td>'.repeat(16)
+  const first = `${cells}<td rowspan="2" colspan="${span}">Total</td>`
+  render(
+    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+      <AppMarkdown>{`<table><tbody><tr>${first}</tr><tr><td>42</td></tr></tbody></table>`}</AppMarkdown>
+    </MarkdownHostProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+  const [labels, amounts] = exportTableAsExcel.mock.calls[0][0]
+  expect(labels).toHaveLength(span === 383 ? 16383 : 17)
+  expect(amounts).toHaveLength(span === 383 ? 16384 : 1)
+  expect(amounts.at(-1)).toBe('42')
+})
+
+it('keeps the final amount when column spans would push it beyond XFD', async () => {
+  const user = userEvent.setup()
+  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+  const cells = '<td colspan="1000">Item</td>'.repeat(16)
+  render(
+    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+      <AppMarkdown>{`<table><tr>${cells}<td colspan="384">Total</td><td>42</td></tr></table>`}</AppMarkdown>
+    </MarkdownHostProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+  expect(exportTableAsExcel).toHaveBeenCalledWith([[...Array(16).fill('Item'), 'Total', '42']])
 })

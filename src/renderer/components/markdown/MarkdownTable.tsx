@@ -22,6 +22,7 @@ function cellText(node: Node): string {
   if (node.nodeType === 3) return node.textContent ?? ''
   if (node.nodeType !== 1) return ''
   const element = node as Element
+  if (element.classList.contains('markdown-link-favicon')) return ''
   const tag = element.tagName
   if (tag === 'BR') return '\n'
   if (tag === 'IMG') {
@@ -42,12 +43,35 @@ function cellText(node: Node): string {
   return text
 }
 
-function extractTableDataFromElement(table: HTMLTableElement) {
-  const headers = Array.from(table.querySelectorAll('thead th, thead td')).map((cell) => cellText(cell).trim())
-  const rows = Array.from(table.querySelectorAll('tbody tr')).map((row) =>
-    Array.from(row.querySelectorAll('th, td')).map((cell) => cellText(cell).trim())
-  )
-  return { headers, rows }
+const MAX_EXCEL_COLUMNS = 16384
+
+function extractTableDataFromElement(table: HTMLTableElement): string[][] {
+  const occupiedUntil: number[] = []
+  const rows = Array.from(table.rows)
+  if (rows.some((row) => row.cells.length > MAX_EXCEL_COLUMNS)) return []
+
+  const data: string[][] = []
+  for (const row of rows) {
+    const index = row.sectionRowIndex
+    // Row spans stop at the section boundary, including rowspan="0" (all remaining rows).
+    if (index === 0) occupiedUntil.length = 0
+
+    const values: string[] = []
+    for (const cell of row.cells) {
+      while (occupiedUntil[values.length] > index) values.push('')
+      // If span padding would push data past XFD, export the whole table in source order.
+      if (values.length + cell.colSpan > MAX_EXCEL_COLUMNS) {
+        return rows.map((sourceRow) => Array.from(sourceRow.cells, (sourceCell) => cellText(sourceCell).trim()))
+      }
+      const end = cell.rowSpan === 0 ? Infinity : index + cell.rowSpan
+      for (let offset = 0; offset < cell.colSpan; offset++) {
+        occupiedUntil[values.length] = end
+        values.push(offset === 0 ? cellText(cell).trim() : '')
+      }
+    }
+    data.push(values)
+  }
+  return data
 }
 
 /**
@@ -91,8 +115,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       return
     }
 
-    const { headers, rows } = extractTableDataFromElement(tableRef.current)
-    const data = headers.length > 0 ? [headers, ...rows] : rows
+    const data = extractTableDataFromElement(tableRef.current)
 
     if (data.length === 0) {
       actions?.notifyError?.(t('message.error.table.invalid'))
