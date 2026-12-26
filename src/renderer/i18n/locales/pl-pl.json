@@ -7715,6 +7715,7 @@
   "settings.tool.websearch.provider_description.fetch": "Wbudowany dostawca pobierania adresów URL. Pobiera zawartość strony internetowej z adresu URL w celu wzbogacenia wyników wyszukiwania.",
   "settings.tool.websearch.provider_description.firecrawl": "Usługa indeksowania i wyszukiwania Firecrawl, zoptymalizowana pod kątem konwertowania stron internetowych na format Markdown.",
   "settings.tool.websearch.provider_description.jina": "Interfejsy API wyszukiwania i czytania Jina Reader do pobierania czystej zawartości stron internetowych.",
+  "settings.tool.websearch.provider_description.olostep": "Interfejsy API wyszukiwania i scrapingu Olostep dla agentów AI, zwracające uszeregowane wyniki wyszukiwania i zawartość stron w formacie Markdown.",
   "settings.tool.websearch.provider_description.parallel": "Interfejs API wyszukiwania w sieci dla agentów AI, zwracający uszeregowane linki i zwięzłe fragmenty.",
   "settings.tool.websearch.provider_description.querit": "Interfejsy API wyszukiwania i zawartości Querit dla aplikacji AI, pobierające wyniki wyszukiwania i zawartość stron.",
   "settings.tool.websearch.provider_description.searchapi": "Interfejs API wyszukiwania w czasie rzeczywistym SearchApi, zwracający wyniki Google w postaci ustrukturyzowanego JSON.",

@@ -7603,6 +7603,7 @@
   "settings.tool.websearch.provider_description.fetch": "내장 URL 가져오기 제공자입니다. URL에서 웹 페이지 콘텐츠를 가져와 검색 결과를 보완합니다.",
   "settings.tool.websearch.provider_description.firecrawl": "웹사이트를 Markdown으로 변환하는 데 최적화된 Firecrawl 크롤러 및 검색 서비스입니다.",
   "settings.tool.websearch.provider_description.jina": "정제된 웹 콘텐츠를 가져오는 Jina Reader 검색 및 읽기 API입니다.",
+  "settings.tool.websearch.provider_description.olostep": "순위가 매겨진 웹 결과와 Markdown 페이지 콘텐츠를 반환하는 AI 에이전트용 Olostep 검색 및 스크래핑 API입니다.",
   "settings.tool.websearch.provider_description.parallel": "순위가 매겨진 링크와 토큰당 정보 밀도가 높은 발췌문을 반환하는 AI 에이전트용 웹 검색 API입니다.",
   "settings.tool.websearch.provider_description.querit": "웹 결과와 페이지 콘텐츠를 가져오는 AI 앱용 Querit 검색 및 콘텐츠 API입니다.",
   "settings.tool.websearch.provider_description.searchapi": "Google 결과를 구조화된 JSON으로 반환하는 SearchApi 실시간 검색 API입니다.",

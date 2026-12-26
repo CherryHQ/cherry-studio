@@ -70,6 +70,10 @@ export const WEB_SEARCH_PROVIDER_CATALOG: Readonly<Record<RemoteProviderId, WebS
         defaultApiHost: 'https://serpapi.com/search'
       })
     ]),
-    serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')])
+    serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')]),
+    olostep: provider('olostep', 'Olostep', [
+      capability('searchKeywords', 'required', 'https://api.olostep.com'),
+      capability('fetchUrls', 'required', 'https://api.olostep.com')
+    ])
   }
 )

@@ -142,7 +142,8 @@ const DESKTOP_REMOTE_CAPABILITIES: Record<RemoteProviderId, readonly WebSearchCa
   desearch: ['searchKeywords'],
   searchapi: ['searchKeywords'],
   serpapi: ['searchKeywords'],
-  serpkite: ['searchKeywords']
+  serpkite: ['searchKeywords'],
+  olostep: ['searchKeywords', 'fetchUrls']
 }
 
 const remotePresets = Object.fromEntries(
