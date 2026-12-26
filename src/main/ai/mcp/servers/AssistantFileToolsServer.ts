@@ -93,14 +93,18 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
         ctx.mcpReq.signal,
         async () => {
           const signal = ctx.mcpReq.signal
-          const live = await liveCoordinatedAttachments(context.sessionId, { reference: input.filename, read: true })
+          const live = await liveCoordinatedAttachments(context.sessionId, {
+            reference: input.filename,
+            access: 'read'
+          })
           let attachments = live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId))
           const selected = live?.find(({ handle }) => handle === input.filename)
           if (managed && !selected) {
             // readFile only opens exact handles. A name match supplies its retry suggestion.
             const hints = await liveCoordinatedAttachments(context.sessionId, {
               reference: input.filename,
-              allowDisplayName: 'hint'
+              allowDisplayName: 'hint',
+              access: 'read'
             })
             if (!hints?.length || hints[0].handle === input.filename) throw new Error('Attachment is unavailable')
             attachments = hints
@@ -112,7 +116,10 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
             : await readFile(input, { attachments }, signal)
           if (selected?.upload) await selected.upload.assertCurrent()
           else if (selected) {
-            const current = await liveCoordinatedAttachments(context.sessionId, { reference: selected.handle })
+            const current = await liveCoordinatedAttachments(context.sessionId, {
+              reference: selected.handle,
+              access: 'read'
+            })
             if (!current?.some((ref) => ref.fileEntryId === selected.fileEntryId))
               throw new Error('Attachment is unavailable')
           }
@@ -137,11 +144,12 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
           const signal = ctx.mcpReq.signal
           const live = await liveCoordinatedAttachments(context.sessionId, {
             reference: input.filename,
-            allowDisplayName: 'resolve'
+            allowDisplayName: 'resolve',
+            access: 'save'
           })
           const selected = live && resolveAttachment(live, input.filename)
           const assertSource = async ({ fileEntryId, handle }: FileAttachmentRef) => {
-            const current = await liveCoordinatedAttachments(context.sessionId, { reference: handle })
+            const current = await liveCoordinatedAttachments(context.sessionId, { reference: handle, access: 'save' })
             if (!current?.some((ref) => ref.fileEntryId === fileEntryId)) throw new Error('Attachment is unavailable')
           }
           if (selected?.readCurrent) {

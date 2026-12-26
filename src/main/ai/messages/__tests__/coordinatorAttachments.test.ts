@@ -49,11 +49,14 @@ import { registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
 import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
+import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { agentChatContextProvider } from '@main/ai/streamManager/context/AgentChatContextProvider'
 import { BaseService } from '@main/core/lifecycle'
 import { FileManager } from '@main/services/file/FileManager'
 import { MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
 import * as fileUtils from '@main/utils/file'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { CherryMessagePart, FileUIPart, TextUIPart } from '@shared/data/types/message'
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -284,6 +287,55 @@ describe('coordinator attachment delivery', () => {
     await expect(pending).rejects.toThrow()
     expect(describeDispatchWork(origin, args).identity).not.toBe(approved.identity)
     expect(db.db.select().from(assistantWorkTable).all()).toEqual([])
+  })
+
+  it('rechecks the selected driver and current file tools when claiming an attached delivery', async () => {
+    const model = seedCoordinatorTargetModel(db.db)
+    db.db.update(agentTable).set({ model }).where(eq(agentTable.id, 'worker-agent')).run()
+    db.db.update(agentSessionTable).set({ model }).where(eq(agentSessionTable.id, targetId)).run()
+    const origin = host.next('review')
+    const file = await managed('quote', 'work-453')
+    setSource(origin, [file], [readCherryMeta(file)!.fileEntryId!])
+    const args = { target_session_id: targetId, message: 'Review', attachments: ['f1'] }
+    const driver = new PiDurableRuntimeDriver()
+    const unsupported = {
+      type: driver.type,
+      validateSession: async () => {},
+      connect: async () => {
+        throw new Error('unexpected connection')
+      }
+    }
+    const unavailable = 'cannot read the selected attachments'
+    runtimeDriverRegistry.register(unsupported)
+    await expect(dispatchWork(origin, args)).rejects.toThrow(unavailable)
+    expect(host.kick).not.toHaveBeenCalled()
+    runtimeDriverRegistry.register(driver)
+    const accepted = await dispatchWork(origin, args)
+    expect(accepted.sessionId).toBe(targetId)
+    const delivery = messages.getSessionMessage(targetId, accepted.deliveryId)
+    const validated = await agentChatContextProvider.validateDispatch({
+      trigger: 'submit-message',
+      topicId: buildAgentSessionTopicId(targetId),
+      userMessageParts: delivery.data.parts ?? [],
+      headless: true,
+      agentDeliveryMessage: delivery
+    })
+    const persist = () => db.db.transaction((tx) => agentChatContextProvider.persistDispatchTx(tx, validated))
+    runtimeDriverRegistry.register(unsupported)
+    expect(persist).toThrow(unavailable)
+    runtimeDriverRegistry.register(driver)
+    db.db
+      .update(agentTable)
+      .set({ disabledTools: ['mcp__files__*'] })
+      .where(eq(agentTable.id, 'worker-agent'))
+      .run()
+    expect(persist).toThrow(unavailable)
+    db.db
+      .update(agentTable)
+      .set({ disabledTools: ['mcp__files__to_markdown'] })
+      .where(eq(agentTable.id, 'worker-agent'))
+      .run()
+    expect(persist().userMessage.id).toBe(accepted.deliveryId)
   })
 
   it('needs a mounted and enabled reader before accepting an attached file for a custom Pi agent', async () => {
@@ -641,6 +693,15 @@ describe('coordinator attachment delivery', () => {
     expect(() => accept(turn, prepared)).toThrow()
     expect(deliveryCount()).toBe(before)
   })
+  function removeAttachmentRef(sourceId: string, fileEntryId: string) {
+    const refs = agentSessionMessageFileRefTable
+    const removed = db.db
+      .delete(refs)
+      .where(and(eq(refs.sourceId, sourceId), eq(refs.fileEntryId, fileEntryId)))
+      .run()
+    expect(removed.changes).toBe(1)
+  }
+
   function claim(deliveryId: string, parts: CherryMessagePart[] = []) {
     const turnRef = randomUUID()
     insertAgentSessionMessages(db.db, {
@@ -685,6 +746,7 @@ describe('coordinator attachment delivery', () => {
       expect((await call(physical)).isError).toBe(true)
       expect((await scoped(physical)).isError).toBeFalsy()
       expect(await scoped(impostor)).toMatchObject({ isError: true, content: [{ text: 'Attachment is unavailable' }] })
+      removeAttachmentRef(turn.sourceRef, selectedId)
       const converted = await scoped(handle)
       expect(converted.isError).toBeFalsy()
       const content = converted.content
@@ -701,7 +763,7 @@ describe('coordinator attachment delivery', () => {
   })
 
   it.each(['managed', 'workspace'] as const)(
-    'rechecks the original %s source through the project and returns only the child result',
+    'applies the %s handoff rules through the project and returns only the child result',
     async (kind) => {
       pa.enableProject({ workspaceId: 'target' })
       const wording = 'Check the figures.'
@@ -754,6 +816,7 @@ describe('coordinator attachment delivery', () => {
       for (const invalid of ['f2', omitted]) {
         await expect(dispatchWork(start, { message: wording, attachments: [invalid] })).rejects.toThrow()
       }
+      if (originalId) removeAttachmentRef(global.sourceRef, originalId)
       const child = await dispatchWork(start, { message: wording, attachments: [handle] })
       expect(await dispatchWork(start, { message: wording, attachments: ['f1'] })).toEqual(child)
       targetId = child.sessionId
@@ -769,7 +832,13 @@ describe('coordinator attachment delivery', () => {
       expect(await current()).toMatchObject({
         data: Buffer.from(originalId ? 'uploaded numbers' : 'changed numbers').toString('base64')
       })
-      setSource(global, [{ type: 'text', text: 'Attachment removed' }])
+      if (originalId) {
+        removeAttachmentRef(assignment.deliveryId, originalId)
+        expect(await current()).toMatchObject({ data: Buffer.from('uploaded numbers').toString('base64') })
+        removeAttachmentRef(child.deliveryId, originalId)
+      } else {
+        setSource(global, [{ type: 'text', text: 'Attachment removed' }])
+      }
       expect(await current()).toBeUndefined()
       await writeFile(resultPath, 'only the verified bytes')
       const artifacts = await registerCoordinatorArtifacts(
@@ -889,6 +958,12 @@ describe('coordinator attachment delivery', () => {
 
       setSource(global, [{ type: 'text', text: 'Attachment removed' }])
       expect(await readFile(files.getPhysicalPath(fileId), 'utf8')).toBe(contents)
+      removeAttachmentRef(assignment.deliveryId, fileId)
+      const read = await runWithCoordinatorToolScope(
+        { sessionId: targetId, deliveryId: revision.deliveryId, isCurrent: () => true },
+        () => client.callTool({ name: 'read_file', arguments: { filename: handle } })
+      )
+      expect(read.content).toEqual([{ type: 'text', text: contents }])
       expect((await copy(revision.deliveryId, 'project-revoked.csv')).isError).toBe(true)
       await expect(readFile(path.join(target, 'project-revoked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
     } finally {
@@ -1389,13 +1464,95 @@ describe('coordinator attachment delivery', () => {
       }
       expect(await markdown(revision.deliveryId, selectedHandle)).toContain('selected quote')
 
-      setSource(first, [{ type: 'text', text: 'The selected quote was removed.' }])
-      expect(await readFile(files.getPhysicalPath(selectedId), 'utf8')).toBe(contents)
-      expect((await read(revision.deliveryId, selectedHandle)).isError).toBe(true)
+      removeAttachmentRef(first.sourceRef, selectedId)
+      expect((await read(revision.deliveryId, selectedHandle)).content).toEqual([{ type: 'text', text: contents }])
+      expect(await markdown(revision.deliveryId, selectedHandle)).toContain('selected quote')
       expect((await copy(revision.deliveryId, selectedHandle, 'revoked.csv')).isError).toBe(true)
       await expect(readFile(path.join(target, 'revoked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+      removeAttachmentRef(original.deliveryId, selectedId)
+      expect(await readFile(files.getPhysicalPath(selectedId), 'utf8')).toBe(contents)
+      expect((await read(revision.deliveryId, selectedHandle)).isError).toBe(true)
       expect((await scoped(revision.deliveryId, 'to_markdown', { path: selectedHandle })).isError).toBe(true)
       expect(await markdown(revision.deliveryId, 'first.csv')).toContain('selected quote')
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('limits ordinary session revisions to exact handles handed to the same work on this branch', async () => {
+    const model = seedCoordinatorTargetModel(db.db)
+    db.db.update(agentTable).set({ model }).where(eq(agentTable.id, 'worker-agent')).run()
+    const privateFile = await managed('quote', 'ordinary')
+    const selected = await managed('quote', 'name,total\nfirst,453\n')
+    const newer = await managed('quote', 'revised,675')
+    const selectedId = readCherryMeta(selected)!.fileEntryId!
+    const handle = createAssistantFileAttachmentHandle(selectedId)
+    const newerId = readCherryMeta(newer)!.fileEntryId!
+    const privateId = readCherryMeta(privateFile)!.fileEntryId!
+    const anchor = messages.saveMessage({
+      sessionId: targetId,
+      message: { role: 'user', status: 'success', data: { parts: [privateFile] } }
+    })
+    const first = host.next('ordinary-first')
+    setSource(first, [selected], [selectedId])
+    const original = await dispatchWork(first, {
+      target_session_id: targetId,
+      message: 'Check totals',
+      attachments: ['f1']
+    })
+    const turn = claim(original.deliveryId, [{ type: 'text', text: 'Checked.' }])
+    messages.finalizeSessionDelivery({
+      requestSessionId: targetId,
+      requestMessageId: original.deliveryId,
+      assistantMessageId: turn,
+      outcome: 'success'
+    })
+    expect(listAgentSessionAttachments(targetId).map((file) => file.fileEntryId)).toEqual([privateId])
+    const second = host.next('ordinary-next')
+    setSource(second, [newer], [newerId])
+    const revision = await dispatchWork(second, {
+      message: 'Compare the two quotes',
+      workRef: original.workRef,
+      expectedRevision: 1,
+      attachments: ['f1']
+    })
+    expect(revision).toMatchObject({ sessionId: targetId, revision: 2 })
+    claim(revision.deliveryId)
+    const agentDataPath = path.join(root, 'agent')
+    await mkdir(agentDataPath)
+    const client = await connectMcpTestClient(() => {
+      const server = createTestFileServer({ sessionId: targetId, workspacePath: target, workspaceType: 'user' })
+      registerDocumentTools(server, { sessionId: targetId, workspacePath: target, agentDataPath })
+      return server
+    })
+    const call = (name: string, args: Record<string, string>) =>
+      runWithCoordinatorToolScope({ sessionId: targetId, deliveryId: revision.deliveryId, isCurrent: () => true }, () =>
+        client.callTool({ name, arguments: args })
+      )
+    const read = (filename: string) => call('read_file', { filename })
+    try {
+      expect((await read(handle)).content).toEqual([{ type: 'text', text: 'name,total\nfirst,453\n' }])
+      expect((await read(createAssistantFileAttachmentHandle(newerId))).content).toEqual([
+        { type: 'text', text: 'revised,675' }
+      ])
+      expect((await read(createAssistantFileAttachmentHandle(privateId))).isError).toBe(true)
+      expect(JSON.stringify(await read('quote.csv'))).not.toContain(handle)
+      expect((await call('to_markdown', { path: handle })).isError).toBeFalsy()
+      expect((await call('to_markdown', { path: files.getPhysicalPath(selectedId) })).isError).toBe(true)
+      expect((await call('save_attachment', { filename: handle, output_path: 'old.csv' })).isError).toBe(true)
+      await expect(readFile(path.join(target, 'old.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+      removeAttachmentRef(first.sourceRef, selectedId)
+      expect((await read(handle)).content).toEqual([{ type: 'text', text: 'name,total\nfirst,453\n' }])
+      await files.batchTrash([selectedId])
+      expect((await read(handle)).isError).toBe(true)
+      await files.batchRestore([selectedId])
+      expect((await read(handle)).content).toEqual([{ type: 'text', text: 'name,total\nfirst,453\n' }])
+      db.db
+        .update(agentSessionMessageTable)
+        .set({ parentId: anchor.id })
+        .where(eq(agentSessionMessageTable.id, revision.deliveryId))
+        .run()
+      expect((await read(handle)).isError).toBe(true)
     } finally {
       await client.close()
     }

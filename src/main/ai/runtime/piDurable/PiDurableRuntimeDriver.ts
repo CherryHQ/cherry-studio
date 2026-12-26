@@ -40,6 +40,7 @@ import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import { requireScheduleRoot } from './managedScheduleRoot'
 import { piCommandCapabilities } from './piCommandCatalog'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
+import { canReadPiDelegatedAttachments } from './piMcpExtension'
 import { recoverDurableFollowups } from './recoverDurableReplies'
 
 const logger = loggerService.withContext('PiDurableRuntimeDriver')
@@ -109,6 +110,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = 'pi-durable'
   readonly supportsShellTaskContinuation = true
   readonly commands = piCommandCapabilities
+  readonly canReadDelegatedAttachments = canReadPiDelegatedAttachments
   private readonly backends = new Map<string, Slot>()
   private readonly activeCompactionFiles = new Set<string>()
   private readonly protectedCompactionFiles = new Set<string>()

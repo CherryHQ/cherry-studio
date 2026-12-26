@@ -197,14 +197,19 @@ export function authorizedMaterialWorkTx(tx: DbOrTx, requestId: string): Assista
   }
 }
 
-/** Only an unbroken chain of revisions delivered to this private worker can inherit uploaded materials. */
-export function historicalMaterialWorksTx(tx: DbOrTx, sessionId: string, deliveryId: string): AssistantWorkRow[] {
+/** Ordinary sessions inherit only exact reads along this work's uninterrupted revision chain. */
+export function historicalMaterialWorksTx(
+  tx: DbOrTx,
+  sessionId: string,
+  deliveryId: string,
+  { exactRead }: { exactRead: boolean }
+): AssistantWorkRow[] {
   const current = assistantWorkService.byDeliveryTx(tx, deliveryId)
   if (
     !current ||
     current.sessionId !== sessionId ||
     current.revision === 1 ||
-    assistantWorkService.targetTx(tx, sessionId)?.purpose !== 'worker' ||
+    (!exactRead && assistantWorkService.targetTx(tx, sessionId)?.purpose !== 'worker') ||
     !assistantWorkService.isPublicTx(tx, current)
   )
     return []

@@ -15,6 +15,7 @@ import { agentSessionMessageService as messageService } from '@data/services/Age
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
+import { canReadPiDelegatedAttachments } from '@main/ai/runtime/piDurable/piMcpExtension'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
 export function seedCoordinatorTargetModel(db: DbType) {
@@ -92,6 +93,7 @@ export function seedCoordinatorTurn(db: DbType, workspaceId?: string) {
   if (!runtimeDriverRegistry.getAgentSessionDriver('pi-durable'))
     runtimeDriverRegistry.register({
       type: 'pi-durable',
+      canReadDelegatedAttachments: canReadPiDelegatedAttachments,
       validateSession: async () => {},
       connect: async () => {
         throw new Error('unexpected runtime connection')

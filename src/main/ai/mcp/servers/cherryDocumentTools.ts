@@ -91,13 +91,13 @@ async function resolveDocumentSource(
   coordinated: boolean
 ): Promise<{ source: FileAttachment; selectedPath?: string; handle?: string; assertUpload?: () => Promise<void> }> {
   if (coordinated && isAssistantFileAttachmentHandle(sourcePath)) {
-    const attachments = await liveCoordinatedAttachments(context.sessionId, { reference: sourcePath, read: true })
+    const attachments = await liveCoordinatedAttachments(context.sessionId, { reference: sourcePath, access: 'read' })
     const selected = attachments?.find(({ handle }) => handle === sourcePath)
     if (!selected) throw new Error('Attachment is unavailable')
     if (selected.upload)
       return { source: await selected.upload.readDocument(), assertUpload: selected.upload.assertCurrent }
     const selectedPath = application.get('FileManager').getPhysicalPath(selected.fileEntryId)
-    const source = await readLiveCoordinatorMaterial(context.sessionId, selectedPath)
+    const source = await readLiveCoordinatorMaterial(context.sessionId, selectedPath, selected.handle)
     if (!source) throw new Error('Attachment is unavailable')
     return { source, selectedPath, handle: selected.handle }
   }
@@ -116,7 +116,10 @@ async function resolveDocumentSource(
 }
 
 async function assertDocumentMaterial(sessionId: string, selectedPath: string, handle?: string) {
-  const entries = await liveCoordinatedAttachments(sessionId, handle ? { reference: handle } : undefined)
+  const entries = await liveCoordinatedAttachments(
+    sessionId,
+    handle ? { reference: handle, access: 'read' } : undefined
+  )
   const files = application.get('FileManager')
   if (!entries?.some(({ fileEntryId }) => files.getPhysicalPath(fileEntryId) === selectedPath))
     throw new Error('Attachment is unavailable')

@@ -513,6 +513,8 @@ export interface RuntimeCommandContext {
 export interface AgentSessionRuntimeDriver {
   readonly supportsShellTaskContinuation?: boolean
   readonly type: string
+  /** Rechecked at admission and claim with the session's effective settings. Unsupported by default. */
+  canReadDelegatedAttachments?(sessionId: string, agent: AgentEntity): boolean
   commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
   readGoalStatus?(context: AgentSessionContextRow): Promise<AgentGoalStatus | null>
   /** Local CLI runtimes key execution identity by agent rather than by a spawned process. */
