@@ -34,6 +34,7 @@ import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../repl
 import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/errorAttribution'
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
+import { anthropicThinkingRetry } from './anthropicThinkingRetry'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
 import { chatBodyRetry } from './chatBodyRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
@@ -203,6 +204,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const autoToolChoiceEligible = new WeakSet<LanguageModel>()
   const requestRepairs = options.requestRepairRetries
     ? [
+        anthropicThinkingRetry,
         chatBodyRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
         ...(repairPrimary || (options.retryPolicy.enabled && fallbackResolvers.length > 0)

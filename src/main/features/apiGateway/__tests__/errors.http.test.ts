@@ -40,6 +40,23 @@ it('reports a status-only 413 as request_too_large to Anthropic streaming client
   })
 })
 
+it.each([
+  ['', 'The request is invalid.', 'The request is invalid. The gateway returned no error details.'],
+  ['   ', 'Bad Request', 'Bad Request The gateway returned no error details.'],
+  ['[{"message":"Unsupported field"}]', 'Bad Request', 'Bad Request'],
+  ['"Unsupported field"', 'Bad Request', 'Bad Request']
+])('diagnoses an empty 400 only for blank upstream bodies (%j)', (responseBody, message, expected) => {
+  const upstream = new APICallError({
+    message,
+    statusCode: 400,
+    requestBodyValues: {},
+    url: 'https://gateway.invalid/v1/messages',
+    responseBody
+  })
+  const frame = buildStreamErrorFrame('anthropic', internalGatewayError(upstream, serializeError(upstream)))
+  expect(JSON.parse(frame.split('data: ')[1]).error.message).toBe(expected)
+})
+
 const timeoutMessage = 'Upstream request timed out'
 const abortMessage = 'Upstream stream aborted'
 const genericMessage = 'Internal server error'

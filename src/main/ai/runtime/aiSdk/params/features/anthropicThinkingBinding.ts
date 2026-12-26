@@ -1,9 +1,11 @@
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
-import { hasAnthropicThinkingCredential } from '@main/ai/messages/anthropicThinking'
+import { hasSignedAnthropicThinking } from '@main/ai/messages/anthropicThinking'
 
+import { observeThinkingRejection } from '../../retry/anthropicThinkingRetry'
 import type { RequestFeature } from '../feature'
+import { isBedrockClaudeModel } from './bedrockAnthropicCache'
 
 const preservedThinkingModel = /^claude-(?:(?:opus|sonnet|haiku)-5-5|(?:fable|mythos)-5-[12])(?:-\d{8})?$/
 
@@ -16,14 +18,7 @@ const middleware: LanguageModelMiddleware = {
       if (thinking === null || typeof thinking !== 'object' || Array.isArray(thinking)) return params
       if (thinking.type !== 'adaptive' || thinking.blockBinding !== undefined) return params
     }
-    const replaysThinking = params.prompt.some(
-      (message) =>
-        message.role === 'assistant' &&
-        message.content.some(
-          (part) => part.type === 'reasoning' && hasAnthropicThinkingCredential(part.providerOptions)
-        )
-    )
-    if (!replaysThinking || anthropic?.sendReasoning === false) return params
+    if (anthropic?.sendReasoning === false || !params.prompt.some(hasSignedAnthropicThinking)) return params
     return {
       ...params,
       providerOptions: {
@@ -37,30 +32,31 @@ const middleware: LanguageModelMiddleware = {
   }
 }
 
-const plugin = definePlugin({
-  name: 'anthropic-thinking-binding',
-  enforce: 'pre',
-  configureContext: (context) => {
-    context.middlewares ??= []
-    context.middlewares.push(middleware)
-  }
-})
-
 export const anthropicThinkingBindingFeature: RequestFeature = {
-  name: plugin.name,
-  applies: ({ request, sdkConfig }) => {
-    if (
-      request.contextOwner === 'caller' ||
-      sdkConfig.providerId !== 'anthropic' ||
-      !preservedThinkingModel.test(sdkConfig.modelId)
-    )
-      return false
-    const settings = sdkConfig.providerSettings
-    return (
-      'baseURL' in settings &&
-      typeof settings.baseURL === 'string' &&
-      URL.parse(settings.baseURL)?.origin === 'https://api.anthropic.com'
-    )
-  },
-  contributeModelAdapters: () => [plugin]
+  name: 'anthropic-thinking-binding',
+  applies: ({ request, sdkConfig, model }) =>
+    request.contextOwner !== 'caller' &&
+    ((sdkConfig.providerId === 'bedrock' && isBedrockClaudeModel(model)) ||
+      (sdkConfig.providerId === 'anthropic' && preservedThinkingModel.test(sdkConfig.modelId))),
+  contributeModelAdapters: ({ sdkConfig }) => {
+    let adapter: LanguageModelMiddleware
+    if (sdkConfig.providerId === 'bedrock') {
+      adapter = observeThinkingRejection('bedrock')
+    } else {
+      const settings = sdkConfig.providerSettings
+      const baseURL = 'baseURL' in settings ? settings.baseURL : undefined
+      const url = typeof baseURL === 'string' ? URL.parse(baseURL) : null
+      if (!url) return []
+      adapter = url.origin === 'https://api.anthropic.com' ? middleware : observeThinkingRejection('anthropic')
+    }
+    const plugin = definePlugin({
+      name: 'anthropic-thinking-binding',
+      enforce: 'pre',
+      configureContext: (context) => {
+        context.middlewares ??= []
+        context.middlewares.push(adapter)
+      }
+    })
+    return [plugin]
+  }
 }

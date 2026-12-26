@@ -199,7 +199,10 @@ Anthropic adapter opts into `drop_block` when a supported model in adaptive
 thinking mode receives historical signed or redacted thinking. The SDK adds
 the beta header. Claude evaluates each signature and discards failing blocks.
 An explicit binding policy takes precedence. Compatible endpoints keep their
-existing request options.
+existing request options and send the original thinking first. For the same
+supported models, [request repair](model-retry.md#request-repair) can recover
+from an explicit signature rejection. Caller-managed requests and gateways
+with their own adapters keep their replay policies.
 
 Completed signed and redacted thinking remains available for replay even
 when the display text is empty. When in-flight compaction or its sliding

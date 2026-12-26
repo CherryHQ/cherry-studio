@@ -47,6 +47,19 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
+On compatible Anthropic Messages endpoints, a pre-stream HTTP 400 that
+explicitly rejects a thinking signature or its conversation binding allows
+one repair within the attempt budget. The Anthropic adapter retries on the
+same model without signed or redacted thinking from before the latest user
+message. Tool steps in the current turn retain their thinking. The repair
+requires removable history and applies only to this call.
+
+For Claude on Amazon Bedrock, a missing thinking signature in an HTTP 400
+allows one retry. Only earlier reasoning without a Bedrock signature or
+redacted data is removed. A signature from another provider cannot supply
+the Bedrock signature. Accepted calls and the current tool chain keep their
+original reasoning.
+
 When a Chat Completions request includes function tools and a non-empty
 `reasoning_effort` other than `none`, some relays reject the combination with
 HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
