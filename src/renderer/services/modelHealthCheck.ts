@@ -1,3 +1,6 @@
+import { t } from 'i18next'
+
+import { getHttpMessageLabelKey } from '@renderer/i18n/label'
 import { ipcApi } from '@renderer/ipc'
 import type { SerializedError } from '@renderer/types/error'
 import { providerErrorText } from '@renderer/utils/error'
@@ -11,6 +14,8 @@ export function healthCheckErrorToDisplayString(error: SerializedError | string 
   // HTTP statusText ("Forbidden") whenever the body misses the SDK's error schema.
   const message = providerErrorText(error).trim()
   if (message) return message
+  // An opaque provider failure (`429 null`) has no usable detail, but the status still says what happened.
+  if (typeof error.statusCode === 'number') return t(getHttpMessageLabelKey(String(error.statusCode)))
   return error.name?.trim() ?? ''
 }
 
