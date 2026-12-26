@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Alert, Button, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -70,6 +70,7 @@ import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { formatErrorMessage } from '@renderer/utils/error'
 import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { cn } from '@renderer/utils/style'
@@ -368,6 +369,7 @@ const AgentChat = ({
   })
   const {
     hasOlder: runtimeHasOlder,
+    historyError: runtimeHistoryError,
     isLoading: runtimeIsLoading,
     loadOlder: runtimeLoadOlder,
     sessionId: runtimeSessionId,
@@ -383,6 +385,7 @@ const AgentChat = ({
   const isEmptyConversation = Boolean(
     sessionSnapshot &&
     sessionMessagesEnabled &&
+    !runtime.historyError &&
     !runtime.isLoading &&
     !runtime.isPending &&
     !runtime.hasOlder &&
@@ -613,10 +616,9 @@ const AgentChat = ({
     if (runtimeIsLoading) return
 
     if (!targetLoaded && !locateToEnd && runtimeHasOlder) {
-      const requestKey = `${runtimeSessionId}:${locateMessageId}:${runtimeUiMessages.length}`
-      if (locateLoadRequestRef.current !== requestKey) {
+      const requestKey = `${runtimeSessionId}:${locateMessageId}:${runtimeUiMessages.length}:${runtimeHistoryError ? 'error' : 'ok'}`
+      if (locateLoadRequestRef.current !== requestKey && runtimeLoadOlder?.() !== false) {
         locateLoadRequestRef.current = requestKey
-        runtimeLoadOlder?.()
       }
       return
     }
@@ -632,6 +634,7 @@ const AgentChat = ({
     locateToEnd,
     onLocateMessageHandled,
     runtimeHasOlder,
+    runtimeHistoryError,
     runtimeIsLoading,
     runtimeLoadOlder,
     runtimeSessionId,
@@ -1215,6 +1218,23 @@ const AgentChatSessionCenter = ({
               : undefined
           }
           title={homeWelcomeText ?? ''}
+        />
+      )}
+      {runtime.historyError && (
+        <Alert
+          type="error"
+          showIcon
+          message={t('common.error')}
+          description={formatErrorMessage(runtime.historyError)}
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={runtime.isLoading}
+              onClick={() => void runtime.retryHistory()}>
+              {t('common.retry')}
+            </Button>
+          }
         />
       )}
       {messageList}

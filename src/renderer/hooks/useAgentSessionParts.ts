@@ -24,6 +24,7 @@ import {
 } from '@renderer/data/hooks/useDataApi'
 import type { MessageListSelectAllPagination } from '@renderer/types/message'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY, type AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import { DataApiError } from '@shared/data/api/errors'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -178,6 +179,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     hasNext,
     loadNext,
     mutate,
+    reset,
     refresh: refreshPages
   } = useAgentSessionHistoryQuery(sessionId, {
     enabled,
@@ -198,9 +200,15 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   const setActiveBranch = useCallback(
     async (messageId: string) => {
       await selectBranchTrigger({ params: { sessionId }, body: { messageId } })
-      await mutate()
+      stopLoadAll()
+      if (error || loadAllRequested) {
+        await Promise.resolve(reset())
+        if (loadAllRequested) await mutate()
+      } else {
+        await mutate()
+      }
     },
-    [mutate, selectBranchTrigger, sessionId]
+    [error, loadAllRequested, mutate, reset, selectBranchTrigger, sessionId, stopLoadAll]
   )
   const writeSessionMessagesCache = useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
     params: { sessionId },
@@ -413,6 +421,19 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     [deleteMessageTrigger, locallyRemovedIds, pages, sessionId, writeSessionMessagesCache]
   )
 
+  const loadOlder = useCallback((): boolean => {
+    if (!enabled || isLoading || isRefreshing) return false
+    if (!error) {
+      loadNext()
+      return true
+    }
+    if (!(error instanceof DataApiError) || error.isRetryable) {
+      void revalidate()
+      return true
+    }
+    return false
+  }, [enabled, error, isLoading, isRefreshing, loadNext, revalidate])
+
   const selectAllPagination = useMemo<MessageListSelectAllPagination>(
     () => ({
       hasOlder: hasNext,
@@ -432,7 +453,9 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     persistedPartsByMessageId,
     isLoading: enabled && isLoading,
     hasOlder: hasNext,
-    loadOlder: loadNext,
+    error,
+    loadOlder,
+    retryHistory: revalidate,
     selectAllPagination,
     refresh,
     revalidate,

@@ -269,8 +269,10 @@ export interface AgentChatRuntimeState {
   streamingLayers: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId: Record<string, unknown>
   isLoading: boolean
+  historyError?: Error
+  retryHistory: () => Promise<void>
   hasOlder?: boolean
-  loadOlder?: () => void
+  loadOlder?: () => boolean | void
   selectAllPagination?: MessageListSelectAllPagination
   isPending: boolean
   stop: () => Promise<void>
@@ -396,9 +398,11 @@ export function useAgentChatRuntimeState({
     getMessageSiblings,
     setActiveBranch,
     persistedPartsByMessageId,
+    error: historyError,
     isLoading,
     hasOlder,
     loadOlder,
+    retryHistory,
     selectAllPagination,
     refresh,
     revalidate,
@@ -747,8 +751,10 @@ export function useAgentChatRuntimeState({
     isLoading,
     hasOlder,
     loadOlder,
+    retryHistory,
     selectAllPagination,
     isPending,
+    historyError,
     stop,
     sendMessage,
     deleteMessage,
