@@ -1,6 +1,6 @@
 import { Clipboard, FileJson, Import, Link } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { sanitizeUrl } from 'strict-url-sanitise'
 
@@ -20,6 +20,7 @@ import {
 import { useImportAssistantMutation } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import { AssistantTransferError, parseAssistantImportContent } from '@renderer/utils/assistantTransfer'
+import type { ImportAssistantDto } from '@shared/data/api/schemas/assistants'
 
 const ALLOWED_FETCH_PROTOCOLS = new Set(['http:', 'https:'])
 const ALLOWED_FETCH_HOSTS = new Set(['gist.githubusercontent.com', 'raw.githubusercontent.com'])
@@ -36,7 +37,13 @@ interface Props {
 type ImportTab = 'file' | 'clipboard' | 'url'
 type ImportStatus = { kind: 'idle' } | { kind: 'success'; message: string } | { kind: 'error'; message: string }
 type CompletedImportStatus = Exclude<ImportStatus, { kind: 'idle' }>
-type DraftOutcome = { kind: 'ok' } | { kind: 'failed'; name: string; error: string }
+interface ImportSession {
+  counts: Map<ImportTab, Map<string, number>>
+  importing: boolean
+  timer?: ReturnType<typeof setTimeout>
+}
+
+type DraftOutcome = { kind: 'ok' } | { kind: 'skipped' } | { kind: 'failed'; name: string; error: string }
 const IMPORT_ERROR_I18N_KEYS = {
   invalid_format: 'assistants.presets.import.error.invalid_format'
 } as const
@@ -82,6 +89,19 @@ export function createAssistantImportFetchInit(): RequestInit {
     credentials: 'omit',
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
   }
+}
+
+export function buildAssistantImportFingerprint(payload: ImportAssistantDto): string {
+  const { name, prompt, emoji, description, groupName, settings, regularPhrases } = payload
+  return JSON.stringify({
+    name,
+    prompt,
+    emoji,
+    description,
+    groupName: groupName?.trim() ?? '',
+    settings,
+    regularPhrases: regularPhrases?.map(({ title, content }) => ({ title, content })) ?? []
+  })
 }
 
 export function summarizeAssistantImportOutcomes(
@@ -135,57 +155,39 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
   const [clipboardText, setClipboardText] = useState('')
   const [urlText, setUrlText] = useState('')
   const [status, setStatus] = useState<ImportStatus>({ kind: 'idle' })
-  const [loading, setLoading] = useState(false)
-  const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const clearAutoCloseTimer = useCallback(() => {
-    if (!autoCloseTimerRef.current) return
-    clearTimeout(autoCloseTimerRef.current)
-    autoCloseTimerRef.current = null
-  }, [])
+  const [phase, setPhase] = useState<'idle' | 'loading' | 'closing'>('idle')
+  const loading = phase === 'loading'
+  const sessionRef = useRef<ImportSession | null>(null)
 
   useEffect(() => {
     if (!open) {
-      clearAutoCloseTimer()
       setTab('file')
       setClipboardText('')
       setUrlText('')
       setStatus({ kind: 'idle' })
-      setLoading(false)
+      setPhase('idle')
+      return
     }
-  }, [clearAutoCloseTimer, open])
+
+    const session: ImportSession = { counts: new Map(), importing: false }
+    sessionRef.current = session
+    return () => {
+      clearTimeout(session.timer)
+      sessionRef.current = null
+    }
+  }, [open])
 
   const close = () => {
     if (loading) return
     onOpenChange(false)
   }
 
-  /**
-   * Shared pipeline: parse JSON → one atomic import request per draft.
-   *
-   * Final outcomes are "ok" or "failed"; a mid-batch failure leaves prior
-   * successes intact and continues with the next draft.
-   */
-  const runImport = async (content: string, source: 'file' | 'clipboard' | 'url', fileName?: string) => {
-    setLoading(true)
-    setStatus({ kind: 'idle' })
-
-    // Parse error short-circuits the whole operation — no partial import possible.
-    let drafts: ReturnType<typeof parseAssistantImportContent>
-    try {
-      drafts = parseAssistantImportContent(content)
-    } catch (error) {
-      const message =
-        error instanceof AssistantTransferError
-          ? t(IMPORT_ERROR_I18N_KEYS[error.code])
-          : error instanceof Error
-            ? error.message
-            : t('message.agents.import.error')
-      setStatus({ kind: 'error', message })
-      setLoading(false)
-      return
-    }
-
+  const importDrafts = async (session: ImportSession, source: ImportTab, content: string, fileName?: string) => {
+    const drafts = parseAssistantImportContent(content)
+    const counts = session.counts.get(source) ?? new Map<string, number>()
+    session.counts.set(source, counts)
+    // Only prior attempts can consume duplicates. Identical records in this batch are intentional.
+    const remainingSkipCounts = new Map(counts)
     const outcomes: DraftOutcome[] = []
     for (const draft of drafts) {
       if (!draft.dto.name.trim()) {
@@ -196,11 +198,23 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
         })
         continue
       }
+      const groupName = draft.groupName?.trim()
+      const payload = { ...draft.dto, ...(groupName ? { groupName } : {}) }
+      const fingerprint = buildAssistantImportFingerprint(payload)
+      const remaining = remainingSkipCounts.get(fingerprint) ?? 0
+      if (remaining > 0) {
+        remainingSkipCounts.set(fingerprint, remaining - 1)
+        outcomes.push({ kind: 'skipped' })
+        continue
+      }
+
       try {
-        const groupName = draft.groupName?.trim()
-        await importAssistant({ ...draft.dto, ...(groupName ? { groupName } : {}) })
+        await importAssistant(payload)
+        if (sessionRef.current !== session) return
+        counts.set(fingerprint, (counts.get(fingerprint) ?? 0) + 1)
         outcomes.push({ kind: 'ok' })
       } catch (error) {
+        if (sessionRef.current !== session) return
         outcomes.push({
           kind: 'failed',
           name: draft.dto.name,
@@ -210,6 +224,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
     }
 
     await onImported?.()
+    if (sessionRef.current !== session) return
 
     const nextStatus = summarizeAssistantImportOutcomes(outcomes, t, fileName)
     setStatus(nextStatus)
@@ -219,34 +234,50 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
       // File-mode banner stays so the filename echo is visible;
       // clipboard / URL auto-close after a short delay.
       if (source !== 'file') {
-        clearAutoCloseTimer()
-        autoCloseTimerRef.current = setTimeout(() => {
-          autoCloseTimerRef.current = null
+        session.timer = setTimeout(() => {
           onOpenChange(false)
         }, AUTO_CLOSE_DELAY_MS)
       }
     } else {
       toast.error(nextStatus.message)
     }
+  }
 
-    setLoading(false)
+  const runImport = async (source: ImportTab, input: string | (() => Promise<string>), fileName?: string) => {
+    const session = sessionRef.current
+    if (!session || session.importing || session.timer !== undefined) return
+    session.importing = true
+    setPhase('loading')
+    setStatus({ kind: 'idle' })
+    try {
+      const content = typeof input === 'string' ? input : await input()
+      if (sessionRef.current !== session) return
+      await importDrafts(session, source, content, fileName)
+    } catch (error) {
+      if (sessionRef.current !== session) return
+      const message =
+        error instanceof AssistantTransferError
+          ? t(IMPORT_ERROR_I18N_KEYS[error.code])
+          : error instanceof DOMException && error.name === 'TimeoutError'
+            ? t('library.import_dialog.error.timeout')
+            : error instanceof Error
+              ? error.message
+              : t('message.agents.import.error')
+      setStatus({ kind: 'error', message })
+    } finally {
+      session.importing = false
+      if (sessionRef.current === session) setPhase(session.timer === undefined ? 'idle' : 'closing')
+    }
   }
 
   // ---- File tab ----
-  const readFileOrBail = async (file: File): Promise<string | null> => {
+  const handleFileDrop = (file?: File) => {
+    if (!file) return
     if (file.size > MAX_IMPORT_BYTES) {
       setStatus({ kind: 'error', message: t('library.import_dialog.error.file_too_large') })
-      return null
+      return
     }
-    return file.text()
-  }
-
-  const handleFileDrop = async (file?: File) => {
-    if (loading) return
-    if (!file) return
-    const content = await readFileOrBail(file)
-    if (content === null) return
-    await runImport(content, 'file', file.name)
+    void runImport('file', () => file.text(), file.name)
   }
 
   // ---- Clipboard tab ----
@@ -256,7 +287,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
       setStatus({ kind: 'error', message: t('library.import_dialog.error.content_too_large') })
       return
     }
-    void runImport(clipboardText, 'clipboard')
+    void runImport('clipboard', clipboardText)
   }
 
   // ---- URL tab ----
@@ -268,7 +299,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
    *   4. 15s `AbortSignal.timeout` so a hanging server can't freeze the UI
    *   5. Content-Length + downloaded-length guard against oversized payloads
    */
-  const handleUrlImport = async () => {
+  const handleUrlImport = () => {
     const raw = urlText.trim()
     if (!raw) return
 
@@ -278,9 +309,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
       return
     }
 
-    setLoading(true)
-    setStatus({ kind: 'idle' })
-    try {
+    void runImport('url', async () => {
       const response = await fetch(validation.url, createAssistantImportFetchInit())
       if (!response.ok) {
         throw new Error(t('assistants.presets.import.error.fetch_failed'))
@@ -292,18 +321,8 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
       if (isAssistantImportContentTooLarge(content)) {
         throw new Error(t('library.import_dialog.error.response_too_large'))
       }
-      setLoading(false)
-      await runImport(content, 'url')
-    } catch (error) {
-      setLoading(false)
-      const message =
-        error instanceof DOMException && error.name === 'TimeoutError'
-          ? t('library.import_dialog.error.timeout')
-          : error instanceof Error
-            ? error.message
-            : t('message.agents.import.error')
-      setStatus({ kind: 'error', message })
-    }
+      return content
+    })
   }
 
   const tabs: { id: ImportTab; label: string; icon: typeof Import }[] = [
@@ -362,9 +381,9 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
                 exit={{ opacity: 0, y: -6 }}>
                 <Dropzone
                   accept={{ 'application/json': ['.json'] }}
-                  disabled={loading}
+                  disabled={phase !== 'idle'}
                   maxFiles={1}
-                  onDrop={(files) => void handleFileDrop(files[0])}
+                  onDrop={(files) => handleFileDrop(files[0])}
                   onError={() =>
                     setStatus({ kind: 'error', message: t('assistants.presets.import.error.invalid_format') })
                   }
@@ -386,7 +405,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
                 <Textarea.Input
                   value={clipboardText}
                   onValueChange={setClipboardText}
-                  disabled={loading}
+                  disabled={phase !== 'idle'}
                   placeholder={t('library.import_dialog.clipboard.placeholder')}
                   className="h-32 min-h-0 w-full resize-none rounded-md border border-input bg-background p-3 font-mono text-xs text-foreground shadow-none placeholder:text-muted-foreground disabled:cursor-not-allowed [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[var(--scrollbar-thumb)]"
                 />
@@ -394,7 +413,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
                   variant="emphasis"
                   size="sm"
                   onClick={handleClipboardImport}
-                  disabled={!clipboardText.trim() || loading}
+                  disabled={!clipboardText.trim() || phase !== 'idle'}
                   className="mt-3">
                   <FileJson size={12} className="lucide-custom" />
                   <span>{t('library.import_dialog.clipboard.button')}</span>
@@ -411,7 +430,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
                 <Input
                   value={urlText}
                   onChange={(e) => setUrlText(e.target.value)}
-                  disabled={loading}
+                  disabled={phase !== 'idle'}
                   placeholder="https://gist.github.com/..."
                   className="font-mono text-xs placeholder:text-muted-foreground disabled:cursor-not-allowed"
                 />
@@ -419,8 +438,8 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
                   <Button
                     variant="emphasis"
                     size="sm"
-                    onClick={() => void handleUrlImport()}
-                    disabled={!urlText.trim() || loading}>
+                    onClick={handleUrlImport}
+                    disabled={!urlText.trim() || phase !== 'idle'}>
                     <Link size={12} className="lucide-custom" />
                     <span>{t('library.import_dialog.url.button')}</span>
                   </Button>
