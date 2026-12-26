@@ -513,6 +513,14 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
     }
   },
+  'ai.agent.session.fork_availability': async ({ sourceSessionId, messageIds }) => {
+    try {
+      return await application.get('AgentSessionRuntimeService').getForkAvailability(sourceSessionId, messageIds)
+    } catch (error) {
+      logger.warn('Agent session fork availability failed', { sourceSessionId, error })
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, 'operation_failed', { reason: 'operation_failed' })
+    }
+  },
   'ai.agent.workspace.register': async ({ path, name, icon }) =>
     application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }),
   'ai.agent.workspace.get_create_defaults': () =>

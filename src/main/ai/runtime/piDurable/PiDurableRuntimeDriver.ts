@@ -37,6 +37,7 @@ import { forkDurable } from './durableFork'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import { piCommandCapabilities } from './piCommandCatalog'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
+import { probePiFork } from './piForkAvailability'
 import { recoverDurableFollowups } from './recoverDurableReplies'
 
 const logger = loggerService.withContext('PiDurableRuntimeDriver')
@@ -106,6 +107,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = 'pi-durable'
   readonly supportsShellTaskContinuation = true
   readonly commands = piCommandCapabilities
+  readonly probeFork = probePiFork
   private readonly backends = new Map<string, Slot>()
   private readonly activeCompactionFiles = new Set<string>()
   private readonly protectedCompactionFiles = new Set<string>()

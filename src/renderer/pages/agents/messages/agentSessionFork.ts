@@ -2,13 +2,14 @@ import type { TFunction } from 'i18next'
 
 import type { ActionAvailabilityInput } from '@renderer/components/chat/actions/menuPresentation'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
-import type { AgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
+import type { AgentSessionForkAvailabilityDecision, AgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 
 export function agentSessionForkAvailability(
   t: TFunction,
   message: MessageListItem,
-  actions?: AgentSessionHistoryActions
+  actions?: AgentSessionHistoryActions,
+  availability?: AgentSessionForkAvailabilityDecision
 ): ActionAvailabilityInput {
   if (message.role !== 'assistant') return false
   const failure =
@@ -17,11 +18,13 @@ export function agentSessionForkAvailability(
       : actions
         ? actions.fork
         : 'unsupported_checkpoint'
-  const enabled = failure === null
+  if (failure) return { visible: true, enabled: false, reason: agentSessionForkReasonLabel(t, failure) }
+  if (!availability) return { visible: true, enabled: false }
+  if (availability.enabled !== false) return { visible: true, enabled: true }
   return {
     visible: true,
-    enabled,
-    reason: failure ? agentSessionForkReasonLabel(t, failure) : undefined
+    enabled: false,
+    reason: agentSessionForkReasonLabel(t, availability.reason)
   }
 }
 

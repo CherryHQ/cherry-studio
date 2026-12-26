@@ -53,6 +53,55 @@ export type SessionForkArgs =
   | [target?: AgentSessionForkTargetEnvironment, requestId?: string]
   | [taskRun: AgentSessionTaskRunForkTarget, signal?: AbortSignal]
 
+export function prepareForkSource(sourceSessionId: string, messageId: string) {
+  const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
+  const agent = agentService.getAgent(preliminary.agent.id)
+  if (!agent) throw new AgentSessionForkSourceError('source_missing')
+  const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
+  return prepareForkHistory(messageId, preliminary, driver, (excludedIds) =>
+    agentSessionForkService.read(sourceSessionId, messageId, excludedIds)
+  )
+}
+
+export function prepareForkHistory<T extends { messages: ForkHistoryRow[]; contexts: ForkBinding[] }>(
+  messageId: string,
+  preliminary: T,
+  driver: AgentSessionRuntimeDriver | undefined,
+  read: (excludedIds: string[]) => T
+) {
+  const selected = preliminary.messages.find((row) => row.id === messageId)!
+  const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.forkAnchor })
+  if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
+  const { anchor } = boundary
+  const excludedIds = [
+    ...new Set([
+      ...(anchor.excludedMessageIds ?? []),
+      ...preliminary.messages
+        .filter(
+          (row) =>
+            row.id !== messageId &&
+            (row.status === 'pending' ||
+              row.status === 'streaming' ||
+              row.deliveryStatus === 'accepted' ||
+              row.deliveryStatus === 'delivering')
+        )
+        .map((row) => row.id)
+    ])
+  ]
+  const source = read(excludedIds)
+  const groups = groupNativeHistory(source.messages, source.contexts, driver)
+  return { source, excludedIds, driver, groups }
+}
+
+export function prepareForkGroup(driver: AgentSessionRuntimeDriver | undefined, group: NativeHistoryGroup) {
+  if (group.context.runtimeKind !== driver?.type) throw new AgentSessionForkError('unsupported_checkpoint')
+  const row = group.rows.at(-1)!
+  const selected = resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor })
+  if (selected.reason) throw new AgentSessionForkError(selected.reason)
+  const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
+  return { selected, checkpoints }
+}
+
 /** Owns native history publication for forks and in-place edits. */
 export class AgentSessionForkOperations {
   private readonly recoveryQueue = new Sequencer()
@@ -344,31 +393,7 @@ export class AgentSessionForkOperations {
     }: { taskRun?: AgentSessionTaskRunForkTarget; requestId?: string; provisioning?: ForkProvisioning }
   ): Promise<string> {
     signal.throwIfAborted()
-    const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
-    const selected = preliminary.messages.find((row) => row.id === messageId)!
-    const agent = agentService.getAgent(preliminary.agent.id)
-    if (!agent) throw new AgentSessionForkSourceError('source_missing')
-    const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
-    const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.forkAnchor })
-    if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
-    const { anchor } = boundary
-    const excludedIds = [
-      ...new Set([
-        ...(anchor.excludedMessageIds ?? []),
-        ...preliminary.messages
-          .filter(
-            (row) =>
-              row.id !== messageId &&
-              (row.status === 'pending' ||
-                row.status === 'streaming' ||
-                row.deliveryStatus === 'accepted' ||
-                row.deliveryStatus === 'delivering')
-          )
-          .map((row) => row.id)
-      ])
-    ]
-    const source = agentSessionForkService.read(sourceSessionId, messageId, excludedIds)
-    const groups = groupNativeHistory(source.messages, source.contexts, driver)
+    const { source, excludedIds, driver, groups } = prepareForkSource(sourceSessionId, messageId)
     const resources: AgentSessionForkResources = {
       version: 1,
       operationId,
@@ -416,13 +441,9 @@ export class AgentSessionForkOperations {
       const prepared: PreparedContext[] = []
       for (const group of groups) {
         signal.throwIfAborted()
-        if (group.context.runtimeKind !== driver?.type) throw new AgentSessionForkError('unsupported_checkpoint')
-        const row = group.rows.at(-1)!
-        const selected = resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor })
-        if (selected.reason) throw new AgentSessionForkError(selected.reason)
+        const { selected, checkpoints } = prepareForkGroup(driver, group)
         const artifactDirectory = path.join(resources.artifactDirectory, group.context.id)
         await mkdir(artifactDirectory)
-        const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
         const targetContextId = randomUUID()
         const groupBackendId = group.context.durableStoreId ?? group.context.id
         const result = await selected.fork({
@@ -637,9 +658,13 @@ export class AgentSessionForkOperations {
 
 type ForkBinding = ReturnType<typeof agentSessionForkService.readBindingsTx>[number]
 type ForkMessage = AgentSessionMessageRecord & { forkAnchor?: unknown; checkpointContextId?: string }
+type ForkHistoryRow = Pick<
+  ForkMessage,
+  'id' | 'role' | 'status' | 'deliveryStatus' | 'contextId' | 'checkpointContextId' | 'forkAnchor'
+>
 interface NativeHistoryGroup {
   context: ForkBinding
-  rows: ForkMessage[]
+  rows: ForkHistoryRow[]
 }
 interface PreparedContext {
   group: NativeHistoryGroup
@@ -647,13 +672,14 @@ interface PreparedContext {
 }
 
 function groupNativeHistory(
-  rows: ForkMessage[],
+  rows: ForkHistoryRow[],
   contexts: ForkBinding[],
   driver: AgentSessionRuntimeDriver | undefined
 ): NativeHistoryGroup[] {
   const groups = new Map<string, NativeHistoryGroup>()
   const byId = new Map(contexts.map((context) => [context.id, context]))
   for (const row of rows) {
+    if (row.forkAnchor === undefined) continue
     const lookupId = row.checkpointContextId ?? row.contextId
     if (lookupId && !byId.has(lookupId)) continue
     const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)

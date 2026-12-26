@@ -21,6 +21,7 @@ import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgro
 import type { AgentSessionCompactionAnchorData, AgentSessionCompactionTrigger } from '@shared/ai/agentSessionCompaction'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { AgentSessionFollowup, AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
+import type { AgentSessionForkAvailabilityDecision } from '@shared/ai/agentSessionFork'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
@@ -44,7 +45,7 @@ import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import type { LocalLaunchTarget } from '../agentSession/localContext'
-import type { RuntimeForkInput, RuntimeForkResult } from './fork'
+import type { RuntimeForkInput, RuntimeForkProbeCandidate, RuntimeForkResult } from './fork'
 import type { RuntimeWorkspaceRelocation } from './workspaceRelocation'
 
 export interface UnavailableNativeContext {
@@ -520,6 +521,9 @@ export interface AgentSessionRuntimeDriver {
     value: unknown,
     binding?: Pick<AgentSessionContextRow, 'durableStoreId' | 'nativeThreadId'>
   ): boolean
+  probeFork?(
+    candidates: readonly RuntimeForkProbeCandidate[]
+  ): Promise<ReadonlyMap<string, AgentSessionForkAvailabilityDecision>>
   /**
    * Per-driver session prerequisite check: throws if the session can't be
    * served (e.g. workspace path missing, credentials absent). Hosts call

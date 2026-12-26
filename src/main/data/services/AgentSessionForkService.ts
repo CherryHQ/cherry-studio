@@ -85,7 +85,7 @@ export class AgentSessionForkService {
     return agentSessionMessageService.readRunHistoryTx(db, sessionId).findLatest(accept)
   }
 
-  private readTx(tx: DbOrTx, sourceSessionId: string, messageId: string, excludedIds: readonly string[]) {
+  private readSourceTx(tx: DbOrTx, sourceSessionId: string) {
     const source = tx
       .select({
         session: agentSessionTable,
@@ -101,6 +101,31 @@ export class AgentSessionForkService {
       .get()
     if (!source || source.session.deletedAt || source.agent.deletedAt)
       throw new AgentSessionForkSourceError('source_missing')
+    return source
+  }
+
+  readAvailabilitySnapshot(sourceSessionId: string, ids: readonly string[]) {
+    return application
+      .get('DbService')
+      .getDb()
+      .transaction((tx) => {
+        const source = this.readSourceTx(tx, sourceSessionId)
+        const prefix = agentSessionMessageService.readAvailabilityHistoryTx(
+          tx,
+          sourceSessionId,
+          source.session.activeNodeId,
+          ids
+        )
+        return (messageId: string, excludedIds: readonly string[] = []) => {
+          const history = prefix(messageId, excludedIds)
+          if (!history) throw new AgentSessionForkSourceError('source_missing')
+          return { ...source, ...history }
+        }
+      })
+  }
+
+  private readTx(tx: DbOrTx, sourceSessionId: string, messageId: string, excludedIds: readonly string[]) {
+    const source = this.readSourceTx(tx, sourceSessionId)
     const messages = agentSessionMessageService.readForkPrefixTx(tx, sourceSessionId, messageId, excludedIds)
     if (!messages) throw new AgentSessionForkSourceError('source_missing')
     return { ...source, messages, contexts: this.readBindingsTx(tx, sourceSessionId, messageId) }

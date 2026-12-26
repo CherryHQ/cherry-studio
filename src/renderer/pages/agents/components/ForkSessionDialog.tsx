@@ -39,6 +39,7 @@ interface Params {
   source: ForkSource
   messageId: string
   initialChoice: string
+  onForkFailed?: () => void
 }
 
 export function optionsFor(provisioner: ProvisionerInfo) {
@@ -63,6 +64,7 @@ export function ForkSessionForm({
   source,
   messageId,
   initialChoice,
+  onForkFailed,
   open,
   resolve
 }: Params & PopupInjectedProps<boolean>) {
@@ -122,6 +124,7 @@ export function ForkSessionForm({
         resolve(false)
         return
       }
+      onForkFailed?.()
       setError(reason ? agentSessionForkReasonLabel(t, reason) : formatErrorMessage(cause))
     } finally {
       current.current = undefined

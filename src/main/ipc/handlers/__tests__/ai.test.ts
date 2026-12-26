@@ -105,7 +105,8 @@ const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
 const agentSessionRuntimeService = {
   listSessionCommands: vi.fn(),
   forkSession: vi.fn(),
-  getTransitionPreview: vi.fn()
+  getTransitionPreview: vi.fn(),
+  getForkAvailability: vi.fn()
 }
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
@@ -184,6 +185,30 @@ beforeEach(() => {
 const ctx = { senderId: 'w1' }
 
 describe('aiHandlers', () => {
+  it('returns each availability decision from the read-only delegate', async () => {
+    const output = {
+      items: [
+        { messageId: 'one', availability: { enabled: true } },
+        { messageId: 'two', availability: { enabled: null, reason: 'operation_failed' } }
+      ]
+    }
+    agentSessionRuntimeService.getForkAvailability.mockResolvedValue(output)
+    await expect(
+      aiHandlers['ai.agent.session.fork_availability']({ sourceSessionId: 'source', messageIds: ['one', 'two'] }, ctx)
+    ).resolves.toEqual(output)
+    expect(agentSessionRuntimeService.getForkAvailability).toHaveBeenCalledWith('source', ['one', 'two'])
+  })
+
+  it('maps unexpected availability errors to the fork IPC error', async () => {
+    agentSessionRuntimeService.getForkAvailability.mockRejectedValueOnce(new Error('unavailable'))
+    await expect(
+      aiHandlers['ai.agent.session.fork_availability']({ sourceSessionId: 'source', messageIds: ['one'] }, ctx)
+    ).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED,
+      data: { reason: 'operation_failed' }
+    })
+  })
+
   it('forwards a native fork request with its target and cancellation identity', async () => {
     agentSessionRuntimeService.forkSession.mockResolvedValue('child')
     const targetEnvironment = {

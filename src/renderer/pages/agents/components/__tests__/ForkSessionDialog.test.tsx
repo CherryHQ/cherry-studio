@@ -11,6 +11,8 @@ import { workspaceEnvironmentCatalogService as catalog } from '@renderer/service
 import { menuRegistryService } from '@renderer/services/command'
 import * as navigation from '@renderer/services/mainWindowNavigation'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { EventPayload } from '@shared/ipc/types'
 
 import { forkChoices, type ForkSource } from '../../contributions/forkSession'
@@ -144,6 +146,40 @@ describe('Fork targets', () => {
     await active.run({ ...active.target, sessionId: 'different' }, 'inherit')
     expect(request).not.toHaveBeenCalled()
   })
+  it.each(['history_missing', 'cancelled'] as const)(
+    'reports dialog failures except cancellation: %s',
+    async (reason) => {
+      const resolve = vi.fn()
+      const onForkFailed = vi.fn()
+      vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
+        if (route === 'agent.workspace.environment.list_provisioners') return []
+        if (route === 'agent.workspace.environment.list_by_workspace')
+          return { workspacePath: '/project', environments: [] }
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, 'fork failed', { reason })
+      })
+      render(
+        <ForkSessionForm
+          source={source}
+          messageId="checkpoint"
+          initialChoice="inherit"
+          open
+          resolve={resolve}
+          onForkFailed={onForkFailed}
+        />
+      )
+      const submit = screen.getByRole('button', { name: i18n.t('agent_session_fork.label') })
+      await waitFor(() => expect(submit).toBeEnabled())
+      await userEvent.setup().click(submit)
+      if (reason === 'cancelled') {
+        expect(resolve).toHaveBeenCalledWith(false)
+        expect(onForkFailed).not.toHaveBeenCalled()
+      } else {
+        expect(await screen.findByText(i18n.t('agent_session_fork.history_missing'))).toBeVisible()
+        expect(onForkFailed).toHaveBeenCalledTimes(1)
+      }
+    }
+  )
+
   it('passes the source copy to the options slot, submits controlled options and cancels only its own operation', async () => {
     const user = userEvent.setup()
     const resolve = vi.fn()

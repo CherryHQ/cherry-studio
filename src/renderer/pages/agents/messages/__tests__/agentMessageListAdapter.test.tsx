@@ -1,14 +1,19 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { MockUseCache } from '@test-mocks/renderer/useCache'
-import { act, render, renderHook, screen } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MessageHeader from '@renderer/components/chat/messages/frame/MessageHeader'
+import {
+  executeMessageMenuBarAction,
+  type MessageMenuBarActionContext
+} from '@renderer/components/chat/messages/frame/messageMenuBarActions'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
-import type {
-  MessageListItem,
-  MessageListProviderValue,
-  MessageListRuntime
+import {
+  defaultMessageMenuConfig,
+  type MessageListItem,
+  type MessageListProviderValue,
+  type MessageListRuntime
 } from '@renderer/components/chat/messages/types'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { toast } from '@renderer/services/toast'
@@ -250,8 +255,10 @@ describe('useAgentMessageListProviderValue', () => {
 
   it('allows fork only at the final display segment and addresses the durable Run', async () => {
     const topic = { id: 'agent-session:fork-timeline', name: 'Timeline' } as Topic
+    const runId = '00000000-0000-4000-8000-000000000002'
+    ipcApiRequest.mockResolvedValueOnce({ items: [{ messageId: runId, availability: { enabled: true } }] })
     const run: CherryUIMessage = {
-      id: 'run',
+      id: runId,
       role: 'assistant',
       metadata: { status: 'success', stats: { totalTokens: 20 } },
       partIds: ['before', 'after'],
@@ -271,15 +278,17 @@ describe('useAgentMessageListProviderValue', () => {
       useAgentMessageListProviderValue({
         topic,
         messages: [run, steer],
-        partsByMessageId: { run: run.parts, steer: steer.parts },
-        historyActions: { run: { fork: null, edit: 'busy' } },
+        partsByMessageId: { [runId]: run.parts, steer: steer.parts },
+        historyActions: { [runId]: { fork: null, edit: 'busy' } },
         isLoading: false,
         messageNavigation: 'none'
       })
     )
     const [before, , after] = result.current.state.messages
     expect(result.current.actions.forkSession?.availability(before)).toMatchObject({ enabled: false })
-    expect(result.current.actions.forkSession?.availability(after)).toMatchObject({ enabled: true })
+    await waitFor(() =>
+      expect(result.current.actions.forkSession?.availability(after)).toMatchObject({ enabled: true })
+    )
     expect(before.stats).toBeUndefined()
     expect(after.stats?.totalTokens).toBe(20)
     expect(messagePartsAt(result.current.state.partsByMessageId, after.id)).toEqual([{ type: 'text', text: 'After' }])
@@ -287,7 +296,7 @@ describe('useAgentMessageListProviderValue', () => {
     await result.current.actions.forkSession?.run(after.id)
     expect(ipcApiRequest).toHaveBeenCalledWith('ai.agent.session.fork', {
       sourceSessionId: 'fork-timeline',
-      messageId: 'run'
+      messageId: runId
     })
   })
 
@@ -456,72 +465,212 @@ describe('useAgentMessageListProviderValue', () => {
     expect(opened).toEqual([input])
   })
 
-  it.each(['success', 'workspace_changed', 'legacy_history', 'cancelled', 'unexpected'] as const)(
-    'offers Main-approved completed messages and reports native fork errors: %s',
-    async (scenario) => {
-      let value: MessageListProviderValue | undefined
-      const Probe = () => {
-        value = useAgentMessageListProviderValue({
+  it.each(['history_changed', 'history_missing', 'cancelled'] as const)(
+    'refreshes the message fork menu after failure except cancellation: %s',
+    async (reason) => {
+      const id = '00000000-0000-4000-8000-000000000001'
+      const item = { id, role: 'assistant', status: 'success' } as MessageListItem
+      const messages = [{ id, role: 'assistant', metadata: { status: 'success' }, parts: [] }] as CherryUIMessage[]
+      let probes = 0
+      ipcApiRequest.mockImplementation(async (route) => {
+        if (route === 'ai.agent.session.fork_availability')
+          return {
+            items: [{ messageId: id, availability: ++probes === 1 ? { enabled: true } : { enabled: false, reason } }]
+          }
+        if (route === 'ai.agent.session.fork')
+          throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, 'fork failed', { reason })
+        return undefined
+      })
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
           topic: {
             id: 'agent-session:source',
             assistantId: 'agent-1',
             name: 'Source',
             messages: []
           } as unknown as Topic,
-          messages: [],
-          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target' } },
+          forkSource: {
+            id: 'source',
+            agentId: 'agent-1',
+            workspaceId: 'workspace',
+            workspace: {
+              id: 'workspace',
+              name: 'Workspace',
+              path: '/project',
+              type: 'user',
+              orderKey: 'a',
+              createdAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-01-01T00:00:00.000Z'
+            }
+          },
+          messages,
+          historyActions: { [id]: { fork: null, edit: 'invalid_target' } },
           partsByMessageId: {},
           isLoading: false,
           messageNavigation: 'anchor'
         })
-        return null
+      )
+      const action = () => result.current.actions.forkSession!
+      await waitFor(() => expect(action().availability(item)).toMatchObject({ enabled: true }))
+      const menu = action().menu!(item)!
+      await act(async () => menu.run(menu.target, 'inherit'))
+      expect(ipcApiRequest).toHaveBeenCalledWith('ai.agent.session.fork', expect.objectContaining({ messageId: id }))
+      if (reason === 'cancelled') {
+        expect(probes).toBe(1)
+        return
       }
-      ipcApiRequest.mockReset()
-      if (scenario === 'success') ipcApiRequest.mockResolvedValueOnce({ sessionId: 'child' })
-      else if (scenario === 'unexpected') ipcApiRequest.mockRejectedValueOnce(new Error('unexpected failure'))
-      else
-        ipcApiRequest.mockRejectedValueOnce(
-          new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, 'fork failed', {
-            reason: scenario
-          })
-        )
-      render(<Probe />)
-      const capability = value!.actions.forkSession!
-      const selectedMessage = {
-        id: 'selected-message',
+      await waitFor(() =>
+        expect(action().availability(item)).toEqual({
+          visible: true,
+          enabled: false,
+          reason: `agent_session_fork.${reason}`
+        })
+      )
+      expect(probes).toBe(2)
+    }
+  )
+
+  it.each(['success', 'workspace_changed', 'legacy_history', 'cancelled', 'unexpected', 'unknown'] as const)(
+    'uses probe results and preserves fork behavior: %s',
+    async (scenario) => {
+      const selectedId = '00000000-0000-4000-8000-000000000001'
+      const selected = {
+        id: selectedId,
         role: 'assistant',
-        status: 'success'
-      } as MessageListItem
-      expect(capability.label).toBe('agent_session_fork.label')
-      expect(capability.availability(selectedMessage)).toMatchObject({
-        visible: true,
-        enabled: true
+        metadata: { status: 'success' },
+        parts: []
+      } as CherryUIMessage
+      const probe = Promise.withResolvers<unknown>()
+      ipcApiRequest.mockImplementation((route) => {
+        if (route === 'ai.agent.session.fork_availability') return probe.promise
+        if (route !== 'ai.agent.session.fork') return undefined
+        if (scenario === 'success' || scenario === 'unknown') return Promise.resolve({ sessionId: 'child' })
+        if (scenario === 'unexpected') return Promise.reject(new Error('unexpected failure'))
+        return Promise.reject(
+          new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, 'fork failed', { reason: scenario })
+        )
       })
-      expect(capability.availability({ ...selectedMessage, status: 'pending' })).toEqual({
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: {
+            id: 'agent-session:source',
+            assistantId: 'agent-1',
+            name: 'Source',
+            messages: []
+          } as unknown as Topic,
+          messages: [selected],
+          historyActions: { [selectedId]: { fork: null, edit: 'invalid_target' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'anchor'
+        })
+      )
+      const item = { id: selectedId, role: 'assistant', status: 'success' } as MessageListItem
+      expect(result.current.actions.forkSession!.availability(item)).toEqual({ visible: true, enabled: false })
+      await act(async () => result.current.actions.forkSession!.run(selectedId))
+      expect(ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.fork')).toHaveLength(0)
+      await act(async () =>
+        probe.resolve({
+          items: [
+            {
+              messageId: selectedId,
+              availability: scenario === 'unknown' ? { enabled: null, reason: 'operation_failed' } : { enabled: true }
+            }
+          ]
+        })
+      )
+      await waitFor(() =>
+        expect(result.current.actions.forkSession!.availability(item)).toMatchObject({ visible: true, enabled: true })
+      )
+      expect(result.current.actions.forkSession!.availability({ ...item, status: 'pending' })).toEqual({
         visible: true,
         enabled: false,
         reason: 'agent_session_fork.not_turn_boundary'
       })
-      expect(capability.availability({ ...selectedMessage, role: 'user' })).toBe(false)
-      expect(ipcApiRequest).not.toHaveBeenCalled()
-      const action = value!.actions.forkSession!.run('selected-message')
+      expect(result.current.actions.forkSession!.availability({ ...item, role: 'user' })).toBe(false)
       if (scenario === 'unexpected') {
-        await expect(action).rejects.toThrow('unexpected failure')
+        await act(async () => {
+          await expect(result.current.actions.forkSession!.run(selectedId)).rejects.toThrow('unexpected failure')
+        })
         expect(leafCapabilitiesMock.notifyError).not.toHaveBeenCalled()
-      } else if (scenario !== 'success') {
-        const message = scenario === 'cancelled' ? 'message.tools.cancelled' : `agent_session_fork.${scenario}`
-        await expect(action).resolves.toBeUndefined()
-        expect(leafCapabilitiesMock.notifyError.mock.calls).toEqual([[message]])
-      } else await action
-      expect(ipcApiRequest).toHaveBeenNthCalledWith(1, 'ai.agent.session.fork', {
-        sourceSessionId: 'source',
-        messageId: 'selected-message'
-      })
-      expect(ipcApiRequest).toHaveBeenCalledTimes(1)
-      if (scenario === 'success') expect(openRouteMock).toHaveBeenCalledWith('/app/agents', { sessionId: 'child' })
-      else expect(openRouteMock).not.toHaveBeenCalled()
+      } else {
+        await act(async () => result.current.actions.forkSession!.run(selectedId))
+        if (scenario !== 'success' && scenario !== 'unknown') {
+          const label = scenario === 'cancelled' ? 'message.tools.cancelled' : `agent_session_fork.${scenario}`
+          expect(leafCapabilitiesMock.notifyError.mock.calls).toEqual([[label]])
+        }
+      }
+      expect(ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.fork')).toEqual([
+        ['ai.agent.session.fork', { sourceSessionId: 'source', messageId: selectedId }]
+      ])
+      if (scenario === 'success' || scenario === 'unknown')
+        expect(openRouteMock).toHaveBeenCalledWith('/app/agents', { sessionId: 'child' })
+      else {
+        expect(openRouteMock).not.toHaveBeenCalled()
+        expect(
+          ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.fork_availability').length
+        ).toBeGreaterThan(1)
+      }
     }
   )
+
+  it.each([false, true])('skips probing when history actions are absent or blocked (supplied = %s)', (supplied) => {
+    const id = '00000000-0000-4000-8000-000000000001'
+    renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:source', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic,
+        historyActions: supplied ? { [id]: { fork: 'legacy_history', edit: 'invalid_target' } } : undefined,
+        messages: [{ id, role: 'assistant', metadata: { status: 'success' }, parts: [] }],
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor'
+      })
+    )
+    expect(ipcApiRequest).not.toHaveBeenCalledWith('ai.agent.session.fork_availability', expect.anything())
+  })
+
+  it.each(['legacy_history', 'history_changed'] as const)('blocks a confirmed unavailable fork: %s', async (reason) => {
+    const selectedId = '00000000-0000-4000-8000-000000000001'
+    ipcApiRequest.mockImplementation(async (route) =>
+      route === 'ai.agent.session.fork_availability'
+        ? { items: [{ messageId: selectedId, availability: { enabled: false, reason } }] }
+        : undefined
+    )
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:source', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic,
+        historyActions: { [selectedId]: { fork: null, edit: 'invalid_target' } },
+        messages: [{ id: selectedId, role: 'assistant', metadata: { status: 'success' }, parts: [] }],
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor'
+      })
+    )
+    const item = { id: selectedId, role: 'assistant', status: 'success' } as MessageListItem
+    await waitFor(() =>
+      expect(result.current.actions.forkSession!.availability(item)).toEqual({
+        visible: true,
+        enabled: false,
+        reason: `agent_session_fork.${reason}`
+      })
+    )
+    const context = {
+      actions: result.current.actions,
+      message: item,
+      messageParts: [],
+      messageForExport: { parts: [] },
+      menuConfig: defaultMessageMenuConfig,
+      isAssistantMessage: true,
+      t: (key: string) => key
+    } as unknown as MessageMenuBarActionContext
+    await act(async () => {
+      expect(await executeMessageMenuBarAction('fork-session', context)).toBe(false)
+    })
+    await act(async () => result.current.actions.forkSession!.run(selectedId))
+    expect(ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.fork')).toHaveLength(0)
+    expect(leafCapabilitiesMock.notifyError).not.toHaveBeenCalled()
+    expect(openRouteMock).not.toHaveBeenCalled()
+  })
 
   it.each(['success', 'not-found', 'failure'] as const)(
     'opens the fork source only after a successful lookup: %s',

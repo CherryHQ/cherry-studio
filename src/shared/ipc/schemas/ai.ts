@@ -7,6 +7,7 @@ import type { AgentAttachmentSelection } from '@cherrystudio/remote-protocol/age
 import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput'
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
+import { AgentSessionForkAvailabilityDecisionSchema } from '@shared/ai/agentSessionFork'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
 import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
@@ -839,6 +840,15 @@ export const aiRequestSchemas = {
   'ai.agent.session.fork.cancel': defineRoute({
     input: z.strictObject({ operationId: z.uuid() }),
     output: z.boolean()
+  }),
+  'ai.agent.session.fork_availability': defineRoute({
+    input: z.strictObject({ sourceSessionId: z.uuid(), messageIds: z.array(z.uuid()).min(1).max(200) }),
+    output: z.strictObject({
+      items: z
+        .array(z.strictObject({ messageId: z.uuid(), availability: AgentSessionForkAvailabilityDecisionSchema }))
+        .min(1)
+        .max(200)
+    })
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),

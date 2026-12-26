@@ -28,7 +28,7 @@ async function readForkTip(sessionId: string, t: TFunction) {
   return tip.id
 }
 
-export function useForkTargets(t: TFunction, source?: ForkSource) {
+export function useForkTargets(t: TFunction, source?: ForkSource, onForkFailed?: () => void) {
   const workspaceId = source?.workspace?.type === 'user' ? source.workspaceId : null
   const observe = useMemo(
     () => ({
@@ -41,9 +41,9 @@ export function useForkTargets(t: TFunction, source?: ForkSource) {
     () =>
       (messageId?: string, enabled = true, disabledReason?: string) => {
         if (!source) return
-        return { ...forkTargets(t, source, messageId, enabled, disabledReason), ...observe }
+        return { ...forkTargets(t, source, messageId, enabled, disabledReason, onForkFailed), ...observe }
       },
-    [t, source, observe]
+    [t, source, observe, onForkFailed]
   )
 }
 
@@ -52,7 +52,8 @@ export function forkTargets(
   source: ForkSource,
   messageId?: string,
   enabled = true,
-  disabledReason?: string
+  disabledReason?: string,
+  onForkFailed?: () => void
 ): MenuCommandBinding {
   const workspaceId = source.workspace?.type === 'user' ? source.workspaceId : null
   const target = {
@@ -120,6 +121,7 @@ export function forkTargets(
           await ForkSessionDialog.show({
             source,
             messageId: selectedMessage,
+            onForkFailed,
             initialChoice: args === 'choose' ? 'inherit' : args
           })
           return
@@ -128,11 +130,12 @@ export function forkTargets(
         await runFork({ sourceSessionId: source.id, messageId: selectedMessage, targetEnvironment: choice.target })
       } catch (error) {
         const reason = agentSessionForkFailureReason(error)
-        if (reason !== 'cancelled')
-          toast.error({
-            title: label,
-            description: reason ? agentSessionForkReasonLabel(t, reason) : formatErrorMessage(error)
-          })
+        if (reason === 'cancelled') return
+        onForkFailed?.()
+        toast.error({
+          title: label,
+          description: reason ? agentSessionForkReasonLabel(t, reason) : formatErrorMessage(error)
+        })
       }
     }
   }

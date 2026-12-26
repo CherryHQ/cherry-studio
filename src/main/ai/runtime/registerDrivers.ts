@@ -17,6 +17,7 @@ import {
   ClaudeForkCheckpointSchema,
   claudeWorkspaceRelocation,
   createClaudeCodeRuntimeDriver,
+  probeClaudeFork,
   readClaudeTranscriptEvidence
 } from './claudeCode'
 import { LocalRuntimeDriver } from './LocalRuntimeDriver'
@@ -60,6 +61,7 @@ function extractClaudeSessionToken(entry: Dirent): string | null {
 }
 
 class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
+  readonly probeFork = probeClaudeFork
   readonly workspaceRelocation = claudeWorkspaceRelocation
   readonly type = 'claude-code'
   commands() {
