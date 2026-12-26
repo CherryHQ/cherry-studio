@@ -136,6 +136,11 @@ export function clearCodexApiKeyAuth(existingAuth: Record<string, any>): Record<
   return null
 }
 
+// Native V2 model shape: these are provider package options, so they go in `settings`
+// (the anthropic/google packages transform them into the wire format). Model `body` is
+// raw request JSON, only correct for raw-JSON providers (e.g. DeepSeek/Moonshot), which
+// Cherry does not special-case here. The V1 boolean `reasoning` model field is
+// accepted-but-unsupported in V2 (ignored with a warning), so it is no longer written.
 function buildOpenCodeModelOptions(
   modelConfig: Record<string, any>,
   npmInfo: OpenCodeNpmInfo,
@@ -143,16 +148,14 @@ function buildOpenCodeModelOptions(
 ): void {
   if (npmInfo.providerType === 'anthropic') {
     if (options.reasoning === true) {
-      modelConfig.reasoning = true
-      modelConfig.options = { thinking: { budgetTokens: 10000, type: 'enabled' } }
+      modelConfig.settings = { thinking: { budgetTokens: 10000, type: 'enabled' } }
     }
     return
   }
 
   if (npmInfo.providerType === 'google') {
     if (options.reasoning === true) {
-      modelConfig.reasoning = true
-      modelConfig.options = {
+      modelConfig.settings = {
         thinkingConfig: { includeThoughts: true, thinkingBudget: -1 }
       }
     }
@@ -160,8 +163,7 @@ function buildOpenCodeModelOptions(
   }
 
   if (options.reasoning === true && options.supportsReasoningEffort === true) {
-    modelConfig.reasoning = true
-    modelConfig.options = { reasoningEffort: 'medium' }
+    modelConfig.settings = { reasoningEffort: 'medium' }
   }
 }
 
@@ -188,27 +190,33 @@ export function buildOpenCodeConfig(
   const providerKey = `${CHERRY_PROVIDER_PREFIX}${providerName}`
   // The models map key is the addressing id sent to the API; `name` is only what
   // OpenCode's UI displays — in gateway mode the id is UUID-prefixed, so show the label.
-  const modelConfig: Record<string, any> = { name: resolved.modelLabel ?? resolved.model }
+  const modelConfig: Record<string, any> = { modelID: resolved.model, name: resolved.modelLabel ?? resolved.model }
   const limit = openCodeModelLimit(options)
   if (limit) modelConfig.limit = limit
   buildOpenCodeModelOptions(modelConfig, npmInfo, {
     reasoning: options.reasoning === true,
     supportsReasoningEffort: options.supportsReasoningEffort === true
   })
-  const preservedProviders = omitKeysByPrefix(asRecord(existing.provider), CHERRY_PROVIDER_PREFIX)
+  const preservedProviders = omitKeysByPrefix(asRecord(existing.providers), CHERRY_PROVIDER_PREFIX)
+  const cleaned: Record<string, any> = { ...existing }
+  // Drop our stale entries from the deprecated V1 `provider` key; the user's own stay.
+  if (cleaned.provider && typeof cleaned.provider === 'object') {
+    cleaned.provider = omitKeysByPrefix(cleaned.provider, CHERRY_PROVIDER_PREFIX)
+    if (Object.keys(cleaned.provider).length === 0) delete cleaned.provider
+  }
   const merged: Record<string, any> = {
     $schema: OPENCODE_SCHEMA,
-    ...existing,
+    ...cleaned,
     // OpenCode's default-model selector. It splits at the FIRST "/", so the model id may
     // itself contain "/" (gateway ids do) but providerKey must not — cliProviderKeyName
     // strips it. Without this field OpenCode falls back to its own last-used model.
     model: `${providerKey}/${resolved.model}`,
-    provider: {
+    providers: {
       ...preservedProviders,
       [providerKey]: {
-        npm: npmInfo.npm,
+        package: npmInfo.package,
         name: providerKey,
-        options: {
+        settings: {
           apiKey: resolved.apiKey,
           baseURL: resolved.baseUrl,
           ...openCodeProviderRequestOptions(options)
@@ -221,6 +229,47 @@ export function buildOpenCodeConfig(
   delete merged.maxTurns
   applyOpenCodeOptions(merged, options)
   return merged
+}
+
+// Kilo 7.x still loads the V1 AI SDK schema. Keep its persisted config distinct
+// from OpenCode V2, including config-only edits and reasoning provider options.
+export function buildKiloConfig(
+  existing: Record<string, any>,
+  provider: OpenCodeProviderIdentity,
+  npmInfo: OpenCodeNpmInfo,
+  resolved: { apiKey: string; baseUrl: string; model: string; modelLabel?: string },
+  options: Record<string, any>
+): Record<string, any> {
+  const generated = buildOpenCodeConfig(existing, provider, npmInfo, resolved, options)
+  const providerKey = `${CHERRY_PROVIDER_PREFIX}${cliProviderKeyName(provider)}`
+  const v2Provider = generated.providers[providerKey]
+  const model = { ...v2Provider.models[resolved.model] }
+  delete model.modelID
+  if (model.settings) {
+    // Kilo V1 reads this capability flag and Cherry uses it to restore the toggle.
+    // OpenCode V2 must continue omitting it, so add it only during V1 conversion.
+    model.reasoning = true
+    model.options = model.settings
+    delete model.settings
+  }
+  const npm = `@ai-sdk/${npmInfo.providerType}`
+  const legacy: Record<string, any> = {
+    ...generated,
+    $schema: existing.$schema ?? 'https://app.kilo.ai/config.json',
+    provider: {
+      ...omitKeysByPrefix(asRecord(existing.provider), CHERRY_PROVIDER_PREFIX),
+      [providerKey]: {
+        npm,
+        name: providerKey,
+        options: v2Provider.settings,
+        models: { [resolved.model]: model }
+      }
+    }
+  }
+  const preservedProviders = omitKeysByPrefix(asRecord(existing.providers), CHERRY_PROVIDER_PREFIX)
+  if (Object.keys(preservedProviders).length > 0) legacy.providers = preservedProviders
+  else delete legacy.providers
+  return legacy
 }
 
 export function buildQwenConfig(
