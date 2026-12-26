@@ -52,6 +52,7 @@ import { formatErrorMessageWithPrefix, isAbortError } from '@renderer/utils/erro
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
 import { translateText } from '@renderer/utils/translate'
 import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { CherryUIMessage } from '@shared/data/types/message'
@@ -174,6 +175,7 @@ export function useHomeMessageListProviderValue({
   }, [messages, resolvedAssistantId, topicId])
 
   const messagesRef = useRef<MessageListItem[]>(messageItems)
+  const retryInFlightRef = useRef(new Set<string>())
   const partsByMessageIdRef = useRef(partsByMessageId)
   const listRuntimeRef = useRef<MessageListRuntime | null>(null)
   const translationAbortControllersRef = useRef(new Map<string, AbortController>())
@@ -765,6 +767,29 @@ export function useHomeMessageListProviderValue({
     [requireChatWrite]
   )
 
+  // In-place retry must reuse the failed reply's recorded model, not the composer selection,
+  // otherwise regenerateWithCapabilities silently branches instead of retrying the same row.
+  // Model identity is row-first (like group retry) because Main rejects any other model verbatim.
+  // Concurrent calls for one reply (error card + menu bar) coalesce to a single dispatch.
+  const retryFailedMessage = useCallback<NonNullable<MessageListActions['retryFailedMessage']>>(
+    (messageId) => {
+      if (retryInFlightRef.current.has(messageId)) return Promise.resolve()
+      retryInFlightRef.current.add(messageId)
+      const operation = (async () => {
+        const message = messagesRef.current.find((item) => item.id === messageId)
+        const modelId = message
+          ? resolveUniqueModelId(message.modelId, message.model ?? message.messageSnapshot?.model)
+          : undefined
+        if (!modelId) return regenerateMessage(messageId)
+        return regenerateMessageUsingModel(messageId, modelId)
+      })()
+      return operation.finally(() => {
+        retryInFlightRef.current.delete(messageId)
+      })
+    },
+    [regenerateMessage, regenerateMessageUsingModel]
+  )
+
   const renderRegenerateModelPicker = useCallback<NonNullable<MessageListActions['renderRegenerateModelPicker']>>(
     ({ message, messageParts, trigger, onOpenChange }) => {
       const messageModel = getMessageListItemModel(message)
@@ -909,6 +934,7 @@ export function useHomeMessageListProviderValue({
       deleteMessageGroupWithConfirm,
       regenerateMessage,
       regenerateMessageUsingModel,
+      retryFailedMessage,
       requestTranslationLanguages: normalInteractionsEnabled ? requestTranslationLanguages : undefined,
       retryTranslationLanguages: normalInteractionsEnabled ? retryTranslationLanguages : undefined,
       translateMessage,
@@ -946,6 +972,7 @@ export function useHomeMessageListProviderValue({
       openPath,
       regenerateMessage,
       regenerateMessageUsingModel,
+      retryFailedMessage,
       requestTranslationLanguages,
       retryTranslationLanguages,
       renderRegenerateModelPicker,

@@ -176,6 +176,55 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it('offers an always-visible Retry for a failed assistant reply and does not open the detail on click', async () => {
+    const retryFailedMessage = vi.fn(async () => undefined)
+    const openErrorDetail = vi.fn()
+    mocks.actions = { retryFailedMessage, openErrorDetail }
+    render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
+
+    const retryButton = screen.getByRole('button', { name: 'common.retry' })
+    fireEvent.click(retryButton)
+
+    expect(retryFailedMessage).toHaveBeenCalledWith('message-1')
+    expect(openErrorDetail).not.toHaveBeenCalled()
+    await waitFor(() => expect(retryButton).not.toBeDisabled())
+  })
+
+  it('disables Retry while a retry is in flight', () => {
+    let finishRetry: (() => void) | undefined
+    const retryFailedMessage = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRetry = resolve
+        })
+    )
+    mocks.actions = { retryFailedMessage }
+    render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeDisabled()
+    finishRetry?.()
+  })
+
+  it.each([
+    ['successful reply carrying an old error part', { ...message, status: 'success' as const }],
+    ['pending reply', { ...message, status: 'pending' as const }],
+    ['user message', { ...message, role: 'user' as const, status: 'error' as const }]
+  ])('hides Retry for a %s even when the action exists', (_label, failedMessage) => {
+    mocks.actions = { retryFailedMessage: vi.fn(async () => undefined) }
+    render(<ErrorBlock partId="part-1" error={unknownError} message={failedMessage} />)
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+  })
+
+  it('hides Retry when the surface does not provide the retry action', () => {
+    mocks.actions = {}
+    render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+  })
+
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
     const navigateErrorTarget = vi.fn()

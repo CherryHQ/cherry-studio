@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { AlertTriangle, ChevronRight, X } from 'lucide-react'
+import { AlertTriangle, ChevronRight, RotateCcw, X } from 'lucide-react'
 import React, { useCallback, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
@@ -28,7 +28,7 @@ import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } fr
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { getMessageListItemModel } from '../utils/messageListItem'
+import { getMessageListItemModel, isFailedAssistantMessage } from '../utils/messageListItem'
 
 const logger = loggerService.withContext('ErrorBlock')
 const HTTP_ERROR_CODES = [400, 401, 402, 403, 404, 413, 429, 500, 502, 503, 504]
@@ -178,7 +178,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    retryFailedMessage
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -186,6 +187,7 @@ const MessageErrorInfo: React.FC<{
   const [aiSummary, setAiSummary] = useState('')
   const [diagnosisError, setDiagnosisError] = useState('')
   const [isDiagnosing, setIsDiagnosing] = useState(false)
+  const [isRetrying, setIsRetrying] = useState(false)
 
   const errorMessage = error?.message ?? undefined
   const rawErrorProviderId = error?.providerId
@@ -309,6 +311,22 @@ const MessageErrorInfo: React.FC<{
     }
   }
 
+  const canRetry = isFailedAssistantMessage(message) && !!retryFailedMessage
+
+  const onRetry = async (event: React.MouseEvent) => {
+    event.stopPropagation()
+    if (!canRetry || isRetrying) return
+    setIsRetrying(true)
+    try {
+      await retryFailedMessage(message.id)
+    } catch (error) {
+      logger.error('Failed to retry message:', error as Error, { messageId: message.id })
+      notifyError?.(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
+    } finally {
+      setIsRetrying(false)
+    }
+  }
+
   const onRemoveErrorPart = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation()
@@ -402,6 +420,12 @@ const MessageErrorInfo: React.FC<{
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
+        {canRetry && (
+          <Button size="sm" type="button" variant="outline" disabled={isRetrying} onClick={onRetry}>
+            <RotateCcw className="size-3.5" />
+            {t('common.retry')}
+          </Button>
+        )}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

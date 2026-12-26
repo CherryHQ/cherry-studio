@@ -192,6 +192,7 @@ const actionKeys = {
     'notifySuccess',
     'notifyWarning',
     'regenerateMessage',
+    'retryFailedMessage',
     'removeMessageTranslation',
     'renderRegenerateModelPicker',
     'requestTranslationLanguages',

@@ -10,6 +10,7 @@ import {
   ListChecks,
   Menu,
   NotebookPen,
+  RotateCcw,
   Save,
   Split,
   ThumbsUp,
@@ -60,7 +61,7 @@ import { messageExportTargets } from '../messageExportTargets'
 import { isGenUiResultPart, projectGenUiPartForCopy } from '../tools/genUi/genUiToolParts'
 import type { MessageListActions, MessageListItem, MessageListSelectionState } from '../types'
 import type { MessageMenuConfig } from '../types'
-import { getMessageListItemModelName } from '../utils/messageListItem'
+import { getMessageListItemModelName, isFailedAssistantMessage } from '../utils/messageListItem'
 import {
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
@@ -156,6 +157,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isTranslating,
     copied: context.copied,
     isAssistantMessage: context.isAssistantMessage,
+    isFailedAssistant: isFailedAssistantMessage(message),
     isGrouped: context.isGrouped,
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
@@ -320,6 +322,11 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
     startEditingMessage?.(message.id)
   },
   'message.regenerate': async ({ actions, message }) => {
+    // A failed reply retries in place with its recorded model; regenerate branches with the composer model.
+    if (isFailedAssistantMessage(message) && actions.retryFailedMessage) {
+      await actions.retryFailedMessage(message.id)
+      return
+    }
     await actions.regenerateMessage?.(message.id)
   },
   'message.delete': async ({ actions, message }) => {
@@ -461,11 +468,16 @@ const items: ActionDescriptor<MessageMenuState>[] = [
   toolbarItem({
     id: 'assistant-regenerate',
     commandId: 'message.regenerate',
-    label: ({ t }) => t('common.regenerate'),
-    icon: <RefreshIcon size={15} />,
+    label: ({ t, has, isFailedAssistant }) =>
+      t(isFailedAssistant && has('retryFailedMessage') ? 'common.retry' : 'common.regenerate'),
+    // Retry keeps the group-retry glyph so it stays visually distinct from regenerate.
+    icon: ({ has, isFailedAssistant }) =>
+      isFailedAssistant && has('retryFailedMessage') ? <RotateCcw size={15} /> : <RefreshIcon size={15} />,
     availability: toolbarAvailability(
       'assistant-regenerate',
-      ({ has, isAssistantMessage, isUserMessage }) => (isAssistantMessage || isUserMessage) && has('regenerateMessage')
+      ({ has, isAssistantMessage, isUserMessage, isFailedAssistant }) =>
+        (isAssistantMessage || isUserMessage) &&
+        (has('regenerateMessage') || (isFailedAssistant && has('retryFailedMessage')))
     )
   }),
   toolbarItem({

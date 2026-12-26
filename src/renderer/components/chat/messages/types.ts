@@ -556,6 +556,8 @@ export interface MessageListActions {
   regenerateMessage?: (messageId: string) => void | Promise<void>
   /** Regenerate a specific reply with an explicit model (per-reply retry identity). */
   regenerateMessageUsingModel?: (messageId: string, modelId: UniqueModelId) => void | Promise<void>
+  /** Retry a failed assistant reply in place with its recorded model; distinct from regenerate. */
+  retryFailedMessage?: (messageId: string) => void | Promise<void>
 }
 
 export interface MessageListMeta {

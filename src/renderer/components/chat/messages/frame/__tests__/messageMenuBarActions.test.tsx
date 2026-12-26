@@ -1,5 +1,6 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { RotateCcw } from 'lucide-react'
 import type { ComponentProps, MouseEvent, ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -403,6 +404,84 @@ describe('messageMenuBarActions', () => {
 
     await executeMessageMenuBarAction('assistant-regenerate', context)
 
+    expect(regenerateMessage).toHaveBeenCalledWith('message-1')
+  })
+
+  it('labels a failed assistant reply as Retry and retries it in place instead of regenerating', async () => {
+    const regenerateMessage = vi.fn()
+    const retryFailedMessage = vi.fn()
+    const context = createActionContext({
+      message: {
+        id: 'message-1',
+        role: 'assistant',
+        topicId: 'topic-1',
+        parentId: 'parent-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'error'
+      },
+      actions: { regenerateMessage, retryFailedMessage }
+    })
+    const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'assistant-regenerate')
+
+    expect(action?.availability).toMatchObject({ visible: true, enabled: true })
+    expect(action?.label).toBe('common.retry')
+    expect((action?.icon as ReactElement)?.type).toBe(RotateCcw)
+
+    await executeMessageMenuBarAction('assistant-regenerate', context)
+
+    expect(retryFailedMessage).toHaveBeenCalledWith('message-1')
+    expect(regenerateMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps Regenerate for a successful assistant reply even when retry is available', async () => {
+    const regenerateMessage = vi.fn()
+    const retryFailedMessage = vi.fn()
+    const context = createActionContext({
+      actions: { regenerateMessage, retryFailedMessage },
+      messageParts: [{ type: 'text', text: 'Answer' } as any]
+    })
+    const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'assistant-regenerate')
+
+    expect(action?.label).toBe('common.regenerate')
+    expect((action?.icon as ReactElement)?.type).not.toBe(RotateCcw)
+
+    await executeMessageMenuBarAction('assistant-regenerate', context)
+
+    expect(regenerateMessage).toHaveBeenCalledWith('message-1')
+    expect(retryFailedMessage).not.toHaveBeenCalled()
+  })
+
+  it('shows Retry for a failed reply with only the retry action, and falls back to Regenerate without it', async () => {
+    const retryFailedMessage = vi.fn()
+    const failedContext = (actions: MessageListActions) =>
+      createActionContext({
+        message: {
+          id: 'message-1',
+          role: 'assistant',
+          topicId: 'topic-1',
+          parentId: 'parent-1',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          status: 'paused'
+        },
+        actions
+      })
+
+    const retryOnly = failedContext({ retryFailedMessage })
+    const retryOnlyAction = resolveMessageMenuBarToolbarActions(retryOnly).find(
+      (item) => item.id === 'assistant-regenerate'
+    )
+    expect(retryOnlyAction?.availability).toMatchObject({ visible: true, enabled: true })
+    expect(retryOnlyAction?.label).toBe('common.retry')
+    await executeMessageMenuBarAction('assistant-regenerate', retryOnly)
+    expect(retryFailedMessage).toHaveBeenCalledWith('message-1')
+
+    const regenerateMessage = vi.fn()
+    const regenerateOnly = failedContext({ regenerateMessage })
+    const regenerateOnlyAction = resolveMessageMenuBarToolbarActions(regenerateOnly).find(
+      (item) => item.id === 'assistant-regenerate'
+    )
+    expect(regenerateOnlyAction?.label).toBe('common.regenerate')
+    await executeMessageMenuBarAction('assistant-regenerate', regenerateOnly)
     expect(regenerateMessage).toHaveBeenCalledWith('message-1')
   })
 

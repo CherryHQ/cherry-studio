@@ -189,6 +189,11 @@ export function isMessageListItemProcessing(message: Pick<MessageListItem, 'stat
   return message.status === 'pending'
 }
 
+/** Failed/paused assistant replies only; a successful reply carrying an old error part is not retryable in place. */
+export function isFailedAssistantMessage(message: Pick<MessageListItem, 'role' | 'status'>): boolean {
+  return message.role === 'assistant' && (message.status === 'error' || message.status === 'paused')
+}
+
 export function createMessageExportView(
   message: MessageListItem,
   parts: CherryMessagePart[],
