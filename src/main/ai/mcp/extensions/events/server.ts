@@ -1,40 +1,24 @@
 import { randomUUID } from 'node:crypto'
 
 import {
-  CLIENT_CAPABILITIES_META_KEY,
-  type ClientCapabilities,
-  type McpServer,
+  fromJsonSchema,
   ProtocolError,
   ProtocolErrorCode,
-  type ServerContext,
-  type ServerExtension,
   type ServerExtensionContext
 } from '@modelcontextprotocol/server'
+import {
+  EventsExtension,
+  EventsError,
+  type EventHandle,
+  type EventContext,
+  type CheckContext
+} from '@modelcontextprotocol/server/ext/events'
 
 import {
-  classifyDesktopEventSupport,
-  clientSupportsEvents,
-  DEFAULT_EVENT_POLL_INTERVAL_MS,
   type EventDescriptor,
-  type EventHeaderValue,
   type EventOccurrence,
-  EVENT_ACTIVE_NOTIFICATION_METHOD,
-  EVENT_HEARTBEAT_NOTIFICATION_METHOD,
   EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
-  EVENT_OCCURRENCE_NOTIFICATION_METHOD,
-  EVENT_TERMINATED_NOTIFICATION_METHOD,
-  EVENTS_EXTENSION_ID,
-  EVENTS_LIST_METHOD,
-  EVENTS_POLL_METHOD,
-  EVENTS_STREAM_METHOD,
-  EventsErrorCode,
-  ListEventsParamsSchema,
-  normalizeEventPollMs,
-  PollEventsParamsSchema,
-  type PollEventsResult,
-  SUBSCRIPTION_ID_META_KEY,
-  StreamEventsParamsSchema,
-  validateEventHeaders
+  normalizeEventPollMs
 } from './schemas'
 
 interface BufferedOccurrence {
@@ -47,7 +31,6 @@ type BusStreamListener = (entry: BufferedOccurrence) => void
 export interface EmitEventOptions {
   eventId?: string
   timestamp?: string
-  headers?: Record<string, EventHeaderValue>
 }
 
 export interface EventSourceHandle {
@@ -72,7 +55,7 @@ export class InMemoryEventBus {
   private readonly listChangedListeners = new Set<() => void>()
   private nextSeq = 1
 
-  constructor(private readonly maxBufferPerEvent = 200) {}
+  constructor(readonly maxBufferPerEvent = 200) {}
 
   private disposeActiveSources(eventName: string): void {
     const cleanups = this.activeSourceCleanups.get(eventName)
@@ -141,7 +124,8 @@ export class InMemoryEventBus {
   }
 
   private createBufferedOccurrence(eventName: string, data?: unknown, opts?: EmitEventOptions): BufferedOccurrence {
-    const headers = validateEventHeaders(opts?.headers)
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw new TypeError('MCP event data must be an object')
     const seq = this.nextSeq++
     return {
       seq,
@@ -150,8 +134,7 @@ export class InMemoryEventBus {
         name: eventName,
         timestamp: opts?.timestamp ?? new Date().toISOString(),
         cursor: String(seq),
-        ...(data !== undefined ? { data } : {}),
-        ...(headers ? { headers } : {})
+        data: data as Record<string, unknown>
       }
     }
   }
@@ -177,13 +160,13 @@ export class InMemoryEventBus {
     return entry.event
   }
 
-  public poll(eventName: string, opts?: { cursor?: string | null; maxEvents?: number }): PollEventsResult {
+  public poll(eventName: string, opts?: { cursor?: string | null; maxEvents?: number }) {
     const descriptor = this.descriptors.get(eventName)
     if (!descriptor) {
-      throw new ProtocolError(EventsErrorCode.NotFound, `Unknown event type: ${eventName}`, { kind: 'event' })
+      throw new EventsError('notFound', `Unknown event type: ${eventName}`, { kind: 'event' })
     }
 
-    const nextPollMs = normalizeEventPollMs(descriptor.defaultPollIntervalMs ?? DEFAULT_EVENT_POLL_INTERVAL_MS)
+    const nextPollMs = normalizeEventPollMs(descriptor.defaultPollIntervalMs)
     if (opts?.cursor === undefined || opts.cursor === null) {
       const latestSeq =
         this.buffers.get(eventName)?.at(-1)?.seq ?? Math.max(0, (this.oldestSeq.get(eventName) ?? 1) - 1)
@@ -263,254 +246,95 @@ export class InMemoryEventBus {
   }
 }
 
-interface ActiveServerStream {
-  server: McpServer
-  close: (error?: { code: number; message: string }) => void
-}
+export class EventsServerExtension extends EventsExtension {
+  private readonly registrations = new Map<string, { descriptor: EventDescriptor; handle: EventHandle }>()
+  private unsubscribe?: () => void
 
-export class EventsServerExtension implements ServerExtension {
-  public readonly id = EVENTS_EXTENSION_ID
-  private readonly servers = new Set<McpServer>()
-  private readonly activeStreams = new Set<ActiveServerStream>()
-  private unsubscribeListChanged?: () => void
-
-  constructor(public readonly bus: InMemoryEventBus = new InMemoryEventBus()) {}
-
-  private assertClientSupportsEvents(ctx: ServerContext): void {
-    const clientCapabilities = ctx.mcpReq.envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined
-    if (!clientSupportsEvents(clientCapabilities)) {
-      throw new ProtocolError(
-        ProtocolErrorCode.MissingRequiredClientCapability,
-        `Client did not declare ${EVENTS_EXTENSION_ID}`
-      )
-    }
+  constructor(private readonly bus: InMemoryEventBus) {
+    super({ checkIntervalMs: 250, defaultNextPollMs: 1_000 })
   }
 
-  public setup(ctx: ServerExtensionContext): void {
-    const mcpServer = ctx.mcp
-    this.servers.add(mcpServer)
-    const prevOnClose = mcpServer.server.onclose
-    mcpServer.server.onclose = () => {
-      this.servers.delete(mcpServer)
-      for (const stream of [...this.activeStreams]) {
-        if (stream.server === mcpServer) {
-          stream.close({ code: EventsErrorCode.NotFound, message: 'Server closed' })
-        }
-      }
-      prevOnClose?.()
-    }
-    if (!this.unsubscribeListChanged) {
-      this.unsubscribeListChanged = this.bus.onListChanged(() => {
-        for (const attached of this.servers) {
-          void attached.server
-            .notification({ method: EVENT_LIST_CHANGED_NOTIFICATION_METHOD, params: {} })
-            .catch(() => undefined)
-        }
-      })
-    }
-
+  override setup(ctx: ServerExtensionContext) {
+    super.setup(ctx)
     ctx.capability({ listChanged: true })
-
-    ctx.setRequestHandler(EVENTS_LIST_METHOD, { params: ListEventsParamsSchema }, (_params, serverCtx) => {
-      this.assertClientSupportsEvents(serverCtx)
-      return { events: this.bus.listEvents() }
-    })
-
-    ctx.setRequestHandler(EVENTS_POLL_METHOD, { params: PollEventsParamsSchema }, (params, serverCtx) => {
-      this.assertClientSupportsEvents(serverCtx)
-      try {
-        validateEventHeaders(params.headers)
-      } catch (error) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error instanceof Error ? error.message : String(error))
-      }
-      const descriptor = this.bus.getDescriptor(params.name)
-      if (!descriptor) {
-        throw new ProtocolError(EventsErrorCode.NotFound, `Unknown event type: ${params.name}`, { kind: 'event' })
-      }
-      if (descriptor.delivery && !descriptor.delivery.includes('poll')) {
-        throw new ProtocolError(EventsErrorCode.Unsupported, `Event "${params.name}" does not support poll delivery`, {
-          feature: 'deliveryMode',
-          value: 'poll'
-        })
-      }
-      return this.bus.poll(params.name, { cursor: params.cursor, maxEvents: params.maxEvents })
-    })
-
-    ctx.setRequestHandler(EVENTS_STREAM_METHOD, { params: StreamEventsParamsSchema }, async (params, serverCtx) => {
-      this.assertClientSupportsEvents(serverCtx)
-      try {
-        validateEventHeaders(params.headers)
-      } catch (error) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error instanceof Error ? error.message : String(error))
-      }
-
-      const descriptor = this.bus.getDescriptor(params.name)
-      if (!descriptor) {
-        throw new ProtocolError(EventsErrorCode.NotFound, `Unknown event type: ${params.name}`, { kind: 'event' })
-      }
-      const support = classifyDesktopEventSupport(descriptor)
-      if (!support.supported || (descriptor.delivery && !descriptor.delivery.includes('push'))) {
-        throw new ProtocolError(EventsErrorCode.Unsupported, `Event "${params.name}" does not support push delivery`, {
-          feature: 'deliveryMode',
-          value: 'push'
-        })
-      }
-
-      try {
-        this.bus.validateArguments(params.name, params.arguments)
-      } catch (error) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error instanceof Error ? error.message : String(error))
-      }
-
-      const meta = { [SUBSCRIPTION_ID_META_KEY]: serverCtx.mcpReq.id }
-      const signal = serverCtx.mcpReq.signal
-      const heartbeatMs = params.heartbeatMs ?? descriptor.heartbeatMs ?? 30_000
-      const replay: PollEventsResult = this.bus.isDemandDriven(params.name)
-        ? {
-            events: [],
-            cursor: params.cursor ?? null,
-            truncated: false,
-            hasMore: false,
-            nextPollMs: 1_000
-          }
-        : this.bus.poll(params.name, { cursor: params.cursor, maxEvents: 200 })
-
-      if (signal.aborted) {
-        return { _meta: meta }
-      }
-
-      let currentCursor: string | null = replay.cursor
-      let closed = false
-      let discarding = false
-      let activated = false
-      let chain: Promise<void> = Promise.resolve()
-      let heartbeatTimer: ReturnType<typeof setInterval> | undefined
-      let unsubscribe = () => {}
-      const pendingEntries: BufferedOccurrence[] = []
-      let finish!: () => void
-      const done = new Promise<void>((resolve) => {
-        finish = resolve
-      })
-
-      const enqueueNotification = (method: string, notifParams: Record<string, unknown>) => {
-        if (discarding) return
-        chain = chain
-          .then(() =>
-            discarding ? undefined : serverCtx.mcpReq.notify({ method, params: { ...notifParams, _meta: meta } })
-          )
-          .catch(() => abortStream())
-      }
-
-      const enqueueLiveEntry = (entry: BufferedOccurrence) => {
-        currentCursor = String(entry.seq)
-        enqueueNotification(EVENT_OCCURRENCE_NOTIFICATION_METHOD, {
-          ...entry.event,
-          cursor: currentCursor
-        })
-      }
-
-      const closeStream = (terminationError?: { code: number; message: string }) => {
-        if (closed) return
-        closed = true
-        pendingEntries.length = 0
-        if (heartbeatTimer) {
-          clearInterval(heartbeatTimer)
-          heartbeatTimer = undefined
-        }
-        unsubscribe()
-        this.activeStreams.delete(streamRecord)
-        if (terminationError && !discarding) {
-          enqueueNotification(EVENT_TERMINATED_NOTIFICATION_METHOD, { error: terminationError })
-        }
-        finish()
-      }
-
-      const abortStream = () => {
-        discarding = true
-        closeStream()
-      }
-
-      const streamRecord: ActiveServerStream = { server: mcpServer, close: closeStream }
-      this.activeStreams.add(streamRecord)
-
-      const resetHeartbeat = () => {
-        if (heartbeatTimer) clearInterval(heartbeatTimer)
-        heartbeatTimer = setInterval(() => {
-          if (!closed) {
-            enqueueNotification(EVENT_HEARTBEAT_NOTIFICATION_METHOD, { cursor: currentCursor })
-          }
-        }, heartbeatMs)
-      }
-
-      try {
-        // Buffer synchronous activate() emissions so notifications/events/active is always first.
-        const subCleanup = this.bus.subscribe(
-          params.name,
-          (entry) => {
-            if (closed) return
-            if (!activated) {
-              pendingEntries.push(entry)
-              return
-            }
-            enqueueLiveEntry(entry)
-            resetHeartbeat()
-          },
-          params.arguments
-        )
-        if (closed) subCleanup()
-        else unsubscribe = subCleanup
-      } catch (error) {
-        discarding = true
-        closed = true
-        pendingEntries.length = 0
-        if (heartbeatTimer) {
-          clearInterval(heartbeatTimer)
-          heartbeatTimer = undefined
-        }
-        this.activeStreams.delete(streamRecord)
-        finish()
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error instanceof Error ? error.message : String(error))
-      }
-
-      const onSignalAbort = () => abortStream()
-      signal.addEventListener('abort', onSignalAbort, { once: true })
-
-      if (signal.aborted) {
-        abortStream()
-      } else if (!closed) {
-        enqueueNotification(EVENT_ACTIVE_NOTIFICATION_METHOD, {
-          cursor: currentCursor,
-          truncated: replay.truncated,
-          heartbeatMs
-        })
-        for (const evt of replay.events) {
-          enqueueNotification(EVENT_OCCURRENCE_NOTIFICATION_METHOD, evt)
-        }
-        activated = true
-        for (const entry of pendingEntries) {
-          if (closed) break
-          enqueueLiveEntry(entry)
-        }
-        pendingEntries.length = 0
-        if (!closed) {
-          resetHeartbeat()
-        }
-      }
-
-      await done
-      signal.removeEventListener('abort', onSignalAbort)
-      await chain
-      return { _meta: meta }
+    this.syncCatalog()
+    this.unsubscribe = this.bus.onListChanged(() => {
+      this.syncCatalog()
+      void ctx.mcp.server
+        .notification({ method: EVENT_LIST_CHANGED_NOTIFICATION_METHOD, params: {} })
+        .catch(() => undefined)
     })
   }
 
-  public close(): void {
-    this.unsubscribeListChanged?.()
-    this.unsubscribeListChanged = undefined
-    for (const stream of [...this.activeStreams]) {
-      stream.close({ code: EventsErrorCode.NotFound, message: 'Server closed' })
+  private syncCatalog() {
+    for (const [name, registration] of this.registrations) {
+      if (this.bus.getDescriptor(name) === registration.descriptor) continue
+      registration.handle.remove()
+      this.registrations.delete(name)
     }
-    this.activeStreams.clear()
-    this.servers.clear()
+    for (const descriptor of this.bus.listEvents()) {
+      const { name, delivery = ['push'] } = descriptor
+      if (this.registrations.has(name) || !delivery.some((mode) => mode !== 'webhook')) continue
+      const handle = this.registerEvent(name, {
+        description: descriptor.description,
+        inputSchema: fromJsonSchema<Record<string, unknown>>(descriptor.inputSchema ?? { type: 'object' }),
+        payloadSchema: fromJsonSchema<Record<string, unknown>>(descriptor.payloadSchema ?? { type: 'object' }),
+        _meta: descriptor._meta,
+        delivery: {
+          poll: delivery.includes('poll') ? undefined : false,
+          push: delivery.includes('push') ? undefined : false
+        },
+        ...this.source(name)
+      })
+      this.registrations.set(name, { descriptor, handle })
+    }
+  }
+
+  private source(name: string) {
+    if (!this.bus.isDemandDriven(name)) {
+      return {
+        check: ({ maxEvents }: CheckContext, _args: unknown, cursor: string | null) =>
+          this.bus.poll(name, { cursor, maxEvents })
+      }
+    }
+    // Demand-driven providers (e.g. path watchers) must never share payloads between subscribers.
+    const queues = new Map<string, { events: EventOccurrence[]; dispose: () => void; initial: boolean }>()
+    return {
+      onSubscribe: ({ subscriptionId }: EventContext, args: Record<string, unknown>) => {
+        const events: EventOccurrence[] = []
+        try {
+          const dispose = this.bus.subscribe(
+            name,
+            ({ event }) => {
+              if (events.length >= this.bus.maxBufferPerEvent) events.shift()
+              events.push(event)
+            },
+            args
+          )
+          queues.set(subscriptionId, { events, dispose, initial: true })
+        } catch (error) {
+          throw new EventsError('invalidParams', error instanceof Error ? error.message : String(error))
+        }
+      },
+      onUnsubscribe: ({ subscriptionId }: EventContext) => {
+        queues.get(subscriptionId)?.dispose()
+        queues.delete(subscriptionId)
+      },
+      check: ({ subscriptionId, maxEvents = 100 }: CheckContext) => {
+        const queue = queues.get(subscriptionId)
+        if (!queue) throw new EventsError('notFound', 'Event source closed')
+        // The SDK discards the initial check. Keep synchronous emissions for the following page.
+        const events = queue.initial ? [] : queue.events.splice(0, maxEvents)
+        queue.initial = false
+        return { events, cursor: null, hasMore: queue.events.length > 0 }
+      }
+    }
+  }
+
+  close() {
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
+    for (const { handle } of this.registrations.values()) handle.remove()
+    this.registrations.clear()
   }
 }

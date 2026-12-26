@@ -12,6 +12,7 @@ import {
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
+import { enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
 import { findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
@@ -43,7 +44,7 @@ async function createClaudeSkillChipResolver(
 
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
   const builtinRole = agent.configuration?.builtin_role
-  const bundledNames = builtinRole && loadBuiltinAgentDefinition(builtinRole)?.skills
+  const bundledNames = builtinRole && enabledRoleSkills(loadBuiltinAgentDefinition(builtinRole)?.skills)
   const pluginDir = bundledNames?.length && builtinRole ? getBuiltinAgentPluginDirectory(builtinRole) : undefined
   const sources =
     !sealed && session.workspace?.path

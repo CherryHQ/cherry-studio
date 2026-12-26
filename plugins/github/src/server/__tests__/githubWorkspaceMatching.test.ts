@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -49,6 +50,9 @@ function createMockGh(): {
       findGh: vi.fn(async () => '/usr/bin/gh'),
       runGh: vi.fn(async (args, opts) => {
         calls.push({ args, opts })
+        if (args[0] === 'repo' && args[1] === 'clone' && args[3]) {
+          await mkdir(args[3], { recursive: true })
+        }
         return { stdout: '', stderr: '' }
       })
     }
@@ -131,8 +135,14 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
 
       const cloned = await adapter.cloneRepo('org', 'app')
       expect(cloned).toEqual({ path: enterpriseCloneDir, reused: false })
+      expect(existsSync(enterpriseCloneDir)).toBe(true)
       expect(calls).toHaveLength(1)
-      expect(calls[0].args).toEqual(['repo', 'clone', 'ghe.corp.internal/org/app', enterpriseCloneDir])
+      expect(calls[0].args).toEqual([
+        'repo',
+        'clone',
+        'ghe.corp.internal/org/app',
+        expect.stringContaining(path.join(tmpReposDir, 'ghe.corp.internal', 'org', '.cherry-clone-'))
+      ])
       expect(calls[0].opts?.host).toBe('ghe.corp.internal')
 
       // Once cloned with the matching enterprise remote, a subsequent call reuses it.

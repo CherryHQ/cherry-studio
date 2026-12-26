@@ -249,6 +249,7 @@ describe('ArtifactService', () => {
           report('mcp__cherry-tools__report_artifacts', [{ path: '/ws/report.md', description: 'Weekly report' }])
         ])
         message('s-2', NOW - 3 * DAY, [report('mcp__cherry_tools__report_artifacts', [{ path: 'out/chart.png' }])])
+        message('s-2', NOW - 2 * DAY, [report('mcp__files__report_artifacts', [{ path: 'out/summary.md' }])])
         message('s-2', NOW, [
           {
             type: 'tool-report_artifacts',
@@ -271,6 +272,13 @@ describe('ArtifactService', () => {
             title: 'data.csv',
             kind: 'file',
             reportedAt: new Date(NOW).toISOString()
+          },
+          {
+            sourceId: 's-2',
+            path: '/ws/out/summary.md',
+            title: 'summary.md',
+            kind: 'page',
+            reportedAt: new Date(NOW - 2 * DAY).toISOString()
           },
           {
             sourceId: 's-2',

@@ -1,6 +1,12 @@
+import { useTranslation } from 'react-i18next'
+
 import { Spinner } from '@cherrystudio/ui'
-import i18n from '@renderer/i18n/resolver'
-import { kbSearchInputSchema, type KbSearchOutputItem, kbSearchOutputSchema } from '@shared/ai/builtinTools'
+import {
+  KB_SEARCH_NO_MATCHES_PREFIX,
+  kbSearchInputSchema,
+  type KbSearchOutputItem,
+  kbSearchOutputSchema
+} from '@shared/ai/builtinTools'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -12,6 +18,7 @@ type ParsedKnowledgeSearchOutput =
   | { kind: 'results'; items: KbSearchOutputItem[] }
   | { kind: 'error'; message: string }
   | { kind: 'text'; message: string }
+  | { kind: 'no-matches' }
   | { kind: 'empty' }
 
 function classifyKnowledgeText(text: string): ParsedKnowledgeSearchOutput {
@@ -30,6 +37,11 @@ function classifyKnowledgeText(text: string): ParsedKnowledgeSearchOutput {
   }
   if (/^knowledge base search failed/i.test(trimmed)) {
     return { kind: 'error', message: trimmed }
+  }
+  const normalized = trimmed.toLowerCase()
+  const noMatchesPrefix = KB_SEARCH_NO_MATCHES_PREFIX.toLowerCase()
+  if (normalized === noMatchesPrefix || normalized.startsWith(`${noMatchesPrefix} `)) {
+    return { kind: 'no-matches' }
   }
   return { kind: 'text', message: trimmed }
 }
@@ -70,6 +82,7 @@ function MessageKnowledgeSearchToolLabel({
   view: ToolCallView
   parsed: ParsedKnowledgeSearchOutput
 }) {
+  const { t } = useTranslation()
   const inputParse = kbSearchInputSchema.safeParse(view.input)
   const query = inputParse.success ? inputParse.data.query : ''
   const resultCount = parsed.kind === 'results' ? parsed.items.length : 0
@@ -78,7 +91,7 @@ function MessageKnowledgeSearchToolLabel({
     return (
       <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5">
         <span className="min-w-0 truncate">{query}</span>
-        <span className="shrink-0 text-danger">{i18n.t('message.tools.error')}</span>
+        <span className="shrink-0 text-danger">{t('message.tools.error')}</span>
       </span>
     )
   }
@@ -87,7 +100,7 @@ function MessageKnowledgeSearchToolLabel({
     return (
       <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5">
         <span className="min-w-0 truncate">{query}</span>
-        <span className="shrink-0 text-xs text-muted-foreground">{i18n.t('local_agents.tool_result_unknown')}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{t('local_agents.tool_result_unknown')}</span>
       </span>
     )
   }
@@ -96,14 +109,14 @@ function MessageKnowledgeSearchToolLabel({
     <Spinner
       text={
         <span className="flex min-w-0 items-center gap-1 py-0.5 text-[13px] leading-5">
-          {i18n.t('message.searching')}
+          {t('message.searching')}
           <span className="min-w-0 truncate">{query}</span>
         </span>
       }
     />
   ) : (
     <span className="flex items-center gap-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground transition-colors duration-150 group-hover/tool:text-foreground">
-      {i18n.t('message.websearch.fetch_complete', { count: resultCount })}
+      {t('message.websearch.fetch_complete', { count: resultCount })}
     </span>
   )
 }
@@ -114,7 +127,8 @@ export function MessageKnowledgeSearchToolTitle({ view: originalView }: { view: 
   const isDone = view.execution.phase === 'done'
   const isFailed = isToolCallError(view) || parsed.kind === 'error'
   const hasDetailMessage =
-    (isDone || isFailed) && ((parsed.kind === 'error' && parsed.message.length > 0) || parsed.kind === 'text')
+    (isDone || isFailed) &&
+    ((parsed.kind === 'error' && parsed.message.length > 0) || parsed.kind === 'text' || parsed.kind === 'no-matches')
   const hasResults = isDone && parsed.kind === 'results' && parsed.items.length > 0
   const label = <MessageKnowledgeSearchToolLabel view={view} parsed={parsed} />
 
@@ -136,12 +150,14 @@ export function MessageKnowledgeSearchToolTitle({ view: originalView }: { view: 
 }
 
 export function MessageKnowledgeSearchToolBody({ view }: { view: ToolCallView }) {
+  const { t } = useTranslation()
   const parsed = parseKnowledgeSearchOutput(getToolCallRawOutput(view))
   const isFailed = isToolCallError(view) || parsed.kind === 'error'
   if (view.execution.phase !== 'done' && !isFailed) return null
 
-  if (parsed.kind === 'error' || parsed.kind === 'text') {
-    if (!parsed.message) return null
+  if (parsed.kind === 'error' || parsed.kind === 'text' || parsed.kind === 'no-matches') {
+    const message = parsed.kind === 'no-matches' ? t('message.knowledge.no_matches') : parsed.message
+    if (!message) return null
     return (
       <p
         className={
@@ -149,7 +165,7 @@ export function MessageKnowledgeSearchToolBody({ view }: { view: ToolCallView })
             ? 'm-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-danger'
             : 'm-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-muted-foreground'
         }>
-        {parsed.message}
+        {message}
       </p>
     )
   }

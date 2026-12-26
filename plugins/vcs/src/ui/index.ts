@@ -1,20 +1,28 @@
-import { FileDiff } from 'lucide-react'
+import { FileDiff, GitBranch } from 'lucide-react'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentDiffSourcePoint,
-  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot,
+  agentSessionSidebarBadgeSlot,
   agentWorkspaceInlineStatusSlot,
-  agentWorkspaceProvisionerOptionsSlot
+  agentWorkspaceProvisionerOptionsSlot,
+  agentWorkspaceSettingsSlot,
+  agentWorkspaceSourceSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { gitProviderId, gitWorktreeId } from '../contract'
 import vcsPluginSvg from './assets/vcs-plugin.svg'
 import { GitBranchStatusPill } from './GitBranchStatusPill'
-import { GitDiffPanel, VCS_CHANGES_PANEL_ID } from './GitDiffPanel'
+import { GitChangesSection } from './GitChangesSection'
+import { GitCloneWorkspaceSource } from './GitCloneWorkspaceSource'
 import { GitLogoIcon } from './GitLogoIcon'
+import { GitProjectSettings } from './GitProjectSettings'
+import { GitQuickActions } from './GitQuickActions'
 import { vcsDiffSource } from './vcsDiffSource'
 import { VcsSettingsCard } from './VcsSettingsCard'
+import { VcsWorktreeSidebarBadge } from './VcsWorktreeSidebarBadge'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
 
 const localeLoaders = Object.fromEntries(
@@ -73,6 +81,14 @@ export const vcsUiPlugin = defineUiPlugin({
         ]
       },
       {
+        key: 'worktree.startFromRemote',
+        type: 'boolean',
+        sectionKey: 'settings.section.worktree',
+        labelKey: 'settings.worktree.start_from_remote.label',
+        descriptionKey: 'settings.worktree.start_from_remote.description',
+        defaultValue: false
+      },
+      {
         key: 'git.injectAgentContext',
         type: 'boolean',
         sectionKey: 'settings.section.git',
@@ -93,6 +109,20 @@ export const vcsUiPlugin = defineUiPlugin({
     ]
   },
   setup(ctx) {
+    ctx.slots.register(agentSessionHeaderSlot, {
+      id: 'git-quick-actions',
+      order: 10,
+      labelKey: 'changes.quick.title',
+      icon: GitBranch,
+      component: GitQuickActions
+    })
+    ctx.slots.register(agentSessionDetailsSlot, {
+      id: 'git-changes',
+      order: 5,
+      labelKey: 'changes.title',
+      icon: FileDiff,
+      component: GitChangesSection
+    })
     ctx.slots.register(agentWorkspaceProvisionerOptionsSlot, {
       id: 'worktree-options',
       provisionerId: gitWorktreeId,
@@ -102,21 +132,25 @@ export const vcsUiPlugin = defineUiPlugin({
       id: 'git-branch-status',
       component: GitBranchStatusPill
     })
-    ctx.slots.register(agentRightPanelSlot, {
-      id: VCS_CHANGES_PANEL_ID,
+    ctx.slots.register(agentWorkspaceSettingsSlot, {
+      id: 'worktree-project-settings',
+      component: GitProjectSettings
+    })
+    ctx.slots.register(agentWorkspaceSourceSlot, {
+      id: 'git-clone',
       order: 10,
-      icon: FileDiff,
-      titleKey: 'panel.diff.title',
-      widthPreset: 'inspector',
-      resolve: (scope) => {
-        if (!scope.workspacePath) return null
-        return {
-          instanceKey: `vcs-changes:${scope.workspacePath}`,
-          readiness: 'ready',
-          canMaximize: true
-        }
-      },
-      component: GitDiffPanel
+      labelKey: 'workspace.source.git_clone.label',
+      icon: GitLogoIcon,
+      svgIcon: vcsPluginSvg,
+      component: GitCloneWorkspaceSource
+    })
+    ctx.slots.register(agentSessionSidebarBadgeSlot, {
+      id: 'worktree',
+      order: 10,
+      labelKey: 'sidebar.badge.worktree.label',
+      icon: GitBranch,
+      defaultVisible: false,
+      component: VcsWorktreeSidebarBadge
     })
     ctx.contribute(agentDiffSourcePoint, vcsDiffSource)
   }

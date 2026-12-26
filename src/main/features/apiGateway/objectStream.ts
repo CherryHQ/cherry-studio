@@ -5,14 +5,16 @@ import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { isRoutedAnswerChunk, routedIdleTimeoutError, type RoutingAttempt } from '@main/ai/routing'
 import type { StreamListener } from '@main/ai/streamManager'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
 import { type IStreamAdapter, StreamAdapterFactory, type StreamAdapterOptions } from './adapters'
 import { objectGatewayError } from './errors'
-import type { AgentGatewayContext, MessageConfig } from './gatewayRequest'
+import type { AgentGatewayContext, GatewayIncoming, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
+import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
 import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
 
 const logger = loggerService.withContext('GatewayObjectStream')
@@ -178,7 +180,11 @@ async function processObjectMessage<T>(
           config.timeoutMs
         )
   try {
-    return await openObjectMessage({ ...config, signal }, createAdapter)
+    return await runRoutedAttempts(
+      { ...config, signal, streaming: true },
+      (attemptConfig, attempt, incoming) => openObjectMessage(attemptConfig, createAdapter, attempt, incoming),
+      (error) => objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
+    )
   } finally {
     if (timeout !== undefined) clearTimeout(timeout)
   }
@@ -186,10 +192,12 @@ async function processObjectMessage<T>(
 
 async function openObjectMessage<T>(
   config: ObjectMessageConfig,
-  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>
+  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>,
+  attempt?: RoutingAttempt,
+  incoming?: GatewayIncoming
 ): Promise<ObjectTransportResponse<T>> {
   config.signal?.throwIfAborted()
-  const request = await prepareGatewayMessage({ ...config, streaming: true }).catch((error: unknown) => {
+  const request = await prepareGatewayMessage({ ...config, streaming: true }, incoming).catch((error: unknown) => {
     if (config.signal?.aborted) throw error
     logger.warn('Gateway object request failed', { agentSessionId: config.agentContext?.agentSessionId, error })
     throw objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
@@ -275,7 +283,8 @@ async function openObjectMessage<T>(
           if (events.length > 0) commit()
         } else {
           write(adapter.transformChunk(chunk))
-          if (isStartupCommitChunk(chunk)) commit()
+          // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
+          if ((attempt ? isRoutedAnswerChunk : isStartupCommitChunk)(chunk)) commit()
         }
       } catch (error) {
         fail(error)
@@ -292,8 +301,18 @@ async function openObjectMessage<T>(
         fail(error)
       }
     },
-    onError: (result, error) => fail(objectGatewayError(error, result.error, request.outputFormat)),
-    onPaused: () => fail(streamInterruptedError()),
+    onError: (result, error) =>
+      fail(
+        !started && attempt?.canSwitch(error ?? result.error, request.modelAddress)
+          ? new AttemptSwitchError(error ?? result.error)
+          : objectGatewayError(error, result.error, request.outputFormat)
+      ),
+    onPaused: () =>
+      fail(
+        !started && attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)
+          ? new AttemptSwitchError(routedIdleTimeoutError())
+          : streamInterruptedError()
+      ),
     isAlive: () => !closed
   }
   config.signal?.addEventListener('abort', abort, { once: true })
@@ -314,6 +333,7 @@ async function openObjectMessage<T>(
     await stream.cancel()
     throw error
   }
+  attempt?.started(request.modelAddress)
   return {
     status: 200,
     headers: new Headers(),

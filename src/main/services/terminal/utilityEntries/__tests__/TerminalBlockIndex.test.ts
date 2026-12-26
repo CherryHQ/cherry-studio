@@ -7,6 +7,7 @@ import manifest from '../../../../../../resources/terminal/ghostty/manifest.json
 import { GhosttyRuntime, type GhosttyRuntimeOptions } from '../../ghostty/GhosttyRuntime'
 import { GhosttyTerminalCore } from '../../ghostty/GhosttyTerminalCore'
 import { TerminalBlockIndex } from '../TerminalBlockIndex'
+import { TerminalSearch } from '../TerminalSearch'
 
 let assets: GhosttyRuntimeOptions
 let runtime: GhosttyRuntime
@@ -50,6 +51,111 @@ function createCore(cols = 120, rows = 24) {
   terminals.push(core)
   return core
 }
+
+describe('right margin output', () => {
+  const full = '0'.repeat(79) + 'Z'
+  const prompt = { kind: 'prompt', revision: 3, exitCode: 0, cwd: '/tmp' } as const
+
+  function start(rows = 24, input = '$ printf\r\n') {
+    const core = createCore(80, rows)
+    const index = new TerminalBlockIndex(core, 'margin')
+    index.boundary({ ...prompt, revision: 1 })
+    core.write(input)
+    index.boundary({ kind: 'program', revision: 2, command: 'printf' })
+    return { core, index, blockId: index.summaries()[0].id }
+  }
+
+  it('keeps the last cell in copy, attachment and search through prompt wrap and reflow', () => {
+    const { core, index, blockId } = start()
+    core.write(full)
+    index.boundary(prompt)
+    const search = new TerminalSearch('search', 1, { kind: 'block', blockId }, 'Z', core, index)
+    function check(x: number, y: number) {
+      expect.soft(index.read(blockId, 'output')).toMatchObject({ text: full, block: { reliable: true } })
+      expect
+        .soft(index.read(blockId, 'block'))
+        .toMatchObject({ text: expect.stringMatching(new RegExp('\n' + full + '$')) })
+      const range = { start: { x, y }, end: { x, y } }
+      expect.soft(search.step(core.revision)).toMatchObject({
+        count: 1,
+        highlightsLimited: false,
+        selected: { range },
+        matches: [range]
+      })
+    }
+    check(79, 1)
+    core.write('$ ')
+    check(79, 1)
+    core.resize(40, 24, 8, 16)
+    check(39, 2)
+    core.resize(100, 24, 8, 16)
+    check(79, 1)
+    search.close()
+  })
+
+  it.each([
+    ['short line', full.slice(1), full.slice(1)],
+    ['trailing newline', full + '\r\n', full],
+    ['hard break', 'line1\r\n' + full, 'line1\n' + full],
+    ['soft wrap', '0'.repeat(80) + full, '0'.repeat(80) + full],
+    ['cursor moved back to the margin', full + '\x1b[2;80H', full.slice(0, -1)]
+  ])('uses the correct output endpoint for %s', (_, bytes, text) => {
+    const { core, index, blockId } = start(2)
+    core.write(bytes)
+    index.boundary(prompt)
+    expect(index.read(blockId, 'output')).toMatchObject({ text })
+  })
+
+  it('updates running search at the same cursor position and survives bottom-row scrolling', () => {
+    const { core, index, blockId } = start(2)
+    const search = new TerminalSearch('search', 1, { kind: 'block', blockId }, 'Z', core, index)
+    core.write(full.slice(0, -1))
+    expect(search.step(core.revision).count).toBe(0)
+    core.write('Z')
+    expect.soft(search.step(core.revision).count).toBe(1)
+    expect.soft(index.read(blockId, 'output')).toMatchObject({ text: full })
+    index.boundary(prompt)
+    core.write('$ ')
+    expect(index.read(blockId, 'output')).toMatchObject({ text: full })
+    search.close()
+  })
+
+  it.each(['中', '🙂'])('maps both columns of %s before and after reflow', (needle) => {
+    const { core, index, blockId } = start()
+    const text = '0'.repeat(78) + needle
+    core.write(text)
+    index.boundary(prompt)
+    const search = new TerminalSearch('search', 1, { kind: 'block', blockId }, needle, core, index)
+    for (const [cols, x, y] of [
+      [80, 78, 1],
+      [79, 0, 2]
+    ]) {
+      if (cols !== 80) core.resize(cols, 24, 8, 16)
+      expect(index.read(blockId, 'output')).toMatchObject({ text })
+      expect(search.step(core.revision)).toMatchObject({
+        count: 1,
+        highlightsLimited: false,
+        selected: { range: { start: { x, y }, end: { x: x + 1, y } } }
+      })
+    }
+    search.close()
+  })
+
+  it('invalidates a completed snapshot when only its last cell is overwritten', () => {
+    const { core, index } = start()
+    core.write(full)
+    index.boundary(prompt)
+    expect(index.summaries()[0].reliable).toBe(true)
+    core.write('\x1b[2;80HX')
+    expect(index.summaries()[0].reliable).toBe(false)
+  })
+
+  it('does not count pending wrap inherited from the command as output', () => {
+    const { index, blockId } = start(24, full)
+    index.boundary(prompt)
+    expect(index.read(blockId, 'output')).toMatchObject({ text: '', block: { outputEmpty: true } })
+  })
+})
 
 describe('TerminalBlockIndex.read()', () => {
   it('retains trailing multi-code-unit grapheme output when JSON payload exceeds the 60 KiB cap', () => {

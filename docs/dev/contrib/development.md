@@ -133,6 +133,13 @@ fixes and `pnpm format` to format files. Type checking and i18n validation are s
 selected by `check`. `pnpm typecheck` runs compilers serially. Local Vitest uses two workers;
 override with `--maxWorkers=N` when needed. CI retains its runner worker limit.
 
+`pnpm lint:changed --base <ref>` runs the same Oxlint rules on only the files changed against a Git
+base (committed since the merge base, plus staged, unstaged, and untracked JS/TS files, including Vue, Svelte and Astro), followed
+by the case-collision check. It is the local and agent-driven form of `pnpm lint`: the full run
+loads the type-aware rules for the whole repository (about 4 GB and 35 s), which is a problem when
+several worktrees validate at once. An empty change set exits 0 without invoking Oxlint, and files
+under Oxlint's ignore patterns are skipped. CI keeps running the full `pnpm lint`.
+
 ### Test
 
 ```bash

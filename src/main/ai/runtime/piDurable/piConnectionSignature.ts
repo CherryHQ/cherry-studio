@@ -7,23 +7,27 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
   type NotifyChannel,
+  warmAgentMcpToolCatalogs,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
-import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
+import { listPiSessionSkillSources, piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { taskCompactionPercent } from '../taskCompaction'
+import { resolveAgentContextWindow } from '../agentContextWindow'
+import { globalCompactionPercent } from '../taskCompaction'
 
 function stableValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableValue)
@@ -42,6 +46,7 @@ export interface PiConnectionSnapshot {
   provider: Provider
   model: Model
   additionalSkillPaths: readonly string[]
+  builtinMcp: ReturnType<typeof builtinMcpContext>
   mcpServerSnapshots: McpServerSnapshotMap
   linkedChannel: NotifyChannel | null
   effectiveLanguage: string | null
@@ -70,20 +75,31 @@ export async function capturePiConnectionSnapshot(
   sessionId: string,
   agentId: string,
   requestedModelId?: UniqueModelId,
-  selectedKnowledgeBaseIds?: readonly string[]
+  selectedKnowledgeBaseIds?: readonly string[],
+  warmCatalogs = false
 ): Promise<PiConnectionSnapshot> {
-  const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
-  const agent = agentService.getAgent(agentId)
-  // A cleared agent default still routes when the caller passes the session's
-  // own override — only a session with no effective model is unroutable.
-  const modelId = requestedModelId ?? agent?.model
-  if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
-    throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
-  }
+  function readSource() {
+    const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
+    const agent = agentService.getAgent(agentId)
+    // A cleared agent default still routes when the caller passes the session's
+    // own override — only a session with no effective model is unroutable.
+    const modelId = requestedModelId ?? agent?.model
+    if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
+      throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
+    }
 
+    return { session, agent, modelId }
+  }
+  // Re-read the binding after asynchronous discovery. Only the final snapshot needs prompts and skills.
+  if (warmCatalogs) await warmAgentMcpToolCatalogs(readSource().agent.mcps ?? [])
+  const { session, agent, modelId } = readSource()
   const parsed = parseUniqueModelId(modelId)
   const provider = providerService.getByProviderId(parsed.providerId)
-  const model = modelService.getByKey(parsed.providerId, parsed.modelId)
+  const catalogModel = modelService.getByKey(parsed.providerId, parsed.modelId)
+  const model =
+    parsed.providerId === LOCAL_LLM_PROVIDER_ID
+      ? { ...catalogModel, contextWindow: resolveAgentContextWindow(catalogModel) }
+      : catalogModel
   const linkedChannel = resolveLinkedNotifyChannel(sessionId, agent.id)
   const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(agent, session, linkedChannel !== null)
   const mcpServerSnapshots = new Map<string, ReturnType<typeof mcpServerService.findByIdOrName>>()
@@ -93,17 +109,23 @@ export async function capturePiConnectionSnapshot(
     return server ?? { idOrName }
   })
   const catalog = application.get('McpCatalogService')
-  const mcpInstructions = buildMcpInstructionsContext(
-    mcpServers.flatMap((server) => ('id' in server ? [server.id] : []))
-  )
+  const knowledgeBaseIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
+  const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
+  const builtin = builtinMcpContext(agent, knowledgeBaseIds, notificationContext)
+  const mcpInstructions =
+    [
+      builtin.facts.instructions,
+      buildMcpInstructionsContext(mcpServers.flatMap((server) => ('id' in server ? [server.id] : [])))
+    ]
+      .filter(Boolean)
+      .join('\n\n') || undefined
   const mcpTools = mcpServers.flatMap((server) =>
     'id' in server ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false }) }] : []
   )
-  const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
-  const compactionPercent = taskCompactionPercent(session)
+  const compactionPercent = globalCompactionPercent()
   const taskRunResult = agentTaskRunService.isRunSession(session.id)
   const signature = createHash('sha256')
     .update(
@@ -122,17 +144,17 @@ export async function capturePiConnectionSnapshot(
           provider,
           model,
           apiKeys,
+          roleSkills: piRoleSkillPaths(agent),
           enabledSkills,
           workspaceSkillPaths,
-          mcpServers,
+          // The filtered catalog below captures enablement. Keep live approval choices out of the key.
+          mcpServers: mcpServers.map((server) => ('id' in server ? { ...server, toolSettings: undefined } : server)),
           mcpTools,
           mcpInstructions,
           linkedChannel,
           notificationContext,
-          browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-          computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-          genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
-          knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+          builtinTools: builtin.facts.tools,
+          knowledgeBaseIds,
           effectiveLanguage,
           modelTransport: 'gateway-objects'
         })
@@ -153,6 +175,7 @@ export async function capturePiConnectionSnapshot(
       ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),
       ...workspaceSkillPaths
     ],
+    builtinMcp: builtin,
     mcpServerSnapshots,
     linkedChannel,
     signature

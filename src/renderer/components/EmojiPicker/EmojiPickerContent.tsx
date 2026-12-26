@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { loggerService } from '@logger'
 import type { LanguageVarious } from '@shared/data/preference/preferenceTypes'
 
-import { type EmojiData, loadEmojiData } from './emojiData'
+import { BLOCKED_EMOJI_IDS, type EmojiData, loadEmojiData } from './emojiData'
 import type { EmojiPickerProps } from './EmojiPicker'
 import { detectEmojiSupportLevel, detectUnsupportedZwjEmojiIds } from './emojiSupport'
 import { useRecentEmojis } from './useRecentEmojis'
@@ -95,7 +95,7 @@ const EmojiPickerContent: FC<EmojiPickerProps> = ({ onEmojiClick }) => {
   const locale = i18n.language as LanguageVarious
   const [emojiData, setEmojiData] = useState<EmojiData | undefined>()
   const [emojiVersion, setEmojiVersion] = useState<string | undefined>()
-  const [hiddenEmojis, setHiddenEmojis] = useState<string[]>([])
+  const [hiddenEmojis, setHiddenEmojis] = useState(BLOCKED_EMOJI_IDS)
   const { recent, pushRecent } = useRecentEmojis()
 
   useEffect(() => {
@@ -132,12 +132,13 @@ const EmojiPickerContent: FC<EmojiPickerProps> = ({ onEmojiClick }) => {
     let cancelled = false
 
     if (!emojiData) {
-      setHiddenEmojis([])
+      // The vendor shows its bundled catalog until localized data is available.
+      setHiddenEmojis(BLOCKED_EMOJI_IDS)
       return
     }
 
     void detectUnsupportedZwjEmojiIds(emojiData).then((emojiIds) => {
-      if (!cancelled) setHiddenEmojis(emojiIds)
+      if (!cancelled) setHiddenEmojis([...BLOCKED_EMOJI_IDS, ...emojiIds])
     })
 
     return () => {

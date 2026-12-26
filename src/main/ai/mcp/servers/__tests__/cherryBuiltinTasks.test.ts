@@ -63,6 +63,7 @@ vi.mock('@main/utils/pdfText', () => ({
 }))
 
 vi.mock('@main/ai/tools/painting', () => ({
+  GENERATE_IMAGE_TITLE: 'Generate image',
   GENERATE_IMAGE_DESCRIPTION: 'Generate image',
   generateImageFromPrompt: mocks.generateImageFromPrompt,
   isPaintingError: (value: unknown) => !Array.isArray(value),
@@ -70,7 +71,8 @@ vi.mock('@main/ai/tools/painting', () => ({
   resolveConfiguredPaintingModel: () => undefined
 }))
 
-const { createCherryToolsServer } = await import('../cherryBuiltinTools')
+const { createFilesServer } = await import('../filesServer')
+const { createImageGenerationServer } = await import('../imageGenerationServer')
 
 function createEvents(): McpConnectionEvents {
   return {
@@ -96,16 +98,7 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
   })
 
   function buildServer() {
-    return createCherryToolsServer({
-      agentId: 'agent-1',
-      agentDataPath: path.join(currentTempRoot, 'agent-data'),
-      sessionId: 'sess-1',
-      workspaceSource: { type: 'system' },
-      workspacePath: path.join(currentTempRoot, 'workspace'),
-      trustedNotifyChannels: [],
-      allowAnyOwnedNotifyChannel: false,
-      getKnowledgeAccess: () => ({ allKnowledgeBases: false, baseIds: [] })
-    })
+    return createImageGenerationServer()
   }
 
   it('elevates generate_image to a SEP-2663 task on 2026-07-28 and returns synchronous result on 2025 legacy', async () => {
@@ -190,7 +183,18 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
     })
 
     const [clientT, serverT] = InMemoryTransport.createLinkedPair()
-    const serverHandle = serveStdio(() => buildServer(), { transport: serverT, legacy: 'reject' })
+    const serverHandle = serveStdio(
+      () =>
+        createFilesServer({
+          agentId: 'agent-1',
+          agentDataPath: path.join(currentTempRoot, 'agent-data'),
+          sessionId: 'sess-1',
+          workspacePath: path.join(currentTempRoot, 'workspace'),
+          workspaceType: 'system',
+          hostFiles: false
+        }),
+      { transport: serverT, legacy: 'reject' }
+    )
     const connection = new ClientMcpConnection(
       { name: 'modern', version: '1.0.0' },
       {

@@ -9,6 +9,7 @@ import { exportService } from '@renderer/services/ExportService'
 import type { MessageVirtualListHandle } from '../list/MessageVirtualList'
 import MessageList from '../MessageList'
 import { MessageListProvider } from '../MessageListProvider'
+import { ScheduledRunNavigationContext } from '../ScheduledRunNavigationContext'
 import {
   defaultMessageRenderConfig,
   type MessageListActions,
@@ -90,13 +91,6 @@ vi.mock('@renderer/components/SelectionContextMenu', () => ({
   default: ({ children }: { children: ReactNode }) => <>{children}</>
 }))
 
-vi.mock('@renderer/hooks/useTimer', () => ({
-  useTimer: () => ({
-    clearTimeoutTimer: vi.fn(),
-    setTimeoutTimer: (_key: string, callback: () => void) => callback()
-  })
-}))
-
 vi.mock('@renderer/services/ExportService', () => ({
   exportService: {
     captureScrollableAsDataUrl: vi.fn()
@@ -138,8 +132,6 @@ vi.mock('../layout/NarrowLayout', () => ({
     narrowMode?: boolean
     withSidePadding?: boolean
   } & HTMLAttributes<HTMLDivElement>) => {
-    void narrowMode
-    void withSidePadding
     return <div {...props}>{children}</div>
   }
 }))
@@ -182,6 +174,7 @@ vi.mock('../list/MessageGroup', async () => {
             title: 'Interactive artifact',
             editable: false,
             kind: 'document',
+            initialViewMode: 'preview',
             zoom: 100
           })
         }>
@@ -289,7 +282,7 @@ vi.mock('../list/MessageVirtualList', async () => {
   const React = await import('react')
   return {
     MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX: 12,
-    MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX: 6,
+    MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX: 12,
     MessageVirtualList: ({
       handleRef,
       items,
@@ -427,6 +420,24 @@ describe('MessageList', () => {
     )
     expect(screen.queryByText('Uploading report.pdf')).not.toBeInTheDocument()
     expect(messageListSearchMock.props?.messages.map((message) => message.id)).toEqual(['sent'])
+  })
+
+  it('filters accepted cross-Session deliveries from the transcript but keeps delivering rows', () => {
+    const base = createMessage('delivery', 'user')
+    const accepted: MessageListItem = {
+      ...base,
+      id: 'queued-delivery',
+      delivery: { status: 'accepted' } as unknown as MessageListItem['delivery']
+    }
+    const delivering: MessageListItem = {
+      ...base,
+      id: 'running-delivery',
+      delivery: { status: 'delivering' } as unknown as MessageListItem['delivery']
+    }
+    renderMessageList([accepted, delivering])
+
+    expect(screen.queryByTestId('message-node-queued-delivery')).not.toBeInTheDocument()
+    expect(screen.getByTestId('message-node-running-delivery')).toBeInTheDocument()
   })
 
   beforeEach(() => {
@@ -665,6 +676,109 @@ describe('MessageList', () => {
 
     expect(screen.getByTestId('message-list-loading')).toBeInTheDocument()
     expect(screen.queryByTestId('virtual-list')).toBeNull()
+  })
+
+  describe('scheduled report navigation', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      return () => {
+        vi.useRealTimers()
+      }
+    })
+
+    function renderReports(limit = 3) {
+      let runtime: MessageListRuntime | undefined
+      const report = createMessage('report', 'user')
+      report.scheduledRunReport = { taskId: 'task', runId: 'run', firedAt: report.createdAt }
+      const another = createMessage('another', 'user')
+      another.scheduledRunReport = { taskId: 'task', runId: 'another-run', firedAt: another.createdAt }
+      const value = createValue(
+        [report, createMessage('reply', 'assistant'), createMessage('next', 'user'), another],
+        undefined,
+        {
+          bindRuntime: (next) => {
+            runtime = next
+          }
+        }
+      )
+      const tree = () => (
+        <ScheduledRunNavigationContext value={vi.fn()}>
+          <MessageListProvider value={value}>
+            <MessageList />
+          </MessageListProvider>
+        </ScheduledRunNavigationContext>
+      )
+      messageVirtualListMocks.renderItemLimit = limit
+      const view = render(tree())
+      return {
+        locate: (id: string) => runtime?.locateMessage(id),
+        mount(count: number) {
+          messageVirtualListMocks.renderItemLimit = count
+          view.rerender(tree())
+        }
+      }
+    }
+
+    it('includes a late report and reply, including after a virtual row remount', () => {
+      const { locate, mount } = renderReports(0)
+      locate('report')
+      vi.advanceTimersByTime(650)
+      mount(1)
+      const first = screen.getByTestId('message-node-report')
+      expect(first).toHaveClass('animation-locate-highlight')
+      vi.advanceTimersByTime(100)
+      mount(3)
+      expect(screen.getByTestId('message-node-reply')).toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-next')).not.toHaveClass('animation-locate-highlight')
+      messageVirtualListMocks.renderVersion++
+      mount(3)
+      expect(first).not.toBeInTheDocument()
+      expect(screen.getByTestId('message-node-report')).toHaveClass('animation-locate-highlight')
+      vi.advanceTimersByTime(3000)
+      messageVirtualListMocks.renderVersion++
+      mount(3)
+      expect(screen.getByTestId('message-node-report')).not.toHaveClass('animation-locate-highlight')
+    })
+
+    it.each([100, 600])('cancels the old report when switching to an ordinary message at %i ms', (ms) => {
+      const { locate } = renderReports()
+      locate('report')
+      vi.advanceTimersByTime(ms)
+      locate('next')
+      vi.advanceTimersByTime(600)
+      expect(screen.getByTestId('message-node-report')).not.toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-reply')).not.toHaveClass('animation-locate-highlight')
+    })
+
+    it('only highlights the latest request when switching reports before the delay', () => {
+      const { locate } = renderReports(4)
+      locate('report')
+      vi.advanceTimersByTime(300)
+      locate('another')
+      vi.advanceTimersByTime(500)
+      expect(screen.getByTestId('message-node-report')).not.toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-reply')).not.toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-another')).toHaveClass('animation-locate-highlight')
+    })
+
+    it('jumps directly to reports in Scheduled tasks without changing ordinary message navigation', () => {
+      const { locate } = renderReports()
+      locate('report')
+      vi.advanceTimersByTime(500)
+      expect(scrollToKey).toHaveBeenLastCalledWith('userreport', 'start', 'instant')
+      expect(screen.getByTestId('message-node-report')).toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-reply')).toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-next')).not.toHaveClass('animation-locate-highlight')
+      for (const id of ['report', 'reply']) {
+        const node = screen.getByTestId(`message-node-${id}`)
+        const end = new Event('animationend')
+        Object.defineProperty(end, 'animationName', { value: 'animation-locate-highlight' })
+        node.dispatchEvent(end)
+        expect(node).not.toHaveClass('animation-locate-highlight')
+      }
+      locate('reply')
+      expect(scrollToKey).toHaveBeenLastCalledWith('assistantreply', 'start')
+    })
   })
 
   it('keeps the list runtime bound while messages change', () => {

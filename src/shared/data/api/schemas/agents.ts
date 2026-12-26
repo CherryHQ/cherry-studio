@@ -227,7 +227,11 @@ export type TaskRunSummary =
   | { status: 'queued' }
   | { status: 'running' }
   | { status: 'completed' | 'failed' | 'cancelled' | 'skipped'; finishedAt: string }
-export type ScheduledTaskListItem = ScheduledTaskEntity & { runSummary: TaskRunSummary | null }
+export type ScheduledTaskListItem = ScheduledTaskEntity & {
+  /** Changes on unbind and rebind, even when the final session ID is unchanged. */
+  reuseRevision: number
+  runSummary: TaskRunSummary | null
+}
 /** Settled runs fired in the last 7 days, by outcome; `failed` includes interrupted runs, `missed` counts missed fires. */
 export type TaskRecentOutcomes = { completed: number; failed: number; missed: number }
 export type ScheduledTaskDetail = ScheduledTaskListItem & { recentOutcomes: TaskRecentOutcomes }
@@ -430,7 +434,7 @@ export type AgentSchemas = {
     }
   }
 
-  /** List runs across every scheduled task, newest planned time first (paginated) */
+  /** Page task runs by descending start time, using scheduled time until a run starts. */
   '/agent-task-runs': {
     GET: {
       query?: ListAgentTaskRunsQuery

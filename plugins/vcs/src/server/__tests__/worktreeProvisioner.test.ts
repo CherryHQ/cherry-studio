@@ -10,7 +10,8 @@ import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
 import { gitWorktreeHeadMoved } from '../../contract'
 import { createGitContextProvider } from '../agentContext'
-import { createGit, GitCommandError, normalizeGitStderr } from '../git'
+import { createGit, type Git, GitCommandError, normalizeGitStderr } from '../git'
+import { listGitRefs } from '../refs'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createGitVcsProvider } from '../vcsProvider'
 import {
@@ -93,6 +94,33 @@ describe('worktree provisioner', () => {
     return result as typeof result & { state: WorktreeState }
   }
 
+  it('keeps measured checkout updates and omits credentials, paths and remote text', async () => {
+    const events: Array<{ logLine?: string; completed?: number; total?: number }> = []
+    const instrumented: Git = {
+      ...git,
+      run: async (args, options) => {
+        if (args[0] === 'worktree' && args[1] === 'add') {
+          options.onOutputLine?.('Updating files:  42% (42/100)')
+          options.onOutputLine?.('remote: secret-token')
+          options.onOutputLine?.("error: external filter 'secret-token' failed 1")
+          options.onOutputLine?.('fatal: fixture.txt: smudge filter secret-token failed')
+          options.onOutputLine?.('fatal: Authentication failed for https://name:secret-token@example.com')
+        }
+        return git.run(args, options)
+      }
+    }
+    await createWorktreeProvisioner({ git: instrumented, worktreesRoot: root, logger }).provision(
+      { parentPath: repo, options: {}, onProgress: (event) => events.push(event) },
+      call()
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({ completed: 42, total: 100, logLine: 'Updating files: 42% (42/100)' })
+    )
+    expect(events).toContainEqual(expect.objectContaining({ logLine: 'Git: Authentication failed' }))
+    expect(events.filter((event) => event.logLine === 'Git: checkout filter failed')).toHaveLength(1)
+    expect(JSON.stringify(events)).not.toContain('secret-token')
+  })
+
   it('applies only to repositories that have a commit', async () => {
     const empty = path.join(tmp, 'empty')
     await mkdir(empty)
@@ -165,12 +193,13 @@ describe('worktree provisioner', () => {
   )
 
   it('checks out a new cherry branch from the current branch under the plugin root', async () => {
-    const { path: worktree, state } = await provision()
+    const { path: worktree, state, name } = await provision()
 
     expect(path.relative(root, worktree).startsWith('..')).toBe(false)
     expect(existsSync(path.join(worktree, 'a.txt'))).toBe(true)
     expect(state).toMatchObject({ repoRoot: repo, baseRef: 'refs/heads/main', branchCreatedByCherry: true })
     expect(state.branch).toMatch(/^cherry\/worktree-/)
+    expect(name).toBe(state.branch)
     expect(sh(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe(state.branch)
   })
 
@@ -281,6 +310,296 @@ describe('worktree provisioner', () => {
     expect(existsSync(path.join(worktree, 'release.txt'))).toBe(true)
   })
 
+  it('fetches the latest upstream for a worktree without moving the selected local base', async () => {
+    const remote = path.join(tmp, 'team.git')
+    sh(repo, 'init', '--bare', remote)
+    sh(repo, 'remote', 'add', 'team', remote)
+    sh(repo, 'push', '-u', 'team', 'main:release')
+    const local = sh(repo, 'rev-parse', 'main')
+    // A push from the source repository can update its own remote-tracking ref.
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', '--branch', 'release', remote, publisher)
+    sh(publisher, 'commit', '--allow-empty', '-m', 'remote update')
+    const latest = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'release')
+    expect(sh(repo, 'rev-parse', 'team/release')).toBe(local)
+    const created = await provision({ baseRef: 'refs/heads/main', fetchRemote: 'team', fetchRef: 'refs/heads/release' })
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latest)
+    expect(sh(repo, 'rev-parse', 'main')).toBe(local)
+  })
+
+  it('starts new worktree sessions from the remote upstream when configured', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', remote, publisher)
+    sh(publisher, 'commit', '--allow-empty', '-m', 'remote update')
+    const latest = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'main')
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeStartFromRemote: true })
+    })
+    const created = await configured.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latest)
+    expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
+  })
+
+  it('prefers the repository default remote branch over an incidental feature branch upstream when starting from remote', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+
+    // Check out a feature branch that also tracks origin/feat/wip.
+    sh(repo, 'checkout', '-b', 'feat/wip')
+    await writeFile(path.join(repo, 'wip.txt'), 'wip')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'wip')
+    sh(repo, 'push', '-u', 'origin', 'feat/wip')
+
+    // Advance origin/main remotely so we verify the live fetch hits origin/main, not origin/feat/wip.
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', '--branch', 'main', remote, publisher)
+    await writeFile(path.join(publisher, 'main-update.txt'), 'latest-main')
+    sh(publisher, 'add', '.')
+    sh(publisher, 'commit', '-m', 'main remote update')
+    const latestMain = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'main')
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeStartFromRemote: true })
+    })
+    const created = await configured.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latestMain)
+    expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
+  })
+
+  it('persists per-project mode and remembered worktree base, falling back cleanly when a remembered ref is deleted', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'checkout', '-b', 'feat/temp')
+    sh(repo, 'push', '-u', 'origin', 'feat/temp')
+
+    let saved: {
+      mode: 'current' | 'worktree'
+      defaultBase?: { baseRef?: string; fetchRemote?: string; fetchRef?: string; preferRemote?: boolean }
+    } = { mode: 'current' }
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      readProjectSettings: async () => saved,
+      writeProjectMode: async (_workspaceId, next) => {
+        saved = { ...saved, mode: next }
+        return next
+      },
+      writeProjectDefaultBase: async (_workspaceId, next) => {
+        saved = { ...saved, defaultBase: next }
+        return next
+      }
+    })
+
+    // Mode off -> null.
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+
+    // Enabling worktree mode without a saved base resolves to the repository default branch (main), not feat/temp.
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main'
+    })
+
+    // Remembering origin/main survives switching back to current checkout and re-enabling worktree mode.
+    await configured.setSessionDefault?.(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/main',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/main',
+          preferRemote: true
+        }
+      },
+      call()
+    )
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: null }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
+
+    // Deleting a remembered feature branch falls back to origin/main while preserving preferRemote=true.
+    await configured.setSessionDefault?.(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/feat/temp',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/feat/temp',
+          preferRemote: true
+        }
+      },
+      call()
+    )
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'feat/temp')
+    sh(repo, 'update-ref', '-d', 'refs/remotes/origin/feat/temp')
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
+  })
+
+  it('does not silently restore a stale local branch when a remembered upstream is deleted (pruned or unpruned)', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    const mainHead = sh(repo, 'rev-parse', 'refs/heads/main')
+
+    sh(repo, 'checkout', '-b', 'topic')
+    await writeFile(path.join(repo, 'topic.txt'), 'topic')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'topic')
+    sh(repo, 'push', '-u', 'origin', 'topic')
+
+    let saved: {
+      mode: 'current' | 'worktree'
+      defaultBase?: { baseRef?: string; fetchRemote?: string; fetchRef?: string; preferRemote?: boolean }
+    } = {
+      mode: 'worktree',
+      defaultBase: {
+        baseRef: 'refs/heads/topic',
+        fetchRemote: 'origin',
+        fetchRef: 'refs/heads/topic',
+        preferRemote: true
+      }
+    }
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      readProjectSettings: async () => saved,
+      writeProjectDefaultBase: async (_ws, next) => {
+        saved = { ...saved, defaultBase: next }
+        return next
+      }
+    })
+
+    // Delete origin/topic on the remote WITHOUT pruning the local tracking ref first.
+    sh(remote, 'branch', '-D', 'topic')
+    const created = await configured.provision(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/topic',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/topic',
+          preferRemote: true
+        },
+        onProgress: () => {}
+      },
+      call()
+    )
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(mainHead)
+    expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
+    expect(saved.defaultBase).toEqual({ preferRemote: true })
+
+    // Case 2: pruned tracking ref while local topic still exists must NOT fall back to local topic with remote=null.
+    saved = {
+      mode: 'worktree',
+      defaultBase: {
+        baseRef: 'refs/heads/topic',
+        fetchRemote: 'origin',
+        fetchRef: 'refs/heads/topic',
+        preferRemote: true
+      }
+    }
+    sh(repo, 'update-ref', '-d', 'refs/remotes/origin/topic')
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
+  })
+
+  it('honors the project remembered local base when provisioning with empty options before UI defaults hydrate', async () => {
+    sh(repo, 'checkout', '-b', 'release')
+    await writeFile(path.join(repo, 'release.txt'), 'release')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'release')
+    const releaseHead = sh(repo, 'rev-parse', 'HEAD')
+
+    sh(repo, 'checkout', '-b', 'feature')
+    await writeFile(path.join(repo, 'feature.txt'), 'feature')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'feature')
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeStartFromRemote: false }),
+      readProjectSettings: async () => ({
+        mode: 'worktree',
+        defaultBase: { baseRef: 'refs/heads/release', preferRemote: false }
+      })
+    })
+
+    const created = await configured.provision(
+      { workspaceId: 'ws-1', parentPath: repo, options: {}, onProgress: () => {} },
+      call()
+    )
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(releaseHead)
+  })
+
+  it('resolves remote fetch source from custom Git fetch refspecs instead of splitting tracking names', async () => {
+    const remote = path.join(tmp, 'custom-origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'checkout', '-b', 'release/v1')
+    await writeFile(path.join(repo, 'rel.txt'), 'v1')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'release v1')
+    sh(repo, 'push', 'origin', 'release/v1')
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'release/v1')
+
+    // Custom refspec maps remote refs/heads/release/* -> local refs/remotes/origin/releases/*
+    sh(repo, 'config', '--replace-all', 'remote.origin.fetch', '+refs/heads/release/*:refs/remotes/origin/releases/*')
+    sh(repo, 'fetch', 'origin')
+
+    const listed = await listGitRefs(git, repo, { forPicker: true })
+    const mapped = listed.items.find((item) => item.ref === 'refs/remotes/origin/releases/v1')
+    expect(mapped?.upstream).toEqual({ remote: 'origin', ref: 'refs/heads/release/v1' })
+  })
+
   it('reports uncommitted and unpushed work as release risks', async () => {
     const { path: worktree, state } = await provision()
     const inspect = () => provisioner().inspectRelease({ path: worktree, state }, call())
@@ -370,6 +689,157 @@ describe('worktree provisioner', () => {
     expect(inWorktree?.content).toContain(`Current Git branch: \`${state.branch}\``)
     expect(inWorktree?.content).toContain(`isolated Git worktree of \`${repo}\``)
     expect(await context({ workspacePath: tmp }, call())).toBeNull()
+  })
+
+  it('reports the exact branch name in Agent context when a tag shares the branch name', async () => {
+    const context = createGitContextProvider(git)
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'tag', 'release')
+
+    expect((await context({ workspacePath: repo }, call()))?.content).toBe('Current Git branch: `release`.')
+
+    sh(repo, 'checkout', '--detach', 'HEAD')
+    const shortSha = sh(repo, 'rev-parse', '--short', 'HEAD')
+    expect((await context({ workspacePath: repo }, call()))?.content).toBe(`Detached HEAD at \`${shortSha}\`.`)
+  })
+
+  it('reports unpushed commits on Cherry-created branch after worktree switches to another branch', async () => {
+    const remote = path.join(tmp, 'remote.git')
+    sh(tmp, 'init', '--bare', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    const { path: worktree, state } = await provision({ branch: 'feat/switched-away' })
+    await writeFile(path.join(worktree, 'c1.txt'), 'c1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c1')
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2')
+
+    sh(worktree, 'checkout', '-b', 'other-clean', 'main')
+
+    const localOnlyInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(localOnlyInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 2 } }])
+    expect(localOnlyInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Partial push: c1 is pushed to origin/<branch> with upstream configured, c2 stays local-only.
+    sh(worktree, 'checkout', state.branch)
+    sh(worktree, 'reset', '--hard', 'HEAD~1')
+    sh(worktree, 'push', '-u', 'origin', state.branch)
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2-local')
+    sh(worktree, 'checkout', 'other-clean')
+
+    const partialPushInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(partialPushInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(partialPushInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Once c2 is also pushed to origin/<branch>, deleteBranch becomes safe again.
+    sh(worktree, 'push', 'origin', `${state.branch}:${state.branch}`)
+    const fullyPushedInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(fullyPushedInspect.risks).toEqual([])
+    expect(fullyPushedInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }
+    ])
+
+    // No false positive if the provisioned branch was already deleted manually.
+    sh(repo, 'branch', '-D', state.branch)
+    const deletedBranchInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(deletedBranchInspect.risks).toEqual([])
+    expect(deletedBranchInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }
+    ])
+  })
+
+  it('excludes retained remote and local branches when counting unpushed commits even with a resolved baseRef', async () => {
+    const remote = path.join(tmp, 'remote-no-upstream.git')
+    sh(tmp, 'init', '--bare', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    const { path: worktree, state } = await provision({ branch: 'feat/partial-push-no-upstream' })
+    await writeFile(path.join(worktree, 'c1.txt'), 'c1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c1')
+    // Push c1 to origin without setting an upstream (`-u`).
+    sh(worktree, 'push', 'origin', state.branch)
+
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2')
+
+    sh(worktree, 'checkout', '--detach', 'main')
+    await writeFile(path.join(worktree, 'd1.txt'), 'd1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'd1')
+
+    const beforeUpstreamInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(beforeUpstreamInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 2 } }])
+    expect(beforeUpstreamInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Setting an upstream and adding a second detached commit must increase the reported unpushed count.
+    sh(worktree, 'branch', '-u', `origin/${state.branch}`, state.branch)
+    await writeFile(path.join(worktree, 'd2.txt'), 'd2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'd2')
+
+    const afterCommitInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(afterCommitInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 3 } }])
+    expect(afterCommitInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Saving detached HEAD onto another local branch retains d1/d2 while still counting c2 on the provisioned branch.
+    sh(worktree, 'branch', 'saved-detached')
+    const savedDetachedInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(savedDetachedInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+  })
+
+  it('deduplicates unpushed commits when HEAD is detached and Cherry branch diverged', async () => {
+    const { path: worktree, state } = await provision({ branch: 'feat/diverged-head' })
+    await writeFile(path.join(worktree, 'shared.txt'), 'shared')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'shared c1')
+    await writeFile(path.join(worktree, 'branch-only.txt'), 'branch-only')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'branch c2')
+
+    sh(worktree, 'checkout', '--detach', 'HEAD~1')
+    await writeFile(path.join(worktree, 'detached-only.txt'), 'detached-only')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'detached d1')
+
+    const inspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(inspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 3 } }])
+    expect(inspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+  })
+
+  it('reports unpushed commits on Cherry-created branch even if worktree directory is missing', async () => {
+    const { path: worktree, state } = await provision({ branch: 'feat/missing-dir' })
+    await writeFile(path.join(worktree, 'c1.txt'), 'c1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c1')
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2')
+
+    await rm(worktree, { recursive: true, force: true })
+
+    const inspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(inspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 2 } }])
+    expect(inspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
   })
 })
 
@@ -714,11 +1184,20 @@ describe('createWorktreeProvisioner with settings', () => {
       worktreesRoot,
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     })
+    const logs: string[] = []
     const created = (await p.provision(
-      { parentPath: repo, options: { branch: 'feat/submodules' }, onProgress: () => {} },
+      {
+        parentPath: repo,
+        options: { branch: 'feat/submodules' },
+        onProgress: ({ logLine }) => {
+          if (logLine) logs.push(logLine)
+        }
+      },
       call()
     )) as { path: string; state: WorktreeState }
 
+    expect(logs).toContain('Submodules: 1, uninitialized: 1, mismatched: 0, conflicts: 0')
+    expect(sh(created.path, 'submodule', 'status')).toMatch(/^-/)
     sh(created.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
 
     const cleanInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
@@ -830,6 +1309,51 @@ describe('createWorktreeProvisioner with settings', () => {
     expect(sh(repo, 'branch', '--list', created.state.branch)).toBe('')
   })
 
+  it('falls back to state.commonDir during missing-worktree inspectRelease when linked state.repoRoot loses or corrupts its .git file', async () => {
+    const linkedParent = path.join(tmp, 'linked-parent-invalid-git')
+    sh(repo, 'worktree', 'add', '-b', 'parent-wt-invalid-git', linkedParent)
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: linkedParent, options: { branch: 'feat/lost-linked-parent-git' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    await writeFile(path.join(created.path, 'lost.txt'), 'unpushed work')
+    sh(created.path, 'add', '.')
+    sh(created.path, 'commit', '-m', 'unpushed commit')
+    await rm(created.path, { recursive: true, force: true })
+
+    // Remove linked parent's .git file while keeping the directory present.
+    await rm(path.join(linkedParent, '.git'), { force: true })
+    const removedGitInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(removedGitInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(removedGitInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Corrupt linked parent's .git file while keeping the directory present.
+    await writeFile(path.join(linkedParent, '.git'), 'gitdir: /nonexistent/invalid/gitdir\n')
+    const corruptedGitInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(corruptedGitInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(corruptedGitInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Replace linked parent with an unrelated Git repository at the same directory path.
+    await rm(path.join(linkedParent, '.git'), { force: true })
+    sh(linkedParent, 'init', '-b', 'main')
+    const unrelatedRepoInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(unrelatedRepoInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(unrelatedRepoInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+  })
+
   it('rejects filesystem and Windows drive roots at provision time before writing anything', async () => {
     expect(isFilesystemRootPath('/')).toBe(true)
     expect(isFilesystemRootPath('D:\\')).toBe(true)
@@ -914,6 +1438,39 @@ describe('createWorktreeProvisioner with settings', () => {
       p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
     ).rejects.toThrow(/failed to delete branch/i)
     expect(sh(repo, 'rev-parse', '--verify', `refs/heads/${created.state.branch}`)).toBe(detachedSha)
+  })
+
+  it('counts unpushed commits in one rev-list pass without per-ref ancestry scans', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/unpushed-scan' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    await writeFile(path.join(created.path, 'unpushed.txt'), 'unpushed')
+    sh(created.path, 'add', '.')
+    sh(created.path, 'commit', '-m', 'unpushed commit')
+
+    const gitCommands: string[][] = []
+    const observedGit: Git = {
+      ...git,
+      run: async (args, options) => {
+        gitCommands.push([...args])
+        return git.run(args, options)
+      }
+    }
+    const inspected = await createWorktreeProvisioner({
+      git: observedGit,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    }).inspectRelease({ path: created.path, state: created.state }, call())
+
+    expect(inspected.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(gitCommands.some((args) => args.includes('--contains'))).toBe(false)
+    expect(gitCommands.filter((args) => args[0] === 'rev-list' && args[1] === '--count')).toHaveLength(1)
   })
 
   // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX directory symlinks without Developer Mode.
@@ -1076,16 +1633,23 @@ describe('createWorktreeProvisioner with settings', () => {
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     })
     const stages: string[] = []
+    const logs: string[] = []
     const created = (await p.provision(
       {
         parentPath: repo,
         options: { branch: 'pr/42', fetchRemote: 'origin', fetchRef: 'refs/pull/42/head' },
-        onProgress: (prog) => stages.push(prog.stageKey)
+        onProgress: (prog) => {
+          if (stages.at(-1) !== prog.stageKey) stages.push(prog.stageKey)
+          if (prog.logLine) logs.push(prog.logLine)
+        }
       },
       call()
     )) as { path: string; state: WorktreeState }
 
-    expect(stages).toEqual(['worktree.progress.fetching', 'worktree.progress.creating'])
+    expect(logs).toContain('Preparing worktree')
+    expect(logs).toContainEqual(expect.stringMatching(/^HEAD is now at [a-f0-9]+$/))
+    expect(logs.join(' ')).not.toContain(repo)
+    expect(stages).toEqual(['worktree.progress.preparing', 'worktree.progress.fetching', 'worktree.progress.creating'])
     expect(created.state.branch).toBe('pr/42')
     expect(created.state.branchCreatedByCherry).toBe(true)
     expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(prSha)
@@ -1336,5 +1900,61 @@ describe('createWorktreeProvisioner with settings', () => {
     await expect(
       p.provision({ parentPath: repo, options: { branch: 'feat/fix.lock' }, onProgress: () => {} }, call())
     ).rejects.toThrow(/Invalid branch name/)
+  })
+
+  it('falls back to non-conflicting branches when blocking local branches share names with tags', async () => {
+    sh(repo, 'branch', 'pr')
+    const originalPrRef = sh(repo, 'rev-parse', 'refs/heads/pr')
+    sh(repo, 'tag', 'pr')
+    sh(repo, 'branch', 'cherry')
+    const originalCherryRef = sh(repo, 'rev-parse', 'refs/heads/cherry')
+    sh(repo, 'tag', 'cherry')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    const autoCreated = (await p.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())) as {
+      path: string
+      state: WorktreeState
+    }
+    expect(autoCreated.state.branch).toMatch(/^cherry-worktree-[0-9a-f]{6}$/)
+
+    const fallbackCreated = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/42-fix', allowBranchFallback: true },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(fallbackCreated.state.branch).not.toMatch(/^pr\//)
+    expect(fallbackCreated.state.branch).not.toMatch(/^cherry\//)
+
+    expect(sh(repo, 'rev-parse', 'refs/heads/pr')).toBe(originalPrRef)
+    expect(sh(repo, 'rev-parse', 'refs/heads/cherry')).toBe(originalCherryRef)
+  })
+
+  it('rejects conflicting requested branches cleanly when the blocking local branch shares its name with a tag', async () => {
+    sh(repo, 'branch', 'pr')
+    sh(repo, 'tag', 'pr')
+    sh(repo, 'branch', 'release/v1')
+    sh(repo, 'tag', 'release/v1')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    await expect(
+      p.provision({ parentPath: repo, options: { branch: 'pr/42' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Branch pr\/42 conflicts with an existing Git ref/)
+
+    await expect(
+      p.provision({ parentPath: repo, options: { branch: 'release' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Branch release conflicts with an existing Git ref/)
   })
 })

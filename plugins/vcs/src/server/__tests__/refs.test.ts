@@ -6,9 +6,22 @@ import path from 'node:path'
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { type ServerPluginContext, invokePluginRpc } from '@cherrystudio/plugin-sdk/server'
+
+import { type VcsProvider, vcsProviderToken } from '../../contract'
+import { REF_LIST_LIMIT } from '../../shared/refList'
 import { createGit, GitCommandError } from '../git'
-import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from '../refs'
+import { vcsServerPlugin } from '../index'
+import {
+  getWorkspaceCurrentBranch,
+  groupGitRefs,
+  inspectBranchSwitch,
+  listBranchPage,
+  listGitRefs,
+  switchBranch
+} from '../refs'
 import { readRepo } from '../repo'
+import type { GitRefItem } from '../rpcContract'
 import { listWorktrees } from '../worktrees'
 
 const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-refs-xdg-'))
@@ -85,7 +98,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     sh(repo, 'init', '-b', 'main')
     await writeFile(path.join(repo, 'a.txt'), 'a')
     sh(repo, 'add', '.')
-    sh(repo, 'commit', '-m', 'init')
+    shWithEnv(repo, { GIT_COMMITTER_DATE: '2019-01-01T00:00:00Z' }, 'commit', '-m', 'init')
     sh(repo, 'remote', 'add', 'origin', remote)
     sh(repo, 'push', '-u', 'origin', 'main')
 
@@ -128,6 +141,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       {
         ref: 'refs/heads/main',
         name: 'main',
+        upstream: { remote: 'origin', ref: 'refs/heads/main' },
         kind: 'local',
         isCurrent: false,
         isDefault: true,
@@ -159,6 +173,82 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       }
     ])
     expect(res.totalCount).toBe(res.items.length)
+  })
+
+  it('marks the local default branch when a tag shares its remote-tracking ref name', async () => {
+    sh(repo, 'branch', 'release', 'main')
+    sh(repo, 'push', 'origin', 'release')
+    sh(repo, 'remote', 'set-head', 'origin', 'release')
+    sh(repo, 'tag', 'origin/release')
+
+    const { items } = await listGitRefs(git, repo)
+    expect(items.find((item) => item.ref === 'refs/heads/release')?.isDefault).toBe(true)
+    expect(items.find((item) => item.ref === 'refs/heads/main')?.isDefault).toBe(false)
+  })
+
+  it('reports a differently named tracked branch without guessing by local name', async () => {
+    sh(repo, 'branch', '--set-upstream-to=origin/origin-only', 'feat/current')
+    const { items } = await listGitRefs(git, repo)
+    expect(items.find((item) => item.isCurrent)?.upstream).toEqual({ remote: 'origin', ref: 'refs/heads/origin-only' })
+  })
+
+  it('pages by distinct branch and searches outside the first page', async () => {
+    const input = { parentPath: repo, limit: 2 }
+    const first = await listBranchPage(git, input)
+    expect(first.totalCount).toBe(4)
+    expect(first.items.map((row) => row.name)).toEqual(['feat/current', 'main'])
+    expect(first.items[1].remotes.map((item) => item.ref)).toEqual(['refs/remotes/origin/main'])
+    const next = await listBranchPage(git, { ...input, offset: 2 })
+    expect(next.items.map((row) => row.name)).toEqual(['feat/worktree-a', 'origin-only'])
+    const match = await listBranchPage(git, { ...input, query: 'ONLY' })
+    expect(match.items.map((row) => row.name)).toEqual(['origin-only'])
+  })
+
+  it('pins the default branch after the current branch and sorts remaining locals by newest commit', async () => {
+    for (const [name, date] of [
+      ['topic-older', '2020-01-01T00:00:00Z'],
+      ['topic-newer', '2021-01-01T00:00:00Z']
+    ]) {
+      const commit = shWithEnv(
+        repo,
+        { GIT_COMMITTER_DATE: date },
+        'commit-tree',
+        'HEAD^{tree}',
+        '-p',
+        'HEAD',
+        '-m',
+        name
+      )
+      sh(repo, 'branch', name, commit)
+    }
+    sh(repo, 'update-ref', 'refs/remotes/origin/topic-remote', 'refs/remotes/origin/origin-only')
+    sh(repo, 'update-ref', 'refs/remotes/origin/topic-older', 'refs/remotes/origin/origin-only')
+
+    const { call } = await setupPlugin()
+    const listInput = { parentPath: repo, activeRef: 'refs/heads/feat/current', limit: 3 }
+    await call(['worktree', 'getCurrentBranch'], {
+      workspacePath: repo,
+      readMode: 'prefer-cache',
+      preloadLimit: listInput.limit
+    })
+    const expectedPage = { items: [{ name: 'feat/current' }, { name: 'main' }, { name: 'topic-newer' }] }
+    expect(await call(['worktree', 'listRefs'], listInput)).toMatchObject(expectedPage)
+    expect(await call(['worktree', 'getCachedRefs'], listInput)).toMatchObject(expectedPage)
+    expect(await call(['worktree', 'listRefs'], { ...listInput, offset: listInput.limit })).toMatchObject({
+      items: [{ name: 'topic-older' }, { name: 'feat/worktree-a' }, { name: 'origin-only' }]
+    })
+
+    const input = { parentPath: repo, query: 'topic-', limit: 2 }
+    const first = await listBranchPage(git, input)
+    expect(first.items.map((row) => row.name)).toEqual(['topic-newer', 'topic-older'])
+    expect(first.items[1].remotes.map((item) => item.ref)).toEqual(['refs/remotes/origin/topic-older'])
+    expect(first.totalCount).toBe(3)
+    const next = await listBranchPage(git, { ...input, offset: 2 })
+    expect(next.items.map((row) => row.name)).toEqual(['topic-remote'])
+
+    sh(repo, 'checkout', 'main')
+    const onDefault = await listBranchPage(git, { parentPath: repo, limit: 2 })
+    expect(onDefault.items.map((row) => row.name)).toEqual(['main', 'topic-newer'])
   })
 
   it('filters refs case-insensitively and reports totalCount when truncated by limit', async () => {
@@ -228,6 +318,109 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     })
     failure = new GitCommandError('unavailable', [], 128, 'worktree unavailable')
     await expect(listWorktrees(legacyGit, repo)).rejects.toBe(failure)
+  })
+
+  async function setupPlugin() {
+    let router!: Parameters<typeof invokePluginRpc>[0]
+    let provider!: VcsProvider
+    await vcsServerPlugin.setup!({
+      system: { shellEnv: async () => cleanShellEnv, findExecutable: async () => gitPath },
+      paths: { data: tmp },
+      storage: { kv: { list: async () => [] } },
+      memoryCache: new Map<string, unknown>(),
+      registerProvider: (token: typeof vcsProviderToken, value: VcsProvider) => {
+        if (token === vcsProviderToken) provider = value
+      },
+      registerRpcRouter: (value: typeof router) => {
+        router = value
+      },
+      hooks: { tap: () => {} },
+      onDispose: () => {}
+    } as unknown as ServerPluginContext)
+    const call = async (method: string[], input: unknown) => {
+      const result = await invokePluginRpc(router, method, input, {
+        pluginId: vcsServerPlugin.id,
+        generation: 1,
+        signal: new AbortController().signal
+      })
+      if (!result.ok) throw new Error(result.error.message)
+      return result.data
+    }
+    return { call, provider }
+  }
+
+  it.each(['repo', 'wt-a'])('only skips a corrupt index for the current local branch in %s', async (directory) => {
+    const { call } = await setupPlugin()
+    const workspacePath = path.join(tmp, directory)
+    const targetRef = sh(workspacePath, 'symbolic-ref', 'HEAD')
+    const head = sh(workspacePath, 'rev-parse', 'HEAD')
+    const indexPath = path.resolve(workspacePath, sh(workspacePath, 'rev-parse', '--git-path', 'index'))
+    const original = await readFile(indexPath)
+    const truncated = Buffer.from('4449524300000002', 'hex')
+    const expected = {
+      isCurrent: true,
+      checkedOutInWorktree: false,
+      dirtyCount: 0,
+      targetBranchName: targetRef.slice('refs/heads/'.length)
+    }
+
+    try {
+      await writeFile(indexPath, truncated)
+      await expect(inspectBranchSwitch(git, workspacePath, targetRef, 'local')).resolves.toEqual(expected)
+      await expect(
+        call(['branch', 'inspectSwitch'], { workspacePath, targetRef, targetKind: 'local' })
+      ).resolves.toEqual(expected)
+      expect(sh(workspacePath, 'symbolic-ref', 'HEAD')).toBe(targetRef)
+      expect(sh(workspacePath, 'rev-parse', 'HEAD')).toBe(head)
+      expect(await readFile(indexPath)).toEqual(truncated)
+
+      await expect(inspectBranchSwitch(git, workspacePath, 'main', 'local')).rejects.toThrow(/index file/)
+      await expect(
+        inspectBranchSwitch(git, workspacePath, 'refs/remotes/origin/origin-only', 'remote')
+      ).rejects.toThrow(/index file/)
+      await expect(inspectBranchSwitch(git, workspacePath, 'refs/heads/-f', 'local')).rejects.toThrow(/Invalid Git ref/)
+    } finally {
+      await writeFile(indexPath, original)
+    }
+
+    await writeFile(path.join(workspacePath, 'draft.txt'), 'draft')
+    expect(await inspectBranchSwitch(git, workspacePath, 'main', 'local')).toMatchObject({
+      dirtyCount: 1,
+      isCurrent: false
+    })
+    await switchBranch(git, workspacePath, 'main', 'local', 'normal')
+    expect(sh(workspacePath, 'symbolic-ref', 'HEAD')).toBe('refs/heads/main')
+    expect(await readFile(path.join(workspacePath, 'draft.txt'), 'utf8')).toBe('draft')
+  })
+
+  it('serves a cached branch only for its checkout, and invalidates stale refs after checkout or live inspection', async () => {
+    const { call, provider } = await setupPlugin()
+    const branch = (workspacePath: string, readMode: 'prefer-cache' | 'refresh' = 'prefer-cache') =>
+      call(['worktree', 'getCurrentBranch'], { workspacePath, readMode })
+
+    expect(await branch(repo)).toEqual({ branch: 'feat/current' })
+    sh(repo, 'checkout', 'main')
+    expect(await branch(repo)).toEqual({ branch: 'feat/current', shouldRevalidate: true })
+    expect(await branch(path.join(tmp, 'wt-a'))).toEqual({ branch: 'feat/worktree-a' })
+    expect(await branch(repo, 'refresh')).toEqual({ branch: 'main' })
+
+    await provider.checkoutBranch(repo, { branch: 'feat/current' })
+    expect(await branch(repo)).toEqual({ branch: 'feat/current' })
+    await call(['branch', 'switch'], {
+      workspacePath: repo,
+      targetRef: 'refs/heads/main',
+      targetKind: 'local',
+      strategy: 'normal'
+    })
+    const listInput = { parentPath: repo, limit: REF_LIST_LIMIT }
+    const pickerInput = { workspacePath: repo, readMode: 'prefer-cache', preloadLimit: REF_LIST_LIMIT }
+    expect(await call(['worktree', 'getCurrentBranch'], pickerInput)).toEqual({ branch: 'main' })
+    expect(await call(['worktree', 'listRefs'], listInput)).toEqual(await listBranchPage(git, listInput))
+    expect(await call(['worktree', 'getCachedRefs'], listInput)).toMatchObject({ currentBranch: 'main' })
+    sh(repo, 'checkout', 'feat/current')
+    const target = { workspacePath: repo, targetRef: 'refs/heads/feat/current', targetKind: 'local' }
+    expect(await call(['branch', 'inspectSwitch'], target)).toMatchObject({ isCurrent: true })
+    expect(await call(['worktree', 'getCachedRefs'], listInput)).toBeNull()
   })
 
   it('inspects dirty working trees and linked worktrees before switching', async () => {
@@ -576,5 +769,39 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     await expect(switchBranch(git, repo, 'refs/remotes/origin/main', 'remote', 'normal')).rejects.toThrow(
       /already exists and does not track a remote branch, not origin\/main/
     )
+  })
+})
+
+function ref(name: string, opts: Partial<Omit<GitRefItem, 'ref' | 'name'>> = {}): GitRefItem {
+  return {
+    ref: name,
+    name,
+    kind: opts.kind ?? 'local',
+    isCurrent: opts.isCurrent ?? false,
+    isDefault: opts.isDefault ?? false,
+    isWorktree: opts.isWorktree ?? false
+  }
+}
+
+describe('groupGitRefs', () => {
+  it('keeps one row per branch and retains every qualified source across remotes', () => {
+    const local = ref('feat/topic')
+    const origin = ref('origin/feat/topic', { kind: 'remote' })
+    const upstream = ref('upstream/feat/topic', { kind: 'remote' })
+    const current = ref('feat/current', { isCurrent: true })
+    const defaultBranch = ref('main', { isDefault: true })
+    const other = ref('origin/topic', { kind: 'remote' })
+    expect(groupGitRefs([current, defaultBranch, other, origin, local, upstream], upstream.ref)).toEqual([
+      { name: 'feat/current', local: current, remotes: [] },
+      { name: 'main', local: defaultBranch, remotes: [] },
+      { name: 'feat/topic', local, remotes: [origin, upstream] },
+      { name: 'topic', remotes: [other] }
+    ])
+  })
+
+  it('pins the exact qualified ref even when a local name looks like a remote ref', () => {
+    const remote = { ...ref('origin/release', { kind: 'remote' }), ref: 'refs/remotes/origin/release' }
+    const local = { ...ref(remote.ref), ref: 'refs/heads/' + remote.ref }
+    expect(groupGitRefs([local, remote], remote.ref).map((row) => row.name)).toEqual(['release', remote.ref])
   })
 })

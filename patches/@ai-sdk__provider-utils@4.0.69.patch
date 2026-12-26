@@ -1,0 +1,664 @@
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index 7e694e8829b619d2349bb735be0b82c48231f59f..20c41ba5b7057c29c6922a578a2028f27ffbd453 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -1593,8 +1593,9 @@ declare class StreamingToolCallTracker<DELTA extends StreamingToolCallDelta = St
+     private readonly extractMetadata?;
+     private readonly buildToolCallProviderMetadata?;
+     constructor(controller: StreamingToolCallTrackerController, options?: StreamingToolCallTrackerOptions<DELTA>);
++    readonly hasToolCalls: boolean;
+     processDelta(toolCallDelta: DELTA): void;
+-    flush(): void;
++    flush(options?: { finishReason?: string }): void;
+     private resolveToolCall;
+     private filterToolCallsByName;
+     private resolveMatchingToolCall;
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 7e694e8829b619d2349bb735be0b82c48231f59f..20c41ba5b7057c29c6922a578a2028f27ffbd453 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -1593,8 +1593,9 @@ declare class StreamingToolCallTracker<DELTA extends StreamingToolCallDelta = St
+     private readonly extractMetadata?;
+     private readonly buildToolCallProviderMetadata?;
+     constructor(controller: StreamingToolCallTrackerController, options?: StreamingToolCallTrackerOptions<DELTA>);
++    readonly hasToolCalls: boolean;
+     processDelta(toolCallDelta: DELTA): void;
+-    flush(): void;
++    flush(options?: { finishReason?: string }): void;
+     private resolveToolCall;
+     private filterToolCallsByName;
+     private resolveMatchingToolCall;
+diff --git a/dist/index.js b/dist/index.js
+index f2d20cb03217cc436b46e41531dc147c048ad4d0..756187f89cff9633f14c1c385296cb13cfdeafef 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -3387,6 +3387,7 @@ var StreamingToolCallArgumentState = class {
+ var StreamingToolCallTracker = class {
+   constructor(controller, options = {}) {
+     this.toolCalls = [];
++    this.pendingCalls = [];
+     this.toolCallsById = /* @__PURE__ */ new Map();
+     this.toolCallsByIndex = /* @__PURE__ */ new Map();
+     this.usedToolCallIds = /* @__PURE__ */ new Set();
+@@ -3398,44 +3399,60 @@ var StreamingToolCallTracker = class {
+     this.extractMetadata = options.extractMetadata;
+     this.buildToolCallProviderMetadata = options.buildToolCallProviderMetadata;
+   }
++  get hasToolCalls() {
++    return this.toolCalls.length > 0;
++  }
+   processDelta(toolCallDelta) {
+-    var _a2, _b2;
++    var _a2, _b2, _c;
+     const wireName = (_a2 = toolCallDelta.function) == null ? void 0 : _a2.name;
+-    const hasBlankName = typeof wireName === "string" && wireName.trim().length === 0;
+     const wireId = this.getNonBlankString(toolCallDelta.id);
+     const name2 = this.getNonBlankString(wireName);
+-    const { index } = toolCallDelta;
++    const index = typeof toolCallDelta.index === "number" ? toolCallDelta.index : void 0;
++    const argumentsDelta = (_b2 = toolCallDelta.function) == null ? void 0 : _b2.arguments;
++    const metadata = (_c = this.extractMetadata) == null ? void 0 : _c.call(this, toolCallDelta);
+     const resolution = this.resolveToolCall({
+       wireId,
+       index,
+       name: name2,
+-      hasExplicitCallStart: name2 != null && startsWithStructuredValue((_b2 = toolCallDelta.function) == null ? void 0 : _b2.arguments)
++      hasExplicitCallStart: name2 != null && startsWithStructuredValue(argumentsDelta)
+     });
+     if (resolution.kind === "ambiguous") {
+       return;
+     }
+     let toolCall;
+     if (resolution.kind === "new") {
+-      if (hasBlankName) {
++      if (name2 == null) {
++        this.bufferPendingCall(toolCallDelta, {
++          wireId,
++          index,
++          argumentsDelta,
++          metadata
++        });
+         return;
+       }
++      const pending = this.takePendingCall(index, wireId);
+       toolCall = this.processNewToolCall(toolCallDelta, {
+         wireId,
+         index,
+-        name: name2
++        name: name2,
++        pending,
++        metadata
+       });
+     } else {
+       toolCall = resolution.toolCall;
+       if (wireId != null) {
+         this.associateWireId(toolCall, wireId);
+       }
+-      this.processExistingToolCall(toolCall, toolCallDelta);
++      this.processExistingToolCall(toolCall, toolCallDelta, {
++        wireName: name2,
++        metadata
++      });
+     }
+     if (index != null) {
+       this.associateIndex(toolCall, index);
+     }
+   }
+-  flush() {
++  flush(options) {
+     const toolCalls = this.toolCalls.every((toolCall) => toolCall.index != null) ? [...this.toolCalls].sort(
+       (a, b) => a.index - b.index || a.sequence - b.sequence
+     ) : this.toolCalls;
+@@ -3444,6 +3461,92 @@ var StreamingToolCallTracker = class {
+         this.finishToolCall(toolCall);
+       }
+     }
++    const unresolvedPending = this.pendingCalls.splice(0);
++    const finishReason = options == null ? void 0 : options.finishReason;
++    const isTruncated = finishReason === "length" || finishReason === "content-filter" || finishReason == null;
++    if (!isTruncated) {
++      const nonEmptyPending = unresolvedPending.find(
++        (pending) => pending.bufferedArguments.trim().length > 0
++      );
++      if (nonEmptyPending != null) {
++        throw new import_provider13.InvalidResponseDataError({
++          data: {
++            index: nonEmptyPending.indexes[0],
++            id: nonEmptyPending.ids[0],
++            finishReason,
++            function: { arguments: nonEmptyPending.bufferedArguments }
++          },
++          message: `Expected 'function.name' to be a string.`
++        });
++      }
++    }
++  }
++  bufferPendingCall(toolCallDelta, {
++    wireId,
++    index,
++    argumentsDelta,
++    metadata
++  }) {
++    let pending = this.findPendingCall(index, wireId, true);
++    if (pending == null) {
++      pending = {
++        indexes: [],
++        ids: [],
++        bufferedArguments: "",
++        metadata: void 0,
++        type: void 0
++      };
++      this.pendingCalls.push(pending);
++    }
++    if (index != null && !pending.indexes.includes(index)) {
++      pending.indexes.push(index);
++    }
++    if (wireId != null && !pending.ids.includes(wireId)) {
++      pending.ids.push(wireId);
++    }
++    if (typeof argumentsDelta === "string" && argumentsDelta.length > 0) {
++      pending.bufferedArguments += argumentsDelta;
++    }
++    if (pending.metadata == null && metadata != null) {
++      pending.metadata = metadata;
++    }
++    if (pending.type == null && toolCallDelta.type != null) {
++      pending.type = toolCallDelta.type;
++    }
++  }
++  findPendingCall(index, wireId, allowAnyUnkeyed) {
++    if (index != null) {
++      const byIndex = this.pendingCalls.find((item) => item.indexes.includes(index));
++      if (byIndex != null) {
++        return byIndex;
++      }
++    }
++    if (wireId != null) {
++      const byId = this.pendingCalls.find((item) => item.ids.includes(wireId));
++      if (byId != null) {
++        return byId;
++      }
++    }
++    if (index == null && wireId == null && this.pendingCalls.length > 0) {
++      if (allowAnyUnkeyed) {
++        return this.pendingCalls[this.pendingCalls.length - 1];
++      }
++      return this.pendingCalls.find(
++        (item) => item.indexes.length === 0 && item.ids.length === 0
++      );
++    }
++    return void 0;
++  }
++  takePendingCall(index, wireId) {
++    const pending = this.findPendingCall(index, wireId, false);
++    if (pending == null) {
++      return void 0;
++    }
++    const pos = this.pendingCalls.indexOf(pending);
++    if (pos !== -1) {
++      this.pendingCalls.splice(pos, 1);
++    }
++    return pending;
+   }
+   resolveToolCall({
+     wireId,
+@@ -3500,9 +3603,15 @@ var StreamingToolCallTracker = class {
+         hasExplicitCallStart
+       );
+     }
++    if (index != null) {
++      return { kind: "new" };
++    }
+     if (name2 != null) {
+       return { kind: "new" };
+     }
++    if (this.pendingCalls.length > 0) {
++      return { kind: "new" };
++    }
+     const unfinishedToolCalls = this.toolCalls.filter(
+       (toolCall) => !toolCall.hasFinished
+     );
+@@ -3537,18 +3646,21 @@ var StreamingToolCallTracker = class {
+   processNewToolCall(toolCallDelta, {
+     wireId,
+     index,
+-    name: name2
++    name: name2,
++    pending,
++    metadata
+   }) {
+-    var _a2, _b2, _c, _d, _e;
++    var _a2, _b2;
++    const effectiveType = (_a2 = toolCallDelta.type) != null ? _a2 : pending == null ? void 0 : pending.type;
+     if (this.typeValidation === "required") {
+-      if (toolCallDelta.type !== "function") {
++      if (effectiveType !== "function") {
+         throw new import_provider13.InvalidResponseDataError({
+           data: toolCallDelta,
+           message: `Expected 'function' type.`
+         });
+       }
+     } else if (this.typeValidation === "if-present") {
+-      if (toolCallDelta.type != null && toolCallDelta.type !== "function") {
++      if (effectiveType != null && effectiveType !== "function") {
+         throw new import_provider13.InvalidResponseDataError({
+           data: toolCallDelta,
+           message: `Expected 'function' type.`
+@@ -3561,7 +3673,12 @@ var StreamingToolCallTracker = class {
+         message: `Expected 'function.name' to be a string.`
+       });
+     }
+-    const id = this.createToolCallId(wireId);
++    const preferredWireId = (pending == null ? void 0 : pending.ids[0]) != null ? pending.ids[0] : wireId;
++    const id = this.createToolCallId(preferredWireId);
++    const incomingArgs = (_b2 = toolCallDelta.function) == null ? void 0 : _b2.arguments;
++    const bufferedArgs = pending != null ? pending.bufferedArguments : "";
++    const effectiveArgs = typeof incomingArgs === "string" ? bufferedArgs + this.computeIncrementalArguments(bufferedArgs, incomingArgs, true, false) : bufferedArgs;
++    const effectiveIndex = index != null ? index : pending == null ? void 0 : pending.indexes[0];
+     this.controller.enqueue({
+       type: "tool-input-start",
+       id,
+@@ -3569,20 +3686,26 @@ var StreamingToolCallTracker = class {
+     });
+     const toolCall = {
+       id,
+-      index: index != null ? index : void 0,
++      index: effectiveIndex != null ? effectiveIndex : void 0,
+       sequence: this.toolCalls.length,
+       type: "function",
+       function: {
+         name: name2,
+-        arguments: (_b2 = (_a2 = toolCallDelta.function) == null ? void 0 : _a2.arguments) != null ? _b2 : ""
++        arguments: effectiveArgs
+       },
+-      argumentState: new StreamingToolCallArgumentState(
+-        (_d = (_c = toolCallDelta.function) == null ? void 0 : _c.arguments) != null ? _d : ""
+-      ),
++      argumentState: new StreamingToolCallArgumentState(effectiveArgs),
+       hasFinished: false,
+-      metadata: (_e = this.extractMetadata) == null ? void 0 : _e.call(this, toolCallDelta)
++      metadata: metadata != null ? metadata : pending == null ? void 0 : pending.metadata
+     };
+     this.toolCalls.push(toolCall);
++    if (pending != null) {
++      for (const pendingId of pending.ids) {
++        this.associateWireId(toolCall, pendingId);
++      }
++      for (const pendingIndex of pending.indexes) {
++        this.associateIndex(toolCall, pendingIndex);
++      }
++    }
+     if (wireId != null) {
+       this.associateWireId(toolCall, wireId);
+     }
+@@ -3635,18 +3758,43 @@ var StreamingToolCallTracker = class {
+     throw new Error("Failed to create a unique tool call ID.");
+   }
+   getNonBlankString(value) {
+-    return value != null && value.trim().length > 0 ? value : void 0;
++    return typeof value === "string" && value.trim().length > 0 ? value : void 0;
++  }
++  computeIncrementalArguments(currentArgs, incomingArgs, allowCumulative, hasCompleteStructuredValue) {
++    if (allowCumulative && currentArgs.length > 0 && !hasCompleteStructuredValue && incomingArgs.length >= currentArgs.length && incomingArgs.startsWith(currentArgs)) {
++      const trimmed = currentArgs.trimStart();
++      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
++        return incomingArgs.slice(currentArgs.length);
++      }
++    }
++    return incomingArgs;
+   }
+-  processExistingToolCall(toolCall, toolCallDelta) {
++  processExistingToolCall(toolCall, toolCallDelta, context) {
+     var _a2;
+-    if (!toolCall.hasFinished && ((_a2 = toolCallDelta.function) == null ? void 0 : _a2.arguments) != null) {
+-      toolCall.argumentState.append(toolCallDelta.function.arguments);
+-      toolCall.function.arguments += toolCallDelta.function.arguments;
+-      this.controller.enqueue({
+-        type: "tool-input-delta",
+-        id: toolCall.id,
+-        delta: toolCallDelta.function.arguments
+-      });
++    if (toolCall.hasFinished) {
++      return;
++    }
++    if (toolCall.metadata == null && (context == null ? void 0 : context.metadata) != null) {
++      toolCall.metadata = context.metadata;
++    }
++    const rawArgs = (_a2 = toolCallDelta.function) == null ? void 0 : _a2.arguments;
++    if (typeof rawArgs === "string") {
++      const allowCumulative = (context == null ? void 0 : context.wireName) === toolCall.function.name;
++      const deltaText = this.computeIncrementalArguments(
++        toolCall.function.arguments,
++        rawArgs,
++        allowCumulative,
++        toolCall.argumentState.hasCompleteStructuredValue
++      );
++      if (deltaText.length > 0) {
++        toolCall.argumentState.append(deltaText);
++        toolCall.function.arguments += deltaText;
++        this.controller.enqueue({
++          type: "tool-input-delta",
++          id: toolCall.id,
++          delta: deltaText
++        });
++      }
+     }
+   }
+   finishToolCall(toolCall) {
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 17400ef91ff8385505e7552500a48876ac060607..deebf9c0af1b615ebab7fa3436e7444577af334b 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -3288,6 +3288,7 @@ var StreamingToolCallArgumentState = class {
+ var StreamingToolCallTracker = class {
+   constructor(controller, options = {}) {
+     this.toolCalls = [];
++    this.pendingCalls = [];
+     this.toolCallsById = /* @__PURE__ */ new Map();
+     this.toolCallsByIndex = /* @__PURE__ */ new Map();
+     this.usedToolCallIds = /* @__PURE__ */ new Set();
+@@ -3299,44 +3300,60 @@ var StreamingToolCallTracker = class {
+     this.extractMetadata = options.extractMetadata;
+     this.buildToolCallProviderMetadata = options.buildToolCallProviderMetadata;
+   }
++  get hasToolCalls() {
++    return this.toolCalls.length > 0;
++  }
+   processDelta(toolCallDelta) {
+-    var _a2, _b2;
++    var _a2, _b2, _c;
+     const wireName = (_a2 = toolCallDelta.function) == null ? void 0 : _a2.name;
+-    const hasBlankName = typeof wireName === "string" && wireName.trim().length === 0;
+     const wireId = this.getNonBlankString(toolCallDelta.id);
+     const name2 = this.getNonBlankString(wireName);
+-    const { index } = toolCallDelta;
++    const index = typeof toolCallDelta.index === "number" ? toolCallDelta.index : void 0;
++    const argumentsDelta = (_b2 = toolCallDelta.function) == null ? void 0 : _b2.arguments;
++    const metadata = (_c = this.extractMetadata) == null ? void 0 : _c.call(this, toolCallDelta);
+     const resolution = this.resolveToolCall({
+       wireId,
+       index,
+       name: name2,
+-      hasExplicitCallStart: name2 != null && startsWithStructuredValue((_b2 = toolCallDelta.function) == null ? void 0 : _b2.arguments)
++      hasExplicitCallStart: name2 != null && startsWithStructuredValue(argumentsDelta)
+     });
+     if (resolution.kind === "ambiguous") {
+       return;
+     }
+     let toolCall;
+     if (resolution.kind === "new") {
+-      if (hasBlankName) {
++      if (name2 == null) {
++        this.bufferPendingCall(toolCallDelta, {
++          wireId,
++          index,
++          argumentsDelta,
++          metadata
++        });
+         return;
+       }
++      const pending = this.takePendingCall(index, wireId);
+       toolCall = this.processNewToolCall(toolCallDelta, {
+         wireId,
+         index,
+-        name: name2
++        name: name2,
++        pending,
++        metadata
+       });
+     } else {
+       toolCall = resolution.toolCall;
+       if (wireId != null) {
+         this.associateWireId(toolCall, wireId);
+       }
+-      this.processExistingToolCall(toolCall, toolCallDelta);
++      this.processExistingToolCall(toolCall, toolCallDelta, {
++        wireName: name2,
++        metadata
++      });
+     }
+     if (index != null) {
+       this.associateIndex(toolCall, index);
+     }
+   }
+-  flush() {
++  flush(options) {
+     const toolCalls = this.toolCalls.every((toolCall) => toolCall.index != null) ? [...this.toolCalls].sort(
+       (a, b) => a.index - b.index || a.sequence - b.sequence
+     ) : this.toolCalls;
+@@ -3345,6 +3362,92 @@ var StreamingToolCallTracker = class {
+         this.finishToolCall(toolCall);
+       }
+     }
++    const unresolvedPending = this.pendingCalls.splice(0);
++    const finishReason = options == null ? void 0 : options.finishReason;
++    const isTruncated = finishReason === "length" || finishReason === "content-filter" || finishReason == null;
++    if (!isTruncated) {
++      const nonEmptyPending = unresolvedPending.find(
++        (pending) => pending.bufferedArguments.trim().length > 0
++      );
++      if (nonEmptyPending != null) {
++        throw new InvalidResponseDataError({
++          data: {
++            index: nonEmptyPending.indexes[0],
++            id: nonEmptyPending.ids[0],
++            finishReason,
++            function: { arguments: nonEmptyPending.bufferedArguments }
++          },
++          message: `Expected 'function.name' to be a string.`
++        });
++      }
++    }
++  }
++  bufferPendingCall(toolCallDelta, {
++    wireId,
++    index,
++    argumentsDelta,
++    metadata
++  }) {
++    let pending = this.findPendingCall(index, wireId, true);
++    if (pending == null) {
++      pending = {
++        indexes: [],
++        ids: [],
++        bufferedArguments: "",
++        metadata: void 0,
++        type: void 0
++      };
++      this.pendingCalls.push(pending);
++    }
++    if (index != null && !pending.indexes.includes(index)) {
++      pending.indexes.push(index);
++    }
++    if (wireId != null && !pending.ids.includes(wireId)) {
++      pending.ids.push(wireId);
++    }
++    if (typeof argumentsDelta === "string" && argumentsDelta.length > 0) {
++      pending.bufferedArguments += argumentsDelta;
++    }
++    if (pending.metadata == null && metadata != null) {
++      pending.metadata = metadata;
++    }
++    if (pending.type == null && toolCallDelta.type != null) {
++      pending.type = toolCallDelta.type;
++    }
++  }
++  findPendingCall(index, wireId, allowAnyUnkeyed) {
++    if (index != null) {
++      const byIndex = this.pendingCalls.find((item) => item.indexes.includes(index));
++      if (byIndex != null) {
++        return byIndex;
++      }
++    }
++    if (wireId != null) {
++      const byId = this.pendingCalls.find((item) => item.ids.includes(wireId));
++      if (byId != null) {
++        return byId;
++      }
++    }
++    if (index == null && wireId == null && this.pendingCalls.length > 0) {
++      if (allowAnyUnkeyed) {
++        return this.pendingCalls[this.pendingCalls.length - 1];
++      }
++      return this.pendingCalls.find(
++        (item) => item.indexes.length === 0 && item.ids.length === 0
++      );
++    }
++    return void 0;
++  }
++  takePendingCall(index, wireId) {
++    const pending = this.findPendingCall(index, wireId, false);
++    if (pending == null) {
++      return void 0;
++    }
++    const pos = this.pendingCalls.indexOf(pending);
++    if (pos !== -1) {
++      this.pendingCalls.splice(pos, 1);
++    }
++    return pending;
+   }
+   resolveToolCall({
+     wireId,
+@@ -3401,9 +3504,15 @@ var StreamingToolCallTracker = class {
+         hasExplicitCallStart
+       );
+     }
++    if (index != null) {
++      return { kind: "new" };
++    }
+     if (name2 != null) {
+       return { kind: "new" };
+     }
++    if (this.pendingCalls.length > 0) {
++      return { kind: "new" };
++    }
+     const unfinishedToolCalls = this.toolCalls.filter(
+       (toolCall) => !toolCall.hasFinished
+     );
+@@ -3438,18 +3547,21 @@ var StreamingToolCallTracker = class {
+   processNewToolCall(toolCallDelta, {
+     wireId,
+     index,
+-    name: name2
++    name: name2,
++    pending,
++    metadata
+   }) {
+-    var _a2, _b2, _c, _d, _e;
++    var _a2, _b2;
++    const effectiveType = (_a2 = toolCallDelta.type) != null ? _a2 : pending == null ? void 0 : pending.type;
+     if (this.typeValidation === "required") {
+-      if (toolCallDelta.type !== "function") {
++      if (effectiveType !== "function") {
+         throw new InvalidResponseDataError({
+           data: toolCallDelta,
+           message: `Expected 'function' type.`
+         });
+       }
+     } else if (this.typeValidation === "if-present") {
+-      if (toolCallDelta.type != null && toolCallDelta.type !== "function") {
++      if (effectiveType != null && effectiveType !== "function") {
+         throw new InvalidResponseDataError({
+           data: toolCallDelta,
+           message: `Expected 'function' type.`
+@@ -3462,7 +3574,12 @@ var StreamingToolCallTracker = class {
+         message: `Expected 'function.name' to be a string.`
+       });
+     }
+-    const id = this.createToolCallId(wireId);
++    const preferredWireId = (pending == null ? void 0 : pending.ids[0]) != null ? pending.ids[0] : wireId;
++    const id = this.createToolCallId(preferredWireId);
++    const incomingArgs = (_b2 = toolCallDelta.function) == null ? void 0 : _b2.arguments;
++    const bufferedArgs = pending != null ? pending.bufferedArguments : "";
++    const effectiveArgs = typeof incomingArgs === "string" ? bufferedArgs + this.computeIncrementalArguments(bufferedArgs, incomingArgs, true, false) : bufferedArgs;
++    const effectiveIndex = index != null ? index : pending == null ? void 0 : pending.indexes[0];
+     this.controller.enqueue({
+       type: "tool-input-start",
+       id,
+@@ -3470,20 +3587,26 @@ var StreamingToolCallTracker = class {
+     });
+     const toolCall = {
+       id,
+-      index: index != null ? index : void 0,
++      index: effectiveIndex != null ? effectiveIndex : void 0,
+       sequence: this.toolCalls.length,
+       type: "function",
+       function: {
+         name: name2,
+-        arguments: (_b2 = (_a2 = toolCallDelta.function) == null ? void 0 : _a2.arguments) != null ? _b2 : ""
++        arguments: effectiveArgs
+       },
+-      argumentState: new StreamingToolCallArgumentState(
+-        (_d = (_c = toolCallDelta.function) == null ? void 0 : _c.arguments) != null ? _d : ""
+-      ),
++      argumentState: new StreamingToolCallArgumentState(effectiveArgs),
+       hasFinished: false,
+-      metadata: (_e = this.extractMetadata) == null ? void 0 : _e.call(this, toolCallDelta)
++      metadata: metadata != null ? metadata : pending == null ? void 0 : pending.metadata
+     };
+     this.toolCalls.push(toolCall);
++    if (pending != null) {
++      for (const pendingId of pending.ids) {
++        this.associateWireId(toolCall, pendingId);
++      }
++      for (const pendingIndex of pending.indexes) {
++        this.associateIndex(toolCall, pendingIndex);
++      }
++    }
+     if (wireId != null) {
+       this.associateWireId(toolCall, wireId);
+     }
+@@ -3536,18 +3659,43 @@ var StreamingToolCallTracker = class {
+     throw new Error("Failed to create a unique tool call ID.");
+   }
+   getNonBlankString(value) {
+-    return value != null && value.trim().length > 0 ? value : void 0;
++    return typeof value === "string" && value.trim().length > 0 ? value : void 0;
++  }
++  computeIncrementalArguments(currentArgs, incomingArgs, allowCumulative, hasCompleteStructuredValue) {
++    if (allowCumulative && currentArgs.length > 0 && !hasCompleteStructuredValue && incomingArgs.length >= currentArgs.length && incomingArgs.startsWith(currentArgs)) {
++      const trimmed = currentArgs.trimStart();
++      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
++        return incomingArgs.slice(currentArgs.length);
++      }
++    }
++    return incomingArgs;
+   }
+-  processExistingToolCall(toolCall, toolCallDelta) {
++  processExistingToolCall(toolCall, toolCallDelta, context) {
+     var _a2;
+-    if (!toolCall.hasFinished && ((_a2 = toolCallDelta.function) == null ? void 0 : _a2.arguments) != null) {
+-      toolCall.argumentState.append(toolCallDelta.function.arguments);
+-      toolCall.function.arguments += toolCallDelta.function.arguments;
+-      this.controller.enqueue({
+-        type: "tool-input-delta",
+-        id: toolCall.id,
+-        delta: toolCallDelta.function.arguments
+-      });
++    if (toolCall.hasFinished) {
++      return;
++    }
++    if (toolCall.metadata == null && (context == null ? void 0 : context.metadata) != null) {
++      toolCall.metadata = context.metadata;
++    }
++    const rawArgs = (_a2 = toolCallDelta.function) == null ? void 0 : _a2.arguments;
++    if (typeof rawArgs === "string") {
++      const allowCumulative = (context == null ? void 0 : context.wireName) === toolCall.function.name;
++      const deltaText = this.computeIncrementalArguments(
++        toolCall.function.arguments,
++        rawArgs,
++        allowCumulative,
++        toolCall.argumentState.hasCompleteStructuredValue
++      );
++      if (deltaText.length > 0) {
++        toolCall.argumentState.append(deltaText);
++        toolCall.function.arguments += deltaText;
++        this.controller.enqueue({
++          type: "tool-input-delta",
++          id: toolCall.id,
++          delta: deltaText
++        });
++      }
+     }
+   }
+   finishToolCall(toolCall) {

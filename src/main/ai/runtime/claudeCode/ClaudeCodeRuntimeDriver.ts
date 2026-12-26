@@ -3,7 +3,6 @@ import { validate as isUuid } from 'uuid'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
-import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
@@ -28,7 +27,7 @@ import {
   toolPolicyFactsEqual
 } from './agentSessionWarmup'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
-import { claudeBranchQueryIdentity } from './claudeContext'
+import { claudeBranchQueryIdentity, rebuildClaudeBranch } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
@@ -90,7 +89,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     }
     this.connectionConfig = request.connectionConfig
     this.approvalEmitter = request.settings.approvalEmitter
-    this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
+    this.assistantFileToolsEnabled = Boolean(request.settings.assistantFileToolsEnabled)
     this.sandboxed = request.options.sandbox !== undefined
     this.context = this.prepareContext(
       request.options.env,
@@ -286,7 +285,7 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
       const opened = await connection.start()
       if (!('status' in opened)) return opened
       await connection.close()
-      contexts.rebuildFileBranch(opened.context)
+      rebuildClaudeBranch(opened.context, input.branchHead)
       logger.warn('Rebuilding Claude context from session messages', {
         sessionId: input.sessionId,
         reason: opened.reason

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 import type {
   AccountIssueDetail,
@@ -6,6 +6,7 @@ import type {
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   GhAuthStatus,
+  PullRequestCheck,
   PullRequestSummary,
   WorkspaceGitHubStatus
 } from '../server/rpcContract'
@@ -30,7 +31,10 @@ export interface SwrCacheOptions {
 
 export interface SwrCache<T> {
   get(key: string): CachedSnapshot<T> | null
+  getGeneration(): number
   set(key: string, value: T): void
+  /** Marks an entry stale without dropping its value or aborting an in-flight revalidation. */
+  markStale(key: string): void
   fetch(
     key: string,
     fetcher: () => Promise<T>,
@@ -85,9 +89,43 @@ purgeLegacyGitHubLocalStorage()
  * immediately purge remote projections and suppress pre-clear in-flight repopulation.
  */
 export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
+  interface FlightToken {
+    readonly seq: number
+    readonly force: boolean
+    invalidated: boolean
+  }
+
+  interface InFlightEntry {
+    readonly promise: Promise<T>
+    readonly seq: number
+  }
+
   const memory = new Map<string, MemoryEntry<T>>()
-  const inFlight = new Map<string, Promise<T>>()
+  const inFlight = new Map<string, InFlightEntry>()
+  const activeFlights = new Map<string, Set<FlightToken>>()
   let generation = 0
+  let flightSeq = 0
+
+  const invalidateKeyFlights = (
+    key: string,
+    opts?: { readonly beforeSeq?: number; readonly includeForced?: boolean; readonly allOrdinary?: boolean }
+  ): void => {
+    const flights = activeFlights.get(key)
+    if (!flights) return
+    const beforeSeq = opts?.beforeSeq
+    const includeForced = opts?.includeForced ?? true
+    const allOrdinary = opts?.allOrdinary ?? false
+    for (const token of flights) {
+      if (!token.force && allOrdinary) {
+        token.invalidated = true
+        continue
+      }
+      if (!includeForced && token.force) continue
+      if (beforeSeq === undefined || token.seq < beforeSeq) {
+        token.invalidated = true
+      }
+    }
+  }
 
   const touchMemory = (key: string, entry: MemoryEntry<T>): void => {
     memory.delete(key)
@@ -112,8 +150,20 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       }
     },
 
+    getGeneration() {
+      return generation
+    },
+
     set(key, value) {
+      invalidateKeyFlights(key)
+      inFlight.delete(key)
       touchMemory(key, { value, updatedAt: Date.now() })
+    },
+
+    markStale(key) {
+      const mem = memory.get(key)
+      if (!mem) return
+      touchMemory(key, { value: mem.value, updatedAt: 0 })
     },
 
     async fetch(key, fetcher, opts) {
@@ -125,25 +175,60 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
           return mem.value
         }
         const existingFlight = inFlight.get(key)
-        if (existingFlight) return existingFlight
+        if (existingFlight) return existingFlight.promise
       }
 
       const flightGen = generation
-      const promise = fetcher()
+      const token: FlightToken = { seq: ++flightSeq, force, invalidated: false }
+      let flights = activeFlights.get(key)
+      if (!flights) {
+        flights = new Set()
+        activeFlights.set(key, flights)
+      }
+      flights.add(token)
+
+      const releaseToken = (): void => {
+        const keyFlights = activeFlights.get(key)
+        if (!keyFlights) return
+        keyFlights.delete(token)
+        if (keyFlights.size === 0) activeFlights.delete(key)
+      }
+
+      let rawPromise: Promise<T>
+      try {
+        rawPromise = fetcher()
+      } catch (err) {
+        releaseToken()
+        throw err
+      }
+
+      const promise = rawPromise
         .then((value) => {
-          if (generation === flightGen && (opts?.shouldCache?.(value) ?? true)) {
+          if (generation === flightGen && !token.invalidated && (opts?.shouldCache?.(value) ?? true)) {
+            // Forced reads supersede concurrent ordinary flights and older forced ones;
+            // ordinary reads only fence older ordinary flights so a cache hit cannot suppress a forced refresh.
+            invalidateKeyFlights(key, {
+              beforeSeq: token.seq,
+              includeForced: force,
+              allOrdinary: force
+            })
+            const currentFlight = inFlight.get(key)
+            if (currentFlight && (force || currentFlight.seq < token.seq)) {
+              inFlight.delete(key)
+            }
             touchMemory(key, { value, updatedAt: Date.now() })
           }
           return value
         })
         .finally(() => {
-          if (inFlight.get(key) === promise) {
+          releaseToken()
+          if (inFlight.get(key)?.promise === promise) {
             inFlight.delete(key)
           }
         })
 
       if (!force) {
-        inFlight.set(key, promise)
+        inFlight.set(key, { promise, seq: token.seq })
       }
       return promise
     },
@@ -151,6 +236,7 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
     delete(key) {
       memory.delete(key)
       inFlight.delete(key)
+      invalidateKeyFlights(key)
     },
 
     deletePrefix(prefix) {
@@ -160,10 +246,19 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       for (const k of [...inFlight.keys()]) {
         if (k.startsWith(prefix)) inFlight.delete(k)
       }
+      for (const [k, flights] of activeFlights) {
+        if (k.startsWith(prefix)) {
+          for (const token of flights) token.invalidated = true
+        }
+      }
     },
 
     clear() {
       generation += 1
+      for (const flights of activeFlights.values()) {
+        for (const token of flights) token.invalidated = true
+      }
+      activeFlights.clear()
       memory.clear()
       inFlight.clear()
     }
@@ -179,7 +274,25 @@ export interface SessionOverviewPrEntry {
   readonly state: PullRequestSummary['state']
   readonly isDraft: boolean
   readonly checksFailed: number
+  readonly checksPending?: number
+  readonly checksPassed?: number
   readonly reviewDecision: PullRequestSummary['reviewDecision']
+}
+
+export function countPullRequestChecksByState(checks: readonly PullRequestCheck[]): {
+  readonly checksFailed: number
+  readonly checksPending: number
+  readonly checksPassed: number
+} {
+  let checksFailed = 0
+  let checksPending = 0
+  let checksPassed = 0
+  for (const check of checks) {
+    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') checksFailed += 1
+    else if (check.normalizedState === 'PENDING') checksPending += 1
+    else if (check.normalizedState === 'SUCCESS') checksPassed += 1
+  }
+  return { checksFailed, checksPending, checksPassed }
 }
 
 export function sessionOverviewPrKey(entry: {
@@ -252,7 +365,32 @@ export const issueDetailCache = createSwrCache<AccountIssueDetail>({
   maxMemory: 50
 })
 
+export function useLoadGitHubListOnEntry<T>(
+  requestSequence: { current: number },
+  load: (force: boolean, revalidate: boolean, displayed?: T) => Promise<void>,
+  displayed?: T
+): void {
+  const entering = useRef(true)
+  const getDisplayed = useEffectEvent(() => displayed)
+
+  // React Activity disconnects effects when a tab is hidden but preserves its refs.
+  useLayoutEffect(
+    () => () => {
+      entering.current = true
+      requestSequence.current += 1
+    },
+    [requestSequence]
+  )
+
+  useLayoutEffect(() => {
+    const revalidate = entering.current
+    entering.current = false
+    void load(false, revalidate, getDisplayed())
+  }, [load])
+}
+
 const cacheClearListeners = new Set<() => void>()
+const prCacheResetListeners = new Set<() => void>()
 let lastActiveIdentityKey: string | null = null
 
 export function subscribeGitHubCacheCleared(listener: () => void): () => void {
@@ -262,10 +400,87 @@ export function subscribeGitHubCacheCleared(listener: () => void): () => void {
   }
 }
 
+export function subscribeGitHubPrCacheReset(listener: () => void): () => void {
+  prCacheResetListeners.add(listener)
+  return () => {
+    prCacheResetListeners.delete(listener)
+  }
+}
+
+const SIDEBAR_PR_FETCH_CONCURRENCY = 2
+const GH_UNAVAILABLE_BACKOFF_MS = 30_000
+let activeSidebarPrFetches = 0
+let ghUnavailableUntil = 0
+const sidebarPrQueue: Array<{
+  readonly signal: AbortSignal
+  readonly run: () => Promise<void>
+  readonly resolve: () => void
+}> = []
+
+function drainSidebarPrQueue(): void {
+  while (activeSidebarPrFetches < SIDEBAR_PR_FETCH_CONCURRENCY && sidebarPrQueue.length > 0) {
+    const task = sidebarPrQueue.shift()!
+    if (task.signal.aborted) {
+      task.resolve()
+      continue
+    }
+    activeSidebarPrFetches += 1
+    void task
+      .run()
+      .catch(() => {
+        // Callers handle their own errors; keep the queue draining.
+      })
+      .finally(() => {
+        activeSidebarPrFetches -= 1
+        task.resolve()
+        drainSidebarPrQueue()
+      })
+  }
+}
+
+export function scheduleSidebarPrFetch(run: () => Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      const idx = sidebarPrQueue.findIndex((item) => item.signal === signal)
+      if (idx >= 0) {
+        sidebarPrQueue.splice(idx, 1)
+        resolve()
+      }
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    sidebarPrQueue.push({
+      signal,
+      run,
+      resolve: () => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }
+    })
+    drainSidebarPrQueue()
+  })
+}
+
+export function isGhUnavailableBackoffActive(): boolean {
+  return Date.now() < ghUnavailableUntil
+}
+
+export function markGhUnavailableBackoff(): void {
+  ghUnavailableUntil = Date.now() + GH_UNAVAILABLE_BACKOFF_MS
+}
+
+export function clearGhUnavailableBackoff(): void {
+  ghUnavailableUntil = 0
+}
+
 export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean }): void {
   if (!opts?.preserveAuth) {
     authStatusCache.clear()
     lastActiveIdentityKey = null
+  }
+  clearGhUnavailableBackoff()
+  while (sidebarPrQueue.length > 0) {
+    sidebarPrQueue.shift()?.resolve()
   }
   workspaceStatusCache.clear()
   sessionPrListCache.clear()
@@ -276,6 +491,13 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
   issueDetailCache.clear()
   reviewDraftStore.clearAll()
   purgeLegacyGitHubLocalStorage()
+  for (const listener of [...prCacheResetListeners]) {
+    try {
+      listener()
+    } catch {
+      // Isolate subscriber errors.
+    }
+  }
   if (!opts?.preserveAuth) {
     for (const listener of [...cacheClearListeners]) {
       try {
@@ -292,6 +514,10 @@ export function getGitHubIdentityKey(
 ): string | null {
   if (!auth?.installed || !auth.authenticated || !auth.username?.trim()) return null
   return `${auth.host.trim().toLowerCase()}::${auth.username.trim().toLowerCase()}`
+}
+
+export function getLastGitHubIdentityKey(): string | null {
+  return lastActiveIdentityKey
 }
 
 export function syncGitHubIdentity(
@@ -379,6 +605,45 @@ export function workspaceStatusCacheKey(workspacePath: string, sessionId?: strin
   return `${workspacePath}\0${sessionId ?? ''}`
 }
 
+let workspaceStatusStaleEpoch = 0
+let staleEpochPending = false
+
+export function markWorkspaceStatusStale(workspacePath: string, sessionId?: string | null): void {
+  workspaceStatusCache.markStale(workspaceStatusCacheKey(workspacePath, sessionId))
+  // Sibling listeners fire for the same invalidation; share one epoch so they share one revalidation.
+  if (!staleEpochPending) {
+    staleEpochPending = true
+    workspaceStatusStaleEpoch += 1
+    queueMicrotask(() => {
+      staleEpochPending = false
+    })
+  }
+}
+
+export function markSessionPrListStale(sessionId: string | null | undefined, workspacePath?: string | null): void {
+  sessionPrListCache.markStale(sessionPrListCacheKey(sessionId, workspacePath))
+}
+
+const freshWorkspaceStatusFlights = new Map<string, Promise<WorkspaceGitHubStatus>>()
+
+/**
+ * Coalesces forced workspace status revalidation across mounted consumers so a
+ * stale cache triggers one `gh`/`git` round-trip instead of one per component.
+ */
+export function fetchWorkspaceStatusFresh(
+  key: string,
+  fetcher: () => Promise<WorkspaceGitHubStatus>
+): Promise<WorkspaceGitHubStatus> {
+  const flightKey = `${workspaceStatusCache.getGeneration()}\0${workspaceStatusStaleEpoch}\0${key}`
+  const existing = freshWorkspaceStatusFlights.get(flightKey)
+  if (existing) return existing
+  const promise = workspaceStatusCache.fetch(key, fetcher, { force: true }).finally(() => {
+    if (freshWorkspaceStatusFlights.get(flightKey) === promise) freshWorkspaceStatusFlights.delete(flightKey)
+  })
+  freshWorkspaceStatusFlights.set(flightKey, promise)
+  return promise
+}
+
 export function sessionPrListCacheKey(
   sessionId: string | null | undefined,
   workspacePath: string | null | undefined
@@ -387,6 +652,7 @@ export function sessionPrListCacheKey(
 }
 
 export function invalidatePrCaches(detailKey?: string): void {
+  clearGhUnavailableBackoff()
   workspaceStatusCache.clear()
   sessionPrListCache.clear()
   prInboxCache.clear()

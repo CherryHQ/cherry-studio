@@ -1,6 +1,10 @@
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+
+export type SessionTurnMeta = Pick<AgentSessionEntity, 'name' | 'workspace' | 'environment'>
+
 export interface RegisteredSessionTurnTarget {
   readonly sessionId: string
-  readonly getSessionName: () => string
+  readonly getSessionMeta: () => SessionTurnMeta
   readonly isActive: () => boolean
   readonly isEligible: () => boolean
   readonly runWithProvision: (dispatch: () => Promise<boolean>) => Promise<boolean>

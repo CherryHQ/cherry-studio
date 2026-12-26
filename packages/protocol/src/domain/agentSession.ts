@@ -1,7 +1,16 @@
+export interface AgentSessionEnvironmentScope {
+  readonly id: string
+  readonly name: string
+  readonly path: string
+  readonly pluginId: string
+  readonly provisionerId: string
+}
+
 export interface AgentSessionScope {
   readonly sessionId: string
   readonly workspaceId: string | null
   readonly workspacePath: string | null
+  readonly environment?: AgentSessionEnvironmentScope | null
   readonly isStreaming: boolean
 }
 
@@ -20,6 +29,9 @@ export interface WorkspaceEnvironmentReleaseOption {
 
 export interface WorkspaceEnvironmentProgress {
   readonly stageKey: string
+  /** A sanitized diagnostic line for display only. Never include raw command arguments or credentials. */
+  readonly logLine?: string
+  readonly warningKey?: string
   readonly completed?: number
   readonly total?: number
 }
@@ -34,6 +46,7 @@ export interface WorkspaceSummary {
   readonly id: string
   readonly name: string
   readonly path: string
+  readonly icon?: string | null
 }
 
 export interface AgentSessionSummary {

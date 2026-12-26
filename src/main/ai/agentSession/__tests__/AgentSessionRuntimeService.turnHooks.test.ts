@@ -220,4 +220,116 @@ describe('AgentSessionRuntimeService plugin turn hooks', () => {
       { sessionId: 'root', workspacePath: '/test/repo', assistantMessageId: reply2Id, status: 'completed' }
     ])
   })
+
+  it('passes workspacePath as undefined to turn hooks for system workspaces', async () => {
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent', type: 'local', name: 'Local', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'sys-workspace', name: 'System', path: '/system/sandbox', type: 'system', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'sys-root', agentId: 'agent', workspaceId: 'sys-workspace', name: 'Sys', orderKey: 'a0' })
+      .run()
+
+    const user1 = messages.saveMessage({
+      sessionId: 'sys-root',
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Hello' }] } }
+    })
+    const reply1 = messages.saveMessage({
+      sessionId: 'sys-root',
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+
+    const beforeInputs: AgentTurnBeforeInput[] = []
+    const afterInputs: AgentTurnAfterInput[] = []
+
+    const registry = new PluginRegistryService()
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.turn-system-isolation',
+        hooks: [agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({ id, onError: 'pass' })),
+        setup: (ctx) => {
+          ctx.hooks.tap(agentTurnBeforeHook, async (input) => {
+            beforeInputs.push(input)
+          })
+          ctx.hooks.tap(agentTurnAfterHook, async (input) => {
+            afterInputs.push(input)
+          })
+        }
+      })
+    )
+
+    const container = application.getContainer()
+    vi.spyOn(application, 'getExisting').mockImplementation((name) =>
+      name === 'PluginRegistryService' ? registry : container.getInstance(name)
+    )
+
+    const service = new AgentSessionRuntimeService()
+    vi.spyOn(application, 'get').mockImplementation(((name: string) =>
+      name === 'AiStreamManager' ? { startRuntimeTurn: vi.fn() } : container.get(name)) as typeof application.get)
+
+    class TestConnection extends LocalConnection {
+      async send(input: AgentRuntimeUserInput) {
+        this.begin(input.message.id)
+        this.content('ok')
+        this.endContent()
+        this.finish()
+      }
+      protected async stop() {}
+    }
+
+    const config = agentProviderService.setBindingTx(dbh.db, 'agent', { enabled: true, presetId: 'codex' })
+    const launch = localLaunch(config, config.providerId)
+    runtimeDriverRegistry.register({
+      type: 'local',
+      getExecutionId: () => 'runtime:agent',
+      validateSession: () => {},
+      connect: async () => new TestConnection('sys-root', 'agent', launch.config, launch.target)
+    })
+
+    onTestFinished(async () => {
+      await service.closeSession('sys-root')
+      runtimeDriverRegistry.clearForTest()
+      MockApplicationUtils.resetServices()
+      vi.restoreAllMocks()
+    })
+
+    const handle = service.beginTurn({
+      sessionId: 'sys-root',
+      topicId: 'agent-session:sys-root',
+      agentId: 'agent',
+      agentType: 'local',
+      modelId: 'runtime:agent',
+      assistantMessageId: reply1.id,
+      userMessage: user1
+    })
+
+    const source = service.openTurnStream({
+      sessionId: 'sys-root',
+      turnId: handle.turnId,
+      signal: handle.abortController.signal
+    })
+    await pipeMessageStream(
+      source,
+      handle.abortController.signal,
+      { id: reply1.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    service.markTurnTerminal('sys-root', 'success', handle.turnId)
+
+    await expect.poll(() => afterInputs.length).toBe(1)
+
+    expect(beforeInputs).toEqual([
+      { timing: 'before-send', sessionId: 'sys-root', workspacePath: undefined, assistantMessageId: reply1.id }
+    ])
+    expect(afterInputs).toEqual([
+      { sessionId: 'sys-root', workspacePath: undefined, assistantMessageId: reply1.id, status: 'completed' }
+    ])
+  })
 })

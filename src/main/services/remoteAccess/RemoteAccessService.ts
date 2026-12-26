@@ -335,7 +335,12 @@ export class RemoteAccessService extends BaseService {
       this.endpoint.identity = deviceIdentityId(identity)
       this.advertisement.update(this.endpoint.identity, this.endpoint.port, this.endpoint.ipv6)
     }
-    return { ...this.pairing.create(), desktopIdentity: deviceIdentityId(identity), protocolVersions: [1] }
+    const invitation = this.pairing.create()
+    // One pairing slot: other mounted pairing panels must drop the QR code this replaces.
+    application.get('IpcApiService').broadcast('api_gateway.remote.invitation_created', {
+      invitationId: invitation.invitationId
+    })
+    return { ...invitation, desktopIdentity: deviceIdentityId(identity), protocolVersions: [1] }
   }
 
   pendingClaims() {

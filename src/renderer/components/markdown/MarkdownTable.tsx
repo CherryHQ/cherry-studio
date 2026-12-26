@@ -2,8 +2,7 @@ import { Check, FileSpreadsheet } from 'lucide-react'
 import MarkdownIt from 'markdown-it'
 import React, { memo, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { extractTableDataFromElement } from 'streamdown'
-import type { Node, Position } from 'unist'
+import type { Node as UnistNode, Position } from 'unist'
 
 import { Tooltip, useMarkdownBlockContext } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -16,7 +15,39 @@ const logger = loggerService.withContext('Table')
 
 interface Props {
   children?: React.ReactNode
-  node?: Omit<Node, 'type'>
+  node?: Omit<UnistNode, 'type'>
+}
+
+function cellText(node: Node): string {
+  if (node.nodeType === 3) return node.textContent ?? ''
+  if (node.nodeType !== 1) return ''
+  const element = node as Element
+  const tag = element.tagName
+  if (tag === 'BR') return '\n'
+  if (tag === 'IMG') {
+    const src = element.getAttribute('src') ?? ''
+    return src ? `![${element.getAttribute('alt') ?? ''}](${src})` : ''
+  }
+  const text = Array.from(element.childNodes).map(cellText).join('')
+  if (tag === 'A') {
+    const href = element.getAttribute('href') ?? element.getAttribute('data-href') ?? ''
+    if (!href) return text
+    const trimmed = text.trim()
+    const bare = href.replace(/^(?:mailto:|https?:\/\/)/i, '')
+    if (trimmed === href || trimmed === bare) {
+      return text
+    }
+    return `[${trimmed}](${href})`
+  }
+  return text
+}
+
+function extractTableDataFromElement(table: HTMLTableElement) {
+  const headers = Array.from(table.querySelectorAll('thead th, thead td')).map((cell) => cellText(cell).trim())
+  const rows = Array.from(table.querySelectorAll('tbody tr')).map((row) =>
+    Array.from(row.querySelectorAll('th, td')).map((cell) => cellText(cell).trim())
+  )
+  return { headers, rows }
 }
 
 /**
@@ -99,15 +130,13 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       {(canCopyTable || canExportExcel) && (
         <div className="table-toolbar absolute top-2 right-2 z-10 flex transform-[translateZ(0)] gap-1 rounded-lg border border-border-subtle bg-popover p-1 opacity-0 shadow-md transition-opacity duration-200 ease-in-out will-change-[opacity]">
           {canCopyTable && (
-            <Tooltip content={t('common.copy')} delay={800}>
-              <button
-                type="button"
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
-                aria-label={t('common.copy')}
-                onClick={handleCopyTable}>
-                {copied ? <Check size={14} color="var(--primary)" /> : <CopyIcon size={14} />}
-              </button>
-            </Tooltip>
+            <button
+              type="button"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
+              aria-label={t('common.copy')}
+              onClick={handleCopyTable}>
+              {copied ? <Check size={14} color="var(--primary)" /> : <CopyIcon size={14} />}
+            </button>
           )}
           {canExportExcel && (
             <Tooltip content={t('common.export.excel')} delay={800}>

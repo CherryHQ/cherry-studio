@@ -230,7 +230,7 @@ const BASE_LOCALE_DEFAULTS: Readonly<Record<string, string>> = {
  */
 export function normalizePluginLocale(locale: string): string {
   const normalized = locale.trim().replace(/_/g, '-').toLowerCase()
-  const mapped = BASE_LOCALE_DEFAULTS[normalized]
+  const mapped = Object.hasOwn(BASE_LOCALE_DEFAULTS, normalized) ? BASE_LOCALE_DEFAULTS[normalized] : undefined
   if (mapped) return mapped
   const [lang, region, ...rest] = normalized.split('-')
   if (!region) return lang
@@ -331,6 +331,15 @@ export function usePluginRpcClient<TContract extends AnyContractRouter>(): Contr
       ),
     [scope]
   )
+}
+
+export type PluginEventSubscriber = <TPayload = unknown>(
+  event: string | PluginEventToken<TPayload>,
+  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+) => () => void
+
+export function usePluginEventSubscriber(): PluginEventSubscriber {
+  return useRequiredPluginScope().subscribeEvent
 }
 
 export function usePluginEvent<TPayload = unknown>(

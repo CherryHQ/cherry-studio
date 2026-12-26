@@ -6,7 +6,7 @@ English | [中文](2026-11-19-parallel-desktop-e2e.zh.md)
 
 ## Problem
 
-The [E2E workflow](../../../../.github/workflows/e2e-regression-test.yml) runs desktop regression and standalone smoke serially within each platform job. In [run 44433850484](https://github.com/CherryHQ/cherry-studio/actions/runs/44433850484), Windows spent approximately 76 minutes on regression phases and another 31 minutes on smoke. The [regression checkpoint](../../implemented/testing/2026-11-08-e2e-report-checkpoint.md) lets readers see regression evidence early, while smoke still waits for regression cleanup.
+The [E2E workflow](../../../../.github/workflows/e2e-regression-test.yml) runs desktop regression and standalone smoke serially within each platform job. In [run 44433850484](https://github.com/CherryHQ/cherry-studio/actions/runs/44433850484), Windows spent approximately 76 minutes on regression phases and another 31 minutes on smoke. The [regression checkpoint](../../archived/testing/2026-11-08-e2e-report-checkpoint.md) lets readers see regression evidence early, while smoke still waits for regression cleanup.
 
 ## Proposal
 

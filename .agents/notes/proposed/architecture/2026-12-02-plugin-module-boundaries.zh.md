@@ -14,6 +14,8 @@ Cherry 需要可扩展的 UI 位置、打包页面、智能体能力和提供商
 
 ## Proposal
 
+[官方插件提案](2026-12-18-official-plugin-platform.md)定义签名第一方包的执行例外、版本化清单和 GitHub 分发路径。下文的隔离要求仍适用于第三方执行。
+
 ### 1. 先定义核心对象，再定义 API
 
 Foundational Thinking 决定设计顺序：先定义数据形状、访问路径和并发所有者，再选择加载器或增加包装。模块是一项完整职责，不一定是单独发布的包。插件是包含一个或多个贡献的分发与生命周期单位；API 是这些贡献使用的契约。
@@ -141,7 +143,7 @@ plugins/github/src/{server,ui}/
    - `plugins/*/**/*.{ts,tsx}`：禁止跨插件实现导入（`@cherrystudio/plugin-*` 根路径及 `./server`/`./ui`/`./shared`，以及相对路径越界 `plugins/`），**仅放行**纯契约子路径 `@cherrystudio/plugin-*/contract`（仅类型与 Token，零运行期副作用），让插件通过宿主 `ctx.getProviders(token)` 弱耦合协作。
    - `plugins/*` 与 `packages/plugin-sdk` 内部按运行环境约束：`contract/` 与 `shared/` 禁 Node/React/UI；`server/` 禁 React/UI/diffs 并禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组）；`ui/` 禁 Node/`server/`/`@cherrystudio/sandbox` 并纳入 Cherry 渲染层 UI lint 规则。
    - `src/main/**` 与 `src/renderer/**`（仅白名单豁免两个显式启动注册文件 `src/main/services/plugins/registerBuiltinPlugins.ts` 与 `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）：禁止导入 `@cherrystudio/plugin-*`、`(?:^|\.\./)plugins/` 及 `@cherrystudio/plugin-sdk/{src,dist}/**`，机械保证宿主核心代码绝不反向耦合具体插件。
-3. **边界依赖与 Second-Plugin 防泄漏单测**：复用 [agent-behavior 边界测试](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts) 模式，断言封闭的 `exports`、与 `pnpm-lock.yaml` 对齐的运行期依赖白名单、擦除类型后零非法运行期依赖，以及核心 SDK 与宿主管道中零具体插件或业务领域术语泄漏。
+3. **边界依赖与 Second-Plugin 防泄漏单测**：复用 [Pi Durable 边界测试](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts) 模式，断言封闭的 `exports`、与 `pnpm-lock.yaml` 对齐的运行期依赖白名单、擦除类型后零非法运行期依赖，以及核心 SDK 与宿主管道中零具体插件或业务领域术语泄漏。
 
 ### 3. UI 组合与 slot
 

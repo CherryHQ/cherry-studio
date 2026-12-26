@@ -228,6 +228,18 @@ describe('ExternalMcpConnection transport fallback policy', () => {
     ).toBe(true)
     expect(
       externalMcpConnectionInternals.isTransportFallbackError(
+        new SdkHttpError(SdkErrorCode.SendFailed, 'Session not found', { status: 404 }),
+        'sse'
+      )
+    ).toBe(false)
+    expect(
+      externalMcpConnectionInternals.isTransportFallbackError(
+        new SdkHttpError(SdkErrorCode.SendFailed, 'Method not allowed', { status: 405 }),
+        'sse'
+      )
+    ).toBe(true)
+    expect(
+      externalMcpConnectionInternals.isTransportFallbackError(
         new SdkHttpError(SdkErrorCode.ClientHttpAuthentication, 'Unauthorized', { status: 401 })
       )
     ).toBe(false)

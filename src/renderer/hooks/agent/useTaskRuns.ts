@@ -1,12 +1,18 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useSWRConfig } from 'swr'
+import useSWRInfinite from 'swr/infinite'
 
+import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
-import type { AgentTaskRunAttention, ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
+import type { ResponseForPath } from '@shared/data/api/paths'
+import type {
+  AgentTaskRunAttention,
+  ListAgentTaskRunsQuery,
+  ScheduledTaskEntity
+} from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
 const RUNS_PAGE_SIZE = 50
-/** The largest page the endpoint serves. */
-const RUNS_MAX_LIMIT = 500
 const pendingRefreshes = new Map<string, () => void>()
 
 function coalesceRefresh(key: string, refetch: () => void): void {
@@ -20,7 +26,7 @@ function coalesceRefresh(key: string, refetch: () => void): void {
   })
 }
 
-/** Runs across tasks, or of one task, newest first; `loadMore` widens the window. */
+/** Runs across tasks, or of one task, newest first; `loadMore` appends an offset page. */
 export function useTaskRuns(options: {
   filter?: AgentTaskRunFilter
   taskId?: string
@@ -28,31 +34,76 @@ export function useTaskRuns(options: {
   enabled?: boolean
 }) {
   const scope = `${options.filter ?? 'all'}:${options.taskId ?? ''}`
-  const [page, setPage] = useState({ scope, limit: RUNS_PAGE_SIZE })
-  // Another filter or task starts again from the first page.
-  const limit = page.scope === scope ? page.limit : RUNS_PAGE_SIZE
-  const { data, error, isLoading, refetch } = useQuery('/agent-task-runs', {
-    query: {
-      limit,
-      ...(options.filter && options.filter !== 'all' ? { filter: options.filter } : {}),
-      ...(options.taskId ? { taskId: options.taskId } : {}),
-      ...(options.includeRunId ? { includeRunId: options.includeRunId } : {})
+  const [window, setWindow] = useState({ scope, pages: 1 })
+  const pageCount = window.scope === scope ? window.pages : 1
+  type RunsPage = ResponseForPath<'/agent-task-runs', 'GET'>
+  const { mutate: mutatePage } = useSWRConfig()
+  const pageKey = (index: number) =>
+    [
+      '/agent-task-runs',
+      {
+        page: index + 1,
+        limit: RUNS_PAGE_SIZE,
+        ...(options.filter && options.filter !== 'all' ? { filter: options.filter } : {}),
+        ...(options.taskId ? { taskId: options.taskId } : {}),
+        ...(options.includeRunId ? { includeRunId: options.includeRunId } : {})
+      }
+    ] as const
+  const { data, error, isValidating, mutate, setSize, size } = useSWRInfinite(
+    (index: number, previous: RunsPage | null) => {
+      if (options.enabled === false || (previous && index * RUNS_PAGE_SIZE >= previous.total)) return null
+      return pageKey(index)
     },
-    enabled: options.enabled !== false,
-    swrOptions: { keepPreviousData: false }
+    ([path, query]: readonly ['/agent-task-runs', ListAgentTaskRunsQuery]) => dataApiService.get(path, { query }),
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      dedupingInterval: 5000,
+      shouldRetryOnError: false,
+      keepPreviousData: false,
+      revalidateFirstPage: false
+    }
+  )
+  useEffect(() => {
+    if (size !== pageCount) void setSize(pageCount)
+  }, [setSize, size, pageCount, scope, options.includeRunId])
+  // Refresh after setSize restores cached pages so the restore cannot overwrite the fresh first page.
+  const refreshCachedHistory = useEffectEvent(() => {
+    if (data) void mutate()
   })
+  useEffect(() => {
+    if (options.enabled !== false) refreshCachedHistory()
+  }, [scope, options.includeRunId, options.enabled])
   // Reading a run's notification, or opening its report conversation, clears its unread flag.
-  useDataChange('/agent-task-runs', () => void refetch())
-  useDataChange('/notifications', () => void refetch())
-  const runs = data?.items ?? []
+  useDataChange('/agent-task-runs', () => void mutate())
+  useDataChange('/notifications', () => void mutate())
+  const runs = useMemo(() => {
+    const pages = data?.slice(0, pageCount) ?? []
+    const ordered = new Map(
+      pages.flatMap((page) => page.items.slice(0, RUNS_PAGE_SIZE).map((run) => [run.id, run] as const))
+    )
+    // The endpoint appends a focused older run beyond the first page's limit.
+    for (const run of pages[0]?.items.slice(RUNS_PAGE_SIZE) ?? []) {
+      if (!ordered.has(run.id)) ordered.set(run.id, run)
+    }
+    return [...ordered.values()]
+  }, [data, pageCount])
+  const total = data?.[0]?.total ?? 0
   return {
     runs,
-    total: data?.total ?? 0,
+    total,
     error,
-    isLoading,
-    refetch,
-    hasMore: !!data && runs.length < data.total && limit < RUNS_MAX_LIMIT,
-    loadMore: () => setPage({ scope, limit: Math.min(limit + RUNS_PAGE_SIZE, RUNS_MAX_LIMIT) })
+    isLoading: isValidating && (!data || runs.length < total),
+    refetch: mutate,
+    hasMore: runs.length < total,
+    loadMore: () => {
+      if (error) void mutate()
+      else if (!isValidating) {
+        // Hidden pages miss data-change refreshes. Discard only the page about to be shown.
+        void mutatePage(pageKey(pageCount), undefined, { revalidate: false })
+        setWindow({ scope, pages: pageCount + 1 })
+      }
+    }
   }
 }
 
@@ -68,10 +119,18 @@ export function useTaskRunAttention(enabled = true) {
   return data
 }
 
-/** A conversation's bound task, with the task's run in progress if there is one. */
+/** A conversation's bound task, with its active run (queued or running), if any. */
 export type TaskConversation = {
   task: ScheduledTaskEntity
   run?: AgentTaskRunAttention['running'][number]
+}
+
+export function isTaskRunRunning(run: TaskConversation['run']): run is { taskId: string; startedAt: string } {
+  return Boolean(run?.startedAt)
+}
+
+export function isTaskRunQueued(run: TaskConversation['run']): boolean {
+  return Boolean(run && !run.startedAt)
 }
 
 /** The tasks bound to each conversation, keyed by conversation id; several tasks can bind one conversation. */

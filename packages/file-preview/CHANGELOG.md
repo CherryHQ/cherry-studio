@@ -6,6 +6,24 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.12
+
+### Patch Changes
+
+- [#30105](https://github.com/CherryHQ/cherry-studio/pull/30105) [`50fa1ba`](https://github.com/CherryHQ/cherry-studio/commit/50fa1ba0ff38a78da4aaecd4cb1e0beb088062ab) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Preserve cell values, formatting, rich-text labels, and formula results when previewing XLSX spreadsheets with hyperlinks.
+
+## 0.5.11
+
+### Patch Changes
+
+- [#30003](https://github.com/CherryHQ/cherry-studio/pull/30003) [`a92f466`](https://github.com/CherryHQ/cherry-studio/commit/a92f4664dc53cfc09ee1fce23b6661a5e2d90663) Thanks [@DeJeune](https://github.com/DeJeune)! - Keep image previews locked to the preview viewport height so large raster and SVG images remain centered instead of expanding the scroll container vertically.
+
+## 0.5.10
+
+### Patch Changes
+
+- [#28469](https://github.com/CherryHQ/cherry-studio/pull/28469) [`7900912`](https://github.com/CherryHQ/cherry-studio/commit/79009127da83db028f61ea22b7961dee664c87eb) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Fit SVG image previews to the viewport when rendered through blob URLs.
+
 ## 0.5.9
 
 ### Patch Changes

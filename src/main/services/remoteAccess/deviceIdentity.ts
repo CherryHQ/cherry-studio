@@ -147,6 +147,11 @@ type LoadOptions = {
   onResetAvailable?: (snapshot: IdentitySnapshot) => void
 }
 
+/**
+ * @quirk safe-storage-lazy-probe: Read existing identity files before probing safeStorage; use async safeStorage on macOS/Windows and reject Linux basic_text
+ * @why Eagerly probing safeStorage blocks Electron's macOS main thread in SecItemAdd even for plaintext identities, while Linux async availability accepts insecure basic_text
+ * @revisit Re-evaluate if Electron safeStorage avoids synchronous Keychain prompts and exposes secure Linux backend checks asynchronously
+ */
 export async function loadDesktopIdentity({ confirmed, onResetAvailable }: LoadOptions = {}): Promise<Uint8Array> {
   const paths = identityPaths()
   const journal = await readIfExists(paths.journal)

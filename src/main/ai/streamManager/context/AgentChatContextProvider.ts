@@ -37,6 +37,10 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { restoreStoredChannelContext } from '../../../utils/channelContextParts'
 import { validateEditedInput } from '../../agentSession/editInput'
+import {
+  saveMessageWithDeferredToolMedia,
+  saveMessagesTxWithoutToolMedia
+} from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { StreamListener } from '../types'
@@ -300,7 +304,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
-    const savedMessages = agentSessionMessageService.saveMessagesTx(
+    const savedMessages = saveMessagesTxWithoutToolMedia(
       tx,
       {
         sessionId: validated.sessionId,
@@ -498,7 +502,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
             agentSessionMessageService.stampMessageContextTx(
               tx,
               validated.sessionId,
-              [validated.userMessageId, result.assistantMessageId],
+              [validated.userMessageId],
               reserved.id
             )
           }
@@ -515,7 +519,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
+    if (
+      application.get('AgentSessionRuntimeService').getSessionBusyState(validated.sessionId, { scope: 'foreground' })
+        .busy
+    ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
@@ -536,11 +543,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const resendUnsent = validated.resendUnsent
       const savedUserMessage = resendUnsent
         ? application.get('DbService').withWriteTx((tx) => {
-            const saved = agentSessionMessageService.saveMessage(params, { db: tx })
+            const saved = saveMessageWithDeferredToolMedia(params, { db: tx })
             agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
             return saved
           })
-        : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+        : saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
       if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {

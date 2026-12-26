@@ -5,6 +5,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { hydrateToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
@@ -13,6 +14,7 @@ import {
   isMcpResourceAccessDisabled,
   resolveServersForAssistant
 } from '@main/ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import {
   forEachRecognizedToolMediaNode,
   hasPersistedToolMediaRef,
@@ -21,7 +23,6 @@ import {
   persistedToolResourceBlobSchema,
   persistedToolVideoRefSchema
 } from '@shared/ai/toolMediaRef'
-import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import { blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 import type { InputFor } from '@shared/ipc/types'
 import { McpAppResultMetadataSchema } from '@shared/types/mcpApp'
@@ -29,7 +30,6 @@ import { getEffectiveMcpMode } from '@shared/utils/mcp'
 
 import { prepareMcpAppResource } from './mcpAppResource'
 import { getMcpAppResourceUri, isMcpToolVisibleTo } from './mcpAppTool'
-import { buildMcpToolWireId } from './mcpToolId'
 
 const appToolOutputSchema = CallToolResultSchema.and(z.object({ metadata: McpAppResultMetadataSchema }))
 const appToolInputSchema = z.record(z.string(), z.unknown())
@@ -90,7 +90,7 @@ export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'m
       !server.isActive ||
       runtime.getServerKey(server) !== app.serverKey ||
       isMcpResourceAccessDisabled(server) ||
-      isMcpToolDisabledBySource(server, { name: app.toolName })
+      !mcpToolService.resolveExternal(server, { name: app.toolName }).enabled
     ) {
       throw new Error('MCP App source is unavailable')
     }

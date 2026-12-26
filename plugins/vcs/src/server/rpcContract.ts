@@ -2,12 +2,15 @@ import * as z from 'zod'
 
 import { oc } from '@cherrystudio/plugin-sdk/server'
 
+import { REF_LIST_LIMIT } from '../shared/refList'
+
 export const GitRefItemSchema = z.object({
   ref: z.string(),
   name: z.string(),
   kind: z.enum(['local', 'remote']),
   isCurrent: z.boolean(),
   isDefault: z.boolean(),
+  upstream: z.object({ remote: z.string(), ref: z.string() }).optional(),
   isWorktree: z.boolean()
 })
 export type GitRefItem = z.infer<typeof GitRefItemSchema>
@@ -118,15 +121,30 @@ export const VcsFileDiffSchema = z.object({
 export type VcsFileDiffDto = z.infer<typeof VcsFileDiffSchema>
 
 const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
-const ListRefsInput = z.object({
-  parentPath: z.string().min(1),
+const RefLimit = z.number().int().min(1).max(REF_LIST_LIMIT)
+const CachedRefsInput = z.object({ parentPath: z.string().min(1), activeRef: z.string().optional(), limit: RefLimit })
+const ListRefsInput = CachedRefsInput.extend({
   query: z.string().optional(),
-  limit: z.number().int().min(1).max(5000).optional()
+  offset: z.number().int().nonnegative().optional(),
+  limit: RefLimit.optional()
 })
 const RefListResult = z.object({
   items: z.array(GitRefItemSchema),
   totalCount: z.number().int().nonnegative(),
   currentBranch: z.string().nullable()
+})
+const BranchRowSchema = z.object({
+  name: z.string(),
+  local: GitRefItemSchema.optional(),
+  remotes: z.array(GitRefItemSchema)
+})
+export type BranchRow = z.infer<typeof BranchRowSchema>
+const BranchPage = RefListResult.extend({ items: z.array(BranchRowSchema) })
+export type BranchPage = z.infer<typeof BranchPage>
+const CachedRefsResult = BranchPage.extend({ shouldRevalidate: z.literal(true).optional() }).nullable()
+const CurrentBranchInput = WorkspacePathInput.extend({
+  readMode: z.enum(['prefer-cache', 'refresh']).optional(),
+  preloadLimit: RefLimit.optional()
 })
 const InspectSwitchInput = WorkspacePathInput.extend({
   targetRef: z.string().min(1),
@@ -140,9 +158,21 @@ const InspectSwitchResult = z.object({
 })
 export type InspectSwitchInput = z.infer<typeof InspectSwitchInput>
 export type InspectSwitchResult = Readonly<z.infer<typeof InspectSwitchResult>>
+export type CachedRefsInput = z.infer<typeof CachedRefsInput>
+export type CachedRefsResult = z.infer<typeof CachedRefsResult>
 export type ListRefsInput = z.infer<typeof ListRefsInput>
 export type RefListResult = Readonly<z.infer<typeof RefListResult>>
+export type CurrentBranchInput = z.infer<typeof CurrentBranchInput>
 const OkOutput = z.object({ ok: z.literal(true) })
+
+const WorktreeProjectModeSchema = z.enum(['current', 'worktree'])
+export const WorktreeStartDefaultsSchema = z.object({
+  startFromRemote: z.boolean(),
+  preferRemote: z.boolean().optional(),
+  baseRef: z.string().optional(),
+  remote: z.object({ remote: z.string(), ref: z.string() }).nullable()
+})
+export type WorktreeStartDefaults = z.infer<typeof WorktreeStartDefaultsSchema>
 
 export const VcsEnvStatusSchema = z.object({
   installed: z.boolean(),
@@ -157,9 +187,54 @@ export const vcsRpcContract = {
   env: {
     status: oc.input(z.object({})).output(VcsEnvStatusSchema)
   },
+  repo: {
+    getReposRoot: oc.input(z.void()).output(z.object({ reposRoot: z.string() })),
+    preflightClone: oc
+      .input(z.object({ url: z.string().min(1), branch: z.string().optional() }))
+      .output(
+        z.discriminatedUnion('status', [
+          z.object({ status: z.literal('ready'), path: z.string(), defaultName: z.string() }),
+          z.object({ status: z.literal('clone'), targetPath: z.string(), defaultName: z.string() })
+        ])
+      ),
+    clone: oc
+      .input(
+        z.object({
+          url: z.string().min(1),
+          branch: z.string().optional(),
+          operationId: z.string().min(1).optional()
+        })
+      )
+      .output(z.object({ path: z.string(), reused: z.boolean(), defaultName: z.string() }))
+  },
   worktree: {
-    listRefs: oc.input(ListRefsInput).output(RefListResult),
-    getCurrentBranch: oc.input(WorkspacePathInput).output(z.object({ branch: z.string().nullable() }))
+    getCachedRefs: oc.input(CachedRefsInput).output(CachedRefsResult),
+    listRefs: oc.input(ListRefsInput).output(BranchPage),
+    getCurrentBranch: oc
+      .input(CurrentBranchInput)
+      .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() })),
+    getBaseDefaults: oc
+      .input(z.object({ parentPath: z.string().min(1), workspaceId: z.string().min(1).optional() }))
+      .output(WorktreeStartDefaultsSchema),
+    setBaseDefault: oc
+      .input(
+        z.object({
+          workspaceId: z.string().min(1),
+          baseRef: z.string().trim().max(1024).optional(),
+          fetchRemote: z.string().trim().max(100).optional(),
+          fetchRef: z.string().trim().max(200).optional(),
+          preferRemote: z.boolean().optional()
+        })
+      )
+      .output(OkOutput)
+  },
+  project: {
+    getDefaultMode: oc
+      .input(z.object({ workspaceId: z.string().min(1) }))
+      .output(z.object({ mode: WorktreeProjectModeSchema })),
+    setDefaultMode: oc
+      .input(z.object({ workspaceId: z.string().min(1), mode: WorktreeProjectModeSchema }))
+      .output(z.object({ mode: WorktreeProjectModeSchema }))
   },
   branch: {
     inspectSwitch: oc.input(InspectSwitchInput).output(InspectSwitchResult),
@@ -224,7 +299,8 @@ export const vcsRpcContract = {
           setUpstream: z.boolean().optional()
         })
       )
-      .output(OkOutput)
+      .output(OkOutput),
+    pull: oc.input(WorkspacePathInput).output(OkOutput)
   }
 }
 

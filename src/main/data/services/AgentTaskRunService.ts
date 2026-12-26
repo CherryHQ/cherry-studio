@@ -696,7 +696,7 @@ export class AgentTaskRunService {
     return { runs: page, nextCursor: rows.length > options.limit && last ? `${last.scheduledAt}:${last.id}` : null }
   }
 
-  /** Records of every task, newest planned time first, each with its task's name. */
+  /** Runs with task names, newest start first, falling back to scheduled time for unstarted runs. */
   listAll(options: {
     filter?: AgentTaskRunFilter
     taskId?: string
@@ -716,9 +716,10 @@ export class AgentTaskRunService {
           : undefined,
       options.taskId ? eq(agentTaskRunTable.taskId, options.taskId) : undefined
     )
+    const effectiveStartedAt = sql<number>`coalesce(${agentTaskRunTable.startedAt}, ${agentTaskRunTable.scheduledAt})`
     const rows = this.selectListAllRows(db)
       .where(where)
-      .orderBy(desc(agentTaskRunTable.scheduledAt), desc(agentTaskRunTable.id))
+      .orderBy(desc(effectiveStartedAt), desc(agentTaskRunTable.id))
       .limit(options.limit)
       .offset(options.offset ?? 0)
       .all()

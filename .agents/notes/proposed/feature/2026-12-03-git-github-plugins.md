@@ -16,6 +16,8 @@ The host owns [shared diff rendering](../architecture/2026-12-15-host-diff-surfa
 
 ## Proposal
 
+The [official plugin proposal](../architecture/2026-12-18-official-plugin-platform.md) changes GitHub distribution and makes automated review associations durable. Git remains built in. The domain and worktree safety rules below continue to apply.
+
 ### 1. Package layout, process boundaries, and IPC transport
 
 First-party built-in plugins live in physically isolated workspace packages under `plugins/*` (added to `pnpm-workspace.yaml`, mirroring VS Code's `extensions/*`) with **zero `@main/*` or `@renderer/*` imports**. Do **not** create a separate kitchen-sink `packages/ui-slots` package; Command, Menu, and QuickPanel stay in their existing `src/renderer/` owners.
@@ -163,7 +165,7 @@ To keep `packages/plugin-sdk`, `plugins/vcs`, `plugins/github`, and Cherry's hos
   - `plugins/*/**/*.{ts,tsx}`: ban cross-plugin implementation imports (`@cherrystudio/plugin-*` root/`./server`/`./ui`/`./shared` and relative `plugins/` escapes), permitting **only** pure-contract `@cherrystudio/plugin-*/contract` imports.
   - `plugins/*/src/{contract,shared,server,ui}/**` & `packages/plugin-sdk/src/**`: enforce strict cross-runtime bans, ban `child_process` `exec`/`execSync` in `plugins/*/src/server/**` (requiring `execFile` argument arrays), and apply Cherry's renderer UI rules to `plugins/*/src/ui/**`.
   - `src/main/**` & `src/renderer/**` (excluding only `src/main/services/plugins/registerBuiltinPlugins.ts` and `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`): ban `@cherrystudio/plugin-*`, `(?:^|\.\./)plugins/`, and deep `@cherrystudio/plugin-sdk/{src,dist}/**` imports so `AgentRightPane.tsx`, `SettingsPage.tsx`, and host services can never import concrete plugins directly.
-- **Boundary & leak-guard tests**: add `tests/boundary/dependencies.test.ts` (matching [agent-behavior boundary tests](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts)) for `packages/plugin-sdk`, `plugins/vcs`, and `plugins/github` checking sealed `exports`, allowlisted runtime `dependencies`, lockfile parity, zero runtime imports in `./contract`, and the Second-Plugin Test (zero concrete plugin or domain-specific leaks inside `packages/plugin-sdk` and host plumbing).
+- **Boundary & leak-guard tests**: add `tests/boundary/dependencies.test.ts` (matching [Pi Durable boundary tests](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts)) for `packages/plugin-sdk`, `plugins/vcs`, and `plugins/github` checking sealed `exports`, allowlisted runtime `dependencies`, lockfile parity, zero runtime imports in `./contract`, and the Second-Plugin Test (zero concrete plugin or domain-specific leaks inside `packages/plugin-sdk` and host plumbing).
 
 ### 9. Vertical delivery plan (stacked PRs)
 

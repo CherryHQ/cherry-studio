@@ -10,9 +10,11 @@ import {
   workspaceStatusCacheKey,
   clearAllGitHubUiCaches,
   createSwrCache,
+  fetchWorkspaceStatusFresh,
   prInboxCache,
   purgeLegacyGitHubLocalStorage,
   subscribeGitHubCacheCleared,
+  subscribeGitHubPrCacheReset,
   syncGitHubIdentity
 } from '../githubDataCache'
 import { reviewDraftStore } from '../prReviewDraftStore'
@@ -67,6 +69,41 @@ describe('createSwrCache', () => {
     const forced = await cache.fetch('k1', fetcher, { force: true })
     expect(forced).toEqual({ v: 2 })
     expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('markStale keeps the cached value readable and deduplicates the next revalidation', async () => {
+    const cache = createSwrCache<number>({ staleTimeMs: 10_000, maxMemory: 10 })
+    let seq = 0
+    const fetcher = vi.fn(async () => ++seq)
+
+    await cache.fetch('stale-k', fetcher)
+    cache.markStale('stale-k')
+    expect(cache.get('stale-k')).toMatchObject({ value: 1, isStale: true })
+
+    const [a, b] = await Promise.all([cache.fetch('stale-k', fetcher), cache.fetch('stale-k', fetcher)])
+    expect([a, b]).toEqual([2, 2])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(cache.get('stale-k')?.isStale).toBe(false)
+  })
+
+  it('coalesces forced workspace status refreshes across mounted consumers', async () => {
+    workspaceStatusCache.clear()
+    let resolveStatus!: (value: Record<string, unknown>) => void
+    const fetcher = vi.fn(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveStatus = resolve
+        })
+    )
+    const key = workspaceStatusCacheKey('/ws-coalesce', 'session-1')
+
+    const first = fetchWorkspaceStatusFresh(key, fetcher as never)
+    const second = fetchWorkspaceStatusFresh(key, fetcher as never)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    resolveStatus({ isGitRepo: true })
+    await Promise.all([first, second])
+    expect(workspaceStatusCache.get(key)?.value).toEqual({ isGitRepo: true })
   })
 
   it('deduplicates concurrent in-flight fetches for the same key and never caches errors', async () => {
@@ -173,8 +210,17 @@ describe('createSwrCache', () => {
     expect(prInboxCache.get('alice-inbox')).toBeNull()
     expect(reviewDraftStore.get('o/r#1').comments).toEqual([])
 
-    const listener = vi.fn()
-    const unsub = subscribeGitHubCacheCleared(listener)
+    const clearListener = vi.fn()
+    const prResetListener = vi.fn()
+    const unsubClear = subscribeGitHubCacheCleared(clearListener)
+    const unsubPrReset = subscribeGitHubPrCacheReset(prResetListener)
+    const beforeSwitchGen = sessionPrListCache.getGeneration()
+    syncGitHubIdentity({ installed: true, authenticated: true, host: 'github.com', username: 'charlie' })
+    expect(clearListener).not.toHaveBeenCalled()
+    expect(prResetListener).toHaveBeenCalledTimes(1)
+    expect(sessionPrListCache.getGeneration()).toBeGreaterThan(beforeSwitchGen)
+
+    const beforeFullClearGen = sessionPrListCache.getGeneration()
     reviewDraftStore.addComment('o/r#2', {
       path: 'b.ts',
       line: 2,
@@ -183,9 +229,12 @@ describe('createSwrCache', () => {
       commitOid: 'b'.repeat(40)
     })
     clearAllGitHubUiCaches()
-    unsub()
+    unsubClear()
+    unsubPrReset()
 
-    expect(listener).toHaveBeenCalledTimes(1)
+    expect(clearListener).toHaveBeenCalledTimes(1)
+    expect(prResetListener).toHaveBeenCalledTimes(2)
+    expect(sessionPrListCache.getGeneration()).toBeGreaterThan(beforeFullClearGen)
     expect(reviewDraftStore.get('o/r#2').comments).toEqual([])
   })
 
@@ -272,5 +321,216 @@ describe('createSwrCache', () => {
     expect(workspaceStatusCacheKey('/workspace', 's1')).not.toBe(workspaceStatusCacheKey('/workspace', 's2'))
     expect(workspaceStatusCacheKey('/workspace')).toBe('/workspace\0')
     expect(workspaceStatusCacheKey('/workspace', null)).toBe('/workspace\0')
+  })
+
+  it('fences pre-delete and prefix-deleted in-flight writes and protects subsequent fresh fetches', async () => {
+    const cache = createSwrCache<string>({ staleTimeMs: 10_000, maxMemory: 10 })
+
+    let resolveStale!: (val: string) => void
+    const stalePromise = cache.fetch(
+      'pr#1',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveStale = resolve
+        })
+    )
+    let resolveDeletedOnly!: (val: string) => void
+    const deletedOnlyPromise = cache.fetch(
+      'pr#deleted',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDeletedOnly = resolve
+        })
+    )
+
+    cache.delete('pr#1')
+    cache.delete('pr#deleted')
+
+    const fresh = await cache.fetch('pr#1', async () => 'post-mutation')
+    expect(fresh).toBe('post-mutation')
+    expect(cache.get('pr#1')?.value).toBe('post-mutation')
+
+    resolveStale('stale')
+    resolveDeletedOnly('stale-deleted')
+    await expect(stalePromise).resolves.toBe('stale')
+    await expect(deletedOnlyPromise).resolves.toBe('stale-deleted')
+
+    expect(cache.get('pr#1')?.value).toBe('post-mutation')
+    expect(cache.get('pr#deleted')).toBeNull()
+
+    let resolveDiffMatch!: (val: string) => void
+    const diffMatchPromise = cache.fetch(
+      'pr#1@all',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDiffMatch = resolve
+        })
+    )
+    let resolveDiffOther!: (val: string) => void
+    const diffOtherPromise = cache.fetch(
+      'pr#2@all',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDiffOther = resolve
+        })
+    )
+
+    cache.deletePrefix('pr#1@')
+    resolveDiffMatch('stale-diff')
+    resolveDiffOther('other-val')
+    await expect(diffMatchPromise).resolves.toBe('stale-diff')
+    await expect(diffOtherPromise).resolves.toBe('other-val')
+
+    expect(cache.get('pr#1@all')).toBeNull()
+    expect(cache.get('pr#2@all')?.value).toBe('other-val')
+  })
+
+  it('prevents older in-flight fetches from overwriting set() values or faster forced fetches', async () => {
+    const cache = createSwrCache<string>({ staleTimeMs: 10_000, maxMemory: 10 })
+
+    let resolveForSet!: (val: string) => void
+    const beforeSetPromise = cache.fetch(
+      'k-set',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveForSet = resolve
+        })
+    )
+    cache.set('k-set', 'optimistic')
+    resolveForSet('stale')
+    await expect(beforeSetPromise).resolves.toBe('stale')
+    expect(cache.get('k-set')?.value).toBe('optimistic')
+
+    let resolveSlow!: (val: string) => void
+    const slowPromise = cache.fetch(
+      'k-force',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveSlow = resolve
+        })
+    )
+    const forcedResult = await cache.fetch('k-force', async () => 'forced-fresh', { force: true })
+    expect(forcedResult).toBe('forced-fresh')
+
+    resolveSlow('stale-slow')
+    await expect(slowPromise).resolves.toBe('stale-slow')
+    expect(cache.get('k-force')?.value).toBe('forced-fresh')
+
+    let resolveNormal!: (val: string) => void
+    const normalPromise = cache.fetch(
+      'k-force-err',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveNormal = resolve
+        })
+    )
+    await expect(
+      cache.fetch(
+        'k-force-err',
+        async () => {
+          throw new Error('network')
+        },
+        { force: true }
+      )
+    ).rejects.toThrow('network')
+
+    resolveNormal('valid-fallback')
+    await expect(normalPromise).resolves.toBe('valid-fallback')
+    expect(cache.get('k-force-err')?.value).toBe('valid-fallback')
+  })
+
+  it('does not let a later ordinary cache hit suppress an earlier in-flight forced refresh while preserving mutation and newer-force fencing', async () => {
+    const cache = createSwrCache<string>({ staleTimeMs: 10_000, maxMemory: 10 })
+
+    // 1. Forced refresh starts first, later ordinary fetch resolves first with cached old data,
+    // then the forced refresh resolves and updates the cache.
+    let resolveForced!: (val: string) => void
+    const forcedPromise = cache.fetch(
+      'auth',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveForced = resolve
+        }),
+      { force: true }
+    )
+
+    const ordinaryCachedPromise = cache.fetch('auth', async () => 'cached-old')
+    await expect(ordinaryCachedPromise).resolves.toBe('cached-old')
+    expect(cache.get('auth')?.value).toBe('cached-old')
+
+    resolveForced('forced-fresh')
+    await expect(forcedPromise).resolves.toBe('forced-fresh')
+    expect(cache.get('auth')?.value).toBe('forced-fresh')
+
+    // 2. Reverse settlement: forced refresh finishes first while an ordinary request is still in-flight;
+    // the lagging ordinary request must not overwrite the forced result.
+    cache.clear()
+    let resolveForcedFast!: (val: string) => void
+    const forcedFastPromise = cache.fetch(
+      'auth-reverse',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveForcedFast = resolve
+        }),
+      { force: true }
+    )
+    let resolveOrdinaryLagging!: (val: string) => void
+    const ordinaryLaggingPromise = cache.fetch(
+      'auth-reverse',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveOrdinaryLagging = resolve
+        })
+    )
+
+    resolveForcedFast('forced-fresh')
+    await expect(forcedFastPromise).resolves.toBe('forced-fresh')
+    resolveOrdinaryLagging('cached-old')
+    await expect(ordinaryLaggingPromise).resolves.toBe('cached-old')
+    expect(cache.get('auth-reverse')?.value).toBe('forced-fresh')
+
+    // 3. Newer forced refresh still fences an older forced refresh, and set()/delete() still fence forced refreshes.
+    let resolveOlderForced!: (val: string) => void
+    const olderForcedPromise = cache.fetch(
+      'k-forced-order',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveOlderForced = resolve
+        }),
+      { force: true }
+    )
+    const newerForced = await cache.fetch('k-forced-order', async () => 'newer-forced', { force: true })
+    expect(newerForced).toBe('newer-forced')
+    resolveOlderForced('older-forced')
+    await expect(olderForcedPromise).resolves.toBe('older-forced')
+    expect(cache.get('k-forced-order')?.value).toBe('newer-forced')
+
+    let resolveMutatedForced!: (val: string) => void
+    const mutatedForcedPromise = cache.fetch(
+      'k-forced-set',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveMutatedForced = resolve
+        }),
+      { force: true }
+    )
+    cache.set('k-forced-set', 'explicit-set')
+    resolveMutatedForced('stale-forced')
+    await expect(mutatedForcedPromise).resolves.toBe('stale-forced')
+    expect(cache.get('k-forced-set')?.value).toBe('explicit-set')
+
+    let resolveDeletedForced!: (val: string) => void
+    const deletedForcedPromise = cache.fetch(
+      'k-forced-del',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDeletedForced = resolve
+        }),
+      { force: true }
+    )
+    cache.delete('k-forced-del')
+    resolveDeletedForced('stale-forced')
+    await expect(deletedForcedPromise).resolves.toBe('stale-forced')
+    expect(cache.get('k-forced-del')).toBeNull()
   })
 })

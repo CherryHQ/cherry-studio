@@ -224,6 +224,7 @@ export const PullRequestDetailSchema = z.object({
   reviewThreadsError: z.string().optional(),
   reviewThreadsTruncated: z.boolean().optional(),
   allowedMergeMethods: z.array(PrMergeMethodSchema).optional(),
+  viewerIsAdmin: z.boolean().optional(),
   comments: z.array(PullRequestCommentSchema)
 })
 export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>
@@ -439,6 +440,33 @@ export const AccountIssueDetailSchema = z.object({
 })
 export type AccountIssueDetail = z.infer<typeof AccountIssueDetailSchema>
 
+export const AccountRepoItemSchema = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  nameWithOwner: z.string(),
+  ownerAvatarUrl: z.string().nullable().optional(),
+  description: z.string().nullable(),
+  isPrivate: z.boolean(),
+  isArchived: z.boolean(),
+  defaultBranch: z.string().nullable(),
+  pushedAt: z.string().nullable(),
+  url: z.string(),
+  localPath: z.string(),
+  isCloned: z.boolean()
+})
+export type AccountRepoItem = z.infer<typeof AccountRepoItemSchema>
+
+export const AccountRepoListSchema = z.object({
+  viewerLogin: z.string().nullable(),
+  host: z.string(),
+  reposRoot: z.string(),
+  items: z.array(AccountRepoItemSchema),
+  hasMore: z.boolean().optional(),
+  endCursor: z.string().nullable().optional(),
+  stale: z.boolean().optional()
+})
+export type AccountRepoList = z.infer<typeof AccountRepoListSchema>
+
 export const StackedActionOutputSchema = z.object({
   ok: z.boolean(),
   branch: z.string(),
@@ -545,7 +573,8 @@ export const githubRpcContract = {
           number: z.number().int().positive(),
           method: PrMergeMethodSchema,
           deleteBranch: z.boolean().optional(),
-          expectedRepo: ExpectedGitHubRepoSchema.optional()
+          expectedRepo: ExpectedGitHubRepoSchema.optional(),
+          bypassBranchProtection: z.boolean().optional()
         })
       )
       .output(MergePullRequestOutputSchema)
@@ -820,7 +849,8 @@ export const githubRpcContract = {
           headRefOid: z
             .string()
             .regex(/^[0-9a-f]{40}$/i)
-            .optional()
+            .optional(),
+          bypassBranchProtection: z.boolean().optional()
         })
       )
       .output(MergePullRequestOutputSchema),
@@ -859,7 +889,30 @@ export const githubRpcContract = {
         })
       ),
     cloneRepo: oc
+      .input(z.object({ owner: z.string().min(1), repo: z.string().min(1), operationId: z.string().min(1).optional() }))
+      .output(z.object({ path: z.string(), reused: z.boolean() }))
+  },
+  repos: {
+    list: oc
+      .input(
+        z.object({
+          query: z.string().optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+          cursor: z.string().min(1).optional(),
+          force: z.boolean().optional()
+        })
+      )
+      .output(AccountRepoListSchema),
+    preflightClone: oc
       .input(z.object({ owner: z.string().min(1), repo: z.string().min(1) }))
+      .output(
+        z.discriminatedUnion('status', [
+          z.object({ status: z.literal('ready'), path: z.string() }),
+          z.object({ status: z.literal('clone'), targetPath: z.string() })
+        ])
+      ),
+    clone: oc
+      .input(z.object({ owner: z.string().min(1), repo: z.string().min(1), operationId: z.string().min(1).optional() }))
       .output(z.object({ path: z.string(), reused: z.boolean() }))
   },
   issues: {

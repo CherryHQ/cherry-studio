@@ -123,7 +123,10 @@ function CommandShortcut({ className, ...props }: React.ComponentProps<'span'>) 
   return (
     <span
       data-slot="command-shortcut"
-      className={cn('ml-auto text-xs tracking-widest text-muted-foreground', className)}
+      className={cn(
+        'pointer-events-none ms-auto inline-flex shrink-0 items-center rounded-sm bg-muted px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium whitespace-nowrap text-muted-foreground select-none',
+        className
+      )}
       {...props}
     />
   )

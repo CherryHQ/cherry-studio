@@ -37,6 +37,7 @@ const WORKTREE_ENTITY_NAMESPACE = 'worktree'
 export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
+  readonly onCheckout?: () => void
   readonly storage?: PluginStorageHandle
 }
 
@@ -108,11 +109,24 @@ async function listRemotes(git: Git, cwd: string, signal?: AbortSignal): Promise
 
   const remotes: VcsRemoteInfo[] = []
   for (const name of ordered) {
-    const url = await git
-      .run(['remote', 'get-url', name], { cwd, signal })
-      .then((out) => out.trim())
-      .catch(() => '')
-    if (url) remotes.push({ name, url })
+    const [resolvedUrl, rawUrl] = await Promise.all([
+      git
+        .run(['remote', 'get-url', name], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => ''),
+      git
+        .run(['config', '--local', '--get', `remote.${name}.url`], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => '')
+    ])
+    const effectiveUrl = resolvedUrl || rawUrl
+    if (effectiveUrl) {
+      remotes.push({
+        name,
+        url: effectiveUrl,
+        ...(rawUrl && rawUrl !== effectiveUrl ? { configuredUrl: rawUrl } : {})
+      })
+    }
   }
   return remotes
 }
@@ -122,14 +136,17 @@ async function readTracking(
   cwd: string,
   signal?: AbortSignal
 ): Promise<{ readonly upstream: string | null; readonly ahead: number; readonly behind: number }> {
-  const upstream = await git
-    .run(['rev-parse', '--abbrev-ref', '@{upstream}'], { cwd, signal })
+  const upstreamRef = await git
+    .run(['rev-parse', '--symbolic-full-name', '@{upstream}'], { cwd, signal })
     .then((out) => out.trim() || null)
     .catch(() => null)
-  if (!upstream) return { upstream: null, ahead: 0, behind: 0 }
+  if (!upstreamRef) return { upstream: null, ahead: 0, behind: 0 }
+
+  const prefix = ['refs/remotes/', 'refs/heads/'].find((candidate) => upstreamRef.startsWith(candidate))
+  const upstream = prefix ? upstreamRef.slice(prefix.length) : upstreamRef
 
   const counts = await git
-    .run(['rev-list', '--left-right', '--count', `${upstream}...HEAD`], { cwd, signal })
+    .run(['rev-list', '--left-right', '--count', `${upstreamRef}...HEAD`], { cwd, signal })
     .catch(() => '')
   const [behindRaw, aheadRaw] = counts.trim().split(/\s+/)
   return {
@@ -153,13 +170,18 @@ async function resolveDefaultBranchName(
   signal?: AbortSignal
 ): Promise<string | null> {
   const originHead = await git
-    .run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, signal })
+    .run(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: root, signal })
     .then((out) => out.trim())
     .catch(() => '')
-  if (originHead) {
-    const slash = originHead.indexOf('/')
-    const candidate = slash >= 0 ? originHead.slice(slash + 1) : originHead
-    if (candidate) return candidate
+  const originPrefix = 'refs/remotes/origin/'
+  if (originHead.startsWith(originPrefix)) {
+    const candidate = originHead.slice(originPrefix.length)
+    if (candidate) {
+      if (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`], { cwd: root, signal })) {
+        return candidate
+      }
+      return originHead
+    }
   }
 
   for (const candidate of ['main', 'master']) {
@@ -215,7 +237,12 @@ async function readPushConfig(
 
   if (branchRemote && mergeBranch && mergeBranch !== branch && pushMode !== 'upstream' && pushMode !== 'tracking') {
     const defaultBranch = await resolveDefaultBranchName(git, root, branch, signal)
-    if (mergeBranch === defaultBranch || mergeBranch === 'main' || mergeBranch === 'master') {
+    if (
+      mergeBranch === defaultBranch ||
+      `refs/remotes/origin/${mergeBranch}` === defaultBranch ||
+      mergeBranch === 'main' ||
+      mergeBranch === 'master'
+    ) {
       // Do not treat `git checkout -b feat origin/main` base tracking as an instruction to push to `main`.
       return { pushTarget: null, pushDefaultRemote }
     }
@@ -427,7 +454,11 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       if (input.baseRef) assertSafeRef(input.baseRef, 'base ref')
       const args = input.create ? ['checkout', '-b', input.branch] : ['checkout', input.branch]
       if (input.create && input.baseRef) args.push(input.baseRef)
-      await git.run(args, { cwd: root, signal })
+      try {
+        await git.run(args, { cwd: root, signal })
+      } finally {
+        opts.onCheckout?.()
+      }
     },
 
     async listCommits(cwd, input, callOpts) {

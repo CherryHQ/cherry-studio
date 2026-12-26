@@ -18,7 +18,7 @@ import {
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
 
-import { cherryPluginWindowCommands } from './cherryPluginWindowCommands'
+import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
 function readPluginUiCacheBucket(
   cacheMap: Record<string, Record<string, unknown>>,
@@ -118,13 +118,17 @@ export function CherryPluginUiHostProvider({
   children,
   registry = uiPluginRegistry,
   getBuiltins = getBuiltinUiPlugins,
-  windowOverrides = cherryPluginWindowCommands
+  windowOverrides
 }: {
   readonly children: ReactNode
   readonly registry?: UiPluginRegistry
   readonly getBuiltins?: () => readonly UiPluginModule[]
   readonly windowOverrides?: RendererWindowCommandOverrides
 }) {
+  const resolvedWindowOverrides = useMemo(
+    () => windowOverrides ?? createCherryPluginWindowCommands(registry),
+    [registry, windowOverrides]
+  )
   const bridge = useMemo<PluginUiHostBridge>(
     () => ({
       getApi: (id) => registry.getApi(id),
@@ -142,7 +146,7 @@ export function CherryPluginUiHostProvider({
   useEffect(() => {
     const store = new DisposableStore()
     try {
-      registry.setWindowOverrides(windowOverrides)
+      registry.setWindowOverrides(resolvedWindowOverrides)
       store.add(attachPluginI18nBridge(registry))
       for (const mod of getBuiltins()) {
         store.add(registry.registerPlugin(mod, { enabled: false }))
@@ -165,7 +169,7 @@ export function CherryPluginUiHostProvider({
       registry.releaseInstallations()
       store.dispose()
     }
-  }, [registry, getBuiltins, windowOverrides])
+  }, [registry, getBuiltins, resolvedWindowOverrides])
 
   useIpcOn('plugin.state_changed', (summary) => {
     void registry.sync(summary)

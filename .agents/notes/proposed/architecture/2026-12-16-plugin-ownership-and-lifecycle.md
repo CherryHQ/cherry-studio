@@ -12,6 +12,8 @@ This proposal applies the [module boundaries](2026-12-02-plugin-module-boundarie
 
 ## Proposal
 
+The [official plugin proposal](2026-12-18-official-plugin-platform.md) extends these ownership rules to separately verified native packages and hosted MCP endpoints. The static import restriction still applies to ordinary packages.
+
 ### Ownership — Who writes each fact, and who can only observe it?
 
 | Fact and identity | Writer | Read-only consumers | State and lifetime |
@@ -75,7 +77,7 @@ The SDK exports types, authoring helpers and local disposal primitives. The host
 
 #### How Main preserves these guarantees
 
-**Enablement.** Serialize changes per plugin. Commit intent once, then publish the committed revision even if stopping a connection fails. Reconcile failed stops on retry and startup. Apply the [Skill preference rule](../../implemented/bug-fix/2026-12-14-plugin-skill-enable-preference.md) to MCP. Standalone servers use the user choice. Managed servers also require an enabled parent. Missing parents fail closed. Apply this predicate to single reads, list filters, counts and connection admission. Preserve the stored choice during upgrades. Keep database transactions synchronous and perform process I/O outside them.
+**Enablement.** Serialize changes per plugin. Commit intent once, then publish the committed revision even if stopping a connection fails. Reconcile failed stops on retry and startup. Apply the [Skill preference rule](../../archived/bug-fix/2026-12-14-plugin-skill-enable-preference.md) to MCP. Standalone servers use the user choice. Managed servers also require an enabled parent. Missing parents fail closed. Apply this predicate to single reads, list filters, counts and connection admission. Preserve the stored choice during upgrades. Keep database transactions synchronous and perform process I/O outside them.
 
 **RPC.** Key live calls by sender and call ID. Reject duplicate live keys. Completion removes only its own record. On disable, close admission before aborting calls. Discard late success from a revoked generation. Report uncertain outcomes for dispatched writes and never retry them blindly. Window close cancels that window's calls only. A delayed response from a previous activation cannot complete a new call.
 
