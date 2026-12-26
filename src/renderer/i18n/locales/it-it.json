@@ -693,6 +693,7 @@
   "agent.toolPermission.decisionDenied": "Negato",
   "agent.toolPermission.error.sendFailed": "Impossibile inviare la tua decisione. Riprova.",
   "agent.toolPermission.inputPreview": "Anteprima dei dati in ingresso allo strumento",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (radice)",
   "agent.toolPermission.knowledge.destinations": "Cartelle di destinazione della base di conoscenza",
   "agent.toolPermission.knowledge.root": "Radice della base di conoscenza",
   "agent.toolPermission.knowledge.unresolved": "Destinazione non identificata: la cartella non è valida o non è disponibile",

@@ -693,6 +693,7 @@
   "agent.toolPermission.decisionDenied": "Denied",
   "agent.toolPermission.error.sendFailed": "Failed to send your decision. Please try again.",
   "agent.toolPermission.inputPreview": "Tool input preview",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (root)",
   "agent.toolPermission.knowledge.destinations": "Knowledge base destinations",
   "agent.toolPermission.knowledge.root": "Knowledge base root",
   "agent.toolPermission.knowledge.unresolved": "Unresolved target: folder is invalid or unavailable",
