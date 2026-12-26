@@ -335,7 +335,9 @@ export function createPiInteractionPorts(
   const authorize: Approvals['authorize'] = async (call, readPlan, remember) => {
     const input = recordSchema.parse(call.args)
     const target = ctx.mcp?.get(call.tool)
-    const external = target && ctx.servers?.get(target.serverName)?.id === target.serverId
+    // Snapshots are keyed by mount reference while metadata carries the claimed readable
+    // server name, so match the snapshot by server id.
+    const external = target && [...(ctx.servers?.values() ?? [])].some((server) => server?.id === target.serverId)
     const fromSubagent = call.thread !== root()
     const modeNow = () => ctx.getPermissionMode() ?? 'default'
     function access(mode: AgentPermissionMode, interaction: ToolGuardInteractionState) {

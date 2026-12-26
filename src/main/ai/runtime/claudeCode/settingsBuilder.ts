@@ -575,13 +575,20 @@ async function buildToolPermissions(
   // Raw session context for tool enable-predicates (worktree tools need a .git dir).
   const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
-  const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
   const gate = createClaudeGate(mountedServers)
-  const allowedMcpTools = automaticMcpNames(visible, disallowedTools)
 
   const toolPolicySnapshot = await sessionState().ensureToolPolicySnapshot(session.id, agent, {
     conditionContext
   })
+  // Include legacy exclusions translated onto claimed readable names, so the SDK list and
+  // the auto-allow list agree with the snapshot's isDisabled.
+  const disallowedTools = [
+    ...new Set([
+      ...resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext),
+      ...toolPolicySnapshot.disallowedToolNames()
+    ])
+  ]
+  const allowedMcpTools = automaticMcpNames(visible, disallowedTools)
 
   const hooks = buildClaudeCodeHooks({
     sessionId: session.id,

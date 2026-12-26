@@ -36,6 +36,7 @@ import {
   resolveLinkedNotifyChannel,
   type LinkedChannelSnapshot
 } from './linkedNotifyChannel'
+import { createMountedServerNameClaimer } from './mountedServerNames'
 
 const logger = loggerService.withContext('AgentMcpServers')
 
@@ -125,6 +126,9 @@ export function buildAgentMcpServers(
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
   const exposure = builtin?.exposure ?? resolveBuiltinMcpExposure(agent, channelLinked)
 
+  // Model-facing tool names are built from the server name, so mounted names stay readable and
+  // unique; built-in names are reserved for the servers added below.
+  const claimMountedName = createMountedServerNameClaimer()
   const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
@@ -153,7 +157,7 @@ export function buildAgentMcpServers(
       mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
-        name: mcpId,
+        name: claimMountedName(legacyServer.name || mcpId, legacyServer.id),
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(
           () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' }),

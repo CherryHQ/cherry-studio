@@ -3286,8 +3286,8 @@ describe('desktop Pi Durable connection', () => {
         server,
         allowed,
         counts,
-        allowedPiName: buildPiMcpToolName(server.id, allowed),
-        restrictedPiName: buildPiMcpToolName(server.id, restricted),
+        allowedPiName: buildPiMcpToolName(server.name, allowed),
+        restrictedPiName: buildPiMcpToolName(server.name, restricted),
         search: assistantReply(
           [toolCallPart('search', 'tool_search', { query: 'approval fixture', limit: 2 })],
           'toolUse'

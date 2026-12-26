@@ -17,6 +17,7 @@ import {
   type McpServerSnapshotMap,
   type McpToolCallAuthorizer
 } from '@main/ai/runtime/agentMcpServers'
+import { createMountedServerNameClaimer } from '@main/ai/runtime/mountedServerNames'
 import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -24,7 +25,7 @@ import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/dat
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
-import { mcpToolTitle } from '@shared/utils/mcp'
+import { isBrowserMcpServer, mcpToolTitle } from '@shared/utils/mcp'
 
 import type { McpToolDisplayMetadata } from './types'
 
@@ -62,9 +63,11 @@ export function buildMcpServers(
     resolvedGuidanceByServer
   )
 
+  // Claude Code keys SDK tools by this record key, so register under the claimed readable
+  // server name (unique per mount, built-ins reserved) instead of the mount reference / UUID.
   return Object.fromEntries(
-    Object.entries(servers).map(([id, { name, connect }]) => [
-      id,
+    Object.values(servers).map(({ name, connect }) => [
+      name,
       {
         type: 'sdk',
         name,
@@ -82,7 +85,8 @@ function addMcpToolMetadataAlias(
   metadata: McpToolDisplayMetadata
 ): void {
   if (!key) return
-  if (metadataByName[key] && metadataByName[key].serverId !== metadata.serverId) ambiguousKeys.add(key)
+  const existing = metadataByName[key]
+  if (existing && (existing.serverId !== metadata.serverId || existing.name !== metadata.name)) ambiguousKeys.add(key)
   metadataByName[key] = metadata
 }
 
@@ -90,7 +94,8 @@ function addMcpToolMetadataAliases(
   metadataByName: Record<string, McpToolDisplayMetadata>,
   ambiguousKeys: Set<string>,
   server: McpServer,
-  tool: McpTool
+  tool: McpTool,
+  claimedName: string | null
 ): void {
   const connector = resolveMcpConnector(server)
   const metadata: McpToolDisplayMetadata = {
@@ -106,8 +111,28 @@ function addMcpToolMetadataAliases(
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, tool.id, metadata)
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${tool.name}`, metadata)
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${toCamelCase(tool.name)}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.name}__${tool.name}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${toCamelCase(server.name)}__${tool.name}`, metadata)
+  if (claimedName !== null) {
+    addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${claimedName}__${tool.name}`, metadata)
+    // The SDK replaces characters outside [A-Za-z0-9_-] with `_`, so a claimed name like
+    // "Docs Tools" surfaces as mcp__Docs_Tools__search; label that form too.
+    const normalizeSdkSegment = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, '_')
+    addMcpToolMetadataAlias(
+      metadataByName,
+      ambiguousKeys,
+      `mcp__${normalizeSdkSegment(claimedName)}__${normalizeSdkSegment(tool.name)}`,
+      metadata
+    )
+  }
+  // Plain-name aliases only when this mount actually claimed the name; otherwise they would
+  // collide with the namesake (or built-in) that did and get dropped as ambiguous. An inactive
+  // server claims nothing, but its historical tools still need labels: add the plain forms only
+  // where no active mount already owns the key, so it cannot steal or ambiguously drop theirs.
+  if (claimedName === server.name || claimedName === null) {
+    for (const key of [`mcp__${server.name}__${tool.name}`, `mcp__${toCamelCase(server.name)}__${tool.name}`]) {
+      if (claimedName === null && metadataByName[key]) continue
+      addMcpToolMetadataAlias(metadataByName, ambiguousKeys, key, metadata)
+    }
+  }
 }
 
 // Session build reads MCP tools from cache-only `listTools` (sync, so a dead server can't stall
@@ -165,14 +190,37 @@ export async function buildMcpToolMetadata(
   const ambiguousKeys = new Set<string>()
   const mcpService = application.get('McpCatalogService')
 
-  for (const mcpId of mcpIds) {
+  // Same mount-order claiming as registration, so the runtime-name alias matches the SDK key.
+  // Inactive servers register nothing and claim no name, but historical tool cards still need
+  // their labels (and a rename must reach them), so they contribute id/plain aliases afterwards.
+  const claimMountedName = createMountedServerNameClaimer()
+  const resolved = mcpIds.flatMap((mcpId) => {
     try {
       const server = mcpServerService.findByIdOrName(mcpId)
-      if (!server) continue
+      return server ? [{ mcpId, server }] : []
+    } catch (error) {
+      logger.warn('Failed to build MCP tool display metadata', { mcpId, error })
+      return []
+    }
+  })
+  // The legacy browser bridge registers nothing either, so it labels afterwards too and
+  // cannot make a `cherry-browser` namesake's plain aliases ambiguous by mount order.
+  const claimsName = (server: McpServer) => server.isActive !== false && !isBrowserMcpServer(server)
+  for (const { mcpId, server } of [
+    ...resolved.filter(({ server }) => claimsName(server)),
+    ...resolved.filter(({ server }) => !claimsName(server))
+  ]) {
+    try {
+      // Registration skips the legacy browser bridge unclaimed; label it like an inactive
+      // server so it cannot take `cherry-browser` from a server registering under that name.
+      const claimedName =
+        server.isActive === false || isBrowserMcpServer(server)
+          ? null
+          : claimMountedName(server.name || mcpId, server.id)
 
       const tools = mcpService.listTools(server.id, { audience: 'model' })
       for (const tool of tools) {
-        addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool)
+        addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool, claimedName)
       }
     } catch (error) {
       logger.warn('Failed to build MCP tool display metadata', { mcpId, error })
