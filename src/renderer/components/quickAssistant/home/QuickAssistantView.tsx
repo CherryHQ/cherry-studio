@@ -106,7 +106,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   )
 
   const viewRef = useRef<HTMLDivElement>(null)
-  const lastClipboardTextRef = useRef<string | null>(null)
+  const clipboardReadId = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const featureMenusRef = useRef<FeatureMenusRef>(null)
 
@@ -358,26 +358,27 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [])
 
   const readClipboard = useCallback(async () => {
-    if (!readClipboardAtStartup || !document.hasFocus()) return
-
-    try {
-      const text = await navigator.clipboard.readText()
-      if (text && text !== lastClipboardTextRef.current) {
-        lastClipboardTextRef.current = text
-        setClipboardText(text.trim())
+    const readId = ++clipboardReadId.current
+    let text = ''
+    if (readClipboardAtStartup && document.hasFocus()) {
+      try {
+        text = await navigator.clipboard.readText()
+      } catch (clipboardError) {
+        logger.warn('Failed to read clipboard:', clipboardError as Error)
       }
-    } catch (clipboardError) {
-      logger.warn('Failed to read clipboard:', clipboardError as Error)
     }
+    if (readId === clipboardReadId.current) setClipboardText(text.trim())
   }, [readClipboardAtStartup])
 
   const clearClipboard = useCallback(async () => {
+    clipboardReadId.current++
     setClipboardText('')
-    lastClipboardTextRef.current = null
     focusInput()
   }, [focusInput])
 
   const onWindowShow = useEffectEvent(async () => {
+    // Home actions can submit before the new clipboard read settles.
+    if (route === 'home') setClipboardText('')
     await readClipboard()
     focusInput()
   })

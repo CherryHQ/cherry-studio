@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type React from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
 import type { VoiceTargetRegistration } from '@renderer/services/voice'
@@ -21,6 +21,7 @@ type TestModel = {
 }
 
 const state = vi.hoisted(() => ({
+  readClipboard: false,
   quickAssistantId: '',
   defaultModel: {
     id: 'cherryai::qwen',
@@ -74,7 +75,7 @@ vi.mock('@renderer/hooks/useStreamCommands', () => ({
 vi.mock('@data/hooks/usePreference', () => ({
   usePreference: (key: string) => {
     const values: Record<string, unknown> = {
-      'feature.quick_assistant.read_clipboard_at_startup': false,
+      'feature.quick_assistant.read_clipboard_at_startup': state.readClipboard,
       'feature.quick_assistant.assistant_id': state.quickAssistantId,
       'feature.voice.auto_read.enabled': state.autoReadEnabled,
       'app.language': 'en-US',
@@ -435,6 +436,36 @@ describe('QuickAssistantView', () => {
     fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
 
     expect(screen.getByTestId('quick-input')).toHaveValue('hello')
+    expect(screen.queryByTestId('clipboard-preview')).not.toBeInTheDocument()
+  })
+
+  it.each(['empty', 'denied', 'disabled'])('drops previous clipboard text when the clipboard is %s', async (reason) => {
+    state.readClipboard = true
+    const readText = vi.fn().mockResolvedValueOnce('old notes').mockResolvedValue('')
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    const subscribeShown = vi.fn((_onShown: () => void) => () => {})
+    const controls = { subscribeShown, hide: vi.fn(), setPinned: vi.fn() }
+    const view = render(<QuickAssistantView windowControls={controls} />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent('old notes')
+
+    if (reason === 'disabled') {
+      state.readClipboard = false
+      view.rerender(<QuickAssistantView windowControls={controls} />)
+      expect(readText).toHaveBeenCalledTimes(1)
+    } else {
+      if (reason === 'denied') readText.mockRejectedValueOnce(new Error('Clipboard unavailable'))
+      await act(async () => subscribeShown.mock.calls[0][0]())
+    }
+    const input = screen.getByTestId('quick-input')
+    fireEvent.change(input, { target: { value: 'new question' } })
+    fireEvent.keyDown(input, { code: 'Enter' })
+    expect(state.sendMessage).toHaveBeenCalledWith({ text: 'new question' }, expect.anything())
     expect(screen.queryByTestId('clipboard-preview')).not.toBeInTheDocument()
   })
 
