@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Impossibile eseguire questo comando mentre è in corso la creazione di un ramo della sessione.",
   "common.agent_compaction_background": "Attendi il completamento del lavoro in background, poi riprova.",
   "common.agent_compaction_busy": "Attendi il completamento dell’esecuzione corrente, poi riprova.",
+  "common.agent_compaction_content_filtered": "Il riepilogo di compattazione del contesto è stato bloccato dal filtro dei contenuti del provider. Prova a cambiare modello, accorciare il messaggio o riprovare.",
   "common.agent_compaction_empty": "Non ci sono messaggi da compattare in questa sessione.",
   "common.agent_compaction_failed": "Compattazione non riuscita.",
   "common.agent_compaction_reconnected": "L’agente si è riconnesso. Esegui di nuovo /compact.",
