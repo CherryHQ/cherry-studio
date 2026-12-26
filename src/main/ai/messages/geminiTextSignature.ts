@@ -47,6 +47,10 @@ export function compatibleGeminiContent(options: SharedV3ProviderOptions | undef
   return { extraContent, google: asObject(extraContent.google) }
 }
 
+export function hasGeminiThought(options: SharedV3ProviderOptions | undefined): boolean {
+  return Object.values(options ?? {}).some((value) => value?.thought === true)
+}
+
 export function hasGeminiSignature(options: SharedV3ProviderOptions | undefined): boolean {
   const compatible = compatibleGeminiContent(options).google.thought_signature
   return geminiSignatures(options).length > 0 || (typeof compatible === 'string' && compatible.trim().length > 0)

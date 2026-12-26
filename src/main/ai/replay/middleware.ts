@@ -1,6 +1,8 @@
 import type { LanguageModelV3StreamPart, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
+import { hasGeminiSignature, hasGeminiThought } from '@main/ai/messages/geminiTextSignature'
+
 import { isReplayUserMessage } from './routePolicy'
 import type { ReplayBinding, ReplayContract } from './types'
 
@@ -131,9 +133,21 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
       if (currentTurn < 0 && !contract.filterCurrentTurn) return params
       const prompt = params.prompt.map((message, index) => {
         if (message.role !== 'assistant' || (!contract.filterCurrentTurn && index >= currentTurn)) return message
-        const content = message.content.flatMap((part) => {
+        const isForeign = (part: (typeof message.content)[number]) => {
           const source = part.providerOptions?.cherry?.replayRouteId
-          const foreign = typeof source === 'string' ? source !== routeId : contract.isLegacyForeign?.(part)
+          return typeof source === 'string' ? source !== routeId : contract.isLegacyForeign?.(part)
+        }
+        const content = message.content.flatMap((part) => {
+          // Older previews lack a route stamp. A signed image in the same turn identifies their source.
+          const foreign =
+            isForeign(part) ||
+            (part.type === 'file' &&
+              typeof part.providerOptions?.cherry?.replayRouteId !== 'string' &&
+              hasGeminiThought(part.providerOptions) &&
+              !hasGeminiSignature(part.providerOptions) &&
+              message.content.some(
+                (other) => other.type === 'file' && hasGeminiSignature(other.providerOptions) && isForeign(other)
+              ))
           const unaddressable =
             contract.responsesOptionsKey &&
             part.providerOptions?.cherry?.responsesStore === false &&

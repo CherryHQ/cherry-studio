@@ -88,6 +88,12 @@ it.each([
   }
 )
 
+const unsignedPreview = { inlineData: { mimeType: 'image/png', data: 'BwgJ' }, thought: true }
+const referencedImage = {
+  fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/preview.png' },
+  thought: true,
+  thoughtSignature: 'c2ln'
+}
 const thoughtImage = {
   inlineData: { mimeType: 'image/png', data: 'AQID' },
   thought: true,
@@ -103,18 +109,18 @@ it.each([
   { sourceRoute: 'fixture-route', replaysMetadata: true },
   { sourceRoute: 'other-route', replaysMetadata: false }
 ] as const)(
-  'replays inlineData thought and thoughtSignature only on compatible Gemini routes (source $sourceRoute)',
+  'replays image thought and thoughtSignature only on compatible Gemini routes (source $sourceRoute)',
   async ({ sourceRoute, replaysMetadata }) => {
     const history = new GeminiMessageConverter().toUIMessages({
       contents: [
         { role: 'user', parts: [{ text: 'Draw a red apple.' }] },
-        { role: 'model', parts: [thoughtImage, generatedImage] },
+        { role: 'model', parts: [unsignedPreview, thoughtImage, generatedImage, referencedImage] },
         { role: 'user', parts: [{ text: 'Make it green.' }] }
       ]
     })
     if (sourceRoute) {
       for (const part of history[1]?.parts ?? []) {
-        if (part.type === 'file') {
+        if (part.type === 'file' && part.providerMetadata?.google?.thoughtSignature) {
           part.providerMetadata = { ...part.providerMetadata, cherry: { replayRouteId: sourceRoute } }
         }
       }
@@ -146,8 +152,13 @@ it.each([
     )
 
     const expectedParts = replaysMetadata
-      ? [thoughtImage, generatedImage]
-      : [{ inlineData: thoughtImage.inlineData }, { inlineData: generatedImage.inlineData }]
+      ? [unsignedPreview, thoughtImage, generatedImage, referencedImage]
+      : [
+          { inlineData: unsignedPreview.inlineData },
+          { inlineData: thoughtImage.inlineData },
+          { inlineData: generatedImage.inlineData },
+          { fileData: referencedImage.fileData }
+        ]
     expect(body).toMatchObject({ contents: [{}, { role: 'model', parts: expectedParts }, {}] })
     if (!replaysMetadata) {
       const modelParts = (body as { contents: Array<{ parts: Array<Record<string, unknown>> }> }).contents[1].parts
@@ -156,5 +167,57 @@ it.each([
         expect(part).not.toHaveProperty('thought')
       }
     }
+  }
+)
+
+it.each(['fixture-route', 'other-route'])(
+  'binds unsigned Gemini previews to their source route when replaying on %s',
+  async (route) => {
+    const modelId = 'gemini-3-pro-image-preview'
+    const preview = { inlineData: thoughtImage.inlineData, thought: true }
+    async function modelFor(replayRouteId: string, fetch: typeof globalThis.fetch) {
+      const scope = {
+        replayRouteId,
+        request: {},
+        model: makeModel({ apiModelId: modelId }),
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        sdkConfig: { providerId: 'google', modelId }
+      } as RequestScope
+      const middlewares: LanguageModelMiddleware[] = []
+      const features = INTERNAL_FEATURES.filter((feature) => feature.name === 'conversation-state-replay')
+      for (const plugin of collectFromFeatures(scope, features).modelAdapters) {
+        await plugin.configureContext?.({ middlewares } as AiRequestContext)
+      }
+      return wrapLanguageModel({
+        model: createGoogleGenerativeAI({ apiKey: 'test', fetch })(modelId),
+        middleware: middlewares
+      })
+    }
+    const first = await generateText({
+      model: await modelFor('fixture-route', async () =>
+        Response.json({
+          candidates: [{ content: { role: 'model', parts: [preview, generatedImage] }, finishReason: 'STOP' }]
+        })
+      ),
+      prompt: 'Draw.',
+      maxRetries: 0
+    })
+    const { body } = await captureWithFetch(async (fetch) =>
+      generateText({
+        model: await modelFor(route, fetch),
+        messages: [
+          { role: 'user', content: 'Draw.' },
+          ...first.response.messages,
+          { role: 'user', content: 'Continue.' }
+        ],
+        maxRetries: 0
+      })
+    )
+    const parts = (body as { contents: Array<{ parts: unknown[] }> }).contents[1].parts
+    expect(parts).toEqual(
+      route === 'fixture-route'
+        ? [preview, generatedImage]
+        : [{ inlineData: preview.inlineData }, { inlineData: generatedImage.inlineData }]
+    )
   }
 )
