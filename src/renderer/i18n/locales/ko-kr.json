@@ -6435,6 +6435,7 @@
   "settings.mcp.managedByPluginDescription": "연결 설정은 \"{{pluginId}}\" 플러그인에서 관리합니다. 플러그인 설정에서 제거하거나 업데이트하세요.",
   "settings.mcp.managedByPluginTitle": "플러그인에서 관리됨",
   "settings.mcp.marketplaces": "마켓플레이스",
+  "settings.mcp.more.allmcps": "[to be translated]:AllMCPs MCP Server Directory",
   "settings.mcp.more.awesome": "엄선된 MCP 서버 목록",
   "settings.mcp.more.composio": "Composio MCP 개발 도구",
   "settings.mcp.more.glama": "Glama MCP 서버 디렉터리",
