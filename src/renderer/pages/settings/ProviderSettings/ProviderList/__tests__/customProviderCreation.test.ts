@@ -90,6 +90,18 @@ describe('custom provider creation', () => {
     expect(buildCustomProviderEndpointPreview('https://api.example.com/v1/', endpointType)).toBe(expectedPreview)
   })
 
+  it('collapses repeated trailing slashes in the request path preview', () => {
+    expect(
+      buildCustomProviderEndpointPreview('https://api.example.com/v1//', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    ).toBe('https://api.example.com/v1/chat/completions')
+    expect(
+      buildCustomProviderEndpointPreview(
+        'https://generativelanguage.googleapis.com/v1beta//',
+        ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      )
+    ).toBe('https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent')
+  })
+
   it('preserves an explicit API version in the request path preview', () => {
     expect(
       buildCustomProviderEndpointPreview(' https://api.example.com/custom/v2/ ', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
