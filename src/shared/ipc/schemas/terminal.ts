@@ -142,6 +142,10 @@ export const terminalViewAction = z.discriminatedUnion('kind', [
     geometryEpoch: revision
   })
 ])
+/** `terminal.view.changed` fires at most once per frame read; the next read asks for the next one. */
+export type TerminalEventSchemas = {
+  'terminal.view.changed': { viewId: string }
+}
 export const terminalRequestSchemas = {
   'terminal.cleanup.status': defineRoute({
     input: z.object({}).strict(),

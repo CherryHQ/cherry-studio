@@ -52,7 +52,7 @@ import type { ShortcutEventSchemas } from './shortcut'
 import { skillRequestSchemas } from './skill'
 import { type SystemEventSchemas, systemRequestSchemas } from './system'
 import { type TabEventSchemas, tabRequestSchemas } from './tab'
-import { terminalRequestSchemas } from './terminal'
+import { type TerminalEventSchemas, terminalRequestSchemas } from './terminal'
 import { toolResultRequestSchemas } from './toolResult'
 import { traceRequestSchemas } from './trace'
 import { type TranslateEventSchemas, translateRequestSchemas } from './translate'
@@ -166,6 +166,7 @@ export type IpcEventSchemas = AgentEventSchemas &
   ShortcutEventSchemas &
   SystemEventSchemas &
   TabEventSchemas &
+  TerminalEventSchemas &
   TranslateEventSchemas &
   VoiceEventSchemas &
   WebSearchEventSchemas &
