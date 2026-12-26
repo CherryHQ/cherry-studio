@@ -18,7 +18,7 @@ import {
 
 import { AcpSessionControls } from '../src/configuration'
 import { Projection } from '../src/projection'
-import type { AcpObservationFrame, AcpThreadHandle } from '../src/v1'
+import type { AcpObservationFrame, AcpSessionEvents, AcpThreadHandle } from '../src/v1'
 import { configuration, confirmed, deferred, fixture, input } from './fixture'
 
 expectTypeOf<InputDraft & { whenBusy: 'steer' }>().not.toExtend<Parameters<AcpThreadHandle['input']['submit']>[0]>()
@@ -895,7 +895,7 @@ describe('projection and observation', () => {
       ])
 
       const baseline = (await collect(handle)).events[0] as ThreadSnapshot
-      expect(baseline.messages[0].parts).toEqual([
+      expect(baseline.messages[0].parts).toMatchObject([
         {
           type: 'dynamic-tool',
           toolCallId: 't1',
@@ -905,6 +905,16 @@ describe('projection and observation', () => {
           output: {
             rawOutput: 'ok',
             content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }]
+          },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'edit',
+                filePath: '/a',
+                oldString: 'old',
+                newString: 'new'
+              }
+            }
           }
         }
       ])
@@ -940,6 +950,119 @@ describe('projection and observation', () => {
     } finally {
       appendSpy.mockRestore()
     }
+  })
+
+  it('re-emits tool-input-available when in-progress tool_call_update adds diff or locations with unchanged rawInput', async () => {
+    const { runtime } = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'edit-incremental',
+          title: 'Edit file',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'in_progress',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'edit-incremental',
+          status: 'in_progress',
+          locations: [{ path: '/repo/inc.ts', line: 5 }],
+          content: [{ type: 'diff', path: '/repo/inc.ts', oldText: 'before', newText: 'after' }]
+        })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages[0].parts).toMatchObject([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'edit-incremental',
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'edit',
+              filePath: '/repo/inc.ts',
+              oldString: 'before',
+              newString: 'after'
+            }
+          }
+        }
+      }
+    ])
+  })
+
+  it('refreshes callProviderMetadata when diff arrives on terminal completed or failed updates', async () => {
+    const { runtime } = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'term-diff-ok',
+          title: 'Edit ok',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'pending',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'term-diff-ok',
+          status: 'completed',
+          locations: [{ path: '/repo/term-ok.ts' }],
+          content: [{ type: 'diff', path: '/repo/term-ok.ts', oldText: 'a', newText: 'b' }],
+          rawOutput: 'ok'
+        })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'term-diff-err',
+          title: 'Edit err',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'pending',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'term-diff-err',
+          status: 'failed',
+          locations: [{ path: '/repo/term-err.ts' }],
+          content: [{ type: 'diff', path: '/repo/term-err.ts', oldText: 'x', newText: 'y' }],
+          rawOutput: 'failed'
+        })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages[0].parts).toMatchObject([
+      {
+        toolCallId: 'term-diff-ok',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'edit', filePath: '/repo/term-ok.ts', oldString: 'a', newString: 'b' } }
+        }
+      }
+    ])
+    expect(snapshot.messages[1].parts).toMatchObject([
+      {
+        toolCallId: 'term-diff-err',
+        state: 'output-error',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'edit', filePath: '/repo/term-err.ts', oldString: 'x', newString: 'y' } }
+        }
+      }
+    ])
   })
 
   it('negotiates logout against agentCapabilities.auth.logout', async () => {
@@ -1380,5 +1503,272 @@ describe('plans and subagents', () => {
         state: 'running'
       })
     )
+  })
+})
+
+describe('unified open, restore negotiation, refused options and live MCP resume policy', () => {
+  const mcpA = {
+    type: 'http' as const,
+    name: 'browser',
+    url: 'http://127.0.0.1:4101/mcp',
+    headers: [{ name: 'Authorization', value: 'Bearer a' }]
+  }
+  const mcpB = {
+    type: 'http' as const,
+    name: 'browser',
+    url: 'http://127.0.0.1:4102/mcp',
+    headers: [{ name: 'Authorization', value: 'Bearer b' }]
+  }
+  const mcpExtra = {
+    type: 'http' as const,
+    name: 'knowledge',
+    url: 'http://127.0.0.1:4200/mcp',
+    headers: []
+  }
+
+  it('passes call-site configuration to open() and negotiates session/resume by default or session/load when harness prefers load', async () => {
+    const resumed: unknown[] = []
+    const loaded: unknown[] = []
+    const f = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            mcpCapabilities: { http: true },
+            sessionCapabilities: { resume: {} }
+          },
+          authMethods: []
+        }),
+        'session/resume': ({ params }) => {
+          resumed.push(params)
+          return {}
+        },
+        'session/load': ({ params }) => {
+          loaded.push(params)
+          return {}
+        }
+      },
+      { loadConfiguration: undefined }
+    )
+    const thread = { backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('cold-resume') }
+    const handle = confirmed(await f.runtime.open(thread, { cwd: '/custom/cwd', mcpServers: [mcpA] }))
+    expect(resumed).toEqual([{ sessionId: 'cold-resume', cwd: '/custom/cwd', mcpServers: [mcpA] }])
+    expect(loaded).toEqual([])
+    const outcome = await handle.acp.runPrompt({
+      inputId: runtimeId<'input'>('unified-prompt'),
+      content: [{ type: 'text', text: 'hi' }]
+    })
+    expect(outcome.stopReason).toBe('end_turn')
+
+    const preferredLoad: unknown[] = []
+    const fLoad = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: { resume: {} }
+          },
+          authMethods: []
+        }),
+        'session/resume': () => {
+          throw new Error('should prefer session/load')
+        },
+        'session/load': ({ params }) => {
+          preferredLoad.push(params)
+          return {}
+        }
+      },
+      { loadConfiguration: undefined, harness: { preferredRestore: 'load' } }
+    )
+    confirmed(await fLoad.runtime.open(thread, { cwd: '/load/cwd', mcpServers: [] }))
+    expect(preferredLoad).toEqual([{ sessionId: 'cold-resume', cwd: '/load/cwd', mcpServers: [] }])
+  })
+
+  it('rejects declared refused options before connecting to the native transport', async () => {
+    let connected = 0
+    const f = setup(
+      {},
+      {
+        connect: async () => {
+          connected++
+          throw new Error('connect must not be called for refused options')
+        },
+        capabilities: {
+          refusedOptions: {
+            systemPrompt: 'Custom systemPrompt is not supported by this harness',
+            mcpServerCredentials: 'Credentialed MCP servers are refused'
+          }
+        }
+      }
+    )
+    expect(
+      await f.runtime.create({
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'hi' }] }
+      })
+    ).toMatchObject({
+      status: 'unsupported',
+      error: {
+        operation: 'create',
+        code: 'unsupported-option:systemPrompt',
+        message: 'Custom systemPrompt is not supported by this harness'
+      }
+    })
+    const thread = { backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('refused') }
+    expect(await f.runtime.open(thread, { cwd: '/fixture/workspace', mcpServers: [mcpA] })).toMatchObject({
+      status: 'unsupported',
+      error: {
+        operation: 'open',
+        code: 'unsupported-option:mcpServerCredentials',
+        message: 'Credentialed MCP servers are refused'
+      }
+    })
+    expect(connected).toBe(0)
+  })
+
+  it('re-restores live sessions in-process when mcpServersMode is replace and requires a fresh process when incompatible', async () => {
+    const resumeCalls: unknown[] = []
+    const init = () => ({
+      protocolVersion: 1,
+      agentCapabilities: {
+        loadSession: true,
+        mcpCapabilities: { http: true },
+        sessionCapabilities: { resume: {} }
+      },
+      authMethods: []
+    })
+
+    // Replace mode: updates and removals apply in-process via restore
+    const replaceable = setup(
+      {
+        initialize: init,
+        'session/resume': ({ params }) => {
+          resumeCalls.push(params)
+          return {}
+        }
+      },
+      {
+        capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'replace' } }
+      }
+    )
+    const created = confirmed(await replaceable.runtime.create({ cwd: '/ws', mcpServers: [mcpA] }))
+    // Same MCP config reuses live session with no extra restore
+    confirmed(await replaceable.runtime.open(created.thread, { cwd: '/ws', mcpServers: [mcpA] }))
+    expect(resumeCalls).toHaveLength(0)
+    // Updated MCP config and removal re-restore in-process
+    confirmed(await replaceable.runtime.open(created.thread, { cwd: '/ws', mcpServers: [mcpB] }))
+    confirmed(await replaceable.runtime.open(created.thread, { cwd: '/ws', mcpServers: [] }))
+    expect(resumeCalls).toEqual([
+      { sessionId: created.thread.id, cwd: '/ws', mcpServers: [mcpB] },
+      { sessionId: created.thread.id, cwd: '/ws', mcpServers: [] }
+    ])
+
+    // Merge mode (e.g. Goose): allows addition/same-name update, rejects removal
+    const mergeCalls: unknown[] = []
+    const mergeable = setup(
+      {
+        initialize: init,
+        'session/resume': ({ params }) => {
+          mergeCalls.push(params)
+          return {}
+        }
+      },
+      {
+        capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'merge' } }
+      }
+    )
+    const mergeSession = confirmed(await mergeable.runtime.create({ cwd: '/ws', mcpServers: [mcpA] }))
+    confirmed(await mergeable.runtime.open(mergeSession.thread, { cwd: '/ws', mcpServers: [mcpB, mcpExtra] }))
+    expect(mergeCalls).toHaveLength(1)
+    expect(await mergeable.runtime.open(mergeSession.thread, { cwd: '/ws', mcpServers: [] })).toMatchObject({
+      status: 'rejected',
+      error: { operation: 'open', code: 'fresh-process-required' }
+    })
+
+    // Reuse mode (e.g. Qwen / Z Code) and undeclared: reject any MCP change on live session
+    for (const caps of [{ resumeSemantics: { mcpServersMode: 'reuse' as const } }, undefined]) {
+      const fReuse = setup({ initialize: init }, { capabilities: caps })
+      const live = confirmed(await fReuse.runtime.create({ cwd: '/ws', mcpServers: [mcpA] }))
+      expect(await fReuse.runtime.open(live.thread, { cwd: '/ws', mcpServers: [mcpB] })).toMatchObject({
+        status: 'rejected',
+        error: { operation: 'open', code: 'fresh-process-required' }
+      })
+    }
+  })
+
+  it('delivers synchronous AcpSessionEvents and advertises sessionCapabilities directly through createAcpRuntime', async () => {
+    let initCapabilities: unknown
+    const texts: string[] = []
+    const compactions: unknown[] = []
+    const openedSessions: string[] = []
+    const events: AcpSessionEvents = {
+      opened: (handle) => openedSessions.push(handle.thread.id),
+      content: (_kind, block) => {
+        if (block.type === 'text') texts.push(block.text)
+      },
+      tool: () => {},
+      plan: () => {},
+      title: () => {},
+      notice: () => {},
+      usage: () => {},
+      commands: () => {},
+      options: () => {},
+      compaction: (event) => compactions.push(event)
+    }
+    const f = setup(
+      {
+        initialize: ({ params }) => {
+          initCapabilities = params.clientCapabilities
+          return { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+        },
+        'session/prompt': async ({ client, params }) => {
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'compaction_summary_chunk',
+              compactionId: 'c1',
+              content: { type: 'text', text: 'compact' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'streamed via events' } }
+          })
+          return { stopReason: 'end_turn' }
+        }
+      },
+      { events: 'per-session' }
+    )
+    const handle = confirmed(await f.runtime.create({ cwd: '/ws', mcpServers: [] }, { events }))
+    expect(initCapabilities).toMatchObject({
+      session: { configOptions: { boolean: {} }, notices: {}, compaction: {} }
+    })
+    expect(openedSessions).toEqual([handle.thread.id])
+    const outcome = await handle.acp.runPrompt({
+      inputId: runtimeId<'input'>('ev-1'),
+      content: [{ type: 'text', text: 'hello' }]
+    })
+    expect(outcome.stopReason).toBe('end_turn')
+    expect(texts).toEqual(['streamed via events'])
+    expect(compactions).toEqual([
+      { type: 'compaction-start' },
+      { type: 'compaction-complete', compacted: true, summary: 'compact' }
+    ])
+    expect(await handle.observe(() => {})).toMatchObject({
+      status: 'unsupported',
+      error: { operation: 'observe', code: 'session-events-mode' }
+    })
+    await handle.release()
   })
 })

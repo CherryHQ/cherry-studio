@@ -49,7 +49,7 @@ const OcrSettings: FC = () => {
     <SettingsContentColumn theme={themeMode}>
       <SettingsPageHeader
         title={t('settings.tool.file_processing.features.image_to_text.title')}
-        description={t('settings.tool.file_processing.features.image_to_text.tooltip')}
+        help={t('settings.tool.file_processing.features.image_to_text.tooltip')}
       />
       {activeEntry ? (
         <ProcessorPanel

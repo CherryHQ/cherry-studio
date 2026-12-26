@@ -113,6 +113,15 @@ describe('canonicalizeFilePath — UNC', () => {
   it('does not let `..` escape the share root by silently canonicalizing', () => {
     expect(() => canonicalizeFilePath('\\\\server\\share\\..\\..\\secret')).toThrow(/UNC/i)
   })
+
+  it('rejects the forward-slash UNC spelling produced by fileUrlToPath', () => {
+    expect(() => canonicalizeFilePath('//server/share/doc.pdf')).toThrow(/UNC/i)
+    expect(() => canonicalizeFilePath('//server/share/..')).toThrow(/UNC/i)
+  })
+
+  it('still collapses three or more leading slashes per POSIX', () => {
+    expect(canonicalizeFilePath('///server/share/doc.pdf')).toBe('/server/share/doc.pdf')
+  })
 })
 
 describe('CanonicalFilePathSchema (assert-only, no repair)', () => {
@@ -184,6 +193,7 @@ describe('AbsoluteFilePathSchema ↔ canonicalizeFilePath alignment', () => {
     // The one intended divergence: a valid path for `fs`, not a valid dedup key.
     { input: '\\\\server\\share\\doc.pdf', branded: true, canonicalizable: false },
     { input: '\\\\server\\share', branded: true, canonicalizable: false },
+    { input: '//server/share/doc.pdf', branded: true, canonicalizable: false },
     // Rejected by both — the brand still filters these out first.
     { input: 'relative/doc.pdf', branded: false, canonicalizable: false },
     { input: '\\\\server', branded: false, canonicalizable: false },

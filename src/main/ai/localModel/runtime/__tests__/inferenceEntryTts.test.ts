@@ -1,12 +1,10 @@
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SHARED_ARTIFACTS } from '../../catalog/catalog'
-import mlxNodeRelease from '../../catalog/mlxNodeRelease.json'
+import { SHARED_ARTIFACTS } from '../../acquisition/runtimeArtifacts'
 
 let modelDir: string
 
@@ -83,12 +81,13 @@ describe('application-owned TTS JavaScript package', () => {
   })
 
   it('ships JavaScript with the app and downloads only matching native files', async () => {
-    const entry = createRequire(`${process.cwd()}/`).resolve('@cherrystudio/mlx-tts')
-    const packageDir = path.resolve(path.dirname(entry), '..')
-    const manifest = JSON.parse(await readFile(path.join(packageDir, 'package.json'), 'utf8'))
-    expect(manifest.upstreamRevision).toBe(mlxNodeRelease.sourceRevision)
-    const packageFiles = await readdir(packageDir, { recursive: true })
-    expect(packageFiles.some((file) => /\.(node|metallib|safetensors)$/.test(file))).toBe(false)
+    for (const name of ['asr', 'tts', 'core']) {
+      const packageDir = path.resolve('node_modules/@mlx-node', name)
+      const manifest = JSON.parse(await readFile(path.join(packageDir, 'package.json'), 'utf8'))
+      expect(manifest.version).toBe(SHARED_ARTIFACTS['mlx-node'].version)
+      const packageFiles = await readdir(packageDir, { recursive: true })
+      expect(packageFiles.some((file) => /\.(node|metallib|safetensors)$/.test(file))).toBe(false)
+    }
     const native = SHARED_ARTIFACTS['mlx-node'].platforms['darwin-arm64']
     expect(native.entryFile).toMatch(/\.node$/)
     expect([native.entryFile, ...native.supportFiles].some((file) => /\.[cm]?js$/.test(file))).toBe(false)

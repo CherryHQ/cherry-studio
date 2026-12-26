@@ -66,7 +66,7 @@ Cherry Studio 使用文档：按你要完成的事找到教程。
 
 ## 关于
 
-[商务合作](contact-us/questions.md) · [隐私政策](about/privacypolicy.md) · [开源协议](contact-us/questions/license.md)
+[商务合作](contact-us/questions.md)
 
 ***
 

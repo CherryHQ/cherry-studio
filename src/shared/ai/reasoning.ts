@@ -30,6 +30,37 @@ export function deriveThinkingOptions(model: Model): ReasoningEffortOption[] | u
   return ['default', ...(vocabulary.includes('none') ? (['none'] as const) : []), ...rest]
 }
 
+/** Locate a declared default, or the middle application tier for an adjustable effort range. */
+export function getDefaultReasoningEffort(
+  model: Model,
+  unavailableEfforts: readonly ReasoningEffortOption[] = []
+): Exclude<ReasoningEffortOption, 'default'> | undefined {
+  const selectable = new Set(deriveThinkingOptions(model) ?? [])
+  const originalOptions = REASONING_EFFORT_ORDER.filter((effort) => selectable.has(effort))
+  const options = originalOptions.filter((effort) => !unavailableEfforts.includes(effort))
+  const declared = model.reasoning?.defaultEffort
+  if (declared && options.includes(declared)) return declared
+  const originalGraded = originalOptions.filter((effort) => effort !== 'none' && effort !== 'auto')
+  const graded = options.filter((effort) => effort !== 'none' && effort !== 'auto')
+  const hiddenDeclaredDefault = declared !== undefined && unavailableEfforts.includes(declared)
+  return originalGraded.length > 1 || hiddenDeclaredDefault
+    ? (graded[Math.floor((graded.length - 1) / 2)] ?? options[0])
+    : undefined
+}
+
+/** Resolve request/display defaults without mutating the user's saved selection. */
+export function resolveSupportedReasoningEffort(
+  model: Model,
+  effort: ReasoningEffortOption,
+  unavailableEfforts: readonly ReasoningEffortOption[] = []
+): ReasoningEffortOption {
+  const reasoningOptions = (deriveThinkingOptions(model) ?? []).filter((option) => !unavailableEfforts.includes(option))
+  const supported = reasoningOptions.includes(effort) ? effort : 'default'
+  if (supported !== 'default') return supported
+  const defaultEffort = getDefaultReasoningEffort(model, unavailableEfforts)
+  return defaultEffort && defaultEffort !== model.reasoning?.defaultEffort ? defaultEffort : 'default'
+}
+
 /** Resolve a persisted selection to the nearest effort exposed by the next model. */
 export function nearestThinkingOption(
   target: ReasoningEffortOption,

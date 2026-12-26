@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { DynamicToolUIPart, FinishReason } from 'ai'
 
+import { application } from '@application'
 import { runtimeId, type ItemRef, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
+import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -14,10 +16,12 @@ import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashComma
 import {
   ElicitationFormSchema,
   elicitationChoices,
+  elicitationQuestionSlots,
   elicitationValidator,
   type ElicitationContent
 } from '@shared/ai/elicitation'
 import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import {
@@ -36,6 +40,16 @@ import type {
 } from './types'
 
 export type LocalSource = { ref: ItemRef; contextId: string; nextPart: number }
+
+function isLocalAgentAuthenticationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  if ('code' in error && error.code === -32000) return true
+  if (error instanceof Error && error.name === 'AuthenticationError') return true
+  const message = error instanceof Error ? error.message : String(error)
+  return /^(?:(?:IpcError|Error):\s*)*(?:401\b[^\r\n]*)?(?:auth(?:entication)?[\s_-]+required|no authentication method selected|not authenticated|not logged in|login[\s_-]+required)\b/i.test(
+    message.trim()
+  )
+}
 
 export abstract class LocalConnection implements AgentRuntimeConnection {
   readonly sessionCostScope = 'native-session' as const
@@ -61,10 +75,21 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   }
   protected active = false
   protected closed = false
+  private authFailed = false
+  private readonly accountGeneration: number
   private closing?: Promise<void>
   private completeTurn?: () => void
   private turnDone: Promise<void> = Promise.resolve()
-  protected readonly tools = new Map<string, { part: number; source: LocalSource; name: string; input?: unknown }>()
+  protected readonly tools = new Map<
+    string,
+    {
+      part: number
+      source: LocalSource
+      name: string
+      input?: unknown
+      callProviderMetadata?: SharedV3ProviderMetadata
+    }
+  >()
 
   constructor(
     protected readonly sessionId: string,
@@ -74,6 +99,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     protected readonly headless = false
   ) {
     if (target.kind === 'resume') this.context = target.context
+    this.accountGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(config) ?? 0
   }
 
   abstract send(input: AgentRuntimeUserInput): Promise<void>
@@ -114,7 +140,9 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     if (headless !== this.headless) return 'rebuild'
     const current = agentProviderService.getBinding(this.agentId)
     if (!current?.enabled) return this.active ? 'rebuild' : 'invalid'
-    if (this.closed) return 'rebuild'
+    if (this.closed || this.authFailed) return 'rebuild'
+    const currentGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(this.config) ?? 0
+    if (currentGeneration !== this.accountGeneration) return 'rebuild'
     return localBindingMatches(
       this.target,
       current,
@@ -288,9 +316,15 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     this.endContent()
     this.tools.clear()
     this.activeSource = undefined
+    if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
+    if (error && isLocalAgentAuthenticationError(error)) {
+      this.authFailed = true
+      application.getExisting?.('LocalAgentAuthService')?.recordAuthenticationFailure(this.config)
+    } else if (!error && finishReason !== 'cancelled') {
+      application.getExisting?.('LocalAgentAuthService')?.clearAuthenticationFailure(this.config)
+    }
     if (!publish) return
     if (!error) this.confirmPendingAdmission(admittedProductInput)
-    if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
     if (error) this.events.push({ type: 'error', error })
     else {
       this.events.push({
@@ -299,10 +333,25 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       })
     }
   }
-  protected tool(id: string, name: string, input: unknown, update = false) {
-    if (this.tools.has(id) && !update) return
+  protected tool(
+    id: string,
+    name: string,
+    input: unknown,
+    update = false,
+    callProviderMetadata?: SharedV3ProviderMetadata
+  ) {
+    const previous = this.tools.get(id)
+    if (previous && !update) return
+    const resolvedMeta = callProviderMetadata ?? previous?.callProviderMetadata
     this.publishToolPart(
-      { type: 'dynamic-tool', toolCallId: id, toolName: name, state: 'input-available', input },
+      {
+        type: 'dynamic-tool',
+        toolCallId: id,
+        toolName: name,
+        state: 'input-available',
+        input,
+        ...(resolvedMeta && { callProviderMetadata: resolvedMeta })
+      },
       input
     )
   }
@@ -311,8 +360,31 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const previous = this.tools.get(value.toolCallId)
     const source = previous?.source ?? this.source
     const part = previous?.part ?? source.nextPart++
-    this.tools.set(value.toolCallId, { part, source, name: value.toolName, input: pendingInput })
-    this.editPart({ type: 'put', part, value }, source)
+    const prevCherry =
+      previous?.callProviderMetadata?.cherry && typeof previous.callProviderMetadata.cherry === 'object'
+        ? previous.callProviderMetadata.cherry
+        : undefined
+    const nextCherry =
+      value.callProviderMetadata?.cherry && typeof value.callProviderMetadata.cherry === 'object'
+        ? value.callProviderMetadata.cherry
+        : undefined
+    const resolvedMeta =
+      value.callProviderMetadata || previous?.callProviderMetadata
+        ? {
+            ...previous?.callProviderMetadata,
+            ...value.callProviderMetadata,
+            ...((prevCherry || nextCherry) && { cherry: { ...prevCherry, ...nextCherry } })
+          }
+        : undefined
+    const normalizedValue = resolvedMeta ? { ...value, callProviderMetadata: resolvedMeta } : value
+    this.tools.set(value.toolCallId, {
+      part,
+      source,
+      name: value.toolName,
+      input: pendingInput,
+      ...(resolvedMeta && { callProviderMetadata: resolvedMeta })
+    })
+    this.editPart({ type: 'put', part, value: normalizedValue }, source)
   }
   protected result(id: string, output: unknown, failed = false, resultProviderMetadata?: SharedV3ProviderMetadata) {
     const slot = this.tools.get(id)
@@ -322,6 +394,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       toolName: slot.name,
       toolCallId: id,
       input: slot.input,
+      ...(slot.callProviderMetadata && { callProviderMetadata: slot.callProviderMetadata }),
       resultProviderMetadata
     }
     this.publishToolPart(
@@ -356,13 +429,17 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     } catch {
       throw new RangeError('Invalid elicitation schema')
     }
-    const questions = Object.entries(parsed.data.properties).map(([id, field]) => ({
-      id,
-      question: field.title ?? id,
-      header: field.title ?? id,
-      options: elicitationChoices(field),
-      multiSelect: field.type === 'array'
-    }))
+    const questions = elicitationQuestionSlots(parsed.data).map(({ id, field, otherField }) => {
+      const options = elicitationChoices(field)
+      return {
+        id,
+        question: field.title ?? id,
+        header: field.title ?? id,
+        options,
+        multiSelect: field.type === 'array',
+        ...(options.length > 0 && !otherField && { allowCustomAnswer: false })
+      }
+    })
     const id = toolCallId ?? randomUUID()
     const input = {
       questions: questions.length
@@ -376,7 +453,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     }
     const turn = this.turnAbort.signal
     const signal = AbortSignal.any([turn, requestSignal])
-    const answer = await this.approve(id, 'AskUserQuestion', input, signal)
+    const answer = await this.approve(id, 'AskUserQuestion', input, signal, {
+      canonicalTool: {
+        kind: 'ask_user_question',
+        rawName: 'AskUserQuestion',
+        questions: input.questions,
+        metadata: { elicitation: input.elicitation }
+      }
+    })
     const validated = validator.safeParse(answer.updatedInput?.elicitationContent)
     const action =
       signal.aborted || this.abort.signal.aborted || answer.updatedInput?.elicitationAction === 'cancel'
@@ -401,9 +485,25 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     id: string,
     name: string,
     input: Record<string, unknown>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: {
+      approval?: ToolApprovalPrompt
+      canonicalTool?: CanonicalToolCall
+      providerMetadata?: SharedV3ProviderMetadata
+    }
   ): Promise<DispatchDecision> {
-    this.tool(id, name, input, true)
+    const previousMeta = this.tools.get(id)?.callProviderMetadata ?? options?.providerMetadata
+    const providerMetadata =
+      options?.approval || options?.canonicalTool
+        ? buildCherryProviderMetadata(
+            {
+              ...(options.canonicalTool && { canonicalTool: options.canonicalTool }),
+              ...(options.approval && { approval: options.approval })
+            },
+            previousMeta
+          )
+        : previousMeta
+    this.tool(id, name, input, true, providerMetadata)
     if (this.headless) {
       const denial = this.denyUnattendedRequest()
       this.result(id, denial.reason, true)
@@ -431,7 +531,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       ) {
         this.events.push({
           type: 'tool-approval-request',
-          request: { approvalId, toolCallId: id, toolName: name, input, presentation: 'stream' }
+          request: {
+            approvalId,
+            toolCallId: id,
+            toolName: name,
+            input,
+            presentation: 'stream',
+            ...(providerMetadata && { providerMetadata })
+          }
         })
       }
     })

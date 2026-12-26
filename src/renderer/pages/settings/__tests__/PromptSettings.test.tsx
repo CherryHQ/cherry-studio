@@ -136,9 +136,6 @@ vi.mock('@cherrystudio/ui', () => ({
     variant,
     ...props
   }: ComponentProps<'button'> & { loading?: boolean; size?: string; variant?: string }) => {
-    void loading
-    void size
-    void variant
     return (
       <button type="button" {...props}>
         {children}
@@ -187,7 +184,6 @@ vi.mock('@cherrystudio/ui', () => ({
     variant?: string
     'aria-label'?: string
   }) => {
-    void variant
     return (
       <button type="button" onClick={onSelect} {...props}>
         {children}
@@ -197,6 +193,7 @@ vi.mock('@cherrystudio/ui', () => ({
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   EmojiIcon: ({ emoji }: { emoji: string }) => <span>{emoji}</span>,
   EmptyState: ({ title }: { title: ReactNode }) => <div>{title}</div>,
+  HelpTooltip: MockCherrystudioUI.HelpTooltip,
   Input: (props: ComponentProps<'input'>) => <input {...props} />,
   ReorderableList: ({
     items,

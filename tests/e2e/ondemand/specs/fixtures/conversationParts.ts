@@ -14,21 +14,6 @@ export const catalogueReport = [
 
 export function conversationParts(origin: string, attachment: string, forkSource: string) {
   const data = {
-    'acp-content': {
-      type: 'data-acp-content',
-      data: {
-        content: { type: 'resource', resource: { uri: origin + '/inventory.txt', text: 'Fixture inventory' } },
-        reasoning: false
-      }
-    },
-    'acp-session-message': {
-      type: 'data-acp-session-message',
-      data: {
-        messageId: 'fixture-session-message',
-        recipientTitle: 'Fixture helper',
-        content: [{ type: 'text', text: 'Fixture session message' }]
-      }
-    },
     'agent-plan': {
       type: 'data-agent-plan',
       data: { entries: [{ content: 'Review inventory', priority: 'medium', status: 'completed' }] }
@@ -52,6 +37,16 @@ export function conversationParts(origin: string, attachment: string, forkSource
       data: { event: 'notification', status: 'completed', taskId: 'fixture-task', title: 'Fixture background task' }
     },
     'knowledge-scope': { type: 'data-knowledge-scope', data: { baseIds: [] } },
+    'scheduled-run-report': {
+      type: 'data-scheduled-run-report',
+      data: {
+        taskId: 'fixture-task',
+        taskName: 'Fixture Digest',
+        runId: 'fixture-run',
+        firedAt: '2026-12-14T08:00:00.000Z',
+        report: 'Fixture scheduled run report summary.'
+      }
+    },
     clear: { type: 'data-clear', data: {} },
     code: {
       type: 'data-code',
@@ -217,7 +212,7 @@ export function conversationParts(origin: string, attachment: string, forkSource
     [data.compact, data['compaction-anchor']],
     [data['conversation-reset'], data['agent-session-fork']],
     [data['imported-status'], data.error],
-    [data['agent-task-event'], data['knowledge-scope'], data['agent-plan'], data['acp-content']]
+    [data['agent-task-event'], data['knowledge-scope'], data['scheduled-run-report'], data['agent-plan']]
   ]
   return { history, clear: data.clear, code }
 }

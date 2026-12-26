@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -46,6 +46,7 @@ import {
 } from '@cherrystudio/remote-transport'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -55,15 +56,19 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { fileRefService } from '@data/services/FileRefService'
+import { setMessageProvenanceTx } from '@data/services/importedSessionHistory'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
+import { modelRouterRegistry } from '@main/ai/routing'
 import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
@@ -80,7 +85,7 @@ import type { FileManagerDeps } from '@main/services/file/internal/deps'
 import { createInternal } from '@main/services/file/internal/entry/create'
 import { LOCAL_AGENT_PRESETS, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
@@ -89,11 +94,15 @@ import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } 
 import { COALESCE_WINDOW_MS, RemoteAgentHub } from '../agentJournal'
 import { inputDigest, sha256, sliceContent, toMessageModel } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
+import { buildLocalAgentAvatarAssets } from '../localAgentAvatarAssets'
+import * as localAgentAvatars from '../localAgentAvatars'
 import { clearLocalAgentModelCache, localNativeProviderId, supportsLocalAgentGatewayModels } from '../localAgentModels'
 import { RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
 import { RemotePairing } from '../RemotePairing'
 import { RemoteTokens } from '../RemoteTokens'
+
+vi.mock('../localAgentAvatars', { spy: true })
 
 const fake = vi.hoisted(() => {
   const streams = new Map<string, StreamListener[]>()
@@ -145,6 +154,7 @@ const fake = vi.hoisted(() => {
       assertSessionWritable() {},
       async prepareBranch() {},
       isSlashCommandPending: () => false,
+      getSessionBusyState: () => ({ busy: false }),
       isSessionBusy: () => false,
       isSessionBusyForArchive: () => false,
       respondToolApproval: vi.fn((): AiToolApprovalRespondResponse => ({ ok: true })),
@@ -272,7 +282,7 @@ describe('remote agent access', () => {
   const notifications: unknown[] = []
   let connection: RemoteConnection
   let sessionId: string
-  let hello: { agentInteractionFormsVersion?: number }
+  let hello: { agentInteractionFormsVersion?: number; agentAvatarsVersion?: number }
 
   const call = async (method: string, params: unknown): Promise<any> => {
     const response = (await connection.rpc.receive(
@@ -414,6 +424,86 @@ describe('remote agent access', () => {
     await call('connection.authenticate', { deviceId: device.id })
   })
 
+  it('counts all persisted user turns on the selected path on the first messages page', async () => {
+    const firstPage = async (partsMode?: 'paged'): Promise<AgentResult<'agent.messages.list'>> => {
+      const { session } = await call('agent.sessions.get', { sessionId })
+      return call('agent.messages.list', {
+        sessionId,
+        historyRevision: session.historyRevision,
+        limit: 1,
+        ...(partsMode && { partsMode })
+      })
+    }
+    expect(await firstPage()).toEqual({ items: [], nextCursor: null, userTurnCount: 0 })
+
+    const save = (role: 'user' | 'assistant', parentId?: string, stageFollowup?: true) =>
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        parentId,
+        stageFollowup,
+        message: { role, status: 'success', data: { parts: [{ type: 'text', text: role }] } }
+      })
+    const prefix = save('user')
+    save('assistant')
+    save('user')
+    save('assistant')
+    save('user')
+    const answer = save('assistant')
+    const sibling = save('user', prefix.id)
+    const staged = save('user', answer.id, true)
+    expect(agentSessionMessageService.stagedFollowups(sessionId)).toMatchObject([{ messageId: staged.id }])
+
+    const page = await firstPage('paged')
+    expect(page).toMatchObject({
+      items: [{ messageId: answer.id, role: 'assistant', partsMode: 'paged' }],
+      nextCursor: expect.any(String),
+      userTurnCount: 3
+    })
+    const { session } = await call('agent.sessions.get', { sessionId })
+    const next = await call('agent.messages.list', {
+      sessionId,
+      historyRevision: session.historyRevision,
+      cursor: page.nextCursor,
+      limit: 1
+    })
+    expect(next.items).toMatchObject([{ role: 'user' }])
+    expect(next).not.toHaveProperty('userTurnCount')
+
+    agentSessionMessageService.selectBranch(sessionId, sibling.id)
+    expect(await firstPage()).toMatchObject({ items: [{ messageId: sibling.id, role: 'user' }], userTurnCount: 2 })
+  })
+
+  it('excludes retained Codex setup rows stored as user from first-page userTurnCount', async () => {
+    const setup = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: '# AGENTS.md instructions\n\n<INSTRUCTIONS>Notes</INSTRUCTIONS>' }] }
+      }
+    })
+    const prompt = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Real prompt' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => {
+      setMessageProvenanceTx(tx, sessionId, setup.id, { source: 'codex', sourceOrder: 1, isSetup: true })
+      setMessageProvenanceTx(tx, sessionId, prompt.id, { source: 'codex', sourceOrder: 2 })
+    })
+
+    const { session } = await call('agent.sessions.get', { sessionId })
+    const page = await call('agent.messages.list', {
+      sessionId,
+      historyRevision: session.historyRevision,
+      limit: 10
+    })
+    expect(page.items.map((item) => ({ messageId: item.messageId, role: item.role }))).toEqual([
+      { messageId: prompt.id, role: 'user' },
+      { messageId: setup.id, role: 'system' }
+    ])
+    expect(page.userTurnCount).toBe(1)
+  })
+
   it.each([0, 2])('reads tasks and results with timeoutMinutes=%i', async (timeoutMinutes) => {
     const prompt = '任务内容'.repeat(2000)
     const task = jobScheduleService.create({
@@ -423,7 +513,7 @@ describe('remote agent access', () => {
       jobInputTemplate: { agentId: 'agent-1', prompt, timeoutMinutes, workspace: { type: 'system' } },
       catchUpPolicy: { kind: 'skip-missed' }
     })
-    dbh.db.update(agentSessionTable).set({ taskId: task.id }).where(eq(agentSessionTable.id, sessionId)).run()
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, sessionId))
     const messageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -445,11 +535,13 @@ describe('remote agent access', () => {
         scheduledAt: 1000,
         startedAt: 2000,
         finishedAt: 3000,
-        input: { secret: 'private input' },
+        input: { agentId: 'agent-1', secret: 'private input' },
         metadata: { sessionId },
         output: { kind: 'executed', result: 'Report ready' }
       })
       .run()
+    dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
+    dbh.db.update(agentTaskRunTable).set({ summary: 'Report ready' }).where(eq(agentTaskRunTable.id, 'task-run')).run()
     expect(await call('agent.tasks.list', {})).toMatchObject({ items: [{ taskId: task.id }], nextCursor: null })
     const detail = await call('agent.tasks.get', { taskId: task.id })
     expect(detail.task).toMatchObject({
@@ -490,8 +582,9 @@ describe('remote agent access', () => {
       name: 'Unrelated',
       workspace: { type: 'system' }
     })
+    // Run history outlives Job cleanup.
     dbh.db.delete(jobTable).where(eq(jobTable.id, 'task-run')).run()
-    expect(await call('agent.tasks.runs.list', { taskId: task.id })).toEqual({ items: [], nextCursor: null })
+    expect(await call('agent.tasks.runs.list', { taskId: task.id })).toEqual(runs)
     const history = await call('agent.sessions.list', { taskId: task.id, agentId: 'agent-1', limit: 1 })
     expect(history.items.map((item: { sessionId: string }) => item.sessionId)).toEqual([sessionId])
     expect(
@@ -501,7 +594,12 @@ describe('remote agent access', () => {
       })
     ).toMatchObject({ items: [{ messageId }] })
     expect(await call('agent.sessions.list', { taskId: 'missing' })).toEqual({ items: [], nextCursor: null })
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((item) => item.id)).toEqual([ordinary.id])
+    expect(
+      agentSessionService
+        .listByCursor({})
+        .items.map((item) => item.id)
+        .sort()
+    ).toEqual([ordinary.id, sessionId].sort())
     await expect(call('agent.tasks.list', { statuses: [] })).rejects.toMatchObject({ code: -32602 })
     await expect(call('agent.tasks.get', { taskId: 'missing' })).rejects.toMatchObject({
       data: { reason: 'NOT_FOUND' }
@@ -544,11 +642,12 @@ describe('remote agent access', () => {
           scheduledAt: 1000,
           finishedAt: 2000,
           createdAt: 1000,
-          input: {},
+          input: { agentId: 'agent-1' },
           metadata: { sessionId },
           output: { kind: 'executed' }
         })
         .run()
+    dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
     const messageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -1533,7 +1632,7 @@ describe('remote agent access', () => {
   })
 
   it('rolls back a created session when its receipt cannot commit', async () => {
-    const before = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
+    const before = agentSessionService.listByCursor({}).items.map((session) => session.id)
     const settle = vi.spyOn(remoteCommandService, 'settle').mockImplementationOnce(() => {
       throw new Error('Disk failure')
     })
@@ -1544,7 +1643,7 @@ describe('remote agent access', () => {
         workspace: { kind: 'system' }
       })
       expect(receipt.status).toBe('interrupted')
-      expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)).toEqual(before)
+      expect(agentSessionService.listByCursor({}).items.map((session) => session.id)).toEqual(before)
     } finally {
       settle.mockRestore()
     }
@@ -1768,6 +1867,105 @@ describe('remote agent access', () => {
     await finish(messageId, [{ type: 'text', text: 'done' }])
     const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'input-approval' })
     expect(interaction).toMatchObject({ status: 'approved', input: { text: '{"path":"preserved.txt"}' } })
+  })
+
+  it('preserves canonical external tool summary when a live approval becomes approved, denied, or expired', async () => {
+    const { session } = await call('agent.sessions.get', { sessionId })
+    await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      text: 'run commands',
+      expectedIdleRevision: session.idleRevision
+    })
+    const journal = hub.journal(sessionId)
+    const messageId = randomUUID()
+    const canonicalMeta = (title: string) => ({
+      cherry: {
+        transport: 'acp',
+        canonicalTool: {
+          kind: 'shell',
+          rawName: 'run_command',
+          title,
+          command: 'pwd'
+        }
+      }
+    })
+
+    emit({ type: 'start' }, messageId)
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-approve',
+        toolName: 'run_command',
+        input: { command: 'pwd' },
+        providerMetadata: canonicalMeta('Run pwd')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-approved', toolCallId: 'call-approve' }, messageId)
+    expect(journal.projection.interactions['approval-approved']).toMatchObject({
+      status: 'pending',
+      summary: 'ACP: Run pwd'
+    })
+    emit({ type: 'tool-output-available', toolCallId: 'call-approve', output: 'ok' }, messageId)
+    expect(journal.projection.interactions['approval-approved']).toMatchObject({
+      status: 'approved',
+      summary: 'ACP: Run pwd'
+    })
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-deny',
+        toolName: 'run_command',
+        input: { command: 'rm a' },
+        providerMetadata: canonicalMeta('Delete file')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-denied', toolCallId: 'call-deny' }, messageId)
+    emit({ type: 'tool-output-denied', toolCallId: 'call-deny' }, messageId)
+    expect(journal.projection.interactions['approval-denied']).toMatchObject({
+      status: 'denied',
+      summary: 'ACP: Delete file'
+    })
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-expire',
+        toolName: 'run_command',
+        input: { command: 'deploy' },
+        providerMetadata: canonicalMeta('Deploy app')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-expired', toolCallId: 'call-expire' }, messageId)
+    await finish(messageId, [{ type: 'text', text: 'done' }])
+
+    expect(journal.projection.interactions['approval-expired']).toMatchObject({
+      status: 'expired',
+      summary: 'ACP: Deploy app'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-approved' })).interaction
+    ).toMatchObject({
+      status: 'approved',
+      summary: 'ACP: Run pwd'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-denied' })).interaction
+    ).toMatchObject({
+      status: 'denied',
+      summary: 'ACP: Delete file'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-expired' })).interaction
+    ).toMatchObject({
+      status: 'expired',
+      summary: 'ACP: Deploy app'
+    })
   })
 
   it('requires complete answers for the current question and replays its receipt without dispatching twice', async () => {
@@ -2107,6 +2305,11 @@ describe('remote agent access', () => {
   )
 
   it('refuses agent methods to a device paired without the agent capability', async () => {
+    const avatar = await localAgentAvatars.resolveRemoteAgentAvatar({ type: 'local' })
+    expect(avatar).toBeDefined()
+    const digest = avatar!.lightDigest
+    expect(await call('agent.avatars.read', { digest })).toMatchObject({ digest })
+
     const { device } = apiGatewayPairedDeviceService.approveRemote({
       name: 'Config only',
       platform: 'ios',
@@ -2125,12 +2328,17 @@ describe('remote agent access', () => {
       { jsonrpc: '2.0', id: 1, method: 'connection.hello', params: { protocolVersions: [1] } },
       undefined
     )
-    await other.rpc.receive(
-      { jsonrpc: '2.0', id: 2, method: 'connection.authenticate', params: { deviceId: device.id } },
-      undefined
-    )
+    expect(
+      await other.rpc.receive(
+        { jsonrpc: '2.0', id: 2, method: 'connection.authenticate', params: { deviceId: device.id } },
+        undefined
+      )
+    ).toMatchObject({ result: { deviceId: device.id } })
     expect(
       await other.rpc.receive({ jsonrpc: '2.0', id: 3, method: 'agent.sessions.list', params: {} }, undefined)
+    ).toMatchObject({ error: { data: { reason: 'FORBIDDEN' } } })
+    expect(
+      await other.rpc.receive({ jsonrpc: '2.0', id: 4, method: 'agent.avatars.read', params: { digest } }, undefined)
     ).toMatchObject({ error: { data: { reason: 'FORBIDDEN' } } })
     for (const [method, params] of taskRequests)
       expect(await other.rpc.receive({ jsonrpc: '2.0', id: randomUUID(), method, params }, undefined)).toMatchObject({
@@ -2304,6 +2512,308 @@ describe('remote agent access', () => {
     expect(journal.firstRetainedSeq).toBe(Number(journal.cursor.seq) + 1)
     expect(journal.pins.size).toBe(0)
     expect(journal.replayBytes).toBe(0)
+  })
+
+  it('projects inline data-URL ACP image files as readable file parts live and persisted while skipping hidden retracted parts', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const imagePart = {
+      type: 'file' as const,
+      mediaType: 'image/png',
+      url: `data:image/png;base64,${pngBytes.toString('base64')}`
+    }
+    const hiddenFile = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as CherryMessagePart
+    const hiddenText = {
+      type: 'text' as const,
+      text: '',
+      state: 'done' as const,
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as CherryMessagePart
+
+    for (const listener of fake.streams.get(`agent-session:${sessionId}`) ?? []) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', parts: [imagePart, hiddenFile, hiddenText] },
+        'messages'
+      )
+    }
+
+    const liveParts = Object.values(journal.projection.parts)
+    expect(liveParts).toHaveLength(1)
+    const liveFile = liveParts[0]
+    if (liveFile.kind !== 'file') throw new Error(`Expected live kind file, got ${liveFile.kind}`)
+    expect(liveFile.name).toBe('image.png')
+    expect(liveFile.ref).toMatchObject({
+      mediaType: 'image/png',
+      byteLength: String(pngBytes.byteLength),
+      sha256: sha256(pngBytes)
+    })
+
+    const liveRead = await call('agent.content.read', {
+      sessionId,
+      contentId: liveFile.ref.contentId,
+      revision: liveFile.ref.revision,
+      offset: '0',
+      maxBytes: 24_576
+    })
+    expect(Buffer.from(liveRead.dataBase64, 'base64')).toEqual(pngBytes)
+
+    await finish(answerId, [imagePart, hiddenFile, hiddenText])
+    const { session: current } = await call('agent.sessions.get', { sessionId })
+    const history = await call('agent.messages.list', { sessionId, historyRevision: current.historyRevision })
+    const saved = history.items.find((item: { messageId: string }) => item.messageId === answerId)
+    expect(saved).toBeDefined()
+    const listed = await call('agent.parts.list', {
+      sessionId,
+      messageId: saved.messageId,
+      messageRevision: saved.revision
+    })
+    expect(listed.items).toHaveLength(1)
+    const persistedFile = listed.items[0]
+    expect(persistedFile).toMatchObject({
+      kind: 'file',
+      name: 'image.png',
+      ref: {
+        mediaType: 'image/png',
+        byteLength: String(pngBytes.byteLength),
+        sha256: sha256(pngBytes)
+      }
+    })
+    const persistedRead = await call('agent.content.read', {
+      sessionId,
+      contentId: persistedFile.ref.contentId,
+      revision: persistedFile.ref.revision,
+      offset: '0',
+      maxBytes: 24_576
+    })
+    expect(Buffer.from(persistedRead.dataBase64, 'base64')).toEqual(pngBytes)
+  })
+
+  it('projects persisted entry-only managed file parts without a URL while skipping hidden retired slots', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'remote-entry-only-'))
+    const prevGetPhysicalPath = fake.files.getPhysicalPath.getMockImplementation()
+    try {
+      const entryId = randomUUID()
+      const filePath = path.join(dir, 'notes.md')
+      const bytes = Buffer.from('# Persisted managed attachment\n')
+      await writeFile(filePath, bytes)
+      fake.files.getPhysicalPath.mockImplementation((id) => (id === entryId ? filePath : ''))
+
+      const msgId = randomUUID()
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: msgId,
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              {
+                type: 'file',
+                mediaType: 'text/markdown',
+                filename: 'notes.md',
+                url: '',
+                providerMetadata: { cherry: { fileEntryId: entryId } }
+              },
+              {
+                type: 'file',
+                mediaType: 'application/octet-stream',
+                url: '',
+                providerMetadata: { cherry: { hidden: true } }
+              }
+            ] as CherryMessagePart[]
+          }
+        }
+      })
+
+      const { session: current } = await call('agent.sessions.get', { sessionId })
+      const history = await call('agent.messages.list', { sessionId, historyRevision: current.historyRevision })
+      const saved = history.items.find((item: { messageId: string }) => item.messageId === msgId)
+      expect(saved).toBeDefined()
+      const listed = await call('agent.parts.list', {
+        sessionId,
+        messageId: msgId,
+        messageRevision: saved.revision
+      })
+      expect(listed.items).toHaveLength(1)
+      const projectedFile = listed.items[0]
+      expect(projectedFile).toMatchObject({
+        kind: 'file',
+        name: 'notes.md',
+        ref: {
+          mediaType: 'text/markdown',
+          byteLength: String(bytes.byteLength),
+          sha256: sha256(bytes)
+        }
+      })
+      const read = await call('agent.content.read', {
+        sessionId,
+        contentId: projectedFile.ref.contentId,
+        revision: projectedFile.ref.revision,
+        offset: '0',
+        maxBytes: 24_576
+      })
+      expect(Buffer.from(read.dataBase64, 'base64')).toEqual(bytes)
+    } finally {
+      fake.files.getPhysicalPath.mockImplementation(prevGetPhysicalPath ?? (() => ''))
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('emits part.removed and clears slot mapping when live ACP part-put retires an image slot before turn completion', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const textPart = { type: 'text' as const, text: 'Keep me', state: 'done' as const }
+    const imagePart = {
+      type: 'file' as const,
+      mediaType: 'image/png',
+      url: `data:image/png;base64,${pngBytes.toString('base64')}`
+    }
+    const hiddenRetiredSlot = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as Extract<CherryMessagePart, { type: 'file' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', partIds: ['slot-text', 'slot-img'], parts: [textPart, imagePart] },
+        'messages'
+      )
+    }
+
+    const checkpoint = journal.capture()
+    const baseline = installAgentCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    if (!baseline.ok) throw new Error(baseline.reason)
+    expect(baseline.projection.messages[answerId].partIds).toHaveLength(2)
+
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-img',
+        part: hiddenRetiredSlot
+      })
+    }
+
+    const events = journal.eventsAfter(Number(baseline.cursor.seq), Infinity)
+    expect(events.some((event) => event.kind === 'part.removed')).toBe(true)
+
+    const batch: AgentEventBatch = { subscriptionId: 'test', sessionId, streamEpoch: journal.epoch, events }
+    const applied = applyAgentEvents(baseline.projection, batch, {}, integrity)
+    if (!applied.ok) throw new Error(applied.reason)
+    expect(applied.projection.messages[answerId].partIds).toHaveLength(1)
+    expect(applied.projection.parts[applied.projection.messages[answerId].partIds[0]]).toMatchObject({
+      kind: 'text',
+      content: { text: 'Keep me' }
+    })
+  })
+
+  it('emits part.removed immediately when late-join snapshot has trailing hidden slot aliasing text part and live part-put withdraws text slot', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const textPart = { type: 'text' as const, text: 'Transient reply', state: 'done' as const }
+    const hiddenSlot = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as Extract<CherryMessagePart, { type: 'file' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', partIds: ['slot-text', 'slot-img'], parts: [textPart, hiddenSlot] },
+        'messages'
+      )
+    }
+
+    const checkpoint = journal.capture()
+    const baseline = installAgentCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    if (!baseline.ok) throw new Error(baseline.reason)
+    expect(baseline.projection.messages[answerId].partIds).toHaveLength(1)
+
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-text',
+        part: hiddenSlot
+      })
+    }
+
+    const events = journal.eventsAfter(Number(baseline.cursor.seq), Infinity)
+    expect(events.some((event) => event.kind === 'part.removed')).toBe(true)
+
+    const batch: AgentEventBatch = { subscriptionId: 'test', sessionId, streamEpoch: journal.epoch, events }
+    const applied = applyAgentEvents(baseline.projection, batch, {}, integrity)
+    if (!applied.ok) throw new Error(applied.reason)
+    expect(applied.projection.messages[answerId].partIds).toHaveLength(0)
+  })
+
+  it('updates streamed terminal part-put without scanning unrelated projectedPartIds entries', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const toolPart = (stdout: string) =>
+      ({
+        type: 'dynamic-tool',
+        toolCallId: 'term-1',
+        toolName: 'Bash',
+        state: 'output-available',
+        input: { command: 'echo ok' },
+        output: stdout,
+        callProviderMetadata: {
+          cherry: {
+            tool: {
+              version: 1,
+              kind: 'core',
+              toolKey: 'bash',
+              input: { command: 'echo ok' },
+              output: { stdout }
+            }
+          }
+        }
+      }) as unknown as Extract<CherryMessagePart, { type: 'dynamic-tool' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-term',
+        part: toolPart('line-1\n')
+      })
+      const ids = (listener as unknown as { projectedPartIds: Map<string, string> }).projectedPartIds
+      for (let i = 0; i < 10_000; i++) ids.set(`other:part:${i}`, `other:view:${i}`)
+      const entriesSpy = vi.spyOn(ids, 'entries')
+      const valuesSpy = vi.spyOn(ids, 'values')
+      const keysSpy = vi.spyOn(ids, 'keys')
+      const iterSpy = vi.spyOn(ids, Symbol.iterator)
+
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-term',
+        part: toolPart('line-1\nline-2\n')
+      })
+
+      expect(entriesSpy).not.toHaveBeenCalled()
+      expect(valuesSpy).not.toHaveBeenCalled()
+      expect(keysSpy).not.toHaveBeenCalled()
+      expect(iterSpy).not.toHaveBeenCalled()
+    }
   })
 
   it('projects replacement views in order and replays removals without reviving old content', async () => {
@@ -2673,7 +3183,13 @@ describe('remote agent access', () => {
       messageId: assistantId
     })
     const interaction = projection.interactions['approval-1']
-    expect(interaction).toMatchObject({ status: 'pending', executionId: receipt.executionId, toolCallId: 'call-1' })
+    expect(interaction).toMatchObject({
+      status: 'pending',
+      executionId: receipt.executionId,
+      toolCallId: 'call-1',
+      // the title stays a short operation label; raw arguments live only in the input resource
+      summary: 'read'
+    })
     expect(
       (await call('agent.interactions.get', { sessionId, interactionId: 'approval-1' })).interaction.input
     ).toEqual({ text: '{"path":"a.txt"}' })
@@ -2733,6 +3249,8 @@ describe('remote agent access', () => {
       interactionId: 'approval-1',
       status: 'approved',
       executionId: assistantId,
+      // the title stays a short operation label; raw arguments live only in the input resource
+      summary: 'read',
       input: { text: '{"path":"a.txt"}' }
     })
     expect((await call('agent.interactions.get', { sessionId, interactionId: 'approval-1' })).interaction).toEqual(
@@ -2989,6 +3507,145 @@ describe('remote agent access', () => {
       })
     }
 
+    async function withPackagedAvatarCatalog(
+      run: (assetDir: string, bundle: Awaited<ReturnType<typeof buildLocalAgentAvatarAssets>>) => Promise<void>
+    ) {
+      const bundle = await buildLocalAgentAvatarAssets(application.getPath('feature.agents.local_avatar_sources'))
+      const assetDir = await mkdtemp(path.join(tmpdir(), 'remote-agent-rpc-avatars-'))
+      const pathMock = vi.mocked(application.getPath)
+      const getPath = pathMock.getMockImplementation()!
+      pathMock.mockImplementation((key, filename) => {
+        return key === 'feature.agents.remote_avatar_assets'
+          ? path.join(assetDir, filename ?? '')
+          : getPath(key, filename)
+      })
+      try {
+        // Each packaged fixture needs a fresh copy of the real in-memory catalog.
+        vi.resetModules()
+        const catalog = await vi.importActual<typeof localAgentAvatars>('../localAgentAvatars')
+        vi.mocked(localAgentAvatars.resolveRemoteAgentAvatar).mockImplementation(catalog.resolveRemoteAgentAvatar)
+        vi.mocked(localAgentAvatars.readRemoteAgentAvatar).mockImplementation(catalog.readRemoteAgentAvatar)
+        await run(assetDir, bundle)
+      } finally {
+        vi.mocked(localAgentAvatars.resolveRemoteAgentAvatar).mockReset()
+        vi.mocked(localAgentAvatars.readRemoteAgentAvatar).mockReset()
+        pathMock.mockImplementation(getPath)
+        await rm(assetDir, { recursive: true, force: true })
+      }
+    }
+
+    it('lists avatar descriptors and limits a corrupt packaged asset to NOT_FOUND for its own digest', async () => {
+      seedLocalAgent('codex', 'Codex', { presetId: 'codex' })
+      seedLocalAgent('qwen', 'Qwen', { presetId: 'qwen' })
+      await withPackagedAvatarCatalog(async (assetDir, { manifest, assets }) => {
+        const badDigest = manifest.presets.codex.lightDigest
+        const goodDigest = manifest.presets.qwen.lightDigest
+        const goodBytes = assets.get(goodDigest)!
+        const codex = { mediaType: 'image/webp', lightDigest: badDigest }
+        const qwen = { mediaType: 'image/webp', lightDigest: goodDigest }
+        await Promise.all([
+          writeFile(path.join(assetDir, 'manifest.json'), JSON.stringify({ fallback: qwen, presets: { codex, qwen } })),
+          writeFile(path.join(assetDir, `${badDigest}.webp`), goodBytes),
+          writeFile(path.join(assetDir, `${goodDigest}.webp`), goodBytes)
+        ])
+        const listed: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {})
+        const byId = new Map(listed.items.map((item) => [item.agentId, item]))
+        expect(byId.get('codex')).toMatchObject({ emoji: '🤖', avatar: { lightDigest: badDigest } })
+        expect(byId.get('qwen')).toMatchObject({ emoji: '🤖', avatar: { lightDigest: goodDigest } })
+        await expect(call('agent.avatars.read', { digest: badDigest })).rejects.toMatchObject({
+          data: { reason: 'NOT_FOUND' }
+        })
+        expect(await call('agent.avatars.read', { digest: goodDigest })).toMatchObject({
+          digest: goodDigest,
+          dataBase64: goodBytes.toString('base64')
+        })
+      })
+    })
+
+    it('preserves emoji and pagination while the packaged manifest is corrupt, and retries after repair', async () => {
+      seedLocalAgent('codex', 'Codex', { presetId: 'codex' })
+      await withPackagedAvatarCatalog(async (assetDir, { manifest }) => {
+        const manifestPath = path.join(assetDir, 'manifest.json')
+        await writeFile(manifestPath, '{broken')
+        const first: AgentResult<'agent.agents.list'> = await call('agent.agents.list', { limit: 1 })
+        expect(first.items).toHaveLength(1)
+        expect(first.nextCursor).toEqual(expect.any(String))
+        const second: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {
+          limit: 1,
+          cursor: first.nextCursor
+        })
+        expect(second.items).toHaveLength(1)
+        expect(second.nextCursor).toBeNull()
+        const byId = new Map([...first.items, ...second.items].map((item) => [item.agentId, item]))
+        expect(byId.get('agent-1')).toMatchObject({ emoji: '🧑🏽‍💻' })
+        expect(byId.get('codex')).toMatchObject({ emoji: '🤖' })
+        expect(byId.get('codex')).not.toHaveProperty('avatar')
+
+        await writeFile(manifestPath, JSON.stringify(manifest))
+        const recovered: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {})
+        expect(recovered.items.find((item) => item.agentId === 'codex')).toMatchObject({
+          avatar: manifest.presets.codex
+        })
+      })
+    })
+
+    it('advertises and serves Local Agent avatars under the Agent grant', async () => {
+      expect(hello.agentAvatarsVersion).toBe(1)
+      for (const presetId of ['codex', 'devin', 'qoder']) {
+        seedLocalAgent(presetId, presetId, { presetId })
+      }
+      const listed: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {})
+      const byId = new Map(listed.items.map((item) => [item.agentId, item]))
+      expect(byId.get('agent-1')).toMatchObject({ emoji: '🧑🏽‍💻' })
+      expect(byId.get('agent-1')).not.toHaveProperty('avatar')
+      const digests = new Set<string>()
+      for (const id of ['codex', 'devin', 'qoder']) {
+        expect(byId.get(id)).toMatchObject({
+          emoji: '🤖',
+          avatar: { mediaType: 'image/webp', lightDigest: expect.any(String) }
+        })
+        const digest = byId.get(id)!.avatar!.lightDigest
+        digests.add(digest)
+        const image: AgentResult<'agent.avatars.read'> = await call('agent.avatars.read', { digest })
+        const bytes = Buffer.from(image.dataBase64, 'base64')
+        expect(image).toMatchObject({ digest, mediaType: 'image/webp', byteLength: bytes.length })
+        expect(bytes.toString('ascii', 8, 12)).toBe('WEBP')
+        expect(createHash('sha256').update(bytes).digest('hex')).toBe(digest)
+      }
+      expect(digests.size).toBe(3)
+      await expect(call('agent.avatars.read', { digest: '0'.repeat(64) })).rejects.toMatchObject({
+        data: { reason: 'NOT_FOUND' }
+      })
+
+      const unauthenticated = new RemoteConnection(
+        makeChannel('unpaired-phone', []),
+        new RemotePairing(),
+        new RemoteTokens(),
+        () => {},
+        hub,
+        async () => ({ desktopIdentity: 'desktop', endpoints: [] })
+      )
+      try {
+        await unauthenticated.rpc.receive(
+          { jsonrpc: '2.0', id: 'hello', method: 'connection.hello', params: { protocolVersions: [1] } },
+          undefined
+        )
+        expect(
+          await unauthenticated.rpc.receive(
+            {
+              jsonrpc: '2.0',
+              id: 'read',
+              method: 'agent.avatars.read',
+              params: { digest: byId.get('codex')!.avatar!.lightDigest }
+            },
+            undefined
+          )
+        ).toMatchObject({ error: { data: { reason: 'UNAUTHENTICATED' } } })
+      } finally {
+        unauthenticated.dispose()
+      }
+    })
+
     function seedGatewayProvider(
       providerId: string,
       name: string,
@@ -3186,6 +3843,40 @@ describe('remote agent access', () => {
           res.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
         ).toEqual([[localNativeProviderId(binding.providerId), expectedModelId]])
       }
+    })
+
+    it('keeps Cherry Cloud Auto out of Local Agent gateway choices', async () => {
+      seedLocalAgent('local-claude-auto', 'Claude Code', { presetId: 'claude' })
+      seedGatewayProvider(CHERRY_CLOUD_PROVIDER_ID, 'Cherry Cloud')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro', 'Cloud Pro')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'auto', 'Default')
+      fake.cloud.receipt = {
+        models: {
+          freshness: 'fresh',
+          observedRevision: 1,
+          value: {
+            availableModelIds: {
+              agent: [`${CHERRY_CLOUD_PROVIDER_ID}::cloud-pro`, CHERRY_CLOUD_AUTO_MODEL_ID],
+              general: []
+            },
+            quotaExhaustedModelIds: []
+          }
+        }
+      }
+      fake.listLocalAgentModels.mockResolvedValue({ models: [] })
+      modelRouterRegistry.clearForTest()
+      modelRouterRegistry.register({
+        modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+        agentConversationId: (sessionId: string) => sessionId,
+        route: async () => {
+          throw new Error('unused')
+        }
+      })
+
+      const list = await call('agent.models.list', { agentId: 'local-claude-auto' })
+      expect(
+        list.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
+      ).toEqual([[CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro']])
     })
 
     it('suppresses ACP current-only or empty native catalogs and isolates DSH synthetic gateway routes', async () => {

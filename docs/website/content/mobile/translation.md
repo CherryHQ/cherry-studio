@@ -23,10 +23,6 @@ icon: languages
 
 只翻译完成且成功的回答正文和其中的代码内容，不包含思考过程、工具结果或错误消息。远程电脑会话当前没有消息翻译入口。
 
-<div data-mobile-gallery="single">
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/reply-translate.webp"><img src="../assets/mobile/zh/reply-translate.webp" alt="点击回复下方的翻译按钮并选择语言，译文显示在原文下方"></a><figcaption><p><strong>iPhone 操作演示</strong> · 点击回复下方的翻译按钮并选择语言，译文显示在原文下方</p></figcaption></figure>
-</div>
-
 ## 分享时包含译文
 
 先展开希望分享的译文并选好语言，再从**原消息的分享入口**进入消息选择与预览。选中原消息后，图片、HTML 和 Markdown 导出会附带进入分享时展开的译文。

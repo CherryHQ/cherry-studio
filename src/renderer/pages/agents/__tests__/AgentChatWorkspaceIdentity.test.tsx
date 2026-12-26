@@ -1,6 +1,7 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactNode } from 'react'
 import { SWRConfig } from 'swr'
@@ -23,18 +24,36 @@ const defaultQuery = mockUseQuery.getMockImplementation()!
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
-  default: ({ topBar }: { topBar?: ReactNode }) => <header>{topBar}</header>
+  default: ({ topBar, topBarCenter, center }: { topBar?: ReactNode; topBarCenter?: ReactNode; center?: ReactNode }) => (
+    <>
+      <header>
+        {topBar}
+        {topBarCenter}
+      </header>
+      <main>{center}</main>
+    </>
+  )
+}))
+
+vi.mock('../AgentChatMain', () => ({
+  default: () => null
+}))
+
+vi.mock('../AgentComposerSlot', () => ({
+  default: ({ aboveControls }: { aboveControls?: ReactNode }) => <>{aboveControls}</>
 }))
 
 vi.mock('../components/AgentRightPane', () => ({
   AgentRightPane: {
     Scope: ({ children }: PropsWithChildren) => <>{children}</>,
-    DetailsLayout: ({ children }: PropsWithChildren) => <>{children}</>,
     Viewport: () => null,
+    BottomViewport: () => null,
     Shortcuts: () => null
   },
+  AgentComposerStatusCapsule: () => null,
   AgentTaskProgressCapsule: () => null,
-  useOptionalAgentRightPaneActions: () => undefined
+  useOptionalAgentRightPaneActions: () => undefined,
+  useOptionalAgentWorkbench: () => null
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
@@ -93,6 +112,7 @@ const bootstrap: AgentConversationBootstrap = {
     agent: {
       id: 'agent-1',
       name: 'My agent',
+      avatarSrc: 'file:///avatars/agent.webp',
       type: 'claude-code',
       model: null,
       modelName: null,
@@ -117,13 +137,14 @@ function renderConversation(onSessionWorkspaceChange: (workspaceId: string | nul
   )
 }
 
-describe('AgentChat top-bar workspace identity', () => {
+describe('AgentChat top-bar controls', () => {
   beforeEach(async () => {
     HTMLElement.prototype.scrollIntoView = () => {}
     history.messages = []
     history.refresh.mockReset()
     MockUseCacheUtils.resetMocks()
     MockUseDataApiUtils.resetMocks()
+    MockUsePreferenceUtils.resetMocks()
     mockUseQuery.mockImplementation((path, options) => {
       const result = defaultQuery(path, options)
       return path === '/agent-workspaces' ? { ...result, data: [workspace, nextWorkspace] } : result
@@ -133,13 +154,51 @@ describe('AgentChat top-bar workspace identity', () => {
     vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
       ok: true,
       data:
-        route === 'computer_use.get_approvals'
+        route === 'computer_use.get_approvals' || route === 'agent.workspace.environment.list_provisioners'
           ? []
-          : { pathKind: 'directory', targets: [{ id: 'file_manager', kind: 'file_manager' }] }
+          : route === 'agent.workspace.environment.list_by_workspace'
+            ? { workspacePath: workspace.path, environments: [] }
+            : { pathKind: 'directory', targets: [{ id: 'file_manager', kind: 'file_manager' }] }
     }))
   })
 
-  it('keeps the folder and workspace name in the non-empty conversation top bar as a directory opener', async () => {
+  it('hides the workspace and restores the agent switcher when the agent list collapses', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
+    const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
+    const bar = within(screen.getByRole('banner'))
+    expect(bar.queryByText('My agent')).not.toBeInTheDocument()
+    expect(bar.queryByRole('button', { name: 'Select Model' })).not.toBeInTheDocument()
+    expect(bar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)
+    const switcher = bar.getByRole('button', { name: 'My agent' })
+    expect(switcher.querySelector('img')).toHaveAttribute('src', bootstrap.resources.agent?.avatarSrc)
+    expect(switcher).toHaveAttribute('aria-haspopup', 'dialog')
+  })
+
+  it.each(['time', 'workdir'])('keeps the agent button beside an open %s list', (mode) => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', mode)
+    render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
+    expect(screen.getByRole('button', { name: 'My agent' })).toBeEnabled()
+  })
+
+  it('always names the agent once while bubble messages hide their headers', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
+    const bar = within(screen.getByRole('banner'))
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} conversationToolbar={<span>Toolbar</span>} />)
+    expect(bar.getByText('Toolbar')).toBeVisible()
+    expect(bar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
+  })
+
+  it('omits the duplicate project opener once a conversation has messages', () => {
     history.messages = [
       {
         id: 'message-1',
@@ -148,25 +207,10 @@ describe('AgentChat top-bar workspace identity', () => {
         metadata: { createdAt: timestamp, status: 'success' }
       }
     ]
-    const user = userEvent.setup()
-    const onSessionWorkspaceChange = vi.fn()
-    renderConversation(onSessionWorkspaceChange)
+    renderConversation(vi.fn())
 
-    const topBar = within(screen.getByRole('banner'))
-    const openWorkspace = topBar.getByRole('button', { name: workspace.name })
-    expect(within(openWorkspace).getByText(workspace.name)).toBeVisible()
-    expect(openWorkspace).not.toHaveAttribute('aria-haspopup')
-    expect(topBar.queryByTestId('clear-workspace-button')).not.toBeInTheDocument()
-    await waitFor(() => expect(openWorkspace).toBeEnabled())
-    await user.click(openWorkspace)
-
-    expect(window.api.ipcApi.request).toHaveBeenCalledWith('external_app.target.open', {
-      targetPath: workspace.path,
-      pathKind: 'directory',
-      targetId: 'file_manager'
-    })
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('banner')).queryByText(workspace.name)).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).queryByText(workspace.name)).not.toBeInTheDocument()
   })
 
   it('keeps workspace selection available for a settled empty conversation', async () => {
@@ -175,9 +219,12 @@ describe('AgentChat top-bar workspace identity', () => {
     renderConversation(onSessionWorkspaceChange)
 
     const topBar = within(screen.getByRole('banner'))
-    const selectWorkspace = topBar.getByRole('button', { name: workspace.name })
+    expect(topBar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
+
+    const center = within(screen.getByRole('main'))
+    const selectWorkspace = center.getByRole('button', { name: workspace.name })
     expect(selectWorkspace).toBeEnabled()
-    expect(topBar.getByTestId('clear-workspace-button')).toBeInTheDocument()
+    expect(center.getByTestId('clear-workspace-button')).toBeInTheDocument()
     await user.click(selectWorkspace)
 
     const workspaces = await screen.findByRole('listbox')
@@ -211,11 +258,47 @@ describe('AgentChat top-bar workspace identity', () => {
     renderConversation(onSessionWorkspaceChange)
 
     const topBar = within(screen.getByRole('banner'))
-    await user.click(topBar.getByRole('button', { name: /My agent/ }))
+    const switcher = topBar.getByRole('button', { name: /My agent/ })
+    await user.click(within(switcher).getByRole('presentation'))
 
     const agentList = await screen.findByRole('listbox')
     await user.click(within(agentList).getByRole('option', { name: /Claude Code/ }))
 
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps the workspace name in the composer when bound to an environment', () => {
+    const envBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      session: {
+        ...bootstrap.session!,
+        environmentId: 'env-1',
+        environment: {
+          id: 'env-1',
+          workspaceId: workspace.id,
+          pluginId: 'builtin.vcs',
+          provisionerId: 'worktree',
+          name: 'pr/42',
+          path: '/worktrees/pr-42',
+          releasedAt: null,
+          createdAt: timestamp,
+          updatedAt: timestamp
+        }
+      }
+    }
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentChat
+          conversationBootstrap={envBootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          showResourceListControls={false}
+        />
+      </SWRConfig>
+    )
+
+    const topBar = within(screen.getByRole('banner'))
+    expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace' })).toBeEnabled()
   })
 })

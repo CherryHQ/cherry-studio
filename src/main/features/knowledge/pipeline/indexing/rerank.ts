@@ -2,8 +2,12 @@ import { APICallError } from 'ai'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { DEFAULT_DOCUMENT_COUNT, DEFAULT_RELEVANT_SCORE } from '@main/utils/knowledge'
-import type { KnowledgeBase, KnowledgeSearchResult } from '@shared/data/types/knowledge'
+import { DEFAULT_RELEVANT_SCORE } from '@main/utils/knowledge'
+import {
+  DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT,
+  type KnowledgeBase,
+  type KnowledgeSearchResult
+} from '@shared/data/types/knowledge'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 const logger = loggerService.withContext('KnowledgeRerank')
@@ -92,5 +96,10 @@ export async function rerankKnowledgeSearchResults(
     return searchResults
   }
 
-  return await rerankWithAiService(base, query, searchResults, base.documentCount ?? DEFAULT_DOCUMENT_COUNT)
+  return await rerankWithAiService(
+    base,
+    query,
+    searchResults,
+    base.documentCount ?? DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT
+  )
 }

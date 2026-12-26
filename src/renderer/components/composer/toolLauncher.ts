@@ -67,5 +67,7 @@ export interface ComposerToolLauncher {
    * They stay hidden in the unfiltered root list. Read-only/status rows must not be exposed here.
    */
   rootSearchItems?: readonly QuickPanelListItem[]
+  /** True while this launcher's root search items are still loading. */
+  rootSearchLoading?: boolean
   action?: (options: ComposerToolLauncherActionOptions) => void
 }

@@ -6,12 +6,12 @@ import path from 'node:path'
 import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
 
 import { atomicWriteFile } from '@main/utils/file'
+import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { DeepSeekHarnessAgentPreset } from '@shared/types/codeCli'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
-import { CLI_CONFIG_FILE_SPECS } from '@shared/utils/cliConfig'
 
 export type DeepSeekHarnessMode = 'direct' | 'gateway'
 export type DeepSeekHarnessProtocol = 'anthropic-messages' | 'openai-responses' | 'openai-completions'
@@ -26,6 +26,7 @@ export interface DeepSeekHarnessProjection {
   model: Model
   modelId: string
   agentPreset: DeepSeekHarnessAgentPreset
+  supportsDeveloperRole?: boolean
 }
 
 interface FileSnapshot {
@@ -248,7 +249,10 @@ function projectReasoningEfforts(model: Model): false | Record<string, string | 
 
 function updateManagedModel(
   document: Document,
-  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'>,
+  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'> & {
+    protocol?: DeepSeekHarnessProtocol
+    supportsDeveloperRole?: boolean
+  },
   modelsPath: (string | number)[]
 ): void {
   if (!document.hasIn(modelsPath)) document.setIn(modelsPath, document.createNode([]))
@@ -274,6 +278,24 @@ function updateManagedModel(
   const reasoningEfforts = projectReasoningEfforts(projection.model)
   if (reasoningEfforts === undefined) model.delete('reasoningEfforts')
   else model.set('reasoningEfforts', reasoningEfforts)
+  const supportsOpenAiCompat =
+    projection.protocol === 'openai-completions' || projection.protocol === 'openai-responses'
+  if (supportsOpenAiCompat && projection.supportsDeveloperRole !== undefined) {
+    const existingCompat = model.get('compat', true)
+    if (isMap(existingCompat)) {
+      existingCompat.set('supportsDeveloperRole', projection.supportsDeveloperRole)
+    } else {
+      model.set('compat', document.createNode({ supportsDeveloperRole: projection.supportsDeveloperRole }))
+    }
+  } else {
+    const existingCompat = model.get('compat', true)
+    if (isMap(existingCompat)) {
+      existingCompat.delete('supportsDeveloperRole')
+      if (existingCompat.items.length === 0) model.delete('compat')
+    } else if (!supportsOpenAiCompat && projection.protocol !== undefined) {
+      model.delete('compat')
+    }
+  }
 }
 
 function updateManagedProvider(

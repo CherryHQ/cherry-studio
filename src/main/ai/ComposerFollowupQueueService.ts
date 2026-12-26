@@ -11,13 +11,14 @@ import {
   type ComposerFollowupQueueSnapshot
 } from '@shared/ai/composerFollowups'
 import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
-import { canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
+import { type CanonicalFilePath, canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
 
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '../core/lifecycle'
+import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '../core/lifecycle'
 import { agentSessionService } from '../data/services/AgentSessionService'
 import { getMetadataByPath } from '../services/file'
 import { isSameOrInside } from '../utils/file'
@@ -74,6 +75,17 @@ function cloneItem(item: ComposerFollowupQueueItem): ComposerFollowupQueueItem {
   }
 }
 
+function tryCanonicalizeFilePath(path: string): CanonicalFilePath | undefined {
+  // Match `toPathKey` in renderer: leading `//` collapses to `/` in canonicalizeFilePath,
+  // and UNC `\\server\share` paths throw because they have no canonical dedup key.
+  if (path.startsWith('//')) return undefined
+  try {
+    return canonicalizeFilePath(path)
+  } catch {
+    return undefined
+  }
+}
+
 function bytes(data: unknown): Uint8Array | undefined {
   if (data instanceof Uint8Array) return data
   if (data instanceof ArrayBuffer) return new Uint8Array(data)
@@ -86,6 +98,10 @@ function bytes(data: unknown): Uint8Array | undefined {
 @DependsOn(['AiStreamManager', 'FileManager', 'WindowManager'])
 export class ComposerFollowupQueueService extends BaseService {
   private readonly queues = new Map<string, QueueRecord>()
+  private readonly _onSessionChanged = new Emitter<string>()
+
+  /** Fired whenever an agent session's composer follow-up queue changes membership. */
+  public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
 
   protected onInit(): void {
     const windows = application.get('WindowManager')
@@ -139,10 +155,11 @@ export class ComposerFollowupQueueService extends BaseService {
   private publish(record: QueueRecord): void {
     const cache = application.get('CacheService')
     const key = COMPOSER_FOLLOWUPS_CACHE_KEY(record.topicId)
-    if (!record.items.length && !record.editors.size) {
+    if (!record.items.length && !record.editors.size && !record.sendingIds.size) {
       cache.deleteShared(key)
       record.unsubscribeStatus?.()
       this.queues.delete(record.topicId)
+      this.notifyDeliveryQueue(record.topicId)
       return
     }
     const snapshot: ComposerFollowupQueueSnapshot = {
@@ -154,6 +171,32 @@ export class ComposerFollowupQueueService extends BaseService {
       paused: record.paused
     }
     cache.setShared(key, snapshot)
+    this.notifyDeliveryQueue(record.topicId)
+  }
+
+  /**
+   * Durable cross-Session deliveries yield to the user's composer queue. A paused queue
+   * does not block them, so a paused draft cannot starve background work forever.
+   */
+  hasRunnableItemsForSession(sessionId: string): boolean {
+    for (const [key, record] of this.queues) {
+      if (record.paused) continue
+      if (!isAgentSessionTopic(key) || extractAgentSessionId(key) !== sessionId) continue
+      if (record.items.length > 0 || record.sendingIds.size > 0) return true
+    }
+    return false
+  }
+
+  /** Wake delivery scheduling once the composer queue no longer owns the next turn. */
+  private notifyDeliveryQueue(topicId: string): void {
+    const baseTopicId = topicId.split(':edit:', 1)[0]
+    if (isAgentSessionTopic(baseTopicId)) {
+      this._onSessionChanged.fire(extractAgentSessionId(baseTopicId))
+    }
+    const record = this.existingRecord(topicId)
+    if (record && !record.paused && (record.items.length > 0 || record.sendingIds.size > 0)) return
+    if (!isAgentSessionTopic(topicId)) return
+    application.getExisting('AgentSessionDeliveryService')?.kick(extractAgentSessionId(topicId))
   }
 
   enqueue(input: EnqueueInput, windowId?: WindowId): ComposerFollowupQueueItem {
@@ -182,7 +225,7 @@ export class ComposerFollowupQueueService extends BaseService {
 
   remove(topicId: string, id: string): boolean {
     const record = this.existingRecord(topicId)
-    if (!record) return false
+    if (!record || record.sendingIds.has(id)) return false
     const index = record.items.findIndex((item) => item.id === id)
     if (index === -1) return false
     record.items.splice(index, 1)
@@ -262,6 +305,15 @@ export class ComposerFollowupQueueService extends BaseService {
     return [...this.queues.keys()].some((key) => key === topicId || key.startsWith(`${topicId}:edit:`))
   }
 
+  listQueuedAgentSessionIds(): string[] {
+    const sessionIds = new Set<string>()
+    for (const key of this.queues.keys()) {
+      const baseTopicId = key.split(':edit:', 1)[0]
+      if (isAgentSessionTopic(baseTopicId)) sessionIds.add(extractAgentSessionId(baseTopicId))
+    }
+    return [...sessionIds]
+  }
+
   async send(topicId: string, id: string): Promise<boolean> {
     const record = this.existingRecord(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)
@@ -291,10 +343,10 @@ export class ComposerFollowupQueueService extends BaseService {
 
   private async maybeDrain(topicId: string): Promise<void> {
     const record = this.existingRecord(topicId)
-    if (!record || record.paused) return
+    if (!record || record.paused || record.sendingIds.size > 0) return
     const status = application.get('CacheService').getShared(this.statusKey(record.statusTopicId))
     if (status?.status !== 'done' || status.lastCompletedAt == null) return
-    const head = record.items.find((item) => !record.sendingIds.has(item.id) && !record.editors.has(item.id))
+    const head = record.items.find((item) => !record.editors.has(item.id))
     if (!head) return
     await this.send(topicId, head.id)
   }
@@ -328,16 +380,20 @@ export class ComposerFollowupQueueService extends BaseService {
     }
 
     const workspacePath = this.agentWorkspacePath(topicId)
+    const canonicalWorkspacePath = workspacePath ? tryCanonicalizeFilePath(workspacePath) : undefined
     return Promise.all(
       attachments.map(async (attachment) => {
-        if (workspacePath && attachment.path && isSameOrInside(attachment.path, workspacePath)) {
-          const filePath = canonicalizeFilePath(attachment.path)
-          const metadata = await getMetadataByPath(filePath)
+        const directFilePath =
+          workspacePath && canonicalWorkspacePath && attachment.path && isSameOrInside(attachment.path, workspacePath)
+            ? tryCanonicalizeFilePath(attachment.path)
+            : undefined
+        if (directFilePath) {
+          const metadata = await getMetadataByPath(directFilePath)
           if (metadata.kind !== 'file') throw new Error(`Agent workspace reference is not a file: ${attachment.path}`)
           return withCherryMeta(
             {
               type: 'file',
-              url: toFileUrl(filePath),
+              url: toFileUrl(directFilePath),
               mediaType: metadata.mime,
               filename: attachment.origin_name || attachment.name
             },
@@ -387,9 +443,9 @@ export class ComposerFollowupQueueService extends BaseService {
   private agentWorkspacePath(topicId: string): AbsoluteFilePath | undefined {
     if (!isAgentSessionTopic(topicId)) return undefined
     try {
-      const workspace = agentSessionService.getById(extractAgentSessionId(topicId)).workspace
-      if (workspace.type !== 'user') return undefined
-      return AbsoluteFilePathSchema.parse(workspace.path)
+      const session = agentSessionService.getById(extractAgentSessionId(topicId))
+      if (session.workspace.type !== 'user') return undefined
+      return AbsoluteFilePathSchema.parse(getSessionWorkingDirectory(session))
     } catch {
       return undefined
     }

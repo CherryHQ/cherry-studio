@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -68,6 +68,38 @@ describe('AppearanceMenu', () => {
 
     await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: '深色' })).not.toBeInTheDocument())
     expect(trigger).toHaveFocus()
+    expect(trigger).toHaveTextContent('深色')
+    expect(onRequestClose).not.toHaveBeenCalled()
+  })
+
+  it('closes only the appearance submenu with Escape and returns focus to its trigger', async () => {
+    const user = userEvent.setup()
+    render(
+      <ThemeContext
+        value={{ theme: ThemeMode.dark, settedTheme: ThemeMode.dark, setTheme: vi.fn(), toggleTheme: vi.fn() }}>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger>Account</DropdownMenuTrigger>
+          <DropdownMenuContent aria-label="account menu">
+            <AppearanceMenu onRequestClose={onRequestClose} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ThemeContext>
+    )
+
+    act(() => screen.getByRole('button', { name: 'Account' }).focus())
+    await user.keyboard('{Enter}')
+    expect(screen.getByLabelText('account menu')).toBeVisible()
+
+    const trigger = screen.getByRole('menuitem', { name: '外观' })
+    act(() => trigger.focus())
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.getByRole('menuitemradio', { name: '浅色' })).toHaveFocus())
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: '浅色' })).not.toBeInTheDocument())
+    expect(screen.getByLabelText('account menu')).toBeVisible()
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
     expect(trigger).toHaveTextContent('深色')
     expect(onRequestClose).not.toHaveBeenCalled()
   })

@@ -103,9 +103,6 @@ const {
     relaunch: vi.fn(),
     forceExit: vi.fn(),
     get: vi.fn((name: string) => {
-      if (name === 'DesktopRegionService') {
-        return { getEdition }
-      }
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => prefValues[key],
@@ -169,6 +166,10 @@ vi.mock('@application', () => ({
   application: applicationMock
 }))
 
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: { getEdition }
+}))
+
 vi.mock('electron', () => ({
   app: {
     dock: { hide: vi.fn(), show: vi.fn() },
@@ -181,7 +182,7 @@ vi.mock('electron', () => ({
   dialog: { showMessageBox: vi.fn() },
   BrowserWindow: { fromWebContents: vi.fn() },
   nativeImage: { createFromPath: vi.fn(() => ({})) },
-  nativeTheme: { shouldUseDarkColors: false },
+  nativeTheme: { shouldUseDarkColors: false, on: vi.fn(), removeListener: vi.fn() },
   session: { fromPartition: sessionFromPartitionMock, defaultSession: defaultSessionMock },
   shell: { openExternal: vi.fn(), openPath: vi.fn() },
   screen: { getDisplayMatching: vi.fn() }
@@ -216,9 +217,9 @@ import { shell } from 'electron'
 import { screen } from 'electron'
 
 import { type OpenWindowArgs, WindowType, type WindowOptions } from '@main/core/window/types'
+import { mergeWindowOptions } from '@main/core/window/windowRegistry'
 import type * as ExternalUrlSafety from '@main/utils/externalUrlSafety'
 import { isSafeExternalUrl } from '@main/utils/externalUrlSafety'
-import { IpcChannel } from '@shared/IpcChannel'
 import { HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX, HTML_ARTIFACT_PREVIEW_PARTITION } from '@shared/utils/htmlArtifact'
 import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
@@ -241,8 +242,12 @@ interface MockBrowserWindow extends EventEmitter {
   maximize: ReturnType<typeof vi.fn>
   setOpacity: ReturnType<typeof vi.fn>
   setSkipTaskbar: ReturnType<typeof vi.fn>
+  setTitleBarOverlay: ReturnType<typeof vi.fn>
   setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn>
   setFullScreen: ReturnType<typeof vi.fn>
+  getMinimumSize: ReturnType<typeof vi.fn<() => number[]>>
+  setMinimumSize: ReturnType<typeof vi.fn>
+  setBounds: ReturnType<typeof vi.fn>
   webContents: {
     id: number
     getURL: ReturnType<typeof vi.fn<() => string>>
@@ -250,6 +255,7 @@ interface MockBrowserWindow extends EventEmitter {
     removeListener: ReturnType<typeof vi.fn>
     reload: ReturnType<typeof vi.fn>
     setZoomFactor: ReturnType<typeof vi.fn>
+    setBackgroundThrottling: ReturnType<typeof vi.fn>
     on: ReturnType<typeof vi.fn>
     once: ReturnType<typeof vi.fn>
     setWindowOpenHandler: ReturnType<typeof vi.fn>
@@ -273,8 +279,12 @@ function createMockWindow(): MockBrowserWindow {
   win.maximize = vi.fn()
   win.setOpacity = vi.fn()
   win.setSkipTaskbar = vi.fn()
+  win.setTitleBarOverlay = vi.fn()
   win.setVisibleOnAllWorkspaces = vi.fn()
   win.setFullScreen = vi.fn()
+  win.getMinimumSize = vi.fn(() => [960, 600])
+  win.setMinimumSize = vi.fn()
+  win.setBounds = vi.fn()
   win.webContents = {
     id: 1,
     getURL: vi.fn(() => 'https://app.local/index.html'),
@@ -282,6 +292,7 @@ function createMockWindow(): MockBrowserWindow {
     removeListener: vi.fn(),
     reload: vi.fn(),
     setZoomFactor: vi.fn(),
+    setBackgroundThrottling: vi.fn(),
     // capture render-process-gone listener for crash-recovery tests
     on: vi.fn(),
     once: vi.fn(),
@@ -1478,6 +1489,126 @@ describe('MainWindowService', () => {
         expect(win.setSkipTaskbar.mock.invocationCallOrder[0]).toBeLessThan(win.show.mock.invocationCallOrder[0])
       }
       expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(win.focus.mock.invocationCallOrder[0])
+      expect(win.setMinimumSize).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each([
+    [520, 600],
+    [960, 600],
+    [800, 540]
+  ])('temporarily clears the native minimum of %i × %i during Windows tray recovery', (width, height) => {
+    platformState.isWin = true
+    prefValues['app.tray.enabled'] = true
+    prefValues['app.tray.on_close'] = true
+    trayServiceMock.isActivated = true
+    ;(svc as any).mainWindow = win
+    attachCloseListener(svc, win)
+    win.getMinimumSize.mockReturnValue([width, height])
+
+    win.emit('close', makeCloseEvent())
+    expect(win.setMinimumSize).not.toHaveBeenCalled()
+    win.setOpacity.mockClear()
+    win.isVisible.mockReturnValue(false)
+    win.isMinimized.mockReturnValue(true)
+    win.restore.mockImplementation(() => win.isMinimized.mockReturnValue(false))
+    win.show.mockImplementation(() => win.isVisible.mockReturnValue(true))
+
+    svc.showMainWindow()
+
+    expect(win.setMinimumSize.mock.calls).toEqual([
+      [0, 0],
+      [width, height]
+    ])
+    const [clearMinimum, restoreMinimum] = win.setMinimumSize.mock.invocationCallOrder
+    expect(clearMinimum).toBeLessThan(win.setOpacity.mock.invocationCallOrder[0])
+    expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(restoreMinimum)
+    expect(restoreMinimum).toBeLessThan(win.focus.mock.invocationCallOrder[0])
+    expect(win.setBounds).not.toHaveBeenCalled()
+  })
+
+  it('clears and restores the native minimum when toggling the Windows window to tray and back', () => {
+    platformState.isWin = true
+    ;(svc as any).mainWindow = win
+    win.minimize.mockImplementation(() => win.isMinimized.mockReturnValue(true))
+    win.hide.mockImplementation(() => win.isVisible.mockReturnValue(false))
+
+    svc.toggleMainWindow()
+    expect(win.hide).toHaveBeenCalledOnce()
+    expect(win.setMinimumSize).not.toHaveBeenCalled()
+    svc.toggleMainWindow()
+
+    expect(win.setMinimumSize.mock.calls).toEqual([
+      [0, 0],
+      [960, 600]
+    ])
+    expect(win.setBounds).not.toHaveBeenCalled()
+  })
+
+  describe('Windows recovery after closing to tray', () => {
+    beforeEach(() => {
+      platformState.isWin = true
+      prefValues['app.tray.enabled'] = true
+      prefValues['app.tray.on_close'] = true
+      trayServiceMock.isActivated = true
+    })
+
+    it.each(['showMainWindow', 'toggleMainWindow'] as const)(
+      'leaves the native minimum alone when %s restores a later ordinary minimize',
+      (action) => {
+        ;(svc as any).mainWindow = win
+        attachCloseListener(svc, win)
+        win.emit('close', makeCloseEvent())
+        win.isMinimized.mockReturnValue(true)
+        win.isVisible.mockReturnValue(false)
+        win.restore.mockImplementation(() => win.isMinimized.mockReturnValue(false))
+        win.show.mockImplementation(() => win.isVisible.mockReturnValue(true))
+
+        svc.showMainWindow()
+        expect(win.setMinimumSize.mock.calls).toEqual([
+          [0, 0],
+          [960, 600]
+        ])
+        win.setMinimumSize.mockClear()
+        win.isMinimized.mockReturnValue(true)
+        win.isVisible.mockReturnValue(false)
+        svc[action]()
+
+        expect(win.setMinimumSize).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(['restore', 'show'])('leaves the native minimum alone after an external %s', (event) => {
+      ;(svc as any).mainWindow = win
+      attachCloseListener(svc, win)
+      ;(svc as any).setupWindowEvents(win)
+      win.emit('close', makeCloseEvent())
+      win.emit(event)
+      win.isMinimized.mockReturnValue(true)
+      win.isVisible.mockReturnValue(false)
+
+      svc.showMainWindow()
+
+      expect(win.setMinimumSize).not.toHaveBeenCalled()
+    })
+
+    it('leaves the native minimum alone when a rebuilt window was only minimized', async () => {
+      await (svc as any).onInit()
+      const created = (windowManagerMock.onWindowCreatedByType.mock.calls as any[])[0][1]
+      const destroyed = (windowManagerMock.onWindowDestroyedByType.mock.calls as any[])[0][1]
+      created({ window: win })
+      win.emit('close', makeCloseEvent())
+      win.isDestroyed.mockReturnValue(true)
+      win.emit('closed')
+      destroyed()
+
+      const rebuilt = createMockWindow()
+      created({ window: rebuilt })
+      rebuilt.isMinimized.mockReturnValue(true)
+      rebuilt.isVisible.mockReturnValue(false)
+      svc.showMainWindow()
+
+      expect(rebuilt.setMinimumSize).not.toHaveBeenCalled()
     })
   })
 
@@ -1526,6 +1657,19 @@ describe('MainWindowService', () => {
         expect(windowManagerMock.open).not.toHaveBeenCalled()
       }
     )
+
+    it.each(['macOS', 'Windows', 'Linux'])('aligns native controls with the main tab bar on %s', (platform) => {
+      platformState.isMac = platform === 'macOS'
+      platformState.isWin = platform === 'Windows'
+      platformState.isLinux = platform === 'Linux'
+
+      svc.showMainWindow()
+
+      const [type, args] = windowManagerMock.open.mock.calls[0]
+      const options = mergeWindowOptions(type, args?.options)
+      expect(options.titleBarOverlay).toMatchObject({ height: 42 })
+      if (platform === 'macOS') expect(options.trafficLightPosition?.y).toBe(14)
+    })
 
     it('provides screen fitting for fresh main window construction', () => {
       vi.mocked(screen.getDisplayMatching).mockReturnValue({
@@ -1616,8 +1760,77 @@ describe('MainWindowService', () => {
       const rebuilt = rebuildAndShow(svc, created)
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
+      expect(rebuilt.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
       // WindowManager owns the Dock; showing it here would override a Dock hold.
       expect(dockShowMock).not.toHaveBeenCalled()
+    })
+
+    it.each(['content-first', 'paint-first'] as const)(
+      'enables background throttling once both ready-to-show and painted settle (%s)',
+      async (order) => {
+        const { created } = await bootWith(false)
+        const main = createMockWindow()
+        windowManagerMock.getWindow.mockReturnValue(main)
+        created({ window: main })
+
+        if (order === 'content-first') svc.reportStartupState('main', 'painted')
+        else main.emit('ready-to-show')
+        await Promise.resolve()
+        expect(main.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+
+        if (order === 'content-first') main.emit('ready-to-show')
+        else svc.reportStartupState('main', 'painted')
+        await Promise.resolve()
+        expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+      }
+    )
+
+    it('enables background throttling for a hidden launch-to-tray window once initial paint finishes and does not repeat on show', async () => {
+      const { created } = await bootWith(true)
+      const main = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(main)
+      created({ window: main })
+
+      main.emit('ready-to-show')
+      expect(main.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      svc.reportStartupState('main', 'painted')
+      await Promise.resolve()
+      expect(main.show).not.toHaveBeenCalled()
+      expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+
+      svc.showMainWindow()
+      await Promise.resolve()
+      expect(main.show).toHaveBeenCalledOnce()
+      expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledOnce()
+    })
+
+    it('skips enabling background throttling if the window or webContents is destroyed before ready-to-show', async () => {
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(main)
+      created({ window: main })
+
+      svc.reportStartupState('main', 'painted')
+      markDestroyed({ window: false, webContents: true })
+      expect(() => main.emit('ready-to-show')).not.toThrow()
+      expect(contents.setBackgroundThrottling).not.toHaveBeenCalled()
+    })
+
+    it('dismisses the upgrade panel immediately when launching hidden to tray', async ({ onTestFinished }) => {
+      const startupPanel = createMockWindow()
+      const panel = vi
+        .spyOn(applicationMock, 'startupPanel', 'get')
+        .mockReturnValue(startupPanel as unknown as Electron.BrowserWindow)
+      onTestFinished(() => panel.mockRestore())
+
+      const { created } = await bootWith(true)
+      const initial = createMockWindow()
+      created({ window: initial })
+      initial.emit('ready-to-show')
+      await Promise.resolve()
+
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+      expect(initial.show).not.toHaveBeenCalled()
     })
 
     it('keeps the upgrade panel focused on activation until the main screen paints', async ({ onTestFinished }) => {
@@ -1775,6 +1988,119 @@ describe('MainWindowService', () => {
       const rebuilt = rebuildAndShow(svc, created)
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
+    })
+
+    // Mirrors Electron's BrowserWindow/WebContents destruction semantics: accessing
+    // win.webContents after win.isDestroyed() or removing listeners on a destroyed
+    // webContents throws TypeError('Object has been destroyed').
+    function createDestroyableMockWindow() {
+      const win = createMockWindow()
+      const contents = win.webContents
+      let windowDestroyed = false
+      let contentsDestroyed = false
+      win.isDestroyed.mockImplementation(() => windowDestroyed)
+      contents.isDestroyed.mockImplementation(() => contentsDestroyed)
+      contents.removeListener.mockImplementation(() => {
+        if (contentsDestroyed) {
+          throw new TypeError('Object has been destroyed')
+        }
+      })
+      Object.defineProperty(win, 'webContents', {
+        configurable: true,
+        get() {
+          if (windowDestroyed) {
+            throw new TypeError('Object has been destroyed')
+          }
+          return contents
+        }
+      })
+      return {
+        win,
+        contents,
+        markDestroyed({ window = true, webContents = true } = {}) {
+          windowDestroyed = window
+          contentsDestroyed = webContents
+        }
+      }
+    }
+
+    it('cleans up safely when a launch-to-tray window is destroyed before ever showing', async () => {
+      platformState.isMac = true
+      const { created } = await bootWith(true)
+      const { win: initial, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: initial })
+      initial.emit('ready-to-show')
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      svc.reportStartupState('main', 'painted')
+      await Promise.resolve()
+      expect(initial.show).not.toHaveBeenCalled()
+
+      windowManagerMock.open.mockClear()
+      markDestroyed()
+      expect(() => initial.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.reportStartupState('main', 'failed')
+      expect(dialog.showMessageBox).not.toHaveBeenCalled()
+      svc.showMainWindow()
+      expect(windowManagerMock.open).toHaveBeenCalledOnce()
+    })
+
+    it('cancels the logo timer and cleans up when a foreground window is destroyed before paint', async ({
+      onTestFinished
+    }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: main })
+      main.emit('ready-to-show')
+
+      markDestroyed()
+      expect(() => main.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      await vi.advanceTimersByTimeAsync(300)
+      expect(main.show).not.toHaveBeenCalled()
+    })
+
+    it('skips listener removal when closed with a live window but destroyed webContents', async () => {
+      const { created } = await bootWith(true)
+      const { win: initial, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: initial })
+
+      markDestroyed({ window: false, webContents: true })
+      expect(() => initial.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.showMainWindow()
+      expect(initial.show).toHaveBeenCalledOnce()
+    })
+
+    it('cleans up safely when closed after a main-frame load failure', async () => {
+      vi.mocked(dialog.showMessageBox).mockReturnValueOnce(new Promise(() => {}))
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: main })
+      const loadError = contents.on.mock.calls.find(([event]) => event === 'did-fail-load')![1]
+      loadError({}, -6, 'ERR_FILE_NOT_FOUND', 'file:///index.html', true)
+      expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      applicationMock.dismissStartupPanel.mockClear()
+      windowManagerMock.open.mockClear()
+      markDestroyed()
+      expect(() => main.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.showMainWindow()
+      expect(windowManagerMock.open).toHaveBeenCalledOnce()
     })
   })
 
@@ -2081,11 +2407,15 @@ describe('MainWindowService', () => {
   })
 
   describe('quoteToMainWindow routing', () => {
+    const ipcApi = createMockApplication().get('IpcApiService') as { send: ReturnType<typeof vi.fn> }
+
     // The main-window leg defers its send via setTimeout(100); fake timers make
     // that callback reachable at assertion time instead of leaking past the test.
     beforeEach(() => {
       vi.useFakeTimers()
+      ipcApi.send.mockClear()
       ;(svc as any).mainWindow = win
+      windowManagerMock.getWindowId.mockReturnValue('main-window-1')
     })
 
     afterEach(() => {
@@ -2095,115 +2425,75 @@ describe('MainWindowService', () => {
     it.each([WindowType.SubWindow, WindowType.SelectionAgent])(
       'routes quotes from a %s window into its own composer',
       (type) => {
-        const subWindow = createMockWindow()
-        windowManagerMock.getWindowIdByWebContents.mockReturnValue('sub-window-1')
         windowManagerMock.getWindowType.mockReturnValue(type)
-        windowManagerMock.getWindow.mockReturnValue(subWindow)
+        windowManagerMock.getWindow.mockReturnValue(createMockWindow())
 
-        svc.quoteToMainWindow('Selected text', { id: 9001 } as any)
+        svc.quoteToMainWindow('Selected text', 'sub-window-1')
+        vi.advanceTimersByTime(100)
 
-        expect(subWindow.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+        expect(ipcApi.send).toHaveBeenCalledExactlyOnceWith('sub-window-1', 'window.quote_received', 'Selected text')
         // Must NOT force the main window to the front when quoting from a sub window.
         expect(win.show).not.toHaveBeenCalled()
         expect(win.focus).not.toHaveBeenCalled()
-        expect(win.webContents.send).not.toHaveBeenCalled()
       }
     )
 
     it('routes quotes from the main window back to the main window', () => {
-      windowManagerMock.getWindowIdByWebContents.mockReturnValue('main-window-1')
       windowManagerMock.getWindowType.mockReturnValue(WindowType.Main)
 
-      svc.quoteToMainWindow('Selected text', { id: 1000 } as any)
+      svc.quoteToMainWindow('Selected text', 'main-window-1')
 
       // showMainWindow focuses the main window so the quote lands in its composer.
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(ipcApi.send).toHaveBeenCalledExactlyOnceWith('main-window-1', 'window.quote_received', 'Selected text')
     })
 
     it('routes quotes from a non-SubWindow helper window (selection toolbar) to the main window', () => {
-      windowManagerMock.getWindowIdByWebContents.mockReturnValue('toolbar-window-1')
       windowManagerMock.getWindowType.mockReturnValue(WindowType.SelectionToolbar)
 
-      svc.quoteToMainWindow('Selected text', { id: 500 } as any)
+      svc.quoteToMainWindow('Selected text', 'toolbar-window-1')
 
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(ipcApi.send).toHaveBeenCalledExactlyOnceWith('main-window-1', 'window.quote_received', 'Selected text')
     })
 
-    it('falls back to the main window when the sender window cannot be resolved', () => {
-      windowManagerMock.getWindowIdByWebContents.mockReturnValue(undefined)
-
-      svc.quoteToMainWindow('Selected text', { id: 999 } as any)
+    it('falls back to the main window when the caller is not a managed window', () => {
+      svc.quoteToMainWindow('Selected text', null)
 
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(ipcApi.send).toHaveBeenCalledExactlyOnceWith('main-window-1', 'window.quote_received', 'Selected text')
     })
 
     it('falls back to the main window when the SubWindow has been destroyed', () => {
       const subWindow = createMockWindow()
       subWindow.isDestroyed.mockReturnValue(true)
-      windowManagerMock.getWindowIdByWebContents.mockReturnValue('sub-window-1')
       windowManagerMock.getWindowType.mockReturnValue(WindowType.SubWindow)
       windowManagerMock.getWindow.mockReturnValue(subWindow)
 
-      svc.quoteToMainWindow('Selected text', { id: 9002 } as any)
+      svc.quoteToMainWindow('Selected text', 'sub-window-1')
 
-      expect(subWindow.webContents.send).not.toHaveBeenCalled()
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(ipcApi.send).toHaveBeenCalledExactlyOnceWith('main-window-1', 'window.quote_received', 'Selected text')
     })
 
     it('falls back to reopening via WindowManager when there is no main window', () => {
       ;(svc as any).mainWindow = null
-      windowManagerMock.getWindowIdByWebContents.mockReturnValue(undefined)
 
-      svc.quoteToMainWindow('Selected text', { id: 999 } as any)
+      svc.quoteToMainWindow('Selected text', null)
       vi.advanceTimersByTime(100)
 
       // The rebuild goes through WindowManager's open path and, with no live
       // main window at send time, nothing is delivered anywhere.
       expect(windowManagerMock.open).toHaveBeenCalled()
-      expect(win.webContents.send).not.toHaveBeenCalled()
-    })
-
-    it('forwards event.sender from the registered IPC handler and routes the quote to the originating SubWindow', () => {
-      ;(svc as any).registerIpcHandlers()
-
-      // Exercise the actual wiring instead of the method directly: a wrong
-      // channel constant or a dropped/misordered text argument fails here.
-      const registered = ((svc as any).ipcHandle.mock.calls as [string, (event: unknown, text: string) => void][]).find(
-        ([channel]) => channel === IpcChannel.App_QuoteToMain
-      )
-      expect(registered, 'handler must be registered under App_QuoteToMain').toBeDefined()
-
-      const subWindow = createMockWindow()
-      windowManagerMock.getWindowIdByWebContents.mockReturnValue('sub-window-1')
-      windowManagerMock.getWindowType.mockReturnValue(WindowType.SubWindow)
-      windowManagerMock.getWindow.mockReturnValue(subWindow)
-
-      const [, handler] = registered!
-      const senderWebContents = { id: 9001 }
-      handler({ sender: senderWebContents }, 'Selected text')
-
-      // Regression guard for the original bug: if the handler drops event.sender,
-      // the sender is never resolved and the quote silently falls back to the
-      // main window — the two assertions below catch exactly that.
-      expect(windowManagerMock.getWindowIdByWebContents).toHaveBeenCalledWith(senderWebContents)
-      expect(subWindow.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
-
-      vi.advanceTimersByTime(100)
-      expect(win.show).not.toHaveBeenCalled()
-      expect(win.focus).not.toHaveBeenCalled()
-      expect(win.webContents.send).not.toHaveBeenCalled()
+      expect(ipcApi.send).not.toHaveBeenCalled()
     })
   })
 })

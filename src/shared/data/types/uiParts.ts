@@ -19,15 +19,24 @@
  * - data-agent-task-event (Claude Agent SDK task lifecycle event)
  * - data-knowledge-scope (knowledge bases available to this user turn)
  * - data-clear (context boundary marker)
+ * - data-scheduled-run-report (scheduled task run report delivered for relay & collapsed UI disclosure)
  * - data-code (code blocks)
  * - data-retry (transient model-retry/fallback status; shown live, never persisted)
  */
 
+import type { JSONObject, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import * as z from 'zod'
 
+import {
+  CanonicalToolCallSchema,
+  type CanonicalToolCall,
+  ToolApprovalPromptSchema,
+  type ToolApprovalPrompt
+} from '@cherrystudio/agent-runtime/tools'
+import { AgentSessionScheduledRunSchema } from '@shared/ai/agentSessionDelivery'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
-import type { AgentSessionMessagePartData, ExternalContentPartData } from '@shared/ai/externalPart'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
+import type { MessagePhase } from '@shared/ai/messagePhase'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
@@ -113,6 +122,12 @@ export interface CodePartData {
   language: string
 }
 
+/** Scheduled task run report delivered into a conversation for relay and collapsed UI inspection. */
+export const ScheduledRunReportPartDataSchema = AgentSessionScheduledRunSchema.extend({
+  report: z.string().min(1)
+})
+export type ScheduledRunReportPartData = z.infer<typeof ScheduledRunReportPartDataSchema>
+
 /**
  * Model retry/fallback status. Transient: emitted live while a chat model call
  * is being retried or failed over to a fallback model, and stripped before the
@@ -141,12 +156,6 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  * Used with `useChat({ dataPartSchemas })` to enable type-safe custom parts.
  */
 export type CherryDataPartTypes = {
-  'external-content': ExternalContentPartData
-  'agent-session-message': AgentSessionMessagePartData
-  /** @deprecated Read-only legacy alias of `'external-content'`. */
-  'acp-content': ExternalContentPartData
-  /** @deprecated Read-only legacy alias of `'agent-session-message'`. */
-  'acp-session-message': AgentSessionMessagePartData
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
@@ -158,6 +167,7 @@ export type CherryDataPartTypes = {
   'agent-task-event': AgentTaskEventPartData
   'agent-session-fork': { sourceSessionId: string }
   'knowledge-scope': KnowledgeScopePartData
+  'scheduled-run-report': ScheduledRunReportPartData
   clear: ClearPartData
   code: CodePartData
   retry: RetryPartData
@@ -167,12 +177,28 @@ export type CherryDataPartTypes = {
 // Cherry per-part providerMetadata.cherry shapes
 // ============================================================================
 
+/** Structured sender/recipient identity carried in `providerMetadata.cherry.subagentMessage`. */
+export interface CherrySubagentMessageMeta {
+  messageId: string
+  direction?: 'incoming' | 'outgoing' | 'peer'
+  senderSessionId?: string
+  senderTitle?: string
+  recipientSessionId?: string
+  recipientTitle?: string
+}
+
 /** Cherry metadata on a TextUIPart. */
 export interface CherryTextMeta {
   /** Content references (citations, mentions). */
   references?: unknown[]
   /** Composer inline token display snapshot — on user TextUIPart by convention. */
   composer?: ComposerMessageSnapshot
+  /** Runtime-neutral subagent linkage: the spawning tool call this part nests under. */
+  parentToolCallId?: string
+  /** Inter-session / subagent message envelope carried on standard text parts. */
+  subagentMessage?: CherrySubagentMessageMeta
+  /** Normalized assistant text phase when explicitly classified by a runtime. */
+  phase?: MessagePhase
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -181,12 +207,18 @@ export interface CherryReasoningMeta {
   thinkingMs?: number
   /** Thinking start timestamp in epoch ms. */
   startedAt?: number
+  /** Runtime-neutral subagent linkage: the spawning tool call this part nests under. */
+  parentToolCallId?: string
 }
 
 /** Cherry metadata on a ToolUIPart / DynamicToolUIPart. */
 export interface CherryToolMeta {
   /** Host-computed command policy evidence; presentation only, never an authorization source. */
   commandPolicy?: CommandApprovalDetails
+  /** Canonical runtime-neutral tool representation projected by owning runtime/builtin package. */
+  canonicalTool?: CanonicalToolCall
+  /** Decoupled approval options/prompt carried outside `part.input`. */
+  approval?: ToolApprovalPrompt
   /** Approval bridge transport. */
   transport?: string
   /** Tool name (used by approval bridge before the part has been finalized). */
@@ -205,7 +237,8 @@ export interface CommandApprovalDetails {
   cwd?: string
   revision: string
   reason: string
-  rules: { ruleId: string; reasonCode: string; evidence: string }[]
+  /** `label` is the localized rule name; approvals persisted before it existed omit it. */
+  rules: { ruleId: string; reasonCode: string; evidence: string; label?: string }[]
 }
 
 /** A single actionable step in an AI error diagnosis. */
@@ -245,6 +278,12 @@ export interface CherryFileMeta {
   /** Safe composer-only source marker used to restore sent-message token previews. */
   composerFileKind?: 'pasted-text'
   originalPath?: AbsoluteFilePath
+  /** Runtime-neutral subagent linkage: the spawning tool call this part nests under. */
+  parentToolCallId?: string
+  /** Inter-session / subagent message envelope carried on standalone file parts. */
+  subagentMessage?: CherrySubagentMessageMeta
+  /** Set when an agent thought stream (`reasoning`) emitted a standalone media file. */
+  reasoning?: boolean
 }
 
 /**
@@ -292,6 +331,7 @@ export const ComposerMessageTokenKindSchema = z.enum([
   'knowledge',
   'reference',
   'quote',
+  'reply',
   'webviewAnnotation'
 ])
 
@@ -313,17 +353,33 @@ const ComposerMessageSnapshotSchema: z.ZodType<ComposerMessageSnapshot> = z.obje
   tokens: z.array(ComposerMessageTokenSchema)
 })
 
+export const CherrySubagentMessageMetaSchema: z.ZodType<CherrySubagentMessageMeta> = z.object({
+  messageId: z.string(),
+  direction: z.enum(['incoming', 'outgoing', 'peer']).optional(),
+  senderSessionId: z.string().optional(),
+  senderTitle: z.string().optional(),
+  recipientSessionId: z.string().optional(),
+  recipientTitle: z.string().optional()
+})
+
 export const CherryTextMetaSchema: z.ZodType<CherryTextMeta> = z.object({
   references: z.array(z.unknown()).optional(),
-  composer: ComposerMessageSnapshotSchema.optional()
+  composer: ComposerMessageSnapshotSchema.optional(),
+  parentToolCallId: z.string().optional(),
+  subagentMessage: CherrySubagentMessageMetaSchema.optional(),
+  reasoning: z.boolean().optional()
 })
 
 export const CherryReasoningMetaSchema: z.ZodType<CherryReasoningMeta> = z.object({
   thinkingMs: z.number().optional(),
-  startedAt: z.number().optional()
+  startedAt: z.number().optional(),
+  parentToolCallId: z.string().optional()
 })
 
 export const CherryToolMetaSchema: z.ZodType<CherryToolMeta> = z.object({
+  canonicalTool: CanonicalToolCallSchema.optional(),
+  approval: ToolApprovalPromptSchema.optional(),
+  parentToolCallId: z.string().optional(),
   transport: z.string().optional(),
   toolName: z.string().optional(),
   tool: z
@@ -343,7 +399,10 @@ export const CherryFileMetaSchema: z.ZodType<CherryFileMeta> = z.object({
     .optional(),
   fileTokenSourceId: z.string().optional(),
   composerFileKind: z.literal('pasted-text').optional(),
-  originalPath: AbsoluteFilePathSchema.optional()
+  originalPath: AbsoluteFilePathSchema.optional(),
+  parentToolCallId: z.string().optional(),
+  subagentMessage: CherrySubagentMessageMetaSchema.optional(),
+  reasoning: z.boolean().optional()
 })
 
 const DiagnosisStepSchema: z.ZodType<DiagnosisStep> = z.object({
@@ -382,9 +441,97 @@ function schemaForPartType(type: string): z.ZodTypeAny | null {
 }
 
 const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope'
-const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
+export const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
+export const SCHEDULED_RUN_REPORT_PART_TYPE = 'data-scheduled-run-report' as const
 
 export type ClearContextPart = Extract<CherryMessagePart, { type: typeof CLEAR_CONTEXT_PART_TYPE }>
+export type ScheduledRunReportPart = Extract<CherryMessagePart, { type: typeof SCHEDULED_RUN_REPORT_PART_TYPE }>
+
+/** Create the hidden DataUIPart that carries a scheduled task run's report and snapshot. */
+export function createScheduledRunReportPart(data: ScheduledRunReportPartData): ScheduledRunReportPart {
+  return {
+    type: SCHEDULED_RUN_REPORT_PART_TYPE,
+    data
+  }
+}
+
+/** Type guard for a scheduled task run report part. */
+export function isScheduledRunReportPart(part: CherryMessagePart): part is ScheduledRunReportPart {
+  return part.type === SCHEDULED_RUN_REPORT_PART_TYPE
+}
+
+/** Read the first scheduled task run report part from a message's parts, if valid. */
+export function getScheduledRunReportPart(
+  parts: readonly CherryMessagePart[] | undefined
+): ScheduledRunReportPart | undefined {
+  for (const part of parts ?? []) {
+    if (part.type !== SCHEDULED_RUN_REPORT_PART_TYPE || !('data' in part)) continue
+    if (ScheduledRunReportPartDataSchema.safeParse(part.data).success) return part
+  }
+  return undefined
+}
+
+type StaticMessagePartType = Exclude<CherryMessagePart['type'], `tool-${string}`>
+
+/**
+ * Exhaustive hidden-from-body classification for every non-tool `CherryMessagePart`.
+ * Adding, renaming, or removing a part type fails typecheck until classified here.
+ */
+const STATIC_PART_HIDDEN = {
+  text: false,
+  reasoning: false,
+  file: false,
+  'dynamic-tool': false,
+  'step-start': true,
+  'source-url': true,
+  'source-document': true,
+  'data-agent-plan': false,
+  'data-imported-status': false,
+  'data-error': false,
+  'data-translation': false,
+  'data-video': false,
+  'data-compact': false,
+  'data-compaction-anchor': false,
+  'data-conversation-reset': false,
+  'data-agent-task-event': true,
+  'data-agent-session-fork': false,
+  'data-knowledge-scope': true,
+  'data-scheduled-run-report': true,
+  'data-clear': true,
+  'data-code': false,
+  'data-retry': false
+} as const satisfies Record<StaticMessagePartType, boolean>
+
+// Legacy persisted part type predating CherryDataPartTypes; kept hidden for backward compatibility.
+const LEGACY_HIDDEN_PART_TYPE = 'data-citation'
+
+/** Whether a part type is hidden from generic body rendering by static type classification. */
+export function isStaticHiddenPart(part: CherryMessagePart): boolean {
+  if (part.type.startsWith('tool-')) return false
+  if ((part.type as string) === LEGACY_HIDDEN_PART_TYPE) return true
+  return STATIC_PART_HIDDEN[part.type as StaticMessagePartType] ?? false
+}
+
+/** Whether a part renders as a standalone timeline marker row. */
+export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
+  switch (part.type) {
+    case 'data-compaction-anchor':
+      return part.data.phase !== 'in-loop'
+    case SCHEDULED_RUN_REPORT_PART_TYPE:
+      return true
+    default:
+      return false
+  }
+}
+
+/** True when a message carries only hidden metadata/marker parts and no user-facing content to export. */
+export function isNonExportablePartsOnly(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return (
+    parts !== undefined &&
+    parts.length > 0 &&
+    parts.every((part) => isStaticHiddenPart(part) || isTimelineMarkerPart(part))
+  )
+}
 
 /** Create the hidden DataUIPart that marks a model-context boundary. */
 export function createClearContextPart(): ClearContextPart {
@@ -483,8 +630,7 @@ export function readCherryMeta<P extends CherryMessagePart>(part: P): CherryMeta
   const schema = schemaForPartType(part.type)
   if (!schema) return undefined
   const result = schema.safeParse(raw)
-  if (!result.success) return undefined
-  return result.data as CherryMetaForPartType<P['type']>
+  return result.success ? (result.data as CherryMetaForPartType<P['type']>) : undefined
 }
 
 /**
@@ -504,5 +650,43 @@ export function withCherryMeta<P extends CherryMessagePart>(
       ...existingMeta,
       cherry: { ...existingCherry, ...(patch as Record<string, unknown>) }
     }
+  }
+}
+
+export function readCherryCallMeta(part: { callProviderMetadata?: unknown }): CherryToolMeta | undefined {
+  const callMeta = part.callProviderMetadata
+  if (!callMeta || typeof callMeta !== 'object') return undefined
+  const raw = (callMeta as Record<string, unknown>).cherry
+  if (!raw || typeof raw !== 'object') return undefined
+  const result = CherryToolMetaSchema.safeParse(raw)
+  return result.success ? result.data : undefined
+}
+
+export function withCherryCallMeta<P extends { callProviderMetadata?: Record<string, unknown> }>(
+  part: P,
+  patch: Partial<CherryToolMeta>
+): P {
+  const existingMeta = part.callProviderMetadata
+  const existingCherry =
+    existingMeta?.cherry && typeof existingMeta.cherry === 'object'
+      ? (existingMeta.cherry as Record<string, unknown>)
+      : {}
+  return {
+    ...part,
+    callProviderMetadata: {
+      ...existingMeta,
+      cherry: { ...existingCherry, ...patch }
+    }
+  }
+}
+
+export function buildCherryProviderMetadata(
+  patch: Partial<CherryToolMeta>,
+  base?: SharedV3ProviderMetadata
+): SharedV3ProviderMetadata {
+  const existingCherry = base?.cherry && typeof base.cherry === 'object' ? base.cherry : {}
+  return {
+    ...base,
+    cherry: { ...existingCherry, ...(patch as unknown as JSONObject) }
   }
 }

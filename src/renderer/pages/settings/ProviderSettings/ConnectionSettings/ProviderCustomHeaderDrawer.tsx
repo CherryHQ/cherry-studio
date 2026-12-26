@@ -385,6 +385,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
     updateProvider
   ])
 
+  const defaultHost = trim(endpointDrafts[defaultChatEndpoint]?.baseUrl ?? '')
   const footer = (
     <ProviderActions className={drawerClasses.footer}>
       <Button type="button" variant="outline" onClick={onClose}>
@@ -425,10 +426,10 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
           const labelKey = ENDPOINT_TYPE_LABEL_KEYS[type]
           const label = labelKey ? t(labelKey) : isInitialPrimary ? t('settings.provider.api_host') : type
           const inputId = `provider-request-config-endpoint-${type}`
+          const hasSavedEndpoint = Boolean(provider?.endpointConfigs?.[type])
           const isConfiguredDefaultCandidate =
-            type === primaryEndpoint ||
-            Object.prototype.hasOwnProperty.call(provider?.endpointConfigs ?? {}, type) ||
-            Boolean(trim(endpointDrafts[type]?.baseUrl ?? ''))
+            Boolean(trim(endpointDrafts[type]?.baseUrl ?? '')) || (provider?.authType === 'iam-gcp' && hasSavedEndpoint)
+          const usesDefaultHost = !isDefault && hasSavedEndpoint && !provider?.presetProviderId && defaultHost
           return (
             <div key={type} className="space-y-1.5">
               <div className="flex min-h-5 items-center gap-2">
@@ -458,7 +459,11 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                   id={inputId}
                   className={fieldClasses.input}
                   value={endpointDrafts[type]?.baseUrl ?? ''}
-                  placeholder={t('settings.provider.api_host')}
+                  placeholder={
+                    usesDefaultHost
+                      ? `${t('settings.provider.create_custom.endpoint_fields.default_chat')} · ${defaultHost}`
+                      : t('settings.provider.api_host')
+                  }
                   onChange={(e) =>
                     setEndpointDrafts((prev) => ({
                       ...prev,

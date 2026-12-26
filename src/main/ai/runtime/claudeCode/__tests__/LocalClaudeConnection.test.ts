@@ -15,12 +15,15 @@ import type * as ClaudeRuntimeModule from '@cherrystudio/agent-runtime-claude-co
 import { createClaudeCodeRuntime } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { LocalPermissionOptionsSchema, type LocalAgentConfiguration } from '@shared/ai/localAgent'
+import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveLocalLaunch } from '../../../agentSession/localContext'
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
@@ -57,27 +60,85 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4.5', headless = false) {
+function linkTaskRunSession(sessionId: string, agentId: string): void {
+  const taskId = randomUUID()
+  db.db
+    .insert(jobScheduleTable)
+    .values({
+      id: taskId,
+      type: 'agent.task',
+      name: `Task ${taskId}`,
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    .run()
+  db.db
+    .insert(agentTaskRunTable)
+    .values({
+      taskId,
+      agentId,
+      trigger: 'schedule',
+      status: 'running',
+      scheduledAt: Date.now(),
+      runSessionId: sessionId
+    })
+    .run()
+}
+
+async function startLocalClaude(
+  nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
+  headless = false,
+  options?: { sessionType?: 'conversation' | 'background'; linkedToTaskRun?: boolean; gatewayBound?: boolean }
+) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
+  const agentId = randomUUID()
   const cwd = `/tmp/local-claude-test-${workspaceId}`
   db.db
     .insert(agentWorkspaceTable)
     .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
     .run()
-  db.db.insert(agentSessionTable).values({ id: sessionId, workspaceId, name: 'Claude', orderKey: 'a0' }).run()
+  db.db
+    .insert(agentSessionTable)
+    .values({
+      id: sessionId,
+      type: options?.sessionType ?? 'conversation',
+      workspaceId,
+      name: 'Claude',
+      orderKey: 'a0'
+    })
+    .run()
 
   vi.mocked(resolveClaudeLaunch).mockResolvedValue({
     installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
     cwd,
     args: ['--verbose'],
-    env: {}
+    env: {},
+    ...(options?.gatewayBound
+      ? {
+          modelBinding: {
+            model: 'cherry-gateway:claude-haiku-4.5',
+            env: {},
+            args: [],
+            files: {},
+            dispose: async () => {}
+          }
+        }
+      : {})
   })
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
 
   let observationSink: ClaudeObservationSink | undefined
   let createdConfig: any
+  const submitFollowUp = vi.fn(
+    async ({ inputId }: { inputId: unknown; content: unknown }): Promise<any> => ({
+      status: 'acknowledged',
+      inputId,
+      facts: ['dispatch-started']
+    })
+  )
   const handle: ClaudeThreadHandle = {
     thread: { id: 'thread-1' as any, backendId: 'backend-1' as any },
     claude: {
@@ -106,7 +167,7 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
       input: {
         followUp: {
           persistence: 'volatile',
-          submit: async ({ inputId }) => ({ status: 'acknowledged', inputId, facts: ['dispatch-started'] })
+          submit: submitFollowUp
         }
       },
       observe: async (sink) => {
@@ -147,11 +208,11 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     env: {},
     nativeModel
   }
-  const agentId = randomUUID()
   db.db
     .insert(agentTable)
     .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
     .run()
+  if (options?.linkedToTaskRun) linkTaskRunSession(sessionId, agentId)
   const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
   const launch = localLaunch(runtime, runtime.providerId)
   const connection = new LocalClaudeConnection(
@@ -173,8 +234,10 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
   return {
     connection,
     sessionId,
+    agentId,
     events,
     createdConfig,
+    submitFollowUp,
     emitObservation: (obs: Partial<ClaudeObservation>) =>
       observationSink!({
         events: [],
@@ -235,8 +298,9 @@ describe('LocalClaudeConnection', () => {
       if (found?.type !== 'tool-approval-request') throw new Error('Waiting for Bash approval')
       return found
     })
-    const parsed = LocalPermissionOptionsSchema.parse(approval.request.input)
-    expect(parsed.localPermissionOptions).toEqual([
+    expect(
+      (approval.request.providerMetadata?.cherry as { approval?: { options?: unknown } })?.approval?.options
+    ).toEqual([
       { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
       { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
       { optionId: 'deny', decision: 'decline', label: 'deny', name: 'Deny' }
@@ -266,6 +330,7 @@ describe('LocalClaudeConnection', () => {
       if (found?.type !== 'tool-approval-request') throw new Error('Waiting for Write approval')
       return found
     })
+    expect(editApproval.request.providerMetadata?.cherry).toMatchObject({ approval: { acceptsDenialReason: true } })
     toolApprovalRegistry.dispatch(editApproval.request.approvalId, {
       approved: false,
       reason: 'User declined'
@@ -335,6 +400,38 @@ describe('LocalClaudeConnection', () => {
     ])
 
     expect(events.filter((e) => e.type === 'context-usage')).toEqual([])
+  })
+
+  it('reports gateway correlation when the local Claude launch has a Cherry gateway model binding', async () => {
+    const { events, emitObservation } = await startLocalClaude('cherryin:anthropic/claude-haiku-4.5', false, {
+      gatewayBound: true
+    })
+
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: 'msg-gateway-turn',
+            session_id: 'claude-native-gw',
+            is_error: false,
+            result: 'ok',
+            usage: { input_tokens: 10, output_tokens: 5 }
+          } as any
+        }
+      ]
+    })
+
+    await vi.waitFor(() => expect(events.filter((e) => e.type === 'local-turn-usage')).toHaveLength(1))
+    expect(events.find((e) => e.type === 'local-turn-usage')).toMatchObject({
+      type: 'local-turn-usage',
+      summary: {
+        nativeSessionId: 'claude-native-gw',
+        correlation: 'gateway'
+      }
+    })
   })
 
   it('passes promptSuggestions based on preference and headless, reads suggestions, and reconciles toggles', async () => {
@@ -531,5 +628,170 @@ describe('LocalClaudeConnection', () => {
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'headless' }] } }
     })
     expect(headlessConn.claimLocalContext(headlessAnchor.id)).toBe(true)
+  })
+
+  it('does not leave runActive stuck after a rejected send submission', async () => {
+    const { connection, sessionId, events, submitFollowUp, emitObservation } = await startLocalClaude()
+    submitFollowUp.mockResolvedValueOnce({
+      status: 'rejected',
+      inputId: 'rejected-1',
+      error: { operation: 'submit', code: 'unavailable', message: 'Submission rejected' }
+    })
+
+    const turn = {
+      message: agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hello' }] } }
+      })
+    }
+    await expect(connection.send(turn)).rejects.toThrow('Submission rejected')
+
+    // Slash commands must remain available instead of permanently failing with "unavailable or busy"
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const requestId = randomUUID()
+    const command = connection.runSlashCommand('usage', '', requestId, head)
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: randomUUID(),
+            session_id: 'claude-native-1',
+            user_message_uuid: requestId,
+            local_command: 'usage',
+            is_error: false,
+            result: 'Usage details'
+          } as any
+        }
+      ]
+    })
+    await expect(command).resolves.toEqual({ severity: 'info', title: 'Usage details' })
+
+    // A subsequent input-boundary on an idle connection must classify as run-started, not steer-boundary
+    await emitObservation({
+      controls: [{ type: 'input-boundary', inputIds: ['next-msg'] }]
+    })
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'run-started', inputIds: ['next-msg'] }))
+    expect(events.some((e) => e.type === 'steer-boundary')).toBe(false)
+  })
+
+  it('blocks slash commands while send is in flight and recovers when overlapping sends throw', async () => {
+    const { connection, sessionId, submitFollowUp, emitObservation } = await startLocalClaude()
+    const firstDeferred = Promise.withResolvers<any>()
+    const secondDeferred = Promise.withResolvers<any>()
+    submitFollowUp.mockReturnValueOnce(firstDeferred.promise).mockReturnValueOnce(secondDeferred.promise)
+
+    const makeTurn = (text: string) => ({
+      message: agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+      })
+    })
+
+    const firstSend = connection.send(makeTurn('first'))
+    await vi.waitFor(() => expect(submitFollowUp).toHaveBeenCalledTimes(1))
+
+    // Concurrent slash command while send is awaiting submit must still be rejected as busy
+    const head = agentSessionMessageService.captureHead(sessionId)
+    await expect(connection.runSlashCommand('usage', '', randomUUID(), head)).rejects.toThrow(
+      'Claude session is unavailable or busy'
+    )
+
+    const secondSend = connection.send(makeTurn('second'))
+    await vi.waitFor(() => expect(submitFollowUp).toHaveBeenCalledTimes(2))
+
+    firstDeferred.reject(new Error('first failed'))
+    secondDeferred.reject(new Error('second failed'))
+    await expect(firstSend).rejects.toThrow('first failed')
+    await expect(secondSend).rejects.toThrow('second failed')
+
+    // After all in-flight sends settle with errors, the connection is idle again
+    const requestId = randomUUID()
+    const command = connection.runSlashCommand('usage', '', requestId, head)
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: randomUUID(),
+            session_id: 'claude-native-1',
+            user_message_uuid: requestId,
+            local_command: 'usage',
+            is_error: false,
+            result: 'Recovered'
+          } as any
+        }
+      ]
+    })
+    await expect(command).resolves.toEqual({ severity: 'info', title: 'Recovered' })
+  })
+
+  it('preserves active run state when a follow-up send fails during an active turn', async () => {
+    const { connection, sessionId, events, submitFollowUp, emitObservation } = await startLocalClaude()
+
+    await emitObservation({
+      controls: [{ type: 'autonomous-turn-state', state: 'started' }]
+    })
+
+    submitFollowUp.mockResolvedValueOnce({
+      status: 'rejected',
+      inputId: 'steer-fail',
+      error: { operation: 'submit', code: 'unavailable', message: 'Busy' }
+    })
+
+    const turn = {
+      message: agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'follow-up' }] } }
+      })
+    }
+    await expect(connection.send(turn)).rejects.toThrow('Busy')
+
+    const head = agentSessionMessageService.captureHead(sessionId)
+    await expect(connection.runSlashCommand('usage', '', randomUUID(), head)).rejects.toThrow(
+      'Claude session is unavailable or busy'
+    )
+
+    await emitObservation({
+      controls: [{ type: 'input-boundary', inputIds: ['steer-1'] }]
+    })
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'steer-boundary', inputIds: ['steer-1'] }))
+  })
+
+  // AC6: local Claude task run sessions enforce the run result schema; conversations and unlinked sessions do not.
+  it('sets outputFormat only on background sessions linked to an agent task run', async () => {
+    const runSession = await startLocalClaude(undefined, true, { sessionType: 'background', linkedToTaskRun: true })
+    expect(runSession.createdConfig.outputFormat).toEqual({
+      type: 'json_schema',
+      schema: TASK_RUN_RESULT_JSON_SCHEMA
+    })
+
+    const conversation = await startLocalClaude(undefined, true, {
+      sessionType: 'conversation',
+      linkedToTaskRun: true
+    })
+    expect(conversation.createdConfig.outputFormat).toBeUndefined()
+
+    const unlinkedBackground = await startLocalClaude(undefined, true, {
+      sessionType: 'background',
+      linkedToTaskRun: false
+    })
+    expect(unlinkedBackground.createdConfig.outputFormat).toBeUndefined()
+  })
+
+  it('requests rebuild on reconcile when a background session becomes a task run session', async () => {
+    const { connection, sessionId, agentId, createdConfig } = await startLocalClaude(undefined, true, {
+      sessionType: 'background',
+      linkedToTaskRun: false
+    })
+    expect(createdConfig.outputFormat).toBeUndefined()
+    await expect(connection.reconcile({ headless: true })).resolves.toBe('current')
+
+    linkTaskRunSession(sessionId, agentId)
+    await expect(connection.reconcile({ headless: true })).resolves.toBe('rebuild')
   })
 })

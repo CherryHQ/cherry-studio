@@ -12,14 +12,14 @@ import { ScrollArea } from './scroll-area'
 
 const treeSelectTriggerVariants = cva(
   cn(
-    'inline-flex items-center justify-between rounded-md border-1 text-sm font-normal transition-colors outline-none',
+    'inline-flex items-center justify-between rounded-md border-1 text-sm font-normal transition-colors',
     'bg-input',
     'text-foreground'
   ),
   {
     variants: {
       state: {
-        default: 'border-border focus-visible:border-primary',
+        default: 'border-border focus-visible:border-ring',
         error: 'border border-destructive',
         disabled: 'pointer-events-none cursor-not-allowed opacity-50'
       },
@@ -357,7 +357,7 @@ export function TreeSelect({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className={cn('w-(--radix-popover-trigger-width) rounded-md p-1', popoverClassName)}
+        className={cn('w-(--radix-popover-trigger-width) p-1', popoverClassName)}
         style={{ width: triggerWidth }}
         onOpenAutoFocus={(event) => {
           if (!searchable) {

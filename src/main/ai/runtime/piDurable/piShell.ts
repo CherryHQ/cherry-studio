@@ -1,15 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { constants, readFileSync } from 'node:fs'
+import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 
 import type { PowerShellOperations } from '@earendil-works/pi-coding-agent'
 
-import { application } from '@application'
 import { isWin } from '@main/core/platform'
 import { getBinarySearchDirs, getBinaryShimsDir, mergeBinaryExecutionEnv, mergeTieredPath } from '@main/utils/binaryEnv'
-import { autoDiscoverGitBash, validateGitBashPath } from '@main/utils/commandResolver'
 import { getManagedPowerShellDirs, resolveWindowsPowerShellExecutable } from '@main/utils/windowsPowerShell'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
@@ -215,27 +213,6 @@ export function buildPiLoginPathPrefix(
   platform: NodeJS.Platform = process.platform
 ): string | undefined {
   return platform !== 'win32' && loginPath ? `export PATH="$PATH":${quoteShellWord(loginPath)}` : undefined
-}
-
-/** Read the one field Cherry honors from the user's global pi settings; absent or malformed means unset. */
-function readPiShellPathSetting(): string | undefined {
-  try {
-    const settings: unknown = JSON.parse(readFileSync(application.getPath('external.pi.settings_file'), 'utf8'))
-    const shellPath = (settings as Record<string, unknown> | null)?.shellPath
-    return typeof shellPath === 'string' && shellPath.trim() ? shellPath.trim() : undefined
-  } catch {
-    return undefined
-  }
-}
-
-export function resolvePiShellPath(): string | undefined {
-  if (process.platform !== 'win32') return undefined
-  const configured = readPiShellPathSetting()
-  if (!configured) return autoDiscoverGitBash() ?? undefined
-
-  const shellPath = validateGitBashPath(configured)
-  if (!shellPath) throw new Error(`Configured Pi shellPath is unavailable or is not bash.exe: ${configured}`)
-  return shellPath
 }
 
 export function mergePiShellExecutionEnv(env: NodeJS.ProcessEnv): Record<string, string> {

@@ -14,6 +14,16 @@ export {
 } from './core/AiTurnTrace'
 export { TraceMethod, withSpanFunc } from './core/traceMethod'
 export { applyHttpTrace, createHttpTraceFetch, type HttpTraceOptions } from './httpTraceFetch'
+export {
+  beginProviderExchangeAttempt,
+  findProviderExchangeAttempt,
+  finishProviderExchangeAttempt,
+  parkProviderExchangeAttempt,
+  type ProviderExchangeAttempt,
+  readFailedHttpTrace,
+  resolveHttpTraceAttempt,
+  withProviderExchangeAttempt
+} from './httpTracePayloads'
 export { NodeTraceService } from './runtime/NodeTraceService'
 export type { ObservabilitySink } from './sinks/ObservabilitySink'
 export { observabilitySinks } from './sinks/ObservabilitySinkRegistry'

@@ -1128,9 +1128,7 @@ describe('XlsxGrid — floating layer', () => {
       () => 0
     )
     const dispose = vi.fn()
-    const renderChart = vi.fn((chart: ChartModel, container: HTMLElement) => {
-      void chart
-      void container
+    const renderChart = vi.fn((_chart: ChartModel, _container: HTMLElement) => {
       return dispose
     })
 

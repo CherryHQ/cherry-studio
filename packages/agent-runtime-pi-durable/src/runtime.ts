@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
+import type { ImageContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
+  defineDoc,
   CompactionEntry,
   InboxDoc,
+  LiveDoc,
   ProviderDoc,
   ToolTask,
   createRegistry,
@@ -33,20 +36,14 @@ import {
 } from '@earendil-works/pi-durable'
 
 import {
-  goalCommandDescriptor,
-  install,
-  type HostPorts,
-  type GoalNotice,
-  type Entries,
-  type CallRef,
-  type ConversationFacts,
-  type SubagentOrigin
-} from '@cherrystudio/agent-behavior'
-import {
   immutable,
   runtimeId,
   type AgentRuntime,
+  type RuntimeCapabilities,
   type RuntimeMessage,
+  leaseResource,
+  resolvePlacement,
+  type PlacementRequest,
   type BackendId,
   type InputId,
   type LookupInput,
@@ -64,9 +61,15 @@ import {
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
 
-import { createPiDurableBehavior, type PiDurableBehavior } from './behavior/harness'
-import { DurableFolds, HistoryFold, historyOf, pages, readFacts } from './behavior/history'
+import { ENTRY_KINDS, type GoalNotice, type SubagentOrigin } from './behavior/core/facts'
+import { goalCommandDescriptor } from './behavior/core/goal/goalCommand'
+import { currentGoal } from './behavior/core/goal/goalHistory'
+import type { CallRef } from './behavior/core/hostFacts'
+import { createPiDurableBehavior } from './behavior/harness'
+import { DurableFolds, HistoryFold, historyOf, pages, readLive } from './behavior/history'
 import { meteredModels } from './behavior/models'
+import { createBehavior } from './behavior/orchestration/handlers'
+import type { HostPorts } from './behavior/ports/host'
 import { ContentProjection } from './content'
 import { readContextUsage } from './contextUsage'
 import {
@@ -91,7 +94,16 @@ function queuedInputId(view: ConversationView, record: SubmissionRecord): InputI
   return queued && queued.mode !== 'write' ? productInputId(queued.entry?.data) : undefined
 }
 
+function isCompletedDynamicTool(part: RuntimeMessage['parts'][number] | undefined): boolean {
+  return (
+    part?.type === 'dynamic-tool' &&
+    part.state.startsWith('output-') &&
+    (part.state !== 'output-available' || !part.preliminary)
+  )
+}
+
 export interface PiDurableRuntimeOptions {
+  readonly placement?: PlacementRequest
   readonly backendId: BackendId
   /** Returns exclusively owned storage; shutdown closes it together with its Harness. */
   readonly openStorage: () => Promise<Storage>
@@ -103,19 +115,64 @@ export interface PiDurableRuntimeOptions {
   readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
   readonly onError?: (error: unknown) => void
 }
-export interface PiDurableRuntimeBehavior {
+interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
-  configureChild(child: { thread: Thread; parent: Thread; modelKey: string }): AgentChange | Promise<AgentChange>
+  configureChild(child: {
+    thread: Thread
+    parent: Thread
+    modelKey: string
+    fork: boolean
+  }): AgentChange | Promise<AgentChange>
   readonly owns?: (thread: ThreadId) => boolean
   configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
 }
+const shellRuns = defineDoc({
+  kind: 'cherry.shell-runs',
+  version: 1,
+  scope: 'conversation',
+  history: 'latest',
+  fork: 'initial',
+  checkpointWhen: () => false,
+  initial: (): { batches: Record<string, { marker: EntryId; requestId: string; attempt: number }> } => ({ batches: {} })
+})
+
+export interface ShellTaskContinuationDraft {
+  readonly submissionId: string
+  readonly batchId: string
+  readonly attempt: number
+  readonly replyId: string
+  readonly toolCallIds: readonly string[]
+  readonly executionIds: readonly string[]
+}
+
+export type ShellTaskSubmitResult =
+  | { readonly status: 'admitted'; readonly nativeSubmissionId: string }
+  | { readonly status: 'in_flight'; readonly nativeSubmissionId: string }
+  | { readonly status: 'already_accepted' }
+  | { readonly status: 'busy' }
+  | { readonly status: 'cancelled' }
+  | { readonly status: 'rejected'; readonly code: string; readonly message: string }
+  | { readonly status: 'ambiguous'; readonly message: string }
+
+export type ShellTaskLookupResult =
+  | { readonly status: 'not_found' }
+  | { readonly status: 'in_flight'; readonly nativeSubmissionId?: string }
+  | { readonly status: 'accepted' }
+  | { readonly status: 'cancelled' }
+  | { readonly status: 'failed'; readonly reason: string }
+
 export type PiDurableSessionOptions = ConversationCreateOptions
+export interface PiDurableInputDraft extends InputDraft {
+  readonly images?: readonly ImageContent[]
+}
 export interface PiDurableThreadHandle extends ThreadHandle {
-  readonly input: ThreadInput & Required<Pick<ThreadInput, 'steer'>>
+  readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
-    submitTurn(draft: InputDraft): Promise<SubmitResult>
-    submitStagedFollowup(draft: InputDraft): Promise<SubmitResult>
+    submitTurn(draft: PiDurableInputDraft): Promise<SubmitResult>
+    submitStagedFollowup(draft: PiDurableInputDraft): Promise<SubmitResult>
+    submitShellTask(draft: ShellTaskContinuationDraft): Promise<ShellTaskSubmitResult>
+    lookupShellTask(submissionId: string): Promise<ShellTaskLookupResult>
     followupsPaused(): boolean
     resumeFollowups(): Promise<boolean>
     followups(): readonly DurableFollowup[]
@@ -135,7 +192,8 @@ export interface PiDurableThreadHandle extends ThreadHandle {
       }>
     >
     predictPrompt(prompt: string, signal: AbortSignal): Promise<string>
-    facts(): Promise<ConversationFacts>
+    hasGoal(): Promise<boolean>
+    runState(): Promise<'running' | 'idle' | 'completed' | 'error' | 'aborted'>
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
     configure(change: AgentChange): Promise<void>
@@ -148,7 +206,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
   /** Committed conversation-owned history, including entries before reset/compaction. Does not resume work. */
   archive(): Promise<OperationResult<PiDurableArchive>>
 }
-export interface PiDurableArchive {
+interface PiDurableArchive {
   readonly through?: EntryId
   readonly responseIds?: Readonly<Record<string, string>>
   readonly legacy?: Readonly<Record<string, { readonly messageId: string; readonly parts: readonly number[] }>>
@@ -156,14 +214,17 @@ export interface PiDurableArchive {
   /** Proven committed-to-live identities within this observation source. */
   readonly aliases: Readonly<Record<string, string>>
 }
-export interface PiDurableRuntime extends AgentRuntime {
+export const piDurableRuntimeCapabilities: RuntimeCapabilities = {}
+
+export interface PiDurableRuntime extends AgentRuntime<PiDurableSessionOptions, never, PiDurableThreadHandle> {
+  readonly capabilities: RuntimeCapabilities
   readonly lookupInput: LookupInput
   /** Native transactions and commit observations share this owner's mutation line and require retained backend access. */
   readonly durable: Pick<Harness, 'commit' | 'observeCommits'>
   create(options: PiDurableSessionOptions): Promise<OperationResult<PiDurableThreadHandle>>
   open(ref: Thread): Promise<OperationResult<PiDurableThreadHandle>>
   resume(): Promise<OperationResult<void>>
-  /** Join admitted native work without closing the owner. The writes mode leaves parked follow-ups queued. */
+  /** Join admitted native work without closing the owner. Writes mode joins tasks and tracked operations without waiting for future input. */
   settled(mode?: 'writes'): Promise<void>
 }
 interface Entry {
@@ -245,6 +306,11 @@ const nativeId = (id: string): number | undefined =>
 export async function createPiDurableRuntime(
   options: PiDurableRuntimeOptions
 ): Promise<OperationResult<PiDurableRuntime>> {
+  try {
+    resolvePlacement(options.placement, 'in-process', ['in-process'])
+  } catch {
+    return { status: 'unsupported', error: error('initialize', 'unsupported-placement') }
+  }
   const report = (cause: unknown) => {
     try {
       options.onError?.(cause)
@@ -252,37 +318,37 @@ export async function createPiDurableRuntime(
       /* Diagnostics cannot affect durable work. */
     }
   }
-  let behavior: PiDurableBehavior | undefined
-  let behaviorEntries: Entries | undefined
   let stopRegistry: (() => void) | undefined
   let harnessOptions = options.harness
   const refFor = (id: number): Thread =>
     Object.freeze({ backendId: options.backendId, id: runtimeId<'thread'>(String(id)) })
   const folds = new DurableFolds()
-  if (options.behavior) {
-    const config = options.behavior
-    behavior = createPiDurableBehavior({
+  function bindBehavior(config: PiDurableRuntimeBehavior) {
+    const { entries, ...handlers } = createBehavior(config.host)
+    const nativeBehavior = createPiDurableBehavior({
       folds,
-      install: (ports) => {
-        behaviorEntries = install(ports, config.host).entries
-      },
+      handlers,
       configureChild: async (child, parent, origin) =>
         withBehavior(
           await config.configureChild({
             thread: refFor(Number(child)),
             parent: refFor(Number(parent)),
-            modelKey: origin.modelKey
+            modelKey: origin.modelKey,
+            fork: origin.fork
           })
         ),
       configureRoot: config.configureRoot && (async (thread) => withBehavior(await config.configureRoot!(thread))),
       owns: config.owns,
       onError: report
     })
+    return { ...nativeBehavior, entries }
+  }
+  const behavior = options.behavior && bindBehavior(options.behavior)
+  if (behavior) {
     const models = options.harness.models
-    const meter = behavior
     harnessOptions = {
       ...options.harness,
-      models: typeof models === 'function' ? () => meteredModels(models(), meter) : meteredModels(models, meter)
+      models: typeof models === 'function' ? () => meteredModels(models(), behavior) : meteredModels(models, behavior)
     }
   }
   function withBehavior(change: AgentChange): AgentChange {
@@ -347,7 +413,12 @@ export async function createPiDurableRuntime(
     }
   }
   const committedStorage = storage
-  const native = harness
+  const lease = leaseResource('in-process', {
+    ownership: 'owned',
+    resource: harness,
+    close: () => harness.close(context)
+  })
+  const native = lease.resource
   const entries = new Map<number, Promise<OperationResult<Entry>>>()
   let closing = false
   const closingAccess = new AbortController()
@@ -600,7 +671,7 @@ export async function createPiDurableRuntime(
               cursor = page.next
             } while (cursor)
             publishFollowups(view)
-            projection.update(view, { type: 'snapshot', inputs: states, answers }, fold.history)
+            projection.update(view, { type: 'snapshot', inputs: states, answers }, fold)
             let currentView = view
             let publishedView = view
             let pendingPreview: { from: typeof view; ops: Op[] } | undefined
@@ -698,7 +769,7 @@ export async function createPiDurableRuntime(
                   projection.commitToolResult(previous, after, records[0], toolSlot)
                 )
                   return
-                projection.update(after, { type: 'commit', changes: changed, answers }, fold.history)
+                projection.update(after, { type: 'commit', changes: changed, answers }, fold)
               },
               end() {}
             }).detach
@@ -744,7 +815,7 @@ export async function createPiDurableRuntime(
                       if (slots.length === indices.size && projection.previewTools(slots)) return
                     }
                   }
-                  projection.update(currentView, undefined, fold.history)
+                  projection.update(currentView, undefined, fold)
                 })
               },
               end(end) {
@@ -808,10 +879,9 @@ export async function createPiDurableRuntime(
     const observations = new Set<Observation>()
     const unavailable = () => released || closing
     const goalCommand = async (args: string, requestId: string) => {
-      const goalEntries = behaviorEntries
-      if (!behavior || !goalEntries) throw new Error('Durable goal command is unavailable')
+      if (!behavior) throw new Error('Durable goal command is unavailable')
       const notice = await behavior.withCall(entry.ref.id, (ports) =>
-        goalEntries.goalCommand(ports, entry.ref.id, args, requestId)
+        behavior.entries.goalCommand(ports, entry.ref.id, args, requestId)
       )
       native.resume()
       return notice
@@ -835,7 +905,7 @@ export async function createPiDurableRuntime(
       }
     }
     function submit(
-      input: InputDraft,
+      input: PiDurableInputDraft,
       whenBusy: 'reject' | 'steer' | 'follow-up' | 'turn',
       project = false
     ): Promise<SubmitResult> {
@@ -845,12 +915,12 @@ export async function createPiDurableRuntime(
           return { ...rejected('submit', 'closed'), inputId: input.inputId }
         }
         try {
-          if (behavior && behaviorEntries) {
+          if (behavior) {
             if (entry.managedChild) {
               const receipt = await behavior.withCall(
                 entry.ref.id,
                 (ports) =>
-                  behaviorEntries!.messageSubagent(
+                  behavior.entries.messageSubagent(
                     ports,
                     entry.ref.id,
                     input.text,
@@ -879,7 +949,7 @@ export async function createPiDurableRuntime(
                 ...(state?.nativeInput && { nativeInput: state.nativeInput })
               }
             }
-            if (/^\/goal(?:\s|$)/.test(input.text)) {
+            if (!input.images?.length && /^\/goal(?:\s|$)/.test(input.text)) {
               await goalCommand(input.text.slice('/goal'.length).trim(), input.inputId)
               const state: InputState = { inputId: input.inputId, facts: ['locally-handled'], outcome: 'completed' }
               entry.projection.input(state)
@@ -888,7 +958,9 @@ export async function createPiDurableRuntime(
           }
           const draft: SubmissionDraft = {
             type: 'input',
-            content: input.text,
+            content: input.images?.length
+              ? [...(input.text ? [{ type: 'text' as const, text: input.text }] : []), ...input.images]
+              : input.text,
             requestId: input.inputId,
             whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
             ...(whenBusy === 'turn' && { whenIdle: 'start' }),
@@ -944,6 +1016,25 @@ export async function createPiDurableRuntime(
       entry.admission = completed.then(() => {})
       return track(completed)
     }
+    async function shellStatus(submissionId: string): Promise<ShellTaskLookupResult> {
+      const id = entry.conversation.id
+      const runs = await native.snapshot(shellRuns, id, context)
+      const requestId = runs?.batches[submissionId]?.requestId
+      if (!requestId) return { status: 'not_found' }
+      const record = await committedStorage.submissionByRequest(id, requestId, context)
+      if (record?.type !== 'continue') return { status: 'failed', reason: 'missing_continuation' }
+      if (record.status === 'placed') return { status: 'in_flight', nativeSubmissionId: String(record.id) }
+      if (record.status === 'unanswered')
+        return record.reason === 'aborted' ? { status: 'cancelled' } : { status: 'failed', reason: record.reason }
+      const answer = (await committedStorage.entry(id, record.answer, context))?.entry
+      const assistant = answer?.model?.find((message) => message.role === 'assistant')
+      if (assistant?.role !== 'assistant') return { status: 'failed', reason: 'missing_answer' }
+      if (assistant.stopReason === 'aborted') return { status: 'cancelled' }
+      return ['stop', 'length', 'toolUse'].includes(assistant.stopReason)
+        ? { status: 'accepted' }
+        : { status: 'failed', reason: assistant.stopReason }
+    }
+
     async function compact(instructions?: string): ReturnType<PiDurableThreadHandle['durable']['compact']> {
       if (unavailable()) return rejected('compact', 'closed')
       try {
@@ -1003,6 +1094,69 @@ export async function createPiDurableRuntime(
       durable: {
         submitTurn: (draft) => submit(draft, 'turn'),
         submitStagedFollowup: (draft) => submit(draft, 'follow-up', true),
+        async lookupShellTask(submissionId) {
+          if (unavailable()) return { status: 'failed', reason: 'closed' }
+          return track(shellStatus(submissionId))
+        },
+        submitShellTask(draft) {
+          if (unavailable())
+            return Promise.resolve({ status: 'rejected', code: 'closed', message: 'Durable access is closed' })
+          const attempt = entry.admission.then(async (): Promise<ShellTaskSubmitResult> => {
+            if (unavailable()) return { status: 'rejected', code: 'closed', message: 'Durable access is closed' }
+            if (entry.managedChild)
+              return { status: 'rejected', code: 'child-thread', message: 'Child threads cannot accept root wakes' }
+            try {
+              const status = await shellStatus(draft.submissionId)
+              if (status.status === 'accepted') return { status: 'already_accepted' }
+              if (status.status === 'cancelled') return status
+              if (status.status === 'in_flight' && status.nativeSubmissionId)
+                return { status: 'in_flight', nativeSubmissionId: status.nativeSubmissionId }
+              const id = entry.conversation.id
+              return await native.commit(async (tx): Promise<ShellTaskSubmitResult> => {
+                const live = await tx.doc(LiveDoc, id)
+                const inbox = await tx.doc(InboxDoc, id)
+                if (live.run || (inbox.items.some((item) => item.mode !== 'write') && !inbox.followUpsPaused))
+                  return { status: 'busy' }
+                const runs = await tx.doc(shellRuns, id)
+                const previous = runs.batches[draft.submissionId]
+                if (previous && previous.attempt >= draft.attempt)
+                  return { status: 'rejected', code: 'stale', message: 'Shell attempt already settled' }
+                const requestId = previous ? `${draft.submissionId}:continue:${draft.attempt}` : draft.submissionId
+                // Admit before the first table write. A failed commit leaves neither a marker nor a run.
+                const submission = await entry.conversation.admit(tx, { type: 'continue', requestId })
+                const marker =
+                  previous?.marker ??
+                  (
+                    await tx.appendEntry(id, {
+                      kind: ENTRY_KINDS.shellTaskNotification,
+                      data: {
+                        submissionId: draft.submissionId,
+                        batchId: draft.batchId,
+                        replyId: draft.replyId,
+                        toolCallIds: [...draft.toolCallIds],
+                        executionIds: [...draft.executionIds]
+                      }
+                    })
+                  ).id
+                const run = (await tx.doc(LiveDoc, id)).run
+                if (!run?.inputs.includes(submission)) throw new Error('Missing shell continuation run')
+                run.first = marker
+                run.notification = marker
+                runs.batches[draft.submissionId] = { marker, requestId, attempt: draft.attempt }
+                return { status: 'admitted', nativeSubmissionId: String(submission) }
+              }, context)
+            } catch (cause) {
+              if (cause instanceof ConversationBusy) return { status: 'busy' }
+              if (!closing) report(cause)
+              return {
+                status: 'ambiguous',
+                message: cause instanceof Error ? cause.message : String(cause)
+              }
+            }
+          })
+          entry.admission = attempt.then(() => {})
+          return track(attempt)
+        },
         followups: entry.followups,
         followupsPaused: entry.followupsPaused,
         resumeFollowups: () =>
@@ -1035,7 +1189,7 @@ export async function createPiDurableRuntime(
               let completed: boolean
               if (event.type === 'message.tool-output') {
                 if (event.tool.toolCallId !== toolCallId) return
-                if (event.tool.state === 'output-available' && event.tool.preliminary) return
+                if (!isCompletedDynamicTool(event.tool)) return
                 completed = true
               } else if (event.type === 'message.parts') {
                 const call = event.changes.findLast(
@@ -1043,9 +1197,7 @@ export async function createPiDurableRuntime(
                     edit.type === 'put' && edit.value.type === 'dynamic-tool' && edit.value.toolCallId === toolCallId
                 )
                 if (call?.type !== 'put' || call.value.type !== 'dynamic-tool') return
-                completed =
-                  call.value.state.startsWith('output-') &&
-                  (call.value.state !== 'output-available' || !call.value.preliminary)
+                completed = isCompletedDynamicTool(call.value)
                 if (checked && !completed) return
               } else {
                 if (event.type !== 'snapshot' && event.type !== 'subagent.upsert' && event.type !== 'message.reconcile')
@@ -1056,7 +1208,7 @@ export async function createPiDurableRuntime(
                   .find((part) => part.type === 'dynamic-tool' && part.toolCallId === toolCallId)
                 const related = snapshot.subagents?.some((child) => child.origin?.toolCallId === toolCallId)
                 if (!call && !related) return finish(rejected('open-child', 'unknown-call'))
-                completed = call?.type === 'dynamic-tool' && call.state.startsWith('output-')
+                completed = isCompletedDynamicTool(call)
                 if (checked && !related && !completed) return
               }
               checked = true
@@ -1095,7 +1247,17 @@ export async function createPiDurableRuntime(
           return message.content.find((part) => part.type === 'text')?.text ?? ''
         },
         providerSessionId: async () => (await native.snapshot(ProviderDoc, entry.conversation.id, context))?.sessionId,
-        facts: () => native.commit((tx) => readFacts(tx, folds, entry.conversation.id), context),
+        hasGoal: () =>
+          native.commit(async (tx) => {
+            const fold = await folds.advance(tx, entry.conversation.id)
+            return currentGoal(fold.history) !== undefined
+          }, context),
+        runState: () =>
+          native.commit(async (tx) => {
+            const fold = await folds.advance(tx, entry.conversation.id)
+            const live = await readLive(fold, (token, id) => tx.doc(token, id))
+            return live.idle ? (live.runEnd?.outcome ?? 'idle') : 'running'
+          }, context),
         async behaviorToolCallId(call) {
           if (unavailable() || call.thread !== entry.ref.id || nativeId(call.key) === undefined) return undefined
           const task = await native.getTask(Number(call.key) as never, context)
@@ -1136,7 +1298,7 @@ export async function createPiDurableRuntime(
           if (unavailable()) return rejected('permission-mode-changed', 'closed')
           if (behavior)
             await behavior.withCall(entry.ref.id, (ports) =>
-              behaviorEntries!.permissionModeChanged(ports, entry.ref.id)
+              behavior.entries.permissionModeChanged(ports, entry.ref.id)
             )
           return { status: 'confirmed', value: undefined }
         }
@@ -1170,8 +1332,8 @@ export async function createPiDurableRuntime(
             ? behavior.withCall(entry.ref.id, async (ports) => {
                 const facts = await ports.ledger.read(entry.ref.id)
                 if (facts.lineage.kind === 'subagent')
-                  await behaviorEntries!.stopSubagent(ports, entry.ref.id, randomUUID())
-                else await behaviorEntries!.userStop(ports, entry.ref.id, randomUUID())
+                  await behavior.entries.stopSubagent(ports, entry.ref.id, randomUUID())
+                else await behavior.entries.userStop(ports, entry.ref.id, randomUUID())
               })
             : entry.conversation.abort(context)
           ).then(
@@ -1195,6 +1357,7 @@ export async function createPiDurableRuntime(
     }
   }
   const runtime: PiDurableRuntime = {
+    capabilities: piDurableRuntimeCapabilities,
     durable: native,
     async lookupInput(thread, inputId, legacyId) {
       if (closing || thread.backendId !== options.backendId || nativeId(thread.id) === undefined) return undefined
@@ -1254,27 +1417,8 @@ export async function createPiDurableRuntime(
         while (!closing) {
           const work = await native.inspect(context)
           const tasks = work.tasks.map((task) => native.waitForTask(task.record.id, context))
-          let submissions = work.submissions
-          if (mode === 'writes') {
-            // A live task can defer queued follow-ups at its final boundary.
-            if (tasks.length || pending.size) {
-              await Promise.all([...tasks, ...pending])
-              continue
-            }
-            const parked = new Map<ConversationId, Set<SubmissionRecord['id']>>()
-            for (const { conversationId, status } of submissions) {
-              if (status !== 'queued' || parked.has(conversationId)) continue
-              const inbox = await native.snapshot(InboxDoc, conversationId, context)
-              const followups = inbox?.items.flatMap((item) => (item.mode === 'followUp' ? [item] : [])) ?? []
-              const blocked =
-                inbox?.followUpsPaused === true || (inbox?.followUpsDeferred === true && followups[0]?.editHold)
-              parked.set(conversationId, new Set(blocked ? followups.map(({ id }) => id) : []))
-            }
-            if (pending.size) continue
-            submissions = submissions.filter(
-              ({ conversationId, status, id }) => status !== 'queued' || !parked.get(conversationId)?.has(id)
-            )
-          }
+          // A failed run can leave submissions queued until the next user input.
+          const submissions = mode === 'writes' ? [] : work.submissions
           if (!tasks.length && !submissions.length) {
             if (!pending.size) return
             await Promise.all([...pending])
@@ -1306,7 +1450,7 @@ export async function createPiDurableRuntime(
         }
         await runStep(() => behavior?.close())
         await Promise.allSettled([...pending])
-        await runStep(() => native.close(context))
+        await runStep(lease.release)
         await runStep(() => stopRegistry?.())
         await Promise.allSettled([...pending])
         for (const entry of live.values()) await runStep(() => entry.projection.close())

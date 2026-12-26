@@ -6,13 +6,53 @@
  */
 
 import { createHash } from 'node:crypto'
+import path from 'node:path'
 
 import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, type UIMessage } from 'ai'
+import { omit } from 'es-toolkit'
 
+import { readToolMediaAsBase64 } from '@main/ai/contextBuild/toolMediaStore'
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
+import {
+  forEachRecognizedToolMediaNode,
+  inlineToolAudioSchema,
+  inlineToolImageSchema,
+  inlineToolVideoSchema,
+  mapRecognizedToolMediaBlocksAsync,
+  persistedToolAudioRefSchema,
+  persistedToolImageRefSchema,
+  persistedToolVideoRefSchema
+} from '@shared/ai/toolMediaRef'
 
 import { isSignedGeminiWhitespace } from './geminiTextSignature'
-import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
+import {
+  ALL_MEDIA,
+  type MediaCapabilities,
+  normalizeUnformattedToolMediaOutputs,
+  routeToolResultMedia,
+  stripUnsupportedMedia
+} from './messageCapabilities'
+import {
+  allocateImageWireBudgets,
+  compactOutboundImageBase64,
+  computeBudgetOmissionTargets,
+  computeShortSha256,
+  currentTurnMaxImageBytesFor,
+  extractPathFromToolArgs,
+  fitOutboundImageBase64,
+  fitOutboundImageSameDimensionsBase64,
+  formatBudgetOmittedMediaPlaceholder,
+  formatRejectedMediaPlaceholder,
+  formatUnavailableMediaPlaceholder,
+  hardOutboundPayloadCapFor,
+  hasAutomationObservationInToolOutput,
+  HISTORICAL_IMAGE_COMPACT_THRESHOLD,
+  inlineMediaWireBytes,
+  isInlineImagePart,
+  type OutboundImageVariantMode,
+  type OutboundMediaBudget,
+  resolveProtectedMessageIndex
+} from './outboundMediaBudget'
 import { renderPersistedToolOutputs } from './persistedOutputRendering'
 
 /** A string/array `content` → a flat parts array (`[]` for an empty string). */
@@ -98,10 +138,29 @@ export function coalesceConsecutiveSameRole(messages: ModelMessage[]): ModelMess
  */
 export function ensureNonEmptyAssistantContent(messages: ModelMessage[]): ModelMessage[] {
   return messages.map((m) =>
-    m.role === 'assistant' && Array.isArray(m.content) && m.content.length === 0
+    m.role === 'assistant' &&
+    ((Array.isArray(m.content) && m.content.length === 0) ||
+      (typeof m.content === 'string' && m.content.trim().length === 0))
       ? { ...m, content: [{ type: 'text', text: '...' }] }
       : m
   )
+}
+
+/** Opaque provider replay state that makes an otherwise blank reasoning block meaningful on replay. */
+function hasOpaqueReasoningReplayState(metadata: Record<string, unknown> | undefined): boolean {
+  if (!metadata) return false
+  const anthropic = metadata.anthropic as Record<string, unknown> | undefined
+  if (typeof anthropic?.redactedData === 'string' && anthropic.redactedData.length > 0) return true
+  const openrouter = metadata.openrouter as Record<string, unknown> | undefined
+  if (Array.isArray(openrouter?.reasoning_details) && openrouter.reasoning_details.length > 0) return true
+  return Object.values(metadata).some((entry) => {
+    if (!entry || typeof entry !== 'object') return false
+    const record = entry as Record<string, unknown>
+    return (
+      (typeof record.reasoningEncryptedContent === 'string' && record.reasoningEncryptedContent.length > 0) ||
+      (typeof record.itemId === 'string' && record.itemId.length > 0)
+    )
+  })
 }
 
 /** Intersection of the provider rules: OpenAI `^[a-zA-Z0-9_-]{1,64}$`, Gemini's leading letter/underscore. */
@@ -135,11 +194,16 @@ export function sanitizeDynamicToolNames<T extends UIMessage>(messages: T[], too
   messages.forEach((message, messageIndex) => {
     let parts: T['parts'] | undefined
     message.parts.forEach((part, partIndex) => {
+      // Drop malformed static tool parts whose stripped tool name is empty or whitespace-only (e.g. `tool-`).
+      if (part.type.startsWith('tool-') && part.type.slice('tool-'.length).trim().length === 0) {
+        parts ??= message.parts.slice(0, partIndex)
+        return
+      }
       if (part.type !== 'dynamic-tool') {
         parts?.push(part)
         return
       }
-      if (part.toolName.length === 0) {
+      if (typeof part.toolName !== 'string' || part.toolName.trim().length === 0) {
         parts ??= message.parts.slice(0, partIndex)
         return
       }
@@ -177,6 +241,42 @@ export function dropUnansweredApprovals<T extends UIMessage>(messages: T[]): T[]
       parts: message.parts.filter((part) => !isToolUIPart(part) || part.state !== 'approval-requested')
     }
   })
+}
+
+function hasEncryptedWebSearchResult(output: unknown): boolean {
+  if (!Array.isArray(output)) return false
+  return output.some((result) => {
+    if (typeof result !== 'object' || result === null) return false
+    const block = result as { type?: unknown; encryptedContent?: unknown; encrypted_content?: unknown }
+    return (
+      block.type === 'web_search_result' &&
+      (typeof block.encryptedContent === 'string' || typeof block.encrypted_content === 'string')
+    )
+  })
+}
+
+/**
+ * @quirk anthropic-encrypted-web-search-replay: Omit completed provider-executed webSearch parts containing encrypted web_search_result blocks during outbound shaping
+ * @why Anthropic rejects replayed opaque encrypted web-search payloads with HTTP 400 after prior conversation history edits
+ * @revisit Remove if Anthropic stops rejecting stale encrypted web_search_result payloads or exposes validity metadata
+ */
+function isEncryptedProviderWebSearch(part: UIMessage['parts'][number]): boolean {
+  if (!isToolUIPart(part) || part.providerExecuted !== true || part.state !== 'output-available') return false
+  const toolName = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
+  return toolName === 'webSearch' && hasEncryptedWebSearchResult(part.output)
+}
+
+/** Drop opaque provider search payloads because history edits can invalidate them. */
+function dropEncryptedProviderWebSearchResults<T extends UIMessage>(messages: T[]): T[] {
+  let out: T[] | undefined
+  messages.forEach((message, messageIndex) => {
+    if (message.role !== 'assistant') return
+    const parts = message.parts.filter((part) => !isEncryptedProviderWebSearch(part))
+    if (parts.length === message.parts.length) return
+    out ??= [...messages]
+    out[messageIndex] = { ...message, parts }
+  })
+  return out ?? messages
 }
 
 /** Replay input that is not a JSON object reaches providers as tool_use.input; Anthropic rejects it: "Input should be an object" (#22503).
@@ -320,6 +420,549 @@ export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: 
   return out ?? messages
 }
 
+function hasHydratableMediaRef(output: unknown): boolean {
+  let found = false
+  forEachRecognizedToolMediaNode(output, (node) => {
+    if (found) return
+    if (
+      persistedToolImageRefSchema.safeParse(node).success ||
+      persistedToolAudioRefSchema.safeParse(node).success ||
+      persistedToolVideoRefSchema.safeParse(node).success
+    ) {
+      found = true
+    }
+  })
+  return found
+}
+
+type PersistedMediaRefBlock =
+  | ReturnType<typeof persistedToolImageRefSchema.parse>
+  | ReturnType<typeof persistedToolAudioRefSchema.parse>
+  | ReturnType<typeof persistedToolVideoRefSchema.parse>
+
+function parseHydratableMediaRef(block: unknown): PersistedMediaRefBlock | undefined {
+  return (
+    persistedToolImageRefSchema.safeParse(block).data ??
+    persistedToolAudioRefSchema.safeParse(block).data ??
+    persistedToolVideoRefSchema.safeParse(block).data
+  )
+}
+
+function isSupportedRefModality(ref: PersistedMediaRefBlock, caps: MediaCapabilities): boolean {
+  if (ref.type === 'image_ref') return caps.image
+  if (ref.type === 'audio_ref') return caps.audio
+  return caps.video
+}
+
+type PreloadedRefPayload = { status: 'ok'; rawData: string; data: string; mimeType: string } | { status: 'unavailable' }
+
+function estimateHydrationNonMediaBytes(messages: readonly UIMessage[]): number {
+  let bytes = 64
+  for (const message of messages) {
+    bytes += 96
+    for (const part of message.parts) {
+      if (inlineMediaWireBytes(part) > 0) {
+        bytes += 128
+        continue
+      }
+      if (part.type === 'text') {
+        bytes += Buffer.byteLength(part.text, 'utf8') + 32
+        continue
+      }
+      if (isToolUIPart(part) && part.state === 'output-available') {
+        try {
+          bytes += Buffer.byteLength(JSON.stringify(part.input ?? {}), 'utf8') + 64
+        } catch {
+          bytes += 128
+        }
+        forEachRecognizedToolMediaNode(part.output, (node) => {
+          if (
+            inlineToolImageSchema.safeParse(node).success ||
+            inlineToolAudioSchema.safeParse(node).success ||
+            inlineToolVideoSchema.safeParse(node).success ||
+            parseHydratableMediaRef(node) !== undefined
+          ) {
+            bytes += 128
+          } else if (
+            typeof node === 'object' &&
+            node !== null &&
+            (node as { type?: unknown }).type === 'text' &&
+            typeof (node as { text?: unknown }).text === 'string'
+          ) {
+            bytes += Buffer.byteLength((node as { text: string }).text, 'utf8') + 32
+          } else {
+            try {
+              bytes += Buffer.byteLength(JSON.stringify(node), 'utf8') + 16
+            } catch {
+              bytes += 128
+            }
+          }
+        })
+        continue
+      }
+      try {
+        bytes += Buffer.byteLength(JSON.stringify(part), 'utf8') + 16
+      } catch {
+        bytes += 128
+      }
+    }
+  }
+  return bytes
+}
+
+function refModalityOf(ref: PersistedMediaRefBlock): 'image' | 'audio' | 'video' {
+  return ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
+}
+
+async function hydratePersistedToolMediaForModel<T extends UIMessage>(
+  messages: T[],
+  toolResultCaps: MediaCapabilities,
+  mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
+): Promise<{ messages: T[]; transformedToolCallIds: Set<string> }> {
+  const transformedToolCallIds = new Set<string>()
+  const hasAnyRef = messages.some((message) =>
+    message.parts.some(
+      (part) => isToolUIPart(part) && part.state === 'output-available' && hasHydratableMediaRef(part.output)
+    )
+  )
+  if (!hasAnyRef) return { messages, transformedToolCallIds }
+
+  const protectedIndex = resolveProtectedMessageIndex(messages)
+  const currentTurnThreshold = mediaBudget ? currentTurnMaxImageBytesFor(mediaBudget.bodyLimit) : 0
+  const hardCap =
+    mediaBudget?.hardBodyLimit !== undefined ? hardOutboundPayloadCapFor(mediaBudget.hardBodyLimit) : undefined
+  const maxRasterDecodeBytes =
+    mediaBudget?.hardBodyLimit !== undefined
+      ? Math.max(20 * 1024 * 1024, mediaBudget.hardBodyLimit * 4)
+      : Number.POSITIVE_INFINITY
+
+  const omittedKeys = new Set<string>()
+  const rejectedRefKeys = new Set<string>()
+  const omittedInlineToolParts = new Set<string>()
+  const resolvedRefPayloads = new Map<string, PreloadedRefPayload>()
+
+  if (mediaBudget) {
+    const preloadCache = new Map<string, Promise<PreloadedRefPayload>>()
+    const preloadRasterImage = (
+      ref: Extract<PersistedMediaRefBlock, { type: 'image_ref' }>,
+      mode: OutboundImageVariantMode
+    ): Promise<PreloadedRefPayload> => {
+      const cacheKey = `${ref.fileEntryId}:${mode}`
+      let pending = preloadCache.get(cacheKey)
+      if (!pending) {
+        pending = (async (): Promise<PreloadedRefPayload> => {
+          try {
+            const rawData = await readToolMediaAsBase64(ref.fileEntryId)
+            const threshold = mode === 'current-turn' ? currentTurnThreshold : HISTORICAL_IMAGE_COMPACT_THRESHOLD
+            const compacted = await compactOutboundImageBase64(rawData, ref.mimeType, mode, threshold)
+            return {
+              status: 'ok',
+              rawData,
+              data: compacted?.base64 ?? rawData,
+              mimeType: compacted?.mimeType ?? ref.mimeType
+            }
+          } catch {
+            return { status: 'unavailable' }
+          }
+        })()
+        preloadCache.set(cacheKey, pending)
+      }
+      return pending
+    }
+
+    const nonMediaBytes = hardCap !== undefined ? estimateHydrationNonMediaBytes(messages) : 0
+    let totalBytes = 0
+    let totalImages = 0
+    const historicalSlots: Array<{
+      key: string
+      toolPartKey?: string
+      wireBytes: number
+      isImage: boolean
+    }> = []
+    const currentFixedInlineSizes: number[] = []
+    const currentRefSlots: Array<{
+      key: string
+      ref: PersistedMediaRefBlock
+      wireBytes: number
+      isRasterImage: boolean
+      preserveGeometry: boolean
+      rawData?: string
+    }> = []
+
+    for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
+      const message = messages[messageIndex]
+      const isHistorical = messageIndex < protectedIndex
+
+      for (let partIndex = 0; partIndex < message.parts.length; partIndex++) {
+        const part = message.parts[partIndex]
+        const inlineFileBytes = inlineMediaWireBytes(part)
+        if (inlineFileBytes > 0) {
+          const isImage = isInlineImagePart(part)
+          totalBytes += inlineFileBytes
+          if (isImage) totalImages++
+          if (isHistorical) {
+            historicalSlots.push({
+              key: `file:${messageIndex}:${partIndex}`,
+              wireBytes: inlineFileBytes,
+              isImage
+            })
+          } else if (!isImage || (part.type === 'file' && part.mediaType === 'image/svg+xml')) {
+            currentFixedInlineSizes.push(inlineFileBytes)
+          }
+        }
+
+        if (!isToolUIPart(part) || part.state !== 'output-available') continue
+        const partHasObservation = hasAutomationObservationInToolOutput(part.output)
+        const blocks: unknown[] = []
+        forEachRecognizedToolMediaNode(part.output, (node) => blocks.push(node))
+
+        for (let currentBlock = 0; currentBlock < blocks.length; currentBlock++) {
+          const node = blocks[currentBlock]
+          const inlineDirect =
+            inlineToolImageSchema.safeParse(node).data ??
+            inlineToolAudioSchema.safeParse(node).data ??
+            inlineToolVideoSchema.safeParse(node).data
+          if (inlineDirect) {
+            const wireBytes = inlineDirect.data.length
+            const isImage = inlineDirect.type === 'image'
+            totalBytes += wireBytes
+            if (isImage) totalImages++
+            if (isHistorical) {
+              historicalSlots.push({
+                key: `tool:${messageIndex}:${partIndex}:${currentBlock}`,
+                toolPartKey: `${messageIndex}:${partIndex}`,
+                wireBytes,
+                isImage
+              })
+            } else if (!isImage || inlineDirect.mimeType === 'image/svg+xml') {
+              currentFixedInlineSizes.push(wireBytes)
+            }
+            continue
+          }
+
+          const ref = parseHydratableMediaRef(node)
+          if (!ref || !isSupportedRefModality(ref, toolResultCaps)) continue
+          const refKey = `ref:${messageIndex}:${partIndex}:${currentBlock}`
+          const isUncompressibleRef = ref.type !== 'image_ref' || ref.mimeType === 'image/svg+xml'
+          const rawWireBytes = Math.ceil(ref.bytes / 3) * 4
+
+          if (isHistorical) {
+            if (!isUncompressibleRef && ref.type === 'image_ref') {
+              // Measure deterministic post-compaction historical wire bytes so `#28714` step convergence holds.
+              const loaded = await preloadRasterImage(ref, 'historical')
+              resolvedRefPayloads.set(refKey, loaded)
+              if (loaded.status === 'unavailable') continue
+              const wireBytes = loaded.data.length
+              totalBytes += wireBytes
+              totalImages++
+              historicalSlots.push({ key: refKey, wireBytes, isImage: true })
+            } else {
+              totalBytes += rawWireBytes
+              if (ref.type === 'image_ref') totalImages++
+              historicalSlots.push({ key: refKey, wireBytes: rawWireBytes, isImage: ref.type === 'image_ref' })
+            }
+            continue
+          }
+
+          // Current-turn ref: reject impossible oversized uncompressible payloads before touching disk.
+          if (
+            hardCap !== undefined &&
+            (isUncompressibleRef ? rawWireBytes + nonMediaBytes > hardCap : ref.bytes > maxRasterDecodeBytes)
+          ) {
+            rejectedRefKeys.add(refKey)
+            continue
+          }
+
+          if (!isUncompressibleRef && ref.type === 'image_ref') {
+            const loaded = await preloadRasterImage(ref, 'current-turn')
+            resolvedRefPayloads.set(refKey, loaded)
+            if (loaded.status === 'unavailable') continue
+            const wireBytes = loaded.data.length
+            totalBytes += wireBytes
+            totalImages++
+            currentRefSlots.push({
+              key: refKey,
+              ref,
+              wireBytes,
+              isRasterImage: true,
+              preserveGeometry: partHasObservation,
+              rawData: loaded.rawData
+            })
+          } else {
+            totalBytes += rawWireBytes
+            if (ref.type === 'image_ref') totalImages++
+            currentRefSlots.push({
+              key: refKey,
+              ref,
+              wireBytes: rawWireBytes,
+              isRasterImage: false,
+              preserveGeometry: false
+            })
+          }
+        }
+      }
+    }
+
+    const prunableBytes = historicalSlots.reduce((sum, slot) => sum + slot.wireBytes, 0)
+    const prunableImages = historicalSlots.reduce((sum, slot) => sum + (slot.isImage ? 1 : 0), 0)
+    const exceedsSoft = totalBytes > mediaBudget.budget.highBytes || totalImages > mediaBudget.budget.highImages
+    const exceedsHard = hardCap !== undefined && totalBytes + nonMediaBytes > hardCap
+    let omittedBytes = 0
+    let omittedImages = 0
+
+    if (exceedsSoft || exceedsHard) {
+      const { toOmitBytes: softOmitBytes, toOmitImages } = computeBudgetOmissionTargets(
+        totalBytes,
+        totalImages,
+        mediaBudget.budget,
+        { bytes: prunableBytes, images: prunableImages }
+      )
+      const hardExcessBytes = hardCap !== undefined ? Math.max(0, totalBytes + nonMediaBytes - hardCap) : 0
+      const toOmitBytes = Math.max(softOmitBytes, hardExcessBytes)
+
+      for (const slot of historicalSlots) {
+        if (omittedBytes >= toOmitBytes && omittedImages >= toOmitImages) break
+        if (omittedBytes >= toOmitBytes && !slot.isImage) continue
+        omittedKeys.add(slot.key)
+        if (slot.toolPartKey) omittedInlineToolParts.add(slot.toolPartKey)
+        omittedBytes += slot.wireBytes
+        if (slot.isImage) omittedImages++
+      }
+    }
+
+    // Enforce `hardCap` on remaining current-turn refs: fit raster `image_ref`s, then reject excess before reading uncompressible files.
+    if (hardCap !== undefined && totalBytes - omittedBytes + nonMediaBytes > hardCap) {
+      let remainingTotal = totalBytes - omittedBytes + nonMediaBytes
+      const geometryRefs = currentRefSlots.filter((slot) => slot.isRasterImage && slot.preserveGeometry)
+      const resizableRefs = currentRefSlots.filter((slot) => slot.isRasterImage && !slot.preserveGeometry)
+      const uncompressibleCurrentBytes =
+        currentFixedInlineSizes
+          .filter((bytes) => bytes + nonMediaBytes <= hardCap)
+          .reduce((sum, bytes) => sum + bytes, 0) +
+        currentRefSlots
+          .filter((slot) => !slot.isRasterImage && slot.wireBytes + nonMediaBytes <= hardCap)
+          .reduce((sum, slot) => sum + slot.wireBytes, 0)
+      const availableForRasterRefs = Math.max(0, hardCap - nonMediaBytes - uncompressibleCurrentBytes)
+
+      if (geometryRefs.length > 0) {
+        const jointTargets = allocateImageWireBudgets(
+          [...geometryRefs.map((slot) => slot.wireBytes), ...resizableRefs.map((slot) => slot.wireBytes)],
+          availableForRasterRefs
+        )
+        for (let i = 0; i < geometryRefs.length; i++) {
+          const target = jointTargets.get(i)
+          if (target === undefined) continue
+          const slot = geometryRefs[i]
+          if (!slot.rawData) continue
+          const fitted = await fitOutboundImageSameDimensionsBase64(slot.rawData, slot.ref.mimeType, target)
+          if (fitted && fitted.base64.length < slot.wireBytes) {
+            remainingTotal -= slot.wireBytes - fitted.base64.length
+            slot.wireBytes = fitted.base64.length
+            resolvedRefPayloads.set(slot.key, {
+              status: 'ok',
+              rawData: slot.rawData,
+              data: fitted.base64,
+              mimeType: fitted.mimeType
+            })
+          }
+        }
+      }
+
+      if (remainingTotal > hardCap && resizableRefs.length > 0) {
+        const currentGeometryBytes = geometryRefs.reduce((sum, slot) => sum + slot.wireBytes, 0)
+        const availableForResizable = Math.max(0, availableForRasterRefs - currentGeometryBytes)
+        const targets = allocateImageWireBudgets(
+          resizableRefs.map((slot) => slot.wireBytes),
+          availableForResizable
+        )
+        for (let i = 0; i < resizableRefs.length; i++) {
+          const target = targets.get(i)
+          if (target === undefined) continue
+          const slot = resizableRefs[i]
+          if (!slot.rawData) continue
+          const fitted = await fitOutboundImageBase64(slot.rawData, slot.ref.mimeType, target)
+          if (fitted && fitted.base64.length < slot.wireBytes) {
+            remainingTotal -= slot.wireBytes - fitted.base64.length
+            slot.wireBytes = fitted.base64.length
+            resolvedRefPayloads.set(slot.key, {
+              status: 'ok',
+              rawData: slot.rawData,
+              data: fitted.base64,
+              mimeType: fitted.mimeType
+            })
+          }
+        }
+      }
+
+      if (remainingTotal > hardCap) {
+        for (const slot of currentRefSlots) {
+          if (remainingTotal <= hardCap) break
+          if (rejectedRefKeys.has(slot.key)) continue
+          rejectedRefKeys.add(slot.key)
+          remainingTotal -= slot.wireBytes
+        }
+      }
+    }
+  }
+
+  let out: T[] | undefined
+  for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
+    const message = messages[messageIndex]
+    const mode: OutboundImageVariantMode = messageIndex >= protectedIndex ? 'current-turn' : 'historical'
+    let parts: T['parts'] | undefined
+
+    for (let partIndex = 0; partIndex < message.parts.length; partIndex++) {
+      const part = message.parts[partIndex]
+      if (part.type === 'file' && omittedKeys.has(`file:${messageIndex}:${partIndex}`)) {
+        parts ??= [...message.parts]
+        parts[partIndex] = {
+          type: 'text',
+          text: formatBudgetOmittedMediaPlaceholder({
+            name: part.filename,
+            mimeType: part.mediaType,
+            sha256: computeShortSha256(part.url)
+          })
+        } as T['parts'][number]
+        continue
+      }
+
+      const hasOmittedInlineToolMedia = omittedInlineToolParts.has(`${messageIndex}:${partIndex}`)
+      if (
+        !isToolUIPart(part) ||
+        part.state !== 'output-available' ||
+        (!hasHydratableMediaRef(part.output) && !hasOmittedInlineToolMedia)
+      ) {
+        continue
+      }
+
+      const toolSourcePath = extractPathFromToolArgs(part.input)
+      let blockIndex = 0
+      const { output: nextOutput, changed } = await mapRecognizedToolMediaBlocksAsync(part.output, async (block) => {
+        const currentBlock = blockIndex++
+        if (omittedKeys.has(`tool:${messageIndex}:${partIndex}:${currentBlock}`)) {
+          const inlineDirect =
+            inlineToolImageSchema.safeParse(block).data ??
+            inlineToolAudioSchema.safeParse(block).data ??
+            inlineToolVideoSchema.safeParse(block).data
+          if (inlineDirect) {
+            return {
+              type: 'text',
+              text: formatBudgetOmittedMediaPlaceholder({
+                name: toolSourcePath ? path.basename(toolSourcePath) : undefined,
+                mimeType: inlineDirect.mimeType,
+                sha256: computeShortSha256(inlineDirect.data),
+                sourcePath: toolSourcePath,
+                recoveryHint: 'tool'
+              })
+            }
+          }
+        }
+
+        const ref = parseHydratableMediaRef(block)
+        if (!ref || !isSupportedRefModality(ref, toolResultCaps)) return block
+        const refKey = `ref:${messageIndex}:${partIndex}:${currentBlock}`
+
+        if (omittedKeys.has(refKey)) {
+          return {
+            type: 'text',
+            text: formatBudgetOmittedMediaPlaceholder({
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              sourcePath: ref.sourcePath,
+              recoveryHint: 'tool'
+            })
+          }
+        }
+
+        if (rejectedRefKeys.has(refKey)) {
+          const preloaded = resolvedRefPayloads.get(refKey)
+          return {
+            type: 'text',
+            text: formatRejectedMediaPlaceholder({
+              modality: refModalityOf(ref),
+              reason: 'exceeds provider payload limit',
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              ...(preloaded?.status === 'ok' ? { sha256: computeShortSha256(preloaded.rawData) } : {})
+            })
+          }
+        }
+
+        const preloaded = resolvedRefPayloads.get(refKey)
+        if (preloaded) {
+          if (preloaded.status === 'unavailable') {
+            return {
+              type: 'text',
+              text: formatUnavailableMediaPlaceholder({
+                modality: refModalityOf(ref),
+                name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+                mimeType: ref.mimeType,
+                width: ref.type === 'image_ref' ? ref.width : undefined,
+                height: ref.type === 'image_ref' ? ref.height : undefined,
+                sourcePath: ref.sourcePath
+              })
+            }
+          }
+          const inlineType = refModalityOf(ref)
+          return {
+            ...omit(ref, ['type', 'fileEntryId', 'mimeType', 'bytes', 'sourcePath', 'width', 'height']),
+            type: inlineType,
+            data: preloaded.data,
+            mimeType: preloaded.mimeType
+          }
+        }
+
+        try {
+          let data = await readToolMediaAsBase64(ref.fileEntryId)
+          let mimeType = ref.mimeType
+          if (mediaBudget && ref.type === 'image_ref') {
+            const threshold = mode === 'current-turn' ? currentTurnThreshold : HISTORICAL_IMAGE_COMPACT_THRESHOLD
+            const compacted = await compactOutboundImageBase64(data, mimeType, mode, threshold)
+            if (compacted) {
+              data = compacted.base64
+              mimeType = compacted.mimeType
+            }
+          }
+          const inlineType = refModalityOf(ref)
+          return {
+            ...omit(ref, ['type', 'fileEntryId', 'mimeType', 'bytes', 'sourcePath', 'width', 'height']),
+            type: inlineType,
+            data,
+            mimeType
+          }
+        } catch {
+          // Persisted media file is missing or unreadable; emit an unavailable notice
+          // instead of falling back to a non-vision placeholder or raw ref JSON.
+          return {
+            type: 'text',
+            text: formatUnavailableMediaPlaceholder({
+              modality: refModalityOf(ref),
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              width: ref.type === 'image_ref' ? ref.width : undefined,
+              height: ref.type === 'image_ref' ? ref.height : undefined,
+              sourcePath: ref.sourcePath
+            })
+          }
+        }
+      })
+
+      if (changed) {
+        transformedToolCallIds.add(part.toolCallId)
+        parts ??= [...message.parts]
+        parts[partIndex] = { ...part, output: nextOutput }
+      }
+    }
+
+    if (parts) {
+      out ??= [...messages]
+      out[messageIndex] = { ...message, parts }
+    }
+  }
+
+  return { messages: out ?? messages, transformedToolCallIds }
+}
+
 /**
  * The message-shaping pipeline `Agent.stream` runs on its conversion input
  * (`originalMessages` stays un-shaped upstream, so none of this leaks to the UI):
@@ -327,9 +970,10 @@ export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: 
  * render persisted tool-output envelopes back into their <persisted-output> markers →
  * attribute a user's denial reason to the user → make legacy v1 tool names wire-legal →
  * strip media the model can't accept → drop tool
- * calls parked on an unanswered approval → drop tool parts with non-object replay inputs →
- * restore inferable legacy step boundaries →
+ * calls parked on an unanswered approval → drop provider search results with opaque encrypted
+ * payloads → drop tool parts with non-object replay inputs → restore inferable legacy step boundaries →
  * rewrite renderer-edited signed reasoning as `<think>` text →
+ * hydrate eligible externalized tool-result media (respecting caps and outbound budget) →
  * convert, dropping incomplete tool calls that would otherwise dangle without a result →
  * gate media inside tool-result outputs by `toolResultCaps` (wire-aware, see
  * `resolveToolResultMediaCapabilities`; defaults to `caps`) → merge adjacent same-role turns
@@ -340,12 +984,20 @@ export async function toModelMessages(
   caps?: MediaCapabilities,
   tools?: ToolSet,
   toolResultCaps?: MediaCapabilities,
-  options: { preserveEmptyAnthropicThinking?: boolean; preserveSignedGeminiWhitespace?: boolean } = {}
+  options: {
+    preserveEmptyAnthropicThinking?: boolean
+    preserveSignedGeminiWhitespace?: boolean
+    mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
+  } = {}
 ): Promise<ModelMessage[]> {
   const rendered = attributeUserDenialReasons(sanitizeDynamicToolNames(renderPersistedToolOutputs(messages), tools))
   const shaped = restoreLegacyToolStepBoundaries(
     deduplicateLocalToolParts(
-      dropNonObjectToolInputs(dropUnansweredApprovals(stripUnsupportedMedia(rendered, caps ?? ALL_MEDIA)))
+      dropNonObjectToolInputs(
+        dropEncryptedProviderWebSearchResults(
+          dropUnansweredApprovals(stripUnsupportedMedia(rendered, caps ?? ALL_MEDIA))
+        )
+      )
     )
   )
   // Anthropic Messages needs signed blocks even without display text. Keep the existing
@@ -361,16 +1013,30 @@ export async function toModelMessages(
       if (part.type !== 'reasoning' || part.text.trim().length > 0) return true
       return (
         (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||
-        typeof part.providerMetadata?.cherry?.replayRouteId === 'string' ||
-        typeof part.providerMetadata?.anthropic?.signature !== 'string'
+        (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata)) ||
+        hasOpaqueReasoningReplayState(part.providerMetadata)
       )
     })
     return parts.length === message.parts.length ? message : { ...message, parts }
   })
-  const model = await convertToModelMessages(renderEditedReasoningAsThinkText(replayable), {
+  const modelCaps = caps ?? ALL_MEDIA
+  const effectiveToolCaps = toolResultCaps ?? modelCaps
+  // routeToolResultMedia lifts image-data into a user message when the model supports vision
+  // even on wires (e.g. OpenAI/Ollama) whose tool messages cannot carry images directly.
+  const hydrationCaps: MediaCapabilities = {
+    ...effectiveToolCaps,
+    image: effectiveToolCaps.image || modelCaps.image
+  }
+  const { messages: prepared, transformedToolCallIds } = await hydratePersistedToolMediaForModel(
+    renderEditedReasoningAsThinkText(replayable),
+    hydrationCaps,
+    options.mediaBudget
+  )
+  const model = await convertToModelMessages(prepared, {
     ignoreIncompleteToolCalls: true,
     tools
   })
-  const gated = routeToolResultMedia(model, caps ?? ALL_MEDIA, toolResultCaps ?? caps ?? ALL_MEDIA)
+  const normalized = normalizeUnformattedToolMediaOutputs(model, transformedToolCallIds)
+  const gated = routeToolResultMedia(normalized, modelCaps, effectiveToolCaps)
   return ensureNonEmptyAssistantContent(coalesceConsecutiveSameRole(gated))
 }

@@ -14,13 +14,14 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { isNonChatModel } from '@shared/utils/model'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema } from '../listModelsSchemas'
+import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -862,6 +863,30 @@ describe('listModels — openAIFetcher (official OpenAI provider, audio/video fi
 
     expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o'])
   })
+
+  it('excludes models the live catalog declares decision-only when the OpenAI preset points at a compatible host', async () => {
+    const compatibleOpenAIProvider = makeProvider({
+      id: 'f0a4d1c2-7b0e-4b64-9d8a-71c5f3d6e902',
+      presetProviderId: 'openai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8040/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [
+          { id: 'mcv-chat', architecture: { output_modalities: ['text'] } },
+          { id: 'mcv-classifier', architecture: { output_modalities: ['decision'] } },
+          { id: 'mcv-router', output: [' Decision '] }
+        ]
+      })
+    })
+
+    const { models } = await listModels(compatibleOpenAIProvider)
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['mcv-chat'])
+  })
 })
 
 describe('listModels — anthropicFetcher (x-api-key + anthropic-version transport)', () => {
@@ -1081,6 +1106,119 @@ describe('listModels — openRouterFetcher image models', () => {
     expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(apiKey)
   })
 
+  it('excludes newly declared decision-only models alongside known Jev models', async () => {
+    const data = [
+      { id: 'vendor/new', architecture: { output_modalities: ['decision'] } },
+      { id: 'typesafe/jev-1.13' },
+      { id: '~typesafe/jev-latest' },
+      { id: 'typesafe/jev-router', architecture: { output_modalities: ['text'] } }
+    ]
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: OpenAIModelsResponseSchema.parse({ data }) })
+      .mockResolvedValue({ value: { data: [] } })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['typesafe/jev-router'])
+  })
+
+  it('reports OpenRouter exclusions once unless another endpoint retains the ID', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({
+        value: {
+          data: [
+            { id: 'vendor/new', output: ['decision'] },
+            { id: 'shared', output: ['decision'] }
+          ]
+        }
+      })
+      .mockResolvedValue({
+        value: {
+          data: [
+            { id: 'vendor/new', output: ['decision'] },
+            { id: 'shared', output: ['text'] }
+          ]
+        }
+      })
+
+    const result = await listModels(makeOpenRouterProvider())
+
+    expect(result.models.map((model) => model.apiModelId)).toEqual(['shared'])
+    expect(result.excludedModelIds).toEqual(['vendor/new'])
+    expect(result.skippedModels).toBeUndefined()
+  })
+
+  it('preserves chat-capable Jev Router without filtering unrelated model names', async () => {
+    const provider = makeOpenRouterProvider()
+    const chatIds = ['typesafe/jev-router', 'other/jev-chat', 'vendor/jevil', 'TYPESAFE/JEV-ROUTER']
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/embeddings/models') || url.endsWith('/images/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      return Promise.resolve({
+        value: {
+          data: [
+            ...chatIds,
+            'typesafe/jev-1.13',
+            '~typesafe/jev-latest',
+            'TYPESAFE/JEV-1.13',
+            '~TYPESAFE/JEV-LATEST'
+          ].map((id) => ({ id }))
+        }
+      })
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((model) => model.apiModelId)).toEqual(chatIds)
+  })
+
+  it('excludes Jev decision-only models from the chat listing', async () => {
+    const provider = makeOpenRouterProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/embeddings/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      if (url.endsWith('/images/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      return Promise.resolve({
+        value: {
+          data: [{ id: 'anthropic/claude-sonnet-4' }, { id: 'typesafe/jev-1.13' }, { id: '~typesafe/jev-latest' }]
+        }
+      })
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['anthropic/claude-sonnet-4'])
+  })
+
+  it.each(['openrouter', undefined])(
+    'applies the Decisions-only filter to compatible listings only for the OpenRouter preset (%s)',
+    async (presetProviderId) => {
+      const baseUrl = 'http://127.0.0.1:8040/v1'
+      const provider = makeProvider({
+        id: 'openrouter-copy',
+        presetProviderId,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+      })
+      const textModelIds = ['typesafe/jev-router', 'other/jev-chat']
+      const decisionsModelIds = ['typesafe/jev-1.13', '~typesafe/jev-latest']
+      aiSdkGetFromApiMock.mockResolvedValue({
+        value: { data: [...textModelIds, ...decisionsModelIds].map((id) => ({ id })) }
+      })
+
+      const { models } = await listModels(provider)
+
+      expect(models.map(({ apiModelId }) => apiModelId)).toEqual(
+        presetProviderId === 'openrouter' ? textModelIds : [...textModelIds, ...decisionsModelIds]
+      )
+      expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual([`${baseUrl}/models`])
+    }
+  )
+
   it('unions the rerank catalog and marks rerank-only models', async () => {
     aiSdkGetFromApiMock
       .mockResolvedValueOnce({ value: { data: [] } })
@@ -1257,6 +1395,84 @@ describe('listModels — openRouterFetcher image models', () => {
   })
 })
 
+describe('listModels — OpenAI-compatible output modalities', () => {
+  async function listCatalog(data: unknown[], id = 'custom-compatible') {
+    const value = OpenAIModelsResponseSchema.parse({ data })
+    expect(value.skippedModelCount).toBe(0)
+    aiSdkGetFromApiMock.mockResolvedValue({ value })
+    return listModels(
+      makeProvider({
+        id,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.com/v1' } }
+      })
+    )
+  }
+
+  it('keeps Radeon Cloud text, vision and embedding models without reporting decision models as skipped', async () => {
+    const supported = [
+      { id: 'DeepSeek-V4-Flash', name: 'DeepSeek V4 Flash', architecture: { output_modalities: ['text'] } },
+      {
+        id: 'Gemma-4-31B-IT',
+        name: 'Gemma 4',
+        architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] }
+      },
+      { id: 'embedding-model', name: 'Embedding', architecture: { output_modalities: ['embeddings'] } }
+    ]
+    const decisions = ['Clef', 'd3', 'd3-flash'].map((id) => ({
+      id,
+      output: ['decision'],
+      architecture: { input_modalities: ['text', 'image'], output_modalities: ['decision'] },
+      providers: [{ streaming: false, vision: true, tools: false, reasoning: false }],
+      context_length: 0
+    }))
+
+    const { models, skippedModels, excludedModelIds } = await listCatalog([...supported, ...decisions], 'radeon-cloud')
+
+    expect(models).toMatchObject(supported.map(({ id, name }) => ({ apiModelId: id, name, isEnabled: true })))
+    expect(excludedModelIds).toEqual(['Clef', 'd3', 'd3-flash'])
+    expect(skippedModels).toBeUndefined()
+  })
+
+  it('prefers declared architecture outputs and falls back to non-empty output strings', async () => {
+    const { models } = await listCatalog([
+      { id: 'top', output: ['decision'] },
+      { id: 'plural', output: [' Decisions '] },
+      { id: 'empty', architecture: { output_modalities: [null, ' '] }, output: ['Decision'] },
+      { id: 'nested', architecture: { output_modalities: [' Decision ', 'decisions'] }, output: ['text'] },
+      { id: 'chat', architecture: { output_modalities: ['text'] }, output: ['decision'] }
+    ])
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['chat'])
+  })
+
+  it('retains mixed and non-decision outputs and tolerates unrelated metadata shapes', async () => {
+    const data = [
+      ...[
+        ['text', 'decision'],
+        ['text', 'image'],
+        ['image'],
+        ['audio'],
+        ['vector'],
+        ['embeddings'],
+        ['rerank'],
+        []
+      ].map((outputs) => ({ id: outputs.join('-') || 'empty', architecture: { output_modalities: outputs } })),
+      { id: 'numeric', architecture: { output_modalities: ['text'] }, output: 4096 },
+      { id: 'price', architecture: { output_modalities: ['text'] }, output: { price: 1 } },
+      { id: 'string', architecture: 'llama', output: 'decision' },
+      { id: 'null', architecture: null, output: null },
+      { id: 'missing', architecture: { output_modalities: null }, output: [] },
+      { id: 'unknown', output: [null, 42, ' '] }
+    ]
+
+    const { models, excludedModelIds } = await listCatalog(data)
+    expect(excludedModelIds).toBeUndefined()
+
+    expect(models.map((model) => model.apiModelId)).toEqual(data.map((model) => model.id))
+  })
+})
+
 describe('listModels — Radeon Cloud source header', () => {
   it('adds X-Source to Radeon model listing without adding it to other providers', async () => {
     const radeonProvider = makeProvider({
@@ -1356,6 +1572,30 @@ describe('listModels — newApiFetcher endpoint types', () => {
     const { models } = await listModels(provider)
 
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+  })
+
+  it('ignores prototype-named endpoint routing metadata', async () => {
+    const provider = makeProvider({
+      id: 'new-api',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://newapi.example.com/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'prototype-endpoint-model',
+            supported_endpoint_types: ['constructor', '__proto__', 'openai']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models).toHaveLength(1)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
   })
 })
 
@@ -2098,7 +2338,7 @@ describe('listModels — Poe declared chat endpoints', () => {
     ['claude-sonnet-5.5', ['/v1/chat/completions'], [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
     ['claude-opus-4.8', ['/v1/responses', '/v1/chat/completions', '/v1/messages'], claudeEndpoints],
     ['nano-banana-2', ['/v1/responses'], [ENDPOINT_TYPE.OPENAI_RESPONSES]],
-    ['veo-3.1', ['/v1/videos'], undefined],
+    ['opaque-video-bot-23521', ['/v1/videos'], [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]],
     ['unknown-path', ['/future/path'], undefined],
     ['claude-opus-4.8', [], claudeEndpoints],
     ['claude-opus-4.8', undefined, claudeEndpoints],
@@ -2122,7 +2362,11 @@ describe('listModels — Poe declared chat endpoints', () => {
       expect(models).toHaveLength(1)
       expect(models[0]).toMatchObject({ apiModelId: id, name: id, ownedBy: 'Example owner' })
       expect(models[0].endpointTypes).toEqual(endpointTypes)
-      expect(models[0].capabilities).toEqual([])
+      if (id === 'opaque-video-bot-23521') {
+        expect(isNonChatModel(makeModel(models[0]))).toBe(true)
+      } else {
+        expect(models[0].capabilities).toEqual([])
+      }
     }
   )
 

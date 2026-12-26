@@ -14,10 +14,24 @@
 
 import type { ImagePart, ModelMessage, ToolResultPart, UIMessage } from 'ai'
 
+import { mcpModelContent } from '@main/ai/mcp/toolResult'
+import {
+  hasInlineToolMedia,
+  hasPersistedToolMediaRef,
+  inlineToolAudioSchema,
+  inlineToolImageSchema,
+  inlineToolResourceBlobSchema,
+  inlineToolVideoSchema,
+  persistedToolAudioRefSchema,
+  persistedToolImageRefSchema,
+  persistedToolResourceBlobSchema,
+  persistedToolVideoRefSchema
+} from '@shared/ai/toolMediaRef'
 import type { Model } from '@shared/data/types/model'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import type { TokenDialect } from '../tokens/dialect'
+import { isAutomationObservationToolText, PRESERVE_IMAGE_GEOMETRY_OPTION } from './outboundMediaBudget'
 
 export interface MediaCapabilities {
   image: boolean
@@ -127,6 +141,134 @@ export function gateToolResultMedia(messages: ModelMessage[], caps: MediaCapabil
   })
 }
 
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function unwrapRecognizedMediaNode(item: unknown): unknown {
+  if (isObjectRecord(item) && item.type === 'content' && 'content' in item && isObjectRecord(item.content)) {
+    return item.content
+  }
+  return item
+}
+
+function toContentItemFromUnformattedBlock(rawItem: unknown): ToolResultContentItem {
+  const item = unwrapRecognizedMediaNode(rawItem)
+  const image = inlineToolImageSchema.safeParse(item).data
+  if (image) return { type: 'image-data', data: image.data, mediaType: image.mimeType }
+
+  const audio = inlineToolAudioSchema.safeParse(item).data
+  if (audio) return { type: 'file-data', data: audio.data, mediaType: audio.mimeType }
+
+  const video = inlineToolVideoSchema.safeParse(item).data
+  if (video) return { type: 'file-data', data: video.data, mediaType: video.mimeType }
+
+  const resourceBlob = inlineToolResourceBlobSchema.safeParse(item).data
+  if (resourceBlob) {
+    const mime = resourceBlob.resource.mimeType || 'application/octet-stream'
+    return {
+      type: 'text',
+      text: `[Resource: ${mime}, uri=${resourceBlob.resource.uri} — the model cannot see this content]`
+    }
+  }
+
+  const persistedImage = persistedToolImageRefSchema.safeParse(item).data
+  if (persistedImage)
+    return { type: 'text', text: `[Image: ${persistedImage.mimeType} — the model cannot see this content]` }
+
+  const persistedAudio = persistedToolAudioRefSchema.safeParse(item).data
+  if (persistedAudio)
+    return { type: 'text', text: `[Audio: ${persistedAudio.mimeType} — the model cannot see this content]` }
+
+  const persistedVideo = persistedToolVideoRefSchema.safeParse(item).data
+  if (persistedVideo)
+    return { type: 'text', text: `[Video: ${persistedVideo.mimeType} — the model cannot see this content]` }
+
+  const persistedResource = persistedToolResourceBlobSchema.safeParse(item).data
+  if (persistedResource) {
+    const mime = persistedResource.resource.mimeType || persistedResource.resource.blobRef.mimeType
+    return {
+      type: 'text',
+      text: `[Resource: ${mime}, uri=${persistedResource.resource.uri} — the model cannot see this content]`
+    }
+  }
+
+  if (isObjectRecord(item) && item.type === 'text' && typeof item.text === 'string') {
+    return { type: 'text', text: item.text }
+  }
+  return { type: 'text', text: typeof rawItem === 'string' ? rawItem : JSON.stringify(rawItem) }
+}
+
+const IGNORED_UNFORMATTED_ENVELOPE_KEYS = new Set(['content', 'structuredContent', 'isError', '_meta', 'metadata'])
+
+function tagObservationContentItems(items: ToolResultContentItem[]): ToolResultContentItem[] {
+  if (!items.some((item) => item.type === 'text' && isAutomationObservationToolText(item.text))) return items
+  return items.map((item) =>
+    item.type === 'image-data' ? { ...item, providerOptions: withPreservedImageGeometry(item.providerOptions) } : item
+  )
+}
+
+function unformattedMediaContent(raw: unknown): ToolResultContentItem[] {
+  if (!isObjectRecord(raw) || !Array.isArray(raw.content)) {
+    return tagObservationContentItems((Array.isArray(raw) ? raw : [raw]).map(toContentItemFromUnformattedBlock))
+  }
+
+  const content = mcpModelContent({
+    content: raw.content.map(toContentItemFromUnformattedBlock),
+    structuredContent: raw.structuredContent
+  })
+  // Non-standard tool results can carry business fields alongside the MCP envelope.
+  const extraFields = Object.entries(raw).filter(
+    ([key, value]) => !IGNORED_UNFORMATTED_ENVELOPE_KEYS.has(key) && value !== undefined
+  )
+  const resolved = extraFields.length
+    ? mcpModelContent({ content, structuredContent: Object.fromEntries(extraFields) })
+    : content
+  return tagObservationContentItems(resolved)
+}
+
+/**
+ * Absent tools skip toModelOutput. Convert inline media, persisted references and
+ * hydration placeholders to text or content without exposing the tool envelope.
+ */
+export function normalizeUnformattedToolMediaOutputs(
+  messages: ModelMessage[],
+  normalizedMediaToolCallIds?: ReadonlySet<string>
+): ModelMessage[] {
+  return messages.map((message) => {
+    if (message.role !== 'tool') return message
+    let messageChanged = false
+    const content = message.content.map((part) => {
+      if (part.type !== 'tool-result' || part.output.type !== 'json') return part
+      const rawValue = part.output.value
+      if (
+        !hasInlineToolMedia(rawValue) &&
+        !hasPersistedToolMediaRef(rawValue) &&
+        !normalizedMediaToolCallIds?.has(part.toolCallId)
+      ) {
+        return part
+      }
+
+      const value = unformattedMediaContent(rawValue)
+      messageChanged = true
+      if (value.every((item) => item.type === 'text')) {
+        return { ...part, output: { type: 'text' as const, value: value.map((item) => item.text).join('\n') } }
+      }
+      return { ...part, output: { type: 'content' as const, value } }
+    })
+    return messageChanged ? { ...message, content } : message
+  })
+}
+
+function withPreservedImageGeometry(
+  providerOptions: ImagePart['providerOptions']
+): NonNullable<ImagePart['providerOptions']> {
+  return {
+    ...providerOptions,
+    cherry: { ...providerOptions?.cherry, [PRESERVE_IMAGE_GEOMETRY_OPTION]: true }
+  }
+}
+
 /**
  * OpenAI-style tool messages have no image slot. When the model itself supports vision, move
  * base64 tool-result images into one synthetic user message after the complete contiguous tool
@@ -159,18 +301,27 @@ export function routeToolResultMedia(
     let messageChanged = false
     const content = message.content.map((part) => {
       if (part.type !== 'tool-result' || part.output.type !== 'content') return part
+      // Automation observation screenshots are coordinate-bearing; keep that provenance when relocating images.
+      const preservesImageGeometry = part.output.value.some(
+        (item) => item.type === 'text' && isAutomationObservationToolText(item.text)
+      )
       let partChanged = false
       let imageIndex = 0
       const value = part.output.value.map((item) => {
         if (item.type !== 'image-data') return item
         const anchor = `[tool-result attachment call_id=${JSON.stringify(part.toolCallId)} image=${++imageIndex}]`
+        const itemPreservesGeometry =
+          preservesImageGeometry || item.providerOptions?.cherry?.[PRESERVE_IMAGE_GEOMETRY_OPTION] === true
+        const imageProviderOptions = itemPreservesGeometry
+          ? withPreservedImageGeometry(item.providerOptions)
+          : item.providerOptions
         pendingParts.push(
           { type: 'text', text: anchor },
           {
             type: 'image',
             image: item.data,
             mediaType: item.mediaType,
-            ...(item.providerOptions && { providerOptions: item.providerOptions })
+            ...(imageProviderOptions && { providerOptions: imageProviderOptions })
           }
         )
         partChanged = true

@@ -7,6 +7,8 @@ import {
   Alert,
   Button,
   Checkbox,
+  ControlRow,
+  ControlSlot,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -17,6 +19,7 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { createPopup, popup, type PopupInjectedProps } from '@renderer/services/popup'
 import { formatFileSize } from '@renderer/utils/file'
+import { cn } from '@renderer/utils/style'
 import type { CacheCleanupGroup } from '@shared/types/cacheCleanup'
 import { CACHE_CLEANUP_GROUPS } from '@shared/types/cacheCleanup'
 import type { CacheCleanupGroupInspection, CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
@@ -292,28 +295,34 @@ export const ClearCachePopupContainer: React.FC<Props> = ({ open, resolve, onCle
               const state = optionStates[group]
 
               return (
-                <label
+                <ControlRow
                   key={group}
-                  className={`flex gap-3 rounded-lg border p-3 ${
-                    cleaning ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-muted/40'
-                  }`}>
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={selected.has(group)}
-                    disabled={cleaning}
-                    onCheckedChange={(checked) => void toggleGroup(group, checked === true)}
-                  />
-                  <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  className={cn(
+                    'gap-3 rounded-lg border p-3',
+                    cleaning ? 'cursor-not-allowed opacity-60' : 'hover:bg-muted/40'
+                  )}
+                  control={
+                    <Checkbox
+                      checked={selected.has(group)}
+                      disabled={cleaning}
+                      onCheckedChange={(checked) => void toggleGroup(group, checked === true)}
+                    />
+                  }>
+                  <ControlSlot>
+                    <Icon className="size-4 text-muted-foreground" />
+                  </ControlSlot>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-start justify-between gap-3">
-                      <span className="font-medium text-sm">{t(titleKey)}</span>
-                      <span className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-                        {renderSize(state)}
-                      </span>
+                      <span className="font-medium">{t(titleKey)}</span>
+                      <ControlSlot>
+                        <span className="flex items-center gap-1 text-muted-foreground text-xs">
+                          {renderSize(state)}
+                        </span>
+                      </ControlSlot>
                     </span>
                     <span className="mt-1 block text-muted-foreground text-xs leading-5">{t(descriptionKey)}</span>
                   </span>
-                </label>
+                </ControlRow>
               )
             }
           )}

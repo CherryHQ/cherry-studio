@@ -1,4 +1,5 @@
 import { Monitor, Moon, Sun } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -13,6 +14,8 @@ import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 export function AppearanceMenu({ onRequestClose }: { onRequestClose?: () => void }) {
   const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLDivElement>(null)
   const { settedTheme, setTheme } = useTheme()
   const labels = {
     [ThemeMode.light]: t('settings.theme.light'),
@@ -24,13 +27,25 @@ export function AppearanceMenu({ onRequestClose }: { onRequestClose?: () => void
   const options = [ThemeMode.light, ThemeMode.dark, ThemeMode.system]
 
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger aria-label={t('settings.appearance.title')} className="h-8 min-h-8 gap-2 py-0">
+    <DropdownMenuSub open={open} onOpenChange={setOpen}>
+      <DropdownMenuSubTrigger
+        ref={triggerRef}
+        aria-label={t('settings.appearance.title')}
+        className="h-8 min-h-8 gap-2 py-0">
         <CurrentThemeIcon className="size-4 !text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-left">{t('settings.appearance.title')}</span>
         <span className="shrink-0 text-muted-foreground">{labels[settedTheme]}</span>
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent aria-label={t('settings.appearance.title')} sideOffset={8} className="w-48">
+      <DropdownMenuSubContent
+        aria-label={t('settings.appearance.title')}
+        sideOffset={8}
+        className="w-48"
+        onEscapeKeyDown={(event) => {
+          if (!open) return
+          event.preventDefault()
+          setOpen(false)
+          triggerRef.current?.focus()
+        }}>
         <DropdownMenuRadioGroup
           value={settedTheme}
           onValueChange={(value) => {

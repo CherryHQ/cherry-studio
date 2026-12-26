@@ -1,11 +1,13 @@
 # Pi Durable desktop integration
 
 `PiDurableRuntimeDriver` registers the `pi-durable` Agent type. Its driver owns one `agent-runtime-pi-durable` backend per native store. Connections borrow root accesses and own their observations and child projections.
-The package implements native execution; `agent-behavior` owns product rules.
+Main uses the Pi Durable adapter for native execution, behavior events and thread state.
+`DurableBackend` provides shared settings and output storage. Each thread resolves its current root for
+models, permission mode, approvals, questions, verification and observations.
 
 ## Host services
 
-The connection reuses Pi's gateway model binding, behavior host, approval facts,
+The connection reuses Pi's gateway model binding, behavior host, Main approval gate,
 shell configuration and tool rendering. Each native provider call passes protocol request/event objects to Cherry's
 gateway in process, which owns upstream credentials and billing without an internal HTTP/JSON/SSE round trip. Root and child bindings share
 the backend model registry and are restored before native execution resumes. Each binding uses its own native provider registration, preserving other models' routes,
@@ -22,14 +24,30 @@ output stays in history as an aborted attempt and is excluded from subsequent mo
 failure retains its upstream error. Reopening also resumes generation interrupted by host exit.
 
 `durableDesktop.ts` installs native coding tools, codemode and tool search, Cherry's
-prompt and selected skills. `durableMcp.ts` connects Cherry-selected MCP servers through
+prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context`,
+`cwd` and the user's local `current_date` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
+(clearing `instructions` with `null`), while `fork: true` children and Agents with
+`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. A task run session also installs
+`cherry.task-result`, whose `onYield` hook asks once more when the final answer is not the run result JSON;
+only the root gets it, since a child answers its parent. For an Agent with a sandbox
+overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox when it is available; see the
+[Shell sandbox](../../../../../docs/dev/references/ai/tool-approval.md#shell-sandbox) reference.
+`durableMcp.ts` connects Cherry-selected MCP servers through
 linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
-and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
-read-only annotation; other MCP operations use native unsafe replay semantics.
+and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. The server's explicit read-only annotation controls native replay eligibility.
+Both MCP paths require a matching check from the Main gate. A restart that resumes directly at
+execution without that check requires a fresh call.
+
+Every later turn replays tool images, so their size is bounded across layers. The gateway binding registers each model with
+`inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1 MiB raw bytes / ~1.33 MiB base64, 2000 px edges), which `read` fits file images to
+before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the
+captured pixels, so the native `fit-images` extension is deliberately not installed. Instead, `cherry.media` and `cherry.image_offload` (`durableMediaExtension.ts`) use `outboundMediaBudget.ts` to project switched-model non-vision downgrades, apply two-zone compression, and commit immutable `ContextEdit` replacements for oldest historical images over budget while preserving original transcript entries and UI views; `apiGateway/utils/imageHistoryBudget.ts` remains as a stateless body-limit fallback for external CLIs.
 
 Approvals, questions, model selection, summaries and large output storage use existing
 host services. Host calls resolve the native ownership tree to a product root. Model options and trace, usage, approvals, questions and attendance stay root-scoped. Each root selects its own named extensions, MCP transports, skills and execution environment. Host resources remain backend-owned while retained work can still use them. Each root stores its non-secret request selection in a native conversation document. Before shared recovery starts, roots with unfinished tasks acquire their Main connection and projection consumer; sibling opening cannot silently resume them with default parameters or without a transcript writer. No additional interaction table or AI SDK model port is introduced.
+
+Outside a sandbox, shell calls use the [terminal adapter](../terminal/README.md) through the native execution environment. Executable-and-argv calls remain literal; filesystem operations keep the original environment. The adapter preserves per-stream UTF-8 decoding, cancellation, actual exit results and full-output spill files. Bash background receipts and persistent terminals remain distinct from completed fresh commands.
 
 ## Telemetry
 
@@ -166,6 +184,14 @@ foreground child is rejected because native ownership remains attached to its to
 Successful foreground completion carries a backend/conversation/entry checkpoint from the same committed observation batch. Fork creates an ownerless conversation in that store through the public native transaction API; retained ancestors support older checkpoints. Cold forks use a Session without enabling a scheduler, serialized against live owner creation and shutdown.
 
 Native fork creation and its new product-context identity commit together. The operation journal records that identity before native preparation; replay reconciles it instead of duplicating the fork. Product session, messages and bindings publish atomically afterward. Failed publication leaves an identifiable inert native orphan because the SDK has no public conversation deletion API. Neither rollback nor source deletion removes shared native ancestry. Edit and resend keeps the existing sibling-message branches. Noninitial edits publish the native fork's context identity, input and checkpoint mapping atomically; first-input edits reserve a fresh empty backend/context. Recovery uses the prepared context identity because numeric native IDs may repeat across stores. File rewind and `vcc_recall` remain unavailable.
+
+### Closed-store compaction
+
+After a noninitial edit commits, the driver tries to compact the shared store. The periodic orphan sweep retries claimed stores after reclaiming unclaimed files. Rollback leaves native data alone. A pending assistant with an explicit edit reservation uses that context on dispatch.
+
+`compactDurableStore.ts` maps product claims to the schema-aware retention API exported by Cherry's local `@earendil-works/pi-durable` patch (`storage/sqlite/node`). Cherry accepts only settled schema-v2 stores; the patched helper checks the expected table and column fingerprint and builds the retained copy, deferring unknown schemas. Unresolved native work, recovery hints, missing identities, a rollback journal or a nonempty WAL defer the copy. A settlement probe can leave an empty WAL and shared memory. The driver accepts regular files in that state.
+
+The rebuild keeps the [edit prefix and surviving claims](../../../../../docs/dev/references/ai/agent-session-fork.md#edit-and-resend-within-a-session), follows fork and owner dependencies, and preserves retained document revisions, record IDs and allocation counters. If records can be dropped, the patched helper copies the retained rows to a fresh SDK database. The driver verifies identities and checkpoints, closes the destination without sidecars, fsyncs the destination and rechecks the product snapshot before swapping only the filename. The filename swap is checkpointed before the old file is deleted; a failed or interrupted cleanup leaves unreferenced `.sqlite`/sidecar files for the periodic orphan sweep to reclaim after a freshness gate. Repeated sweeps remember unchanged store file signatures and do not reopen them.
 
 ## Verification
 

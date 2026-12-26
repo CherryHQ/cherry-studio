@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-25-local-inference-metrics.md
+2026-12-25-local-inference-metrics.md: c880add25828787baab64510b2c6bc6298c98f6f
+2026-12-25-local-inference-metrics.zh.md: 14e3e8fd43ff399da46eacb26aa5e7df3b4dcafc

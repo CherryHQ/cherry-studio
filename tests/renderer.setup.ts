@@ -145,7 +145,6 @@ vi.stubGlobal('electron', {
 })
 vi.stubGlobal('api', {
   file: {
-    selectFolder: vi.fn().mockResolvedValue(null),
     read: vi.fn().mockResolvedValue('[]'),
     writeWithId: vi.fn().mockResolvedValue(undefined)
   },
@@ -179,6 +178,8 @@ vi.mock('@cherrystudio/ui', async () => {
   const { ErrorBoundary, ErrorDetails, ErrorFallback } =
     await import('@cherrystudio/ui/components/primitives/error-boundary')
   const { formatErrorDetails } = await import('@cherrystudio/ui/utils/error-details')
+  const { useImagePreviewTransform } =
+    await import('@cherrystudio/ui/components/composites/image-preview/use-image-preview-transform')
   const SelectContext = React.createContext({ value: undefined, onValueChange: undefined })
   const PopoverContext = React.createContext({ open: false, onOpenChange: undefined })
   const ContextMenuContext = React.createContext({ open: false, onOpenChange: undefined })
@@ -220,6 +221,7 @@ vi.mock('@cherrystudio/ui', async () => {
     withFullMarkdown: (plugins) => plugins ?? [],
     defaultMarkdownPlugins: [],
     useMarkdownBlockContext: () => ({ content: '' }),
+    useMarkdownCodeFenceIncomplete: () => undefined,
     createSlugger: () => ({ slug: (value) => String(value ?? '') }),
     extractTextFromNode: () => '',
     BUTTON_HANDLE_DRAG_SENSORS,
@@ -449,10 +451,20 @@ vi.mock('@cherrystudio/ui', async () => {
       }
       return React.createElement('div', triggerProps, children)
     },
-    ContextMenuContent: ({ children, ...props }) => {
+    ContextMenuContent: ({ children, onCloseAutoFocus, ...props }) => {
       const context = React.useContext(ContextMenuContext)
+      const ref = React.useRef(null)
+      const previous = React.useRef(null)
+      React.useLayoutEffect(() => {
+        const node = previous.current
+        previous.current = ref.current
+        if (!node || context.open || !onCloseAutoFocus) return
+        const name = 'focusScope.autoFocusOnUnmount'
+        node.addEventListener(name, onCloseAutoFocus, { once: true })
+        node.dispatchEvent(new Event(name, { cancelable: true }))
+      }, [context.open, onCloseAutoFocus])
       return context.open
-        ? React.createElement('div', { ...props, 'data-testid': 'context-menu-content' }, children)
+        ? React.createElement('div', { ...props, ref, 'data-testid': 'context-menu-content' }, children)
         : null
     },
     ContextMenuItem: ({ children, onSelect, ...props }) => {
@@ -586,6 +598,7 @@ vi.mock('@cherrystudio/ui', async () => {
       }),
     ImagePreviewTrigger: ({ alt, dialogProps: _dialogProps, item, items: _items, ...props }) =>
       React.createElement('img', { ...props, alt: alt ?? item?.alt, src: item?.src }),
+    useImagePreviewTransform,
     Dialog: ({ children, onOpenChange, open, ...props }) =>
       open
         ? React.createElement(
@@ -598,9 +611,12 @@ vi.mock('@cherrystudio/ui', async () => {
       children,
       closeOnOverlayClick: _closeOnOverlayClick,
       guardDismiss: _guardDismiss,
+      motion: _motion,
       onEscapeKeyDown: _onEscapeKeyDown,
+      overlayClassName: _overlayClassName,
       showCloseButton = true,
       size,
+      surface: _surface,
       ...props
     }) =>
       React.createElement(
@@ -713,7 +729,15 @@ vi.mock('@cherrystudio/ui', async () => {
       }
       return React.createElement('div', triggerProps, children)
     },
-    PopoverContent: ({ children, align, onEscapeKeyDown: _onEscapeKeyDown, side, sideOffset, ...props }) => {
+    PopoverContent: ({
+      children,
+      align,
+      onEscapeKeyDown: _onEscapeKeyDown,
+      side,
+      sideOffset,
+      surface: _surface,
+      ...props
+    }) => {
       const context = React.useContext(PopoverContext)
       return context.open ? React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children) : null
     },
@@ -764,6 +788,8 @@ vi.mock('@cherrystudio/ui', async () => {
     }) => React.createElement('div', { ...props, 'data-testid': 'dropzone' }, children),
     DropzoneEmptyState: ({ children }) => React.createElement(React.Fragment, null, children),
     Kbd: ({ children, ...props }) => React.createElement('kbd', { ...props }, children),
+    ControlRow: MockCherrystudioUI.ControlRow,
+    ControlSlot: MockCherrystudioUI.ControlSlot,
     Checkbox: ({ checked, onCheckedChange, ...props }) =>
       React.createElement('input', {
         ...props,
@@ -970,6 +996,8 @@ vi.mock('@cherrystudio/ui', async () => {
     CodeEditor: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'code-editor' }, children),
     Flex: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'flex' }, children),
+    FloatingSurface: ({ children, ...props }) =>
+      React.createElement('div', { ...props, 'data-slot': 'floating-surface' }, children),
     ExpandableText: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'expandable-text' }, children),
     // Add other commonly used UI components
@@ -1080,11 +1108,29 @@ vi.mock('@cherrystudio/ui', async () => {
     InputGroupButton: ({ children, variant, size, ...props }) =>
       React.createElement('button', { ...props, type: 'button' }, children),
     InputGroupText: ({ children, ...props }) => React.createElement('span', props, children),
+    // Color picker composites — inert shells; tests needing real color input use the actual module
+    ColorPicker: ({ children, value: _value, defaultValue: _defaultValue, onChange: _onChange, ...props }) =>
+      React.createElement('div', { ...props, 'data-testid': 'color-picker' }, children),
+    ColorPickerSelection: (props) => React.createElement('div', props),
+    ColorPickerHue: (props) => React.createElement('div', props),
+    ColorPickerAlpha: (props) => React.createElement('div', props),
+    ColorPickerEyeDropper: ({ size: _size, variant: _variant, ...props }) =>
+      React.createElement('button', { ...props, type: 'button' }),
+    ColorPickerOutput: (props) => React.createElement('div', props),
+    ColorPickerFormat: ({ labels: _labels, ...props }) => React.createElement('div', props),
     // Popover primitives — Radix-style trigger / content split
     Popover: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'popover' }, children),
     PopoverTrigger: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'popover-trigger' }, children),
-    PopoverContent: ({ align, children, onEscapeKeyDown: _onEscapeKeyDown, side, sideOffset, ...props }) =>
+    PopoverContent: ({
+      align,
+      children,
+      onEscapeKeyDown: _onEscapeKeyDown,
+      side,
+      sideOffset,
+      surface: _surface,
+      ...props
+    }) =>
       React.createElement(
         'div',
         {

@@ -92,10 +92,10 @@ describe('useSessionItemMenuActions metadata copy handlers', () => {
     const writeText = mockClipboard()
     const { result } = renderMenuActions()
 
-    await result.current.onCopyTitle(baseSession)
-    await result.current.onCopyTitle({ ...baseSession, name: '   ' })
-    await result.current.onCopyId(baseSession)
-    await result.current.onCopyWorkspacePath(baseSession)
+    await result.current.execute('session.copy.title', baseSession)
+    await result.current.execute('session.copy.title', { ...baseSession, name: '   ' })
+    await result.current.execute('session.copy.id', baseSession)
+    await result.current.execute('session.copy.workspace-path', baseSession)
 
     expect(writeText.mock.calls).toEqual([
       ['Fix login redirect'],
@@ -110,7 +110,7 @@ describe('useSessionItemMenuActions metadata copy handlers', () => {
     const writeText = mockClipboard()
     const { result } = renderMenuActions()
 
-    await result.current.onCopyWorkspacePath({
+    await result.current.execute('session.copy.workspace-path', {
       ...baseSession,
       workspace: {
         ...baseSession.workspace,
@@ -127,7 +127,7 @@ describe('useSessionItemMenuActions metadata copy handlers', () => {
     mockClipboard(vi.fn().mockRejectedValue(new Error('Clipboard unavailable')))
     const { result } = renderMenuActions()
 
-    await result.current.onCopyId(baseSession)
+    await result.current.execute('session.copy.id', baseSession)
 
     expect(toast.error).toHaveBeenCalledWith('common.copy_failed')
   })

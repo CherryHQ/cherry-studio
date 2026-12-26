@@ -357,7 +357,7 @@ test(...caseDefinition('MP-76'), async ({ app, mainWindow: page }, testInfo) => 
     await expect(row('Field journal').getByText('Content', { exact: true })).toBeVisible()
     await expect(row('canary both').getByText('Name+Content', { exact: true })).toBeVisible()
     await expect(row('canary title only').getByText(/^(Name\+Content|Content)$/)).toHaveCount(0)
-    await expect(navigation.getByText('Found 3 results (Name: 1, Content: 2)', { exact: true })).toBeVisible()
+    await expect(navigation.getByText('Found 3 results (Name: 2, Content: 2)', { exact: true })).toBeVisible()
     await result('Field journal').click()
     const editor = page.locator('[data-ui~="notes.editor"][data-file-edit]')
     await expect(editor).toContainText('The marker is canary-seven at line three.')
@@ -380,6 +380,10 @@ test(...caseDefinition('MP-76'), async ({ app, mainWindow: page }, testInfo) => 
     await expect(result('canary both')).toBeVisible()
     await expect(navigation.getByRole('treeitem')).toHaveCount(2)
     await screenshot('MP-76 name and content searches recover after empty results')
+
+    await search.fill('')
+    await expect(navigation.getByText(/Found \d+ results/)).toHaveCount(0)
+    await expect(navigation.getByRole('treeitem')).toHaveCount(0)
   } finally {
     await selectSidebarApp(page, 'Chat')
     await page.evaluate((path) => window.api.preference.set('feature.notes.path', path), originalPath)

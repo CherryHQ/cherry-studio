@@ -306,6 +306,25 @@ describe('Dialog primitive', () => {
     expect(content).toHaveClass('[-webkit-app-region:no-drag]')
   })
 
+  it('omits dialog surface styles when surface="bare" while retaining positioning, close duration, and no-drag', () => {
+    render(
+      <Dialog open>
+        <DialogContent surface="bare" aria-describedby={undefined}>
+          <DialogTitle>Bare dialog</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    )
+
+    const content = document.querySelector('[data-slot="dialog-content"]')
+    expect(content).toHaveClass(
+      'fixed',
+      'z-[80]',
+      '[-webkit-app-region:no-drag]',
+      `data-[state=closed]:animation-duration-[${DIALOG_CLOSE_DURATION_MS}ms]`
+    )
+    expect(content).not.toHaveClass('bg-card', 'rounded-3xl', 'p-6', 'shadow-xl')
+  })
+
   it('keeps content mounted while its close animation is active', () => {
     const originalGetComputedStyle = window.getComputedStyle
     vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
