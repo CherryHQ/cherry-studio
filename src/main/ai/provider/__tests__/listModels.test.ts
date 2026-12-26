@@ -2516,10 +2516,11 @@ describe('listModels — OpenAI-compatible generation metadata', () => {
     const { models } = await listModels(customProvider, undefined, { throwOnError: true })
     const byId = new Map(models.map((m) => [m.apiModelId, m]))
 
-    expect(isNonChatModel(makeModel(byId.get('agnes-chat-2.5')))).toBe(false)
-    expect(isNonChatModel(makeModel(byId.get('agnes-mixed-ep')))).toBe(false)
-    expect(isNonChatModel(makeModel(byId.get('agnes-multimodal-mod')))).toBe(false)
-    expect(isNonChatModel(makeModel(byId.get('agnes-chat-task')))).toBe(false)
+    for (const id of ['agnes-chat-2.5', 'agnes-mixed-ep', 'agnes-multimodal-mod', 'agnes-chat-task']) {
+      const entry = byId.get(id)
+      expect(entry, `expected ${id} to be listed`).toBeDefined()
+      expect(isNonChatModel(makeModel(entry))).toBe(false)
+    }
 
     for (const id of ['agnes-video-ep', 'agnes-video-mod', 'agnes-video-task']) {
       expect(byId.get(id)).toMatchObject({
@@ -2546,5 +2547,85 @@ describe('listModels — OpenAI-compatible generation metadata', () => {
       outputModalities: [MODALITY.IMAGE]
     })
     expect(isNonChatModel(makeModel(byId.get('agnes-image-edit-ep')))).toBe(true)
+  })
+
+  it('aggregates duplicate model IDs regardless of row order and keeps chat-capable or non-decision rows', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'agnes-omni-video-first', supported_endpoints: ['/v1/videos'] },
+          { id: 'agnes-omni-video-first', supported_endpoints: ['/v1/chat/completions'] },
+          { id: 'agnes-omni-chat-first', supported_endpoints: ['/v1/chat/completions'] },
+          { id: 'agnes-omni-chat-first', supported_endpoints: ['/v1/videos'] },
+          { id: 'agnes-bare-then-video' },
+          { id: 'agnes-bare-then-video', supported_endpoints: ['/v1/videos'] },
+          { id: 'agnes-decision-then-chat', output_modalities: ['decision'] },
+          { id: 'agnes-decision-then-chat', supported_endpoints: ['/v1/chat/completions'] }
+        ]
+      }
+    })
+
+    const { models, excludedModelIds } = await listModels(customProvider, undefined, { throwOnError: true })
+    const byId = new Map(models.map((m) => [m.apiModelId, m]))
+
+    for (const id of ['agnes-omni-video-first', 'agnes-omni-chat-first', 'agnes-decision-then-chat']) {
+      const entry = byId.get(id)
+      expect(entry, `expected ${id} to be listed`).toBeDefined()
+      expect(isNonChatModel(makeModel(entry))).toBe(false)
+    }
+    expect(excludedModelIds).toBeUndefined()
+
+    const bareThenVideo = byId.get('agnes-bare-then-video')
+    expect(bareThenVideo).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+      capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+      outputModalities: [MODALITY.VIDEO]
+    })
+    expect(isNonChatModel(makeModel(bareThenVideo))).toBe(true)
+  })
+
+  it('evaluates type and task together so generic type values do not hide generation tasks', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'custom-video', type: 'model', task: 'text-to-video' },
+          { id: 'custom-image', type: 'model', task: 'text-to-image' },
+          { id: 'custom-image-edit', type: 'model', task: 'image-edit' },
+          { id: 'custom-chat', type: 'chat', task: 'text-to-video' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(customProvider, undefined, { throwOnError: true })
+    const byId = new Map(models.map((m) => [m.apiModelId, m]))
+
+    const customVideo = byId.get('custom-video')
+    expect(customVideo).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+      capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+      outputModalities: [MODALITY.VIDEO]
+    })
+    expect(isNonChatModel(makeModel(customVideo))).toBe(true)
+
+    const customImage = byId.get('custom-image')
+    expect(customImage).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      outputModalities: [MODALITY.IMAGE]
+    })
+    expect(isNonChatModel(makeModel(customImage))).toBe(true)
+
+    const customImageEdit = byId.get('custom-image-edit')
+    expect(customImageEdit).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      inputModalities: [MODALITY.IMAGE],
+      outputModalities: [MODALITY.IMAGE]
+    })
+    expect(isNonChatModel(makeModel(customImageEdit))).toBe(true)
+
+    const customChat = byId.get('custom-chat')
+    expect(customChat).toBeDefined()
+    expect(isNonChatModel(makeModel(customChat))).toBe(false)
   })
 })

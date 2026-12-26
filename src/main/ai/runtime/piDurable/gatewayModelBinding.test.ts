@@ -1460,3 +1460,71 @@ describe('Cherry Cloud Auto', () => {
     expect(commit).not.toHaveBeenCalled()
   })
 })
+
+describe('custom OpenAI-compatible non-chat model guard', () => {
+  const provider = ProviderSchema.parse({
+    id: 'agnes-custom',
+    name: 'Agnes AI',
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://api.agnes-ai.cn/v1'
+      }
+    }
+  })
+
+  it.each([
+    {
+      apiModelId: 'agnes-video-2.5-flash',
+      capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]
+    },
+    {
+      apiModelId: 'agnes-image-2.5-flash',
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+    }
+  ])(
+    'rejects $apiModelId before routing through the pi gateway',
+    async ({ apiModelId, capabilities, endpointTypes }) => {
+      const model = ModelSchema.parse({
+        id: `agnes-custom::${apiModelId}`,
+        providerId: provider.id,
+        apiModelId,
+        name: apiModelId,
+        capabilities,
+        endpointTypes,
+        isEnabled: true,
+        isHidden: false,
+        supportsStreaming: true
+      })
+
+      await expect(createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)).rejects.toThrow(
+        'cannot be routed through the internal gateway for pi agents'
+      )
+    }
+  )
+
+  it('allows binding a normal chat model on the same custom provider', async () => {
+    const chatModel = ModelSchema.parse({
+      id: 'agnes-custom::agnes-chat-2.5',
+      providerId: provider.id,
+      apiModelId: 'agnes-chat-2.5',
+      name: 'agnes-chat-2.5',
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      isEnabled: true,
+      isHidden: false,
+      supportsStreaming: true
+    })
+
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, chatModel)
+    expect(binding.model.id).toBe('agnes-custom:agnes-chat-2.5')
+  })
+})

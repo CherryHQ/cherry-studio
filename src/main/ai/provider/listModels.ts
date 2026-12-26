@@ -1123,6 +1123,18 @@ const OPENAI_COMPAT_IMAGE_GENERATION_TYPES = new Set([
   't2i'
 ])
 
+const OPENAI_COMPAT_CHAT_TYPES = new Set([
+  'chat',
+  'text',
+  'text-generation',
+  'chat-completion',
+  'chat_completion',
+  'llm',
+  'completion',
+  'completions',
+  'language'
+])
+
 const VIDEO_GENERATION_MODEL_METADATA: Partial<Model> = {
   endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
   capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
@@ -1142,12 +1154,23 @@ const IMAGE_EDIT_MODEL_METADATA: Partial<Model> = {
   outputModalities: [MODALITY.IMAGE]
 }
 
-/** Map explicit non-chat generation declarations from generic OpenAI-compatible `/v1/models` responses. */
-function resolveOpenAICompatibleModelMetadata(model: OpenAIModelResponseItem): Partial<Model> {
-  const declaredEndpoints = [
-    ...(readStringArray(model.supported_endpoints) ?? []),
-    ...(readStringArray(model.supported_endpoint_types) ?? [])
-  ]
+function buildImageModelMetadata(hasImageGen: boolean, hasImageEdit: boolean): Partial<Model> {
+  if (hasImageEdit && !hasImageGen) return IMAGE_EDIT_MODEL_METADATA
+  if (hasImageGen && !hasImageEdit) return IMAGE_GENERATION_MODEL_METADATA
+  return {
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+    capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+    inputModalities: [MODALITY.IMAGE],
+    outputModalities: [MODALITY.IMAGE]
+  }
+}
+
+/** Map explicit non-chat generation declarations across all catalog rows sharing a model ID. */
+function resolveOpenAICompatibleModelMetadata(entries: readonly OpenAIModelResponseItem[]): Partial<Model> {
+  const declaredEndpoints = entries.flatMap((entry) => [
+    ...(readStringArray(entry.supported_endpoints) ?? []),
+    ...(readStringArray(entry.supported_endpoint_types) ?? [])
+  ])
   if (declaredEndpoints.length > 0) {
     let hasChat = false
     let hasVideo = false
@@ -1175,31 +1198,30 @@ function resolveOpenAICompatibleModelMetadata(model: OpenAIModelResponseItem): P
     }
     if (hasChat) return {}
     if (hasVideo) return VIDEO_GENERATION_MODEL_METADATA
-    if (hasImageGen || hasImageEdit) {
-      const endpointTypes: EndpointType[] = []
-      if (hasImageGen) endpointTypes.push(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
-      if (hasImageEdit) endpointTypes.push(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
-      return {
-        endpointTypes,
-        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
-        ...(hasImageEdit ? { inputModalities: [MODALITY.IMAGE] } : {}),
-        outputModalities: [MODALITY.IMAGE]
-      }
-    }
+    if (hasImageGen || hasImageEdit) return buildImageModelMetadata(hasImageGen, hasImageEdit)
   }
 
-  const modalities = readDeclaredOutputModalities(model)
-  if (modalities?.length) {
+  const modalities = entries.flatMap((entry) => readDeclaredOutputModalities(entry) ?? [])
+  if (modalities.length > 0) {
     if (modalities.includes('text')) return {}
     if (modalities.every((m) => m === 'video')) return VIDEO_GENERATION_MODEL_METADATA
     if (modalities.every((m) => m === 'image')) return IMAGE_GENERATION_MODEL_METADATA
   }
 
-  const declaredType = pickPreferredString([model.type, model.task])?.toLowerCase()
-  if (declaredType) {
-    if (OPENAI_COMPAT_VIDEO_TYPES.has(declaredType)) return VIDEO_GENERATION_MODEL_METADATA
-    if (OPENAI_COMPAT_IMAGE_EDIT_TYPES.has(declaredType)) return IMAGE_EDIT_MODEL_METADATA
-    if (OPENAI_COMPAT_IMAGE_GENERATION_TYPES.has(declaredType)) return IMAGE_GENERATION_MODEL_METADATA
+  // Evaluate both type and task across all rows so generic values like type: "model" never mask a generation task.
+  const declaredTypes = entries.flatMap((entry) =>
+    [entry.type, entry.task]
+      .filter((value): value is string => typeof value === 'string')
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean)
+  )
+  if (declaredTypes.length > 0) {
+    if (declaredTypes.some((value) => OPENAI_COMPAT_CHAT_TYPES.has(value))) return {}
+    const hasVideo = declaredTypes.some((value) => OPENAI_COMPAT_VIDEO_TYPES.has(value))
+    const hasImageEdit = declaredTypes.some((value) => OPENAI_COMPAT_IMAGE_EDIT_TYPES.has(value))
+    const hasImageGen = declaredTypes.some((value) => OPENAI_COMPAT_IMAGE_GENERATION_TYPES.has(value))
+    if (hasVideo) return VIDEO_GENERATION_MODEL_METADATA
+    if (hasImageGen || hasImageEdit) return buildImageModelMetadata(hasImageGen, hasImageEdit)
   }
 
   return {}
@@ -1235,20 +1257,39 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  const { supported, excluded } = partitionOpenAIModels(
-    provider,
-    dedup(response.data, (m) => m.id)
-  )
-  return listing(
-    supported.map((m) =>
-      toModel(m.id, provider, {
-        name: m.name || m.id,
-        ownedBy: m.owned_by,
-        ...resolveOpenAICompatibleModelMetadata(m)
+
+  const grouped = new Map<string, OpenAIModelResponseItem[]>()
+  for (const entry of response.data) {
+    const trimmedId = entry.id.trim()
+    if (!trimmedId) continue
+    const group = grouped.get(trimmedId)
+    if (group) group.push(entry)
+    else grouped.set(trimmedId, [entry])
+  }
+
+  const models: Partial<Model>[] = []
+  const excluded = new Set<string>()
+  for (const [trimmedId, groupEntries] of grouped) {
+    if (!isSupportedOpenRouterChatModel(provider, trimmedId)) {
+      excluded.add(trimmedId)
+      continue
+    }
+    const nonDecisionEntries = groupEntries.filter((entry) => !isDecisionOnlyOpenAIModel(entry))
+    if (nonDecisionEntries.length === 0) {
+      excluded.add(trimmedId)
+      continue
+    }
+    const primary = nonDecisionEntries[0]
+    models.push(
+      toModel(primary.id, provider, {
+        name: pickPreferredString(nonDecisionEntries.map((entry) => entry.name)) || primary.id,
+        ownedBy: pickPreferredString(nonDecisionEntries.map((entry) => entry.owned_by)),
+        ...resolveOpenAICompatibleModelMetadata(nonDecisionEntries)
       })
-    ),
-    excluded
-  )
+    )
+  }
+
+  return listing(models, excluded)
 }
 
 function resolvePoeEndpointTypes(

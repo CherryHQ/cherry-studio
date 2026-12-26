@@ -28,6 +28,7 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
+  type ModelChatEndpointType,
   type ModelPurpose,
   type ModelPurposeFields,
   suggestModelPurposeFromId
@@ -112,6 +113,7 @@ export default function AddModelFormPanel({
   const [purposeFields, setPurposeFields] = useState<ModelPurposeFields>(() =>
     getInitialPurposeFields(null, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
   )
+  const [selectedChatEndpointType, setSelectedChatEndpointType] = useState<ModelChatEndpointType | null>(null)
   const [classification, setClassification] = useState(() => getInitialModelClassification())
   const [modelIdTouched, setModelIdTouched] = useState(false)
   const [purposeTouched, setPurposeTouched] = useState(false)
@@ -128,11 +130,12 @@ export default function AddModelFormPanel({
   const providerChatEndpointTypes = provider ? getProviderChatEndpointTypes(provider) : []
   const defaultChatEndpoint = providerChatEndpointTypes[0] ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   const modelPurpose = inferModelPurpose(purposeFields)
-  const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const chatEndpointType = getInitialChatEndpointType(purposeFields, selectedChatEndpointType ?? defaultChatEndpoint)
 
   useEffect(() => {
     setFormState(getInitialAddModelFormState(prefill, defaultChatEndpoint))
     setPurposeFields(getInitialPurposeFields(prefill, defaultChatEndpoint))
+    setSelectedChatEndpointType(null)
     setClassification(getInitialModelClassification(prefill?.model))
     setModelIdTouched(false)
     setPurposeTouched(false)
@@ -168,7 +171,7 @@ export default function AddModelFormPanel({
           }
           return applyModelPurpose(current, suggestedPurpose, {
             previousPurpose: currentPurpose,
-            chatEndpointType: getInitialChatEndpointType(current, defaultChatEndpoint)
+            chatEndpointType: getInitialChatEndpointType(current, selectedChatEndpointType ?? defaultChatEndpoint)
           })
         })
         setClassification((current) => {
@@ -177,7 +180,15 @@ export default function AddModelFormPanel({
         })
       }
     },
-    [defaultChatEndpoint, mode, prefill?.model, provider, purposeTouched, showPurposeSelection]
+    [
+      defaultChatEndpoint,
+      mode,
+      prefill?.model,
+      provider,
+      purposeTouched,
+      selectedChatEndpointType,
+      showPurposeSelection
+    ]
   )
 
   const addSingleModel = useCallback(
@@ -334,12 +345,12 @@ export default function AddModelFormPanel({
           }
           return applyModelPurpose(current, nextPurpose, {
             previousPurpose: currentPurpose,
-            chatEndpointType: getInitialChatEndpointType(current, defaultChatEndpoint)
+            chatEndpointType: getInitialChatEndpointType(current, selectedChatEndpointType ?? defaultChatEndpoint)
           })
         })
       }
     },
-    [defaultChatEndpoint, mode]
+    [defaultChatEndpoint, mode, selectedChatEndpointType]
   )
 
   const handleCapabilityToggle = useCallback((capability: ModelCapabilityToggle) => {
@@ -461,6 +472,9 @@ export default function AddModelFormPanel({
                 )
               }}
               onChatEndpointTypeChange={(nextEndpointType) => {
+                // Selecting a chat protocol implies an explicit chat choice and survives later ID typing or purpose toggles.
+                setPurposeTouched(true)
+                setSelectedChatEndpointType(nextEndpointType)
                 setPurposeFields((current) =>
                   applyModelPurpose(current, 'chat', {
                     previousPurpose: inferModelPurpose(current),

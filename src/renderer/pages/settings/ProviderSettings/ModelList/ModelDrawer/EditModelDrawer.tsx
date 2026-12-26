@@ -83,12 +83,20 @@ interface EditModelDrawerProps {
   onClose: () => void
 }
 
+function areReadonlyArraysEqual<T>(a?: readonly T[], b?: readonly T[]): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  return left.every((item, index) => item === right[index])
+}
+
 interface BuildPatchOverrides {
   reasoning?: UpdateModelDto['reasoning']
   name?: string
   group?: string
   endpointTypes?: EndpointType[]
   purposeFields?: ModelPurposeFields
+  preservePurposeFields?: boolean
   classification?: ModelClassificationState
   supportsStreaming?: boolean
   pricing?: Model['pricing']
@@ -195,8 +203,11 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       const nextMaxInputTokens = hasMaxInputTokensOverride ? overrides?.maxInputTokens : maxInputTokens
       const nextMaxOutputTokens = hasMaxOutputTokensOverride ? overrides?.maxOutputTokens : maxOutputTokens
       const nextPurposeFields = overrides?.purposeFields ?? purposeFields
+      const shouldPreservePurposeFields =
+        mode === 'purpose' && overrides?.preservePurposeFields && hasPurposeFieldsOverride && !!overrides.purposeFields
       const nextClassification = overrides?.classification
-      const shouldApplyPurpose = mode === 'purpose' && (hasPurposeFieldsOverride || nextClassification != null)
+      const shouldApplyPurpose =
+        !shouldPreservePurposeFields && mode === 'purpose' && (hasPurposeFieldsOverride || nextClassification != null)
       const effectiveClassification = nextClassification ?? classification
       const initialClassification = getInitialModelClassification(model)
       const shouldApplyInputModalities =
@@ -207,11 +218,11 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
           (modality) => !initialClassification.inputModalities.has(modality)
         )
       const classifiedCapabilities =
-        shouldApplyPurpose || nextClassification
+        shouldApplyPurpose || (!shouldPreservePurposeFields && nextClassification)
           ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification, !shouldApplyInputModalities)
           : undefined
       const classifiedInputModalities =
-        shouldApplyPurpose || nextClassification
+        shouldApplyPurpose || (!shouldPreservePurposeFields && nextClassification)
           ? shouldApplyInputModalities
             ? buildModelInputModalities(model.inputModalities ?? [], effectiveClassification)
             : (model.inputModalities ?? [])
@@ -236,27 +247,40 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         ...(overrides?.reasoning ? { reasoning: overrides.reasoning } : {}),
         name: nextName || model.name,
         group: nextGroup || model.group,
-        ...(hasPurposeFieldsOverride && resolvedPurposeFields
-          ? { endpointTypes: [...resolvedPurposeFields.endpointTypes] }
-          : hasEndpointTypesOverride
-            ? {
-                endpointTypes: mode === 'endpoint-types' ? [...(overrides.endpointTypes ?? [])] : undefined
-              }
-            : {}),
-        ...(resolvedPurposeFields
+        ...(shouldPreservePurposeFields && overrides.purposeFields
           ? {
-              capabilities: resolvedPurposeFields.capabilities,
-              ...(shouldApplyInputModalities ? { inputModalities: resolvedPurposeFields.inputModalities } : {})
+              endpointTypes: overrides.purposeFields.endpointTypes ? [...overrides.purposeFields.endpointTypes] : [],
+              capabilities: overrides.purposeFields.capabilities ? [...overrides.purposeFields.capabilities] : [],
+              inputModalities: overrides.purposeFields.inputModalities
+                ? [...overrides.purposeFields.inputModalities]
+                : [],
+              outputModalities: overrides.purposeFields.outputModalities
+                ? [...overrides.purposeFields.outputModalities]
+                : []
             }
-          : nextClassification && classifiedCapabilities && classifiedInputModalities
-            ? {
-                capabilities: classifiedCapabilities,
-                ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
-              }
-            : {}),
-        ...(hasPurposeFieldsOverride && resolvedPurposeFields
-          ? { outputModalities: resolvedPurposeFields.outputModalities }
-          : {}),
+          : {
+              ...(hasPurposeFieldsOverride && resolvedPurposeFields
+                ? { endpointTypes: [...resolvedPurposeFields.endpointTypes] }
+                : hasEndpointTypesOverride
+                  ? {
+                      endpointTypes: mode === 'endpoint-types' ? [...(overrides.endpointTypes ?? [])] : undefined
+                    }
+                  : {}),
+              ...(resolvedPurposeFields
+                ? {
+                    capabilities: resolvedPurposeFields.capabilities,
+                    ...(shouldApplyInputModalities ? { inputModalities: resolvedPurposeFields.inputModalities } : {})
+                  }
+                : nextClassification && classifiedCapabilities && classifiedInputModalities
+                  ? {
+                      capabilities: classifiedCapabilities,
+                      ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
+                    }
+                  : {}),
+              ...(hasPurposeFieldsOverride && resolvedPurposeFields
+                ? { outputModalities: resolvedPurposeFields.outputModalities }
+                : {})
+            }),
         supportsStreaming: overrides?.supportsStreaming ?? supportsStreaming,
         ...(hasContextWindowOverride && nextContextWindow !== undefined ? { contextWindow: nextContextWindow } : {}),
         ...(hasMaxInputTokensOverride && nextMaxInputTokens !== undefined
@@ -410,15 +434,24 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         inputModalities: model.inputModalities,
         outputModalities: model.outputModalities
       }
-      if (inferModelPurpose(restoredPurposeFields) !== modelPurpose) {
+      const hasPurposeFieldsChanged =
+        inferModelPurpose(restoredPurposeFields) !== modelPurpose ||
+        !areReadonlyArraysEqual(purposeFields.endpointTypes, model.endpointTypes) ||
+        !areReadonlyArraysEqual(purposeFields.outputModalities, model.outputModalities)
+      if (hasPurposeFieldsChanged) {
         setPurposeFields(restoredPurposeFields)
         setEndpointTypes(model.endpointTypes?.length ? [...model.endpointTypes] : [])
-        autoSave({ purposeFields: restoredPurposeFields, classification: nextClassification })
+        // Restore raw snapshot arrays directly so empty arrays clear autosaved fields and dual endpoints stay intact.
+        autoSave({
+          purposeFields: restoredPurposeFields,
+          classification: nextClassification,
+          preservePurposeFields: true
+        })
         return
       }
     }
     autoSave({ classification: nextClassification })
-  }, [autoSave, mode, model, modelPurpose, savedClassification])
+  }, [autoSave, mode, model, modelPurpose, purposeFields, savedClassification])
 
   if (!provider || !model) {
     return <ProviderSettingsDrawer open={open} onClose={onClose} title={t('models.edit')} />

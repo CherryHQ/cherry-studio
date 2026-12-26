@@ -8165,6 +8165,19 @@ describe('AgentComposer', () => {
       expect(toastErrorSpy).toHaveBeenCalledWith('chat.input.non_chat_model')
       expect(mocks.sendMessage).not.toHaveBeenCalled()
 
+      toastErrorSpy.mockClear()
+      await act(async () => {
+        await EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
+          topicId: 'agent-session:session-1',
+          messageId: 'msg-restored',
+          parts: [{ type: 'text', text: 'Restored prompt' }],
+          send: true
+        })
+      })
+
+      expect(toastErrorSpy).toHaveBeenCalledWith('chat.input.non_chat_model')
+      expect(mocks.sendMessage).not.toHaveBeenCalled()
+
       rerender(
         <AgentComposer
           agentId="agent-1"

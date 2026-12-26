@@ -59,6 +59,9 @@ export function toCreateModelDto(
   const modelId = getRawModelId(model)
   const resolvedEndpointTypes = endpointTypes?.length ? endpointTypes : model.endpointTypes
   const capabilities = !model.presetModelId && model.capabilities?.length ? model.capabilities : undefined
+  const inputModalities = !model.presetModelId && model.inputModalities?.length ? [...model.inputModalities] : undefined
+  const outputModalities =
+    !model.presetModelId && model.outputModalities?.length ? [...model.outputModalities] : undefined
 
   return {
     providerId,
@@ -66,6 +69,8 @@ export function toCreateModelDto(
     name: model.name,
     group: model.group,
     ...(capabilities ? { capabilities: [...capabilities] } : {}),
+    ...(inputModalities ? { inputModalities } : {}),
+    ...(outputModalities ? { outputModalities } : {}),
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.

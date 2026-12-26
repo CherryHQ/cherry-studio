@@ -19,6 +19,7 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequest }, useIpcOn: vi.
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn()
+  HTMLElement.prototype.hasPointerCapture ??= () => false
 })
 
 function deferred<T>() {
@@ -413,6 +414,154 @@ describe('Model drawers', () => {
         endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
         capabilities: [],
         outputModalities: []
+      })
+    )
+  })
+
+  it('clears outputModalities explicitly when resetting a custom chat model back from image generation', async () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'agnes-custom',
+        name: 'Agnes AI',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.agnes-ai.cn/v1' }
+        }
+      }
+    })
+
+    render(
+      <EditModelDrawer
+        providerId="agnes-custom"
+        open
+        onClose={vi.fn()}
+        model={
+          {
+            id: 'agnes-custom::agnes-chat-2.5',
+            providerId: 'agnes-custom',
+            name: 'agnes-chat-2.5',
+            capabilities: [],
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+            supportsStreaming: true
+          } as any
+        }
+      />
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'models.type.image' }))
+    })
+    expect(updateModelMock).toHaveBeenLastCalledWith(
+      'agnes-custom',
+      'agnes-chat-2.5',
+      expect.objectContaining({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        outputModalities: [MODALITY.IMAGE]
+      })
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'common.reset' }))
+    })
+    expect(updateModelMock).toHaveBeenLastCalledWith(
+      'agnes-custom',
+      'agnes-chat-2.5',
+      expect.objectContaining({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        capabilities: [],
+        inputModalities: [],
+        outputModalities: []
+      })
+    )
+  })
+
+  it('restores dual image endpoints intact when resetting a custom image model back from text', async () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'agnes-custom',
+        name: 'Agnes AI',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.agnes-ai.cn/v1' }
+        }
+      }
+    })
+
+    render(
+      <EditModelDrawer
+        providerId="agnes-custom"
+        open
+        onClose={vi.fn()}
+        model={
+          {
+            id: 'agnes-custom::agnes-dual-image',
+            providerId: 'agnes-custom',
+            name: 'agnes-dual-image',
+            capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+            inputModalities: [MODALITY.IMAGE],
+            outputModalities: [MODALITY.IMAGE],
+            supportsStreaming: true
+          } as any
+        }
+      />
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'models.type.text' }))
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'common.reset' }))
+    })
+
+    expect(updateModelMock).toHaveBeenLastCalledWith(
+      'agnes-custom',
+      'agnes-dual-image',
+      expect.objectContaining({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        inputModalities: [MODALITY.IMAGE],
+        outputModalities: [MODALITY.IMAGE]
+      })
+    )
+  })
+
+  it('preserves a user-selected chat protocol while typing a model ID and across manual purpose switches', async () => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'agnes-custom',
+        name: 'Agnes AI',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.agnes-ai.cn/v1' },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.agnes-ai.cn/v1' }
+        }
+      }
+    })
+
+    render(<AddModelDrawer providerId="agnes-custom" open prefill={null} onClose={vi.fn()} />)
+
+    await user.click(screen.getByRole('combobox', { name: 'settings.models.add.purpose.chat_protocol' }))
+    await user.click(await screen.findByRole('option', { name: 'settings.provider.more_endpoints.openai_responses' }))
+    await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'acme-video-chat')
+
+    expect(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.chat\.label/ })).toBeChecked()
+
+    await user.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.video_generation\.label/ }))
+    await user.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.chat\.label/ }))
+    expect(screen.getByRole('combobox', { name: 'settings.models.add.purpose.chat_protocol' })).toHaveTextContent(
+      'settings.provider.more_endpoints.openai_responses'
+    )
+
+    await user.click(screen.getByRole('button', { name: /settings\.models\.add\.add_model/i }))
+
+    expect(createModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'agnes-custom',
+        modelId: 'acme-video-chat',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
       })
     )
   })
