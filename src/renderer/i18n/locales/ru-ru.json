@@ -6480,6 +6480,7 @@
   "settings.mcp.builtinServersDescriptions.fetch": "MCP-сервер для получения содержимого веб-страниц по URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Node.js-сервер протокола контекста модели (MCP) для реализации операций файловой системы. Требуется настройка каталогов, к которым разрешён доступ",
   "settings.mcp.builtinServersDescriptions.flomo": "Подключитесь к flomo, чтобы быстро записывать заметки и идеи с помощью ИИ. Требуется авторизация в аккаунте flomo.",
+  "settings.mcp.builtinServersDescriptions.hypepaper": "Ищите научные статьи, их результаты в бенчмарках и код. Требуется аккаунт HypePaper (вход бесплатный). На вызовы инструментов расходуются кредиты.",
   "settings.mcp.builtinServersDescriptions.kling": "Войдите в международный аккаунт Kling AI, чтобы создавать изображения и видео. На генерацию расходуются кредиты.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Войдите в аккаунт для материкового Китая в сервисе Kling AI, чтобы создавать изображения и видео. На генерацию расходуются кредиты.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Автоматическая установка службы MCP (бета-версия)",
