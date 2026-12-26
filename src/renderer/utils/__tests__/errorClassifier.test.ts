@@ -77,6 +77,13 @@ describe('classifyError', () => {
     })
   })
 
+  it('uses the launch-size diagnosis from a Claude Code process failure', () => {
+    expect(classifyError(makeError({ claudeCodeExitCategory: 'launch_size' }))).toMatchObject({
+      category: 'launch_size',
+      i18nKey: 'error.diagnosis.launch_size'
+    })
+  })
+
   describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
     it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
       expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
