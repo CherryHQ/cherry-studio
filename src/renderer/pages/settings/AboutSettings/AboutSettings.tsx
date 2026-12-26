@@ -29,8 +29,10 @@ import {
 import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
+import { EditionComparisonTable } from '@renderer/components/EditionComparisonTable'
 import FeedbackDialog from '@renderer/components/feedback/FeedbackDialog'
 import LogoAvatar from '@renderer/components/icons/LogoAvatar'
+import ContentPopup from '@renderer/components/popups/ContentPopup'
 import {
   SettingDivider,
   SettingGroup,
@@ -41,6 +43,7 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { UpgradeReleaseNotes } from '@renderer/components/UpgradeReleaseNotes'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
 import { useOpenReleaseNotes } from '@renderer/hooks/useOpenReleaseNotes'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -48,6 +51,7 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getEditionLabelKey } from '@renderer/utils/editionInfo'
 import { cn } from '@renderer/utils/style'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { DOCTOR_OPEN_QUERY_PARAM, type DoctorPanel } from '@shared/utils/doctor'
@@ -67,6 +71,7 @@ const AboutSettings: FC = () => {
   const updateNotesId = useId()
   const { t } = useTranslation()
   const { theme } = useTheme()
+  const appEdition = useAppEdition()
   const showReleases = useOpenReleaseNotes()
   const location = useLocation()
   const navigate = useNavigate()
@@ -189,6 +194,22 @@ const AboutSettings: FC = () => {
   const onOpenDocs = () => {
     const isChinese = i18n.language.startsWith('zh')
     void openExternalWebsite(isChinese ? 'https://cherryai.com.cn/docs' : 'https://cherryai.com/docs')
+  }
+
+  const onCompareEditions = () => {
+    void ContentPopup.show({
+      title: t('settings.about.edition.compare.title'),
+      content: (
+        <div className="max-h-[calc(100dvh-10rem)] overflow-y-auto pr-1">
+          <EditionComparisonTable />
+        </div>
+      ),
+      width: 720
+    })
+  }
+
+  const onOpenBackupSettings = () => {
+    void navigate({ to: '/settings/data' })
   }
 
   const testChannels = getAvailableTestChannels()
@@ -342,6 +363,50 @@ const AboutSettings: FC = () => {
           )}
         </SettingGroup>
       )}
+
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingRow id="setting-about-edition" className="scroll-mt-6">
+          <SettingTitle role="heading" aria-level={2}>
+            {t('settings.about.edition.label')}
+          </SettingTitle>
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto min-h-8 shrink-0"
+            onClick={onCompareEditions}
+            aria-label={t('settings.about.edition.compare.action')}>
+            {t('settings.about.edition.compare.action')}
+          </Button>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <div className="flex min-w-0 flex-col gap-1">
+            <SettingRowTitle>
+              {t('settings.about.edition.current', {
+                edition: t(getEditionLabelKey(appEdition))
+              })}
+            </SettingRowTitle>
+            <p className="text-[13px] leading-5 text-muted-foreground">{t('settings.about.edition.currentNote')}</p>
+            <p className="text-[13px] leading-5 text-muted-foreground">
+              {t(
+                isPortable
+                  ? 'settings.about.edition.switchPortableWarning'
+                  : 'settings.about.edition.switchCrossWarning'
+              )}
+            </p>
+            <p className="text-[13px] leading-5 text-muted-foreground">
+              {t('settings.about.edition.switchBackupHint')}
+            </p>
+          </div>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <AboutActionRow
+          icon={Globe}
+          title={t('settings.data.data.backup_restore')}
+          actionLabel={t('settings.general.backup.button')}
+          onAction={onOpenBackupSettings}
+        />
+      </SettingGroup>
 
       <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
         <SettingTitle role="heading" aria-level={2}>

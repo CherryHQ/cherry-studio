@@ -17,7 +17,10 @@ import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
 import { ipcApi } from '@renderer/ipc'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { getEditionLabelKey } from '@renderer/utils/editionInfo'
+import type { AppEdition } from '@shared/types/appEdition'
 
+import { EditionComparisonTable } from './EditionComparisonTable'
 import { UpgradeReleaseNotes } from './UpgradeReleaseNotes'
 
 const logger = loggerService.withContext('UpdateDialog')
@@ -28,9 +31,17 @@ interface ShowParams {
 
 type Props = ShowParams & PopupInjectedProps<Record<string, never>>
 
+function getPackageEdition(): AppEdition {
+  return typeof __APP_EDITION__ !== 'undefined' ? __APP_EDITION__ : 'global'
+}
+
 const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
   const { t } = useTranslation()
   const [isInstalling, setIsInstalling] = useState(false)
+  const [showComparison, setShowComparison] = useState(false)
+  // Match the updater's `X-Edition` header: the installed package edition, not
+  // the runtime region edition derived from system region/account.
+  const packageEdition = getPackageEdition()
   const { updateAppUpdateState } = useAppUpdateState()
   useEffect(() => {
     if (releaseInfo) {
@@ -70,7 +81,7 @@ const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_auto_minmax(0,1fr)_auto_auto] sm:max-w-[720px]">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_auto_minmax(0,1fr)_auto] sm:max-w-[720px]">
         <DialogHeader className="pr-8">
           <DialogTitle>{t('update.title')}</DialogTitle>
           <p className="text-sm text-muted-foreground">
@@ -83,8 +94,23 @@ const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
           viewportProps={{ className: 'overflow-x-hidden' }}
           className="min-h-0 max-h-96">
           {releaseInfo ? <UpgradeReleaseNotes releaseInfo={releaseInfo} /> : t('update.noReleaseNotes')}
+          <div className="space-y-2 py-3">
+            <p className="text-sm text-muted-foreground">
+              {t('update.edition.sameEditionNote', {
+                edition: t(getEditionLabelKey(packageEdition))
+              })}
+            </p>
+            <p className="text-sm text-muted-foreground">{t('update.edition.backupHint')}</p>
+            <Button variant="outline" size="sm" onClick={() => setShowComparison((open) => !open)}>
+              {t('update.edition.viewComparison')}
+            </Button>
+            {showComparison && (
+              <div className="max-h-64 overflow-y-auto pr-1">
+                <EditionComparisonTable />
+              </div>
+            )}
+          </div>
         </ScrollArea>
-        <Divider className="my-0" />
         <DialogFooter>
           <Button variant="outline" onClick={onIgnore} disabled={isInstalling}>
             {t('update.later')}
