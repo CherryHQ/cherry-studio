@@ -1217,6 +1217,21 @@ Managed instructions.
   expect(test.events.filter((event) => event.type === 'error')).toEqual([])
 }, 60000)
 
+it('surfaces a categorized synchronous spawn failure during cold query construction', async () => {
+  const test = await desktop()
+  class FailingManager extends ClaudeCodeProcessManager {
+    protected spawnProcess = () => {
+      throw Object.assign(new Error('spawn ENAMETOOLONG'), { code: 'ENAMETOOLONG' })
+    }
+  }
+  MockApplicationUtils.setService('ClaudeCodeProcessManager', new FailingManager())
+  await expect(test.connect()).rejects.toMatchObject({
+    claudeCodeExitCategory: 'launch_size',
+    code: 'ENAMETOOLONG',
+    diagnosticReference: expect.any(String)
+  })
+})
+
 it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
   const test = await desktop()
   const request = await ports.build()

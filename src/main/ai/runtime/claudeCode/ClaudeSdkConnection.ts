@@ -224,7 +224,12 @@ export abstract class ClaudeSdkConnection<
         exited: consumedWarmQuery.processDiagnostics.exited!
       }
     )
-    if (started.status !== 'confirmed') throw new Error(started.error.message)
+    if (started.status !== 'confirmed') {
+      const error = new Error(started.error.message)
+      if (this.processDiagnostics?.category === 'launch_size')
+        throw createClaudeCodeProcessExitError(error, this.processDiagnostics)
+      throw error
+    }
     this.parkedQuery = undefined
     return this
   }
