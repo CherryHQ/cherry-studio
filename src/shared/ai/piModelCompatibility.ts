@@ -38,6 +38,6 @@ export function mapEndpointToPiApi(
 }
 
 /** Shared by the Pi and Durable model pickers, child catalog and gateway binding. */
-export function isPiCompatibleModel(provider: Provider, model: Model): boolean {
+export function isPiCompatibleModel(provider: Pick<Provider, 'authMethods'>, model: Model): boolean {
   return !isExternalCliProvider(provider) && isGatewayRoutableModel(model)
 }
