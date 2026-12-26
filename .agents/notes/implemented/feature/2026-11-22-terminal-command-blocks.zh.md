@@ -107,7 +107,7 @@ Host 是 `UtilityProcessManager` 管理的子进程入口，不是 Main 容器�
 | 现有 `terminal.attach` → `openView` | 活动表面仅一个 attachment。Main 绑定真实发送窗口和准确资源引用，不为每个块、搜索或工具栏再 attach。 |
 | 拟新增 `terminal.blocks.list` → `listBlocks` → `listBlocks` | 视图 ID、游标、预期索引修订和 limit。返回有界摘要和下一游标。成员/顺序失效时重新列举；只有内容变化时，通过帧刷新可见摘要。 |
 | 拟新增 `terminal.blocks.read` → `readBlock` → `readBlock` | 视图 ID、不透明块 ID、part 和可区分的一致性模式。返回不可变有界快照、完整性和来源映射，区分 stale/unavailable/limited。返回前同时执行 64 KiB 语义文本上限和编码后的响应预算，明确标记省略。 |
-| 现有 `terminal.frame` → `viewFrame` → `view` | 扩展投影意图、有界可见来源 span 和搜索结果修订。返回一致的 baseline/chunk 集合，包括单元格、来源几何、可见摘要和当前搜索投影。索引修订变化通知视图重新列举，不在每帧发送整个索引。 |
+| 现有 `terminal.frame` → `viewFrame` → `view` | 扩展投影意图和搜索结果修订。Host 解析可见来源行，返回一致的 baseline/chunk 集合，包括单元格、来源几何、可见及运行中的摘要和当前搜索投影。索引修订变化通知视图重新列举，不在每帧发送整个索引。 |
 | 拟新增 `terminal.search.set` → `setSearch` → `setSearch` | 视图 ID、查询修订、范围和有界 needle。确认分配/准入或明确拒绝；进度/计数/高亮变化合并进这个视图的普通帧。 |
 | 拟新增 `terminal.search.navigate` → `navigateSearch` → `navigateSearch` | 视图 ID、查询/结果修订和方向。返回带修订的 reveal 目标或 stale/limited/unavailable；绘制前通过匹配帧解析其几何。 |
 | 拟新增 `terminal.search.close` → `closeSearch` → `closeSearch` | 仅关闭准确查询修订。重复关闭无副作用，迟到关闭不能取消替代它的新查询。 |
@@ -119,7 +119,7 @@ Host 是 `UtilityProcessManager` 管理的子进程入口，不是 Main 容器�
 
 串行原生 turn 指 Host 事件循环上一次同步的读/写/索引/格式化/搜索步骤，不是等待整条命令、PTY 写入或停止结束才放行的 Promise 队列。按来源顺序应用 VT 字节和已验证边界事件；让出执行前解析范围并复制请求结果。异步进程工作恢复时重新核对资源/控制/准入 fence。不能跨 `await` 持有借用的 grid selection。增量搜索 pump 在有界 turn 之间让出执行，优先处理输入/回复/控制/关闭；长进程不能持有搜索锁或延迟自身停止。
 
-帧组装沿用已有每视图有界 snapshot/baseline 和分块路径。为一个 baseline 固定来源值，全部 chunk 携带相同 attachment、baseline、原生变更、几何和布局身份。只提交完整且匹配的一组。布局已被替换、来源变更且无保留 baseline、或 chunk 缺失时，丢弃整组并请求新 baseline；不把一帧单元格与另一帧控件/高亮混用。屏外摘要/锚点只是元数据，不提前格式化为文本，也不建立覆盖全部历史的 React 树。
+帧组装沿用已有每视图有界 snapshot/baseline 和分块路径。为一个 baseline 固定来源值，全部 chunk 携带相同 attachment、baseline、块索引、几何和布局身份。只提交完整且匹配的一组。布局已被替换、来源变更且无保留 baseline、或 chunk 缺失时，丢弃整组并请求新 baseline；不把一帧单元格与另一帧控件/高亮混用。屏外摘要/锚点只是元数据，不提前格式化为文本，也不建立覆盖全部历史的 React 树。
 
 ### 组件层级与契约
 
@@ -151,22 +151,24 @@ flowchart TB
 | 现有 `TerminalPane` | 选中资源、`active`、`renderHeader`、附件 action、provider 展示状态和 closing 状态。 | 选择 live PTY Canvas、pipe/保留输出 fallback 或清理/错误状态。传递 `onResource`、展示回调和已有 provider `close` action，不再创建一套关闭流程。 |
 | 现有 `TerminalCanvas` | DOM/canvas/textarea ref、controller 结果、测量后的 metrics/theme 和已有 `renderHeader` slot。持有唯一 RAF 绘制及内容/交互两层。 | 与已有上下文菜单组合控件、绘制一致帧，将 pointer/键盘/composition/resize 事件传给 controller。不运行原生搜索或摄取附件。 |
 | 拟新增 `useTerminalView.ts` | resource/active/closing prop、viewport/input ref、展示回调、`onResource` 和附件 action。持有一条 attachment/frame 循环、输入队列、IME/控制/几何 fence、选区、块分页、查找状态和待处理块操作。 | 返回一致的 frame/layout、可见块模型、查找模型、事件绑定和意图回调。它是本表面唯一的终端 IpcApi 调用者，不新增 context/provider 或全局 store。 |
-| 拟新增 `terminalBlockLayout.ts` | 带修订的来源范围、锚点/滚动、单元格 metrics 和 viewport。纯 renderer 代码，不含 hook、IPC 或原生句柄。 | 返回有序 run、可见 span/控件矩形和共用的视觉↔来源映射。Canvas 绘制、命中测试、链接、选区、光标、textarea 定位均使用它。 |
+| 拟新增 `terminalBlockLayout.ts` | 带修订的来源范围与投影意图（`src/shared/utils/terminalBlockLayout.ts`），以及 renderer 侧单元格 metrics 与 viewport 辅助函数（`src/renderer/components/terminal/terminalBlockLayout.ts`）。纯共享行投影代码，Host 与 renderer 各自针对同一帧的内容运行，不含 hook、IPC 或原生句柄。 | 共享投影返回有序行 run、可见来源 span 和共用的视觉↔来源行映射；renderer 辅助函数派生控件矩形和查找显露偏移。Canvas 绘制、命中测试、链接、选区、光标、textarea 定位均使用它。 |
 | 拟新增 `TerminalBlockControls.tsx` | 仅可见块 ID/元数据、矩形、已确认的操作可用性和 busy 状态，以及 select/copy/attach/rerun/search 回调。仅持有短暂的菜单打开状态。 | 用 `@cherrystudio/ui` 绘制结果元数据和上下文操作。不重复绘制 prompt/command/output DOM，不获取资源或获取输入权。 |
 | 拟新增 `TerminalFindBar.tsx` | 受控的 open/text/scope/progress/count/selected/partial/error 模型，以及 change、next/previous、close 回调。 | 每视图一个查找栏，位于标签栏下方。自行消费键盘事件，不直接调用 IPC 或向 PTY 输入。 |
 | 现有 `TerminalContextMenu` / header controls | 根据上下文目标选择选区、块或终端操作。 | 选区菜单仅保留复制选区与查找，块菜单仅保留块操作，终端管理和光标设置放在终端菜单。块 More 只针对该块，终端 More 仍针对整个资源。 |
 | 现有 `TerminalOutput` | 已有 pipe 或保留 capture、带修订的读取结果和生成文本附件 action。 | 复用只读 copy/attach/有界快照搜索模型。不挂载 `useTerminalView`，不 attach PTY view，也不为该分支创建 Ghostty core。 |
 
-拟定的 renderer 私有值结构和附件 action 契约如下：
+拟定的 renderer 私有展示/附件结构与共享投影结构如下：
 
 ```text
 TerminalPresentationKey = window + paneInstance + resourceRef(hostGeneration, resourceId)
 TerminalPresentation = topSourceAnchor/pixelOffset + followBottom
                      + selectionIntent + findText/scope
-TerminalViewLayout = layoutRevision + screenIdentity + geometryEpoch + cellMetrics
-                   + orderedRuns + visibleSourceSpans + visibleControls
-LayoutRun = terminalSpan(opaqueSourceRange, visualRect)
-          | blockControls(blockId, visualRect)
+TerminalViewLayout = revision + geometryEpoch + rows + offset + anchor
+                   + leadingRows + hiddenHeader + expandedBlocks   // shared wire intent
+TerminalBlockLayout = runs + total + top + rows                    // shared row projection
+TerminalLayoutRun = terminal(start, count, sourceStart)
+                  | controls(start, count, block)
+                  | fold(start, count, sourceStart, sourceCount, block)
 
 GeneratedTextRequest = intentId + targetConversationId
                      + capture(AbortSignal) -> Promise<immutable text + completeness>
@@ -215,7 +217,7 @@ Composer 所有者维护临时挂载身份和草稿代次，作为附件 fence�
 | --- | --- |
 | 首次活动视图 | Provider 提供意图 → Canvas controller attach 一次 → 获取有界摘要与一致帧 → 解析投影 → 恢复有效选区/焦点/查找意图。完成前不使用缓存坐标执行操作。 |
 | 新输出 / 边界 | Host 应用有序字节/事件 → 更新来源/索引/内容状态 → 下一视图帧携带有界可见变化 → controller 提交一致布局 → 一次 RAF 绘制。搜索进度使用同一拉取。 |
-| 显露搜索匹配 | Controller 只改变本地投影意图，请求缺少的可见 span 并保持自己的来源锚点。不发送 resize、Shell 命令或控制权变更。 |
+| 显露搜索匹配 | Controller 更新本地投影意图（滚动偏移、顶部空行、展开状态）并请求由 Host 解析的新帧。不发送 resize、Shell 命令或控制权变更。 |
 | 隐藏 / 切换标签 / 组件卸载 | 保存有界展示意图，取消视图读取/pump、detach 并释放原生查询/帧状态，忽略迟到回复。保留执行、Host/core 和托管 scope。 |
 | Run again | Controller 经现有 `terminal.action` 提交原块身份和当前 fence → Main `userAction` → Host `mutate` 的新命令 variant。Host 在写入 PTY 前解析文本并核对共用整命令准入；产生一份普通操作回执和一个新块。不自动接管、`cd` 或重放。 |
 | 确认关闭终端标签 | 先走已有 provider 确认/停止流程；停止准入后取消视图查询、拒绝新/排队修改，并继续观察清理。core 释放前先释放原生查询和范围租约；确认 scope 清理后再移除标签/展示状态。所有兄弟 core/资源释放后才释放 Host runtime。 |
@@ -244,7 +246,7 @@ Composer 所有者维护临时挂载身份和草稿代次，作为附件 fence�
 
 每个现有 PTY 继续使用一个权威 Ghostty Core，每个挂载视图使用一个终端表面。Canvas 绘制终端单元格，相邻 DOM 绘制块控件。命令区使用原始提示符/输入单元格，保留 Shell 主题和多行命令，不替换为第二套命令编辑器。DOM 头部承载元数据和操作，不重复绘制命令文本。此方案不需要 HTML-in-Canvas。
 
-renderer 根据当前块范围生成虚拟行布局。布局行区分终端行片段或控件行。绘制、命中测试、链接、光标定位、IME 和选区使用同一映射。头部上的手势由 UI 处理，不转换为 PTY 鼠标报告。仅通过现有帧通路，在同一屏幕/布局修订和既有传输预算内批量读取可见来源片段，不按单元格逐个查询网格引用。PTY 尺寸从终端视口与稳定的单元格度量计算，不随临时悬停控件改变。
+Host 与 renderer 根据同一帧的块范围生成相同的虚拟行布局。布局行区分终端行片段或控件行。绘制、命中测试、链接、光标定位、IME 和选区使用同一映射。头部上的手势由 UI 处理，不转换为 PTY 鼠标报告。仅通过现有帧通路，在同一屏幕/布局修订和既有传输预算内批量读取可见来源片段，不按单元格逐个查询网格引用。PTY 尺寸从终端视口与稳定的单元格度量计算，不随临时悬停控件改变。
 
 视口上方控件行改变时，保留顶部可见来源锚点及其像素偏移。仅在用户原本跟随底部时继续跟随活动光标。观察者滚动或打开菜单，不改变其他视图或获取尺寸控制权。调整尺寸/重排、reset、切换屏幕和历史淘汰使旧坐标映射失效；获得匹配修订后才能恢复依赖坐标的操作。
 
@@ -282,15 +284,15 @@ Ghostty 丢失 VT 更新时，Host 必须使该 PTY 现有投影与搜索句柄�
 
 ### 内容与附件接口
 
-复用 `TerminalService` 的访问检查和定向 IpcApi 传递。内容索引/格式化由 TerminalHost 和 Ghostty 负责，布局与选区展示由 renderer 负责。跨进程类型放在 `src/shared/types/terminal.ts`，仅 renderer 使用的布局类型保留在 renderer。预期公共接口复用视图所有权与既有帧通路：
+复用 `TerminalService` 的访问检查和定向 IpcApi 传递。内容索引/格式化由 TerminalHost 和 Ghostty 负责，行投影由 Host 与 renderer 共用，选区展示由 renderer 负责。跨进程类型放在 `src/shared/types/terminal.ts`，仅 renderer 使用的布局类型保留在 renderer。预期公共接口复用视图所有权与既有帧通路：
 
 ```text
 listBlocks(viewId, cursor, expectedIndexRevision, limit)
   -> index revision, bounded block summaries, next cursor
 readBlock(viewId, blockId, part, consistency)
   -> bounded immutable snapshot, source mapping, content revision, completeness, metadata
-viewFrame(viewId, visibleSpans, expectedLayoutRevision)
-  -> bounded cells, block/search geometry, native mutation and layout revisions
+viewFrame(viewId, projectionIntent, layoutRevision)
+  -> bounded cells, block/search geometry, block index and layout revisions
 setSearch(viewId, queryRevision, scope, needle)
   -> query acknowledgement; targeted, coalesced progress updates
 navigateSearch(viewId, queryRevision, resultRevision, direction)
@@ -316,7 +318,7 @@ closeSearch(viewId, queryRevision)
 | 查询 / 结果修订 | 标识最新范围/查询词及已发布结果集。新查询替换旧查询，导航必须指向当前结果修订。 |
 | 控制 / 提示符 / 草稿修订 | 与读取/搜索修订独立的执行准入条件。结果可读不代表获得执行权限。 |
 
-布局修订由 renderer 作为投影 token 持有。Host 回传该 token，但独立验证原生来源与几何信息，token 本身不授予权限。可见片段使用不透明来源锚点或带修订范围，在同一次 Host 串行处理中解析，并一致地返回单元格、来源/块几何信息及搜索高亮。旧原始坐标被拒绝，需重新请求基线。renderer 仅向当前挂载/投影意图提交帧，并根据返回的来源几何重新计算位置。不跨 `await` 持有未跟踪原生值。
+布局修订由 renderer 作为投影 token 持有。Host 回传该 token，但独立验证几何信息，token 本身不授予权限。请求只携带投影意图：可见行数、滚动偏移、需要保持原位的来源行（可选）、为被遮挡的搜索匹配预留的顶部空行，以及已展开或隐藏头部的块。Host 在读取单元格的同一次串行处理中将其解析为来源片段，并一致地返回单元格、来源/块几何信息及搜索高亮。因此两次请求之间到达的输出不会使请求被拒绝；几何信息改变时仍需重新请求基线。renderer 仅向当前挂载和块投影提交帧，并根据返回的来源几何重新计算位置；请求期间发生的滚动保留较新的位置，留给下一次请求。不跨 `await` 持有未跟踪原生值。
 
 读取/搜索请求不调用 `ensureHost`，不创建执行操作序号记录，也不进入 Agent 执行。只有重新运行才创建普通执行操作，取消搜索不能转为取消命令。
 
