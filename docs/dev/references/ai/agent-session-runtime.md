@@ -428,6 +428,15 @@ also require their own lifecycle and product decisions.
 
 ## Personal Assistant managed plans
 
+A global conversation can create a project-owned plan using the active
+`workspace_id` returned by `list_work`. An explicit project selection in the
+conversation still constrains the owner. On the first eligible creation,
+Main binds the project coordinator in the same transaction as the plan.
+A failed creation leaves the project unbound. For `execution: "coordinate"`,
+omit `target` to run on the project coordinator or supply `{ "kind": "coordinator" }`
+to run on the global coordinator. A named coordinator target must already
+exist. Retrying the same accepted request reuses the plan.
+
 A [Personal Assistant plan](../job-and-scheduler/overview.md#handler-owned-schedules) hands off a durable occurrence to its verified target. Foreground user input (P0) wins at the next selection boundary. A ready scheduled occurrence (P2) competes with other background inputs by ready time and its waiting allowance. The terminal turn determines the execution outcome. Only confirmed execution failures count toward the three-failure pause. A rejected submission does not count. If admission is uncertain, recovery checks the original input before settlement. Successful execution resets the count even with an empty result. Publication settles separately. Missed occurrences are recorded without running them.
 
 When an interrupted scheduled turn has reserved its local messages but Pi has no native binding yet, recovery checks for pending user input before preparing the branch and again in the admission transaction. This applies to scheduled execution and previously reserved owner wake-ups. A user input that wins either check leaves the reservation in place for the next idle pass. A turn that Pi already accepted stays on its original recovery path.
@@ -852,6 +861,13 @@ results are accounted for, the owner can receive one review notice on the
 original branch. An unanswered review marks the assignment for manual
 review. Recovery never resubmits a consumed start.
 
+Each assignment is checked in its own write transaction. An unexpected
+assignment-local failure rolls back that transaction. The sweep continues
+with other assignments and reports the failures at the end. Database,
+transaction and service failures or cancellation stop the sweep. Write
+quiescence prevents the next transaction from starting. Main still
+notifies readers about changes that have already committed.
+
 The 24-hour checkpoint leaves the original public assignment eligible
 to continue, including after a long project pause. It still limits
 reporting from another assignment's turn and the lifetime of private
@@ -1072,8 +1088,10 @@ text. The message header uses the recorded author and model when available.
 Changing the coordinator model does not relabel earlier answers. Archived
 entries without a group ID and scheduled notices stand alone.
 
-Each coordinator has its own reading position. Active questions and approvals
-stay mounted off screen. GenUI drafts are keyed by coordinator session and
+Each coordinator has its own reading position. Pending question cards stay
+mounted off screen. The right sidebar lists each question by request ID and
+groups linked tool approvals by work. Selecting a question scrolls to its
+original card without creating another form or changing the draft. GenUI drafts are keyed by coordinator session and
 public entry, and submission rechecks the original entry before sending.
 PA work and Subagent tasks share the same status row. Opening a PA row
 shows the work details, including its full ID and revision. The separate

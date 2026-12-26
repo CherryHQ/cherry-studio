@@ -382,6 +382,11 @@ a stale grant cannot authorize a call.
 4. The answer memo binds consent to the session, context, thread, task, parent,
    target, mode, command context and input. Replay through the gate checks the
    binding and current restrictions. An old grant without a binding requires a new call.
+   An external MCP target includes the connection identity captured at mount.
+   Pi checks that identity during approval and at bridge dispatch. Replacing
+   the endpoint under the same server ID invalidates the pending call, even
+   if the previous endpoint is restored before the user answers. Editing the
+   display description alone preserves the connection identity.
 5. Durable commits intent after the hook. Before either MCP transport sends,
    `durableMcp.ts` consumes the matching one-use check and forwards the checked input.
    A different registration, changed arguments, cancellation or missing check stops
@@ -449,6 +454,13 @@ The coordinator uses Cherry Assistant's built-in tool policies. For a current up
 `read_file` and `save_attachment` check the live attachment grant. The handle grants
 no directory access. In `auto` mode, saving an attachment still requires approval.
 
+When an interactive coordinator directly calls a mounted external MCP tool,
+Pi applies the server and tool policy. A manual decision shows the tool and
+its original arguments in the PA conversation, including in `auto` mode.
+An automatic decision needs no card. The response belongs to the original
+call and goes through the existing approval registry. This route does not
+make nested, background or unverified calls interactive.
+
 For a mounted Cherry tool that requires approval, the coordinator shows the call
 and its inputs. Creating an Agent or Assistant or updating another Agent also
 requires the standard configuration preview. Approval stays disabled until that
@@ -483,14 +495,18 @@ resumes only that question. It grants no tool permission. Native subagents
 and unattended schedules gain no question responder. Closing a question
 declines it. Collapsing a card leaves the request pending.
 
-Each pending question or approval appears in the PA conversation at its
-registration time. Cards scroll with the conversation as new messages
-arrive below them. Each card starts expanded, keeps its own expansion
-state and disappears when resolved or withdrawn. New cards leave keyboard
-focus where it is. The composer
-continues to send messages to the coordinator. Windows re-read live
-requests on opening. Pi Durable can register a fresh request after restart.
-The usual stream idle timeout still applies. Expired calls stay closed.
+The PA sidebar lists one row per pending question request, even when
+several requests concern the same work. Selecting a row scrolls to the
+original question in the conversation. The card retains its draft and
+expansion state. The sidebar also lists work with pending tool approvals.
+Those decisions open in the work inspector. Approvals without an available
+work link remain in the conversation.
+
+New requests leave keyboard focus where it is. The composer continues
+to send messages to the coordinator. Resolving or withdrawing a request
+removes its pending entry. Windows re-read live requests on opening.
+Pi Durable can register a fresh request after restart. The usual stream
+idle timeout still applies. Expired calls stay closed.
 
 The [coordinator cron tool](./agent-session-runtime.md#personal-assistant-managed-plans)
 uses the built-in cron approval policy. Main verifies the root, current input
