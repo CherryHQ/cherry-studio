@@ -38,6 +38,7 @@ import { FileEntrySchema } from '@shared/data/types/file'
 import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
+import type { preparePdfPageImageParts } from '../messages/pdfPageImageParts'
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
 import { canRepairAutoToolChoice } from '../runtime/aiSdk/retry/chatAutoToolChoiceRetry'
@@ -72,6 +73,7 @@ const mockProviderGetByProviderId = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
+const mockPreparePdfPageImageParts = vi.fn<typeof preparePdfPageImageParts>()
 const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
 const mockRouteAutoTurn = vi.fn()
 const mockResolveServersForAssistant = vi.fn<(...args: unknown[]) => unknown[]>(() => [])
@@ -272,6 +274,10 @@ vi.mock('@main/data/services/AiUsageRecordService', async (importActual) => {
     }
   }
 })
+
+vi.mock(import('../messages/pdfPageImageParts'), () => ({
+  preparePdfPageImageParts: mockPreparePdfPageImageParts
+}))
 
 vi.mock(import('../runtime/aiSdk/retry/createRetryableWrap'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -4128,6 +4134,59 @@ describe('AiService tool approval', () => {
         apiKeyFallbacks: [keyFallback],
         retryPolicy: expect.objectContaining({ enabled: false })
       })
+    )
+  })
+
+  it.each([
+    { content: 'a scanned PDF', scanned: true },
+    { content: 'a text-layer PDF', scanned: false }
+  ])('requires image input from fallbacks only when $content became page images', async ({ scanned }) => {
+    const service = createService()
+    mockApplicationGet.mockReturnValue({ getById: async () => ({ ext: 'pdf' }) })
+    mockPreparePdfPageImageParts.mockResolvedValue({
+      text: 'Bid terms',
+      parts: scanned ? [{ type: 'file', mediaType: 'image/jpeg', url: 'data:image/jpeg;base64,AA==' }] : [],
+      pageImages: [],
+      notes: []
+    })
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: mockProviderGetByProviderId(),
+      model: mockModelGetByKey(),
+      tools: undefined,
+      plugins: [],
+      system: undefined,
+      options: {},
+      hookParts: [],
+      assistant: undefined,
+      nativeFileSupport: { image: true, pdf: false, audio: false, video: false },
+      fileAttachments: [{ fileEntryId: 'bid', handle: 'bid.pdf', displayName: 'bid.pdf' }]
+    })
+
+    await service.streamText({
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      trigger: 'submit-message',
+      messages: [
+        {
+          id: 'message',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              filename: 'bid.pdf',
+              mediaType: 'application/pdf',
+              url: 'file:///bid.pdf',
+              providerMetadata: { cherry: { fileEntryId: 'bid' } }
+            }
+          ]
+        }
+      ],
+      requestOptions: { signal: new AbortController().signal }
+    })
+
+    expect(mockBuildFallbackModels).toHaveBeenCalledWith(
+      expect.objectContaining({ requiredNativeFileSupport: expect.objectContaining({ image: scanned, pdf: false }) })
     )
   })
 

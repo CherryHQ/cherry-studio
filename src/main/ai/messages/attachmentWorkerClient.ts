@@ -35,10 +35,11 @@ export async function runAttachmentWorker<K extends keyof AttachmentWorkerTasks>
           worker.on('message', (message: AttachmentWorkerMessage<AttachmentWorkerTasks[K]['result']>) => {
             if (message.type === 'log') {
               logger[message.level](message.message)
-            } else {
-              cleanup()
-              resolve(message.value)
+              return
             }
+            cleanup()
+            if (message.type === 'error') reject(new Error(message.message))
+            else resolve(message.value)
           })
           worker.once('error', (error) => {
             cleanup()

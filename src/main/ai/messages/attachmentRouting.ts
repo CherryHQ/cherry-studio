@@ -7,9 +7,11 @@
  *   - **non-native** → replaced with its extracted text (office/pdf/text via
  *     `extractDocumentText`, image via OCR, audio/video/binary → a note),
  *     inlined and capped. Over the cap, the head is inlined + a `read_file`
- *     pointer. A non-vision image with no readable text degrades to an omission
- *     note; an unconfigured/failing OCR path stops before the provider call
- *     with a user-facing error.
+ *     pointer. For a vision model, a non-native PDF's pages without a text
+ *     layer (scans) are also rendered and sent as capped page images. A
+ *     non-vision image with no readable text degrades to an omission note; an
+ *     unconfigured/failing OCR path stops before the provider call with a
+ *     user-facing error.
  *
  * Content is always inlined, so visibility never depends on the model choosing
  * to call `read_file` — weak and non-tool models see it too. Other failures
@@ -45,6 +47,7 @@ import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtr
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
 import { materializeNativeFilePart } from './fileProcessor'
+import { type PdfPageImagePart, preparePdfPageImageParts } from './pdfPageImageParts'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -130,7 +133,7 @@ export interface PrepareChatContext {
   nativeSupport: NativeFileSupport
   /** Whether the model can call `read_file` (controls the overflow pointer wording). */
   isToolCapable: boolean
-  /** Shared token pool for inlined text. Absent → every file gets the flat page size. */
+  /** Shared token pool for rendered PDF pages, then inlined text. Absent → every file gets the flat page size. */
   budget?: AttachmentBudget
   /**
    * Path-forwarding caller (agent runtime): keep a first-party part whose extension is
@@ -223,7 +226,8 @@ function audioOmission(part: FileUIPart, support: NativeFileSupport): { type: 't
 async function prepareChatMessage<T extends UIMessage>(
   message: T,
   ctx: PrepareChatContext,
-  pending: PendingInline[]
+  pending: PendingInline[],
+  pdfs: PendingPdf[]
 ): Promise<T> {
   if (!message.parts?.length) return message
 
@@ -334,7 +338,16 @@ async function prepareChatMessage<T extends UIMessage>(
         continue
       }
 
-      // Non-native first-party attachment → inline its (capped) text.
+      if (bareExt === 'pdf' && ctx.nativeSupport.image) {
+        const { text, parts, pageImages, notes } = await preparePdfPageImageParts(fileEntryId, handle, ctx.signal)
+        defer(kept, pending, handle, text || noExtractableTextNote(handle))
+        const start = kept.length
+        const pages = pageImages.map((image) => ({ ...image, index: start + image.index }))
+        pdfs.push({ parts: kept, handle, pages, notes })
+        kept.push(...parts)
+        continue
+      }
+
       const body = await extractNonNativeText(fileEntryId, fileType, handle, ctx.signal)
       defer(kept, pending, handle, body)
     } catch (error) {
@@ -358,9 +371,74 @@ export async function prepareChatMessages<T extends UIMessage = UIMessage>(
   ctx: PrepareChatContext
 ): Promise<T[]> {
   const pending: PendingInline[] = []
-  const prepared = await Promise.all(messages.map((message) => prepareChatMessage(message, ctx, pending)))
-  await applyInlineCaps(pending, ctx)
+  const pdfs: PendingPdf[][] = messages.map(() => [])
+  const prepared = await Promise.all(
+    messages.map((message, index) => prepareChatMessage(message, ctx, pending, pdfs[index]))
+  )
+  // Newest message first, so the current question keeps its pages before history does.
+  const { omitted, tokens } = allocatePageImages(pdfs.reverse().flat(), ctx.budget)
+  await applyInlineCaps(pending, ctx, tokens)
+  // Last, because removing parts moves the indexes that the text caps use.
+  for (const { parts, index, note } of omitted.sort((a, b) => b.index - a.index)) {
+    parts.splice(index, 2, ...(note ? [{ type: 'text' as const, text: note }] : []))
+  }
   return prepared
+}
+
+/** A PDF whose rendered pages may still leave the request. */
+interface PendingPdf {
+  parts: UIMessage['parts']
+  handle: string
+  pages: PdfPageImagePart[]
+  /** Text that stays in the request whatever the allocation does. */
+  notes: string[]
+}
+
+interface OmittedPageImage {
+  parts: UIMessage['parts']
+  index: number
+  /** Set on the first omitted page of each PDF, for all of them. */
+  note?: string
+}
+
+const noRoomNote = (handle: string, pages: PdfPageImagePart[]) =>
+  `Pages of PDF "${handle}" not sent as images, because the request has no room: ${pages.map((page) => page.pageNumber).join(', ')}.`
+
+/**
+ * Reserve room for page images that fit, and return the tokens left for text.
+ * Each PDF gets one omission note, and every possible note has its room before
+ * the first image takes any.
+ */
+function allocatePageImages(pdfs: PendingPdf[], budget: AttachmentBudget | undefined) {
+  const omitted: OmittedPageImage[] = []
+  if (!budget) return { omitted, tokens: undefined }
+
+  const { price } = budget
+  const priced = pdfs.map((pdf) => ({
+    ...pdf,
+    reserve: pdf.pages.length ? price(noRoomNote(pdf.handle, pdf.pages)) : 0,
+    costs: pdf.pages.map(({ label, width, height }) => price(label, { width, height }))
+  }))
+  let tokens = budget.tokens
+  for (const { notes, reserve } of priced) {
+    tokens -= reserve + notes.reduce((sum, note) => sum + price(note), 0)
+  }
+
+  for (const { parts, handle, pages, reserve, costs } of priced) {
+    const total = costs.reduce((sum, cost) => sum + cost, 0)
+    // All pages fit, so this PDF needs no note and gives its room back.
+    if (total <= tokens + reserve) {
+      tokens += reserve - total
+      continue
+    }
+    const left = pages.filter((_, i) => {
+      if (costs[i] > tokens) return true
+      tokens -= costs[i]
+      return false
+    })
+    left.forEach(({ index }, i) => omitted.push({ parts, index, note: i ? undefined : noRoomNote(handle, left) }))
+  }
+  return { omitted, tokens: Math.max(0, tokens) }
 }
 
 /**
@@ -379,15 +457,16 @@ function defer(parts: UIMessage['parts'], pending: PendingInline[], handle: stri
   parts.push({ type: 'text', text: '' })
 }
 
-async function applyInlineCaps(pending: PendingInline[], ctx: PrepareChatContext): Promise<void> {
+async function applyInlineCaps(
+  pending: PendingInline[],
+  ctx: PrepareChatContext,
+  tokens: number | undefined
+): Promise<void> {
   if (pending.length === 0) return
-  const caps = ctx.budget
-    ? await runAttachmentWorker(
-        'allocate',
-        { bodies: pending.map((entry) => entry.body), tokens: ctx.budget.tokens },
-        ctx.signal
-      )
-    : pending.map(() => READ_FILE_PAGE_SIZE)
+  const caps =
+    tokens !== undefined
+      ? await runAttachmentWorker('allocate', { bodies: pending.map((entry) => entry.body), tokens }, ctx.signal)
+      : pending.map(() => READ_FILE_PAGE_SIZE)
 
   pending.forEach((entry, index) => {
     const capped = capInlineText(entry.handle, entry.body, ctx.isToolCapable, caps[index])

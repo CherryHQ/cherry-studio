@@ -130,7 +130,7 @@ describe('resolveAttachmentBudget', () => {
         messages: [],
         mediaCapabilities: { image: false, video: false, audio: false }
       })
-      expect(budget).toEqual(tokens === null ? null : { tokens })
+      expect(budget).toEqual(tokens === null ? null : { tokens, price: expect.any(Function) })
     }
   )
 })

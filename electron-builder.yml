@@ -147,6 +147,8 @@ extraResources:
     to: "pdfjs/cmaps"
   - from: "node_modules/pdfjs-dist/standard_fonts"
     to: "pdfjs/standard_fonts"
+  - from: "node_modules/pdfjs-dist/wasm"
+    to: "pdfjs/wasm"
 win:
   executableName: Cherry Studio
   artifactName: ${productName}-${version}-${arch}-setup.${ext}

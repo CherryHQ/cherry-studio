@@ -205,6 +205,9 @@ export function buildPathRegistry() {
     'feature.pdfjs.standard_fonts': app.isPackaged
       ? path.join(appExtraResources, 'pdfjs', 'standard_fonts')
       : path.join(app.getAppPath(), 'node_modules', 'pdfjs-dist', 'standard_fonts'),
+    'feature.pdfjs.wasm': app.isPackaged
+      ? path.join(appExtraResources, 'pdfjs', 'wasm')
+      : path.join(app.getAppPath(), 'node_modules', 'pdfjs-dist', 'wasm'),
 
     // BinaryManager (tool manager)
     'feature.binary.data': appUserDataToolchainMise,
@@ -594,6 +597,7 @@ const NO_ENSURE = [
   'feature.computer_use.runtime',
   'feature.pdfjs.cmaps',
   'feature.pdfjs.standard_fonts',
+  'feature.pdfjs.wasm',
   'feature.webview.preload_file',
   'feature.mcp.app_preload_file',
   'feature.code_cli.skills.builtin',
