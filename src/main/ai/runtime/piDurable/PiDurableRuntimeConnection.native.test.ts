@@ -2919,6 +2919,55 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(0)
   })
 
+  it('compacts after a headless turn without requiring an interactive turn first', async () => {
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      registerRuntimeDrivers()
+      sharedHosts()
+      input.headless = true
+      mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      setScript([assistantReply('Headless answer'), assistantReply('Compacted history')])
+      const user = message('Headless task')
+      const assistant = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: user.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${input.sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: user
+      })
+      const source = service.openTurnStream({
+        sessionId: input.sessionId,
+        turnId: run.turnId,
+        signal: run.abortController.signal
+      })
+      const result = await pipeMessageStream(
+        source,
+        run.abortController.signal,
+        { id: assistant.id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      )
+      for (const listener of run.listeners)
+        await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+        accepted: true,
+        notice: { severity: 'info' }
+      })
+    } finally {
+      if (service.isReady) await service._doDestroy()
+      MockApplicationUtils.resetServices()
+    }
+  })
+
   // A freshly allocated Durable root must not resolve the verifier's initialization ID as a child.
   it.each([false, true])('verifies and completes a goal with imported history: %s', async (withHistory) => {
     snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
