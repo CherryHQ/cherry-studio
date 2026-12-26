@@ -473,20 +473,51 @@ function hasPendingLegacySource(pluginId: string, state: PluginUiPersistState): 
   })
 }
 
+const LEGACY_STORAGE_PERSIST_KEY = 'cs_cache_persist'
+
+function removeLegacyBucketDirectlyFromStorage(storage: Storage | null, pluginId: string): void {
+  if (!storage) return
+  try {
+    const raw = storage.getItem(LEGACY_STORAGE_PERSIST_KEY)
+    if (!raw) return
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+    const root = parsed as Record<string, unknown>
+    const legacyBucket = root[LEGACY_CACHE_KEY]
+    if (!legacyBucket || typeof legacyBucket !== 'object' || Array.isArray(legacyBucket)) return
+    if (!Object.prototype.hasOwnProperty.call(legacyBucket, pluginId)) return
+    const nextLegacy = { ...(legacyBucket as Record<string, unknown>) }
+    delete nextLegacy[pluginId]
+    // Strictly shrinks the already-persisted cs_cache_persist JSON without flushing unrelated pending writes.
+    storage.setItem(LEGACY_STORAGE_PERSIST_KEY, JSON.stringify({ ...root, [LEGACY_CACHE_KEY]: nextLegacy }))
+  } catch {
+    // Best-effort direct disk shrink when storage is corrupt or blocked.
+  }
+}
+
 function retireLegacyPluginBucket(pluginId: string, options?: { readonly syncFlush?: boolean }): void {
+  let removedFromMemory = false
   try {
     cacheService.setPersist(LEGACY_CACHE_KEY, (prev) => {
       if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
+      removedFromMemory = true
       const next = { ...prev }
       delete next[pluginId]
       return next
     })
-    if (options?.syncFlush) {
-      cacheService.flushPersistNow?.()
-    }
   } catch {
-    // Best-effort legacy bucket cleanup.
+    // Best-effort legacy bucket cleanup in CacheService.
   }
+  if (!options?.syncFlush) return
+  if (removedFromMemory) {
+    try {
+      const flushed = cacheService.flushPersistNow?.() === true
+      if (flushed) return
+    } catch {
+      // Fall back to direct surgical removal on disk below.
+    }
+  }
+  removeLegacyBucketDirectlyFromStorage(getStorage(), pluginId)
 }
 
 function hydrateStateForCurrentEpoch(

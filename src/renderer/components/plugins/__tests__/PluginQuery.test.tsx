@@ -770,7 +770,7 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
     expect(fetcher).toHaveBeenCalledTimes(2)
     expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ force: true }))
 
-    // Unmount panel, fire matching event -> inactive entry MUST be evicted so remount refetches.
+    // Unmount panel, fire matching forced event -> inactive entry MUST be evicted AND remount MUST preserve force: true.
     view.rerender(
       <CherryPluginUiHostProvider registry={registry}>
         <PluginScopeProvider pluginId={pluginId}>
@@ -788,5 +788,199 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
       </CherryPluginUiHostProvider>
     )
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+    expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ force: true }))
+    await waitFor(() => expect(screen.getByTestId('ws-target').textContent).toBe('next'))
+  })
+
+  it('recovers when settlement precedes unmount and inactive invalidation before SWR macrotask cleanup runs', async () => {
+    vi.useFakeTimers()
+    try {
+      const { emitEvent } = installHostIpc()
+      const registry = new UiPluginRegistry()
+      const authChanged = defineEvent<{ user: string }>(pluginId, 'auth.changed')
+      const firstRequest = Promise.withResolvers<string>()
+      let callCount = 0
+      const fetcher = vi.fn(async () => {
+        callCount += 1
+        if (callCount === 1) return firstRequest.promise
+        return 'fresh-after-post-settle-event'
+      })
+
+      function Panel() {
+        const q = usePluginQuery({
+          key: 'settle-then-unmount-then-event',
+          fetcher,
+          events: [authChanged],
+          staleTimeMs: 60_000
+        })
+        return <output data-testid="post-settle-val">{q.data ?? 'loading'}</output>
+      }
+
+      const view = render(
+        <CherryPluginUiHostProvider registry={registry}>
+          <PluginScopeProvider pluginId={pluginId}>
+            <Panel />
+          </PluginScopeProvider>
+        </CherryPluginUiHostProvider>
+      )
+
+      expect(fetcher).toHaveBeenCalledTimes(1)
+
+      // 1. Request A settles FIRST (without advancing macrotask timers so SWR's FETCH[key] still exists).
+      await act(async () => {
+        firstRequest.resolve('stale-a')
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId('post-settle-val').textContent).toBe('stale-a')
+
+      // 2. Observer unmounts, then invalidating event arrives BEFORE SWR's setTimeout(..., 0) runs.
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registry}>
+          <PluginScopeProvider pluginId={pluginId}>
+            <div />
+          </PluginScopeProvider>
+        </CherryPluginUiHostProvider>
+      )
+      act(() => emitEvent('auth.changed', { user: 'bob' }))
+
+      // 3. Observer remounts BEFORE SWR's setTimeout(..., 0) runs -> MUST still trigger fresh Request B!
+      await act(async () => {
+        view.rerender(
+          <CherryPluginUiHostProvider registry={registry}>
+            <PluginScopeProvider pluginId={pluginId}>
+              <Panel />
+            </PluginScopeProvider>
+          </CherryPluginUiHostProvider>
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(screen.getByTestId('post-settle-val').textContent).toBe('fresh-after-post-settle-event')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('validates inactive event payloads against token schemas before invoking plugin match predicates', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const typedEvent = defineEvent<{ readonly workspacePath: string }>(pluginId, 'typed.pr', {
+      schema: {
+        '~standard': {
+          version: 1,
+          vendor: 'test',
+          validate(value) {
+            if (
+              value &&
+              typeof value === 'object' &&
+              typeof (value as { workspacePath?: unknown }).workspacePath === 'string'
+            ) {
+              return { value: value as { readonly workspacePath: string } }
+            }
+            return { issues: [{ message: 'expected { workspacePath: string }' }] }
+          }
+        }
+      }
+    })
+    const matcher = vi.fn((payload: { readonly workspacePath: string }) => payload.workspacePath.startsWith('/repo'))
+    let version = 1
+    const fetcher = vi.fn(async () => `v${version}`)
+
+    function Panel() {
+      const q = usePluginQuery({
+        key: 'typed-inactive-schema',
+        fetcher,
+        events: [{ token: typedEvent, match: matcher }],
+        staleTimeMs: 60_000
+      })
+      return <output data-testid="typed-val">{q.data ?? 'loading'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <Panel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('typed-val').textContent).toBe('v1'))
+
+    // Unmount so query stays retained inactive.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <div />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Emit malformed payload (would throw TypeError in matcher if unvalidated) -> MUST drop before invoking matcher.
+    version = 2
+    act(() => emitEvent('typed.pr', { workspacePath: 42 }))
+    expect(matcher).not.toHaveBeenCalled()
+
+    // Remount -> cached v1 MUST still be intact (not evicted by malformed event).
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <Panel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    expect(screen.getByTestId('typed-val').textContent).toBe('v1')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses updated match predicates when observer options change without changing event tokens', async () => {
+    const { emitEvent } = installHostIpc()
+    const registry = new UiPluginRegistry()
+    const prUpdated = defineEvent<{ readonly number: number }>(pluginId, 'pr.updated')
+    let version = 1
+    const fetcher = vi.fn(async () => `pr-v${version}`)
+
+    function Panel({ prNumber }: { readonly prNumber: number }) {
+      const q = usePluginQuery({
+        key: 'dynamic-predicate-key',
+        fetcher,
+        events: [{ token: prUpdated, match: (payload) => payload.number === prNumber }],
+        staleTimeMs: 60_000
+      })
+      return <output data-testid="pred-val">{q.data ?? 'loading'}</output>
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <Panel prNumber={1} />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('pred-val').textContent).toBe('pr-v1'))
+
+    // Rerender with updated predicate (prNumber=2) while keeping same key and event token.
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <Panel prNumber={2} />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Old predicate target (1) is ignored; new predicate target (2) triggers refresh.
+    version = 2
+    act(() => emitEvent('pr.updated', { number: 1 }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    act(() => emitEvent('pr.updated', { number: 2 }))
+    await waitFor(() => expect(screen.getByTestId('pred-val').textContent).toBe('pr-v2'))
+    expect(fetcher).toHaveBeenCalledTimes(2)
   })
 })

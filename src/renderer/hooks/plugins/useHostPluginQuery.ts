@@ -269,11 +269,12 @@ export function useHostPluginQuery<T>(
     }
   }, [manager, mutate, refreshOnFocus, refreshOnOnline, refreshOnVisible, swrKey])
 
-  const eventsKey = (options.events ?? [])
-    .map((sub) => {
-      const normalized = normalizeEventSubscription(sub)
-      return `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`
-    })
+  const normalizedEventsSnapshot = (options.events ?? []).map(normalizeEventSubscription)
+  const latestEventMatchesRef = useRef<readonly (((payload: any) => boolean) | undefined)[]>([])
+  latestEventMatchesRef.current = normalizedEventsSnapshot.map((rule) => rule.match)
+
+  const eventsKey = normalizedEventsSnapshot
+    .map((normalized) => `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`)
     .join('\u0001')
 
   useEffect(() => {
@@ -282,9 +283,11 @@ export function useHostPluginQuery<T>(
     const unsubscribers: Array<() => void> = []
     let unregisterDeps: (() => void) | undefined
     try {
-      for (const rule of normalizedEvents) {
+      for (let index = 0; index < normalizedEvents.length; index += 1) {
+        const rule = normalizedEvents[index]
         const unsub = subscribeEvent(rule.token, (payload) => {
-          if (rule.match && !rule.match(payload)) return
+          const latestMatch = latestEventMatchesRef.current[index]
+          if (latestMatch && !latestMatch(payload)) return
           manager.scheduleEventRevalidate(
             swrKey,
             (force) => {
@@ -302,9 +305,14 @@ export function useHostPluginQuery<T>(
       }
       unregisterDeps = manager.registerQueryEvents(
         swrKey,
-        normalizedEvents.map((rule) => ({
+        normalizedEvents.map((rule, index) => ({
           eventKey: `${rule.token.pluginId}:${rule.token.event}`,
-          match: rule.match
+          token: rule.token,
+          force: rule.force,
+          match: (payload) => {
+            const latestMatch = latestEventMatchesRef.current[index]
+            return latestMatch ? latestMatch(payload) : true
+          }
         }))
       )
     } catch (error) {

@@ -19,7 +19,6 @@ import {
   type ExtensionPoint,
   isDefinedUiPlugin
 } from '@cherrystudio/plugin-sdk/ui'
-import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { pluginCommandHost } from '@renderer/services/command'
@@ -60,6 +59,7 @@ export class UiPluginRegistry {
   private readonly barrierListeners = new Map<string, Set<(barrier: PluginBarrierSnapshot) => void>>()
   private readonly barrierSnapshots = new Map<string, PluginBarrierSnapshot>()
   private readonly cacheEpochs = new Map<string, number>()
+  private readonly appliedClearTokens = new Map<string, { readonly bootId: string; readonly cacheEpoch: number }>()
   private readonly revisions = new Map<string, { revision: number }>()
 
   constructor(
@@ -159,6 +159,20 @@ export class UiPluginRegistry {
     for (const listener of [...bucket]) {
       notify(() => listener(snapshot))
     }
+  }
+
+  /**
+   * Deduplicates full window-local clear operations by `(bootId, cacheEpoch)` so
+   * duplicate deliveries (broadcast + Settings IPC response) do not advance the barrier twice.
+   */
+  claimClearToken(id: string, clearToken?: { readonly bootId?: string; readonly cacheEpoch?: number }): boolean {
+    if (clearToken?.bootId === undefined || clearToken.cacheEpoch === undefined) return true
+    const prev = this.appliedClearTokens.get(id)
+    if (prev && prev.bootId === clearToken.bootId && prev.cacheEpoch >= clearToken.cacheEpoch) {
+      return false
+    }
+    this.appliedClearTokens.set(id, { bootId: clearToken.bootId, cacheEpoch: clearToken.cacheEpoch })
+    return true
   }
 
   advanceCacheEpoch(id: string, incomingEpoch?: number): number {
@@ -333,12 +347,7 @@ export function clearPluginUiCaches(
     readonly clearToken?: { readonly bootId?: string; readonly cacheEpoch?: number }
   }
 ): void {
-  cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
-    if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
-    const next = { ...prev }
-    delete next[pluginId]
-    return next
-  })
+  if (!registry.claimClearToken(pluginId, options?.clearToken)) return
   clearIsolatedPluginUiPersistCache(pluginId, options)
   clearPluginUiSharedCache(pluginId, options)
   registry.notifyStorageCleared(pluginId, scope, cacheEpoch)

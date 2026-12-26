@@ -1136,9 +1136,10 @@ export class CacheService {
   }
 
   /**
-   * Save persist cache to localStorage with size validation
+   * Save persist cache to localStorage with size validation.
+   * Returns `true` when the snapshot was durably written, `false` on storage failure.
    */
-  private savePersistCache(): void {
+  private savePersistCache(): boolean {
     try {
       const data: Record<string, any> = {}
       for (const [key, value] of this.persistCache.entries()) {
@@ -1157,19 +1158,27 @@ export class CacheService {
 
       localStorage.setItem(STORAGE_PERSIST_KEY, jsonData)
       logger.verbose(`Saved persist cache to localStorage, size: ${(size / (1024 * 1024)).toFixed(2)} MB`)
+      return true
     } catch (error) {
       logger.error('Failed to save persist cache:', error as Error)
+      return false
     }
   }
 
   /** Synchronously flushes any pending debounced persist save to localStorage. */
-  flushPersistNow(): void {
+  flushPersistNow(): boolean {
     if (this.persistSaveTimer) {
       clearTimeout(this.persistSaveTimer)
       this.persistSaveTimer = undefined
     }
-    this.savePersistCache()
-    this.persistDirty = false
+    const saved = this.savePersistCache()
+    if (saved) {
+      this.persistDirty = false
+      return true
+    }
+    this.persistDirty = true
+    this.schedulePersistSave()
+    return false
   }
 
   /**
@@ -1183,8 +1192,10 @@ export class CacheService {
     }
 
     this.persistSaveTimer = setTimeout(() => {
-      this.savePersistCache()
-      this.persistDirty = false
+      this.persistSaveTimer = undefined
+      if (this.savePersistCache()) {
+        this.persistDirty = false
+      }
     }, this.PERSIST_SAVE_DEBOUNCE_MS)
   }
 

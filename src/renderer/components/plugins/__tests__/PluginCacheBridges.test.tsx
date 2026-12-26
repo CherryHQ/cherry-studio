@@ -592,40 +592,136 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBeUndefined()
   })
 
-  it('preserves clear token idempotency across provider event + settings completion and flushes legacy bucket synchronously', () => {
+  it('deduplicates full clearPluginUiCaches on duplicate (bootId, cacheEpoch) tokens and flushes persisted legacy bucket synchronously', () => {
     installHostApiMocks()
+    const registry = new UiPluginRegistry()
     const pluginId = 'fixture.persist-settings-idempotent'
+    let setShared!: (next: string) => void
+
+    function SharedProbe() {
+      const [val, set] = useSharedCache<string>('tab', 'init')
+      setShared = set
+      return <output data-testid="shared-dedup">{val}</output>
+    }
+
+    render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <SharedProbe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // Seed legacy bucket AND flush it to localStorage first so synchronous removal is genuinely exercised.
     cacheService.setPersist('plugin.ui_persist_cache', {
       [pluginId]: { legacyPref: 'old-legacy' }
     })
+    expect(cacheService.flushPersistNow()).toBe(true)
+    const seededRaw = JSON.parse(window.localStorage.getItem('cs_cache_persist') ?? '{}') as Record<string, unknown>
+    expect((seededRaw['plugin.ui_persist_cache'] as Record<string, unknown> | undefined)?.[pluginId]).toEqual({
+      legacyPref: 'old-legacy'
+    })
 
     // 1. Provider handles Main broadcast with (boot-1, cacheEpoch 1).
-    clearPluginUiPersistCache(pluginId, {
-      broadcast: false,
-      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+    act(() => {
+      clearPluginUiCaches(pluginId, 'cache', registry, 1, {
+        broadcast: false,
+        clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+      })
     })
-    // Legacy bucket was synchronously flushed to localStorage immediately (no 350ms debounce gap).
+    expect(registry.getBarrier(pluginId).cacheEpoch).toBe(1)
     const rawPersist = JSON.parse(window.localStorage.getItem('cs_cache_persist') ?? '{}') as Record<string, unknown>
     expect((rawPersist['plugin.ui_persist_cache'] as Record<string, unknown> | undefined)?.[pluginId]).toBeUndefined()
 
-    // 2. Settings completion handler applies the same clear token -> idempotent no-op.
-    clearPluginUiPersistCache(pluginId, {
-      broadcast: false,
-      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
-    })
-
-    // 3. Window A writes a new preference under the cleared epoch.
+    // 2. Write fresh shared + persist values right after the first clear delivery.
+    act(() => setShared('fresh-tab'))
     setPluginUiPersistCacheValue(pluginId, 'pref', 'fresh-after-clear')
+    expect(screen.getByTestId('shared-dedup').textContent).toBe('fresh-tab')
 
-    // 4. Window B processes the delayed original event (boot-1, cacheEpoch 1) -> MUST preserve Window A's write.
-    clearPluginUiPersistCache(pluginId, {
-      broadcast: false,
-      clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+    // 3. Settings completion handler applies the SAME (boot-1, cacheEpoch 1) token -> MUST be a complete no-op
+    // (does not advance barrier to 2 and does not wipe fresh shared/persist writes).
+    act(() => {
+      clearPluginUiCaches(pluginId, 'cache', registry, 1, {
+        broadcast: false,
+        clearToken: { bootId: 'boot-1', cacheEpoch: 1 }
+      })
     })
+    expect(registry.getBarrier(pluginId).cacheEpoch).toBe(1)
+    expect(screen.getByTestId('shared-dedup').textContent).toBe('fresh-tab')
     expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('fresh-after-clear')
 
     resetPluginUiPersistCacheForTests()
     expect(readPluginUiPersistCacheValue(pluginId, 'pref')).toBe('fresh-after-clear')
     expect(readPluginUiPersistCacheValue(pluginId, 'legacyPref')).toBeUndefined()
+  })
+
+  it('shrinks legacy cs_cache_persist directly on disk and preserves CacheService dirty retry when unrelated pending writes exceed quota', () => {
+    vi.useFakeTimers()
+    try {
+      installHostApiMocks()
+      const pluginId = 'fixture.persist-quota-shrink'
+
+      // 1. Seed a tiny legacy bucket on disk first.
+      cacheService.setPersist('plugin.ui_persist_cache', {
+        [pluginId]: { prMergeMethod: 'rebase' }
+      })
+      expect(cacheService.flushPersistNow()).toBe(true)
+
+      // 2. Stage an unrelated pending large CacheService write (not yet flushed).
+      cacheService.setPersist('plugin.ui_persist_cache', (prev) => ({
+        ...prev,
+        'fixture.unrelated': { huge: 'x'.repeat(2048) }
+      }))
+
+      // 3. Simulate tight quota: only strictly smaller cs_cache_persist writes fit; large snapshot & meta fail.
+      const originalSetItem = Storage.prototype.setItem
+      const initialDiskSize = (window.localStorage.getItem('cs_cache_persist') ?? '').length
+      let quotaTight = true
+      const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string
+      ) {
+        if (quotaTight && (key !== 'cs_cache_persist' || value.length >= initialDiskSize)) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError')
+        }
+        return originalSetItem.call(this, key, value)
+      })
+
+      try {
+        clearPluginUiPersistCache(pluginId, {
+          broadcast: false,
+          clearToken: { bootId: 'boot-q', cacheEpoch: 1 }
+        })
+
+        // Surgical disk shrink removed `pluginId` from `cs_cache_persist` even though full flush & meta failed.
+        const diskAfterClear = JSON.parse(window.localStorage.getItem('cs_cache_persist') ?? '{}') as Record<
+          string,
+          unknown
+        >
+        expect(
+          (diskAfterClear['plugin.ui_persist_cache'] as Record<string, unknown> | undefined)?.[pluginId]
+        ).toBeUndefined()
+
+        // Restart under same quota -> legacy entry MUST NOT resurrect.
+        resetPluginUiPersistCacheForTests()
+        expect(readPluginUiPersistCacheValue(pluginId, 'prMergeMethod')).toBeUndefined()
+
+        // Once quota frees up, CacheService's rescheduled debounced timer still saves the unrelated pending write!
+        quotaTight = false
+        vi.advanceTimersByTime(500)
+        const diskAfterRetry = JSON.parse(window.localStorage.getItem('cs_cache_persist') ?? '{}') as Record<
+          string,
+          unknown
+        >
+        expect(
+          (diskAfterRetry['plugin.ui_persist_cache'] as Record<string, unknown> | undefined)?.['fixture.unrelated']
+        ).toEqual({ huge: 'x'.repeat(2048) })
+      } finally {
+        spy.mockRestore()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
