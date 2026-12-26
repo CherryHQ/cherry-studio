@@ -85,6 +85,7 @@ import {
 import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
 import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
+import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import {
   GitHubPrChecksPill,
   GitHubPrChecksSection,
@@ -340,7 +341,7 @@ export function GitHubPrInboxPage() {
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
   const [selectedCommitByKey, setSelectedCommitByKey] = useState<Record<string, string | null>>({})
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null)
-  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code' | 'checks'>('overview')
+  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code' | 'checks' | 'artifacts'>('overview')
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
@@ -899,6 +900,7 @@ export function GitHubPrInboxPage() {
   )
   const activeCommitOid = activeKey ? (selectedCommitByKey[activeKey] ?? null) : null
   const activeBaseRefOid = isValidFullOid(activeDetail?.baseRefOid) ? activeDetail.baseRefOid : undefined
+  const supportsArtifacts = activeDetail?.host === 'github.com'
   const activeHeadRefOid = isValidFullOid(activeDetail?.headRefOid) ? activeDetail.headRefOid : undefined
   const hasActiveDetail = activeDetail !== null
   const activeDiffRevision = activeCommitOid
@@ -2238,13 +2240,12 @@ export function GitHubPrInboxPage() {
                     </div>
                   </div>
 
-                  {/* 4 Tabs: Overview / Activity / Checks / Code */}
                   <Tabs
-                    value={detailTab}
-                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code' | 'checks')}
+                    value={detailTab === 'artifacts' && !supportsArtifacts ? 'overview' : detailTab}
+                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code' | 'checks' | 'artifacts')}
                     className="flex min-h-0 flex-1 flex-col">
                     <div className="flex items-center justify-between border-b border-border px-6 py-2">
-                      <TabsList className="inline-flex w-fit">
+                      <TabsList className="min-w-0 justify-start overflow-x-auto [&>*]:flex-none">
                         <TabsTrigger value="overview" className="px-3 text-xs">
                           {t('pr.tabs.overview')}
                         </TabsTrigger>
@@ -2274,6 +2275,11 @@ export function GitHubPrInboxPage() {
                           <span>{t('inbox.tabs.code')}</span>
                           <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
                         </TabsTrigger>
+                        {supportsArtifacts && (
+                          <TabsTrigger value="artifacts" className="text-xs">
+                            {t('pr.tabs.artifacts')}
+                          </TabsTrigger>
+                        )}
                       </TabsList>
 
                       <GitHubPrChecksPill
@@ -2314,6 +2320,15 @@ export function GitHubPrInboxPage() {
                     ) : (
                       <ScrollArea className="min-h-0 flex-1">
                         <div className="p-6">
+                          <TabsContent value="artifacts" className="m-0">
+                            {detailTab === 'artifacts' && supportsArtifacts && (
+                              <GitHubPrArtifactsTab
+                                key={activeDetail.url}
+                                detail={activeDetail}
+                                onOpenUrl={openExternalUrl}
+                              />
+                            )}
+                          </TabsContent>
                           <TabsContent value="overview" className="m-0 space-y-5">
                             {activeStack && activeStackKey && (
                               <GitHubPrStackBar
