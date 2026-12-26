@@ -321,6 +321,18 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     navTarget: navTargetFor(category, providerId)
   })
 
+  if (
+    error?.errorSource === 'local' &&
+    error.name === 'PiDurableInitializationError' &&
+    /^Pi Durable initialize: native-error [—-] Unknown subagent model: \S/.test(error.message ?? '')
+  ) {
+    return {
+      category: 'model',
+      i18nKey: 'error.diagnosis.pi_durable_subagent_model',
+      navTarget: '/settings/provider'
+    }
+  }
+
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
 
   const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
