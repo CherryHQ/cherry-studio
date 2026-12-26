@@ -9,7 +9,7 @@ import {
 } from './catalog'
 import { genUiImageSource, type GenUiImageSource } from './image'
 import { type GenUiElement, readElement, type ReadElement } from './read'
-import { decodeGenUiElements } from './schema'
+import { decodeGenUiElements, MAX_DEPTH, MAX_ELEMENTS } from './schema'
 import { genUiMetricTone, type GenUiMetricTone } from './trend'
 
 /** What a reader would otherwise decide for itself, decided once for every platform. */
@@ -100,7 +100,7 @@ function readUnfinished(raw: unknown): ReadElement | undefined {
   const element = readElement(raw)
   if (!element) return undefined
   const { type, props } = raw as { type: string; props?: Record<string, unknown> }
-  if (DRAWN_WHOLE.has(type)) return { id: element.id, children: [] }
+  if (DRAWN_WHOLE.has(type) || type === 'Select' || type === 'RadioGroup') return { id: element.id, children: [] }
   if (type === 'Image' || type === 'Chart') {
     if (!hasKnownSize(type, props)) return { id: element.id, children: [] }
     return readElement({ id: element.id, type, props: { ...props, ...PLACEHOLDERS[type].unwrittenProps } })
@@ -144,10 +144,15 @@ export function readGenUi(
   const read = new Map<string, ReadElement>()
   let last: string | undefined
   const stored = storedElements(source, complete)
-  for (const [index, raw] of stored.entries()) {
+  let remaining = MAX_ELEMENTS
+  let exceeded = stored.length > MAX_ELEMENTS
+  for (const [index, raw] of stored.slice(0, MAX_ELEMENTS).entries()) {
     const element = !complete && index === stored.length - 1 ? readUnfinished(raw) : readElement(raw)
     last = element?.id
-    if (element && !read.has(element.id)) read.set(element.id, element)
+    if (!element || read.has(element.id)) continue
+    remaining -= element.children.length
+    if (remaining < 0) exceeded = true
+    read.set(element.id, element)
   }
   const listed = new Set([...read.values()].flatMap((element) => element.children))
   const elements = new Map<string, GenUiElement>()
@@ -159,16 +164,31 @@ export function readGenUi(
     elements.delete(id)
     for (const child of removed.children) removeSubtree(child)
   }
-  // The IDs that take a reference's place. Each element renders once, which also breaks cycles.
-  const place = (id: string): string[] => {
+  let cellIndex = 0
+  const cell = (slot: string[]): string => {
+    if (slot.length === 1) return slot[0]
+    // Keep a missing or unknown cell in its original column, including while it streams.
+    let id: string
+    do id = `$cell${cellIndex++}`
+    while (read.has(id))
+    elements.set(id, { id, type: 'Stack', props: { direction: 'vertical', gap: 'sm' }, children: slot })
+    return id
+  }
+  // Each element renders once, which also breaks cycles.
+  const place = (id: string, depth: number, parent?: string): string[] => {
     const entry = read.get(id)
     if (!entry || placed.has(id)) return []
+    if (depth > MAX_DEPTH) exceeded = true
+    if (exceeded) return []
     placed.add(id)
-    const slots = entry.children.map(place)
+    const slots = entry.children.map((child) => place(child, depth + 1, entry.element?.type))
     const children = slots.flat()
     if (!entry.element) return children
+    if (entry.element.type === 'TableRow' && parent !== 'Table') return children
+    if (entry.element.type === 'Table' && children.some((child) => elements.get(child)?.type !== 'TableRow'))
+      return children
     if (entry.element.type === 'Grid' && !complete) waiting.set(id, slots.filter((slot) => slot.length === 0).length)
-    let own = children
+    let own = entry.element.type === 'TableRow' ? slots.map(cell) : children
     if (entry.element.type === 'Tabs') {
       own = []
       for (const child of children) {
@@ -179,7 +199,18 @@ export function readGenUi(
     elements.set(id, { ...entry.element, children: own })
     return [id]
   }
-  const topLevel = [...read.keys()].filter((id) => !listed.has(id)).flatMap(place)
+  const topLevel = [...read.keys()].filter((id) => !listed.has(id)).flatMap((id) => place(id, 1))
+  if (exceeded) {
+    // Oversized history remains readable without expanding the graph or enabling effects.
+    const text = [...read.values()].flatMap(({ element }) => {
+      if (element?.type === 'Text' || element?.type === 'Alert') return [element.props.text]
+      if (element?.type === 'Badge') return [element.props.label]
+      return []
+    })
+    return text.length
+      ? readGenUi({ elements: [{ id: '$text', type: 'Text', props: { text: text.join('\n') } }] })
+      : undefined
+  }
   if (topLevel.length === 0) return undefined
   // Stacks draw nothing themselves, so a UI of Stacks alone would collapse the reader's placeholder.
   if (!complete && [...elements.values()].every((element) => element.type === 'Stack')) return undefined

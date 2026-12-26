@@ -49,19 +49,6 @@ function own(node: GenUiNode): string[] {
       return [
         [node.props.title && bold(node.props.title), node.props.text].filter(present).join('\n\n').replace(/^/gm, '> ')
       ]
-    case 'Table': {
-      const { columns, rows } = node.props
-      return [
-        table(
-          columns.map((column) => column.label),
-          rows.map((row) =>
-            columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
-          )
-        )
-      ]
-    }
-    case 'List':
-      return [node.props.items.map((item, index) => `${node.props.ordered ? `${index + 1}.` : '-'} ${item}`).join('\n')]
     case 'Chart': {
       const { title, categories, series } = node.props
       const rows = categories.map((category, index) => [category, ...series.map(({ values }) => values[index] ?? null)])
@@ -75,13 +62,27 @@ function own(node: GenUiNode): string[] {
 
 /** The UI as Markdown, for wherever it cannot be drawn, such as copying and exporting. */
 export function genUiToMarkdown(document: GenUiDocument): string {
-  const blocks: string[] = []
-  const visit = (id: string) => {
+  const visit = (id: string): string => {
     const node = Object.hasOwn(document.nodes, id) ? document.nodes[id] : undefined
-    if (!node) return
-    blocks.push(...own(node))
-    node.children.forEach(visit)
+    if (!node) return ''
+    if (node.type === 'Table') {
+      const { columns, rows } = node.props
+      const values = rows
+        ? rows.map((row) => columns.map(({ key }) => (Object.hasOwn(row, key) ? (row[key] ?? null) : null)))
+        : node.children.map((child) => {
+            const row = document.nodes[child]
+            return columns.map((_, index) => (row.children[index] ? visit(row.children[index]) : ''))
+          })
+      return table(
+        columns.map((column) => column.label),
+        values
+      )
+    }
+    if (node.type === 'List') {
+      const items = node.props.items ?? node.children.map(visit).filter(present)
+      return items.map((item, index) => `${node.props.ordered ? `${index + 1}.` : '-'} ${item}`).join('\n')
+    }
+    return [...own(node), ...node.children.map(visit)].filter(present).join('\n\n')
   }
-  visit(document.root)
-  return blocks.join('\n\n')
+  return visit(document.root)
 }

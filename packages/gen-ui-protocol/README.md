@@ -46,6 +46,27 @@ enter through the package exports.
 
 Icons are decorative: readers hide them from screen readers, and the model says in text anything an icon means.
 
+## Composing collections
+
+The [tasks fixture](fixtures/tasks.json) pairs a local status filter with sortable rich rows.
+Keep scalar tables in `props.rows` and string lists in `props.items`. For richer content, supply
+`children` instead. Each List child is one item. Each Table child is a `TableRow`, whose children
+occupy the columns in order. Wrap several controls in a Stack to share one cell. Stable element IDs
+keep a row or tab associated with the same content when it moves.
+
+Add `sort` to a column to opt into text or numeric ordering. A Table filter names a Select or RadioGroup
+field and a column key. The optional `all` value clears the filter. Supply those keys in each rich
+row's `props.data` or directly on each scalar row. Use null for a missing value.
+`genUiTableOrder(table, document.nodes, values, sort)` returns source indices for one view.
+It leaves the snapshot intact for export and replay.
+
+A Button has exactly one effect. Chat authors use `message`. A live host can supply an opaque
+`actionRef` instead and must verify its binding on every click. A saved document carries no authority.
+Readers keep an unbound or ambiguous button disabled.
+
+Writers check the schema and then call `collectGenUiIssues`. Documents support up to 1,024 elements
+and 48 levels. Readers preserve available text when a history entry exceeds the traversal budget.
+
 ## Compatibility
 
 Every shipped component, prop and token value stays readable forever, because conversations keep

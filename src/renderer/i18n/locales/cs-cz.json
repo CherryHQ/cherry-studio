@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "Rozhraní se nepodařilo zobrazit. Opravte následující problémy a znovu zavolejte {{toolName}}:",
   "chat.genUi.error.imageFilePathUnsupported": "Atribut src obrázku „{{id}}“ obsahuje cestu k souboru. Tato konverzace nepodporuje místní obrázky. Použijte adresu URL obrázku s protokolem HTTP nebo HTTPS nebo obrázek odeberte.",
   "chat.genUi.error.imageInvalidSource": "Atribut src obrázku „{{id}}“ je neplatný. Použijte adresu URL obrázku s protokolem HTTP nebo HTTPS. Pokud konverzace podporuje místní obrázky, můžete zadat i cestu k místnímu souboru obrázku.",
+  "chat.genUi.error.invalidComposition": "Zkontrolujte strukturu podřízených prvků a datové vazby prvku {{id}}.",
   "chat.genUi.error.missingChild": "Prvek „{{id}}“ odkazuje na chybějící podřízený prvek „{{childId}}“.",
   "chat.genUi.error.pieMultipleSeries": "Výsečový graf „{{id}}“ podporuje jen jednu řadu. Aktuální počet řad: {{count}}.",
   "chat.genUi.error.pieNegativeValue": "Řada „{{seriesName}}“ ve výsečovém grafu „{{id}}“ obsahuje zápornou hodnotu ({{value}}). Výsečový graf zobrazuje části kladného celku. Pro záporné hodnoty použijte pruhový graf.",

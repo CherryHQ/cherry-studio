@@ -66,18 +66,6 @@ function readValue(schema: z.ZodType, value: unknown): Read {
   return checked(schema, value)
 }
 
-// Props a component can render without are optional on read.
-const readSchemas = Object.fromEntries(
-  Object.entries(genUiCatalog).map(([type, definition]) => {
-    const degradable: readonly string[] = 'degradesWithout' in definition ? definition.degradesWithout : []
-    const loosened = degradable.map((key) => [
-      key,
-      (definition.props.shape as Record<string, z.ZodType>)[key].optional()
-    ])
-    return [type, loosened.length > 0 ? definition.props.extend(Object.fromEntries(loosened)) : definition.props]
-  })
-) as Record<GenUiComponentName, z.ZodObject>
-
 function isComponentName(type: string): type is GenUiComponentName {
   return Object.hasOwn(genUiCatalog, type)
 }
@@ -89,9 +77,19 @@ export function readElement(raw: unknown): ReadElement | undefined {
     ? raw.children.filter((child): child is string => typeof child === 'string')
     : []
   if (!isComponentName(raw.type)) return { id: raw.id, children }
-  const props = readValue(readSchemas[raw.type], raw.props ?? {})
+  const props = readValue(genUiCatalog[raw.type].props, raw.props ?? {})
   if (!props.ok) return { id: raw.id, children }
   const ownChildren = genUiCatalog[raw.type].container ? children : []
   const element = { id: raw.id, type: raw.type, props: props.value, children: ownChildren } as GenUiElement
+  // A malformed host action must never fall back to sending a message.
+  if (
+    element.type === 'Button' &&
+    isRecord(raw.props) &&
+    Object.hasOwn(raw.props, 'actionRef') &&
+    Object.hasOwn(raw.props, 'message')
+  ) {
+    delete element.props.message
+    delete element.props.actionRef
+  }
   return { id: raw.id, children: ownChildren, element }
 }

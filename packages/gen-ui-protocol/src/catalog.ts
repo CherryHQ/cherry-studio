@@ -1,6 +1,8 @@
 import * as z from 'zod'
 
 const gap = z.enum(['none', 'xs', 'sm', 'md', 'lg'])
+const width = z.enum(['content', 'fill'])
+const rowData = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
 const options = z.array(z.string()).min(1)
 const textTone = z.enum(['default', 'muted', 'info', 'success', 'warning', 'error'])
 const field = {
@@ -82,8 +84,6 @@ export interface GenUiComponentDefinition {
   description: string
   /** `.default()` marks a token's default value; the tool schema leaves it optional. */
   props: z.ZodObject
-  /** Required props whose absence a reader tolerates by degrading the component instead of skipping it. */
-  degradesWithout?: readonly string[]
 }
 
 /**
@@ -109,9 +109,10 @@ export const genUiCatalog = {
   Grid: {
     group: 'layout',
     container: true,
-    description: 'Equal-width grid; children flow into the given number of columns.',
+    description: 'Grid with equal columns by default. Optionally give one width per column.',
     props: z.strictObject({
       columns: z.number().int().min(1).max(4),
+      widths: z.array(width).min(1).max(4).optional(),
       gap: gap.default('md')
     })
   },
@@ -231,22 +232,44 @@ export const genUiCatalog = {
   },
   Table: {
     group: 'display',
-    container: false,
-    description: 'Data table. Each row maps column keys to cell values.',
+    container: true,
+    description: 'Give either scalar rows or TableRow children. Sort and filter use scalar values by column key.',
     props: z.strictObject({
       columns: z
-        .array(z.strictObject({ key: z.string(), label: z.string(), align: z.enum(['start', 'end']).optional() }))
+        .array(
+          z.strictObject({
+            key: z.string(),
+            label: z.string(),
+            align: z.enum(['start', 'end']).optional(),
+            width: width.optional(),
+            overflow: z.enum(['wrap', 'truncate']).optional(),
+            sort: z.enum(['text', 'number']).optional()
+          })
+        )
         .min(1),
-      rows: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.null()])))
+      filter: z
+        .strictObject({ field: z.string().min(1), key: z.string(), all: z.string().optional() })
+        .optional()
+        .describe('Match a Select or RadioGroup value to this column. The optional all value shows every row.'),
+      rows: z.array(rowData).optional()
+    })
+  },
+  TableRow: {
+    group: 'display',
+    container: true,
+    description:
+      'Only under Table. One child per column in order. Use a Stack for multiple controls in a cell. Supply data for sorting and filtering.',
+    props: z.strictObject({
+      data: rowData.optional()
     })
   },
   List: {
     group: 'display',
-    container: false,
-    description: 'Bulleted or numbered list of short items.',
+    container: true,
+    description: 'Bulleted or numbered list. Give either string items or one child per item.',
     props: z.strictObject({
       ordered: z.boolean().optional(),
-      items: z.array(z.string()).min(1)
+      items: z.array(z.string()).min(1).optional()
     })
   },
   Divider: {
@@ -320,11 +343,10 @@ export const genUiCatalog = {
       'message references is filled.',
     props: z.strictObject({
       label: z.string(),
-      message: z.string().min(1),
+      message: z.string().min(1).optional(),
+      actionRef: z.string().min(1).optional().describe('Plugin-only host binding. In chat always use message instead.'),
       variant: z.enum(['primary', 'secondary', 'outline']).default('primary')
-    }),
-    // A Button from a newer catalog may carry an action this reader does not know; it renders disabled.
-    degradesWithout: ['message']
+    })
   }
 } as const satisfies Record<string, GenUiComponentDefinition>
 
@@ -334,14 +356,8 @@ export type GenUiComponentName = keyof GenUiCatalog
 export const GEN_UI_FIELD_TYPES = ['Input', 'Select', 'RadioGroup', 'CheckboxGroup'] as const
 export type GenUiFieldType = (typeof GEN_UI_FIELD_TYPES)[number]
 
-type DegradedKeys<D> = D extends { degradesWithout: readonly (infer K extends string)[] } ? K : never
-type Loosen<P, K extends PropertyKey> = [K] extends [never] ? P : Omit<P, K> & Partial<Pick<P, K & keyof P>>
-
-/** Props as a reader sees them: defaults filled in, and degradable props possibly absent. */
-export type GenUiProps<T extends GenUiComponentName> = Loosen<
-  z.output<GenUiCatalog[T]['props']>,
-  DegradedKeys<GenUiCatalog[T]>
->
+/** Props as a reader sees them with defaults filled in. */
+export type GenUiProps<T extends GenUiComponentName> = z.output<GenUiCatalog[T]['props']>
 
 /** Props as the model writes them and the conversation stores them. */
 export type GenUiInputProps<T extends GenUiComponentName> = z.input<GenUiCatalog[T]['props']>

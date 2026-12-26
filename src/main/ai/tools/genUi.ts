@@ -16,8 +16,9 @@ export const GEN_UI_TOOL_DESCRIPTION =
   'comparisons and recommendations, plans and itineraries, items that each have a picture and details, and fields ' +
   'with Buttons. A plain table or list on its own reads much the same in Markdown, so prefer Markdown for it unless ' +
   'you judge that UI, such as a Card around it, presents it better. Styling is limited to the tokens the props ' +
-  'offer; there is no way to set colors or CSS. Fields and Buttons form a lightweight form: ' +
-  "clicking a Button sends its message as the user's next message, with each {name} replaced by that field's " +
+  'offer. Use TableRow children for cells with badges or controls. Give each row a stable id and data keyed ' +
+  'by column for local sorting and filtering. Use message for chat Buttons. Never invent a host actionRef. ' +
+  "Clicking a Button sends its message as the user's next message, with each {name} replaced by that field's " +
   "value. The click may come several turns later, so write the message in the user's voice and make it clear on " +
   "its own. After the call, do not repeat the UI's contents in text, and if the UI has Buttons, end your turn."
 

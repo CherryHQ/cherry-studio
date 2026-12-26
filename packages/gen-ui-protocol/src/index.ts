@@ -16,6 +16,7 @@ export { type GenUiButtonState, type GenUiFormState, resolveGenUiForm } from './
 export { GEN_UI_LUCIDE_ICONS } from './icons'
 export type { GenUiImageSource } from './image'
 export { type GenUiInput, type GenUiInputElement, genUiInputSchema, repairGenUiInput } from './schema'
+export { type GenUiSort, genUiTableOrder } from './table'
 export { genUiToMarkdown } from './text'
 export { GEN_UI_TOOL_NAME, isGenUiToolName } from './toolName'
 export type { GenUiMetricTone } from './trend'

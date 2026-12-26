@@ -31,6 +31,8 @@ const quoted = (values: readonly string[]) => values.map((value) => `"${value}"`
 
 function formatIssue(issue: GenUiIssue, t: TFunction): string {
   switch (issue.code) {
+    case 'invalid_composition':
+      return t('chat.genUi.error.invalidComposition', { id: issue.id })
     case 'duplicate_element_id':
       return t('chat.genUi.error.duplicateElementId', issue)
     case 'missing_child':
