@@ -4782,5 +4782,40 @@ describe('MessagePartsRenderer', () => {
       rendered.unmount()
       stop()
     })
+
+    it('keeps prompt progress visible beneath RetryStatusBlock during an active retry and hides it when progress clears', async () => {
+      vi.useFakeTimers()
+      activateTurn('streaming')
+      const message = msg({ status: 'pending' })
+      const retryPart = {
+        type: 'data-retry',
+        id: 'retry',
+        data: { state: 'retrying', modelId: 'llama-fallback', attempt: 2, reason: 'http 503: overloaded' }
+      } as unknown as CherryMessagePart
+      const progressPart: CherryMessagePart = {
+        type: 'data-prompt-progress',
+        id: 'prompt-progress',
+        data: { percent: 62, etaMs: 6129 }
+      }
+
+      const { rerender } = renderParts([retryPart, progressPart], message)
+      await act(async () => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(screen.getByTestId('retry-status')).toBeVisible()
+      expect(screen.getByTestId('message-status-text')).toHaveTextContent('62% (~6 seconds left)')
+
+      rerender(
+        renderPartsTree([retryPart, { type: 'data-prompt-progress', id: 'prompt-progress', data: null }], message)
+      )
+      expect(screen.getByTestId('retry-status')).toBeVisible()
+      expect(screen.queryByTestId('message-status-text')).toBeNull()
+
+      rerender(
+        renderPartsTree([retryPart, progressPart, { type: 'text', text: 'Fallback answer', state: 'done' }], message)
+      )
+      expect(screen.getByText('Fallback answer')).toBeVisible()
+      expect(screen.queryByTestId('message-status-text')).toBeNull()
+    })
   })
 })

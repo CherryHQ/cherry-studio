@@ -233,6 +233,64 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
     : undefined
 }
 
+interface PromptProgressSlot {
+  sink: PromptProgressSink
+  attach: (agent: Agent) => void
+  detach: () => void
+}
+
+// Keep at module scope so V8 does not retain streamSdkText's lexical context via a cached fetch sink.
+function createPromptProgressSlot(): PromptProgressSlot {
+  let target: WeakRef<Agent> | undefined
+  return {
+    sink: (data) => target?.deref()?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data }),
+    attach: (agent) => {
+      target = new WeakRef(agent)
+    },
+    detach: () => {
+      target = undefined
+    }
+  }
+}
+
+function createPromptProgressCleanupHook(detach: () => void): Partial<AgentLoopHooks> {
+  return {
+    onFinish: detach,
+    onAbort: detach,
+    onError: () => {
+      detach()
+      return 'abort'
+    }
+  }
+}
+
+function withStreamCleanup<T>(stream: ReadableStream<T>, onCleanup: () => void): ReadableStream<T> {
+  const reader = stream.getReader()
+  return new ReadableStream<T>(
+    {
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read()
+          if (done) {
+            onCleanup()
+            controller.close()
+          } else {
+            controller.enqueue(value)
+          }
+        } catch (error) {
+          onCleanup()
+          controller.error(error)
+        }
+      },
+      async cancel(reason) {
+        onCleanup()
+        await reader.cancel(reason)
+      }
+    },
+    { highWaterMark: 0 }
+  )
+}
+
 function createCallerRetryWrap(
   request: Pick<
     AiChatRequest,
@@ -965,9 +1023,8 @@ export class AiService extends BaseService {
     const agentRef: { current?: Agent } = {}
     const supportsPromptProgressUi =
       Boolean(request.messageId) && !request.utilityTask && request.contextOwner !== 'caller'
-    const promptProgressSink: PromptProgressSink | undefined = supportsPromptProgressUi
-      ? (data) => agentRef.current?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data })
-      : undefined
+    const promptProgressSlot = supportsPromptProgressUi ? createPromptProgressSlot() : undefined
+    const promptProgressSink = promptProgressSlot?.sink
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
@@ -1251,6 +1308,7 @@ export class AiService extends BaseService {
       options: wrapModel ? { ...options, maxRetries: sdkMaxRetries, repairToolCall } : options,
       hookParts: [
         this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'),
+        ...(promptProgressSlot ? [createPromptProgressCleanupHook(promptProgressSlot.detach)] : []),
         ...(reportTransportFailure
           ? [
               {
@@ -1279,8 +1337,10 @@ export class AiService extends BaseService {
       ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent
+    promptProgressSlot?.attach(agent)
 
-    const stream = agent.stream(effectiveMessages, signal)
+    const rawStream = agent.stream(effectiveMessages, signal)
+    const stream = promptProgressSlot ? withStreamCleanup(rawStream, promptProgressSlot.detach) : rawStream
     return { kind: 'chunks', stream: route ? withAnsweredModelMetadata(stream, route) : stream }
   }
 

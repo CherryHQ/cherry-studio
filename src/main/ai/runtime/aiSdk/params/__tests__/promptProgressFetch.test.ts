@@ -476,4 +476,81 @@ describe('rejection classification, negative cache, and reasoning fallback compo
       return_progress: false
     })
   })
+
+  it('enforces maxBufferSize on unterminated SSE events, cancels upstream, and clears published progress', async () => {
+    const encoder = new TextEncoder()
+    let pulls = 0
+    const cancelled = Promise.withResolvers<unknown>()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('data: {"prompt_progress":{"total":1000,"processed":500,"cache":0,"time_ms":5000}}\n\n')
+        )
+      },
+      pull(controller) {
+        controller.enqueue(encoder.encode('data: ' + 'x'.repeat(1024)))
+        if (++pulls === 20) controller.close()
+      },
+      cancel: cancelled.resolve
+    })
+    const sink = vi.fn()
+    const response = await createPromptProgressFetch(async () => new Response(body), sink, { maxBufferSize: 4096 })(
+      'https://max-buf.test/v1/chat/completions',
+      { method: 'POST', body: JSON.stringify({ stream: true, messages: [] }) }
+    )
+    await expect(response.text()).rejects.toMatchObject({ type: 'max-buffer-size-exceeded' })
+    expect(pulls).toBeLessThan(20)
+    await expect(cancelled.promise).resolves.toBeDefined()
+    expect(sink).toHaveBeenCalledWith({ percent: 50, etaMs: 5000 })
+    expect(sink).toHaveBeenLastCalledWith(null)
+  })
+
+  it('scopes the rejection cache per model so a rejecting model does not disable progress for another model on the same endpoint', async () => {
+    const url = 'https://litellm-gateway.test/v1/chat/completions'
+    const calls: Record<string, unknown>[] = []
+    const transport: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push(parsed)
+      if (parsed.model === 'strict-model' && parsed.return_progress === true) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Unrecognized request argument supplied: return_progress', param: 'return_progress' }
+          }),
+          { status: 400 }
+        )
+      }
+      if (parsed.model === 'llama-cpp-model' && parsed.return_progress === true) {
+        return sseDone()
+      }
+      return new Response('data: [DONE]\n\n')
+    }
+
+    const strictFirst = await createPromptProgressFetch(transport, vi.fn())(url, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'strict-model', stream: true, messages: [] })
+    })
+    await strictFirst.text()
+    expect(calls).toEqual([
+      { model: 'strict-model', stream: true, messages: [], return_progress: true },
+      { model: 'strict-model', stream: true, messages: [] }
+    ])
+
+    const strictSecond = await createPromptProgressFetch(transport, vi.fn())(url, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'strict-model', stream: true, messages: [] })
+    })
+    await strictSecond.text()
+    expect(calls).toHaveLength(3)
+    expect(calls[2]).toEqual({ model: 'strict-model', stream: true, messages: [] })
+
+    const llamaSink = vi.fn()
+    const llamaResponse = await createPromptProgressFetch(transport, llamaSink)(url, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'llama-cpp-model', stream: true, messages: [] })
+    })
+    await llamaResponse.text()
+    expect(calls[3]).toEqual({ model: 'llama-cpp-model', stream: true, messages: [], return_progress: true })
+    expect(llamaSink).toHaveBeenCalledWith({ percent: 62, etaMs: expect.closeTo(6129.032, 2) })
+    expect(llamaSink).toHaveBeenLastCalledWith(null)
+  })
 })

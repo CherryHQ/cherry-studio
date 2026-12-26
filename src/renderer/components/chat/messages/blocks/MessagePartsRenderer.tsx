@@ -2105,7 +2105,17 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const placeholder = isActiveTurnProcessing ? (
     <AnimatedBlockWrapper key="message-loading-placeholder" enableAnimation={true}>
       {activeRetry ? (
-        <RetryStatusBlock data={activeRetry} />
+        <>
+          <RetryStatusBlock data={activeRetry} />
+          {promptProgress && (
+            <PlaceholderBlock
+              isProcessing={true}
+              createdAt={message.createdAt}
+              status={placeholderStatus}
+              progress={promptProgress}
+            />
+          )}
+        </>
       ) : (
         <PlaceholderBlock
           isProcessing={true}

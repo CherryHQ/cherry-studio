@@ -7,8 +7,11 @@ export type PromptProgressSink = (data: PromptProgressPartData) => void
 export interface PromptProgressFetchOptions {
   /** Automatically inject `return_progress: true` when absent. Defaults to `true`. */
   autoInject?: boolean
+  /** Maximum pending SSE buffer size in characters before aborting the stream. Defaults to 64 MiB. */
+  maxBufferSize?: number
 }
 
+const DEFAULT_MAX_SSE_BUFFER_SIZE = 64 * 1024 * 1024
 const MAX_REJECTED_ENDPOINTS = 64
 const rejectedEndpoints = new Map<string, true>()
 
@@ -115,6 +118,7 @@ export function createPromptProgressFetch(
   options?: PromptProgressFetchOptions
 ): typeof globalThis.fetch {
   const autoInject = options?.autoInject ?? true
+  const maxBufferSize = options?.maxBufferSize ?? DEFAULT_MAX_SSE_BUFFER_SIZE
   return async (input, init) => {
     let body: Record<string, unknown>
     let endpointKey: string
@@ -130,7 +134,8 @@ export function createPromptProgressFetch(
       const parsed: unknown = JSON.parse(init.body)
       if (!record(parsed) || parsed.stream !== true || !Array.isArray(parsed.messages)) return innerFetch(input, init)
       body = parsed
-      endpointKey = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+      const modelKey = nonEmptyString(body.model) ?? ''
+      endpointKey = `${url.origin}${url.pathname.replace(/\/+$/, '')}\0${modelKey}`
     } catch {
       return innerFetch(input, init)
     }
@@ -204,7 +209,7 @@ export function createPromptProgressFetch(
     }
     const stream = response.body
       .pipeThrough(new TextDecoderStream())
-      .pipeThrough(new EventSourceParserStream())
+      .pipeThrough(new EventSourceParserStream({ maxBufferSize }))
       .pipeThrough(
         new TransformStream({
           transform(event, controller) {

@@ -40,6 +40,7 @@ import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
+import { composeHooks } from '../runtime/aiSdk/params/composeHooks'
 import { canRepairAutoToolChoice } from '../runtime/aiSdk/retry/chatAutoToolChoiceRetry'
 import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
 import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
@@ -5716,5 +5717,219 @@ describe('promptProgressSink gating in streamSdkText', () => {
   it('omits promptProgressSink when messageId is absent', async () => {
     const sink = await invokeStreamTextAndCaptureSink({ messageId: undefined })
     expect(sink).toBeUndefined()
+  })
+
+  it('detaches promptProgressSink when the stream completes, errors, or is cancelled', async () => {
+    const openStreamWithWriteSpy = async (
+      makeStream: () => {
+        stream: ReadableStream<UIMessageChunk>
+        close?: () => void
+      }
+    ) => {
+      const service = createService()
+      const buildSpy = vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'local-model' },
+        provider: makeProvider({ id: 'my-llama' }),
+        model: makeModel({
+          providerId: 'my-llama',
+          apiModelId: 'local-model',
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        }),
+        plugins: [],
+        options: {},
+        hookParts: [],
+        nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const created = makeStream()
+      const streamSpy = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(created.stream)
+      const source = await service.streamText({
+        messageId: 'msg-detach',
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        trigger: 'submit-message',
+        messages: [],
+        requestOptions: { signal: new AbortController().signal }
+      })
+      if (source.kind !== 'chunks') throw new Error('expected chunk stream')
+      const sink = (buildSpy.mock.calls.at(-1) as unknown[])[4] as (
+        data: { percent: number; etaMs: number } | null
+      ) => void
+      const agent = streamSpy.mock.instances.at(-1) as InstanceType<typeof Agent>
+      const writeSpy = vi.spyOn(agent, 'write').mockImplementation(() => {})
+      buildSpy.mockRestore()
+      streamSpy.mockRestore()
+      return { sink, writeSpy, stream: source.stream, close: created.close }
+    }
+
+    // Normal completion
+    let completeController!: ReadableStreamDefaultController<UIMessageChunk>
+    const completed = await openStreamWithWriteSpy(() => ({
+      stream: new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          completeController = controller
+        }
+      }),
+      close: () => completeController.close()
+    }))
+    completed.sink({ percent: 50, etaMs: 1000 })
+    expect(completed.writeSpy).toHaveBeenCalledTimes(1)
+    expect(completed.writeSpy).toHaveBeenCalledWith({
+      type: 'data-prompt-progress',
+      id: 'prompt-progress',
+      data: { percent: 50, etaMs: 1000 }
+    })
+    completed.close!()
+    const reader = completed.stream.getReader()
+    while (!(await reader.read()).done) {
+      // drain
+    }
+    completed.sink({ percent: 80, etaMs: 200 })
+    expect(completed.writeSpy).toHaveBeenCalledTimes(1)
+
+    // Stream error
+    const errored = await openStreamWithWriteSpy(() => ({
+      stream: new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.error(new Error('boom'))
+        }
+      })
+    }))
+    const errorReader = errored.stream.getReader()
+    await expect(errorReader.read()).rejects.toThrow('boom')
+    errored.sink({ percent: 30, etaMs: 500 })
+    expect(errored.writeSpy).not.toHaveBeenCalled()
+
+    // Stream cancel
+    const cancelled = await openStreamWithWriteSpy(() => ({
+      stream: new ReadableStream<UIMessageChunk>({
+        start() {}
+      })
+    }))
+    await cancelled.stream.cancel('user-stop')
+    cancelled.sink({ percent: 40, etaMs: 400 })
+    expect(cancelled.writeSpy).not.toHaveBeenCalled()
+  })
+
+  it('detaches promptProgressSink via agent terminal hooks (onFinish, onAbort, onError)', async () => {
+    const runHook = async (hook: 'onFinish' | 'onAbort' | 'onError') => {
+      const service = createService()
+      const buildSpy = vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'local-model' },
+        provider: makeProvider({ id: 'my-llama' }),
+        model: makeModel({
+          providerId: 'my-llama',
+          apiModelId: 'local-model',
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        }),
+        plugins: [],
+        options: {},
+        hookParts: [],
+        nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const streamSpy = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(new ReadableStream())
+      await service.streamText({
+        messageId: `msg-hook-${hook}`,
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        trigger: 'submit-message',
+        messages: [],
+        requestOptions: { signal: new AbortController().signal }
+      })
+      const sink = (buildSpy.mock.calls.at(-1) as unknown[])[4] as (
+        data: { percent: number; etaMs: number } | null
+      ) => void
+      const agent = streamSpy.mock.instances.at(-1) as InstanceType<typeof Agent>
+      const writeSpy = vi.spyOn(agent, 'write').mockImplementation(() => {})
+      const composed = composeHooks(agent.params.hookParts ?? [])
+      if (hook === 'onError') {
+        const decision = await composed.onError?.({ error: new Error('fail') })
+        expect(decision).toBe('abort')
+      } else if (hook === 'onFinish') {
+        await composed.onFinish?.()
+      } else {
+        await composed.onAbort?.()
+      }
+      sink({ percent: 25, etaMs: 3000 })
+      expect(writeSpy).not.toHaveBeenCalled()
+      buildSpy.mockRestore()
+      streamSpy.mockRestore()
+    }
+
+    await runHook('onFinish')
+    await runHook('onAbort')
+    await runHook('onError')
+  })
+
+  it('allows the completed Agent and request payload to be garbage collected while promptProgressSink remains cached', async () => {
+    const v8 = await import('node:v8')
+    const vm = await import('node:vm')
+    v8.setFlagsFromString('--expose-gc')
+    const gc = vm.runInNewContext('gc') as () => void
+
+    const service = createService()
+    const buildSpy = vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'local-model' },
+      provider: makeProvider({ id: 'my-llama' }),
+      model: makeModel({
+        providerId: 'my-llama',
+        apiModelId: 'local-model',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }),
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+    const streamSpy = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(
+      new ReadableStream({
+        start(controller) {
+          controller.close()
+        }
+      })
+    )
+
+    const retainedProviderCache: Array<unknown> = []
+    let agentWeak!: WeakRef<object>
+    let payloadWeak!: WeakRef<object>
+    const runTurn = async () => {
+      const payload = { blob: 'x'.repeat(64) }
+      payloadWeak = new WeakRef(payload)
+      const source = await service.streamText({
+        messageId: 'msg-gc-check',
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        trigger: 'submit-message',
+        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }], metadata: payload } as never],
+        requestOptions: { signal: new AbortController().signal }
+      })
+      const sink = (buildSpy.mock.calls.at(-1) as unknown[])[4]
+      const agent = streamSpy.mock.instances.at(-1) as object
+      agentWeak = new WeakRef(agent)
+      retainedProviderCache.push(sink)
+      if (source.kind === 'chunks') {
+        const reader = source.stream.getReader()
+        while (!(await reader.read()).done) {
+          // drain
+        }
+      }
+      // Clear spy call/instance history so only retainedProviderCache can hold references.
+      buildSpy.mockClear()
+      buildSpy.mockRestore()
+      streamSpy.mockClear()
+      streamSpy.mockRestore()
+      mockCreateRetryableWrap.mockClear()
+      mockBuildFallbackModels.mockClear()
+      mockBuildApiKeyFallbackModels.mockClear()
+    }
+
+    await runTurn()
+    for (let i = 0; i < 5; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      gc()
+    }
+
+    expect(retainedProviderCache).toHaveLength(1)
+    expect(agentWeak.deref()).toBeUndefined()
+    expect(payloadWeak.deref()).toBeUndefined()
   })
 })
