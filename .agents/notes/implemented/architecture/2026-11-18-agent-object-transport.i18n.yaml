@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-18-agent-object-transport.md
-2026-11-18-agent-object-transport.md: ab049cf3193c5a8c27051075b146b9da52bf81a7
-2026-11-18-agent-object-transport.zh.md: 18dd7806f21a136d8f6af8e1d1ed75f52af59540
+2026-11-18-agent-object-transport.md: 81cef547daece38dbca9311c3500f489d9fb1ca8
+2026-11-18-agent-object-transport.zh.md: 20ab022c986568df8f9b889b29f95f3835c33380

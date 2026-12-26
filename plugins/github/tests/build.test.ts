@@ -63,7 +63,12 @@ it('builds the reviewed GitHub sources with local utilities and external host de
   for (const utility of ['animate-in', 'fade-in-0', 'slide-in-from-right-4', 'slide-in-from-top-1', 'zoom-in-50']) {
     expect(css).toContain(`.motion-safe\\:${utility}`)
   }
-  expect(css).toContain('@keyframes enter')
+  expect(css).toContain('@property --cherry_github__tw-enter-opacity')
+  expect(css).toContain('var(--cherry_github__tw-enter-opacity, 1)')
+  for (const animation of ['enter', 'spin', 'pulse']) {
+    expect(css).toContain('@keyframes cherry_github__' + animation)
+    expect(css).toMatch(new RegExp('animation: .*cherry_github__' + animation))
+  }
   expect(css).not.toContain('box-sizing: border-box')
 })
 

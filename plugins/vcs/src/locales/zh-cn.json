@@ -35,6 +35,7 @@
   "changes.file_count": "{{count}} 个文件有变更",
   "changes.push.branch_changed": "推送前分支已变更，已中止推送",
   "changes.push.detached_head": "HEAD 处于分离状态时无法推送",
+  "changes.push.local_target": "无法将分支发布到当前仓库（“.”）。请指定 Git 远端。",
   "changes.quick.publish": "发布分支",
   "changes.quick.pull": "拉取",
   "changes.quick.push": "推送",

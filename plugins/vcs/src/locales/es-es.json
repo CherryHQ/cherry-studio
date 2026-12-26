@@ -35,6 +35,7 @@
   "changes.file_count": "Archivos modificados: {{count}}",
   "changes.push.branch_changed": "La rama cambió antes del push; push abortado",
   "changes.push.detached_head": "No se puede hacer push con HEAD desacoplado",
+  "changes.push.local_target": "No se puede publicar en el repositorio actual («.»). Selecciona un remoto de Git.",
   "changes.quick.publish": "Publicar rama",
   "changes.quick.pull": "Traer",
   "changes.quick.push": "Subir",

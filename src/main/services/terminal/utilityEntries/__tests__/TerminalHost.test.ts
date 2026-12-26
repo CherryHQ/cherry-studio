@@ -5,6 +5,9 @@ import path from 'node:path'
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import type { GhosttyTheme, TerminalBlockSummary, TerminalViewLayout } from '@shared/types/terminal'
+import { projectTerminalView, terminalVisibleSpans } from '@shared/utils/terminalBlockLayout'
+
 import {
   terminalConversationId,
   terminalGeneration,
@@ -141,7 +144,7 @@ async function createHarness(launch: TerminalLaunch = pipeLaunch) {
     await host.seal(host.init.host, 1)
   }
 
-  return { proc, observeUntil, dispose, run, id }
+  return { host, proc, observeUntil, dispose, run, id }
 }
 
 async function readyShell(shell: 'bash' | 'zsh' | 'powershell') {
@@ -212,6 +215,205 @@ describe('TerminalHost shell-command', () => {
     expect(line).toMatch(/^\$global:__CherryDrain = \$true; Invoke-Expression /)
     const encoded = line.match(/FromBase64String\('([^']+)'\)/)![1]
     expect(Buffer.from(encoded, 'base64').toString()).toMatch(`${data}\n; $global:__CherryCommandResult = `)
+  })
+})
+
+describe('TerminalHost view projection', () => {
+  const encode = (value: string) => Buffer.from(value).toString('base64')
+
+  async function openTerminal() {
+    const { host, proc, id, dispose } = await createHarness({
+      kind: 'pty',
+      shell: 'bash',
+      file: '/bin/bash',
+      args: [],
+      cwd: root,
+      env: {},
+      cols: 40,
+      rows: 12
+    })
+    onTestFinished(dispose)
+    const ref = { host: host.init.host, id, viewId: 'view' }
+    let boundary = 0
+    const event = (fields: string) =>
+      `\x1b]633;Cherry;${proc.options.launch.env.CHERRY_TERMINAL_TOKEN};${++boundary};${fields}\x07`
+    const emit = (text: string) => proc.emitOutput(Buffer.from(text), 'terminal')
+    const start = (command: string, cwd = root) =>
+      emit(`${event(`P;0;${encode(cwd)}`)}$ ${command}\r\n${event(`B;${encode(command)}`)}`)
+    const view = (intent: Partial<TerminalViewLayout> = {}) => {
+      const layout = {
+        revision: 1,
+        geometryEpoch: 0,
+        rows: 12,
+        offset: 0,
+        anchor: null,
+        leadingRows: 0,
+        hiddenHeader: null,
+        expandedBlocks: [],
+        ...intent
+      }
+      const frame = host.view({ ...ref, rowStart: 0, offset: 0, revision: null, layout })
+      expect(frame).toMatchObject({ complete: true, layoutRevision: 1 })
+      const lines = frame.snapshot.rowData.map((row) => row.text.trimEnd())
+      return { frame, lines, project: (blocks: TerminalBlockSummary[]) => project(layout, frame, blocks) }
+    }
+    const project = (layout: TerminalViewLayout, frame: ReturnType<typeof host.view>, blocks: TerminalBlockSummary[]) =>
+      projectTerminalView(layout, {
+        blocks,
+        total: frame.sourceTotal!,
+        contentEnd: frame.sourceContentEnd,
+        rows: frame.snapshot.rows
+      })
+    const list = (indexRevision: number) => {
+      const blocks: TerminalBlockSummary[] = []
+      let cursor: string | null = null
+      do {
+        const page = host.listBlocks({ ...ref, cursor, expectedIndexRevision: indexRevision, limit: 32 })
+        if (page.kind !== 'blocks') throw new Error('Stale block list')
+        blocks.push(...page.blocks)
+        cursor = page.cursor
+      } while (cursor)
+      return blocks
+    }
+    /** Each visible header must sit directly above the command row that the same frame returned. */
+    const headedCommands = ({ frame, lines, project }: ReturnType<typeof view>) => {
+      const { runs, top, rows } = project(list(frame.blockIndexRevision!))
+      return runs.flatMap((run) => {
+        const command = run.start + run.count - top
+        if (run.kind !== 'controls' || run.start < top || command >= rows) return []
+        expect(lines[command]).toBe(`$ ${run.block.command}`)
+        return [run.block.command]
+      })
+    }
+    return { host, ref, emit, start, view, list, headedCommands }
+  }
+
+  it('projects the newest rows for every request without relisting blocks while output keeps arriving', async () => {
+    const { emit, start, view } = await openTerminal()
+    start('build')
+    const listed = view().frame.blockIndexRevision
+    for (let line = 1; line <= 60; line++) {
+      emit(`line ${line}\r\n`)
+      const { frame, lines } = view()
+      expect(lines.filter(Boolean).at(-1)).toBe(`line ${line}`)
+      expect(frame.snapshot.cursorVisible).toBe(true)
+      expect(frame.blockIndexRevision).toBe(listed)
+    }
+  })
+
+  it.each([
+    ['command', 'x'.repeat(7950), root],
+    ['directory', 'build', `/${'d'.repeat(7950)}`]
+  ])('reports where running output ends when a long %s exceeds the frame budget', async (_, command, cwd) => {
+    const { emit, start, view, list } = await openTerminal()
+    start('earlier')
+    start(command, cwd)
+    const listed = view().frame
+    const [running] = list(listed.blockIndexRevision!).slice(-1)
+    expect(running).toMatchObject({ command, cwd, status: 'running' })
+    emit('output\r\n'.repeat(40))
+    const { frame } = view()
+    expect(frame.blockIndexRevision).toBe(listed.blockIndexRevision)
+    expect(frame.blocks).toEqual([
+      {
+        ...running,
+        command: null,
+        cwd: null,
+        contentRevision: expect.any(Number),
+        end: { x: 0, y: running.end!.y + 40 }
+      }
+    ])
+    expect(frame.blocks![0].contentRevision).toBeGreaterThan(running.contentRevision)
+  })
+
+  it('keeps headers on their commands when a finished command, a clear or more output lands before the list', async () => {
+    const { emit, start, view, headedCommands } = await openTerminal()
+    for (let index = 1; index <= 60; index++) {
+      start(`command ${index}`)
+      emit(`output ${index}\r\n`)
+      const shown = view()
+      start(`late ${index}`)
+      expect(headedCommands(shown)).toContain(`command ${index}`)
+    }
+    start('clear')
+    emit('\x1b[H\x1b[2J\x1b[3J')
+    start('after')
+    const cleared = view()
+    emit('more\r\n'.repeat(30))
+    expect(headedCommands(cleared)).toEqual(['after'])
+    expect(view().lines.filter(Boolean)).toEqual(Array(11).fill('more'))
+  })
+
+  it('keeps the row being read in place while output arrives below it', async () => {
+    const { emit, start, view } = await openTerminal()
+    start('build')
+    for (let line = 1; line <= 40; line++) emit(`line ${line}\r\n`)
+    const { frame, lines, project } = view({ offset: 10 })
+    const [first] = terminalVisibleSpans(project(frame.blocks!))
+    for (let line = 41; line <= 80; line++) {
+      emit(`line ${line}\r\n`)
+      expect(view({ offset: 10, anchor: { source: first.sourceStart, target: first.targetStart } }).lines).toEqual(
+        lines
+      )
+    }
+  })
+
+  it('reports a non-zero scrollOffset for projected scrolled-up views while keeping incremental baselines', async () => {
+    const { host, ref, emit, start, view } = await openTerminal()
+    start('build')
+    for (let line = 1; line <= 40; line++) emit(`line ${line}\r\n`)
+    const initial = view({ offset: 10 })
+    expect(initial.frame.scrollOffset).toBe(10)
+    const [first] = terminalVisibleSpans(initial.project(initial.frame.blocks!))
+    const anchoredLayout: TerminalViewLayout = {
+      revision: 2,
+      geometryEpoch: 0,
+      rows: 12,
+      offset: 10,
+      anchor: { source: first.sourceStart, target: first.targetStart },
+      leadingRows: 0,
+      hiddenHeader: null,
+      expandedBlocks: []
+    }
+    const unchanged = host.view({
+      ...ref,
+      rowStart: 0,
+      offset: 0,
+      revision: initial.frame.revision,
+      layout: anchoredLayout
+    })
+    expect(unchanged.baseRevision).toBe(initial.frame.revision)
+    expect(unchanged.scrollOffset).toBe(10)
+    for (let line = 41; line <= 45; line++) emit(`line ${line}\r\n`)
+    const grown = host.view({
+      ...ref,
+      rowStart: 0,
+      offset: 0,
+      revision: unchanged.revision,
+      layout: { ...anchoredLayout, revision: 3 }
+    })
+    expect(grown.baseRevision).toBe(unchanged.revision)
+    expect(grown.scrollOffset).toBe(15)
+  })
+
+  it('does not report changes when two windows draw one idle terminal in different themes', async () => {
+    const { host, ref, start } = await openTerminal()
+    start('build')
+    const theme = (level: number): GhosttyTheme => {
+      const color = { r: level, g: level, b: level }
+      return { foreground: color, background: color, cursor: color }
+    }
+    const pull = (viewId: string, level: number, revision: number | null) =>
+      host.view({ ...ref, viewId, rowStart: 0, offset: 0, revision, theme: theme(level) })
+    let light = pull('light', 250, null)
+    let dark = pull('dark', 5, null)
+    const settled = { light: light.revision, dark: dark.revision, resource: dark.resource.revision }
+    for (let round = 0; round < 3; round++) {
+      light = pull('light', 250, light.revision)
+      dark = pull('dark', 5, dark.revision)
+      expect([light.snapshot.background.r, dark.snapshot.background.r]).toEqual([250, 5])
+    }
+    expect({ light: light.revision, dark: dark.revision, resource: dark.resource.revision }).toEqual(settled)
   })
 })
 

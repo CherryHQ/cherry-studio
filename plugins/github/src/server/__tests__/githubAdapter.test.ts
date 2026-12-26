@@ -1699,6 +1699,7 @@ describe('createGhCliGitHubAdapter', () => {
             state: 'OPEN',
             url: 'https://github.com/CherryHQ/cherry-studio/pull/50',
             headRefName: 'feat/repo-check',
+            headRefOid: 'b'.repeat(40),
             baseRefName: 'main'
           })
         }
@@ -1725,6 +1726,7 @@ describe('createGhCliGitHubAdapter', () => {
     const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
     const detail = await adapter.getPullRequestDetail('/repo', 50)
     expect(detail).toMatchObject({
+      headRefOid: 'b'.repeat(40),
       host: 'github.com',
       owner: 'CherryHQ',
       repo: 'cherry-studio',
@@ -3614,6 +3616,50 @@ describe('review workflow mutations', () => {
       'DELETE',
       'repos/CherryHQ/cherry-studio/git/refs/heads/pr/26349-feat-derived-workspace'
     ])
+  })
+
+  it('reads the selected PR’s revision reports across pages without a workspace or CLI extension', async () => {
+    const report = {
+      number: 2,
+      name: 'verification',
+      body: '# Results',
+      commit_oid: 'a'.repeat(40),
+      creator: { login: 'reviewer' }
+    }
+    const html = {
+      number: 3,
+      name: 'demo',
+      type: 'embedded_html',
+      body: '<p>Demo</p>',
+      commit_oid: null,
+      creator: null
+    }
+    const { runner, calls } = createMockGh(() => ({ stdout: JSON.stringify([[report], [html]]) }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
+    const target = {
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      number: 28182,
+      headRefOid: report.commit_oid
+    }
+    expect(await adapter.listPrArtifacts(target)).toEqual([
+      {
+        number: 2,
+        name: 'verification',
+        type: 'generic',
+        body: '# Results',
+        commitOid: report.commit_oid,
+        author: 'reviewer'
+      },
+      { number: 3, name: 'demo', type: 'embedded_html', body: '<p>Demo</p>', commitOid: null, author: null }
+    ])
+    expect(calls[0]).toContain(
+      `repos/CherryHQ/cherry-studio/pulls/28182/artifacts?per_page=100&commit_oid=${report.commit_oid}`
+    )
+    expect(calls[0]).toContain('--paginate')
+    await expect(adapter.listPrArtifacts({ ...target, repo: '../elsewhere' })).rejects.toThrow()
+    expect(calls).toHaveLength(1)
   })
 
   it('fetches check logs using explicit owner/repo when workspacePath is absent or points to another repo', async () => {

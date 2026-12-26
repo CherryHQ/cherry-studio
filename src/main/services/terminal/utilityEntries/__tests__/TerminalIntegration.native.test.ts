@@ -618,6 +618,10 @@ describe.skipIf(process.platform === 'win32').each([
             ? "[Console]::WriteLine('REOPENED 中文🙂')\n[Console]::WriteLine('SECOND')"
             : 'printf REOPENED'
         const ref = { host: item.host.init.host, id, viewId: 'new-view' }
+        const listBlocks = () => {
+          item.host.view({ ...ref, rowStart: 0, offset: 0, revision: null })
+          return item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+        }
         if (shell === 'bash') {
           await command("printf 'https://%s\\n' example.org", 'link')
           await waitForHost(() => expect(state().command).toMatchObject({ id: 'link', status: 'completed' }))
@@ -628,9 +632,13 @@ describe.skipIf(process.platform === 'win32').each([
           expect(y).toBeGreaterThanOrEqual(0)
           const layout = {
             revision: 1,
-            sourceRevision: current.nativeRevision!,
             geometryEpoch: current.geometryEpoch,
-            spans: [{ sourceStart: current.sourceTotal! - current.snapshot.rows + y, targetStart: 0, count: 1 }]
+            rows: 1,
+            offset: 0,
+            anchor: { source: current.sourceTotal! - current.snapshot.rows + y, target: 0 },
+            leadingRows: 0,
+            hiddenHeader: null,
+            expandedBlocks: []
           }
           const painted = item.host.view({ ...ref, rowStart: 0, offset: 0, revision: current.revision, layout })
           item.host.view({
@@ -652,7 +660,7 @@ describe.skipIf(process.platform === 'win32').each([
           item.host.view({ host: item.host.init.host, id, viewId: 'new-view', rowStart: 0, offset: 0, revision: null })
             .resource.id
         ).toBe(id)
-        const list = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+        const list = listBlocks()
         expect(list.kind).toBe('blocks')
         if (list.kind !== 'blocks') throw new Error('No blocks')
         const previous = list.blocks.at(-1)!
@@ -719,7 +727,7 @@ describe.skipIf(process.platform === 'win32').each([
         await waitForHost(() =>
           expect(state().command).toMatchObject({ id: `repeat:${repeat.operation.id}`, status: 'completed' })
         )
-        const after = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+        const after = listBlocks()
         expect(after.kind === 'blocks' && after.blocks.length).toBe(list.blocks.length + 1)
         if (shell === 'bash') {
           await item.run({
@@ -808,7 +816,7 @@ describe.skipIf(process.platform === 'win32').each([
             item.run({ kind: 'input', id, actor: { kind: 'user' }, controlRevision: state().controlRevision, data })
           await type("printf 'first\\nsecond'; sleep 1\r")
           await waitForHost(() => expect(output()).toContain('first\r\nsecond'))
-          const running = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+          const running = listBlocks()
           if (running.kind !== 'blocks') throw new Error('No running block')
           const blockId = running.blocks.at(-1)!.id
           const content = item.host.readBlock({ ...ref, blockId, part: 'output', consistency: { kind: 'latest' } })
@@ -836,7 +844,7 @@ describe.skipIf(process.platform === 'win32').each([
             data: `${interactive}\r`
           })
           await waitForHost(() => {
-            const blocks = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+            const blocks = listBlocks()
             expect(blocks.kind === 'blocks' && blocks.blocks.at(-1)).toMatchObject({
               command: interactive,
               status: 'completed',

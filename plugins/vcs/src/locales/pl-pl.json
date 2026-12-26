@@ -35,6 +35,7 @@
   "changes.file_count": "Zmienione pliki: {{count}}",
   "changes.push.branch_changed": "Gałąź zmieniła się przed wypchnięciem; wypchnięcie przerwane",
   "changes.push.detached_head": "Nie można wypchnąć przy odłączonym HEAD",
+  "changes.push.local_target": "Nie można opublikować gałęzi w bieżącym repozytorium („.”). Wybierz zdalne repozytorium Git.",
   "changes.quick.publish": "Opublikuj gałąź",
   "changes.quick.pull": "Pobierz",
   "changes.quick.push": "Wypchnij",

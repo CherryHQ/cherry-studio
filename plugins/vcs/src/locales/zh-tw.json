@@ -35,6 +35,7 @@
   "changes.file_count": "{{count}} 個檔案有變更",
   "changes.push.branch_changed": "推送前分支已變更，已中止推送",
   "changes.push.detached_head": "HEAD 處於分離狀態時無法推送",
+  "changes.push.local_target": "無法將分支發佈到目前的儲存庫（「.」）。請指定 Git 遠端。",
   "changes.quick.publish": "發布分支",
   "changes.quick.pull": "拉取",
   "changes.quick.push": "推送",
