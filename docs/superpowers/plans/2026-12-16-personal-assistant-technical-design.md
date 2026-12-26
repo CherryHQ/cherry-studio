@@ -46,11 +46,11 @@
 
 跨阶段决策以[工程原则](#pa-engineering-principles)和[M3 最新边界](#pa-agent-owned-comparison)为准。文件入口和附件引用以[方案 C](#pa-composer-files)为准，其他结论见[合并前复核](#pa-premerge-review)。本轮开发从[主线集成计划](HANDOFF.md#pa-integration-plan)开始。重点核对[共享配置](#pa-shared-settings)与[固定主会话恢复](#pa-fixed-session-recovery)。
 
-评审交付路径时，先读[临时进度文案](#pa-loading)、[文本交付与消息顺序](#pa-direct-delivery)和[声明式答复](#pa-declarative-result)，再看[SR 的生命周期与前缀缓存](#pa-sr-history)、[SP 的增量继承](#pa-sp-inheritance)、[总管与工作会话的分工](#pa-coordinator-subagents)、[压缩与历史回查](#pa-native-recall)、[稳定 ID 的已确认决定](#pa-stable-ids)和[工具契约](#pa-id-contract)。整体架构见[第 10 节的职责边界](#pa-responsibility)、[M1–M4 审查范围](#pa-responsibility-review)和[M3 取舍](#pa-m3-review)。核对当前实现时，从第 9 节的[协作规则](#pa-unified-flow)、[派工后让出](#pa-dispatch-release)和[审批流程](#pa-approval-runtime)入手，再按下表复核实现。第 1–8 节保留设计演进、候选契约、历史源码对照和验收目标。文中的“首版”指 M1–M3 的范围。当前分支还包含 [M4A 的 Projects 入口](../../../src/renderer/routes/app/projects.tsx)，M4B 多目录仍单独规划。
+评审交付路径时，先读[临时进度文案](#pa-loading)、[文本交付与消息顺序](#pa-direct-delivery)和[声明式答复](#pa-declarative-result)，再看[SR 的生命周期与前缀缓存](#pa-sr-history)、[SP 的增量继承](#pa-sp-inheritance)、[总管与工作会话的分工](#pa-coordinator-subagents)、[压缩与历史回查](#pa-native-recall)、[稳定 ID 的已确认决定](#pa-stable-ids)和[工具契约](#pa-id-contract)。整体架构见[第 10 节的职责边界](#pa-responsibility)、[M1–M4 审查范围](#pa-responsibility-review)和[M3 取舍](#pa-m3-review)。核对当前实现时，从第 9 节的[协作规则](#pa-unified-flow)、[派工后让出](#pa-dispatch-release)和[审批流程](#pa-approval-runtime)入手，再按下表复核实现。第 1–8 节保留设计演进、候选契约、历史源码对照和验收目标。文中的“首版”指 M1–M3 的范围。当前分支已收敛为单一[个人助理入口](../../../src/renderer/routes/app/personal-assistant.tsx)与右侧统一工作台（不再设独立 `/app/projects` 一级页面或顶栏手动项目范围选择器），M4B 多目录仍单独规划。
 
 | 评审问题 | 当前分支的行为与证据 |
 | --- | --- |
-| 用户通过哪一条路径交办？ | 全局总管可以直派，也可以按需委派项目总管。[Projects 页面](../../../src/renderer/pages/personalAssistant/ProjectsPage.tsx)进入固定的项目主会话。[跨项目桌面场景](../../../tests/e2e/smoke/personalAssistantProjects.test.ts)核对入口和结果归属 |
+| 用户通过哪一条路径交办？ | 全局总管通过 `list_work` 自动发现工作区并直派或按需委派项目总管；用户在[个人助理页](../../../src/renderer/pages/personalAssistant/PersonalAssistantPage.tsx)统一交办与验收。 |
 | 谁决定要交付的内容？ | [总管之间传递当前输入的全文](#pa-coordinator-input)，Worker 收到总管编写的工作指令和已选附件。交接遵循[附件流转规则](#pa-session-attachments)和[工具契约](#pa-worker-instructions)。[附件测试](../../../src/main/ai/messages/__tests__/coordinatorAttachments.test.ts)覆盖同名文件、续接和撤权 |
 | 哪些动作需要用户介入？ | 普通派工不弹确认框。实际操作仍由 Cherry 权限策略判定。Worker 的审批回到原入口，创建 Git 工作树沿用既有策略。见[工具审批参考](../../dev/references/ai/tool-approval.md#personal-assistant-approvals) |
 | 定时计划如何履行？ | 总管可以整理指令和通知条件。Main 验证来源、目标和修订，执行 Agent 判断条件。[定时任务桌面场景](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts)核对通知和恢复 |
@@ -1710,7 +1710,7 @@ A draft or an attempted tool call alone does not establish delivery.
 | M1 总管与会话 | 保持现有结构。[普通派工自动放行](../../../src/main/ai/toolApproval/piCoordinatorApproval.ts)后，[旧审批文案](../../../src/renderer/pages/personalAssistant/PersonalAssistantApprovals.tsx#L89)仅作为清理候选。先通过生产入口确认哪些预览仍会出现 | 固定主会话、追加输入、后台回执与恢复。保留新工作树审批、Worker 工具审批冒泡、实际执行前的目标与内容复核 |
 | M2 递归委派 | 保持现有结构。[项目摘要查询](../../../src/main/ai/agentSession/coordinatorProjects.ts#L23)目前只找到测试调用。先核对[模型可查的工作](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L575)与界面可见结果的范围，再决定是否移除这个辅助函数 | 直派与项目转派、项目固定会话、修订及跨轮责任。下级受理后上级可以结束本轮，[最终回执](../../../src/main/ai/agentSession/coordinatorReply.ts#L236)仍能返回原交办方 |
 | M3 定时工作 | 核对计划写入入口、文件观察、工具声明和结果交付。具体取舍见下文 | 按约定处理到期和错过的触发，不重复执行，投递到正确会话，区分已受理、已完成、无法判断与已通知 |
-| M4A 项目界面 | [项目概览](../../../src/renderer/pages/personalAssistant/ProjectOverview.tsx#L116)和[全局计划列表](../../../src/renderer/pages/personalAssistant/PlanCard.tsx)共用卡片、加载、空态和重试展示。工作详情显示完整工作 ID 与版本。同名计划[显示末八位](../../../src/renderer/pages/personalAssistant/workReference.ts)，碰撞时展示完整 ID | 保留项目过滤、工作聚合、详情跳转、续接目标、失效提示和手动执行重试标识。两处订阅是否引发重复请求需要实测 |
+| M4A 项目界面 | 工作列表、工作详情、[全局计划列表](../../../src/renderer/pages/personalAssistant/PlanCard.tsx)与共享助理设置已统一收敛在[个人助理对话页](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx)的右侧工作台内，对话流保持无顶栏浮动胶囊。工作详情显示完整工作 ID 与版本。同名计划[显示末八位](../../../src/renderer/pages/personalAssistant/workReference.ts)，碰撞时展示完整 ID | 保留工作聚合、详情跳转、续接目标、失效提示和手动执行重试标识。 |
 | M4B 多目录 | [路线图](2026-12-17-personal-assistant-roadmap.md)中的后续工作，本分支没有相应实现可删 | 后续优先评估通用 Workspace 的能力 |
 
 <a id="pa-m3-review"></a>

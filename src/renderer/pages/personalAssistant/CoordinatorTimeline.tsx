@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit'
 import { FileSymlink } from 'lucide-react'
 import { Fragment, memo, useMemo, useRef, useState } from 'react'
@@ -8,15 +9,17 @@ import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutMo
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import MainTextBlock from '@renderer/components/chat/messages/blocks/MainTextBlock'
+import { MessagePartsScopeProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import MessageContent from '@renderer/components/chat/messages/frame/MessageContent'
-import MessageFrame from '@renderer/components/chat/messages/frame/MessageFrame'
+import MessageErrorBoundary from '@renderer/components/chat/messages/frame/MessageErrorBoundary'
+import MessageMenuBar from '@renderer/components/chat/messages/frame/MessageMenuBar'
 import { useMessageAuthorAvatarSources } from '@renderer/components/chat/messages/hooks/useMessageAuthorAvatarSources'
 import { useMessageExportActions } from '@renderer/components/chat/messages/hooks/useMessageExportActions'
 import { useMessageHeaderCapabilities } from '@renderer/components/chat/messages/hooks/useMessageHeaderCapabilities'
 import { useMessageListRenderConfig } from '@renderer/components/chat/messages/hooks/useMessageListRenderConfig'
 import { useMessageMenuConfig } from '@renderer/components/chat/messages/hooks/useMessageMenuConfig'
 import { useMessagePlatformActions } from '@renderer/components/chat/messages/hooks/useMessagePlatformActions'
-import { MessagesContainer } from '@renderer/components/chat/messages/layout/shared'
+import { MessageBody, MessagesContainer } from '@renderer/components/chat/messages/layout/shared'
 import { useMessageMountLeases } from '@renderer/components/chat/messages/list/MessageMountLeaseContext'
 import { MessageVirtualList } from '@renderer/components/chat/messages/list/MessageVirtualList'
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
@@ -31,6 +34,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { cn } from '@renderer/utils/style'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantConversation, AssistantEntry, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -48,6 +52,11 @@ type MessageScope = {
   acquireLease: (id: string) => () => void
   artifactScope?: string
   onRefresh?: () => void
+}
+
+function formatEntryTimestamp(createdAt: number): string {
+  const time = dayjs(createdAt)
+  return time.isSame(dayjs(), 'day') ? time.format('HH:mm') : time.format('MM/DD HH:mm')
 }
 
 function PublicGenUi({
@@ -113,20 +122,28 @@ function PublicGenUi({
   )
 }
 
-type PublicRow = { message: MessageListItem; entries: AssistantEntry[] }
+type PublicRow = { message: MessageListItem; entries: AssistantEntry[]; parts: CherryMessagePart[] }
 
 const PublicMessage = memo(function PublicMessage({
   message,
   entries,
+  parts,
   latest,
   aiDisclaimer,
+  workspaceLabel,
   ...scope
-}: PublicRow & MessageScope & { latest: boolean; aiDisclaimer?: string }) {
+}: PublicRow & MessageScope & { latest: boolean; aiDisclaimer?: string; workspaceLabel?: string }) {
   const { t } = useTranslation()
+  const rowRef = useRef<HTMLDivElement>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
   const first = entries[0]
+  const isNotice = first.kind === 'notice'
+  const isUser = first.kind === 'input'
+  const hasText = entries.some((entry) => Boolean(entry.text.trim()))
   const custom =
     entries.length > 1 || first.attachments.length || first.workspaceFiles?.length || first.genUi || first.navigation
-  const content = custom ? (
+
+  const assistantCustomContent = custom ? (
     <div className="flex w-full min-w-0 flex-col gap-2">
       {entries.map((entry) => (
         <Fragment key={entry.id}>
@@ -153,23 +170,117 @@ const PublicMessage = memo(function PublicMessage({
         </Fragment>
       ))}
     </div>
-  ) : undefined
-  return (
-    <div data-ui="chat.message" data-message-id={first.id}>
-      <MessageFrame
+  ) : null
+
+  const menuBar = hasText ? (
+    <div
+      className={cn(
+        'opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/pa-message:opacity-100 has-[[data-slot=dropdown-menu-trigger][data-state=open]]:opacity-100 no-hover:opacity-100',
+        !isUser && '-ms-1.5',
+        menuOpen && 'opacity-100'
+      )}>
+      <MessageMenuBar
         message={message}
-        showModelIdentity
-        isLatestAssistantMessage={latest}
-        aiDisclaimer={aiDisclaimer}
-        hideMenuBar={!entries.some((entry) => entry.text.trim())}
-        contentSlot={content}
+        isLastMessage={latest}
+        isAssistantMessage={!isUser}
+        isProcessing={false}
+        forceVisible={menuOpen}
+        messageContainerRef={rowRef as React.RefObject<HTMLDivElement>}
+        onMenuOpenChange={setMenuOpen}
+        variant={isUser ? 'header' : 'footer'}
       />
-      {first.state === 'retry' ? (
-        <span className="text-xs text-muted-foreground" role="status">
-          {t('personal_assistant.retry_hint')}
-        </span>
-      ) : null}
     </div>
+  ) : null
+
+  return (
+    <MessagePartsScopeProvider messageId={message.id} parts={parts}>
+      <div
+        ref={rowRef}
+        data-ui="chat.message"
+        data-message-id={first.id}
+        className={cn('group/pa-message flex flex-col py-1.5', isUser ? 'items-end' : 'items-start')}>
+        {isUser ? (
+          <>
+            {first.attachments.length || first.workspaceFiles?.length ? (
+              <div className="mb-1.5 flex max-w-[82%] flex-col items-end gap-1.5">
+                {first.attachments.length ? (
+                  <AttachmentButtons source={first} artifactScope={scope.artifactScope} />
+                ) : null}
+                {first.workspaceFiles?.map((filename, index) => (
+                  <span key={index} className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <FileSymlink aria-hidden className="size-4 shrink-0" />
+                    <span className="truncate" title={filename}>
+                      {filename}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {hasText ? (
+              <MessageBody
+                bubble
+                className="message-user-bubble-emphasized w-fit max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-6 text-foreground">
+                <MessageErrorBoundary>
+                  <MessageContent message={message} />
+                </MessageErrorBoundary>
+              </MessageBody>
+            ) : null}
+            {menuBar ? (
+              <div className="mt-0.5 flex min-h-5 w-full items-center justify-end text-xs text-muted-foreground">
+                {menuBar}
+              </div>
+            ) : null}
+          </>
+        ) : isNotice ? (
+          <>
+            <div className="w-fit max-w-[88%] rounded-2xl border border-border-subtle bg-card px-4 py-3">
+              <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{t('personal_assistant.notice_badge')}</span>
+                {workspaceLabel ? (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span className="truncate">{workspaceLabel}</span>
+                  </>
+                ) : null}
+                <span aria-hidden>·</span>
+                <span className="tabular-nums">{formatEntryTimestamp(first.createdAt)}</span>
+              </div>
+              <MessageBody className="min-w-0 text-sm leading-6 text-foreground [&_.markdown>p:last-child]:mb-0!">
+                <MessageErrorBoundary>
+                  {assistantCustomContent ?? <MessageContent message={message} />}
+                </MessageErrorBoundary>
+              </MessageBody>
+            </div>
+            {menuBar ? (
+              <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
+                {menuBar}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <MessageBody className="message-assistant-bubble w-fit max-w-[88%] rounded-2xl bg-muted/60 px-4 py-3 text-sm leading-6 text-foreground empty:hidden has-[.code-block]:w-full [&_.markdown>p:last-child]:mb-0!">
+              <MessageErrorBoundary>
+                {assistantCustomContent ?? <MessageContent message={message} />}
+              </MessageErrorBoundary>
+            </MessageBody>
+            {menuBar || aiDisclaimer ? (
+              <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
+                {menuBar ?? <span />}
+                {aiDisclaimer ? (
+                  <span className="ms-auto truncate text-xs text-muted-foreground">{aiDisclaimer}</span>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
+        {first.state === 'retry' ? (
+          <span className="mt-1 block text-xs text-muted-foreground" role="status">
+            {t('personal_assistant.retry_hint')}
+          </span>
+        ) : null}
+      </div>
+    </MessagePartsScopeProvider>
   )
 })
 
@@ -178,6 +289,7 @@ export default function CoordinatorTimeline({
   agent,
   conversation,
   approvals,
+  pendingApprovalWorkRefs,
   workspaceLabels,
   previewRef,
   artifactScope,
@@ -188,6 +300,7 @@ export default function CoordinatorTimeline({
   agent: AgentEntity
   conversation: AssistantConversation
   approvals: ReturnType<typeof usePersonalAssistantApprovals>
+  pendingApprovalWorkRefs?: ReadonlySet<string>
   workspaceLabels: ReadonlyMap<string, string>
   previewRef?: string
   onContinue: (work: WorkCardData) => void
@@ -257,7 +370,7 @@ export default function CoordinatorTimeline({
       )
       messages.push(message)
       partsByMessageId[id] = parts
-      return { message, entries: group }
+      return { message, entries: group, parts }
     })
     return { items, messages, partsByMessageId }
   }, [conversation, approvals.pending, topicId, agent.id])
@@ -281,11 +394,13 @@ export default function CoordinatorTimeline({
   )
   const row = (item: Row) => {
     if ('message' in item) {
+      const workspaceId = item.entries[0].workspaceId
       return (
         <PublicMessage
           {...item}
           latest={item === latest}
           aiDisclaimer={item === latest && edition === 'cn' ? t('chat.input.ai_disclaimer') : undefined}
+          workspaceLabel={workspaceId ? workspaceLabels.get(workspaceId) : undefined}
           sessionId={sessionId}
           acquireLease={acquireMessageMountLease}
           artifactScope={artifactScope}
@@ -307,6 +422,7 @@ export default function CoordinatorTimeline({
       <WorkRow
         work={item}
         selected={item.workRef === previewRef}
+        hasPendingApproval={Boolean(pendingApprovalWorkRefs?.has(item.workRef))}
         artifactScope={artifactScope}
         workspaceLabel={item.workspaceId ? workspaceLabels.get(item.workspaceId) : undefined}
         onContinue={
@@ -361,14 +477,15 @@ export default function CoordinatorTimeline({
                 : `work:${item.workRef}`
           }
           keepMountedKeys={keepMountedKeys}
+          topPadding={58}
           bottomPadding={insets?.contentBottomPadding}
           showScrollToBottomButton
           style={{ flex: 1, minHeight: 0, marginBottom: insets?.scrollerBottomMargin }}
           renderItem={(item) => (
             <NarrowLayout
-              narrowMode={renderConfig.narrowMode && !forceWideLayout}
+              narrowMode={!forceWideLayout}
               withSidePadding
-              className={'approvalId' in item ? 'py-2.5' : undefined}>
+              className={'approvalId' in item ? 'py-2.5' : !('message' in item) ? 'py-1.5' : undefined}>
               {row(item)}
             </NarrowLayout>
           )}

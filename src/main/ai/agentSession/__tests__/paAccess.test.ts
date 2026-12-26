@@ -434,7 +434,7 @@ describe('PA Main access', () => {
       ownerSessionId: owner.sessionId,
       rootDeliveryId: assignment?.deliveryId ?? deliveryId,
       deliveryId,
-      source: { workTitle: 'Weekly report', agentName: 'Report Writer' }
+      source: { workRef: assignment?.workRef ?? workRef, workTitle: 'Weekly report', agentName: 'Report Writer' }
     })
     expect(resolveWorkerApprovalRoute({ ...live, nativeRoot: 'wrong-root' })).toBeUndefined()
     expect(resolveWorkerApprovalRoute({ ...live, turnRef: 'stale-turn' })).toBeUndefined()

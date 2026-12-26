@@ -83,7 +83,7 @@
     },
     {
       "path": "docs/dev/references/ai/ipc-transport.md",
-      "sources": ["src/main/ai/messages/toolResultRead.ts","src/main/ipc/handlers/ai.ts","src/main/services/file/personalAssistantUploads.ts","src/renderer/hooks/useStreamCommands.ts","src/renderer/hooks/useToolResult.ts","src/renderer/pages/personalAssistant","src/renderer/routes/app/personal-assistant.tsx","src/renderer/routes/app/projects.tsx","src/renderer/services/aiTransport/MessageProjectionService.ts","src/renderer/services/aiTransport/StreamDispatchService.ts","src/renderer/services/aiTransport/ToolResultService.ts","src/shared/ai/transport/stream.ts","src/shared/ipc/schemas/ai.ts"]
+      "sources": ["src/main/ai/messages/toolResultRead.ts","src/main/ipc/handlers/ai.ts","src/main/services/file/personalAssistantUploads.ts","src/renderer/hooks/useStreamCommands.ts","src/renderer/hooks/useToolResult.ts","src/renderer/pages/personalAssistant","src/renderer/routes/app/personal-assistant.tsx","src/renderer/services/aiTransport/MessageProjectionService.ts","src/renderer/services/aiTransport/StreamDispatchService.ts","src/renderer/services/aiTransport/ToolResultService.ts","src/shared/ai/transport/stream.ts","src/shared/ipc/schemas/ai.ts"]
     },
     {
       "path": "docs/dev/references/ai/local-agent-runtime.md",

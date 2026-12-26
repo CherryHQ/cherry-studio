@@ -22,7 +22,7 @@
 | M2 · [#28433](https://github.com/CherryHQ/cherry-studio/pull/28433) 至 [#28453](https://github.com/CherryHQ/cherry-studio/pull/28453) | [项目归属](../../../src/main/ai/agentSession/coordinatorProjects.ts)、[按需项目委派](../../../src/main/ai/agentSession/coordinatorAssignments.ts)、[上行汇报](../../../src/main/ai/agentSession/coordinatorReply.ts)、工作树、暂停与恢复 | 首次项目接手、并发终报、分支变更、未知外部结果与修复失效绑定。 |
 | M3 · [#28457](https://github.com/CherryHQ/cherry-studio/pull/28457) 至 [#28504](https://github.com/CherryHQ/cherry-studio/pull/28504) | [计划](../../../src/main/ai/agents/paSchedulePlans.ts)、[运行登记](../../../src/main/ai/agents/paScheduleRuns.ts)、[结算](../../../src/main/ai/agents/paScheduleSettlement.ts)、[知情](../../../src/main/ai/agents/paScheduleAwareness.ts)和管理 | 在集成版本用自然到期验证静默、条件变化、读取失败、跨周末暂停、重启和唯一交付。 |
 | 跨阶段修正 · [#28506](https://github.com/CherryHQ/cherry-studio/pull/28506)、[#28534](https://github.com/CherryHQ/cherry-studio/pull/28534)、[#28546](https://github.com/CherryHQ/cherry-studio/pull/28546)、[#28547](https://github.com/CherryHQ/cherry-studio/pull/28547) | 错参在审批前返回、跨轮终局防重、Job 交接恢复、显式下一轮及附件隔离 | 回归时覆盖普通 Session、后台路径及改口期间的副作用。 |
-| M4A · [#28653](https://github.com/CherryHQ/cherry-studio/pull/28653) | [Projects](../../../src/renderer/pages/personalAssistant/ProjectsPage.tsx) 打开固定项目主会话，与全局入口共用对话，支持概览、深链和工作续接 | 原身份可核验时支持恢复软删除的主会话，其他情形提供诊断和备份入口。多资料目录归 M4B。 |
+| M4A · [#28653](https://github.com/CherryHQ/cherry-studio/pull/28653) | 原独立 Projects 入口与顶栏项目范围选择器已移除，工作列表、工作详情、计划与共享助理设置统一收敛在[个人助理页](../../../src/renderer/pages/personalAssistant/PersonalAssistantPage.tsx)右侧工作台内，保留主进程按需项目协调与恢复能力 | 原身份可核验时支持恢复软删除的主会话，其他情形提供诊断和备份入口。多资料目录归 M4B。 |
 | 整合 · [#29019](https://github.com/CherryHQ/cherry-studio/pull/29019) | 共同模型、批量委派、事件、稳定 ID、原生历史投影、Worker 交互与共享 UI 横跨前面各层 | 以顶层最终代码复核。比如 `a1103160b7` 曾让派工成功强制结束回合，后续已经改为自然收尾。 |
 
 ## 一次交办怎样走完
@@ -118,7 +118,7 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 | --- | --- |
 | 普通 Agent Session | [AgentChatMain](../../../src/renderer/pages/agents/AgentChatMain.tsx) → [AgentSessionMessages](../../../src/renderer/pages/agents/components/AgentSessionMessages.tsx) → [消息适配器](../../../src/renderer/pages/agents/messages/agentMessageListAdapter.tsx) 与 [MessageList](../../../src/renderer/components/chat/messages/MessageList.tsx) → [MessageGroup](../../../src/renderer/components/chat/messages/list/MessageGroup.tsx) → [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx)。输入经 [AgentComposerSlot](../../../src/renderer/pages/agents/AgentComposerSlot.tsx)。 |
 | PA 全局与项目 | [CoordinatorConversation](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx) 通过 [PersonalAssistantComposer](../../../src/renderer/pages/personalAssistant/PersonalAssistantComposer.tsx) 直接使用 [AgentComposer](../../../src/renderer/components/composer/variants/AgentComposer.tsx)。[CoordinatorTimeline](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx) 管理公开答复、工作和待处理请求的混排。 |
-| 消息行方案 C、输入框方案 B | 共用 [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx) 和普通 Session 的输入控件。公开内容、工作续接、项目范围与总管发送由 PA 提供。 |
+| 消息行方案 C、输入框方案 B | 共用普通 Session 的输入控件（[AgentComposer](../../../src/renderer/components/composer/variants/AgentComposer.tsx)），公开内容、工作续接与总管发送由 PA 提供。 |
 
 分组、历史模型、公开操作和三入口对照要求见[对话界面方案 C](2026-12-16-personal-assistant-technical-design.md#pa-worker-questions)。交接快照中的早期截图只能作为改造前基线。
 

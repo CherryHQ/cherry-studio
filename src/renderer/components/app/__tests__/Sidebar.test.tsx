@@ -581,9 +581,7 @@ describe('app Sidebar', () => {
 
   it.each([
     [170, 'personal_assistant', 'Personal Assistant'],
-    [50, 'personal_assistant', 'Personal Assistant'],
-    [170, 'projects', 'Projects'],
-    [50, 'projects', 'Projects']
+    [50, 'personal_assistant', 'Personal Assistant']
   ] as const)('wires the app shortcut in the sidebar at width %s (%s)', async (width, app, name) => {
     const user = userEvent.setup()
     await i18n.init({ lng: 'en-US', resources: { 'en-US': { translation: enUs } }, keySeparator: false })

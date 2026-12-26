@@ -31,7 +31,7 @@ Status: proposed
 | 会话 | 入口与可见性 | 谁能提交 |
 | --- | --- | --- |
 | 全局总管 | 首版唯一的 PA 对话入口 | 用户输入和经过验证的协调事件 |
-| 项目总管 | 按需创建。后续 Projects 页面始终回到该项目固定主会话 | 获准的委派。项目页上线后也接收项目内用户输入 |
+| 项目总管 | 按需创建，作为主进程内部协调层，不设独立页面 | 来自全局总管的获准委派 |
 | 已有普通会话 | 用 `session_id` 复用符合条件的会话，无需手动关联。保留原入口与输入框 | 原用户和获准的 PA 投递共用目标锁 |
 | PA 为派工新建的工作会话 | 只显示工作卡获准的详情。无独立聊天入口，不进入普通列表、最近记录、搜索结果、空会话复用或默认路由 | 只接受受控投递。直接链接转到工作卡，主进程拒绝普通读写及分叉请求 |
 
@@ -224,7 +224,7 @@ Never claim success from acceptance alone.
 
 | 产品与观察层级 | 一项工作实际怎样流转 | 对 Cherry 的影响 |
 | --- | --- | --- |
-| Claude Projects，项目体验基线 | 一个项目有一条长期主会话。追问可以回到已有线程，Overview 显示正在工作和等待用户的线程。主会话看到线程回报，用户可打开原线程查看细节。[官方项目结构](https://code.claude.com/docs/en/claude-projects#how-a-project-is-organized) | 项目页上线后始终回原主会话。切换界面也保留原交付位置。 |
+| Claude Projects，项目体验基线 | 一个项目有一条长期主会话。追问可以回到已有线程，Overview 显示正在工作和等待用户的线程。主会话看到线程回报，用户可打开原线程查看细节。[官方项目结构](https://code.claude.com/docs/en/claude-projects#how-a-project-is-organized) | 保持单一个人助理对话入口与右侧统一工作台（工作列表、工作详情、计划与共享助理设置），由主进程自动发现工作区并保留原交付位置。 |
 | Cursor Projects，直接对照 | 用户在协调代理的对话里派工。项目保留共享上下文和任务板，按计划或订阅事件唤醒。Cursor 记录了一次内部值班交接，新值班人的协调代理从项目资料中找到了进行中的工作与遗漏事项。[2026-09-10 产品发布](https://cursor.com/blog/projects) · [2026-11-10 值班交接](https://cursor.com/blog/projects-multiplayer) | 总管首次介入时按需查阅未结工作。 |
 | Devin Managed Devins，直接对照 | 主 Devin 把工作交给独立虚拟机上的子会话。每项有可打开的链接，主会话可以中途纠正、读执行轨迹、定时提醒自己跟进。用户也能直接发消息。[Cognition 产品说明](https://cognition.com/blog/devin-can-now-manage-devins) | 保留执行身份。PA 新建工作提供获准预览。分开历史无法隔离文件写入。 |
 | OpenClaw，个人助理的异步回报 | 派工记录分别保存控制会话、请求方会话、请求方轮次和生命周期版本。完成流程按请求来源解析目的地，以带幂等键的事件交付。重启恢复另查回报是否已消费。隔离定时回合需要汇总时，可在回合内收集并等待子结果。[派工登记](https://github.com/openclaw/openclaw/blob/d2bdde99bd3e4ff2907e70c001901982f83492ce/src/agents/subagents/spawn/subagent-spawn.ts#L549-L584)、[完成事件](https://github.com/openclaw/openclaw/blob/d2bdde99bd3e4ff2907e70c001901982f83492ce/src/agents/subagents/announce/subagent-announce.ts#L427-L534)、[恢复](https://docs.openclaw.ai/gateway/restart-recovery#subagents)、[定时交付](https://docs.openclaw.ai/automation/cron-jobs/payloads#subagent-and-discord-delivery) | 保留请求方与分支，跨轮责任等待时释放模型。 |
@@ -300,7 +300,7 @@ B.standard,10,880,80,3
 - AC5 — 两项同名工作中，明确的工作卡续接原分支。影响结果的歧义只问一次必要问题。切换标签页不能改变投递目标。 (verification: renderer and Electron — navigation owner)
 - AC6 — 在受理或发布提交前后强退，包括提交后尚未刷新界面。重放相同意图只得到一个工作会话、一次受理与一条答复。同键换目标发生冲突。 (verification: SQLite fault injection and Electron — recovery owner)
 - AC7 — 绑定和历史完好时，普通续聊可在原 `sessionId` 下重建丢失的原生上下文。主会话丢失、归档或绑定失效时阻塞依赖它的派工。核验原身份或提供兼容备份恢复入口。禁止静默换会话或重放结果未知的操作。 (verification: SQLite and Electron — identity owner)
-- AC8 — 并发启用时每个工作区只有一个项目。仅创建项目不启动总管。首次项目级决策并发时共用唯一固定主会话，恢复后复用。后续 Projects 页面上线时，即使切换项目再回来也打开该会话。先打开项目再配置 PA，验证新建和已打开的项目总管共享选择，项目记忆与本地技能仍分开，撤销 MCP 绑定后旧连接不能再调用。禁用技能或工具并收紧权限，验证新旧总管均生效，普通会话与工作会话的设置不变。 (verification: SQLite, renderer and Pi integration — project owner)
+- AC8 — 并发启用时每个工作区只有一个项目。仅创建项目不启动总管。首次项目级决策并发时共用唯一固定主会话，恢复后复用。在个人助理中配置共享助理设置，验证新建和已打开的项目总管共享选择，项目记忆与本地技能仍分开，撤销 MCP 绑定后旧连接不能再调用。禁用技能或工具并收紧权限，验证新旧总管均生效，普通会话与工作会话的设置不变。 (verification: SQLite, renderer and Pi integration — project owner)
 - AC9 — 主进程存活时关闭窗口仍保留进度。首项已受理后重启，总管可对照原请求与已受理项号补派第二项，避免重复派发首项。分别验证逐项交付与一次汇总两个文件。 (verification: recovery and Electron — delivery owner)
 - AC10 — 普通建计划及已授权的内部派工、续接和转交不额外弹窗。无效派工被拒绝。新总管默认使用 `auto` 模式，创建 Git 工作树仍须审批。执行者或受委派前台子智能体的真实工具审批在原全局或项目入口展示一次，无需再次启动总管回合即可结算原待审批调用。拒绝、取消、撤权或失效时不执行。重复响应不能导致重复执行。工具变体、渠道或过期审批不能扩大授权。无人值守且无符合条件的响应者时，仍需审批的动作等待或显示阻塞，动作未执行。 (verification: approval integration — permission owner)
 - AC11 — 短答不创建执行会话。新派工默认使用 Cherry Assistant，尊重明确指定且兼容的智能体，修订沿用原执行者。内部会话不能经普通入口直接读取、修改、分叉或列出。符合条件的普通会话无需手动关联即可接收派工，并保留原输入框。 (verification: main, renderer and Electron — session owner)

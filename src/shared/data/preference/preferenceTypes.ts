@@ -198,7 +198,6 @@ export const SIDEBAR_FAVORITES = [
   'phone_remote',
   'usage',
   'personal_assistant',
-  'projects',
   'archive',
   'openclaw'
 ] as const

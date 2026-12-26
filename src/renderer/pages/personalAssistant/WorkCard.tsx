@@ -1,10 +1,18 @@
-import { ArrowUpRight, Ban, CheckCircle2, CircleAlert, Clock3, FileText, LoaderCircle, PencilLine } from 'lucide-react'
-import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import {
+  ArrowUpRight,
+  Ban,
+  CheckCircle2,
+  CircleAlert,
+  Clock3,
+  CornerDownLeft,
+  FileText,
+  LoaderCircle
+} from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import MessageAttachments from '@renderer/components/chat/messages/frame/MessageAttachments'
-import { TaskStatusRow } from '@renderer/components/chat/messages/tools/shared/TaskStatusRow'
 import { useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
@@ -21,6 +29,7 @@ export const workStatusKeys = {
   cancelled: 'personal_assistant.work.status.cancelled',
   blocked: 'personal_assistant.work.status.blocked'
 } as const
+
 const blockerKeys = {
   unavailable: 'personal_assistant.work.blocker.unavailable',
   needs_review: 'personal_assistant.work.blocker.needs_review',
@@ -68,7 +77,15 @@ async function currentAttachments(source: AttachmentSource, workspaceId?: string
     : undefined
 }
 
-export function AttachmentButtons({ source, artifactScope }: { source: AttachmentSource; artifactScope?: string }) {
+export function AttachmentButtons({
+  source,
+  artifactScope,
+  variant = 'inline'
+}: {
+  source: AttachmentSource
+  artifactScope?: string
+  variant?: 'inline' | 'inspector'
+}) {
   const { t } = useTranslation()
   const files = 'kind' in source ? source.attachments : source.artifacts
   const openPreview = useOpenFilePreviewTab()
@@ -95,6 +112,29 @@ export function AttachmentButtons({ source, artifactScope }: { source: Attachmen
       if (requestScope === scope.current) toast.error(t('personal_assistant.file_unavailable'))
     }
   }
+  if (variant === 'inspector' && !('kind' in source)) {
+    return (
+      <ul className="space-y-1.5" aria-label={t('personal_assistant.attachments')}>
+        {files.map((file) => (
+          <li key={file.position ?? file.fileEntryId} className="min-w-0">
+            <button
+              type="button"
+              onClick={() => void open(file)}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:bg-muted/60">
+              <span className="flex min-w-0 items-center gap-2">
+                <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                {file.position ? <span className="font-mono text-muted-foreground">#{file.position}</span> : null}
+                <span className="truncate font-medium text-foreground">{file.name}</span>
+              </span>
+              <span aria-hidden className="shrink-0 text-muted-foreground">
+                {t('common.preview')}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    )
+  }
   return (
     <ul className="flex flex-wrap gap-2" aria-label={t('personal_assistant.attachments')}>
       {files.map((file) => (
@@ -107,11 +147,14 @@ export function AttachmentButtons({ source, artifactScope }: { source: Attachmen
               onPreview={() => void open(file)}
             />
           ) : (
-            <Button variant="outline" size="sm" className="max-w-full font-normal" onClick={() => void open(file)}>
-              <FileText aria-hidden />
+            <button
+              type="button"
+              onClick={() => void open(file)}
+              className="inline-flex max-w-full items-center gap-2 rounded-lg border border-border-subtle bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60">
+              <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               {file.position ? <span className="font-mono text-muted-foreground">#{file.position}</span> : null}
               <span className="truncate">{file.name}</span>
-            </Button>
+            </button>
           )}
         </li>
       ))}
@@ -123,146 +166,144 @@ type WorkActions = { onContinue?: (work: WorkCardData) => void; onPreview: (work
 type WorkProps = {
   work: WorkCardData
   selected?: boolean
+  hasPendingApproval?: boolean
   workspaceLabel?: string
   artifactScope?: string
 } & WorkActions
 
-function Status({ work }: { work: WorkCardData }) {
+export function WorkStatusBadge({ work }: { work: WorkCardData }) {
   const { t } = useTranslation()
-  const Icon = statusIcons[work.status]
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 text-xs text-muted-foreground',
+        'inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground',
         work.status === 'completed' && 'text-success',
         work.status === 'failed' && 'text-error',
         work.status === 'blocked' && 'text-warning'
       )}>
-      <Icon size={14} aria-hidden className={work.status === 'running' ? 'motion-safe:animate-spin' : undefined} />
-      {t(workStatusKeys[work.status])}
+      {work.status === 'running' ? (
+        <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
+      ) : (
+        <span
+          aria-hidden
+          className={cn(
+            'size-2 shrink-0 rounded-full bg-muted-foreground/50',
+            work.status === 'completed' && 'bg-success',
+            work.status === 'failed' && 'bg-error',
+            work.status === 'blocked' && 'bg-warning'
+          )}
+        />
+      )}
+      <span>{t(workStatusKeys[work.status])}</span>
     </span>
   )
 }
 
-function WorkBlocker({ work }: Pick<WorkProps, 'work'>) {
+export function WorkNotices({ work, hasPendingApproval = false }: Pick<WorkProps, 'work' | 'hasPendingApproval'>) {
   const { t } = useTranslation()
-  if (!work.blocker) return null
-  return <p className="text-sm text-muted-foreground">{t(blockerKeys[work.blocker])}</p>
+  const suppressBlocker = hasPendingApproval && (work.blocker === 'approval' || work.blocker === 'awaiting_approval')
+  if (!work.blocker || suppressBlocker) return null
+  return <p className="text-xs leading-5 text-muted-foreground">{t(blockerKeys[work.blocker])}</p>
 }
 
-function ContinueWork({ work, onContinue, compact }: Pick<WorkProps, 'work' | 'onContinue'> & { compact?: boolean }) {
-  const { t } = useTranslation()
-  if (!onContinue || work.blocker === 'unavailable') return null
-  const label = t('personal_assistant.work.continue')
-  const button = (
-    <Button
-      type="button"
-      variant="ghost"
-      size={compact ? 'icon-sm' : 'sm'}
-      aria-label={label}
-      className={cn('shrink-0 text-muted-foreground', !compact && '-mr-1 ml-auto')}
-      onClick={() => onContinue(work)}>
-      <PencilLine aria-hidden />
-      {!compact && label}
-    </Button>
-  )
-  return compact ? (
-    <Tooltip content={label} asChild>
-      {button}
-    </Tooltip>
-  ) : (
-    button
-  )
-}
-
-export function WorkContent({
+export function WorkRow({
   work,
+  selected,
+  hasPendingApproval,
   workspaceLabel,
   artifactScope,
   onContinue,
-  children
-}: Omit<WorkProps, 'onPreview' | 'selected'> & { children?: ReactNode }) {
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <Status work={work} />
-        {work.owner ? (
-          <>
-            <span aria-hidden>·</span>
-            <span className="max-w-full truncate">{work.owner}</span>
-          </>
-        ) : null}
-        {workspaceLabel ? (
-          <>
-            <span aria-hidden>·</span>
-            <span className="max-w-full truncate" title={workspaceLabel}>
-              {workspaceLabel}
-            </span>
-          </>
-        ) : null}
-      </div>
-      <WorkBlocker work={work} />
-      {children}
-      <div className="flex flex-wrap items-center justify-between gap-2 empty:hidden">
-        {work.artifacts.length ? <AttachmentButtons source={work} artifactScope={artifactScope} /> : null}
-        <ContinueWork work={work} onContinue={onContinue} />
-      </div>
-    </>
-  )
-}
-
-export function WorkRow({ work, selected, workspaceLabel, artifactScope, onContinue, onPreview }: WorkProps) {
+  onPreview
+}: WorkProps) {
   const { t } = useTranslation()
   const title = work.title || t('personal_assistant.work.placeholder')
+  const Icon = statusIcons[work.status]
+  const running = work.status === 'running'
+  const canContinue = Boolean(onContinue && work.blocker !== 'unavailable')
   return (
     <article
-      className="ms-4 flex min-w-0 flex-col gap-1.5 py-1"
+      className={cn(
+        'flex w-full min-w-0 flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3.5 py-2 text-card-foreground transition-colors hover:border-border',
+        selected && 'border-border-selected'
+      )}
       aria-label={workspaceLabel ? `${title} · ${workspaceLabel}` : title}
       data-ui="personal-assistant.work-card"
       data-work-ref={work.workRef}>
       <div
-        className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1"
+        className="flex min-w-0 items-center gap-2"
         onMouseDown={(event) => {
           // Keep the draft's caret in place when inspecting a row with the mouse.
           if (event.button === 0) event.preventDefault()
         }}>
-        <TaskStatusRow
-          title={title}
-          selected={selected}
-          detail={workspaceLabel}
-          status={work.status === 'accepted' ? 'pending' : work.status}
-          statusLabel={t(workStatusKeys[work.status])}
-          onOpen={() => onPreview(work.workRef)}
-        />
-        <ContinueWork work={work} onContinue={onContinue} compact />
+        <button
+          type="button"
+          aria-pressed={selected}
+          onClick={() => onPreview(work.workRef)}
+          className="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-md text-left transition-colors">
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            {hasPendingApproval ? (
+              <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
+                <span className="size-2 rounded-full bg-warning" />
+              </span>
+            ) : (
+              <Icon
+                aria-hidden
+                className={cn(
+                  'size-3.5 shrink-0 text-muted-foreground',
+                  running && 'motion-safe:animate-spin',
+                  work.status === 'completed' && 'text-success',
+                  work.status === 'failed' && 'text-error',
+                  work.status === 'blocked' && 'text-warning'
+                )}
+              />
+            )}
+            <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">{title}</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
+            {workspaceLabel ? (
+              <span className="max-w-36 truncate text-xs text-muted-foreground" title={workspaceLabel}>
+                {workspaceLabel}
+              </span>
+            ) : null}
+            {hasPendingApproval ? (
+              <span className="inline-flex shrink-0 items-center rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-warning">
+                {t('personal_assistant.work.review_approval')}
+              </span>
+            ) : (
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground',
+                  work.status === 'failed' && 'text-error',
+                  work.status === 'blocked' && 'text-warning'
+                )}>
+                <span>{t(workStatusKeys[work.status])}</span>
+                <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />
+              </span>
+            )}
+          </span>
+        </button>
+        {canContinue && onContinue ? (
+          <>
+            <span aria-hidden className="h-3.5 w-px shrink-0 bg-border-subtle" />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={t('personal_assistant.work.continue')}
+              className="h-6 shrink-0 gap-1 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+              onClick={() => onContinue(work)}>
+              <CornerDownLeft aria-hidden className="size-3" />
+              <span>{t('personal_assistant.work.continue')}</span>
+            </Button>
+          </>
+        ) : null}
       </div>
-      <WorkBlocker work={work} />
-      {work.artifacts.length ? <AttachmentButtons source={work} artifactScope={artifactScope} /> : null}
-    </article>
-  )
-}
-
-export function WorkCard({ work, selected, workspaceLabel, artifactScope, onContinue, onPreview }: WorkProps) {
-  const { t } = useTranslation()
-  const title = work.title || t('personal_assistant.work.placeholder')
-  return (
-    <article
-      className={cn(
-        'flex max-w-xl flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground',
-        selected && 'border-border-selected'
-      )}
-      aria-label={title}
-      data-ui="personal-assistant.work-card"
-      data-work-ref={work.workRef}>
-      <Button
-        className="h-auto min-w-0 justify-between gap-3 px-0 py-0 text-left whitespace-normal"
-        variant="ghost"
-        aria-pressed={selected}
-        onClick={() => onPreview(work.workRef)}>
-        <span className="break-words [overflow-wrap:anywhere]">{title}</span>
-        <ArrowUpRight className="text-muted-foreground" aria-hidden />
-      </Button>
-      <WorkContent work={work} workspaceLabel={workspaceLabel} artifactScope={artifactScope} onContinue={onContinue} />
+      <WorkNotices work={work} hasPendingApproval={hasPendingApproval} />
+      {work.artifacts.length > 0 ? (
+        <div className="pl-5.5">
+          <AttachmentButtons source={work} artifactScope={artifactScope} />
+        </div>
+      ) : null}
     </article>
   )
 }

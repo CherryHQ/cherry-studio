@@ -304,7 +304,7 @@ export function resolveWorkerApprovalRoute(live: WorkerTurn) {
       ownerSessionId: root.ownerSessionId,
       rootDeliveryId: root.deliveryId,
       deliveryId: work.deliveryId,
-      source: { workTitle: work.title, agentName }
+      source: { workRef: root.workRef, workTitle: work.title, agentName }
     }
   } catch (error) {
     if (isDataApiError(error)) return

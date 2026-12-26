@@ -27,13 +27,6 @@ export const Route = createFileRoute('/app/agents')({
       const destination = await resolveAgentEntryDestination(search.sessionId)
       if (destination.kind === 'ordinary') return
       if (destination.kind === 'unavailable') throw redirect({ to: '/app/agents', search: {}, replace: true })
-      if (destination.kind === 'work-card' && destination.workspaceId) {
-        throw redirect({
-          to: '/app/projects',
-          search: { workspaceId: destination.workspaceId, view: 'overview', workRef: destination.workRef },
-          replace: true
-        })
-      }
       throw redirect({
         to: '/app/personal-assistant',
         search: destination.kind === 'work-card' ? { workRef: destination.workRef } : {},

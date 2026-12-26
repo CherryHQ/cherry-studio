@@ -36,7 +36,6 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/browser': Globe,
   '/app/agents': MousePointerClick,
   '/app/personal-assistant': SIDEBAR_ICON_COMPONENTS.personal_assistant,
-  '/app/projects': SIDEBAR_ICON_COMPONENTS.projects,
   '/app/scheduled-tasks': Clock,
   '/app/paintings': Palette,
   '/app/marketplace': SIDEBAR_ICON_COMPONENTS.marketplace,

@@ -57,12 +57,6 @@ describe('navigate protocol handler', () => {
     expect(openRouteInMainWindowMock).toHaveBeenCalledExactlyOnceWith('/app/personal-assistant?workRef=public%2Fcard')
   })
 
-  it('keeps a Projects link scoped to the requested workspace, view and work', () => {
-    const path = '/app/projects?workspaceId=alpha&view=overview&workRef=public%2Fcard'
-    handleNavigateProtocolUrl(new URL(`cherrystudio://navigate${path}`))
-    expect(openRouteInMainWindowMock).toHaveBeenCalledExactlyOnceWith(path)
-  })
-
   it('blocks internal MCP install parameters', () => {
     handleNavigateProtocolUrl(
       new URL('cherrystudio://navigate/settings/mcp/servers?protocolInstall=forged&protocolInstallRequestId=1')

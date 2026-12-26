@@ -26,7 +26,6 @@ import { Route as AppMarketplaceRouteImport } from './routes/app/marketplace'
 import { Route as AppNotesRouteImport } from './routes/app/notes'
 import { Route as AppPersonalAssistantRouteImport } from './routes/app/personal-assistant'
 import { Route as AppPhoneRemoteRouteImport } from './routes/app/phone-remote'
-import { Route as AppProjectsRouteImport } from './routes/app/projects'
 import { Route as AppReleaseNotesRouteImport } from './routes/app/release-notes'
 import { Route as AppScheduledTasksRouteImport } from './routes/app/scheduled-tasks'
 import { Route as AppTranslateRouteImport } from './routes/app/translate'
@@ -182,11 +181,6 @@ const AppPersonalAssistantRoute = AppPersonalAssistantRouteImport.update({
 const AppPhoneRemoteRoute = AppPhoneRemoteRouteImport.update({
   id: '/phone-remote',
   path: '/phone-remote',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppProjectsRoute = AppProjectsRouteImport.update({
-  id: '/projects',
-  path: '/projects',
   getParentRoute: () => AppRoute,
 } as any)
 const AppReleaseNotesRoute = AppReleaseNotesRouteImport.update({
@@ -574,7 +568,6 @@ export interface FileRoutesByFullPath {
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
   '/app/phone-remote': typeof AppPhoneRemoteRoute
-  '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -663,7 +656,6 @@ export interface FileRoutesByTo {
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
   '/app/phone-remote': typeof AppPhoneRemoteRoute
-  '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -751,7 +743,6 @@ export interface FileRoutesById {
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
   '/app/phone-remote': typeof AppPhoneRemoteRoute
-  '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -844,7 +835,6 @@ export interface FileRouteTypes {
     | '/app/notes'
     | '/app/personal-assistant'
     | '/app/phone-remote'
-    | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -933,7 +923,6 @@ export interface FileRouteTypes {
     | '/app/notes'
     | '/app/personal-assistant'
     | '/app/phone-remote'
-    | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -1020,7 +1009,6 @@ export interface FileRouteTypes {
     | '/app/notes'
     | '/app/personal-assistant'
     | '/app/phone-remote'
-    | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -1218,13 +1206,6 @@ declare module '@tanstack/react-router' {
       path: '/phone-remote'
       fullPath: '/app/phone-remote'
       preLoaderRoute: typeof AppPhoneRemoteRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/projects': {
-      id: '/app/projects'
-      path: '/projects'
-      fullPath: '/app/projects'
-      preLoaderRoute: typeof AppProjectsRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/release-notes': {
@@ -1773,7 +1754,6 @@ interface AppRouteChildren {
   AppNotesRoute: typeof AppNotesRoute
   AppPersonalAssistantRoute: typeof AppPersonalAssistantRoute
   AppPhoneRemoteRoute: typeof AppPhoneRemoteRoute
-  AppProjectsRoute: typeof AppProjectsRoute
   AppReleaseNotesRoute: typeof AppReleaseNotesRoute
   AppScheduledTasksRoute: typeof AppScheduledTasksRoute
   AppTranslateRoute: typeof AppTranslateRoute
@@ -1801,7 +1781,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppNotesRoute: AppNotesRoute,
   AppPersonalAssistantRoute: AppPersonalAssistantRoute,
   AppPhoneRemoteRoute: AppPhoneRemoteRoute,
-  AppProjectsRoute: AppProjectsRoute,
   AppReleaseNotesRoute: AppReleaseNotesRoute,
   AppScheduledTasksRoute: AppScheduledTasksRoute,
   AppTranslateRoute: AppTranslateRoute,

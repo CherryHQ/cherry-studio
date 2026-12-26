@@ -1,37 +1,64 @@
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { BotMessageSquare, FolderCog, ListChecks, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { CornerDownLeft, Loader2, PanelRight, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
+import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
-import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
-import { ConversationTopBarPortalHost } from '@renderer/components/chat/shell/ConversationTopBarPortal'
-import { NavbarHeader } from '@renderer/components/Navbar'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
-import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { isDataApiNotFoundError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId } from '@shared/data/types/model'
+import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 
 import { BindingRecovery, isBindingConflict } from './BindingRecovery'
 import CoordinatorTimeline from './CoordinatorTimeline'
 import { usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'
-import { PlansButton } from './PlanCard'
-import { ProjectScopePicker, ProjectSettings } from './ProjectSettings'
-import { useProjectScopes, workspaceLabel } from './useProjectScopes'
-import { workStatusKeys } from './WorkCard'
-import { WorkDetailsPanel } from './WorkDetailsPanel'
+import { AssistantSettingsDialog } from './SharedAssistantSettings'
+import { type SidebarTab, WorkDetailsPanel } from './WorkDetailsPanel'
+
+const EMPTY_SUGGESTIONS = [
+  {
+    labelKey: 'personal_assistant.suggestion.weekly_summary.label',
+    promptKey: 'personal_assistant.suggestion.weekly_summary.prompt'
+  },
+  {
+    labelKey: 'personal_assistant.suggestion.plan_routine.label',
+    promptKey: 'personal_assistant.suggestion.plan_routine.prompt'
+  },
+  {
+    labelKey: 'personal_assistant.suggestion.research_project.label',
+    promptKey: 'personal_assistant.suggestion.research_project.prompt'
+  },
+  {
+    labelKey: 'personal_assistant.suggestion.draft_document.label',
+    promptKey: 'personal_assistant.suggestion.draft_document.prompt'
+  }
+] as const
+
+function disambiguateWorkspaceLabel(
+  workspace: { id: string; name: string },
+  workspaces: readonly { id: string; name: string }[]
+): string {
+  const name = workspace.name.trim().toLowerCase()
+  const matches = workspaces.filter((item) => item.name.trim().toLowerCase() === name)
+  if (matches.length < 2) return workspace.name
+
+  const shortId = workspace.id.slice(-8)
+  const id = matches.some((item) => item.id !== workspace.id && item.id.endsWith(shortId)) ? workspace.id : shortId
+  return `${workspace.name} · #${id}`
+}
 
 interface CoordinatorConversationProps {
   binding: PersonalAssistantBinding
-  coordinatorWorkspaceId?: string
   workRef?: string
   continuation?: WorkCardData
   continuationPending?: boolean
@@ -41,7 +68,6 @@ interface CoordinatorConversationProps {
 
 export function CoordinatorConversation({
   binding,
-  coordinatorWorkspaceId,
   workRef,
   continuation,
   continuationPending = false,
@@ -50,51 +76,54 @@ export function CoordinatorConversation({
 }: CoordinatorConversationProps) {
   const { t } = useTranslation()
   const { agentId } = binding
-  const isProject = coordinatorWorkspaceId !== undefined
   const { agent, error: agentError, revalidate: refetchAgent } = useAgent(agentId)
   const [sharedModel, setSharedModel] = usePreference('feature.personal_assistant.model_id', { optimistic: false })
   const modelId = isUniqueModelId(sharedModel) ? sharedModel : null
-  const [projectConversationReady, setProjectConversationReady] = useState(false)
   const { data, error, refetch } = useQuery('/pa/conversation', {
-    query: isProject ? { coordinatorWorkspaceId } : undefined,
     swrOptions: {
-      revalidateOnMount: !isProject,
-      keepPreviousData: false,
-      ...(isProject && { dedupingInterval: 0, onSuccess: () => setProjectConversationReady(true) })
+      revalidateOnMount: true,
+      keepPreviousData: false
     }
   })
-  useEffect(() => {
-    if (isProject) void refetch()
-  }, [isProject, refetch])
   useDataChange('/pa/conversation', () => void refetch())
-  const { projects, error: scopeError, refresh: refreshProjects } = useProjectScopes()
-  const hasWorkspaces = !isProject && !!data?.work.some((work) => work.workspaceId)
+  const hasWorkspaces = Boolean(
+    data?.work.some((work) => work.workspaceId) || data?.entries.some((entry) => entry.workspaceId)
+  )
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces', { enabled: hasWorkspaces })
   useDataChange(hasWorkspaces ? '/agent-workspaces' : [], () => void refetchWorkspaces())
   const workspaceLabels = useMemo(() => {
-    const names = new Map(workspaces?.map(({ id, name }) => [id, { workspaceId: id, name }]))
-    for (const project of projects) names.set(project.workspaceId, project)
-    const named = [...names.values()]
+    const named = workspaces ?? []
+    const byId = new Map(named.map((workspace) => [workspace.id, workspace]))
     const labels = new Map<string, string>()
-    for (const { workspaceId } of data?.work ?? []) {
-      if (!workspaceId || labels.has(workspaceId)) continue
-      const workspace = names.get(workspaceId)
-      labels.set(workspaceId, workspace ? workspaceLabel(workspace, named) : `#${workspaceId.slice(-8)}`)
+    const register = (workspaceId?: string) => {
+      if (!workspaceId || labels.has(workspaceId)) return
+      const workspace = byId.get(workspaceId)
+      labels.set(workspaceId, workspace ? disambiguateWorkspaceLabel(workspace, named) : `#${workspaceId.slice(-8)}`)
     }
+    for (const work of data?.work ?? []) register(work.workspaceId)
+    for (const entry of data?.entries ?? []) register(entry.workspaceId)
     return labels
-  }, [data?.work, projects, workspaces])
-  const [workspaceId, setWorkspaceId] = useState<string>()
+  }, [data?.entries, data?.work, workspaces])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(Boolean(workRef))
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('work')
+  const [prevWorkRef, setPrevWorkRef] = useState(workRef)
+  if (workRef !== prevWorkRef) {
+    setPrevWorkRef(workRef)
+    if (workRef) {
+      setSidebarOpen(true)
+      setSidebarTab('work')
+    }
+  }
   const [localSelection, setSelected] = useState<WorkCardData>()
   const [clearedContinuation, setClearedContinuation] = useState<WorkCardData>()
+  const [prefill, setPrefill] = useState<{ id: number; text: string }>()
+  const prefillSeq = useRef(0)
   const router = useRouter()
   const location = useLocation({ structuralSharing: false })
   const selected = localSelection ?? (continuation !== clearedContinuation ? continuation : undefined)
-  const [workOpen, setWorkOpen] = useState(false)
   const [submissionError, setSubmissionError] = useState<{
     text: string
-    workspaceId?: string
-    blockedRevision?: number
     workRef?: string
   }>()
   const currentWork = selected && data?.work.find((work) => work.workRef === selected.workRef)
@@ -104,48 +133,78 @@ export function CoordinatorConversation({
   const [localPreview, setLocalPreview] = useState<string>()
   const previewRef = workRef ?? localPreview
   const detailWork = previewRef ? data?.work.find((work) => work.workRef === previewRef) : undefined
-  const effectiveWorkspaceId = workspaceId ?? selected?.workspaceId ?? coordinatorWorkspaceId
-  const project = projects.find((item) => item.workspaceId === effectiveWorkspaceId)
-  const message =
-    submissionError?.workspaceId === effectiveWorkspaceId &&
-    (submissionError?.blockedRevision === undefined || submissionError.blockedRevision === project?.revision) &&
-    submissionError?.workRef === selected?.workRef
-      ? submissionError?.text
-      : undefined
-  const mismatched = workspaceId !== undefined && selected && selected.workspaceId !== workspaceId
-  const unavailable =
-    ((workspaceId !== undefined || isProject) && (scopeError || !project)) || (project && project.state !== 'active')
-  const blocked = stale
-    ? t('personal_assistant.work.changed')
-    : mismatched
-      ? t('personal_assistant.project.work_scope_mismatch')
-      : project?.binding === 'needs_repair'
-        ? t('personal_assistant.project.binding_unavailable')
-        : unavailable
-          ? t('personal_assistant.project.scope_blocked')
-          : undefined
-  const canLinkWorkspaceFile = !!workspaceId && !isProject && data?.schedulingEnabled === true && !selected && !blocked
-  // The shared workspace list can still predate a newly created project.
-  const { data: linkWorkspace, refetch: refetchLinkWorkspace } = useQuery('/agent-workspaces/:workspaceId', {
-    params: { workspaceId: workspaceId ?? '' },
-    enabled: canLinkWorkspaceFile,
-    swrOptions: { keepPreviousData: false }
-  })
-  useDataChange(
-    canLinkWorkspaceFile ? ['/agent-workspaces', '/agent-workspaces/:workspaceId'] : [],
-    () => void refetchLinkWorkspace()
+  const message = submissionError?.workRef === selected?.workRef ? submissionError?.text : undefined
+  const blocked = stale ? t('personal_assistant.work.changed') : undefined
+  const approvals = usePersonalAssistantApprovals()
+  const availableWorkRefs = useMemo(
+    () => new Set((data?.work ?? []).filter((work) => work.blocker !== 'unavailable').map((work) => work.workRef)),
+    [data?.work]
   )
-  const approvals = usePersonalAssistantApprovals(coordinatorWorkspaceId)
+  const { workerApprovalsByWorkRef, timelineApprovals } = useMemo(() => {
+    const byWorkRef = new Map<string, PersonalAssistantApproval[]>()
+    const timeline: PersonalAssistantApproval[] = []
+    for (const req of approvals.pending ?? []) {
+      const ref = req.source?.workRef
+      if (req.preview.kind !== 'question' && ref !== undefined && availableWorkRefs.has(ref)) {
+        const list = byWorkRef.get(ref)
+        if (list) list.push(req)
+        else byWorkRef.set(ref, [req])
+      } else {
+        timeline.push(req)
+      }
+    }
+    return { workerApprovalsByWorkRef: byWorkRef, timelineApprovals: timeline }
+  }, [approvals.pending, availableWorkRefs])
+  const pendingApprovalWorkRefs = useMemo(() => new Set(workerApprovalsByWorkRef.keys()), [workerApprovalsByWorkRef])
+  const timelineApprovalsState = useMemo(
+    () => ({ ...approvals, pending: approvals.pending ? timelineApprovals : undefined }),
+    [approvals, timelineApprovals]
+  )
   const empty = data && !data.entries.length && !data.work.length && !approvals.pending?.length && !approvals.error
-  const preview = (ref: string) => {
-    setWorkOpen(false)
-    // Project previews and active continuations must leave the composer route intact.
-    if (onPreviewWork && !onClearContinuation) onPreviewWork(ref)
-    else setLocalPreview(ref)
-  }
-  const closePreview = () => {
+  const preview = useCallback(
+    (ref: string) => {
+      setSidebarTab('work')
+      setSidebarOpen(true)
+      // Active continuations must leave the composer route intact.
+      if (onPreviewWork && !onClearContinuation) onPreviewWork(ref)
+      else setLocalPreview(ref)
+    },
+    [onClearContinuation, onPreviewWork]
+  )
+  const autoOpenedApprovalIds = useRef(new Set<string>())
+  useEffect(() => {
+    let targetWorkRef: string | undefined
+    for (const [ref, list] of workerApprovalsByWorkRef) {
+      if (list.some((item) => !autoOpenedApprovalIds.current.has(item.approvalId))) {
+        targetWorkRef = ref
+        break
+      }
+    }
+    if (!targetWorkRef) return
+    for (const item of workerApprovalsByWorkRef.get(targetWorkRef) ?? []) {
+      autoOpenedApprovalIds.current.add(item.approvalId)
+    }
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    preview(targetWorkRef)
+    if (focused?.closest('[data-ui~="chat.composer"]')) {
+      queueMicrotask(() => {
+        if (focused.isConnected && document.activeElement !== focused) {
+          focused.focus({ preventScroll: true })
+        }
+      })
+    }
+  }, [preview, workerApprovalsByWorkRef])
+  const clearPreview = () => {
     setLocalPreview(undefined)
     if (workRef) onPreviewWork?.()
+  }
+  const closeSidebar = () => {
+    setSidebarOpen(false)
+    clearPreview()
+  }
+  const openSidebar = (tab: SidebarTab = 'work') => {
+    setSidebarTab(tab)
+    setSidebarOpen(true)
   }
   const clearContinuation = () => {
     if (continuation) {
@@ -154,21 +213,15 @@ export function CoordinatorConversation({
     }
   }
   const select = (item?: WorkCardData) => {
-    if (item && isProject && item.continuation?.coordinatorWorkspaceId !== coordinatorWorkspaceId) {
-      preview(item.workRef)
-      return
-    }
     setSelected(item)
     clearContinuation()
     setSubmissionError(undefined)
   }
   const submit: PersonalAssistantComposerProps['onSubmit'] = async (userMessageParts, options) => {
     if (continuationPending || blocked || !modelId) return false
-    const reportError = (text: string, blockedRevision?: number) =>
+    const reportError = (text: string) =>
       setSubmissionError({
         text,
-        workspaceId: effectiveWorkspaceId,
-        blockedRevision,
         workRef: selected?.workRef
       })
     setSubmissionError(undefined)
@@ -176,8 +229,6 @@ export function CoordinatorConversation({
       const result = await ipcApi.request('ai.personal_assistant.submit', {
         userMessageParts,
         ...options,
-        ...(workspaceId !== undefined && { workspaceId }),
-        ...(isProject && { coordinatorWorkspaceId }),
         ...(selected && { workRef: selected.workRef, expectedRevision: selected.revision })
       })
       if (result.mode === 'command') {
@@ -189,13 +240,6 @@ export function CoordinatorConversation({
         return result.accepted
       }
       if (result.mode === 'blocked') {
-        const scopedBlock =
-          effectiveWorkspaceId !== undefined && (result.reason === 'paused' || result.reason === 'binding-unavailable')
-        if (scopedBlock) {
-          void refreshProjects()
-          reportError(t('personal_assistant.project.scope_blocked'), project?.revision)
-          return false
-        }
         reportError(
           result.reason === 'attachment-unavailable'
             ? t('personal_assistant.file_unavailable')
@@ -217,14 +261,13 @@ export function CoordinatorConversation({
     }
   }
   if (
-    isBindingConflict(error, coordinatorWorkspaceId) ||
+    isBindingConflict(error) ||
     isDataApiResourceNotFoundError(error, 'Assistant request') ||
     isDataApiNotFoundError(agentError)
   )
     return (
       <div className="m-4">
         <BindingRecovery
-          workspaceId={coordinatorWorkspaceId}
           expectedBinding={binding}
           onReady={() => {
             void refetch()
@@ -242,87 +285,104 @@ export function CoordinatorConversation({
         }}
       />
     )
-  if (!data || !agent || (isProject && !projectConversationReady)) return <Loading />
-  const workLabel = (work: WorkCardData) => (
-    <span className="min-w-0 flex-1 text-left">
-      <span className="block truncate text-sm font-medium">
-        {work.title || t('personal_assistant.work.placeholder')}
-      </span>
-      {work.workspaceId && (
-        <span className="block truncate text-xs text-muted-foreground">{workspaceLabels.get(work.workspaceId)}</span>
-      )}
-    </span>
+  if (!data || !agent) return <Loading />
+
+  const awaitingWork = data.work.filter((work) => pendingApprovalWorkRefs.has(work.workRef))
+  const runningWork = data.work.filter(
+    (work) => work.status === 'running' && !pendingApprovalWorkRefs.has(work.workRef)
   )
-  const topBar = !isProject ? (
-    <NavbarHeader className="min-w-0 gap-2">
-      <ConversationTopBarPortalHost className="ml-0">
-        <h1 className="truncate text-sm font-medium">{t('title.personal_assistant')}</h1>
-        <ProjectScopePicker
-          projects={projects}
-          workspaceId={workspaceId}
-          onChange={(next) => {
-            setWorkspaceId(next)
-            setSubmissionError(undefined)
-          }}
-        />
-      </ConversationTopBarPortalHost>
-      <div data-navbar-right-occupant className="flex shrink-0 items-center gap-0.5">
-        <ProjectSettings
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          trigger={
-            <Button
-              variant="ghost"
-              size="icon-navbar"
-              aria-label={t('personal_assistant.project.settings')}
-              className="shrink-0 text-muted-foreground">
-              <FolderCog aria-hidden />
-            </Button>
-          }
-        />
-        {data.schedulingEnabled === true ? <PlansButton workspaceId={workspaceId} /> : null}
-        {data.work.length ? (
-          <Popover open={workOpen} onOpenChange={setWorkOpen}>
-            <PopoverTrigger asChild>
-              <Button size="sm" variant="ghost" className="text-muted-foreground">
-                <ListChecks />
-                {t('personal_assistant.work.list')}
-                <span className="tabular-nums">{data.work.length}</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="max-h-96 w-80 overflow-y-auto p-1.5">
-              {data.work.map((work) => (
-                <Button
-                  variant={work.workRef === previewRef ? 'secondary' : 'ghost'}
-                  aria-pressed={work.workRef === previewRef}
-                  key={work.workRef}
-                  className="flex h-auto w-full items-start justify-start gap-3 py-2"
-                  onClick={() => preview(work.workRef)}>
-                  {workLabel(work)}
-                  <span className="text-xs text-muted-foreground">{t(workStatusKeys[work.status])}</span>
-                </Button>
-              ))}
-            </PopoverContent>
-          </Popover>
-        ) : null}
+  const needsApprovalCount = awaitingWork.length
+  const activeSidebarTab: SidebarTab = data.schedulingEnabled === true ? sidebarTab : 'work'
+  const paAvatar = getAgentAvatarFromConfiguration(agent.configuration, agent.avatarSrc, agent.id)
+
+  const handleOpenCollapsedSidebar = () => {
+    const firstAwaiting = awaitingWork[0]?.workRef
+    if (firstAwaiting) preview(firstAwaiting)
+    else openSidebar('work')
+  }
+
+  const centerTopOverlay = (
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-center px-4 pt-3 [-webkit-app-region:no-drag]">
+      <div
+        data-pa-identity-capsule
+        className="pointer-events-auto inline-flex h-10 max-w-full items-center gap-2 rounded-full border border-border-subtle bg-background/85 pr-4 pl-1.5 shadow-xs backdrop-blur-md">
+        <span className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted/60">
+          <AgentAvatarGlyph avatar={paAvatar} size={26} className="shrink-0" />
+        </span>
+        <h1 className="truncate text-sm font-medium text-foreground">{t('title.personal_assistant')}</h1>
       </div>
-    </NavbarHeader>
-  ) : null
-  const main = empty ? (
-    <ConversationGreeting
-      avatarIcon={<BotMessageSquare aria-hidden className="size-12 text-muted-foreground" />}
-      title={t('personal_assistant.welcome')}
-    />
-  ) : (
+
+      {!sidebarOpen ? (
+        <div className="pointer-events-auto absolute top-3 right-4 flex items-center">
+          {needsApprovalCount > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-label={t('navbar.show_sidebar')}
+              onClick={handleOpenCollapsedSidebar}
+              className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs font-medium text-foreground shadow-xs backdrop-blur-md hover:bg-muted/80">
+              <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+              <span className="tabular-nums">
+                {t('personal_assistant.work.count_awaiting', { count: needsApprovalCount })}
+              </span>
+              <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            </Button>
+          ) : runningWork.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-label={t('navbar.show_sidebar')}
+              onClick={handleOpenCollapsedSidebar}
+              className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs font-medium text-foreground shadow-xs backdrop-blur-md hover:bg-muted/80">
+              <Loader2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin" />
+              <span className="tabular-nums">
+                {t('personal_assistant.work.count_running', { count: runningWork.length })}
+              </span>
+              <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            </Button>
+          ) : data.work.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-label={t('navbar.show_sidebar')}
+              onClick={handleOpenCollapsedSidebar}
+              className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs text-muted-foreground shadow-xs backdrop-blur-md hover:bg-muted/80 hover:text-foreground">
+              <span>{t('personal_assistant.work.list')}</span>
+              <span aria-hidden>·</span>
+              <span className="tabular-nums">{data.work.length}</span>
+              <PanelRight aria-hidden className="size-3.5 shrink-0" />
+            </Button>
+          ) : (
+            <Tooltip content={t('navbar.show_sidebar')} asChild>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={t('navbar.show_sidebar')}
+                onClick={handleOpenCollapsedSidebar}
+                className="size-8 rounded-full border border-border-subtle bg-background/85 text-muted-foreground shadow-xs backdrop-blur-md hover:bg-muted/80 hover:text-foreground">
+                <PanelRight aria-hidden className="size-4" />
+              </Button>
+            </Tooltip>
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+
+  const main = empty ? null : (
     <CoordinatorTimeline
       agent={agent}
       sessionId={binding.mainSessionId}
       conversation={data}
-      approvals={approvals}
+      approvals={timelineApprovalsState}
+      pendingApprovalWorkRefs={pendingApprovalWorkRefs}
       workspaceLabels={workspaceLabels}
       previewRef={previewRef}
-      artifactScope={coordinatorWorkspaceId}
-      onRefresh={!modelId || continuationPending || (isProject && blocked) ? undefined : refetch}
+      onRefresh={!modelId || continuationPending ? undefined : refetch}
       onContinue={select}
       onPreview={preview}
     />
@@ -330,12 +390,14 @@ export function CoordinatorConversation({
   const composer = (
     <>
       {empty ? (
-        <p className="mb-2 px-6 text-center text-sm text-muted-foreground">{t('personal_assistant.welcome_hint')}</p>
+        <div className="pointer-events-auto mx-auto mb-6 flex w-full max-w-2xl flex-col items-center px-6 text-center">
+          <h2 className="text-2xl font-medium tracking-tight text-foreground">{t('personal_assistant.welcome')}</h2>
+          <p className="mt-2 text-sm text-muted-foreground">{t('personal_assistant.welcome_hint')}</p>
+        </div>
       ) : null}
       <PersonalAssistantComposer
         onSubmit={submit}
         agent={agent}
-        coordinatorWorkspaceId={coordinatorWorkspaceId}
         agentId={agentId}
         sessionId={binding.mainSessionId}
         entries={data.entries}
@@ -343,10 +405,7 @@ export function CoordinatorConversation({
         onSelect={setSharedModel}
         disabled={continuationPending || !modelId || !!blocked}
         focusKey={selected ? JSON.stringify([selected.workRef, selected.revision]) : undefined}
-        workspaceId={effectiveWorkspaceId}
-        workspacePath={linkWorkspace?.path}
-        projectRevision={project?.revision}
-        canLinkWorkspaceFile={canLinkWorkspaceFile}
+        prefill={prefill}
         topContent={
           <>
             {!modelId ? (
@@ -357,27 +416,30 @@ export function CoordinatorConversation({
             {blocked || message ? (
               <div role="alert" className="mx-6 text-center text-sm text-error">
                 {blocked ?? message}
-                {!isProject && project?.binding === 'needs_repair' && (
-                  <Button
-                    size="sm"
-                    variant="link"
-                    onClick={() => openRoute('/app/projects', { workspaceId: project.workspaceId, view: 'overview' })}>
-                    {t('personal_assistant.projects.overview')}
-                  </Button>
-                )}
               </div>
             ) : null}
             {selected ? (
-              <div className="mt-2 mr-10 ml-3 flex items-center gap-2">
-                {workLabel(selected)}
+              <div className="mx-3 mt-1.5 mb-1 flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-muted/40 px-3 py-2 text-xs">
+                <div className="flex min-w-0 items-center gap-2">
+                  <CornerDownLeft aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="shrink-0 text-muted-foreground">{t('personal_assistant.work.continue')}</span>
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    {selected.title || t('personal_assistant.work.placeholder')}
+                  </span>
+                  {selected.workspaceId ? (
+                    <span className="shrink-0 text-muted-foreground">
+                      · {workspaceLabels.get(selected.workspaceId)}
+                    </span>
+                  ) : null}
+                </div>
                 <Tooltip content={t('personal_assistant.work.remove')} asChild>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground"
+                    className="size-5 shrink-0 text-muted-foreground"
                     aria-label={t('personal_assistant.work.remove')}
                     onClick={() => select()}>
-                    <X />
+                    <X className="size-3.5" />
                   </Button>
                 </Tooltip>
               </div>
@@ -385,28 +447,53 @@ export function CoordinatorConversation({
           </>
         }
       />
+      {empty ? (
+        <div className="pointer-events-auto mx-auto mt-3 flex w-full max-w-2xl flex-wrap justify-center gap-2 px-6">
+          {EMPTY_SUGGESTIONS.map((item) => (
+            <button
+              key={item.labelKey}
+              type="button"
+              onClick={() => setPrefill({ id: ++prefillSeq.current, text: t(item.promptKey) })}
+              className="rounded-full bg-muted/60 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+              {t(item.labelKey)}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </>
   )
   return (
-    <WorkDetailsPanel
-      topBar={topBar}
-      workRef={previewRef}
-      work={detailWork}
-      artifactScope={coordinatorWorkspaceId}
-      workspaceLabel={detailWork?.workspaceId ? workspaceLabels.get(detailWork.workspaceId) : undefined}
-      onContinue={
-        !isProject || detailWork?.continuation?.coordinatorWorkspaceId === coordinatorWorkspaceId
-          ? (item) => {
-              closePreview()
-              select(item)
-            }
-          : undefined
-      }
-      onClose={closePreview}>
-      <ChatLayoutModeProvider>
-        <ConversationStageCenter placement="docked" main={main} composer={composer} />
-      </ChatLayoutModeProvider>
-    </WorkDetailsPanel>
+    <>
+      <WorkDetailsPanel
+        open={sidebarOpen}
+        tab={activeSidebarTab}
+        onTabChange={setSidebarTab}
+        schedulingEnabled={data.schedulingEnabled}
+        onOpenSettings={() => setSettingsOpen(true)}
+        centerTopOverlay={centerTopOverlay}
+        works={data.work}
+        workspaceLabels={workspaceLabels}
+        pendingApprovalWorkRefs={pendingApprovalWorkRefs}
+        workRef={previewRef}
+        work={detailWork}
+        workspaceLabel={detailWork?.workspaceId ? workspaceLabels.get(detailWork.workspaceId) : undefined}
+        pendingApprovals={previewRef ? workerApprovalsByWorkRef.get(previewRef) : undefined}
+        onRespondApproval={(approvalId, approved) => approvals.respond(approvalId, approved)}
+        onPreviewWork={preview}
+        onBackToList={clearPreview}
+        onContinue={(item) => {
+          closeSidebar()
+          select(item)
+        }}
+        onClose={closeSidebar}>
+        <ChatLayoutModeProvider>
+          <div className="flex min-h-0 flex-1 flex-col [--chat-narrow-width:42rem]">
+            <ConversationStageCenter placement={empty ? 'home' : 'docked'} main={main} composer={composer} />
+          </div>
+        </ChatLayoutModeProvider>
+      </WorkDetailsPanel>
+      <AssistantSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+    </>
   )
 }
 

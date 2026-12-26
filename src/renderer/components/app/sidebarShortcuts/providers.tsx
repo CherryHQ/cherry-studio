@@ -165,7 +165,7 @@ const appProvider: SidebarShortcutProvider = {
       matchesCurrent: (currentUrl) => this.isActive!(target, { url: currentUrl }),
       matchesTab: (tabUrl) =>
         (id === 'marketplace' && isExtensionsPath(tabUrl)) ||
-        ((id === 'personal_assistant' || id === 'projects') && tabBelongsToApp(app, tabUrl))
+        (id === 'personal_assistant' && tabBelongsToApp(app, tabUrl))
     })
   },
   subscribe: (_targets, invalidate) => languageSubscription(invalidate),

@@ -517,7 +517,7 @@ it('identifies the worker awaiting shell permission and submits its decision fro
   })
 })
 
-it('previews the worker’s proposed file contents and allows the Personal Assistant to deny the tool', async () => {
+it('previews the worker’s proposed file contents behind a collapsed disclosure and allows the Personal Assistant to deny the tool', async () => {
   const user = userEvent.setup()
   const { send } = await openPage({
     approvalSource: { workTitle: 'Prepare the report', agentName: 'Report writer' },
@@ -532,8 +532,18 @@ it('previews the worker’s proposed file contents and allows the Personal Assis
   expect(panel).toHaveTextContent('Report writer')
   expect(panel).toHaveTextContent('Prepare the report')
   expect(panel).toHaveTextContent('write')
-  expect(panel).toHaveTextContent('/tmp/report.md')
-  expect(panel).toHaveTextContent('Quarterly findings')
+  expect(within(panel).getByText('report.md')).toBeVisible()
+  expect(within(panel).getByText('/tmp')).toBeVisible()
+  expect(within(panel).getByTitle('/tmp/report.md')).toBeVisible()
+  expect(within(panel).queryByText('Quarterly findings')).not.toBeInTheDocument()
+  const toggle = within(panel).getByRole('button', { name: en['personal_assistant.approval.view_content'] })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await user.click(toggle)
+  expect(within(panel).getByText('Quarterly findings')).toBeVisible()
+  expect(within(panel).getByRole('button', { name: en['personal_assistant.approval.hide_content'] })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
   await user.click(within(panel).getByRole('button', { name: 'Deny' }))
   expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
     approvalId: 'preview',
@@ -594,7 +604,7 @@ it('shows the actual read range alongside the worker tool preview', async () => 
   expect(within(panel).getByRole('row', { name: 'limit 23' })).toBeVisible()
 })
 
-it('lets the user review the actual edit arguments including replacement scope', async () => {
+it('lets the user review a collapsed edit approval and its replacement scope', async () => {
   const user = userEvent.setup()
   await openPage({
     approval: {
@@ -611,11 +621,128 @@ it('lets the user review the actual edit arguments including replacement scope',
     }
   })
   const panel = await screen.findByRole('region', { name: 'Approval required' })
-  expect(panel).toHaveTextContent('/tmp/report.md')
-  await user.click(within(panel).getByText('Tool input preview', { exact: true }))
-  expect(within(panel).getByRole('row', { name: 'oldText Draft result' })).toBeVisible()
-  expect(within(panel).getByRole('row', { name: 'newText Reviewed result' })).toBeVisible()
-  expect(within(panel).getByRole('row', { name: 'replaceAll true' })).toBeVisible()
+  expect(within(panel).getByText('report.md')).toBeVisible()
+  expect(within(panel).getByText('/tmp')).toBeVisible()
+  expect(within(panel).getByTitle('/tmp/report.md')).toBeVisible()
+  expect(within(panel).getByText('replace_all')).toBeVisible()
+  const toggle = within(panel).getByRole('button', { name: en['personal_assistant.approval.view_content'] })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await user.click(toggle)
+  expect(within(panel).getByRole('button', { name: en['personal_assistant.approval.hide_content'] })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+  expect(within(panel).getByText('/tmp/report.md')).toBeVisible()
+})
+
+it('routes linked worker tool approvals into WorkDetailsPanel without trapping manual close', async () => {
+  const user = userEvent.setup()
+  let pending: PersonalAssistantApproval[] = [
+    {
+      approvalId: 'linked-write',
+      createdAt: 600,
+      source: { workRef: 'first', workTitle: 'Weekly report', agentName: 'Writer' },
+      preview: {
+        kind: 'tool',
+        toolName: 'write',
+        input: { path: '/Users/demo/Desktop/weekly.md', content: 'Weekly summary body' },
+        canonicalTool: {
+          kind: 'write',
+          filePath: '/Users/demo/Desktop/weekly.md',
+          content: 'Weekly summary body'
+        }
+      }
+    }
+  ]
+  const { send } = await openPage({
+    work: [makeWork('first', 1)],
+    approvals: pending
+  })
+  send.mockImplementation(async (route) => {
+    if (route === 'ai.personal_assistant.approvals.list') return pending
+    if (route === 'ai.personal_assistant.approvals.respond') {
+      pending = []
+      return { ok: true }
+    }
+    throw new Error('Unexpected request ' + route)
+  })
+
+  const details = await screen.findByRole('complementary', { name: 'Weekly report' })
+  await waitFor(() => expect(details).toBeVisible())
+  expect(within(details).queryByRole('button', { name: en['common.maximize'] })).not.toBeInTheDocument()
+  const header = details.querySelector<HTMLElement>('[data-right-pane-header]')!
+  expect(within(header).getByText(en['personal_assistant.work.needs_confirmation_badge'])).toBeVisible()
+  const log = screen.getByRole('log')
+  expect(within(log).queryByRole('region', { name: en['personal_assistant.approval.title'] })).not.toBeInTheDocument()
+  expect(
+    within(details).getByRole('button', { name: en['personal_assistant.work.awaiting_confirmation'] })
+  ).toBeVisible()
+
+  const process = within(details).getByRole('region', { name: en['personal_assistant.work.process'] })
+  const inlineApproval = within(process).getByRole('region', { name: en['personal_assistant.approval.title'] })
+  expect(within(inlineApproval).getByText('weekly.md')).toBeVisible()
+  expect(within(inlineApproval).getByText('~/Desktop')).toBeVisible()
+  expect(within(inlineApproval).getByTitle('/Users/demo/Desktop/weekly.md')).toBeVisible()
+  expect(within(inlineApproval).queryByText('Weekly summary body')).not.toBeInTheDocument()
+
+  await user.click(within(inlineApproval).getByRole('button', { name: en['personal_assistant.approval.view_content'] }))
+  expect(within(inlineApproval).getByText('Weekly summary body')).toBeVisible()
+
+  // Closing the right panel manually must not immediately trap/re-open for the same approvalId.
+  await user.click(within(details).getByRole('button', { name: en['common.close_sidebar'] }))
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Weekly report' })).not.toBeInTheDocument())
+
+  // Re-opening via the WorkCard preview button restores the panel onto the inline approval.
+  const card = within(log).getByRole('article', { name: 'Weekly report' })
+  expect(within(card).getByText(en['personal_assistant.work.review_approval'])).toBeVisible()
+  await user.click(within(card).getByRole('button', { name: /^Weekly report/ }))
+  const reopened = await screen.findByRole('complementary', { name: 'Weekly report' })
+  await waitFor(() => expect(reopened).toBeVisible())
+  const reopenedApproval = within(reopened).getByRole('region', { name: en['personal_assistant.approval.title'] })
+  await user.click(within(reopenedApproval).getByRole('button', { name: en['personal_assistant.approval.accept'] }))
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'linked-write',
+    approved: true
+  })
+  await waitFor(() =>
+    expect(
+      within(reopened).queryByRole('region', { name: en['personal_assistant.approval.title'] })
+    ).not.toBeInTheDocument()
+  )
+})
+
+it('shows the centered empty-state welcome heading and suggestion pills when conversation is empty', async () => {
+  await openPage({ entries: [], work: [] })
+  expect(await screen.findByRole('heading', { name: en['personal_assistant.welcome'] })).toBeVisible()
+  expect(screen.getByRole('button', { name: en['personal_assistant.suggestion.weekly_summary.label'] })).toBeVisible()
+})
+
+it('renders a floating identity capsule and supports unified right-sidebar master-detail navigation', async () => {
+  const user = userEvent.setup()
+  await openPage({ work: [{ ...makeWork('first', 1), title: 'Weekly digest' }] })
+  const heading = await screen.findByRole('heading', { name: en['title.personal_assistant'] })
+  expect(heading.closest('[data-pa-identity-capsule]')).toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: 'Project scope' })).not.toBeInTheDocument()
+
+  const showSidebar = screen.getByRole('button', { name: en['navbar.show_sidebar'] })
+  await user.click(showSidebar)
+  const listPanel = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  await waitFor(() => expect(listPanel).toBeVisible())
+  expect(screen.queryByRole('button', { name: en['navbar.show_sidebar'] })).not.toBeInTheDocument()
+
+  await user.click(within(listPanel).getByRole('button', { name: /Weekly digest/ }))
+  const detailPanel = await screen.findByRole('complementary', { name: 'Weekly digest' })
+  expect(await within(detailPanel).findByText('#first')).toBeVisible()
+
+  await user.click(within(detailPanel).getByRole('button', { name: en['common.back'] }))
+  const backToList = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  expect(backToList).toBeVisible()
+
+  await user.click(within(backToList).getByRole('button', { name: en['common.close_sidebar'] }))
+  await waitFor(() =>
+    expect(screen.queryByRole('complementary', { name: en['personal_assistant.work.list'] })).not.toBeInTheDocument()
+  )
+  expect(screen.getByRole('button', { name: en['navbar.show_sidebar'] })).toBeVisible()
 })
 
 it('shows the worker’s MCP tool identity and original arguments', async () => {
@@ -813,9 +940,10 @@ it('copies and reads one public reply across a button with the recorded author a
     ]
   })
   const log = await screen.findByRole('log')
-  expect(log).toHaveTextContent(/Earlier coordinator.*Previous model.*Before.*Continue.*After/)
+  expect(log).toHaveTextContent(/Before.*Continue.*After/)
   const row = within(log)
-  expect(row.getByText('Earlier coordinator')).toBeVisible()
+  expect(row.queryByText('Earlier coordinator')).not.toBeInTheDocument()
+  expect(row.queryByText('Previous model')).not.toBeInTheDocument()
   expect(row.queryByText('Agent model')).not.toBeInTheDocument()
   await user.click(row.getByRole('button', { name: en['common.copy'] }))
   await waitFor(() => expect(write).toHaveBeenCalledWith('Before\n\nAfter'))

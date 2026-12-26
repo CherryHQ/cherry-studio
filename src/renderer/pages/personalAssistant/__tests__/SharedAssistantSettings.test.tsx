@@ -1,11 +1,22 @@
-import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
+import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import type { PaSettings, UpdatePaSettings } from '@shared/data/api/schemas/paSettings'
+import type { ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
+import type { DataRequest, DataResponse } from '@shared/data/api/types'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
+import PersonalAssistantPage from '../PersonalAssistantPage'
 import { usePaComposerSettings } from '../usePaComposerSettings'
 import {
   commandReply,
@@ -16,8 +27,8 @@ import {
   emitDataChange,
   missingFixture
 } from './personalAssistantTransport'
-import { alpha, startProjects } from './projectsTestFixture'
 
+vi.mock('virtua', () => import('./conversationVirtualizer'))
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
 vi.mock('@data/DataApiService', async (importActual) => {
@@ -25,6 +36,60 @@ vi.mock('@data/DataApiService', async (importActual) => {
   installPersonalAssistantTransport()
   return importActual()
 })
+
+const i18n = createInstance()
+beforeAll(async () => {
+  window.scrollTo = vi.fn()
+  HTMLElement.prototype.hasPointerCapture ??= () => false
+  HTMLElement.prototype.setPointerCapture ??= () => {}
+  HTMLElement.prototype.releasePointerCapture ??= () => {}
+  HTMLElement.prototype.scrollIntoView ??= () => {}
+  await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
+})
+
+const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+
+beforeEach(() => {
+  MockCacheUtils.resetMocks()
+  MockUsePreferenceUtils.resetMocks()
+  for (const key of [
+    'agent.input.toolbar.pinned_tools',
+    'feature.personal_assistant.reasoning_effort',
+    'chat.message.font_size',
+    'chat.input.send_message_shortcut'
+  ] as const) {
+    MockUsePreferenceUtils.setPreferenceValue(key, getDefaultValue(key))
+  }
+  MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
+  Object.defineProperties(Range.prototype, {
+    getClientRects: { configurable: true, value: () => [] },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect() }
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  dataRequest.mockReset()
+  commandRequest.mockReset()
+  for (const [key, descriptor] of [
+    ['getClientRects', rangeRects],
+    ['getBoundingClientRect', rangeBounds]
+  ] as const) {
+    if (descriptor) Object.defineProperty(Range.prototype, key, descriptor)
+    else Reflect.deleteProperty(Range.prototype, key)
+  }
+})
+
+const alpha: ProjectScope = {
+  workspaceId: 'alpha-11111111',
+  name: 'Alpha',
+  instructions: '',
+  state: 'active',
+  revision: 1,
+  binding: 'unbound',
+  managed: false
+}
 
 const skill: InstalledSkill = {
   id: 'report-skill',
@@ -43,6 +108,81 @@ const skill: InstalledSkill = {
   mirrorEnabled: false,
   createdAt: '',
   updatedAt: ''
+}
+
+async function startPersonalAssistant(
+  extraHandler: (req: DataRequest) => DataResponse | Promise<DataResponse | undefined> | undefined
+) {
+  const requests: DataRequest[] = []
+  dataRequest.mockImplementation(async (req) => {
+    requests.push(req)
+    const custom = await extraHandler(req)
+    if (custom) return custom
+    if (req.method === 'POST' && req.path === '/pa/scopes/ensure')
+      return dataReply(req.id, { agentId: 'pa-global', mainSessionId: 'global-main' })
+    if (req.method === 'GET' && req.path === '/pa/scopes') return dataReply(req.id, [alpha])
+    if (req.method === 'GET' && req.path === '/pa/conversation')
+      return dataReply(req.id, {
+        entries: [{ id: 'g1', kind: 'answer', text: 'Global fixed history', attachments: [], createdAt: 1 }],
+        work: []
+      })
+    if (req.method === 'GET' && req.path === '/agents/pa-global')
+      return dataReply(req.id, {
+        id: 'pa-global',
+        type: 'pi-durable',
+        name: 'Personal Assistant',
+        model: 'p::chat',
+        configuration: {}
+      })
+    if (req.method === 'GET' && req.path === '/providers/p')
+      return dataReply(req.id, { id: 'p', name: 'Test provider' })
+    if (req.method === 'GET' && req.path === '/models/p::chat')
+      return dataReply(req.id, {
+        id: 'p::chat',
+        modelId: 'chat',
+        name: 'Agent model',
+        providerId: 'p',
+        isEnabled: true,
+        capabilities: []
+      })
+    if (req.method === 'GET' && req.path === '/providers') return dataReply(req.id, [])
+    return missingFixture(req)
+  })
+  commandRequest.mockImplementation(async (route) => {
+    if (route === 'ai.personal_assistant.approvals.list') return commandReply([])
+    if (route === 'skill.reconcile' || route === 'ai.agent.session.commands') return commandReply(undefined)
+    throw new Error('Unexpected command ' + route)
+  })
+
+  const root = createRootRoute()
+  const paRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/app/personal-assistant',
+    component: PersonalAssistantPage,
+    validateSearch: (search: Record<string, unknown>) => ({ workRef: search.workRef as string | undefined })
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([paRoute]),
+    history: createMemoryHistory({ initialEntries: ['/app/personal-assistant'] })
+  })
+  await router.load()
+  const { Wrapper } = createSWRTestWrapper()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Wrapper>
+        <CodeStyleProvider>
+          <RouterProvider router={router} />
+        </CodeStyleProvider>
+      </Wrapper>
+    </I18nextProvider>
+  )
+  await screen.findByText('Global fixed history')
+  return {
+    user: userEvent.setup(),
+    requests,
+    sends: () =>
+      commandRequest.mock.calls.filter(([route]) => route === 'ai.personal_assistant.submit').map(([, body]) => body)
+  }
 }
 
 it('saves individual composer changes to shared settings and adopts the returned bindings', async () => {
@@ -71,9 +211,9 @@ it('saves individual composer changes to shared settings and adopts the returned
   ])
 })
 
-it('uses one coordinator settings source when a project is configured before the global PA entry', async () => {
+it('manages shared coordinator settings from Personal Assistant and syncs live updates', async () => {
   let shared: PaSettings = { mcps: ['mcp-report'], disabledTools: [], permissionMode: 'auto', skills: [skill] }
-  const page = await startProjects(`/app/projects?workspaceId=${alpha.workspaceId}&view=overview`, async (req) => {
+  const page = await startPersonalAssistant(async (req) => {
     if (req.path === '/pa/settings' && req.method === 'GET') return dataReply(req.id, shared)
     if (req.path === '/pa/settings' && req.method === 'PATCH') {
       const { skillUpdates, ...settings } = req.body as UpdatePaSettings
@@ -97,12 +237,10 @@ it('uses one coordinator settings source when a project is configured before the
       })
     return undefined
   })
-  const command = commandRequest.getMockImplementation()!
-  commandRequest.mockImplementation((route, input) =>
-    route === 'skill.reconcile' ? Promise.resolve(commandReply({})) : command(route, input)
-  )
+
   const openSharedSettings = async () => {
-    await page.user.click(await screen.findByRole('button', { name: 'Project settings' }))
+    const showSidebar = screen.queryByRole('button', { name: en['navbar.show_sidebar'] })
+    if (showSidebar) await page.user.click(showSidebar)
     await page.user.click(await screen.findByRole('button', { name: en['personal_assistant.shared_settings.title'] }))
     return screen.findByRole('dialog', { name: en['personal_assistant.shared_settings.title'] })
   }
@@ -149,27 +287,25 @@ it('uses one coordinator settings source when a project is configured before the
       }
     })
   ])
-  expect(page.ensures()).toEqual([])
   await page.user.click(within(dialog).getByRole('button', { name: 'Close' }))
-  await act(() => page.router.navigate({ to: '/app/personal-assistant', search: {} }))
-  expect(await screen.findByText('Global fixed history')).toBeVisible()
-  const globalDialog = await openSharedSettings()
-  expect(await within(globalDialog).findByRole('switch', { name: 'Report search' })).not.toBeChecked()
+
+  const reopened = await openSharedSettings()
+  expect(await within(reopened).findByRole('switch', { name: 'Report search' })).not.toBeChecked()
   expect(
-    within(globalDialog).getByRole('combobox', { name: en['library.config.agent.field.permission_mode.label'] })
+    within(reopened).getByRole('combobox', { name: en['library.config.agent.field.permission_mode.label'] })
   ).toHaveTextContent(en['agent.settings.tooling.permissionMode.default.title'])
-  await page.user.click(within(globalDialog).getByRole('tab', { name: 'Skills' }))
-  expect(await within(globalDialog).findByRole('switch', { name: 'Report template' })).not.toBeChecked()
-  await page.user.click(within(globalDialog).getByRole('tab', { name: 'Built-in tools' }))
-  expect(await within(globalDialog).findByRole('switch', { name: 'Read files' })).not.toBeChecked()
+  await page.user.click(within(reopened).getByRole('tab', { name: 'Skills' }))
+  expect(await within(reopened).findByRole('switch', { name: 'Report template' })).not.toBeChecked()
+  await page.user.click(within(reopened).getByRole('tab', { name: 'Built-in tools' }))
+  expect(await within(reopened).findByRole('switch', { name: 'Read files' })).not.toBeChecked()
   shared = { ...shared, permissionMode: 'auto', mcps: [...shared.mcps, 'mcp-report'] }
   act(() => emitDataChange({ endpoint: '/pa/settings' }))
   await waitFor(() =>
     expect(
-      within(globalDialog).getByRole('combobox', { name: en['library.config.agent.field.permission_mode.label'] })
+      within(reopened).getByRole('combobox', { name: en['library.config.agent.field.permission_mode.label'] })
     ).toHaveTextContent(en['agent.settings.tooling.permissionMode.auto.title'])
   )
-  await page.user.click(within(globalDialog).getByRole('tab', { name: 'MCP servers' }))
-  expect(await within(globalDialog).findByRole('switch', { name: 'Report search' })).toBeChecked()
+  await page.user.click(within(reopened).getByRole('tab', { name: 'MCP servers' }))
+  expect(await within(reopened).findByRole('switch', { name: 'Report search' })).toBeChecked()
   expect(page.sends()).toEqual([])
 })

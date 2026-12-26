@@ -67,7 +67,7 @@ describe('conversation entry route guards', () => {
     })
   })
 
-  it('opens a project-owned card in its own overview without forwarding the private session id', async () => {
+  it('opens a project-scoped card in Personal Assistant without forwarding the private session id', async () => {
     mocks.resolveAgentEntryDestination.mockResolvedValue({
       kind: 'work-card',
       workspaceId: 'owner',
@@ -75,8 +75,8 @@ describe('conversation entry route guards', () => {
     })
     await expect(agentBeforeLoad({ search: { sessionId: 'worker-a' } })).rejects.toMatchObject({
       options: {
-        to: '/app/projects',
-        search: { workspaceId: 'owner', view: 'overview', workRef: 'public-work' },
+        to: '/app/personal-assistant',
+        search: { workRef: 'public-work' },
         replace: true
       }
     })

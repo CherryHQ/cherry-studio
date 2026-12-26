@@ -1,7 +1,20 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@cherrystudio/ui'
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  ScrollArea,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger
+} from '@cherrystudio/ui'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { BuiltinToolsField } from '@renderer/components/resourceCatalog/dialogs/components/BuiltinToolsField'
 import { McpCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/McpCapabilityList'
@@ -200,5 +213,58 @@ export function SharedAssistantSettings({
         {t('common.save')}
       </Button>
     </div>
+  )
+}
+
+export function AssistantSettingsDialog({
+  open,
+  onOpenChange
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null)
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+
+  async function run(action: () => Promise<void>) {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      await action()
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (busyRef.current) return
+    onOpenChange(nextOpen)
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        ref={setDialogContent}
+        size="lg"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col"
+        guardDismiss={busy}
+        showCloseButton={!busy}
+        closeLabel={t('common.close')}>
+        <DialogHeader>
+          <DialogTitle>{t('personal_assistant.shared_settings.title')}</DialogTitle>
+          <DialogDescription>{t('personal_assistant.shared_settings.scope')}</DialogDescription>
+        </DialogHeader>
+        <ScrollArea
+          className="-m-1 min-h-0"
+          viewportProps={{ className: 'overscroll-contain' }}
+          contentProps={{ className: 'flex flex-col gap-4 p-1' }}>
+          <SharedAssistantSettings busy={busy} run={run} portalContainer={dialogContent} />
+        </ScrollArea>
+      </DialogContent>
+    </Dialog>
   )
 }

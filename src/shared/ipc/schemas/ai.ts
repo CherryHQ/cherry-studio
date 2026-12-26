@@ -322,7 +322,9 @@ const personalAssistantApprovalSchema = z.strictObject({
   approvalId: z.string(),
   createdAt: z.number(),
   preview: personalAssistantApprovalPreviewSchema,
-  source: z.strictObject({ workTitle: z.string(), agentName: z.string() }).optional()
+  source: z
+    .strictObject({ workRef: z.string().min(1).optional(), workTitle: z.string(), agentName: z.string() })
+    .optional()
 })
 export type PersonalAssistantApproval = z.infer<typeof personalAssistantApprovalSchema>
 

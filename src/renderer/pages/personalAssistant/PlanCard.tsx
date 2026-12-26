@@ -1,4 +1,3 @@
-import { CalendarClock } from 'lucide-react'
 import { type FormEvent, type ReactElement, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -41,6 +40,7 @@ import {
 } from '@renderer/components/ScheduledTask/scheduleForm'
 import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
+import { cn } from '@renderer/utils/style'
 import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { InputFor } from '@shared/ipc/types'
@@ -308,30 +308,52 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
       aria-describedby={instructionId}
       data-ui="personal-assistant.plan-card"
       data-plan-ref={plan.id}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id={titleId} className="min-w-0 text-sm font-medium">
-          {t(execution[plan.execution])}
-          {reference ? <span className="ml-2 font-mono text-xs text-muted-foreground">{reference}</span> : null}
-        </h3>
-        <span className="text-xs text-muted-foreground">{t(states[plan.state])}</span>
+      className={cn(
+        'flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground transition-opacity',
+        plan.state === 'paused' && 'opacity-75'
+      )}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-foreground tabular-nums">{summary}</span>
+            {plan.projectName ? (
+              <span
+                dir="auto"
+                className="inline-flex max-w-full items-center truncate rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                {plan.projectName}
+              </span>
+            ) : null}
+          </div>
+          <h3 id={titleId} className="min-w-0 text-xs text-muted-foreground">
+            {t(execution[plan.execution])}
+            {reference ? <span className="ml-1.5 font-mono text-xs text-muted-foreground">{reference}</span> : null}
+          </h3>
+        </div>
+        <span
+          className={cn(
+            'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium',
+            plan.state === 'active'
+              ? 'bg-success-subtle text-success-subtle-foreground'
+              : plan.state === 'blocked' || plan.state === 'missed'
+                ? 'bg-warning-subtle text-warning-subtle-foreground'
+                : 'bg-muted text-muted-foreground'
+          )}>
+          {t(states[plan.state])}
+        </span>
       </div>
       <ScrollArea className="max-h-40">
-        <p id={instructionId} dir="auto" className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <p
+          id={instructionId}
+          dir="auto"
+          className="text-sm leading-6 text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
           {plan.instruction}
         </p>
       </ScrollArea>
       <dl
         aria-live="polite"
-        className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm [&_dd]:break-words [&_dt]:break-words [&_dt]:text-muted-foreground">
+        className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg bg-muted/30 px-3 py-2 text-xs [&_dd]:break-words [&_dt]:break-words [&_dt]:text-muted-foreground">
         <dt>{t('personal_assistant.plan.owner.label')}</dt>
         <dd>{t(owners[plan.owner])}</dd>
-        {plan.projectName ? (
-          <>
-            <dt>{t('personal_assistant.project.scope')}</dt>
-            <dd dir="auto">{plan.projectName}</dd>
-          </>
-        ) : null}
         {plan.target ? (
           <>
             <dt>{t('personal_assistant.plan.target')}</dt>
@@ -386,7 +408,7 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
         </p>
       ) : null}
       {planActions.length ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-border-subtle pt-2.5">
           {planActions.includes('edit') ? (
             <Button
               size="sm"
@@ -737,24 +759,27 @@ function PlanEditFields({
   )
 }
 
-export function PlansButton({ workspaceId }: { workspaceId?: string }) {
+export function PlansPanel() {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const pendingRuns = useRef(new Map<string, RunRequest>())
+  const { data, error, isLoading, refetch } = useQuery('/pa/schedules', {
+    swrOptions: { revalidateOnMount: true, keepPreviousData: false, dedupingInterval: 0 }
+  })
+  const refresh = async () => {
+    await refetch().catch(() => undefined)
+  }
+  useDataChange('/pa/schedules', () => void refresh())
   return (
-    <PlanCardsDialog
-      open={open}
-      onOpenChange={setOpen}
-      workspaceId={workspaceId}
-      trigger={
-        <Button
-          variant="ghost"
-          size="icon-navbar"
-          aria-label={t('personal_assistant.plan.list')}
-          className="shrink-0 text-muted-foreground">
-          <CalendarClock aria-hidden />
-        </Button>
-      }
-    />
+    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex min-w-0 flex-col gap-3 p-3.5' }}>
+      <PlanCards
+        plans={data ?? []}
+        failed={Boolean(error)}
+        loading={isLoading || !data}
+        emptyMessage={t('personal_assistant.plan.empty')}
+        onRefresh={refresh}
+        pendingRuns={pendingRuns.current}
+      />
+    </ScrollArea>
   )
 }
 

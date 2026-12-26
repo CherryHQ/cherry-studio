@@ -34,11 +34,11 @@ export function useProjectWork(workspaceId: string | undefined, workRef: string 
   }
 }
 
-export function useWorkContinuation(continuation: WorkContinuationSearch | undefined, coordinatorWorkspaceId?: string) {
+export function useWorkContinuation(continuation: WorkContinuationSearch | undefined) {
   const { checkedWork, waiting } = useProjectWork(continuation?.workWorkspaceId, continuation?.continueWorkRef)
   const selected =
     checkedWork?.continuation &&
-    checkedWork.continuation.coordinatorWorkspaceId === coordinatorWorkspaceId &&
+    checkedWork.continuation.coordinatorWorkspaceId === undefined &&
     checkedWork.revision === continuation?.expectedRevision &&
     checkedWork.blocker !== 'unavailable'
       ? checkedWork

@@ -17,6 +17,7 @@ import type {
   WorkProcessRun
 } from '@shared/data/api/schemas/personalAssistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 
 import { WorkProcess } from '../WorkProcess'
 
@@ -48,7 +49,13 @@ const run = (parts: CherryMessagePart[], id = 'reply'): WorkProcessRun => ({
   messages: [{ id, role: 'assistant', parts }]
 })
 
-function openActivity(read: (query: WorkProcessQuery) => ProcessData | Promise<ProcessData>) {
+function openActivity(
+  read: (query: WorkProcessQuery) => ProcessData | Promise<ProcessData>,
+  options?: {
+    pendingApprovals?: readonly PersonalAssistantApproval[]
+    onRespondApproval?: (approvalId: string, approved: boolean) => Promise<boolean>
+  }
+) {
   MockDataApiUtils.resetMocks()
   vi.mocked(dataApiService.get).mockImplementation(async (path, options) => {
     if (path !== '/pa/works/root/process') throw Error('Unexpected request ' + path)
@@ -59,7 +66,12 @@ function openActivity(read: (query: WorkProcessQuery) => ProcessData | Promise<P
     <I18nextProvider i18n={i18n}>
       <Wrapper>
         <CodeStyleProvider>
-          <WorkProcess work={work} workspaceId="workspace" />
+          <WorkProcess
+            work={work}
+            workspaceId="workspace"
+            pendingApprovals={options?.pendingApprovals}
+            onRespondApproval={options?.onRespondApproval}
+          />
         </CodeStyleProvider>
       </Wrapper>
     </I18nextProvider>
@@ -276,4 +288,67 @@ it('hides cached work until access is rechecked when backing out of a still-load
   })
   expect(await screen.findByText('No activity yet.')).toBeVisible()
   expect(screen.queryByText('child result')).not.toBeInTheDocument()
+})
+
+it('keeps inline tail approvals actionable while process activity is loading and collapses write content by default', async () => {
+  const user = userEvent.setup()
+  const loading = Promise.withResolvers<ProcessData>()
+  const onRespondApproval = vi.fn().mockResolvedValue(true)
+  const approval: PersonalAssistantApproval = {
+    approvalId: 'write-step',
+    createdAt: 100,
+    source: { workRef: 'root', workTitle: 'Summary', agentName: 'Writer' },
+    preview: {
+      kind: 'tool',
+      toolName: 'write',
+      input: { path: '/Users/demo/Desktop/summary.md', content: 'Draft summary content' },
+      canonicalTool: { kind: 'write', filePath: '/Users/demo/Desktop/summary.md', content: 'Draft summary content' }
+    }
+  }
+  openActivity(() => loading.promise, { pendingApprovals: [approval], onRespondApproval })
+  expect(screen.getByText(en['common.loading'])).toBeVisible()
+  const region = screen.getByRole('region', { name: en['personal_assistant.approval.title'] })
+  expect(within(region).getByText('summary.md')).toBeVisible()
+  expect(within(region).getByText('~/Desktop')).toBeVisible()
+  expect(within(region).queryByText('Draft summary content')).not.toBeInTheDocument()
+  await user.click(within(region).getByRole('button', { name: en['personal_assistant.approval.view_content'] }))
+  expect(within(region).getByText('Draft summary content')).toBeVisible()
+  await user.click(within(region).getByRole('button', { name: en['personal_assistant.approval.accept'] }))
+  expect(onRespondApproval).toHaveBeenCalledWith('write-step', true)
+})
+
+it('hides an in-flight blocked tool step that duplicates an active inline tail approval', async () => {
+  const approval: PersonalAssistantApproval = {
+    approvalId: 'write-step',
+    createdAt: 100,
+    source: { workRef: 'root', workTitle: 'Summary', agentName: 'Writer' },
+    preview: {
+      kind: 'tool',
+      toolName: 'write',
+      input: { path: '/tmp/summary.md', content: 'Draft' },
+      canonicalTool: { kind: 'write', filePath: '/tmp/summary.md', content: 'Draft' }
+    }
+  }
+  openActivity(
+    () => ({
+      delivered: false,
+      runs: [
+        {
+          ...run([
+            {
+              type: 'dynamic-tool',
+              toolCallId: 'call-write-1',
+              toolName: 'Write',
+              state: 'input-available',
+              input: { file_path: '/tmp/summary.md', content: 'Draft' }
+            }
+          ]),
+          status: 'blocked'
+        }
+      ]
+    }),
+    { pendingApprovals: [approval], onRespondApproval: vi.fn().mockResolvedValue(true) }
+  )
+  expect(await screen.findByText('Not delivered')).toBeVisible()
+  expect(screen.getAllByText('summary.md')).toHaveLength(1)
 })

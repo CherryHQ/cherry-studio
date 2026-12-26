@@ -1,4 +1,4 @@
-import { FileSymlink, ListEnd } from 'lucide-react'
+import { FileSymlink, ListEnd, Loader2 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -70,7 +70,7 @@ function AssistantWait({ activity }: { activity?: string }) {
         if (textWidth > boxWidth + 1) setRejected(label)
         else setRejected(undefined)
       } else {
-        const available = Math.max(0, (rowRef.current?.getBoundingClientRect().width ?? 0) - 26)
+        const available = Math.max(0, (rowRef.current?.getBoundingClientRect().width ?? 0) - 36)
         if (neededWidth.current > 0 && available >= neededWidth.current) {
           setRejected(undefined)
         }
@@ -87,11 +87,12 @@ function AssistantWait({ activity }: { activity?: string }) {
   if (!visible) return null
 
   return (
-    <div ref={rowRef} className="mb-2 flex w-full items-center">
+    <div ref={rowRef} className="mb-1.5 flex w-full items-center bg-background py-0.5">
       <div
         role="status"
         aria-label={working}
-        className="inline-flex min-h-7 max-w-full items-center rounded-full border border-border bg-composer-surface px-3 py-0.5 text-[13px] leading-5 text-muted-foreground select-none">
+        className="inline-flex min-h-7 max-w-full items-center gap-1.5 rounded-full bg-background px-2 py-0.5 text-[13px] leading-5 text-muted-foreground select-none">
+        <Loader2 aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
         <span ref={limit} className="min-w-0 max-w-[14em] overflow-hidden">
           {showActivity ? (
             <span ref={phrase} dir="auto" className="inline-block whitespace-pre">
@@ -122,6 +123,7 @@ export interface PersonalAssistantComposerProps {
   workspacePath?: string
   projectRevision?: number
   canLinkWorkspaceFile?: boolean
+  prefill?: { id: number; text: string }
 }
 
 async function buildSubmitParts(text: string, attachments: ComposerAttachment[]): Promise<PersonalAssistantParts> {
@@ -149,7 +151,8 @@ function CoordinatorInput({
   canLinkWorkspaceFile,
   workspacePath,
   projectRevision,
-  workspaceId
+  workspaceId,
+  prefill
 }: PersonalAssistantComposerProps) {
   const { t } = useTranslation()
   const { model } = useModelById(modelId)
@@ -209,6 +212,14 @@ function CoordinatorInput({
     },
     [actions]
   )
+
+  const appliedPrefillId = useRef<number>(undefined)
+  useEffect(() => {
+    if (!prefill || appliedPrefillId.current === prefill.id) return
+    appliedPrefillId.current = prefill.id
+    actions.current?.replaceDraft({ text: prefill.text, tokens: [] }, { emitUpdate: true })
+    focusTarget.current?.()
+  }, [prefill])
 
   const history = useMemo(() => {
     const inputs = new Set<string>()
@@ -303,7 +314,7 @@ function CoordinatorInput({
     draftScope: JSON.stringify([workspaceId, focusKey]),
     inputLabel: t('personal_assistant.input.placeholder'),
     modelLabel: t('personal_assistant.select_model'),
-    modelScope: t('personal_assistant.model.all'),
+    modelScope: '',
     topContent,
     activity: isProcessing ? <AssistantWait activity={activeActivity} /> : null,
     effort: effort ?? 'default',

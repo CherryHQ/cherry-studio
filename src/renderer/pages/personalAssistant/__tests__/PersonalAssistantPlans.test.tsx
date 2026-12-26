@@ -10,7 +10,6 @@ import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
-import type { ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import PersonalAssistantPage from '../PersonalAssistantPage'
@@ -41,28 +40,23 @@ afterEach(() => {
 
 async function setup(schedulingEnabled?: true) {
   MockUsePreferenceUtils.resetMocks()
-  MockUsePreferenceUtils.setPreferenceValue(
+  for (const key of [
     'agent.input.toolbar.pinned_tools',
-    getDefaultValue('agent.input.toolbar.pinned_tools')
-  )
+    'feature.personal_assistant.reasoning_effort',
+    'chat.message.font_size',
+    'chat.input.send_message_shortcut'
+  ] as const) {
+    MockUsePreferenceUtils.setPreferenceValue(key, getDefaultValue(key))
+  }
   window.scrollTo = vi.fn()
   HTMLElement.prototype.hasPointerCapture ??= () => false
   HTMLElement.prototype.setPointerCapture ??= () => {}
   HTMLElement.prototype.releasePointerCapture ??= () => {}
   HTMLElement.prototype.scrollIntoView ??= () => {}
 
-  const project: ProjectScope = {
-    workspaceId: 'reports-workspace',
-    name: 'Reports',
-    instructions: '',
-    state: 'active',
-    revision: 1,
-    binding: 'unbound',
-    managed: false
-  }
   const plan: PlanCardData = {
     id: 'check-plan',
-    workspaceId: project.workspaceId,
+    workspaceId: 'reports-workspace',
     revision: 1,
     owner: 'project',
     execution: 'remind',
@@ -88,7 +82,6 @@ async function setup(schedulingEnabled?: true) {
       entries: [{ id: 'previous-input', kind: 'input', text: 'Global conversation', attachments: [], createdAt: 1 }],
       work: []
     },
-    '/pa/scopes': [project],
     '/pa/schedules': [plan]
   }
   dataRequest.mockImplementation(async (req) => {
@@ -98,6 +91,7 @@ async function setup(schedulingEnabled?: true) {
   })
   commandRequest.mockImplementation(async (route) => {
     if (route === 'ai.personal_assistant.approvals.list') return commandReply([])
+    if (route === 'ai.agent.session.commands' || route === 'skill.reconcile') return commandReply(undefined)
     throw new Error('Unexpected command ' + route)
   })
 
@@ -128,40 +122,42 @@ async function setup(schedulingEnabled?: true) {
 
   const user = userEvent.setup()
   expect(await screen.findByText('Global conversation')).toBeVisible()
-  return { user, project, reads }
+  return { user, reads }
 }
 
 it('hides plans and stops requesting updates when the profile loses scheduling access', async () => {
   const { user, reads } = await setup(true)
-  await user.click(screen.getByRole('button', { name: 'Plans' }))
-  expect(await screen.findByText('Review the Friday report')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: en['navbar.show_sidebar'] }))
+  await user.click(await screen.findByRole('button', { name: en['personal_assistant.plan.list'] }))
+  const panel = await screen.findByRole('complementary', { name: en['personal_assistant.plan.list'] })
+  expect(await within(panel).findByText('Review the Friday report')).toBeVisible()
   reads['/pa/conversation'] = { entries: [], work: [] }
   act(() => emitDataChange({ endpoint: '/pa/conversation' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plans' })).not.toBeInTheDocument())
-  expect(screen.queryByRole('button', { name: 'Plans' })).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByText('Review the Friday report')).not.toBeInTheDocument())
+  expect(screen.queryByRole('button', { name: en['personal_assistant.plan.list'] })).not.toBeInTheDocument()
   const count = dataCalls('GET').filter((req) => req.path === '/pa/schedules').length
   act(() => emitDataChange({ endpoint: '/pa/schedules', kind: 'projection' }))
   expect(dataCalls('GET').filter((req) => req.path === '/pa/schedules')).toHaveLength(count)
 })
 
 it('does not expose scheduling or request its data in an ordinary profile', async () => {
-  await setup()
-  expect(screen.queryByRole('button', { name: 'Plans' })).not.toBeInTheDocument()
+  const { user } = await setup()
+  await user.click(screen.getByRole('button', { name: en['navbar.show_sidebar'] }))
+  expect(screen.queryByRole('button', { name: en['personal_assistant.plan.list'] })).not.toBeInTheDocument()
   act(() => emitDataChange({ endpoint: '/pa/schedules', kind: 'projection' }))
   expect(dataCalls('GET').filter((req) => req.path === '/pa/schedules')).toEqual([])
 })
 
-it('opens plans from the global PA header and reads the selected project without opening its assistant', async () => {
-  const { user, project } = await setup(true)
-  await user.click(screen.getByRole('combobox', { name: 'Project scope' }))
-  await user.click(await screen.findByRole('option', { name: 'Reports' }))
+it('loads plans lazily when switching to the Plans tab in the right sidebar without opening a project assistant', async () => {
+  const { user } = await setup(true)
+  expect(screen.queryByRole('combobox', { name: 'Project scope' })).not.toBeInTheDocument()
   expect(dataCalls('GET').filter((req) => req.path === '/pa/schedules')).toEqual([])
-  await user.click(screen.getByRole('button', { name: 'Plans' }))
-  const panel = await screen.findByRole('dialog', { name: 'Plans' })
+  await user.click(screen.getByRole('button', { name: en['navbar.show_sidebar'] }))
+  expect(dataCalls('GET').filter((req) => req.path === '/pa/schedules')).toEqual([])
+  await user.click(await screen.findByRole('button', { name: en['personal_assistant.plan.list'] }))
+  const panel = await screen.findByRole('complementary', { name: en['personal_assistant.plan.list'] })
   expect(await within(panel).findByText('Review the Friday report')).toBeVisible()
-  expect(dataCalls('GET').filter((req) => req.path === '/pa/schedules')).toEqual([
-    expect.objectContaining({ params: { workspaceId: project.workspaceId } })
-  ])
+  expect(dataCalls('GET').filter((req) => req.path === '/pa/schedules')).toHaveLength(1)
   expect(dataCalls('POST')).toEqual([expect.objectContaining({ path: '/pa/scopes/ensure', body: undefined })])
   expect(commandRequest).not.toHaveBeenCalledWith('ai.pa.schedule.change', expect.anything())
 })

@@ -12,7 +12,6 @@ sources:
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/personalAssistant
   - src/renderer/routes/app/personal-assistant.tsx
-  - src/renderer/routes/app/projects.tsx
   - src/main/services/file/personalAssistantUploads.ts
 ---
 
@@ -51,12 +50,11 @@ Quick Assistant keeps submitted inputs in its temporary conversation. Home and A
 
 ## Personal Assistant
 
-The global route `/app/personal-assistant` and a project conversation under
-`/app/projects` call `POST /pa/scopes/ensure` and read `GET /pa/conversation`.
-The main window and detached windows resolve the same binding for each scope.
-Opening a project overview reads work by `workspaceId` without allocating a
-coordinator. It reads plans only when the project returned by `GET /pa/scopes`
-has `schedulingEnabled: true`.
+The global route `/app/personal-assistant` calls `POST /pa/scopes/ensure` and
+reads `GET /pa/conversation`. The main window and detached windows resolve the
+same binding. The unified right sidebar lists tasks, opens read-only work
+details, and reads `GET /pa/schedules` lazily only when `schedulingEnabled: true`
+and the user switches to the Plans tab.
 
 The desktop `workRef` is the same stable ID the coordinator sees as `work_id`.
 It opens a read-only inspector for the current assignment. The inspector
