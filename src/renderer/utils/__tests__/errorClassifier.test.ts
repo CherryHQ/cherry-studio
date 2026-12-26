@@ -63,6 +63,20 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it('routes Chinese quota JSON without a precomputed category to provider quota recovery (#23588)', () => {
+    const error = makeApiCallAttempt({
+      message: 'Forbidden',
+      statusCode: 403,
+      responseBody: JSON.stringify({ error: { type: 'new_api_error', message: '用户额度不足, 剩余额度: ＄0.000000' } })
+    })
+
+    expect(classifyError(error, 'cherryin')).toEqual({
+      category: 'quota',
+      i18nKey: 'error.diagnosis.quota',
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
   describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
     it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
       expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
@@ -628,6 +642,26 @@ describe('classifyError', () => {
       i18nKey: 'error.diagnosis.bad_request',
       navTarget: '/settings/provider?id=custom'
     })
+  })
+
+  it('explains an image aspect-ratio rejection and preserves its reported position', () => {
+    const detail =
+      "invalid params, messages[83]'s content[3] image's aspect ratio exceeds 200:1, please check your input (2013)"
+    const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+    const error = serializeError(
+      new APICallError({
+        message: 'Invalid parameters',
+        statusCode: 400,
+        url: 'https://provider.test/v1/chat/completions',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+
+    expect(classifyError(error, 'minimax')).toEqual(expected)
+    expect(error.message).toContain("messages[83]'s content[3]")
+    expect(classifyError(makeError({ message: `API Error: 400 (${detail})` }))).toEqual(expected)
+    expect(classifyError(makeError({ message: detail, statusCode: 429 })).category).toBe('rate_limit')
   })
 
   it('routes DeepSeek Harness route ownership errors to local configuration from a marked response stream', () => {
