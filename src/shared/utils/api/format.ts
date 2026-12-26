@@ -246,3 +246,34 @@ export function formatOllamaApiHost(host: string): string {
     ?.replace(/\/chat$/, '')
   return formatApiHost(normalizedHost + '/api', false)
 }
+
+const SUPPORTED_ROUTED_ENDPOINTS = [
+  'chat/completions',
+  'responses',
+  'messages',
+  'generateContent',
+  'streamGenerateContent',
+  'images/generations',
+  'images/edits',
+  'predict'
+] as const
+
+/**
+ * Splits a `#`-terminated full endpoint URL into its SDK `baseURL` and matched
+ * endpoint suffix so downstream SDKs and previews do not append the path twice.
+ * Without a trailing `#`, strips trailing slashes and leaves `endpoint` empty.
+ */
+export function routeToEndpoint(apiHost: string): { baseURL: string; endpoint: string } {
+  const trimmedHost = (apiHost || '').trim()
+  if (!trimmedHost.endsWith('#')) {
+    return { baseURL: trimmedHost.replace(/\/+$/, ''), endpoint: '' }
+  }
+  const host = trimmedHost.slice(0, -1).replace(/\/+$/, '')
+  const endpointMatch = SUPPORTED_ROUTED_ENDPOINTS.find((ep) => host.endsWith(`/${ep}`) || host.endsWith(`:${ep}`))
+  if (!endpointMatch) {
+    return { baseURL: host, endpoint: '' }
+  }
+  const baseSegment = host.slice(0, host.length - endpointMatch.length)
+  const baseURL = baseSegment.replace(/\/+$/, '').replace(/:$/, '')
+  return { baseURL, endpoint: endpointMatch }
+}

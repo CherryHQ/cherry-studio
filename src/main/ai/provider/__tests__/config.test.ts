@@ -3202,4 +3202,94 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect((config.providerSettings as Record<string, unknown>).baseURL).toBe(expected)
     })
   })
+
+  describe('Trailing-# full endpoint URLs (#30331)', () => {
+    it.each([
+      {
+        label: 'DeepSeek full chat/completions endpoint with /v1',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/v1/chat/completions#',
+        expectedBaseURL: 'https://api.deepseek.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'DeepSeek full chat/completions endpoint without /v1',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/chat/completions#',
+        expectedBaseURL: 'https://api.deepseek.com',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'DeepSeek full chat/completions endpoint with trailing slash and space',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/v1/chat/completions/# ',
+        expectedBaseURL: 'https://api.deepseek.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'OpenAI Responses full endpoint',
+        providerId: 'openai',
+        adapterFamily: 'openai' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        baseUrl: 'https://api.openai.com/v1/responses#',
+        expectedBaseURL: 'https://api.openai.com/v1',
+        expectedEndpoint: 'responses'
+      },
+      {
+        label: 'Anthropic Messages full endpoint',
+        providerId: 'anthropic',
+        adapterFamily: 'anthropic' as const,
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        baseUrl: 'https://api.anthropic.com/v1/messages#',
+        expectedBaseURL: 'https://api.anthropic.com/v1',
+        expectedEndpoint: 'messages'
+      },
+      {
+        label: 'NewAPI full chat/completions endpoint',
+        providerId: 'my-newapi',
+        adapterFamily: 'newapi' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.newapi.com/v1/chat/completions#',
+        expectedBaseURL: 'https://api.newapi.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'AiHubMix full chat/completions endpoint',
+        providerId: 'aihubmix',
+        adapterFamily: 'aihubmix' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://aihubmix.com/v1/chat/completions#',
+        expectedBaseURL: 'https://aihubmix.com/v1',
+        expectedEndpoint: 'chat/completions'
+      }
+    ])(
+      'strips duplicated endpoint suffix for $label',
+      async ({ providerId, adapterFamily, endpointType, baseUrl, expectedBaseURL, expectedEndpoint }) => {
+        const provider = makeProvider({
+          id: providerId,
+          presetProviderId: providerId === 'my-newapi' ? undefined : providerId,
+          defaultChatEndpoint: endpointType,
+          endpointConfigs: {
+            [endpointType]: { baseUrl, adapterFamily }
+          }
+        })
+        const model = makeModel({ providerId, endpointTypes: [endpointType] })
+
+        const config = await providerToAiSdkConfig(provider, model)
+        const settings = config.providerSettings as Record<string, unknown>
+
+        expect(settings.baseURL).toBe(expectedBaseURL)
+        expect(config.endpoint).toBe(expectedEndpoint)
+        if (providerId === 'aihubmix') {
+          expect((settings.endpointBaseURLs as Record<string, string>)[endpointType]).toBe(expectedBaseURL)
+        }
+      }
+    )
+  })
 })

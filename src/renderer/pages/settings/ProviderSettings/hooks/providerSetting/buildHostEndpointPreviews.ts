@@ -9,6 +9,7 @@ import type { AuthConfig, Provider } from '@shared/data/types/provider'
 import {
   formatApiHost as formatSharedApiHost,
   formatOllamaApiHost,
+  routeToEndpoint,
   withoutTrailingApiVersion,
   withoutTrailingSlash
 } from '@shared/utils/api'
@@ -52,7 +53,9 @@ export function buildHostEndpointPreviews(params: {
   const { provider, authConfig, primaryEndpoint, apiHost, anthropicApiHost, providerAnthropicHost } = params
   // Trim before the `#` check: production sees the saved (trimmed) host via
   // `routeToEndpoint`, so `https://host# ` must still opt out of versioning.
-  const appendVersion = !isWithTrailingSharp(trim(apiHost))
+  const primaryRawHost = primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? anthropicApiHost || apiHost : apiHost
+  const hasPrimaryTrailingSharp = isWithTrailingSharp(trim(primaryRawHost))
+  const appendVersion = !hasPrimaryTrailingSharp
   const adapterFamily = primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily : undefined
   const isNewApiAdapter = adapterFamily === 'newapi'
   // Production resolves the AI SDK provider from `adapterFamily`
@@ -145,10 +148,15 @@ export function buildHostEndpointPreviews(params: {
     formattedHost = formatApiHost(apiHost, appendVersion)
   }
 
-  // Production strips every trailing slash (`routeToEndpoint`) before the
-  // SDK appends its path, while `formatApiHost` removes only one — collapse
-  // repeats here so `…/v1//` previews as production requests it.
-  formattedHost = formattedHost.replace(/\/+$/, '')
+  // Production strips every trailing slash and splits `#`-terminated full
+  // endpoint URLs (`routeToEndpoint`) before the SDK appends its path, so
+  // repeated slashes and `#` full endpoints preview identically to production.
+  const normalizedFormattedHost = formattedHost.replace(/\/+$/, '')
+  const routedPrimary =
+    hasPrimaryTrailingSharp && normalizedFormattedHost
+      ? routeToEndpoint(`${normalizedFormattedHost}#`)
+      : { baseURL: normalizedFormattedHost, endpoint: '' }
+  formattedHost = routedPrimary.baseURL
 
   const hostPreview = (() => {
     if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
@@ -173,8 +181,12 @@ export function buildHostEndpointPreviews(params: {
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) return `${formattedHost}/chat/completions`
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
     if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return `${formattedHost}/messages`
-    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+      if (routedPrimary.endpoint === 'generateContent' || routedPrimary.endpoint === 'streamGenerateContent') {
+        return normalizedFormattedHost
+      }
       return `${formattedHost}/models/{model}:generateContent`
+    }
 
     return formattedHost
   })()
@@ -182,10 +194,15 @@ export function buildHostEndpointPreviews(params: {
   const previewAnthropicHost = [anthropicApiHost, providerAnthropicHost].find(
     (host) => host.trim() && validateApiHost(host)
   )
-  const anthropicHostPreview =
-    previewAnthropicHost && !isManagedCherryCloudModel(provider.id)
-      ? `${formatApiHost(previewAnthropicHost).replace(/\/+$/, '')}/messages`
-      : ''
+  const anthropicHostPreview = (() => {
+    if (!previewAnthropicHost || isManagedCherryCloudModel(provider.id)) return ''
+    const formattedAnthropicHost = formatApiHost(previewAnthropicHost).replace(/\/+$/, '')
+    const anthropicBaseUrl =
+      isWithTrailingSharp(trim(previewAnthropicHost)) && formattedAnthropicHost
+        ? routeToEndpoint(`${formattedAnthropicHost}#`).baseURL
+        : formattedAnthropicHost
+    return `${anthropicBaseUrl}/messages`
+  })()
 
   return {
     hostPreview,

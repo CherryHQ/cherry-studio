@@ -157,6 +157,23 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
   return formatApiHost(baseURL, appendApiVersion)
 }
 
+/**
+ * Formats a configured host while preserving the trailing `#` marker through to
+ * `routeToEndpoint`, so full endpoint URLs like `.../v1/chat/completions#` split
+ * into `{ baseURL: '.../v1', endpoint: 'chat/completions' }` instead of getting
+ * their endpoint segment concatenated a second time by the SDK.
+ */
+function resolveRoutedBaseUrl(
+  baseUrl: string,
+  provider: Provider,
+  endpointType?: EndpointType
+): { baseURL: string; endpoint: string } {
+  const trimmedBaseUrl = (baseUrl || '').trim()
+  const hasTrailingSharp = isWithTrailingSharp(trimmedBaseUrl)
+  const formattedBaseUrl = formatBaseURL(trimmedBaseUrl, provider, endpointType)
+  return routeToEndpoint(hasTrailingSharp && formattedBaseUrl ? `${formattedBaseUrl}#` : formattedBaseUrl)
+}
+
 /** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
 const IMAGE_EXTENSION_PRESETS = [
   SystemProviderIds.modelscope,
@@ -251,8 +268,7 @@ export async function resolveProviderAiSdkConfig(
 
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
-  const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
-  const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
+  const { baseURL, endpoint } = resolveRoutedBaseUrl(baseUrl, provider, endpointType)
   const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
   const ctx: BuilderContext = {
@@ -1085,8 +1101,9 @@ function buildOpenResponsesConfig(ctx: BuilderContext): ProviderConfig<'open-res
 function buildEndpointBaseURLs(provider: Provider): Partial<Record<EndpointType, string>> {
   const entries = Object.entries(provider.endpointConfigs ?? {}).flatMap(([endpointType, config]) => {
     if (!config?.baseUrl) return []
-    const formatted = formatBaseURL(config.baseUrl, provider, endpointType as EndpointType)
-    return [[endpointType, routeToEndpoint(formatted).baseURL] as const]
+    return [
+      [endpointType, resolveRoutedBaseUrl(config.baseUrl, provider, endpointType as EndpointType).baseURL] as const
+    ]
   })
   return Object.fromEntries(entries)
 }
@@ -1155,7 +1172,7 @@ function buildNewApiConfig(ctx: BuilderContext): ProviderConfig<'newapi'> {
     rawBaseURL = ctx.baseConfig.baseURL
   }
 
-  const baseURL = isWithTrailingSharp(ctx.resolvedBaseUrl)
+  const baseURL = isWithTrailingSharp(ctx.resolvedBaseUrl.trim())
     ? ctx.baseConfig.baseURL
     : formatNewApiBaseURL(rawBaseURL, endpointType)
 
