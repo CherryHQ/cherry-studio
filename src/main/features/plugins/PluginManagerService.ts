@@ -143,6 +143,83 @@ function normalizeIdentityUrl(rawUrl?: string | null): string | undefined {
   }
 }
 
+interface PostSwapTreeFile {
+  readonly relPath: string
+  readonly fullPath: string
+  readonly mode: number
+  readonly size: number
+}
+
+function canonicalPostSwapTreeKey(relPath: string): string {
+  const segments = relPath.split('/')
+  const last = segments[segments.length - 1]
+  if (last && last.toLowerCase() === 'skill.md') {
+    segments[segments.length - 1] = 'SKILL.md'
+  }
+  return segments.join('/')
+}
+
+async function collectPostSwapTreeFiles(rootDir: string): Promise<Map<string, PostSwapTreeFile>> {
+  const files = new Map<string, PostSwapTreeFile>()
+  const walk = async (dir: string, relDir: string): Promise<void> => {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
+      const fullPath = path.join(dir, entry.name)
+      const stats = await fs.promises.lstat(fullPath)
+      if (stats.isSymbolicLink()) continue
+      if (stats.isDirectory()) {
+        await walk(fullPath, relPath)
+      } else if (stats.isFile()) {
+        files.set(canonicalPostSwapTreeKey(relPath), { relPath, fullPath, mode: stats.mode, size: stats.size })
+      }
+    }
+  }
+  await walk(rootDir, '')
+  return files
+}
+
+async function postSwapFilesMatch(a: PostSwapTreeFile, b: PostSwapTreeFile): Promise<boolean> {
+  if (a.size !== b.size || (a.mode & 0o111) !== (b.mode & 0o111)) return false
+  const [aContent, bContent] = await Promise.all([fs.promises.readFile(a.fullPath), fs.promises.readFile(b.fullPath)])
+  return aContent.equals(bContent)
+}
+
+/**
+ * Preserve external edits saved into a just-published package tree when the commit is
+ * rolled back. Files in the swapped tree that differ from the staged package (or that
+ * the staged package lacks, or whose staged counterpart was deleted) are post-swap
+ * edits: merging them into the quarantined backup restores them at the installed
+ * path instead of deleting them with the rejected replacement. Identical files —
+ * the unpublished-version bytes themselves — are never merged.
+ */
+async function preservePostSwapEdits(swappedDir: string, stagedDir: string, backupDir: string): Promise<void> {
+  const [swappedFiles, stagedFiles, backupFiles] = await Promise.all([
+    collectPostSwapTreeFiles(swappedDir),
+    collectPostSwapTreeFiles(stagedDir),
+    collectPostSwapTreeFiles(backupDir)
+  ])
+  for (const [key, entry] of swappedFiles) {
+    const stagedEntry = stagedFiles.get(key)
+    if (stagedEntry && (await postSwapFilesMatch(entry, stagedEntry))) continue
+    const backupEntry = backupFiles.get(key)
+    const destRelPath = backupEntry ? backupEntry.relPath : entry.relPath
+    const destPath = path.join(backupDir, ...destRelPath.split('/'))
+    await fs.promises.mkdir(path.dirname(destPath), { recursive: true })
+    await fs.promises.copyFile(entry.fullPath, destPath)
+    await fs.promises.chmod(destPath, entry.mode).catch(() => undefined)
+  }
+  for (const key of stagedFiles.keys()) {
+    if (swappedFiles.has(key)) continue
+    const backupEntry = backupFiles.get(key)
+    if (backupEntry) {
+      await fs.promises
+        .rm(path.join(backupDir, ...backupEntry.relPath.split('/')), { force: true })
+        .catch(() => undefined)
+    }
+  }
+}
+
 function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefined {
   const trimmed = sourceUrl?.trim()
   if (!trimmed) return undefined
@@ -770,7 +847,9 @@ export class PluginManagerService extends BaseService {
      * any DB commit) inside the plugin commit lock. Throwing aborts the commit and
      * restores the previous package, so an external edit that landed after
      * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
-     * being deleted with the backup.
+     * being deleted with the backup. Edits saved into the published replacement while
+     * this guard runs are likewise preserved: rollback merges files that diverge
+     * from the staged package into the backup before restoring it.
      */
     readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
@@ -837,7 +916,9 @@ export class PluginManagerService extends BaseService {
      * any DB commit) inside the plugin commit lock. Throwing aborts the commit and
      * restores the previous package, so an external edit that landed after
      * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
-     * being deleted with the backup.
+     * being deleted with the backup. Edits saved into the published replacement while
+     * this guard runs are likewise preserved: rollback merges files that diverge
+     * from the staged package into the backup before restoring it.
      */
     readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
@@ -1030,6 +1111,20 @@ export class PluginManagerService extends BaseService {
         this.metadataCache.delete(pluginId)
         await fs.promises.rm(tmpDest, { recursive: true, force: true }).catch(() => {})
         if (swapped) {
+          // Preserve post-swap external edits (saved into the published replacement
+          // while guards, parsing or projection ran) by merging them into the
+          // quarantined backup before deleting the rejected tree, so rollback
+          // restores them at the installed path instead of erasing them.
+          if (hasBackup) {
+            await preservePostSwapEdits(finalPackageDir, params.fetched.packageRoot, backupDir).catch(
+              (preserveError) => {
+                logger.warn('Failed to preserve post-swap edits during plugin rollback', {
+                  pluginId,
+                  error: preserveError
+                })
+              }
+            )
+          }
           await fs.promises.rm(finalPackageDir, { recursive: true, force: true }).catch(() => {})
         }
         if (hasBackup && !(await this.pathExists(finalPackageDir))) {

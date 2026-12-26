@@ -7,6 +7,8 @@ export interface PluginSkillProjectionOverride {
   readonly namespace?: string | null
   readonly existingSkillId?: string | null
   readonly matchByProvenance?: boolean
+  /** Checked digest of the staged tree; persisted as the baseline instead of hashing the live installed tree. */
+  readonly expectedContentHash?: string
 }
 
 export async function preparePluginSkillsProjection(
@@ -29,7 +31,10 @@ export async function preparePluginSkillsProjection(
         sourceUrl: override && override.sourceUrl !== undefined ? override.sourceUrl : sourceUrl,
         ...(override && override.namespace !== undefined ? { namespace: override.namespace } : {}),
         ...(override && override.existingSkillId !== undefined ? { existingSkillId: override.existingSkillId } : {}),
-        ...(override?.matchByProvenance ? { matchByProvenance: true } : {})
+        ...(override?.matchByProvenance ? { matchByProvenance: true } : {}),
+        ...(override && override.expectedContentHash !== undefined
+          ? { expectedContentHash: override.expectedContentHash }
+          : {})
       }
     }),
     enabled,

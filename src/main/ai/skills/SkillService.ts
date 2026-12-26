@@ -291,6 +291,13 @@ export class SkillService {
       readonly namespace?: string | null
       readonly existingSkillId?: string | null
       readonly matchByProvenance?: boolean
+      /**
+       * Persist this checked digest as the baseline instead of hashing the live
+       * installed tree, so an external save landing after publication (but before
+       * this projection) cannot be adopted as the baseline and made invisible.
+       * The caller must have verified it against the staged package tree.
+       */
+      readonly expectedContentHash?: string
     }>,
     enabled: boolean,
     options?: { readonly deferRollbackMirrorRelink?: boolean }
@@ -411,7 +418,7 @@ export class SkillService {
 
         await this.normalizeSkillMdCasing(skill.sourceDir)
         const metadata = await parseSkillMetadata(skill.sourceDir, skill.folderName, 'skills')
-        const contentHash = await this.installer.computeContentHash(skill.sourceDir)
+        const contentHash = skill.expectedContentHash ?? (await this.installer.computeContentHash(skill.sourceDir))
 
         plan.push({ skill, componentKey, normalizedRelativeDir, existing, destFolderName, metadata, contentHash })
       }

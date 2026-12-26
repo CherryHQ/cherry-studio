@@ -329,32 +329,18 @@ async function inspectionHasLocalChanges(
 }
 
 /**
- * Pin the persisted baseline after a plugin-backed publication to the hash of the
- * bytes that were checked and installed (`expectedContentHash`), never to a digest
- * recomputed from whatever is on disk after publication. Projection already persists
- * that digest for a clean install; an external save landing after projection computed
- * its digest (during plugin finalization or afterwards) must surface as a local
- * change on the next Check, not be adopted as the new baseline — adopting the
- * on-disk digest would make that edit invisible and let a later Apply discard it
- * without overwrite consent. The snapshot/staged/install hashes agree for a clean
- * install (`.git` and symlinks are stripped and excluded from the hash, descriptor
- * casing is canonicalized, and copies preserve exec bits), so pinning the expected
- * hash is a no-op in the clean case and corrective only when a post-publication
- * edit raced the projection digest.
+ * Verify a staged package tree hashes to the checked snapshot digest before it is
+ * published with that digest as its expected projection baseline. The staged tree is
+ * a sanitized copy of the snapshot (`.git`, symlinks and special files stripped,
+ * all excluded from the content hash; descriptor casing already canonicalized and
+ * exec bits preserved by the copy), so the hashes must agree exactly — a mismatch
+ * means the staged bytes are not the checked bytes and publication must abort
+ * instead of persisting a baseline that does not describe the installed tree.
  */
-async function pinPublishedBaseline(skillId: string, expectedContentHash: string): Promise<void> {
-  try {
-    await skillService.runSkillMutationExclusive(async () => {
-      const row = agentGlobalSkillService.getById(skillId)
-      if (row && row.contentHash !== expectedContentHash) {
-        agentGlobalSkillService.update(skillId, { contentHash: expectedContentHash })
-      }
-    })
-  } catch (error) {
-    logger.warn('Failed to pin published skill baseline to the installed digest', {
-      skillId,
-      error: error instanceof Error ? error.message : String(error)
-    })
+async function assertStagedTreeMatchesExpectedHash(packageRoot: string, expectedContentHash: string): Promise<void> {
+  const stagedHash = await systemSkillInstaller.computeContentHash(packageRoot)
+  if (stagedHash !== expectedContentHash) {
+    throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
   }
 }
 
@@ -748,13 +734,17 @@ async function resyncSystemSkill(
     const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `system-resync-${randomUUID()}`)
     try {
       const packageRoot = await stageSingleSkillTree(snapshot.snapshotDir, stagingRoot)
+      await assertStagedTreeMatchesExpectedHash(packageRoot, contentHash)
       const pluginId = skill.sourcePluginId
       const sourceUrl = pathToFileURL(canonicalPath).href
       const namespace = skill.namespace ?? null
       const overrides = new Map<string, PluginSkillProjectionOverride>([
         [
           skill.sourcePluginSkillPath ?? '.',
-          { sourceUrl, namespace, existingSkillId: skill.id, matchByProvenance: true }
+          // Persist the checked snapshot digest as the baseline in the projection
+          // transaction itself: no post-publication corrective write exists whose
+          // failure could leave a post-publication edit adopted as the baseline.
+          { sourceUrl, namespace, existingSkillId: skill.id, matchByProvenance: true, expectedContentHash: contentHash }
         ]
       ])
       const { projectedSkills } = await manager.installStagedDirectoryDirect({
@@ -781,11 +771,6 @@ async function resyncSystemSkill(
       if (!updated) {
         throw new Error(`Plugin "${pluginId}" did not project re-synced system skill: ${skill.folderName}`)
       }
-      // Pin the baseline to the snapshot digest of the bytes just installed. Never
-      // adopt a digest recomputed from the on-disk tree here: an edit saved after
-      // projection computed its digest would become the baseline and disappear from
-      // the next Check's local-change detection.
-      await pinPublishedBaseline(updated.id, contentHash)
       return agentGlobalSkillService.getById(updated.id) ?? updated
     } finally {
       await safeRemoveDirectory(stagingRoot)
@@ -1562,10 +1547,13 @@ async function applySystemFileSkillUpdate(
     const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `system-update-${randomUUID()}`)
     try {
       const packageRoot = await stageSingleSkillTree(fetched.snapshotDir, stagingRoot)
-      // No post-staging re-validation pass here: it repeated the early locked check
-      // without adding a guarantee the final guards (inside the plugin commit lock,
-      // immediately before and immediately after the swap) do not already provide.
-      // An editor save during staging is caught by those stable guards instead.
+      await assertStagedTreeMatchesExpectedHash(packageRoot, remoteHash)
+      // No post-staging managed-tree re-validation pass here: it repeated the early
+      // locked check without adding a guarantee the final guards (inside the plugin
+      // commit lock, immediately before and immediately after the swap) do not
+      // already provide. An editor save during staging is caught by those stable
+      // guards instead. The staged-tree hash check above only proves the checked
+      // snapshot digest describes the bytes about to be published as the baseline.
       const overrides = new Map<string, PluginSkillProjectionOverride>([
         [
           validated.sourcePluginSkillPath,
@@ -1573,7 +1561,11 @@ async function applySystemFileSkillUpdate(
             sourceUrl: fetched.sourceUrl,
             namespace: validated.namespace,
             existingSkillId: validated.skillId,
-            matchByProvenance: true
+            matchByProvenance: true,
+            // Persist the checked snapshot digest as the baseline in the projection
+            // transaction itself: no post-publication corrective write exists whose
+            // failure could leave a post-publication edit adopted as the baseline.
+            expectedContentHash: remoteHash
           }
         ]
       ])
@@ -1695,12 +1687,6 @@ async function applySystemFileSkillUpdate(
           `Plugin "${validated.sourcePluginId}" did not project updated system skill: ${validated.folderName}`
         )
       }
-      // Pin the baseline to the checked snapshot digest of the bytes just installed.
-      // Never adopt a digest recomputed from the on-disk tree here: an edit saved
-      // after projection computed its digest (during plugin finalization or after)
-      // would become the baseline and disappear from local-change detection, letting
-      // a later Apply discard it without overwrite consent.
-      await pinPublishedBaseline(updated.id, remoteHash)
       const applied = agentGlobalSkillService.getById(updated.id)
       if (!applied) throw new Error(`Skill disappeared after remote update: ${options.skillId}`)
       return applied

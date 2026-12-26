@@ -850,6 +850,119 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         installSpy.mockRestore()
       }
     })
+
+    it('preserves a second external save made into the published replacement when rollback restores the backup', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'rollback-preserve-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Rollback Preserve Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'other.sh'), 'echo other-v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // First save lands in the quarantined backup (detected by the after-swap
+      // guard); a second save lands in the already-published replacement while
+      // that guard runs. Rollback must merge the second save into the restored
+      // backup instead of deleting it with the rejected replacement tree.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        const originalBeforeGuard = options.beforeSwapGuard
+        const originalAfterGuard = options.afterSwapGuard
+        return originalInstall({
+          ...options,
+          beforeSwapGuard: async () => {
+            await originalBeforeGuard?.()
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo first-edit\n')
+          },
+          afterSwapGuard: async (backupDir) => {
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'other.sh'), 'echo second-edit\n')
+            await originalAfterGuard?.(backupDir)
+          }
+        })
+      })
+      try {
+        await expect(
+          applyLegacySkillRemoteUpdate({
+            skillId: installed.id,
+            revision: check.revision,
+            overwriteLocalChanges: false
+          })
+        ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo first-edit\n'
+        )
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'other.sh'), 'utf-8')).resolves.toBe(
+          'echo second-edit\n'
+        )
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(installed.contentHash)
+      } finally {
+        installSpy.mockRestore()
+      }
+    })
+
+    it('does not adopt a pre-projection edit as the baseline even when a corrective baseline write would fail', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'projection-race-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Projection Race Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const expectedBaseline = await new SkillInstaller().computeContentHash(codexSkill)
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // Save an edit into the published replacement after the swap (after-swap
+      // guard point) but before projection hashes the installed tree, and make
+      // any corrective `update` write fail. The checked digest must already be
+      // the persisted baseline — no corrective write may be needed — so the edit
+      // stays visible as a local change instead of becoming the baseline.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        const originalAfterGuard = options.afterSwapGuard
+        return originalInstall({
+          ...options,
+          afterSwapGuard: async (backupDir) => {
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo projection-race\n')
+            await originalAfterGuard?.(backupDir)
+          }
+        })
+      })
+      const updateSpy = vi.spyOn(agentGlobalSkillService, 'update').mockImplementation(() => {
+        throw new Error('simulated corrective baseline write failure')
+      })
+      try {
+        const updated = await applyLegacySkillRemoteUpdate({
+          skillId: installed.id,
+          revision: check.revision,
+          overwriteLocalChanges: false
+        })
+        expect(updated.id).toBe(installed.id)
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo projection-race\n'
+        )
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(expectedBaseline)
+        const recheck = await checkLegacySkillRemoteUpdate(installed.id)
+        expect(recheck).toMatchObject({ state: 'up_to_date', localChanges: true })
+      } finally {
+        updateSpy.mockRestore()
+        installSpy.mockRestore()
+      }
+    })
   })
 
   describe('CherryIN marketplace and subscription distribution', () => {

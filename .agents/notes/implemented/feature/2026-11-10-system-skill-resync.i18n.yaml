@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-10-system-skill-resync.md
-2026-11-10-system-skill-resync.md: 3384e91923dc05f1d99388a5d5108e0c77385f0b
-2026-11-10-system-skill-resync.zh.md: ba6666d278443fbe709e9d820cb0288575c5d0a9
+2026-11-10-system-skill-resync.md: 5b77e3cdc84fc6455c1082f3bbc3ae2e2a44ee54
+2026-11-10-system-skill-resync.zh.md: f337e90ca884e616cfa0eafd828c02ba0129ddb9
