@@ -147,22 +147,26 @@ const items: ModelSelectorModelItem[] = Array.from({ length: 50 }, (_, index) =>
 })
 const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo')
 
+let viewportHeight: number
+
 beforeEach(() => {
+  viewportHeight = 200
   vi.useFakeTimers({ shouldAdvanceTime: true })
   MockCacheUtils.resetMocks()
   // Supply browser geometry while retaining the real portal and virtualizer lifecycles.
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.hasAttribute('data-index') ? 36 : 200
+    return this.hasAttribute('data-index') ? 36 : viewportHeight
   })
   const getRect = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 400, 200) : getRect.call(this)
+    return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 400, viewportHeight) : getRect.call(this)
   })
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewportHeight)
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2200)
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
     configurable: true,
     value: function (this: HTMLElement, options: ScrollToOptions) {
+      if (this.scrollTop === (options.top ?? 0)) return
       this.scrollTop = options.top ?? 0
       fireEvent.scroll(this)
     }
@@ -532,4 +536,335 @@ it('marks only one option aria-selected in single-select mode when the selected 
     expect(optionsDuringSearch).toHaveLength(1)
     expect(optionsDuringSearch[0]).toBe(screen.getByTestId('model-selector-item-openai::model-0'))
   })
+})
+
+it('accepts immediate hover after ArrowDown stays within the viewport', async () => {
+  const { activeOption, enter, onSelect, viewport } = await openHoveredList()
+  fireEvent.keyDown(window, { key: 'ArrowDown' })
+  await act(() => vi.advanceTimersByTimeAsync(20))
+  expect(viewport.scrollTop).toBe(0)
+  expect(activeOption()).toHaveTextContent(/Model 2$/)
+  const target = screen.getByText('Model 3')
+  const point = { clientX: 80, clientY: 126 }
+  fireEvent(target, new MouseEvent('pointermove', { bubbles: true, ...point }))
+  fireEvent.mouseEnter(target, point)
+  expect(activeOption()).toHaveTextContent(/Model 3$/)
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[3].model)
+})
+
+async function revealClippedModel() {
+  viewportHeight = 348
+  const list = await openHoveredList()
+  const { activeOption, enter, hitTest, onSelect, scrollAway, viewport } = list
+  scrollAway(10 * 36 + 10 - viewportHeight)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  const pointer = { clientX: 80, clientY: viewportHeight - 5 }
+  fireEvent.mouseEnter(screen.getByText('Model 10'), pointer)
+  expect(activeOption()).toHaveTextContent('Model 10')
+
+  // Chromium updates scrollTop before dispatching scroll on a later frame.
+  Object.defineProperty(viewport, 'scrollTo', {
+    value: ({ top }: ScrollToOptions) => {
+      viewport.scrollTop = top ?? 0
+    }
+  })
+  enter()
+  expect(onSelect).not.toHaveBeenCalled()
+  expect(viewport.scrollTop + viewportHeight).toBeGreaterThanOrEqual(11 * 36)
+  const underneath = screen.getByText('Model 14')
+  expect(Math.floor((viewport.scrollTop + pointer.clientY) / 36)).toBe(14)
+  hitTest.mockReturnValue(underneath)
+  const hover = (target = underneath, point = pointer) => {
+    // JSDOM lacks PointerEvent, so use a bubbling mouse event to preserve client coordinates.
+    fireEvent(
+      target,
+      new MouseEvent('pointermove', { bubbles: true, clientX: point.clientX + 0.5, clientY: point.clientY + 0.5 })
+    )
+    fireEvent.mouseEnter(target, point)
+  }
+  return { ...list, hover, pointer }
+}
+
+it('keeps the clipped model through stationary hover before, during and after reveal scrolling', async () => {
+  const { activeOption, enter, hover, onSelect, viewport } = await revealClippedModel()
+  hover()
+  expect(activeOption()).toHaveTextContent('Model 10')
+  fireEvent.scroll(viewport)
+  hover()
+  expect(activeOption()).toHaveTextContent('Model 10')
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  hover()
+  expect(activeOption()).toHaveTextContent('Model 10')
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[10].model)
+})
+
+it.each([true, false])('confirms the revealed model after late scroll events (idle: %s)', async (idle) => {
+  const { activeOption, enter, onSelect, viewport } = await revealClippedModel()
+  await act(() => vi.advanceTimersByTimeAsync(160))
+  fireEvent.scroll(viewport)
+  await act(() => vi.advanceTimersByTimeAsync(50))
+  viewport.scrollTop += 2
+  fireEvent.scroll(viewport)
+  if (idle) await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(activeOption()).toHaveTextContent('Model 10')
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[10].model)
+})
+
+it('resumes hover only when the pointer moves after revealing a clipped model', async () => {
+  const { activeOption, hover, pointer, viewport } = await revealClippedModel()
+  fireEvent.scroll(viewport)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  hover()
+  expect(activeOption()).toHaveTextContent('Model 10')
+  hover(screen.getByText('Model 13'), { ...pointer, clientY: pointer.clientY - 36 })
+  expect(activeOption()).toHaveTextContent('Model 13')
+})
+
+it('resumes hover on movement within the same row after reveal scrolling settles', async () => {
+  const { activeOption, enter, hover, onSelect, pointer, viewport } = await revealClippedModel()
+  fireEvent.scroll(viewport)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  hover()
+  expect(activeOption()).toHaveTextContent('Model 10')
+
+  const target = screen.getByText('Model 14')
+  fireEvent(target, new MouseEvent('pointermove', { bubbles: true, ...pointer, clientX: pointer.clientX + 8 }))
+  expect.soft(activeOption()).toHaveTextContent('Model 14')
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[14].model)
+})
+
+it.each([true, false])('tracks movement within the same row during reveal scrolling (idle: %s)', async (idle) => {
+  const { activeOption, enter, hover, onSelect, pointer, viewport } = await revealClippedModel()
+  fireEvent.scroll(viewport)
+  hover()
+  const target = screen.getByText('Model 14')
+  fireEvent(target, new MouseEvent('pointermove', { bubbles: true, ...pointer, clientX: pointer.clientX + 8 }))
+  if (idle) {
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect.soft(activeOption()).toHaveTextContent('Model 14')
+  }
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[14].model)
+})
+
+async function revealClippedModelWithPointerOutside() {
+  viewportHeight = 348
+  const onSelect = vi.fn()
+  render(
+    <ModelSelector
+      open
+      multiple={false}
+      value={items[10].model}
+      mountStrategy="lazy-keep"
+      trigger={<button type="button">Choose model</button>}
+      onSelect={onSelect}
+    />
+  )
+  await screen.findByText('Model 10')
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  const viewport = document.querySelector('.dynamic-virtual-list') as HTMLElement
+  const activeOption = () =>
+    document.getElementById(document.querySelector('[aria-activedescendant]')!.getAttribute('aria-activedescendant')!)
+  const enter = () => fireEvent.keyDown(window, { key: 'Enter' })
+
+  // Keep the pointer outside the listbox so lastPointerRef remains null.
+  viewport.scrollTo({ top: 10 * 36 + 10 - viewportHeight })
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(activeOption()).toHaveTextContent('Model 10')
+
+  // Chromium updates scrollTop before dispatching scroll on a later frame.
+  Object.defineProperty(viewport, 'scrollTo', {
+    value: ({ top }: ScrollToOptions) => {
+      viewport.scrollTop = top ?? 0
+    }
+  })
+  enter()
+  expect(onSelect).not.toHaveBeenCalled()
+  expect(viewport.scrollTop + viewportHeight).toBeGreaterThanOrEqual(11 * 36)
+  const pointer = { clientX: 80, clientY: viewportHeight - 5 }
+  expect(Math.floor((viewport.scrollTop + pointer.clientY) / 36)).toBe(14)
+  const target = screen.getByText('Model 14')
+  const hitTest = vi.fn((x: number, y: number): Element | null =>
+    x === pointer.clientX && y === pointer.clientY ? target : null
+  )
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hitTest })
+  return { activeOption, enter, onSelect, pointer, target, viewport }
+}
+
+it('focuses and confirms a row entered from outside during the reveal guard window', async () => {
+  const { activeOption, enter, onSelect, pointer, target } = await revealClippedModelWithPointerOutside()
+  // Chromium dispatches boundary mouseenter before the matching pointermove.
+  fireEvent.mouseEnter(target, pointer)
+  fireEvent(target, new MouseEvent('pointermove', { bubbles: true, ...pointer }))
+  expect.soft(activeOption()).toHaveTextContent('Model 14')
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  enter()
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[14].model)
+})
+
+it.each([true, false])(
+  'focuses and confirms a row entered from outside during reveal scrolling (idle: %s)',
+  async (idle) => {
+    const { activeOption, enter, onSelect, pointer, target, viewport } = await revealClippedModelWithPointerOutside()
+    fireEvent.scroll(viewport)
+    // Chromium dispatches boundary mouseenter before the matching pointermove.
+    fireEvent.mouseEnter(target, pointer)
+    fireEvent(target, new MouseEvent('pointermove', { bubbles: true, ...pointer }))
+    if (idle) {
+      await act(() => vi.advanceTimersByTimeAsync(150))
+      expect.soft(activeOption()).toHaveTextContent('Model 14')
+    }
+    enter()
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[14].model)
+  }
+)
+
+it('keeps focus on the pinned provider row when pin scroll anchoring dispatches a late scroll event', async () => {
+  mockControls.dynamicPins = true
+  mockControls.includeProviderHeader = true
+  render(
+    <ModelSelector
+      open
+      multiple={false}
+      value={items[0].model}
+      trigger={<button type="button">Choose model</button>}
+      onSelect={vi.fn()}
+    />
+  )
+  const viewport = await waitFor(() => document.querySelector('.dynamic-virtual-list') as HTMLElement)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+
+  const initialTop = 26 * 36
+  viewport.scrollTo({ top: initialTop })
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  const rowEl = await waitFor(() => {
+    const el = viewport.querySelector<HTMLElement>('[data-model-selector-item-key="provider:openai::model-25"]')
+    expect(el).not.toBeNull()
+    return el!
+  })
+  const pointer = { clientX: 80, clientY: 54 }
+  fireEvent.mouseEnter(rowEl, pointer)
+  const activeOption = () =>
+    document.getElementById(document.querySelector('[aria-activedescendant]')!.getAttribute('aria-activedescendant')!)
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  // Defer the scroll event past the initial 150ms programmatic scroll window.
+  Object.defineProperty(viewport, 'scrollTo', {
+    configurable: true,
+    value: ({ top }: ScrollToOptions) => {
+      viewport.scrollTop = top ?? 0
+    }
+  })
+  const hitTest = vi.fn((x: number, y: number): Element | null =>
+    x === pointer.clientX && y === pointer.clientY ? screen.queryByText('Model 27') : null
+  )
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hitTest })
+
+  fireEvent.click(within(rowEl).getByRole('button'))
+  await waitFor(() => expect(viewport.scrollTop).toBe(initialTop + 72))
+  await act(() => vi.advanceTimersByTimeAsync(160))
+  fireEvent.scroll(viewport)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(activeOption()).toHaveTextContent('Model 25')
+})
+
+it.each([false, true])(
+  'keeps the selected model when stationary mouseenter hits another row during initial opening scroll (idle: %s)',
+  async (idle) => {
+    const onSelect = vi.fn()
+    const view = (open: boolean) => (
+      <ModelSelector
+        open={open}
+        multiple={false}
+        value={items[25].model}
+        trigger={<button type="button">Choose model</button>}
+        onSelect={onSelect}
+      />
+    )
+    const { rerender } = render(view(false))
+    rerender(view(true))
+
+    const activeOption = () =>
+      document.getElementById(
+        document.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? ''
+      )
+    const viewport = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.dynamic-virtual-list')
+      expect(el).not.toBeNull()
+      expect(el!.scrollTop).toBeGreaterThan(700)
+      expect(activeOption()).toHaveTextContent('Model 25')
+      return el!
+    })
+    const otherRow = screen.getByText('Model 28')
+    const pointer = { clientX: 80, clientY: 120 }
+    const hitTest = vi.fn((x: number, y: number): Element | null =>
+      x === pointer.clientX && y === pointer.clientY ? otherRow : null
+    )
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hitTest })
+
+    expect(viewport.scrollTop).toBeGreaterThan(700)
+    // Stationary pointer brought over another row by panel animation dispatches mouseenter without pointermove.
+    fireEvent.mouseEnter(otherRow, pointer)
+    if (idle) await act(() => vi.advanceTimersByTimeAsync(150))
+
+    expect.soft(activeOption()).toHaveTextContent('Model 25')
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[25].model)
+  }
+)
+
+it('keeps the selected model when stationary mouseenter hits another row before a deferred opening scroll arrives', async () => {
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+    configurable: true,
+    value: function (this: HTMLElement, options: ScrollToOptions) {
+      if (this.scrollTop === (options.top ?? 0)) return
+      this.scrollTop = options.top ?? 0
+    }
+  })
+
+  const onSelect = vi.fn()
+  const view = (open: boolean) => (
+    <ModelSelector
+      open={open}
+      multiple={false}
+      value={items[25].model}
+      trigger={<button type="button">Choose model</button>}
+      onSelect={onSelect}
+    />
+  )
+  const { rerender } = render(view(false))
+  rerender(view(true))
+
+  const activeOption = () =>
+    document.getElementById(
+      document.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? ''
+    )
+  const viewport = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.dynamic-virtual-list')
+    expect(el).not.toBeNull()
+    expect(el!.scrollTop).toBeGreaterThan(700)
+    expect(activeOption()).toHaveTextContent('Model 25')
+    return el!
+  })
+  const otherRow = screen.getByText('Model 3')
+  const pointer = { clientX: 80, clientY: 120 }
+  const hitTest = vi.fn((x: number, y: number): Element | null =>
+    x === pointer.clientX && y === pointer.clientY ? otherRow : null
+  )
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hitTest })
+
+  // Stationary mouseenter arrives before the deferred scroll event marks isScrollingRef=true.
+  fireEvent.mouseEnter(otherRow, pointer)
+  expect(activeOption()).toHaveTextContent('Model 25')
+
+  fireEvent.scroll(viewport)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+
+  expect(activeOption()).toHaveTextContent('Model 25')
+  fireEvent.keyDown(window, { key: 'Enter' })
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(items[25].model)
 })
