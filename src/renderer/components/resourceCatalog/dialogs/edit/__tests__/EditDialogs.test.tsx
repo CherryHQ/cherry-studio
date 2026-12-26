@@ -118,30 +118,69 @@ const DEFAULT_PROMPT_MODEL = vi.hoisted(
 const POLISH_PROMPT_BUTTON = 'Polish prompt · GPT-4o'
 const GENERATE_PROMPT_BUTTON = 'Generate prompt · GPT-4o'
 
-vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: ({
-    trigger,
-    onSelect,
-    onSettingsNavigate
-  }: {
-    trigger: ReactNode
-    onSelect: (modelId: string | undefined) => void
-    onSettingsNavigate?: (navigate: () => void) => void
-  }) => (
-    <div>
-      {trigger}
-      <button type="button" onClick={() => onSelect(MODEL.id)}>
-        Pick model
-      </button>
-      <button type="button" onClick={() => onSelect('provider::old-model')}>
-        Pick original model
-      </button>
-      <button type="button" onClick={() => onSettingsNavigate?.(settingsNavigateMock)}>
-        Open model settings
-      </button>
-    </div>
-  )
-}))
+vi.mock('@renderer/components/ModelSelector', () => {
+  // Candidates carry just the fields filters read (provider id + authMethods),
+  // and the mock honors `filter` like the production selector, so inverting
+  // or dropping a dialog's tierFilter fails the filtering assertions below.
+  const gatewayProvider = { id: 'provider', authMethods: ['api-key'] }
+  const subscriptionProvider = { id: 'claude-code', authMethods: ['external-cli'] }
+  const candidates = [
+    {
+      id: MODEL.id,
+      label: 'Pick model',
+      model: { id: MODEL.id, providerId: 'provider', name: MODEL.name, capabilities: [] },
+      provider: gatewayProvider
+    },
+    {
+      id: 'provider::old-model',
+      label: 'Pick original model',
+      model: { id: 'provider::old-model', providerId: 'provider', name: 'Old Model', capabilities: [] },
+      provider: gatewayProvider
+    },
+    {
+      id: 'claude-code::claude-sonnet-4-5',
+      label: 'Pick subscription model',
+      model: {
+        id: 'claude-code::claude-sonnet-4-5',
+        providerId: 'claude-code',
+        name: 'Subscription Model',
+        capabilities: []
+      },
+      provider: subscriptionProvider
+    }
+  ]
+
+  return {
+    ModelSelector: ({
+      trigger,
+      onSelect,
+      onSettingsNavigate,
+      filter
+    }: {
+      trigger: ReactNode
+      onSelect: (modelId: string | undefined) => void
+      onSettingsNavigate?: (navigate: () => void) => void
+      filter?: (
+        model: { id: string; providerId: string; name: string; capabilities: string[] },
+        provider?: { id: string; authMethods?: string[] }
+      ) => boolean
+    }) => (
+      <div>
+        {trigger}
+        {candidates
+          .filter((candidate) => !filter || filter(candidate.model, candidate.provider))
+          .map((candidate) => (
+            <button key={candidate.id} type="button" onClick={() => onSelect(candidate.id)}>
+              {candidate.label}
+            </button>
+          ))}
+        <button type="button" onClick={() => onSettingsNavigate?.(settingsNavigateMock)}>
+          Open model settings
+        </button>
+      </div>
+    )
+  }
+})
 
 vi.mock('@data/hooks/useReorder', () => ({
   useReorder: () => ({ applyReorderedList: applyReorderedListMock, isPending: false })
@@ -674,6 +713,15 @@ beforeEach(() => {
         isLoading: false
       }
     }
+    if (path === '/providers') {
+      return {
+        data: [
+          { id: 'provider', name: 'Provider', authMethods: ['api-key'] },
+          { id: 'claude-code', name: 'Claude Code', authMethods: ['external-cli'] }
+        ],
+        isLoading: false
+      }
+    }
     if (path === '/providers/:providerId') {
       return {
         data: { id: 'provider', name: 'Provider' },
@@ -753,7 +801,8 @@ function advanceAutosave() {
 
 /** The model selector's settings link: an action that closes the dialog before navigating. */
 function settingsLink() {
-  return screen.getByRole('button', { name: 'Open model settings' })
+  // The agent dialog renders a primary + plan + small selector; the primary comes first.
+  return screen.getAllByRole('button', { name: 'Open model settings' })[0]
 }
 
 /** Opens a settings row's sub-page by the row's label. */
@@ -1279,7 +1328,7 @@ describe('edit dialogs', () => {
     await back(user)
     const modelTrigger = screen.getByRole('button', { name: 'Model' })
     expect(modelTrigger).toHaveTextContent('Old Model')
-    await user.click(screen.getByRole('button', { name: 'Pick model' }))
+    await user.click(screen.getAllByRole('button', { name: 'Pick model' })[0])
     await openSubPage(user, 'System Prompt')
     await user.click(screen.getByRole('button', { name: 'library.config.agent.prompt.block.instructions' }))
 
@@ -1306,12 +1355,194 @@ describe('edit dialogs', () => {
 
     const name = screen.getByLabelText('Name')
     await user.clear(name)
-    await user.click(screen.getByRole('button', { name: 'Pick model' }))
-    await user.click(screen.getByRole('button', { name: 'Pick original model' }))
+    await user.click(screen.getAllByRole('button', { name: 'Pick model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
     await user.type(name, 'Renamed Agent')
 
     await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { name: 'Renamed Agent' } }))
     expect(updateAgentMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves an explicit tier when the primary detours through it before saving', async () => {
+    // A (old) with explicit Sonnet override B (updated): A->B then B->A must
+    // keep B instead of clearing it as an auto-copied default.
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { name: 'Renamed Agent' } }))
+    expect(updateAgentMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves plan and small tier edits and clears them back to follow the primary model', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
+
+    const pickButtons = screen.getAllByRole('button', { name: 'Pick model' })
+    // Primary + plan + small selectors render in Advanced for Claude Code.
+    expect(pickButtons.length).toBe(3)
+
+    await user.click(pickButtons[1])
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { planModel: MODEL.id } }))
+
+    await user.click(pickButtons[2])
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({ body: expect.objectContaining({ smallModel: MODEL.id }) })
+    )
+
+    // Each tier renders a Clear button once a model is picked; clearing sends
+    // null so the column falls back to the primary model and the empty label returns.
+    await user.click(screen.getByRole('button', { name: 'Sonnet model Clear' }))
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { planModel: null } }))
+
+    await user.click(screen.getByRole('button', { name: 'Haiku model Clear' }))
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { smallModel: null } }))
+
+    await waitFor(() => expect(screen.getAllByText('Not set — follows primary model').length).toBeGreaterThanOrEqual(2))
+  })
+
+  it('clears a gateway tier when the primary switches to the subscription provider', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Suspend autosave, switch only the primary (first selector) across credential
+    // routes, then resume: the gateway Sonnet pin cannot be honored by a subscription
+    // primary, so the dialog must clear it in the same save.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { model: 'claude-code::claude-sonnet-4-5', name: 'Renamed Agent', planModel: null }
+      })
+    )
+  })
+
+  it('restores an auto-cleared tier when the primary switches back before saving', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Suspend autosave, detour the primary across credential routes (auto-
+    // clears the gateway Sonnet pin), then switch back before any flush. The
+    // pin must come back instead of persisting an unintended planModel: null.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { name: 'Renamed Agent' } }))
+    expect(updateAgentMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent(MODEL.name)
+  })
+
+  it('restores a newly selected tier auto-cleared by a temporary cross-route primary switch', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Suspend autosave, re-select the Sonnet tier to a different gateway model
+    // (the original primary, not yet saved), detour the primary across
+    // credential routes (auto-clears the new tier), then switch back before
+    // any flush. The new selection — not just the saved pin — must come back
+    // instead of persisting an unintended planModel: null.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[1])
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { name: 'Renamed Agent', planModel: 'provider::old-model' }
+      })
+    )
+    expect(updateAgentMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent('Old Model')
+  })
+
+  it('restores a tier whose in-flight save lands during a cross-route primary detour', async () => {
+    let resolveTierSave: (() => void) | undefined
+    updateAgentMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTierSave = () => resolve({ ...AGENT, planModel: 'provider::old-model' })
+        })
+    )
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Re-select the Sonnet tier to a compatible gateway model and let its
+    // autosave begin, but hold the request in flight.
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[1])
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledTimes(1))
+    expect(updateAgentMock).toHaveBeenCalledWith({ body: { planModel: 'provider::old-model' } })
+
+    // Suspend further saves, detour the primary across credential routes
+    // (auto-clears the tier and stashes it against the pre-save baseline),
+    // then let the in-flight tier save land: the baseline advances to the
+    // stashed tier itself, which must not be mistaken for a flushed clear.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await act(async () => {
+      resolveTierSave?.()
+    })
+
+    // Switching back to a compatible primary restores the saved tier, so the
+    // resumed save carries only the name — never an unintended planModel: null.
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledTimes(2))
+    expect(updateAgentMock).toHaveBeenLastCalledWith({ body: { name: 'Renamed Agent' } })
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent('Old Model')
+  })
+
+  it('drops the cached tier label when a cross-route primary switch auto-clears the tier', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent(MODEL.name)
+
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+
+    // The stale cached label must not survive the auto-clear: the tier falls
+    // back to its empty label. (The primary field's label update is queued
+    // after the tier cleanup, so a snapshot-object update would resurrect it.)
+    const sonnetTrigger = screen.getByRole('button', { name: 'Sonnet model' })
+    expect(sonnetTrigger).toHaveTextContent('Not set — follows primary model')
+    expect(sonnetTrigger).not.toHaveTextContent(MODEL.name)
+    expect(sonnetTrigger.textContent).not.toContain(MODEL.id)
+  })
+
+  it('filters tier choices by the primary credential route', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Gateway primary: the primary selector offers every candidate, but the
+    // two tier selectors must not offer the subscription model.
+    expect(screen.getAllByRole('button', { name: 'Pick subscription model' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Pick model' })).toHaveLength(3)
+
+    // Subscription primary: tier selectors invert — only the subscription
+    // candidate remains, gateway candidates disappear from the tiers.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+
+    expect(screen.getAllByRole('button', { name: 'Pick subscription model' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: 'Pick model' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Pick original model' })).toHaveLength(1)
   })
 
   it("shows a Pi Durable Agent's full prompt and saves edits to its instructions and guidance", async () => {
@@ -2131,8 +2362,8 @@ describe('edit dialogs', () => {
     )
   })
 
-  // AC1: the Agent dialog opens on its settings page; runtime, plan model, and small model are gone.
-  it('opens the agent on its settings page with identity, model, and cards but no runtime or extra models', () => {
+  // AC1: the Agent dialog opens on its settings page; plan/small tiers are editable for Claude Code.
+  it('opens the agent on its settings page with identity, model, and cards including tier models', () => {
     render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
 
     expect(screen.getByRole('heading', { name: 'Edit Agent' })).toBeInTheDocument()
@@ -2141,13 +2372,23 @@ describe('edit dialogs', () => {
     expect(screen.getByLabelText('Name')).toHaveValue(AGENT.name)
     expect(screen.getByLabelText('Description')).toHaveValue(AGENT.description)
     expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Old Model')
-    for (const label of ['Plan model', 'Small model', 'Model (Opus)']) {
+    for (const label of ['Model (Opus)']) {
       expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
     }
     expect(screen.queryByText('Cannot be changed after creation')).not.toBeInTheDocument()
     for (const section of ['Capabilities', 'Run', 'Advanced']) {
       expect(screen.getByRole('region', { name: section })).toBeInTheDocument()
     }
+    // Claude Code exposes sonnet/haiku tiers in Advanced; empty follows the primary model.
+    expect(screen.getAllByText('Sonnet model').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Haiku model').length).toBeGreaterThan(0)
+  })
+
+  it('hides the tier models for runtimes without model tiers', () => {
+    render(<AgentEditDialog open resource={{ ...AGENT, type: 'pi-durable' }} onOpenChange={vi.fn()} />)
+
+    expect(screen.queryByText('Sonnet model')).not.toBeInTheDocument()
+    expect(screen.queryByText('Haiku model')).not.toBeInTheDocument()
   })
 
   // AC3: the counting rules — tool gating, builtin skills, live knowledge bases, no browser server.
@@ -2584,7 +2825,7 @@ describe('edit dialogs', () => {
     render(<Host />)
     const frames = mockDeferredAnimationFrames()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open model settings' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open model settings' })[0])
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(settingsNavigateMock).not.toHaveBeenCalled()

@@ -54,7 +54,13 @@ import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { type AgentEntity, type AgentPermissionMode, type AgentType } from '@shared/data/api/schemas/agents'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import type { AssistantReplyLanguage } from '@shared/data/types/assistant'
-import { type Model, parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import {
+  type Model,
+  isUniqueModelId,
+  parseUniqueModelId,
+  type UniqueModelId,
+  UniqueModelIdSchema
+} from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import {
@@ -67,6 +73,7 @@ import {
 import { toAvatarEmoji } from '@shared/utils/emoji'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
+import { isExternalCliProvider } from '@shared/utils/provider'
 
 import { createAgent } from './createAgent'
 
@@ -265,7 +272,44 @@ function applySettingsInput(
     patch.languageCustom = language.mode === 'custom' ? language.language : ''
   }
 
-  return applyAgentFormPatch(base, patch)
+  const next = applyAgentFormPatch(base, patch)
+  // Mirror the edit dialog: a primary crossing credential routes cannot keep
+  // tiers the runtime cannot honor (gateway rejects subscription tiers with
+  // HTTP 400; subscription primaries silently pin off-provider tiers). Valid
+  // gateway-to-gateway and same-provider subscription combinations stay.
+  if (patch.model !== undefined && patch.model !== base.model) {
+    clearIncompatibleTiers(next)
+  }
+
+  return next
+}
+
+/** Drop preserved tiers the new primary cannot route; unknown providers stay. */
+function clearIncompatibleTiers(next: AgentFormState): void {
+  if (!next.model || !isUniqueModelId(next.model)) return
+  let primaryProvider: Provider | undefined
+  try {
+    primaryProvider = providerService.getByProviderId(parseUniqueModelId(next.model).providerId)
+  } catch {
+    return
+  }
+  if (!primaryProvider) return
+  const compatible = (tier: UniqueModelId | ''): boolean => {
+    if (!tier || !isUniqueModelId(tier)) return true
+    let tierProvider: Provider | undefined
+    try {
+      tierProvider = providerService.getByProviderId(parseUniqueModelId(tier).providerId)
+    } catch {
+      return true
+    }
+    if (!tierProvider) return true
+    if (isExternalCliProvider(primaryProvider)) {
+      return parseUniqueModelId(tier).providerId === primaryProvider.id
+    }
+    return !isExternalCliProvider(tierProvider)
+  }
+  if (!compatible(next.planModel)) next.planModel = ''
+  if (!compatible(next.smallModel)) next.smallModel = ''
 }
 
 // ---------------------------------------------------------------------------

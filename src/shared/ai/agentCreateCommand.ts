@@ -41,7 +41,8 @@ export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentC
     ...(values.avatarImage ? { avatarImage: values.avatarImage } : {}),
     name: values.name,
     model: values.modelId,
-    ...(caps.modelTiers ? { planModel: values.modelId, smallModel: values.modelId } : {}),
+    // New agents start with empty tiers so they follow the primary. A
+    // non-empty tier is always an explicit pin the user set in the editor.
     description: values.description,
     instructions: values.prompt,
     ...(caps.knowledgeBases ? { knowledgeBaseIds: values.knowledgeBaseIds } : {}),

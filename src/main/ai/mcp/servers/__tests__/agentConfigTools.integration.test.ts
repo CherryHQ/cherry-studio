@@ -535,7 +535,7 @@ describe('Agent create and configure tools', () => {
     })
 
     // Catches a model change that silently clears saved plan/small models or rewrites the reasoning effort.
-    it('lists the plan model, small model and reasoning effort a model change rewrites', async () => {
+    it('preserves the plan and small models and lists the reasoning effort a model change rewrites', async () => {
       seedAgent('target', {
         planModel: OTHER_MODEL,
         smallModel: OTHER_MODEL,
@@ -547,12 +547,10 @@ describe('Agent create and configure tools', () => {
       expect(result.isError, toolText(result)).not.toBe(true)
       const agent = agentService.getAgent('target')
       expect(agent).toMatchObject({ model: OTHER_MODEL, configuration: { reasoning_effort: 'default' } })
-      expect(agent?.planModel).toBeUndefined()
-      expect(agent?.smallModel).toBeUndefined()
+      expect(agent?.planModel).toBe(OTHER_MODEL)
+      expect(agent?.smallModel).toBe(OTHER_MODEL)
       expect((result.structuredContent as { summary: string[] }).summary).toEqual([
         'Model: Default Model → Other Model',
-        'Plan model: Other Model → Follow current model',
-        'Small model: Other Model → Follow current model',
         'Reasoning effort: High → Default'
       ])
     })

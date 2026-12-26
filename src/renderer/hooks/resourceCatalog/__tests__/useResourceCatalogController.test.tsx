@@ -507,9 +507,7 @@ describe('useResourceCatalogController', () => {
       knowledgeBaseIds: createValues.knowledgeBaseIds,
       model: createValues.modelId,
       name: createValues.name,
-      planModel: createValues.modelId,
       skillIds: createValues.skillIds,
-      smallModel: createValues.modelId,
       type: 'claude-code'
     })
     expect(controllerMocks.refetch).toHaveBeenCalledOnce()

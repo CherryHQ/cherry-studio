@@ -107,7 +107,8 @@ vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
-  useProviderById: () => ({ provider: modelHook.defaultProvider })
+  useProviderById: () => ({ provider: modelHook.defaultProvider }),
+  useProviders: () => ({ providers: [], hasLoaded: true, isLoading: false })
 }))
 
 vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({

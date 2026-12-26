@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -18,6 +18,7 @@ import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -36,10 +37,13 @@ import { BUILTIN_AGENT_ROLE, isSealedBuiltinAgentRole } from '@shared/ai/builtin
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import type { AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import type { AgentMemoryFileKey } from '@shared/ipc/schemas/agent'
 import type { InstalledSkill } from '@shared/types/skill'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { isExternalCliProvider } from '@shared/utils/provider'
 
 import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
@@ -269,6 +273,20 @@ function AgentEditDialogContent({
   const [modelLabels, setModelLabels] = useState<ModelLabels>(() => modelLabelsForAgent(resource))
   const [formBaseline, setFormBaseline] = useState<AgentFormState>(() => buildInitialAgentFormState(resource))
   const formBaselineRef = useRef(formBaseline)
+  // Tiers auto-cleared by a temporary cross-route primary switch, kept so
+  // switching back to a compatible primary before the autosave flushes
+  // restores the tier instead of persisting an unintended clear. `baselineId`
+  // is the saved tier when the stash was taken: restoring is only valid while
+  // the baseline still holds that value (i.e. the clear was never flushed), or
+  // has advanced to the stashed id itself (a tier save already in flight when
+  // the detour stashed it completed in the meantime). This also covers a tier
+  // the user had just re-selected but not yet saved, whose id differs from the
+  // saved pin.
+  const autoClearedTiersRef = useRef<
+    Partial<
+      Record<'planModel' | 'smallModel', { id: UniqueModelId; label: string | null; baselineId: UniqueModelId | '' }>
+    >
+  >({})
   const failedSaveKeyRef = useRef<string | null>(null)
   const [baselineSkillAgentId, setBaselineSkillAgentId] = useState<string | null>(null)
   const defaultValues = useMemo(() => defaultValuesForAgent(resource), [resource])
@@ -279,18 +297,119 @@ function AgentEditDialogContent({
     formBaselineRef.current = next
     setFormBaseline(next)
   }, [])
+  const { providers: providerList } = useProviders(undefined, { enabled: open })
+  const providers = useMemo(() => (Array.isArray(providerList) ? providerList : []), [providerList])
+  const providerById = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers])
+  const tierFilter = useCallback(
+    (model: Model, provider?: Provider) => {
+      if (modelFilter && !modelFilter(model, provider)) return false
+      if (!provider) return true
+      const primaryId = form.getValues('modelId') ?? ''
+      if (!primaryId || !isUniqueModelId(primaryId)) return true
+      const primaryProvider = providerById.get(parseUniqueModelId(primaryId).providerId)
+      if (!primaryProvider) return true
+      // Subscription (external-cli) primaries pin off-provider tiers to the
+      // primary; gateway primaries cannot route subscription tiers (400).
+      if (isExternalCliProvider(primaryProvider)) return provider.id === primaryProvider.id
+      return !isExternalCliProvider(provider)
+    },
+    [form, modelFilter, providerById]
+  )
   const patchAgentForm = useCallback(
     (patch: Partial<AgentFormState>) => {
       const baseline = formBaselineRef.current
       const current = buildAgentFormState(baseline, form.getValues())
       const next = applyAgentFormPatch(current, patch)
-      if (patch.model === baseline.model) {
-        next.planModel = baseline.planModel
-        next.smallModel = baseline.smallModel
+      const hasOwn = (value: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(value, key)
+      const restoredLabels: Partial<Record<'planModelId' | 'smallModelId', string | null>> = {}
+      // An explicit tier edit takes ownership of that tier: a stash left by an
+      // earlier auto-clear must not resurrect over the user's choice.
+      if (hasOwn(patch, 'planModel')) delete autoClearedTiersRef.current.planModel
+      if (hasOwn(patch, 'smallModel')) delete autoClearedTiersRef.current.smallModel
+      // Clear tiers the Claude Code runtime cannot honor after a primary change.
+      // Valid gateway-to-gateway and same-provider subscription combinations stay.
+      // An auto-cleared tier is stashed and restored when a later primary is
+      // compatible again — but only while the baseline still holds the tier it
+      // held when the stash was taken, or has advanced to the stashed tier
+      // itself because its in-flight save landed during the detour. A clear
+      // the autosave already flushed (which moves the baseline to empty)
+      // stays cleared, while a not-yet-saved tier selection stashed by the
+      // detour is restored.
+      if (patch.model !== undefined && patch.model !== current.model) {
+        const newPrimary = next.model
+        if (newPrimary && isUniqueModelId(newPrimary)) {
+          const newPrimaryProvider = providerById.get(parseUniqueModelId(newPrimary).providerId)
+          if (newPrimaryProvider) {
+            const compatible = (tier: UniqueModelId | '') => {
+              if (!tier || !isUniqueModelId(tier)) return true
+              const tierProvider = providerById.get(parseUniqueModelId(tier).providerId)
+              if (!tierProvider) return true
+              if (isExternalCliProvider(newPrimaryProvider)) {
+                return parseUniqueModelId(tier).providerId === newPrimaryProvider.id
+              }
+              return !isExternalCliProvider(tierProvider)
+            }
+            const reconcileTier = (field: 'planModel' | 'smallModel', labelKey: 'planModelId' | 'smallModelId') => {
+              if (hasOwn(patch, field)) return
+              const tier = next[field]
+              if (tier) {
+                if (!compatible(tier)) {
+                  autoClearedTiersRef.current[field] = {
+                    id: tier,
+                    label: modelLabels[labelKey],
+                    baselineId: baseline[field]
+                  }
+                  next[field] = ''
+                }
+                return
+              }
+              const stashed = autoClearedTiersRef.current[field]
+              if (!stashed) return
+              // An in-flight tier save that completes during the detour advances
+              // the baseline to the stashed id itself; that is not a flushed
+              // clear, so the stash stays valid.
+              if (baseline[field] !== stashed.baselineId && baseline[field] !== stashed.id) {
+                delete autoClearedTiersRef.current[field]
+                return
+              }
+              if (compatible(stashed.id)) {
+                next[field] = stashed.id
+                restoredLabels[labelKey] = stashed.label
+                delete autoClearedTiersRef.current[field]
+              }
+            }
+            reconcileTier('planModel', 'planModelId')
+            reconcileTier('smallModel', 'smallModelId')
+          }
+        }
       }
       syncAgentFormState(form, next)
+      // Drop cached tier labels when a tier emptied so the empty fallback
+      // returns, and restore the stashed label when a tier came back.
+      setModelLabels((prev) => {
+        let changed = false
+        const updated = { ...prev }
+        if (!next.planModel && prev.planModelId !== null) {
+          updated.planModelId = null
+          changed = true
+        }
+        if (!next.smallModel && prev.smallModelId !== null) {
+          updated.smallModelId = null
+          changed = true
+        }
+        for (const [labelKey, label] of Object.entries(restoredLabels) as [
+          keyof typeof restoredLabels,
+          string | null
+        ][]) {
+          if (updated[labelKey] !== label) {
+            updated[labelKey] = label
+            changed = true
+          }
+        }
+        return changed ? updated : prev
+      })
     },
-    [form]
+    [form, modelLabels, providerById]
   )
   const { updateAgent } = useAgentMutationsById(resource.id)
   const { bases: knowledgeBases, isLoading: knowledgeBasesLoading } = useKnowledgeBases()
@@ -335,6 +454,7 @@ function AgentEditDialogContent({
     setModelLabels(modelLabelsForAgent(resource))
     replaceFormBaseline(buildInitialAgentFormState(resource))
     setBaselineSkillAgentId(null)
+    autoClearedTiersRef.current = {}
     failedSaveKeyRef.current = null
   }, [defaultValues, form, initialTab, open, replaceFormBaseline, resource, subPages])
 
@@ -626,6 +746,11 @@ function AgentEditDialogContent({
             patchAgentForm={patchAgentForm}
             permissionAuthorityKey={`${resource.id}:${resource.configuration?.permission_mode ?? 'default'}`}
             onOpen={setPage}
+            modelFilter={tierFilter}
+            isModelDisabled={isModelDisabled}
+            modelLabels={modelLabels}
+            setModelLabels={setModelLabels}
+            onSettingsNavigate={closeBeforeAction}
           />
         </div>
       ) : null}
@@ -730,7 +855,12 @@ function AgentSettingsCards({
   subPages,
   patchAgentForm,
   permissionAuthorityKey,
-  onOpen
+  onOpen,
+  modelFilter,
+  isModelDisabled,
+  modelLabels,
+  setModelLabels,
+  onSettingsNavigate
 }: {
   agent: AgentDetail
   form: UseFormReturn<AgentEditFormValues>
@@ -740,8 +870,14 @@ function AgentSettingsCards({
   patchAgentForm: (patch: Partial<AgentFormState>) => void
   permissionAuthorityKey: string
   onOpen: (page: EditPage) => void
+  modelFilter?: ModelSelectorFilter
+  isModelDisabled?: ModelSelectorFilter
+  modelLabels: ModelLabels
+  setModelLabels: Dispatch<SetStateAction<ModelLabels>>
+  onSettingsNavigate?: (navigate: () => void) => void
 }) {
   const { t } = useTranslation()
+  const caps = AGENT_RUNTIME_CAPABILITIES[agent.type]
   const [disabledTools, knowledgeBaseIds, skillIds, mcps, instructions] = useWatch({
     control: form.control,
     name: ['disabledTools', 'knowledgeBaseIds', 'skillIds', 'mcps', 'instructions']
@@ -849,6 +985,44 @@ function AgentSettingsCards({
       </SettingsSection>
 
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>
+        {caps.modelTiers ? (
+          <>
+            <ModelTierRow
+              form={form}
+              name="planModelId"
+              label={t('library.config.agent.field.plan_model.label', 'Sonnet model')}
+              description={t(
+                'library.config.agent.field.plan_model.hint',
+                "Pins what Claude Code's `sonnet` alias resolves to (ANTHROPIC_DEFAULT_SONNET_MODEL). Subagents use the primary model unless they request `sonnet`, another alias, or a full model ID. Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway."
+              )}
+              emptyLabel={t('library.config.agent.field.plan_model.empty', 'Not set — follows primary model')}
+              portalContainer={portalContainer}
+              modelFilter={modelFilter}
+              isModelDisabled={isModelDisabled}
+              modelLabels={modelLabels}
+              setModelLabels={setModelLabels}
+              onSettingsNavigate={onSettingsNavigate}
+              onModelChange={(modelId) => patchAgentForm({ planModel: modelId ?? '' })}
+            />
+            <ModelTierRow
+              form={form}
+              name="smallModelId"
+              label={t('library.config.agent.field.small_model.label', 'Haiku model')}
+              description={t(
+                'library.config.agent.field.small_model.hint',
+                "Pins what Claude Code's `haiku` alias resolves to (ANTHROPIC_DEFAULT_HAIKU_MODEL). Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway."
+              )}
+              emptyLabel={t('library.config.agent.field.small_model.empty', 'Not set — follows primary model')}
+              portalContainer={portalContainer}
+              modelFilter={modelFilter}
+              isModelDisabled={isModelDisabled}
+              modelLabels={modelLabels}
+              setModelLabels={setModelLabels}
+              onSettingsNavigate={onSettingsNavigate}
+              onModelChange={(modelId) => patchAgentForm({ smallModel: modelId ?? '' })}
+            />
+          </>
+        ) : null}
         <SettingsRow label={promptLabel}>
           <SettingsLinkButton
             label={promptLabel}
@@ -934,6 +1108,56 @@ function ReplyLanguageRow({
         triggerClassName={cn(settingsPillClassName, 'w-auto')}
       />
     </div>
+  )
+}
+
+function ModelTierRow({
+  form,
+  name,
+  label,
+  description,
+  emptyLabel,
+  portalContainer,
+  modelFilter,
+  isModelDisabled,
+  modelLabels,
+  setModelLabels,
+  onSettingsNavigate,
+  onModelChange
+}: {
+  form: UseFormReturn<AgentEditFormValues>
+  name: 'planModelId' | 'smallModelId'
+  label: string
+  description: string
+  emptyLabel: string
+  portalContainer: HTMLElement | null
+  modelFilter?: ModelSelectorFilter
+  isModelDisabled?: ModelSelectorFilter
+  modelLabels: ModelLabels
+  setModelLabels: Dispatch<SetStateAction<ModelLabels>>
+  onSettingsNavigate?: (navigate: () => void) => void
+  onModelChange: (modelId: UniqueModelId | null) => void
+}) {
+  return (
+    <SettingsRow label={label} hint={description}>
+      <CompactModelField
+        form={form}
+        name={name}
+        label={label}
+        allowClear
+        emptyLabel={emptyLabel}
+        filter={modelFilter}
+        isModelDisabled={isModelDisabled}
+        includeAgentOnlyModels
+        portalContainer={portalContainer}
+        modelLabels={modelLabels}
+        setModelLabels={setModelLabels}
+        onModelChange={onModelChange}
+        onSettingsNavigate={onSettingsNavigate}
+        layout="chip"
+        triggerClassName={cn(settingsPillClassName, 'w-auto max-w-56')}
+      />
+    </SettingsRow>
   )
 }
 

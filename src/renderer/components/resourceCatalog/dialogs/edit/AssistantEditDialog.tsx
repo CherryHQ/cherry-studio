@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type RefObject, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -833,7 +833,7 @@ function AssistantContextPage({
   isModelDisabled: EditDialogBaseProps['isModelDisabled']
   portalContainer: HTMLElement | null
   modelLabels: ModelLabels
-  setModelLabels: (labels: ModelLabels) => void
+  setModelLabels: Dispatch<SetStateAction<ModelLabels>>
 }) {
   const [globalContextEnabled] = usePreference('chat.context_settings.enabled')
   const [globalMaxMessages] = usePreference('chat.context_settings.max_messages')
@@ -881,7 +881,7 @@ function ContextManagementFields({
   isModelDisabled: EditDialogBaseProps['isModelDisabled']
   portalContainer: HTMLElement | null
   modelLabels: ModelLabels
-  setModelLabels: (labels: ModelLabels) => void
+  setModelLabels: Dispatch<SetStateAction<ModelLabels>>
   globalDefaults: {
     enabled: boolean
     compressEnabled: boolean
