@@ -1,6 +1,7 @@
 import { applyReasoningModelMaxTokensConversion } from '@cherrystudio/ai-sdk-provider'
 import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+import { clampOutputBudget, clampWireOutputBudget, resolveOutputBudgetCeiling } from '@shared/utils/outputBudget'
 
 import { isCustomProviderNamespace } from '../../../utils/options'
 import { applyChatBodyRetry } from '../retry/chatBodyRetry'
@@ -16,6 +17,23 @@ function hasRequestTools(body: Record<string, unknown>): boolean {
   return (
     (Array.isArray(body.tools) && body.tools.length > 0) || (Array.isArray(body.functions) && body.functions.length > 0)
   )
+}
+
+/**
+ * Last-resort wire guard: clamp raw `max_*` body fields to the `u32` range
+ * providers deserialize into. When the model ceiling is known, clamp to it as
+ * well so a raw custom parameter cannot exceed the catalog limit (#26372);
+ * otherwise only the wire maximum applies. Invalid values are dropped so the
+ * provider default wins.
+ */
+function sanitizeWireOutputBudgets(body: Record<string, unknown>, modelMaxOutputTokens?: unknown): void {
+  const hasCeiling = modelMaxOutputTokens !== undefined
+  for (const key of ['max_tokens', 'max_completion_tokens', 'max_output_tokens'] as const) {
+    if (!(key in body)) continue
+    const clamped = hasCeiling ? clampOutputBudget(body[key], modelMaxOutputTokens) : clampWireOutputBudget(body[key])
+    if (clamped === undefined) delete body[key]
+    else if (clamped !== body[key]) body[key] = clamped
+  }
 }
 
 /**
@@ -40,16 +58,19 @@ export function createCustomParamsFetch(
   innerFetch: typeof globalThis.fetch,
   customParams: Record<string, unknown>,
   chatCompletions = false,
-  endpointType?: EndpointType
+  endpointType?: EndpointType,
+  modelMaxOutputTokens?: unknown
 ): typeof globalThis.fetch {
   const hasCustomParams = Object.keys(customParams).length > 0
   if (!chatCompletions && !hasCustomParams) return innerFetch
 
   const serializedCustomParams = JSON.stringify(customParams) ?? '{}'
   const endpointScope = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic:' : ''
+  const ceilingSuffix =
+    modelMaxOutputTokens === undefined ? '' : `|ceiling:${String(resolveOutputBudgetCeiling(modelMaxOutputTokens))}`
   const cacheKey = chatCompletions
-    ? `chat:${endpointScope}${serializedCustomParams}`
-    : `${endpointScope}${serializedCustomParams}`
+    ? `chat:${endpointScope}${serializedCustomParams}${ceilingSuffix}`
+    : `${endpointScope}${serializedCustomParams}${ceilingSuffix}`
   let cachedByParams = customParamsFetchCache.get(innerFetch)
   if (!cachedByParams) {
     cachedByParams = new Map()
@@ -64,9 +85,16 @@ export function createCustomParamsFetch(
   }
 
   const customParamsSnapshot = JSON.parse(serializedCustomParams) as Record<string, unknown>
+  if (isRecord(customParamsSnapshot)) sanitizeWireOutputBudgets(customParamsSnapshot, modelMaxOutputTokens)
   const wrappedFetch: typeof globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method?.toUpperCase() === 'POST' && typeof init.body === 'string') {
-      if (!hasCustomParams && !init.body.includes('"max_tokens"') && !init.body.includes('"reasoning_effort"'))
+      if (
+        !hasCustomParams &&
+        !init.body.includes('"max_tokens"') &&
+        !init.body.includes('"max_completion_tokens"') &&
+        !init.body.includes('"max_output_tokens"') &&
+        !init.body.includes('"reasoning_effort"')
+      )
         return innerFetch(input, init)
       let body: unknown
       try {
@@ -103,6 +131,7 @@ export function createCustomParamsFetch(
           error.name = 'InvalidAdaptiveThinkingBudgetError'
           throw error
         }
+        sanitizeWireOutputBudgets(merged, modelMaxOutputTokens)
         return innerFetch(input, {
           ...init,
           body: JSON.stringify(merged)

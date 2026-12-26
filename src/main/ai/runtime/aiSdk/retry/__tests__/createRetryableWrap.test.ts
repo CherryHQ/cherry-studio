@@ -467,6 +467,38 @@ describe('createRetryableWrap', () => {
     }
   })
 
+  it('recovers a compatible DeepSeek endpoint from a numeric max_tokens ceiling', async () => {
+    const budgets: unknown[] = []
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      baseURL: 'https://relay.example',
+      fetch: async (_url, init) => {
+        const { max_tokens } = JSON.parse(String(init?.body))
+        budgets.push(max_tokens)
+        if (max_tokens > 300_000) {
+          return new Response('max_tokens=393216 cannot be greater than max_model_len=max_total_tokens=300000', {
+            status: 400
+          })
+        }
+        return Response.json({
+          id: 'completion',
+          created: 0,
+          model: 'deepseek-flash',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chat('deepseek-flash')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 393_216 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'Recovered' }]
+    })
+    expect(budgets).toEqual([393_216, 300_000])
+  })
+
   it('uses the current DeepSeek catalog limit for an SDK budget overflow', async () => {
     const modelId = 'deepseek-flash'
     const preset = providerRegistryService.findPresetModel(modelId)
