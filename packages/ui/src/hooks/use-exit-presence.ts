@@ -21,6 +21,6 @@ export function useExitPresence<T>(value: T | null, durationMs = DIALOG_UNMOUNT_
     return () => clearTimeout(timer)
   }, [durationMs, value])
 
-  const presentValue = value ?? retainedValue.current
+  const presentValue = value !== null ? value : retainedValue.current
   return { value: presentValue, isPresent: presentValue !== null }
 }
