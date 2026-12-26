@@ -13,7 +13,7 @@ import {
   hasMissingRequiredElicitationFields,
   McpElicitationFields
 } from './McpElicitationFields'
-import { getMcpTextInput, McpRequestSurface } from './McpRequestSurface'
+import { findInvalidFormControl, getMcpTextInput, McpRequestSurface, useMcpRequestCollapse } from './McpRequestSurface'
 
 interface ElicitationEntry {
   key: string
@@ -67,6 +67,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
       draft?.taskValues ??
       Object.fromEntries(entries.map((entry) => [entry.key, getInitialElicitationValues(entry.params.requestedSchema)]))
   )
+  const { collapsed, setCollapsed, revealAndFocus } = useMcpRequestCollapse()
   const busy = useRef(false)
   const active = useRef(true)
   useEffect(() => {
@@ -93,7 +94,14 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
   )
 
   const submit = async (decision: 'accept' | 'decline' | 'cancel') => {
-    if (decision === 'accept' && !allUrlMode && !formRef.current?.reportValidity()) return
+    if (decision === 'accept' && !allUrlMode) {
+      const invalid = findInvalidFormControl(formRef.current)
+      if (invalid) {
+        setErrorText(invalid.validationMessage)
+        revealAndFocus(invalid)
+        return
+      }
+    }
     if (busy.current) return
     busy.current = true
     setSubmitting(true)
@@ -141,6 +149,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
       onSubmitted?.(decision)
       onClose()
     } catch (error) {
+      setCollapsed(false)
       setErrorText(error instanceof Error ? error.message : String(error))
     } finally {
       busy.current = false
@@ -157,16 +166,23 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
       ? undefined
       : t('settings.mcp.interaction.elicitation.description')
 
+  const setEntryValue = (key: string, name: string, value: unknown) => {
+    setErrorText(undefined)
+    setValuesByKey((prev) => ({ ...prev, [key]: { ...prev[key], [name]: value } }))
+  }
+
   const formId = useId()
   const input =
     inline && entries.length === 1 && primary.params.mode !== 'url'
       ? getMcpTextInput(primary.params.requestedSchema, formId, valuesByKey[primary.key] ?? {}, (name, next) =>
-          setValuesByKey((prev) => ({ ...prev, [primary.key]: { ...prev[primary.key], [name]: next } }))
+          setEntryValue(primary.key, name, next)
         )
       : undefined
   return (
     <McpRequestSurface
       inline={inline}
+      collapsed={collapsed}
+      onCollapsedChange={setCollapsed}
       input={input && { ...input.props, readOnly: submitting }}
       serverName={detail.serverName}
       toolName={detail.toolName}
@@ -200,6 +216,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
         </>
       }>
       <form
+        noValidate
         id={formId}
         ref={formRef}
         onSubmit={(event) => {
@@ -249,12 +266,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
                   schema={entry.params.requestedSchema}
                   headerMessage={entryTitle}
                   values={entryValues}
-                  onValueChange={(name, next) =>
-                    setValuesByKey((prev) => ({
-                      ...prev,
-                      [entry.key]: { ...prev[entry.key], [name]: next }
-                    }))
-                  }
+                  onValueChange={(name, next) => setEntryValue(entry.key, name, next)}
                 />
               )}
             </div>

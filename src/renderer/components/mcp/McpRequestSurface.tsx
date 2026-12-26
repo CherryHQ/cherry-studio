@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { type ComponentProps, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@cherrystudio/ui'
 import { DecisionDock } from '@renderer/components/composer/variants/shared/DecisionDock'
@@ -39,7 +39,51 @@ export function getMcpTextInput(
   }
 }
 
+export function findInvalidFormControl(form: HTMLFormElement | null) {
+  if (!form || form.checkValidity()) return null
+  // The composer textarea is associated by form ID and lives outside the form.
+  for (const control of Array.from(form.elements)) {
+    if (
+      (control instanceof HTMLInputElement ||
+        control instanceof HTMLTextAreaElement ||
+        control instanceof HTMLSelectElement) &&
+      control.willValidate &&
+      !control.validity.valid
+    )
+      return control
+  }
+  return null
+}
+
+function focusControl(target: HTMLElement) {
+  if (!target.isConnected) return
+  target.focus()
+  target.scrollIntoView?.({ block: 'nearest' })
+}
+
+export function useMcpRequestCollapse() {
+  const [collapsed, setCollapsed] = useState(false)
+  const pendingFocus = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (collapsed || !pendingFocus.current) return
+    const target = pendingFocus.current
+    pendingFocus.current = null
+    focusControl(target)
+  }, [collapsed])
+
+  const revealAndFocus = (target: HTMLElement) => {
+    if (!collapsed) return focusControl(target)
+    pendingFocus.current = target
+    setCollapsed(false)
+  }
+
+  return { collapsed, setCollapsed, revealAndFocus }
+}
+
 interface Props {
+  collapsed?: boolean
+  onCollapsedChange?: (collapsed: boolean) => void
   input?: ComponentProps<'textarea'>
   inline?: boolean
   serverName: string
@@ -53,6 +97,8 @@ interface Props {
 
 export function McpRequestSurface({
   inline,
+  collapsed,
+  onCollapsedChange,
   input,
   serverName,
   toolName,
@@ -80,7 +126,12 @@ export function McpRequestSurface({
         className="pointer-events-auto relative mx-4.5 mb-4.5 min-w-0"
         aria-label={title}
         data-composer-viewport-inset-target="">
-        <DecisionDock title={source} actions={actions} input={input}>
+        <DecisionDock
+          collapsed={collapsed}
+          onCollapsedChange={onCollapsedChange}
+          title={source}
+          actions={actions}
+          input={input}>
           <div className="space-y-2">
             <h2 className="break-words text-sm font-medium">{title}</h2>
             {description && <p className="text-xs text-muted-foreground">{description}</p>}
