@@ -1,124 +1,281 @@
-import { ChevronRight, ExternalLink, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ChevronRight, ExternalLink, GitCommitHorizontal, Info, RefreshCw } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
-import type { GitHubRpcContract, PrArtifact, PullRequestDetail } from '../server/rpcContract'
+import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
+import type { GitHubRpcContract, PrArtifact, PrArtifactsResult, PullRequestDetail } from '../server/rpcContract'
+import { getGitHubPrResetGeneration, prArtifactsCache, prRevisionCacheKey } from './githubDataCache'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 
 // Untrusted reports can use inline styles and embedded images, but no scripts, network or local files.
 const staticPreviewPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`
 
-function Report({ artifact, url, onOpenUrl }: { artifact: PrArtifact; url: string; onOpenUrl: (url: string) => void }) {
+type ArtifactsTabProps = {
+  detail: PullRequestDetail
+  onOpenUrl: (url: string) => void
+}
+
+function CommitSha({ oid }: { oid: string }) {
+  return (
+    <code
+      title={oid}
+      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-normal text-foreground">
+      <GitCommitHorizontal aria-hidden className="size-3.5 text-muted-foreground" />
+      {oid.slice(0, 7)}
+    </code>
+  )
+}
+
+function Report({
+  artifact,
+  detail,
+  onOpenUrl,
+  expanded,
+  onToggle
+}: ArtifactsTabProps & { artifact: PrArtifact; expanded: boolean; onToggle: () => void }) {
   const { t } = usePluginTranslation()
   const [source, setSource] = useState(false)
+  const openLabel = t('pr.artifacts.open', { name: artifact.name })
   return (
-    <div className="min-w-0 border-t border-border p-3">
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {artifact.author && <span className="truncate">@{artifact.author}</span>}
-        {artifact.commitOid ? (
-          <code title={artifact.commitOid}>{artifact.commitOid.slice(0, 7)}</code>
-        ) : (
-          <span>{t('pr.artifacts.unbound')}</span>
+    <div className="@container min-w-0 overflow-hidden rounded-lg border border-border">
+      <div className="flex items-center gap-1 bg-background-subtle py-[3px] ps-[3px] pe-2 transition-colors hover:bg-muted">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-[9px] ps-[9px] pe-3 text-start"
+          onClick={() => {
+            setSource(false)
+            onToggle()
+          }}>
+          <ChevronRight className={expanded ? 'size-4 shrink-0 rotate-90' : 'size-4 shrink-0'} />
+          <span className="flex min-w-0 flex-1 flex-col gap-1 @lg:flex-row @lg:items-center @lg:gap-3">
+            <span className="min-w-0 truncate text-sm font-medium" title={artifact.name}>
+              {artifact.name}
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              {artifact.commitOid ? (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  {detail.headRefOid && artifact.commitOid !== detail.headRefOid && (
+                    <span>{t('pr.artifacts.other_commit')}</span>
+                  )}
+                  <CommitSha oid={artifact.commitOid} />
+                </span>
+              ) : (
+                <span>{t('pr.artifacts.unbound')}</span>
+              )}
+              {artifact.author && <span className="truncate">@{artifact.author}</span>}
+            </span>
+          </span>
+        </button>
+        {expanded && source && (
+          <span className="hidden text-xs text-muted-foreground @sm:inline">
+            {artifact.type === 'embedded_html' ? 'HTML' : 'Markdown'}
+          </span>
         )}
-        <div className="ms-auto flex items-center gap-1">
+        {expanded && (
           <Button variant="ghost" size="sm" onClick={() => setSource(!source)}>
             {t(source ? 'pr.artifacts.preview' : 'pr.artifacts.source')}
           </Button>
-          <Tooltip content={t('pr.open_in_browser')}>
-            <Button variant="ghost" size="icon-sm" aria-label={t('pr.open_in_browser')} onClick={() => onOpenUrl(url)}>
-              <ExternalLink className="size-3.5" />
-            </Button>
-          </Tooltip>
-        </div>
+        )}
+        <Tooltip content={openLabel} asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground"
+            aria-label={openLabel}
+            onClick={() => onOpenUrl(`${detail.url}/artifacts/${artifact.number}`)}>
+            <ExternalLink className="size-3.5" />
+          </Button>
+        </Tooltip>
       </div>
-      {source ? (
-        <pre className="select-text whitespace-pre-wrap break-words text-xs">{artifact.body}</pre>
-      ) : artifact.type === 'embedded_html' ? (
-        <iframe
-          className="h-[55vh] w-full rounded-md bg-white"
-          title={artifact.name}
-          sandbox=""
-          referrerPolicy="no-referrer"
-          srcDoc={staticPreviewPolicy + artifact.body}
-        />
-      ) : (
-        <div className="select-text overflow-x-auto">
-          <IssueMarkdownBody content={artifact.body} onOpenUrl={onOpenUrl} />
+      {expanded && (
+        <div className="min-w-0 border-t border-border p-3">
+          {source ? (
+            <pre className="select-text whitespace-pre-wrap break-words text-xs">{artifact.body}</pre>
+          ) : artifact.type === 'embedded_html' ? (
+            <iframe
+              className="h-[55vh] w-full rounded-md bg-white"
+              title={artifact.name}
+              sandbox=""
+              referrerPolicy="no-referrer"
+              srcDoc={staticPreviewPolicy + artifact.body}
+            />
+          ) : (
+            <div className="select-text overflow-x-auto">
+              <IssueMarkdownBody content={artifact.body} onOpenUrl={onOpenUrl} />
+            </div>
+          )}
         </div>
       )}
     </div>
   )
 }
 
-export function GitHubPrArtifactsTab({
-  detail,
-  onOpenUrl
-}: {
-  detail: PullRequestDetail
-  onOpenUrl: (url: string) => void
-}) {
+export function GitHubPrArtifactsTab(props: ArtifactsTabProps) {
+  const { headRefOid, viewerLogin } = props.detail
+  return <RevisionArtifacts key={`${viewerLogin}:${headRefOid}`} {...props} />
+}
+
+function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const [reports, setReports] = useState<PrArtifact[] | null>()
+  const [snapshot, setSnapshot] = useState<{ key: string; result: PrArtifactsResult }>()
+  const [verifiedKey, setVerifiedKey] = useState<string>()
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [reload, setReload] = useState(0)
+  const refreshRequested = useRef(false)
   const [selected, setSelected] = useState<number | null>()
   const { host, owner, repo, number } = detail
   const headRefOid = detail.headRefOid || undefined
 
-  useEffect(() => {
+  function refresh() {
+    refreshRequested.current = true
+    setReload((value) => value + 1)
+  }
+
+  useLayoutEffect(() => {
+    // Activity can resume the view after the active CLI credential changed.
+    setVerifiedKey(undefined)
     if (!host || !owner || !repo) {
-      setReports(null)
+      setStatus('error')
       return
     }
+    setStatus('loading')
+    const generation = getGitHubPrResetGeneration()
     const controller = new AbortController()
-    setReports(undefined)
-    void client.pr.artifacts({ host, owner, repo, number, headRefOid }, { signal: controller.signal }).then(
-      (items) => {
-        if (!controller.signal.aborted) setReports(items)
-      },
-      () => {
-        if (!controller.signal.aborted) setReports(null)
+    const { signal } = controller
+    const load = async () => {
+      const credential = await client.pr.artifactCredential({ host }, { signal })
+      if (signal.aborted || generation !== getGitHubPrResetGeneration()) return
+      const key = prRevisionCacheKey(`${host}:\0${credential}`, owner, repo, number, headRefOid ?? '')
+      const viewKey = `${generation}:${key}`
+      if (refreshRequested.current && headRefOid) prArtifactsCache.markStale(key)
+      refreshRequested.current = false
+      const cached = headRefOid ? prArtifactsCache.get(key) : null
+      if (cached) {
+        setSnapshot((previous) =>
+          cached.isStale && previous?.key === viewKey ? previous : { key: viewKey, result: cached.value }
+        )
       }
-    )
+      setVerifiedKey(viewKey)
+      if (cached && !cached.isStale) {
+        setStatus('ready')
+        return
+      }
+
+      const fetchReports = () =>
+        client.pr.artifacts(
+          { host, owner, repo, number, headRefOid, credential },
+          { signal: headRefOid ? undefined : signal }
+        )
+      const response = await (headRefOid
+        ? prArtifactsCache.fetch(key, fetchReports, { shouldCache: (value) => !value.failedQuery })
+        : fetchReports())
+      if (signal.aborted || generation !== getGitHubPrResetGeneration()) return
+      setSnapshot((previous) => ({
+        key: viewKey,
+        result:
+          response.failedQuery && previous?.key === viewKey
+            ? {
+                ...response,
+                reports:
+                  response.failedQuery === 'all'
+                    ? selectPrArtifacts(
+                        headRefOid,
+                        response.reports.filter((report) =>
+                          headRefOid ? report.commitOid === headRefOid : report.commitOid !== null
+                        ),
+                        previous.result.reports,
+                        response.reports
+                      )
+                    : selectPrArtifacts(headRefOid, response.reports, previous.result.reports)
+              }
+            : response
+      }))
+      setStatus('ready')
+    }
+    void load().catch((error: unknown) => {
+      if (signal.aborted) return
+      if ((error as { code?: string })?.code === PR_ARTIFACT_CREDENTIAL_CHANGED) setVerifiedKey(undefined)
+      setStatus('error')
+    })
     return () => controller.abort()
   }, [client, host, owner, repo, number, headRefOid, reload])
 
+  const loading = status === 'loading'
+  const result = verifiedKey && snapshot?.key === verifiedKey ? snapshot.result : undefined
+  const reports = result?.reports
+  const warning = !loading && (status === 'error' || result?.failedQuery)
   const current = selected === null ? null : (reports?.find((item) => item.number === selected) ?? reports?.[0])
-  const url = `${detail.url}/artifacts`
+  const missingCurrent =
+    headRefOid &&
+    result?.failedQuery !== 'revision' &&
+    reports?.length &&
+    !reports.some((item) => item.commitOid === headRefOid)
   return (
-    <section aria-label={t('pr.tabs.artifacts')} className="min-w-0 space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={() => onOpenUrl(url)}>
-          <ExternalLink className="size-3.5" />
-          {t('pr.open_in_browser')}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={reports === undefined} onClick={() => setReload(reload + 1)}>
-          <RefreshCw className="size-3.5" />
-          {t(reports === null ? 'common.retry' : 'common.refresh')}
-        </Button>
-      </div>
-      {!reports?.length && (
-        <p role="status" className="py-6 text-center text-xs text-muted-foreground">
-          {t(reports === undefined ? 'common.loading' : reports === null ? 'pr.artifacts.error' : 'pr.artifacts.empty')}
-        </p>
+    <section aria-label={t('pr.tabs.artifacts')} className="min-w-0 space-y-3">
+      {(reports || loading) && (
+        <div
+          className={`flex items-center gap-2 text-muted-foreground ${missingCurrent ? 'rounded-lg border border-border px-3 py-2' : ''}`}>
+          {missingCurrent ? (
+            <>
+              <Info aria-hidden className="size-4 shrink-0" />
+              <p
+                role="status"
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-foreground">
+                {t('pr.artifacts.no_current')}
+                <CommitSha oid={headRefOid} />
+              </p>
+            </>
+          ) : (
+            <p role="status" className="text-sm">
+              {reports === undefined
+                ? t('common.loading')
+                : reports.length
+                  ? `${t('pr.tabs.artifacts')} (${reports.length})`
+                  : t('pr.artifacts.empty')}
+            </p>
+          )}
+          {!warning && (
+            <Tooltip content={t('pr.artifacts.refresh')} asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground"
+                aria-label={t('pr.artifacts.refresh')}
+                disabled={loading}
+                onClick={refresh}>
+                <RefreshCw className={loading ? 'size-3.5 motion-safe:animate-spin' : 'size-3.5'} />
+              </Button>
+            </Tooltip>
+          )}
+        </div>
+      )}
+      {warning && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <p role="status">{t(status === 'error' ? 'pr.artifacts.error' : 'pr.artifacts.partial')}</p>
+          <Button size="sm" variant="outline" onClick={refresh}>
+            {t('common.retry')}
+          </Button>
+          {!reports && (
+            <Button variant="ghost" size="sm" onClick={() => onOpenUrl(`${detail.url}/artifacts`)}>
+              <ExternalLink className="size-3.5" />
+              {t('pr.open_in_browser')}
+            </Button>
+          )}
+        </div>
       )}
       {reports?.map((item) => (
-        <div key={item.number} className="min-w-0 overflow-hidden rounded-lg border border-border">
-          <button
-            type="button"
-            aria-expanded={current === item}
-            className="flex w-full items-center gap-2 p-3 text-start text-sm font-medium hover:bg-muted focus-visible:outline-offset-[-2px]"
-            onClick={() => setSelected(current === item ? null : item.number)}>
-            <ChevronRight className={current === item ? 'size-4 shrink-0 rotate-90' : 'size-4 shrink-0'} />
-            <span title={item.name} className="min-w-0 flex-1 truncate">
-              {item.name}
-            </span>
-            <span className="text-xs text-muted-foreground">{item.type === 'embedded_html' ? 'HTML' : 'Markdown'}</span>
-          </button>
-          {current === item && <Report artifact={item} url={`${url}/${item.number}`} onOpenUrl={onOpenUrl} />}
-        </div>
+        <Report
+          key={item.number}
+          artifact={item}
+          detail={detail}
+          onOpenUrl={onOpenUrl}
+          expanded={current === item}
+          onToggle={() => setSelected(current === item ? null : item.number)}
+        />
       ))}
     </section>
   )
