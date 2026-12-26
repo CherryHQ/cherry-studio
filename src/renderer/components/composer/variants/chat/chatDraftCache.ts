@@ -55,21 +55,36 @@ export function readChatDraftPresence(topicId: string): boolean {
   return chatDraftPresenceManager.read(topicId) ?? hasChatDraftContent(readChatDraftCache(topicId))
 }
 
+export function listChatDraftPresenceTopicIds(): string[] {
+  const activeDraftTopicIds: string[] = []
+  for (const topicId of chatDraftPresenceManager.listTopicIds()) {
+    const mountedPresence = chatDraftPresenceManager.read(topicId)
+    if (mountedPresence !== undefined) {
+      if (mountedPresence) activeDraftTopicIds.push(topicId)
+      continue
+    }
+    if (hasChatDraftContent(readChatDraftCache(topicId))) {
+      activeDraftTopicIds.push(topicId)
+    } else {
+      chatDraftPresenceManager.trackCachedTopic(topicId, false)
+    }
+  }
+  return activeDraftTopicIds
+}
+
 export function subscribeChatDraftCache(topicId: string, listener: () => void): () => void {
   return cacheService.subscribe(getChatDraftCacheKey(topicId), listener)
 }
 
 export function writeChatDraftCache(topicId: string, draft: ChatComposerDraftCache) {
-  cacheService.set(
-    getChatDraftCacheKey(topicId),
-    {
-      text: draft.text,
-      tokens: [...draft.tokens],
-      files: [...draft.files],
-      knowledgeBaseIds: [...draft.knowledgeBaseIds],
-      mentionedModelIds: [...draft.mentionedModelIds],
-      modelMultiSelectMode: draft.modelMultiSelectMode
-    },
-    DRAFT_CACHE_TTL
-  )
+  const nextDraft: ChatComposerDraftCache = {
+    text: draft.text,
+    tokens: [...draft.tokens],
+    files: [...draft.files],
+    knowledgeBaseIds: [...draft.knowledgeBaseIds],
+    mentionedModelIds: [...draft.mentionedModelIds],
+    modelMultiSelectMode: draft.modelMultiSelectMode
+  }
+  cacheService.set(getChatDraftCacheKey(topicId), nextDraft, DRAFT_CACHE_TTL)
+  chatDraftPresenceManager.trackCachedTopic(topicId, hasChatDraftContent(nextDraft))
 }

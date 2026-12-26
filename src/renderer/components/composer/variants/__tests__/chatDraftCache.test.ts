@@ -1,5 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 
@@ -7,6 +7,7 @@ import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
+  listChatDraftPresenceTopicIds,
   readChatDraftCache,
   readChatDraftPresence,
   registerChatDraftPresence,
@@ -142,5 +143,29 @@ describe('chatDraftCache', () => {
     expect(hasChatDraftContent({ ...emptyDraft, knowledgeBaseIds: ['base-1'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, mentionedModelIds: ['provider::model-a'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, modelMultiSelectMode: true })).toBe(false)
+  })
+
+  it('lists mounted and cached draft topics while pruning cleared or expired entries', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    const releaseMountedEmpty = registerChatDraftPresence('topic-mounted-empty', () => false)
+    const releaseMountedDraft = registerChatDraftPresence('topic-mounted-draft', () => true)
+    try {
+      writeChatDraftCache('topic-mounted-empty', {
+        ...readChatDraftCache('topic-mounted-empty'),
+        text: 'Stale cache overridden by empty mounted editor'
+      })
+      writeChatDraftCache('topic-cached-a', { ...readChatDraftCache('topic-cached-a'), text: 'Draft A' })
+      writeChatDraftCache('topic-cleared', { ...readChatDraftCache('topic-cleared'), text: 'Temp' })
+      writeChatDraftCache('topic-cleared', { ...readChatDraftCache('topic-cleared'), text: '' })
+
+      expect(listChatDraftPresenceTopicIds()).toEqual(['topic-mounted-draft', 'topic-cached-a'])
+
+      clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
+      expect(listChatDraftPresenceTopicIds()).toEqual(['topic-mounted-draft'])
+    } finally {
+      releaseMountedEmpty()
+      releaseMountedDraft()
+      clock.mockRestore()
+    }
   })
 })

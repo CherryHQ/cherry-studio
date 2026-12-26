@@ -43,7 +43,7 @@ import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
-import { readChatDraftPresence } from '../chat/chatDraftCache'
+import { listChatDraftPresenceTopicIds, readChatDraftPresence } from '../chat/chatDraftCache'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
 const followupQueue = createFollowupQueueHarness()
@@ -3379,6 +3379,8 @@ describe('ChatComposer', () => {
     view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
     expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('')
+    expect(readChatDraftPresence(topicTwo.id)).toBe(false)
+    expect(listChatDraftPresenceTopicIds()).toEqual([topic.id])
     act(() => mocks.surfaceProps?.onTextChange('topic two draft'))
     await waitFor(() => expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'topic two draft' }))
 
