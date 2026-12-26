@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-18-official-plugin-distribution-and-server.zh.md)
 
-This record retains the December 18 distribution and server decisions. On December 27 we retired the external React loader design. Sharing host modules would tie independently released UI to renderer exports. Package verification grants no right to execute UI code inside a window. GitHub still ships built in. [External plugin UI](../../proposed/architecture/2026-12-27-plugin-ui-surfaces.md) proposes the replacement. Migration scenarios and acceptance targets below do not establish delivery.
+This record retains the December 18 distribution and server decisions. On December 27 we retired the external React loader design. Sharing host modules would tie independently released UI to renderer exports. Package verification grants no right to execute UI code inside a window. GitHub still ships built in. [External plugin UI](2026-12-27-plugin-ui-surfaces.md) records the independent package trial and its limits. Migration scenarios and acceptance targets below do not establish delivery.
 
 ## Problem
 
@@ -219,7 +219,7 @@ GitHub owns a single PR observation per account, host and repository identity. R
 
 ## Verification
 
-These entries retain the original acceptance targets and verification owners. [External plugin UI](../../proposed/architecture/2026-12-27-plugin-ui-surfaces.md) owns the independent UI scenario in AC6. Do not restore external React linking to meet it.
+These entries retain the original acceptance targets and verification owners. [External plugin UI](2026-12-27-plugin-ui-surfaces.md) owns the independent UI scenario in AC6. Do not restore external React linking to meet it.
 
 - AC1 — A single manifest determines IDs across both modules, npm distribution and catalog. Conflicting ownership, duplicate components and incompatible host or SDK versions fail before activation. Consumers load without host domain mappings. Builds reject direct and transitive imports of peer implementations. Server and UI loaders reject modules created outside the host SDK even when ID and version match. (verification: contract tests, SDK owner)
 - AC2 — Repeated CI builds produce identical schemas. With identical inputs and source revision, CI must produce byte-identical tarballs under `umask 022` and `umask 077`. Anonymous tag reads succeed. CLI, CI and offline host agree on valid and invalid fixtures including unknown native versions. CI selects two different plugins by manifest ID. Unknown or duplicate IDs, changed manifests and nonidentical archives fail before publication. A finished UI without CSS or build metadata passes. Invalid module imports fail during packing and archive verification. The Vite adapter and the independent linker agree on host imports for each side. A build without Vite passes the same artifact checks. (verification: release workflow, build owner)

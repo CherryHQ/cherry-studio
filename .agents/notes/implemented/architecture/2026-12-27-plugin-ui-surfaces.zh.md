@@ -1,6 +1,6 @@
 # Agent Note: 宿主插槽与 WebView 中的外部插件界面
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-27-plugin-ui-surfaces.md) | 中文
 
@@ -33,7 +33,7 @@ Status: proposed
 
 ## 所有权与边界
 
-沿用[模块边界](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)。每次交接都明确由谁作决定。
+沿用[模块边界](2026-12-02-plugin-module-boundaries.md)。每次交接都明确由谁作决定。
 
 | 所有者 | 接收 | 结果与限制 |
 | --- | --- | --- |
@@ -89,9 +89,9 @@ sequenceDiagram
 
 ## 考虑过的替代方案
 
-[官方插件平台](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) 已退役外部 React 链接方案，因为它让独立发布依赖渲染进程的模块导出。每行嵌入 WebView 会增加大量页面实例。用通用文档表达差异编辑器又会迫使宿主承担选区与虚拟滚动。[MiniMax 扩展](https://code.minimax.cn/docs/extension/overview) 和[轻应用](https://code.minimax.cn/docs/miniapp/overview) 展示了两种职责。Cherry 可以复用既有服务，无需每个插件启动本地 HTTP 服务。
+[官方插件平台](2026-12-18-official-plugin-distribution-and-server.md) 已退役外部 React 链接方案，因为它让独立发布依赖渲染进程的模块导出。每行嵌入 WebView 会增加大量页面实例。用通用文档表达差异编辑器又会迫使宿主承担选区与虚拟滚动。[MiniMax 扩展](https://code.minimax.cn/docs/extension/overview) 和[轻应用](https://code.minimax.cn/docs/miniapp/overview) 展示了两种职责。Cherry 可以复用既有服务，无需每个插件启动本地 HTTP 服务。
 
-## 提案
+## 决策
 
 按交互归属选择展示方式。宿主在插槽中渲染紧凑值和 GenUI 文档。隔离 WebView 承载完整页面。两者使用相同范围内的业务事实。
 
@@ -104,30 +104,36 @@ flowchart TD
   Summary --> Gate
   Gate -->|valid| Page[WebView detail]
   Gate -->|stale| Refresh[Refresh snapshot]
-  Page -->|selection| Draft[Host draft]
+  Page -->|proposed action| Confirm[Host preview and confirmation]
+  Confirm -->|approved excerpt| Draft[Host draft]
+  Confirm -->|approved creation| Create[Revalidate and create once]
   Draft -->|user sends| Agent[Agent session]
 ```
 
-**首个闭环。** 同一账号、工作区和会话共用一份数据源。每次更新同时派生轻量徽标与 GenUI 摘要。点击时携带选中仓库和 PR 编号打开声明过的详情路由。通过隔离视图桥只加载包内页面，传入主题、语言和限定范围的上下文。页面可以自带框架与 CSS。
+**发布。** [GitHub 提供方](../../../../plugins/github/src/server/surfaces.tsx)在服务端初始化时注册路由与贡献。[SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) 校验完整声明，把动作绑定到窗口、激活代次、实例和版本。同一窗口内，[SurfaceViews](../../../../src/renderer/services/plugins/surfaceViews.ts) 让会话、工作区、环境和语言相同的徽标与 GenUI 摘要共用一次读取。有订阅时每分钟刷新一次。账号切换会撤销旧选择、页面和动作绑定。
 
-**完整工作流。** 顶栏命令和简单设置由宿主渲染。收件箱、议题、差异与复杂创建表单使用 WebView。宿主对话与差异并排。用户明确要求时将仓库、提交、文件与行范围加入可编辑草稿。分支前进后保留原版本。仅将仓库选择结果交给工作区向导，由向导调用提供者，按操作 ID 关联进度与取消。
+**页面。** [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) 为每个包内页面分配临时分区，不加载预处理脚本，禁止直连外网。页面从自己的源读取模型，自行管理样式和选区。收件箱、议题、差异与创建表单由 WebView 承载。设置、顶栏命令和对话由宿主渲染。[PageActions](../../../../src/main/services/plugins/PageActions.ts) 将操作请求绑定到当前显示的页面模型。用户在宿主确认后，宿主向原草稿追加带版本的选段，或批准一次创建命令。发送草稿需要另行操作。
 
-**作者入口。** 微型插槽只需静态属性。复杂摘要可按 [GenUI 编译路径](2026-12-27-gen-ui-composition.md) 用 TSX 生成可序列化节点，宿主按注册表映射到 Cherry 组件。页面内部的 JSX 由页面自己的框架处理。两种构建目标独立，页面脚本不能成为插槽回调。
+**工作区。** 向导收到带令牌的仓库选项。[WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) 在宿主解析选中项对应的提供方回调，按窗口与操作 ID 传递进度与取消请求。页面关闭后，已接收的任务仍由原所有者管理。
+
+**作者入口。** 微型插槽使用声明的属性。复杂摘要通过 [GenUI TSX](2026-12-27-gen-ui-composition.md) 生成可序列化节点，宿主按注册表映射到 Cherry 组件。页面单独打包自己的脚本和 CSS。页面脚本不能成为插槽回调。
 
 ## 兼容性与迁移
 
-本提案承接原外部 UI 加载方案退役后留下的界面需求。保留包校验、服务信任和内置路径。隔离验证外部 GitHub 路径，每项贡献只有一个所有者。行为一致后再移除内置路径。无法识别的入口保持不可用并显示诊断，不回退到宿主执行。
+GitHub 仍以内置插件交付。[隔离试跑](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) 省去内置注册，安装校验过的独立包，验证每项贡献只有一个所有者。包校验和服务端信任规则继续生效。不支持的入口不能回退到宿主执行。切换默认路径前仍需验证试跑范围之外的行为一致性。
 
-## 验收标准
+## 后果
 
-- AC1 — 插件页面挂载数为零时，检查变化同步到徽标与摘要。重排后点击 PR 42 只会打开 42 或刷新，不会打开其他 PR。 (verification: Electron)
-- AC2 — 其他窗口、聊天中复制的引用和已退役代次均无法复用绑定。禁用后释放订阅并关闭页面。 (verification: 宿主集成测试)
-- AC3 — 页面样式仅影响详情视图。选中代码保留草稿和提交版本，不自动发送。关闭视图后已提交的智能体回合继续运行。 (verification: 打包 Electron)
-- AC4 — 两个并发克隆操作分别报告进度，取消其中一个不影响另一个。 (verification: 工作区集成测试)
-- AC5 — GitHub 打包试跑覆盖设置、顶栏、两个启动台页面、PR 创建和会话恢复，无重复注册或外部 React 链接。 (verification: 打包 Electron)
-- AC6 — 切换账号后，旧账号更高版本的响应也不能恢复旧行或动作。替换失败不暴露部分贡献。 (verification: 宿主集成测试)
-- AC7 — 断连或页面崩溃后重新打开会读取当前目标，不重放写操作。提交 B 到达后，基于提交 A 的草稿仍引用 A。 (verification: Electron)
+没有挂载页面时，紧凑插槽也能更新。页面崩溃后重新打开会读取当前模型，尚未保存的页面状态可能丢失。宿主保留原草稿及其提交版本。页面隔离不覆盖服务端，也不授予额外的服务端权限。
 
-## 风险
+## 验证
 
-页面崩溃可能丢失未保存状态。保留最后路由并允许重新打开，不自动重试写入。页面隔离不覆盖服务端。不得为弥补桥接能力缺口而扩大服务端权限。
+打包试跑在 macOS arm64 上使用本地 GitHub CLI 样例与回环模型。宿主、页面、确认、会话和重启均在 Electron 中执行。没有创建远程 PR。
+
+- AC1 — `bash scripts/official-plugins/trial.sh --verify` 观察到页面挂载数为零时，徽标与摘要从两项失败同步变为通过。重排后 43 位于 42 之前，点击 42 仍显示 PR 42。
+- AC2 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts`、`PluginPageService.test.ts` 与 `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` 覆盖错误调用方、复制的引用、退役代次及资源释放。Electron 中禁用插件后，页面和动作均消失。
+- AC3 — `scripts/official-plugins/trialCheck.mjs` 验证页面样式隔离、原草稿文字保留，以及请求中的提交、文件、差异侧与行号。按下回车才开始对话回合，关闭面板后回合仍能完成。
+- AC4 — `src/main/services/plugins/__tests__/PluginPageService.test.ts` 通过测试提供方驱动两个并发准备任务。各自独立报告进度，取消操作 0 后操作 1 仍能完成。`src/renderer/components/plugins/__tests__/PluginSurfaceSlots.test.tsx` 验证向导交接。
+- AC5 — `bash scripts/official-plugins/trial.sh --verify` 覆盖设置、两个启动台页面、顶栏创建、一次确认命令及会话恢复。`plugins/github/tests/build.test.ts` 校验独立服务端与四个 HTML 路由，不链接外部 React。
+- AC6 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts` 和 `src/renderer/components/plugins/__tests__/PluginSurfaceSlots.test.tsx` 拒绝旧账号数据和部分注册。`PluginSurface.test.tsx` 忽略已退役范围迟到的更高版本。
+- AC7 — `scripts/official-plugins/trialCheck.mjs` 让页面崩溃并重新打开。页面读取最新提交，草稿仍引用旧提交，创建日志中仍只有一条命令。

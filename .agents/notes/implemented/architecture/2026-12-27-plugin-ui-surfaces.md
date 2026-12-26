@@ -1,6 +1,6 @@
 # Agent Note: External plugin UI in host slots and WebViews
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-27-plugin-ui-surfaces.zh.md)
 
@@ -10,7 +10,7 @@ A user sees a failed check for PR 42, opens its diff and asks the Agent about se
 
 ## Current behavior and evidence
 
-[GitHub registration](../../../../plugins/github/src/ui/index.ts) combines launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embeds a host conversation. The [workspace picker](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplies preflight and preparation callbacks. Neither dependency travels as JSON.
+Built-in [GitHub registration](../../../../plugins/github/src/ui/index.ts) combines launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embeds a host conversation. The [workspace picker](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplies preflight and preparation callbacks. Neither dependency travels as JSON.
 
 The [badge](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx) and [summary](../../../../plugins/github/src/ui/GitHubPrSummarySection.tsx) use the same session and workspace cache key but both manage refreshes. An external page cannot be the only owner of these results because both must update before that page exists.
 
@@ -33,7 +33,7 @@ Publication and surface are separate aggregates. The host validates the whole co
 
 ## Ownership and boundaries
 
-Follow the [module boundaries](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md). Each handoff has one decision maker.
+Follow the [module boundaries](2026-12-02-plugin-module-boundaries.md). Each handoff has one decision maker.
 
 | Owner | Accepts | Result and limits |
 | --- | --- | --- |
@@ -89,11 +89,11 @@ With a fixed list of sessions, record data requests, mounted pages and surviving
 
 ## Alternatives considered
 
-The [official platform](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) retired external React linking because it couples independent releases to renderer exports. A WebView in every row multiplies page lifetimes. A universal document for a diff editor forces the host to own selection and virtualization. [MiniMax extensions](https://code.minimax.cn/docs/extension/overview) and [Mini Apps](https://code.minimax.cn/docs/miniapp/overview) illustrate separate responsibilities. Cherry can reuse existing services without requiring a local HTTP server per plugin.
+The [official platform](2026-12-18-official-plugin-distribution-and-server.md) retired external React linking because it couples independent releases to renderer exports. A WebView in every row multiplies page lifetimes. A universal document for a diff editor forces the host to own selection and virtualization. [MiniMax extensions](https://code.minimax.cn/docs/extension/overview) and [Mini Apps](https://code.minimax.cn/docs/miniapp/overview) illustrate separate responsibilities. Cherry reuses existing services without requiring a local HTTP server per plugin.
 
-## Proposal
+## Decision
 
-Choose presentation by who owns the interaction. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
+The interaction owner determines presentation. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
 
 ```mermaid
 flowchart TD
@@ -104,30 +104,36 @@ flowchart TD
   Summary --> Gate
   Gate -->|valid| Page[WebView detail]
   Gate -->|stale| Refresh[Refresh snapshot]
-  Page -->|selection| Draft[Host draft]
+  Page -->|proposed action| Confirm[Host preview and confirmation]
+  Confirm -->|approved excerpt| Draft[Host draft]
+  Confirm -->|approved creation| Create[Revalidate and create once]
   Draft -->|user sends| Agent[Agent session]
 ```
 
-**First slice.** Share one data source scoped by account, workspace and session. Project a small badge and a GenUI summary from each revision. A click opens the declared detail route with the selected repository and PR number. Load only the packaged page through the isolated view bridge. Pass theme, locale and scoped context. The page may bundle its own framework and CSS.
+**Publication.** The [GitHub provider](../../../../plugins/github/src/server/surfaces.tsx) registers routes and contributions during server setup. [SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) validates the complete declaration and binds actions to a window, activation, instance and revision. In a window, [SurfaceViews](../../../../src/renderer/services/plugins/surfaceViews.ts) shares a single read between the badge and GenUI summary for the same session, workspace, environment and locale. It refreshes every minute while subscribed. An account change revokes the old selections, pages and bindings.
 
-**Workflow coverage.** Keep header commands and simple settings host-rendered. Open Inbox, Issues, diff and complex creation forms in WebViews. Keep the host conversation beside the diff. Copy the repository, commit, file and line range into an editable draft on explicit request. Keep the old revision if the branch advances. Return only a repository selection to the workspace wizard, which calls its provider and correlates progress and cancellation by operation ID.
+**Pages.** [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) gives each packaged page a temporary partition, no preload and no direct external network access. The guest reads a model from its own origin and owns styling and selection. Inbox, Issues, diff and creation use WebViews. The host renders settings, header commands and the conversation. [PageActions](../../../../src/main/services/plugins/PageActions.ts) binds each proposal to the displayed model. A host confirmation appends a versioned excerpt to the current draft or approves a single creation command. Sending the draft is a separate user action.
 
-**Authoring.** Static props suffice for small slots. Rich summaries can use the [GenUI build path](2026-12-27-gen-ui-composition.md) to produce serializable nodes from TSX. The host registry maps them to Cherry components. Each page handles JSX with its own framework. Keep these build targets separate. Page scripts cannot become slot callbacks.
+**Workspace.** The wizard receives repository choices with tokens. [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) resolves the selected provider callbacks in the host and routes progress and cancellation by window and operation ID. Closing a page leaves accepted work with its owner.
+
+**Authoring.** Small slots use declared properties. Rich summaries use [GenUI TSX](2026-12-27-gen-ui-composition.md) to produce serializable nodes. The host registry maps them to Cherry components. Pages bundle their own scripts and CSS separately. Page scripts cannot become slot callbacks.
 
 ## Compatibility and migration
 
-This proposal covers the gap left by retiring external UI loading. Preserve package verification, service trust and the built-in path. Validate the external GitHub path in isolation with one owner per contribution. Remove the built-in path only after parity. An unsupported entry stays unavailable with a diagnostic, never falling back to host execution.
+GitHub still ships built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omits that registration, installs the verified package and exercises one owner per contribution. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution. Changing the default requires parity beyond this trial.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — With zero plugin pages mounted, a check update reaches the badge and summary. Opening PR 42 after a reorder opens 42 or refreshes, never another PR. (verification: Electron)
-- AC2 — Another window, a copied reference in chat and a retired generation cannot reuse a binding. Disable releases subscriptions and closes the page. (verification: host integration tests)
-- AC3 — Page styles stay inside the detail view. Selecting lines preserves the draft and commit without sending. Closing the view leaves a submitted Agent turn running. (verification: packaged Electron)
-- AC4 — Two simultaneous clone operations report progress separately. Cancelling one leaves the other running. (verification: workspace integration tests)
-- AC5 — A packaged GitHub trial covers settings, header, both launchpad pages, PR creation and session recovery without duplicate registrations or external React linking. (verification: packaged Electron)
-- AC6 — After switching accounts, an old response with a higher revision cannot restore rows or actions. A rejected replacement exposes no partial contributions. (verification: host integration tests)
-- AC7 — After a disconnect or page crash, reopening reads the current target without replaying writes. A draft captured on commit A still references A after commit B arrives. (verification: Electron)
+Compact slots update with no page mounted. Reopening a crashed page reads the current model and can lose unsaved page state. The draft stays with the host and retains its original commit. An isolated page does not isolate the server or grant it additional permissions.
 
-## Risks
+## Verification
 
-A crash can lose unsaved page state. Preserve the last route and offer reopen without retrying writes. An isolated page does not isolate the server. Do not enlarge server permissions to compensate for missing bridge capabilities.
+The packaged run uses macOS arm64, a local GitHub CLI fixture and a loopback model. The host, guest, approval, session and restart paths run in Electron. No remote PR is created.
+
+- AC1 — `bash scripts/official-plugins/trial.sh --verify` observed the badge and summary changing from two failures to passing with zero mounted pages. Opening 42 after 43 moved ahead still displayed PR 42.
+- AC2 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts`, `PluginPageService.test.ts` and `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` cover wrong callers, copied references, retired generations and teardown. Disabling the package in Electron removed the page and action.
+- AC3 — `scripts/official-plugins/trialCheck.mjs` verifies guest CSS isolation, existing draft text and the selected commit, file, side and line in the request. The turn starts only after Enter and finishes after the panel closes.
+- AC4 — `src/main/services/plugins/__tests__/PluginPageService.test.ts` drives two concurrent preparations with a test provider. Each reports its own progress. Cancelling operation 0 leaves operation 1 able to finish. `src/renderer/components/plugins/__tests__/PluginSurfaceSlots.test.tsx` checks the wizard handoff.
+- AC5 — `bash scripts/official-plugins/trial.sh --verify` exercises settings, both launchpad pages, header creation, one confirmed command and session recovery. `plugins/github/tests/build.test.ts` checks the server and four HTML routes without external React linking.
+- AC6 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts` and `src/renderer/components/plugins/__tests__/PluginSurfaceSlots.test.tsx` reject stale account data and partial registrations. `PluginSurface.test.tsx` ignores a late higher revision from a retired scope.
+- AC7 — `scripts/official-plugins/trialCheck.mjs` crashes and reopens the guest. The page reads the new head, the draft quotes the old head and the creation log still contains exactly one command.
