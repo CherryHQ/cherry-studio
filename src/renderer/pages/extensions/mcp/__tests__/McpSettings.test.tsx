@@ -76,6 +76,7 @@ vi.mock('@renderer/data/hooks/useDataApi', async (importOriginal) => {
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     success: mocks.toastSuccess,
+    errorFromException: mocks.toastError,
     error: mocks.toastError
   }
 }))
@@ -92,15 +93,6 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   SettingTitle: ({ children }: { children: ReactNode }) => <div>{children}</div>
 }))
 vi.mock('../McpDescription', () => ({ default: () => null }))
-vi.mock('../McpPrompt', () => ({
-  default: ({ prompts }: { prompts: Array<{ name: string }> }) => (
-    <div>
-      {prompts.map((prompt) => (
-        <span key={prompt.name}>{prompt.name}</span>
-      ))}
-    </div>
-  )
-}))
 vi.mock('../McpResource', () => ({
   default: ({ resources }: { resources: Array<{ name: string }> }) => (
     <div>
@@ -167,7 +159,7 @@ describe('McpSettings', () => {
     mocks.confirm.mockResolvedValue(false)
     mocks.invalidate.mockResolvedValue(undefined)
     mocks.updateMcpServer.mockImplementation(async ({ body }) => ({ ...currentServer, ...body }))
-    mocks.runtimeStatus = { state: 'disabled', lastError: undefined }
+    mocks.runtimeStatus = { state: 'connected', lastError: undefined }
     mockUseMcpServer.mockImplementation(() => ({
       server: currentServer,
       isLoading: false,
@@ -595,6 +587,112 @@ describe('McpSettings', () => {
     await waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith('mcp.server.authorize', { serverId: 'oauth-server' })
     )
+  })
+
+  it.each(['prompts', 'resources'] as const)(
+    'clears unavailable %s, ignores late responses and reloads after Retry',
+    async (kind) => {
+      currentSearch = {}
+      currentServer = { ...currentServer, isActive: true }
+      mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 100 }
+      const oldEntry = {
+        id: 'old',
+        name: 'old_catalog_entry',
+        uri: 'res://old',
+        serverId: currentServer.id,
+        serverName: currentServer.name
+      }
+      const newEntry = { ...oldEntry, id: 'new', name: 'new_catalog_entry', uri: 'res://new' }
+      const late = Promise.withResolvers<Array<typeof oldEntry>>()
+      let response: Array<typeof oldEntry> | Promise<Array<typeof oldEntry>> = [oldEntry]
+      mocks.request.mockImplementation((channel: string) => {
+        if (channel === `mcp.server.list_${kind}`) return Promise.resolve(response)
+        if (channel === 'mcp.server.list_resource_templates' && kind === 'resources') {
+          return Promise.resolve(response).then((entries) =>
+            entries.map((entry) => ({ ...entry, name: `${entry.name}_template`, uriTemplate: `${entry.uri}/{id}` }))
+          )
+        }
+        if (channel === 'mcp.server.get_version') return Promise.resolve('1.0.0')
+        if (channel === 'mcp.server.restart') {
+          const listener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+          listener?.({ serverId: currentServer.id, kind })
+          mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 400 }
+          return Promise.resolve()
+        }
+        return Promise.resolve([])
+      })
+      const user = userEvent.setup()
+      const { rerender } = render(<McpSettings />)
+      await user.click(screen.getByRole('radio', { name: `settings.mcp.tabs.${kind}` }))
+      expect(await screen.findByText(oldEntry.name)).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: `settings.mcp.tabs.${kind} (1)` })).toBeInTheDocument()
+      if (kind === 'prompts') {
+        await user.click(screen.getByRole('button', { name: oldEntry.name }))
+        expect(screen.getByText('settings.mcp.prompts.availablePrompts')).toBeInTheDocument()
+      }
+      response = late.promise
+      const listener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+      await act(async () => listener?.({ serverId: currentServer.id, kind }))
+      mocks.runtimeStatus = { state: 'connecting', lastCheckedAt: 150 }
+      rerender(<McpSettings />)
+      expect(screen.getByText(oldEntry.name)).toBeInTheDocument()
+      mocks.runtimeStatus = { state: 'error', lastCheckedAt: 200, lastError: 'restart failed' }
+      rerender(<McpSettings />)
+      expect(screen.getByText('Error')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument()
+      expect(screen.queryByText(oldEntry.name)).not.toBeInTheDocument()
+      if (kind === 'resources') expect(screen.queryByText(`${oldEntry.name}_template`)).not.toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: `settings.mcp.tabs.${kind}` })).toBeInTheDocument()
+      await act(async () => late.resolve([oldEntry]))
+      expect(screen.queryByText(oldEntry.name)).not.toBeInTheDocument()
+      if (kind === 'resources') expect(screen.queryByText(`${oldEntry.name}_template`)).not.toBeInTheDocument()
+      await user.click(screen.getByRole('radio', { name: 'Logs' }))
+      response = [oldEntry]
+      await user.click(screen.getByRole('radio', { name: `settings.mcp.tabs.${kind}` }))
+      await act(async () => listener?.({ serverId: currentServer.id, kind }))
+      expect(screen.queryByText(oldEntry.name)).not.toBeInTheDocument()
+      if (kind === 'resources') expect(screen.queryByText(`${oldEntry.name}_template`)).not.toBeInTheDocument()
+      response = [newEntry]
+      await user.click(screen.getByRole('button', { name: 'common.retry' }))
+      rerender(<McpSettings />)
+      expect(await screen.findByText(newEntry.name)).toBeInTheDocument()
+      if (kind === 'resources') expect(await screen.findByText(`${newEntry.name}_template`)).toBeInTheDocument()
+      expect(screen.queryByText(oldEntry.name)).not.toBeInTheDocument()
+      if (kind === 'resources') expect(screen.queryByText(`${oldEntry.name}_template`)).not.toBeInTheDocument()
+    }
+  )
+
+  it('does not read catalogs from the provisional connected state while Retry is pending', async () => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isActive: true }
+    mocks.runtimeStatus = { state: 'connected' }
+    const restart = Promise.withResolvers<void>()
+    const entry = { id: 'old', name: 'Old prompt', serverId: currentServer.id, serverName: currentServer.name }
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.list_prompts') return Promise.resolve([entry])
+      if (channel === 'mcp.server.restart') return restart.promise
+      if (channel === 'mcp.server.get_version') return Promise.resolve('1.0.0')
+      return Promise.resolve([])
+    })
+    const user = userEvent.setup()
+    const view = render(<McpSettings />)
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.prompts' }))
+    expect(await screen.findByText(entry.name)).toBeInTheDocument()
+    mocks.runtimeStatus = { state: 'error', lastError: 'Restart failed' }
+    view.rerender(<McpSettings />)
+    await user.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeDisabled()
+    mocks.request.mockClear()
+    mocks.runtimeStatus = { state: 'connected' }
+    view.rerender(<McpSettings />)
+    const listener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+    await act(async () => listener?.({ serverId: currentServer.id, kind: 'prompts' }))
+    expect(mocks.request.mock.calls.filter(([route]) => route === 'mcp.server.list_prompts')).toHaveLength(0)
+    mocks.runtimeStatus = { state: 'error', lastError: 'tools/list failed' }
+    await act(async () => restart.reject(new Error('tools/list failed')))
+    view.rerender(<McpSettings />)
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument()
+    expect(screen.queryByText(entry.name)).not.toBeInTheDocument()
   })
 
   it('refreshes open prompts tab and header version when a running plugin server restarts after upgrade', async () => {
