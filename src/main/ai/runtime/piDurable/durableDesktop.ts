@@ -30,6 +30,7 @@ import { createDurableMcp } from './durableMcp'
 import { createDurableMediaExtension, resolvePiDurableMediaPolicy } from './durableMediaExtension'
 import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
+import { createDurableSearchTools, DURABLE_SEARCH_TOOL_NAMES } from './durableSearchTools'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
@@ -57,8 +58,11 @@ export async function prepareDurableDesktop(
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
   const disabledNames = (owner: typeof agent) => {
     const configured = owner.disabledTools ?? []
-    return resolveAgentCapabilities(owner).hostTools?.doctor
-      ? [...configured, 'bash', 'powershell', ...Object.keys(terminalToolSchemas)]
+    if (resolveAgentCapabilities(owner).hostTools?.doctor)
+      return [...configured, 'bash', 'powershell', ...DURABLE_SEARCH_TOOL_NAMES, ...Object.keys(terminalToolSchemas)]
+    // `grep` returns file contents, so an Agent barred from `read` must not regain them through a search.
+    return isPiToolDisabled(new Set(configured.map(normalizePiDisabledToolId)), 'read')
+      ? [...configured, 'grep']
       : configured
   }
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
@@ -185,6 +189,7 @@ export async function prepareDurableDesktop(
         ...coding,
         tools: [
           ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
+          ...createDurableSearchTools(native.defineTool, cwd),
           bash,
           ...(process.platform === 'win32'
             ? [

@@ -122,7 +122,11 @@ function splitIncludePatterns(include: string): string[] {
 }
 
 // Handler implementation
-export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseDir: string): Promise<CallToolResult> {
+export async function handleGrepTool(
+  data: z.infer<typeof GrepToolSchema>,
+  baseDir: string,
+  signal?: AbortSignal
+): Promise<CallToolResult> {
   if (!data.pattern) {
     throw new Error('Pattern is required for grep')
   }
@@ -182,6 +186,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
   const binaryFileCache = new Map<string, boolean>()
   const rg = await streamRipgrep(rgArgs, {
     timeoutMs: RIPGREP_TIMEOUT_MS,
+    signal,
     ...(isDirectory ? { cwd: validPath } : {})
   })
   const matchBaseDir = isDirectory ? validPath : baseDir

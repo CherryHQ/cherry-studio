@@ -1,3 +1,4 @@
 export { resolveFilesystemBaseDir } from './config'
+export { confinedSearch } from './confinedSearch'
 export { createFileSystemServer } from './server'
-export { runRipgrep, validatePath } from './types'
+export { expandHome, runRipgrep, validatePath } from './types'

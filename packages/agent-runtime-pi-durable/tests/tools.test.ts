@@ -44,6 +44,30 @@ describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
     })
   })
 
+  it('projects workspace search tools onto the shared search cards', () => {
+    expect(projectPiToolCall('grep', { pattern: 'todo', path: 'src', glob: '*.ts' }, 'hit')).toEqual({
+      kind: 'grep',
+      rawName: 'grep',
+      pattern: 'todo',
+      path: 'src',
+      glob: '*.ts',
+      output: 'hit'
+    })
+    expect(projectPiToolCall('find', { pattern: '*.json' })).toEqual({
+      kind: 'glob',
+      rawName: 'find',
+      pattern: '*.json'
+    })
+    expect(projectPiToolCall('ls', { path: 'src' })).toMatchObject({
+      kind: 'generic',
+      name: 'ls',
+      title: 'src',
+      category: 'search',
+      locations: [{ path: 'src' }]
+    })
+    expect(projectPiToolCall('ls', {})).toMatchObject({ kind: 'generic', name: 'ls', title: 'ls' })
+  })
+
   it.each([
     ['marked', '@@ -1 +1 @@\n-old line\n+new line', true],
     ['long line', '@@ -1 +1 @@\n-' + '“'.repeat(16 * 1024 + 1) + '\n+new line', false],

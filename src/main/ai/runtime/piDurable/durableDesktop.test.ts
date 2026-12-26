@@ -238,6 +238,46 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
+  it.each([
+    {
+      name: 'keeps every search tool when the shell is off',
+      disabledTools: ['bash', 'powershell', 'codemode'],
+      off: []
+    },
+    { name: 'takes grep away with read, which returns the same contents', disabledTools: ['read'], off: ['grep'] },
+    { name: 'removes a search tool the user turned off', disabledTools: ['find'], off: ['find'] }
+  ])('$name', async ({ disabledTools, off }) => {
+    const agent = agentService.createAgentWithId('search-agent', {
+      type: 'pi-durable',
+      name: 'Search agent',
+      model: MODEL,
+      disabledTools
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
+    try {
+      const searchTools = ['grep', 'find', 'ls']
+      const installed = desktop.registry
+        .snapshot()
+        .installed()
+        .flatMap((extension) => extension.tools ?? [])
+        .map((tool) => tool.name)
+      expect(installed).toEqual(expect.arrayContaining(searchTools))
+      for (const config of [desktop.agentConfig, desktop.childAgentConfig]) {
+        const { remove = [] } = config.tools as { remove?: { name: string }[] }
+        expect(remove.map((tool) => tool.name).filter((name) => searchTools.includes(name))).toEqual(off)
+      }
+      expect(searchTools.filter((name) => desktop.approval.isDisabled(name))).toEqual(off)
+    } finally {
+      await desktop.close()
+    }
+  })
+
   // Catches an isolated child task drawing UI that its parent, which reads only the child's final text, never sees.
   it('removes render_ui from isolated child tasks and keeps it for the session', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)

@@ -260,6 +260,41 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     }
   )
 
+  // Catches workspace searches prompting like a shell command, or reaching past the roots `read` is held to.
+  describe.each([
+    ['grep', { pattern: 'inside' }],
+    ['find', { pattern: '*' }],
+    ['ls', {}]
+  ])('%s', (name, input) => {
+    it.each(['default', 'plan', 'acceptEdits'] as const)(
+      'runs inside the workspace without a card in %s',
+      async (mode) => {
+        const { handler, emitted } = buildGate({ getPermissionMode: () => mode })
+        await expect(handler(toolEvent(name, input), extCtx)).resolves.toBeUndefined()
+        await expect(handler(toolEvent(name, { ...input, path: agentData }), extCtx)).resolves.toBeUndefined()
+        expect(emitted).toHaveLength(0)
+      }
+    )
+
+    it.each(['../outside', 'escape', '~'])('asks before searching %s', async (target) => {
+      const { handler, emitted } = buildGate()
+      const pending = handler(toolEvent(name, { ...input, path: target }), extCtx)
+      await flush()
+      expect(emitted).toHaveLength(1)
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
+      await expect(pending).resolves.toMatchObject({ block: true })
+    })
+
+    it('blocks an outside path when nobody can answer', async () => {
+      const { handler } = buildGate({
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+      })
+      await expect(handler(toolEvent(name, { ...input, path: outside }), extCtx)).resolves.toMatchObject({
+        block: true
+      })
+    })
+  })
+
   it('rejects a late grant for a nested tool disabled while the card was open', async () => {
     let disabled = false
     const { handler, emitted } = buildGate({ isDisabled: () => disabled })

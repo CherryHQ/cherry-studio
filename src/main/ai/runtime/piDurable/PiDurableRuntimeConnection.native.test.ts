@@ -488,6 +488,9 @@ describe('desktop Pi Durable connection', () => {
     expect(offeredTools).toContain('tool_search')
     for (const name of [
       'read',
+      'grep',
+      'find',
+      'ls',
       'write',
       'edit',
       'bash',
@@ -518,6 +521,27 @@ describe('desktop Pi Durable connection', () => {
     const completion = events.find((event) => event.type === 'turn-complete')
     expect(completion).toBeDefined()
     expect(completion?.status).toBeUndefined()
+  })
+
+  it('lists the workspace without an approval card while the shell is disabled', async () => {
+    snapshot.agent.disabledTools = ['bash', 'powershell', 'codemode']
+    writeFileSync(join(directory, 'quarterly-export.csv'), 'a,b')
+    setScript([assistantReply([toolCallPart('list', 'ls', {})], 'toolUse'), assistantReply('One file')])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('What is in my folder?') })
+    await done(events, 5000)
+
+    expect(script.calls[0].tools.map(({ name }) => name)).toEqual(expect.arrayContaining(['grep', 'find', 'ls']))
+    expect(script.calls[1].messages).toContainEqual(
+      expect.objectContaining({
+        role: 'toolResult',
+        toolName: 'ls',
+        isError: false,
+        content: [expect.objectContaining({ text: expect.stringContaining('quarterly-export.csv') })]
+      })
+    )
+    expect(events.filter((event) => event.type === 'tool-approval-request')).toEqual([])
   })
 
   // AC6: Durable has no structured final answer, so a task run asks once more for a result it did not return.

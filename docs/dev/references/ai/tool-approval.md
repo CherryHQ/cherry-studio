@@ -446,6 +446,12 @@ confirmation. Active headless turns can call `agent_list`, `session_deliveries`,
 (outside `readonlyEventTurn`) `delegation_cancel`, while cross-session discovery,
 reads, renames, and new delegations stay marked `interactiveOnlyTools`.
 
+Native `grep`, `find` and `ls` (`runtime/piDurable/durableSearchTools.ts`) are in the same
+`read` permission class: they run without a card inside the working roots, in Plan mode and
+with the shell tools disabled, and follow the `read` rules above for any other path. Each
+search is confined to the directory or file the gate judged, so symlinks below it are not
+followed out of it. Disabling `read` also disables `grep`, which returns file contents.
+
 Native `read` also allows exact attachment files from the current user turn while
 that turn is active; the allowance expires with the turn and does not widen writes or
 unrelated outside reads.

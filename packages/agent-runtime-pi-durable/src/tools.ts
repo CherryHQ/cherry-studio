@@ -92,8 +92,27 @@ interface PiSkillInput {
   args?: string
 }
 
+interface PiGrepInput {
+  pattern: string
+  path?: string
+  glob?: string
+}
+
+interface PiFindInput {
+  pattern: string
+  path?: string
+}
+
+interface PiLsInput {
+  path?: string
+  recursive?: boolean
+}
+
 interface PiBuiltinToolMap {
   read: { input: ReadToolInput; output: ReadToolDetails | string }
+  grep: { input: PiGrepInput; output: unknown }
+  find: { input: PiFindInput; output: unknown }
+  ls: { input: PiLsInput; output: unknown }
   write: { input: WriteToolInput; output: unknown }
   edit: { input: EditToolInput; output: EditToolDetails | string }
   bash: { input: BashToolInput & { description?: string; cwd?: string }; output: unknown }
@@ -127,6 +146,9 @@ type PiBuiltinToolCall = {
 
 const PI_BUILTIN_TOOL_NAMES = new Set<string>([
   'read',
+  'grep',
+  'find',
+  'ls',
   'write',
   'edit',
   'bash',
@@ -442,6 +464,37 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
       return legacy.edits !== undefined
         ? { kind: 'multi_edit', ...common, edits: fallback.edits ?? [] }
         : { kind: 'edit', ...common, ...fallback.edit }
+    }
+    case 'grep': {
+      const pattern = asString(call.input.pattern)
+      const path = asString(call.input.path)
+      const glob = asString(call.input.glob)
+      return {
+        kind: 'grep',
+        rawName: call.name,
+        ...(pattern !== undefined && { pattern }),
+        ...(path !== undefined && { path }),
+        ...(glob !== undefined && { glob }),
+        ...(output !== undefined && { output })
+      }
+    }
+    case 'find': {
+      const pattern = asString(call.input.pattern)
+      const path = asString(call.input.path)
+      return {
+        kind: 'glob',
+        rawName: call.name,
+        ...(pattern !== undefined && { pattern }),
+        ...(path !== undefined && { path }),
+        ...(output !== undefined && { output })
+      }
+    }
+    case 'ls': {
+      const path = nonEmptyString(call.input.path)
+      return {
+        ...genericFallback(call.name, path ?? call.name, 'search', call.input, output),
+        ...(path && { locations: [{ path }] })
+      }
     }
     case 'bash':
     case 'pwsh':

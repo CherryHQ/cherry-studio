@@ -587,7 +587,7 @@ export async function runRipgrep(args: string[], options: RipgrepOptions = {}): 
 export interface RipgrepStreamResult {
   /** `false` when the ripgrep binary could not be started. */
   started: boolean
-  /** `null` when ripgrep was killed: by the timeout, or because the consumer stopped reading early. */
+  /** `null` when ripgrep was killed: by the timeout or abort signal, or because the consumer stopped reading early. */
   exitCode: number | null
   /** The first {@link RIPGREP_STDERR_LIMIT} characters of stderr. */
   stderr: string
@@ -603,7 +603,7 @@ export interface RipgrepStream {
 
 export async function streamRipgrep(
   args: string[],
-  options: { timeoutMs: number; cwd?: string }
+  options: { timeoutMs: number; cwd?: string; signal?: AbortSignal }
 ): Promise<RipgrepStream> {
   const ripgrepBinaryPath = await getRipgrepBinaryPath()
   const child = spawn(ripgrepBinaryPath, args, {
@@ -618,6 +618,13 @@ export async function streamRipgrep(
     timedOut = true
     child.kill('SIGKILL')
   }, options.timeoutMs)
+  const onAbort = () => child.kill('SIGKILL')
+  if (options.signal?.aborted) onAbort()
+  else options.signal?.addEventListener('abort', onAbort, { once: true })
+  const release = () => {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', onAbort)
+  }
 
   child.stderr.setEncoding('utf-8')
   child.stderr.on('data', (chunk: string) => {
@@ -628,11 +635,11 @@ export async function streamRipgrep(
 
   const result = new Promise<RipgrepStreamResult>((resolve) => {
     child.on('error', () => {
-      clearTimeout(timer)
+      release()
       resolve({ started: false, exitCode: null, stderr, timedOut })
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
+      release()
       resolve({ started: true, exitCode: code, stderr, timedOut })
     })
   })
@@ -648,8 +655,8 @@ export async function streamRipgrep(
         pending = lines.pop() ?? ''
         yield* lines
       }
-      // ripgrep newline-terminates every record, so a trailing fragment after the timeout kill is a half-written one.
-      if (pending && !timedOut) yield pending
+      // ripgrep newline-terminates every record, so a trailing fragment after a kill is a half-written one.
+      if (pending && !timedOut && !options.signal?.aborted) yield pending
     } finally {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill('SIGKILL')

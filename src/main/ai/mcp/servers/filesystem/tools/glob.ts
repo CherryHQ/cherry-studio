@@ -23,7 +23,11 @@ export const globToolDefinition = {
 }
 
 // Handler implementation
-export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseDir: string): Promise<CallToolResult> {
+export async function handleGlobTool(
+  args: z.infer<typeof GlobToolSchema>,
+  baseDir: string,
+  signal?: AbortSignal
+): Promise<CallToolResult> {
   const searchPath = args.path || baseDir
   const validPath = await validatePath(searchPath, baseDir)
 
@@ -66,7 +70,7 @@ export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseD
 
   // Use ripgrep for file listing
   logger.debug('Running ripgrep with args', { rgArgs })
-  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS, cwd: validPath })
+  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS, cwd: validPath, signal })
   for await (const line of rg.lines) {
     const filePath = line.trim()
     if (!filePath) continue
