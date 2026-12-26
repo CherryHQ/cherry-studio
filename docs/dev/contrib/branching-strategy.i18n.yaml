@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write docs/dev/contrib/branching-strategy.md
+branching-strategy.md: 04df5476fb138a189ca6a9e766330f915867968e
+branching-strategy.zh.md: 8761120b1c070603d5eded0f9c2331ec2b621953
