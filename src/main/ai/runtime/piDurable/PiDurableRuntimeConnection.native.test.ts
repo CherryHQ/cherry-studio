@@ -2924,6 +2924,175 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('tags pre-send automatic compaction content_filter failures without losing history or emitting compaction-complete', async () => {
+    snapshot.model.contextWindow = 100_000
+    snapshot.compactionPercent = 20
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 100_000 }, stream: script.model })
+    )
+    script = respondingModel((call) => {
+      if (call.systemPrompt.startsWith('You are a context summarization assistant')) {
+        return { ...assistantReply('', 'error'), errorMessage: 'Provider finish_reason: content_filter' }
+      }
+      const answer = assistantReply('summary or answer')
+      if (script.calls.length === 1) return answer
+      return { ...answer, usage: { ...answer.usage, input: 25000, totalTokens: 25007 } }
+    })
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Original research objective') })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Previous findings '.repeat(9000)) })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Continue research') })
+    await done(events)
+    expect(events).toContainEqual({ type: 'compaction-start', trigger: 'auto' })
+    expect(events.some((event) => event.type === 'compaction-complete')).toBe(false)
+    expect(events.find((event) => event.type === 'error')?.error).toMatchObject({
+      i18nKey: 'compaction_content_filtered',
+      message: expect.stringContaining('Summarization failed: Provider finish_reason: content_filter')
+    })
+  })
+
+  it('handles native blocking compaction content_filter on a 40k window and recovers after switching model', async () => {
+    const contextWindow = 40_000
+    snapshot.model.contextWindow = contextWindow
+    snapshot.compactionPercent = 80
+    let activeModelId = 'deepseek-v4.1-flash'
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, id: activeModelId, contextWindow }, stream: script.model })
+    )
+    script = respondingModel((call) => {
+      if (call.systemPrompt.startsWith('You are a context summarization assistant')) {
+        if (call.model.id === 'deepseek-v4.1-flash') {
+          return { ...assistantReply('', 'error'), errorMessage: 'Provider finish_reason: content_filter' }
+        }
+        return assistantReply('Summary of prior conversation')
+      }
+      return assistantReply(`reply:${call.model.id}`)
+    })
+    const { connection, events } = await connect()
+    await connection.send({ message: message('hi') })
+    await done(events)
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+
+    events.length = 0
+    const longInput = message('x'.repeat(150_000))
+    await connection.send({ message: longInput })
+    await done(events)
+    const runEnd = events.find((event) => event.type === 'turn-complete')
+    const failedInput =
+      runEnd?.type === 'turn-complete' ? runEnd.nativeRun?.inputs?.find((item) => item.outcome === 'failed') : undefined
+    expect(failedInput?.error?.message).toBe(
+      'Compaction failed: Summarization failed: Provider finish_reason: content_filter'
+    )
+    const { nativeOutcomeTerminal } = await import('@main/ai/agentSession/nativeSubmission')
+    expect(nativeOutcomeTerminal(failedInput!)).toMatchObject({
+      status: 'error',
+      error: {
+        message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+        i18nKey: 'compaction_content_filtered'
+      }
+    })
+
+    // Recover by switching model (reconcile returns 'rebuild' -> reconnect with new model) and continuing.
+    const replacement = 'test::recovery-model'
+    activeModelId = 'recovery-model'
+    snapshot = { ...snapshot, model: { ...snapshot.model, id: replacement }, signature: 'recovery-model' }
+    expect(await connection.reconcile({ modelId: replacement })).toBe('rebuild')
+    await connection.close()
+    input = { ...input, modelId: replacement }
+    const recovered = await connect()
+    await recovered.connection.send({ message: message('Continue with recovery model') })
+    await done(recovered.events)
+    expect(recovered.events.some((event) => event.type === 'turn-complete')).toBe(true)
+    const recoverySummaryCall = script.calls.find(
+      (call) =>
+        call.systemPrompt.startsWith('You are a context summarization assistant') && call.model.id === 'recovery-model'
+    )
+    expect(recoverySummaryCall).toBeDefined()
+    expect(JSON.stringify(recoverySummaryCall?.messages)).toContain('hi')
+    const recoveryCall = script.calls.find(
+      (call) =>
+        !call.systemPrompt.startsWith('You are a context summarization assistant') && call.model.id === 'recovery-model'
+    )
+    expect(recoveryCall).toBeDefined()
+    expect(JSON.stringify(recoveryCall?.messages)).toContain('Summary of prior conversation')
+  })
+
+  it('rejects unstripped data-handoff on native submission and accepts stripped retry after compaction content_filter', async () => {
+    const { stripContextHandoffPart } = await import('@shared/data/types/uiParts')
+    const { prepareNativeSubmission } = await import('@main/ai/agentSession/nativeSubmission')
+
+    const { connection, events } = await connect()
+    const contextId = connection.contextId!
+    const handoffParts = [
+      {
+        type: 'data-handoff' as const,
+        data: { mode: 'full' as const, fromAgent: { name: 'Agent A' }, toAgent: { id: input.agentId, name: 'Agent B' } }
+      },
+      { type: 'text' as const, text: 'Post-handoff prompt' }
+    ]
+    const rawUser = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { id: uuid(), role: 'user', status: 'success', data: { parts: handoffParts } }
+    })
+    expect(() =>
+      prepareNativeSubmission(input.sessionId, rawUser.id, contextId, {
+        text: 'Post-handoff prompt',
+        parts: stripContextHandoffPart(handoffParts)
+      })
+    ).toThrow('Native input content changed during preparation')
+
+    const strippedParts = stripContextHandoffPart(handoffParts)
+    const cleanUser = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { id: uuid(), role: 'user', status: 'success', data: { parts: strippedParts } }
+    })
+    await connection.send({ message: cleanUser })
+    await done(events)
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+  })
+
+  it('classifies standalone /compact unprefixed content_filter errors as compaction_content_filtered', async () => {
+    snapshot.model.contextWindow = 100_000
+    script = respondingModel((call) =>
+      call.systemPrompt.startsWith('You are a context summarization assistant')
+        ? { ...assistantReply('', 'error'), errorMessage: 'Provider finish_reason: content_filter' }
+        : assistantReply('answer')
+    )
+    const first = await connect()
+    await first.connection.send({ message: message('Original objective') })
+    await savedAnswer(first)
+    first.events.length = 0
+    await first.connection.send({ message: message('Recent context '.repeat(8000)) })
+    await savedAnswer(first)
+    await first.connection.close()
+
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      sharedHosts()
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+        accepted: false,
+        notice: {
+          severity: 'error',
+          title:
+            "Context compaction summary was blocked by the provider's content filter. Try switching models, trimming your message, or retrying.",
+          description: expect.stringContaining('Provider finish_reason: content_filter')
+        }
+      })
+      expect(
+        script.calls.some((call) => call.systemPrompt.startsWith('You are a context summarization assistant'))
+      ).toBe(true)
+      expect(service.isSessionBusy(input.sessionId)).toBe(false)
+    } finally {
+      await service._doDestroy()
+    }
+  })
+
   it('reports unchanged history when standalone /compact has no summary to commit', async () => {
     BaseService.resetInstances()
     const service = new AgentSessionRuntimeService()
