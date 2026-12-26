@@ -12,6 +12,7 @@ import type {
   TerminalBlockSummary,
   TerminalSearchProjection
 } from '@shared/types/terminal'
+import { projectTerminalView, terminalVisibleSpans } from '@shared/utils/terminalBlockLayout'
 import { encodeTerminalRows } from '@shared/utils/terminalFrame'
 
 import type {
@@ -76,9 +77,9 @@ interface Resource {
       sourceOrigin: number
       sourceRows?: number[]
       layoutRevision?: number
-      nativeRevision: number
       alternate: boolean
       blocks: TerminalBlockSummary[]
+      summaries: TerminalBlockSummary[]
       blockIndexRevision: number
       search?: TerminalSearchProjection
     }
@@ -816,7 +817,6 @@ export class TerminalHost {
       if (input.theme && JSON.stringify(input.theme) !== resource.themeSignature) {
         resource.core.setTheme(input.theme)
         resource.themeSignature = JSON.stringify(input.theme)
-        this.changed(resource)
       }
       let view = resource.views.get(input.viewId)
       if (input.rowStart === 0 || !view || input.revision !== view.revision) {
@@ -859,13 +859,21 @@ export class TerminalHost {
         const sourceOrigin = resource.core.scrollbarState()?.offset ?? 0
         const layout = input.layout
         let sourceRows: number[] | undefined
-        let layoutRevision: number | undefined
+        let spans: ReturnType<typeof terminalVisibleSpans> | undefined
         if (
           layout &&
-          layout.sourceRevision === resource.mutationRevision &&
           layout.geometryEpoch === resource.state.geometryEpoch &&
+          layout.rows <= snapshot.rows &&
           !resource.core.isAlternateScreen()
         ) {
+          spans = terminalVisibleSpans(
+            projectTerminalView(layout, {
+              blocks: summaries,
+              total: historyTotal,
+              contentEnd: sourceContentEnd,
+              rows: snapshot.rows
+            })
+          )
           sourceRows = Array.from({ length: snapshot.rows }, () => -1)
           const blank = snapshot.rowData[0] && {
             ...snapshot.rowData[0],
@@ -873,26 +881,17 @@ export class TerminalHost {
             cells: snapshot.rowData[0].cells.map((cell) => ({ ...cell, text: '', background: snapshot.background }))
           }
           const rows: GhosttyRow[] = Array.from({ length: snapshot.rows }, () => blank)
-          let lastTarget = 0
-          for (const span of layout.spans) {
-            if (
-              span.targetStart < lastTarget ||
-              span.targetStart + span.count > snapshot.rows ||
-              span.sourceStart + span.count > historyTotal
-            )
-              throw new Error('Invalid terminal layout')
+          for (const span of spans) {
             const values = resource.core.sourceRows(span.sourceStart, span.count)
-            if (values.length !== span.count) throw new Error('Stale terminal layout')
+            if (values.length !== span.count) throw new Error('Terminal rows unavailable')
             values.forEach((row, index) => {
               rows[span.targetStart + index] = row
               sourceRows![span.targetStart + index] = span.sourceStart + index
             })
-            lastTarget = span.targetStart + span.count
           }
           const liveOrigin = historyTotal - snapshot.rows
           const cursorY = sourceRows.indexOf(liveOrigin + snapshot.cursorY)
           snapshot = { ...snapshot, rowData: rows, cursorY, cursorVisible: snapshot.cursorVisible && cursorY >= 0 }
-          layoutRevision = layout.revision
         }
         const baseRevision =
           view &&
@@ -912,19 +911,22 @@ export class TerminalHost {
           sourceRows ?? Array.from({ length: snapshot.rows }, (_, index) => sourceOrigin + index)
         )
         const visibleBlocks = summaries
-          .filter((block) => [block.prompt, block.output, block.end].some((point) => point && visibleRows.has(point.y)))
+          .filter(
+            (block) =>
+              block.status === 'running' ||
+              [block.prompt, block.output, block.end].some((point) => point && visibleRows.has(point.y))
+          )
           .slice(-32)
-        while (Buffer.byteLength(JSON.stringify(visibleBlocks)) > 8000) visibleBlocks.shift()
+        const oversized = () => Buffer.byteLength(JSON.stringify(visibleBlocks)) > 8000
+        while (oversized() && visibleBlocks[0].status !== 'running') visibleBlocks.shift()
+        // Only frames report a running end, so that block stays and leaves out text the list already has.
+        if (oversized()) visibleBlocks[0] = { ...visibleBlocks[0], command: null, cwd: null }
         if (search) {
           try {
-            const spans =
-              layoutRevision !== undefined
-                ? layout!.spans
-                : [{ sourceStart: sourceOrigin, count: snapshot.rows, targetStart: 0 }]
             const matches: TerminalSearchProjection['matches'] = []
             const deadline = performance.now() + 2
             let limited = false
-            for (const span of spans) {
+            for (const span of spans ?? [{ sourceStart: sourceOrigin, count: snapshot.rows }]) {
               if (searchProjection && performance.now() > deadline) {
                 limited = true
                 break
@@ -969,10 +971,10 @@ export class TerminalHost {
           sourceContentEnd,
           sourceOrigin,
           sourceRows,
-          layoutRevision,
-          nativeRevision: resource.mutationRevision,
+          layoutRevision: spans && layout?.revision,
           alternate: resource.core.isAlternateScreen(),
           blocks: visibleBlocks,
+          summaries,
           blockIndexRevision: resource.blocks?.revision ?? 0,
           search: searchProjection
         }
@@ -992,7 +994,6 @@ export class TerminalHost {
       }
       const encoded = encodeTerminalRows(rows)
       return {
-        nativeRevision: view.nativeRevision,
         sourceOrigin: view.sourceOrigin,
         sourceTotal: view.historyTotal,
         sourceContentEnd: view.sourceContentEnd,
@@ -1031,9 +1032,8 @@ export class TerminalHost {
   listBlocks(
     input: TerminalHostContract['methods']['listBlocks']['input']
   ): TerminalHostContract['methods']['listBlocks']['output'] {
-    const resource = this.queryResource(input)
-    const blocks = resource.blocks!.summaries()
-    const revision = resource.blocks!.revision
+    // Output keeps arriving between requests; paging the last frame's list keeps headers aligned with its rows.
+    const { summaries: blocks, blockIndexRevision: revision } = this.queryResource(input).views.get(input.viewId)!
     const prefix = `${input.host.generation}:${revision}:`
     if (
       (input.expectedIndexRevision !== null && input.expectedIndexRevision !== revision) ||
