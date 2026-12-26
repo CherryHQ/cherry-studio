@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "놓침 ({{count}}회)",
   "scheduledTasks.run.relayFailed": "에이전트가 응답하지 못함",
   "scheduledTasks.run.silent": "확인 필요 없음",
+  "scheduledTasks.run.timeoutReason": "최대 실행 시간({{minutes}}분)에 도달했습니다",
+  "scheduledTasks.run.timeoutReasonGeneric": "최대 실행 시간에 도달했습니다",
   "scheduledTasks.run.undelivered": "세션에 전달되지 않음",
   "scheduledTasks.run.unread": "읽지 않음",
   "scheduledTasks.run.viewConversation": "세션에서 보기",
