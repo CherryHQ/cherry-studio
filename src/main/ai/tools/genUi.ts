@@ -8,14 +8,15 @@ import { GEN_UI_ISSUES_HEADER } from '@shared/ai/genUi'
 
 export { GEN_UI_TOOL_NAME }
 
+export const GEN_UI_TOOL_TITLE = 'Render interactive UI'
 export const GEN_UI_TOOL_DESCRIPTION =
-  "Render UI inline in your reply, built from Cherry Studio's design-system components. Use it when the content " +
-  'needs something Markdown cannot show: figures to take in at a glance (metrics, charts, progress), status ' +
-  'overviews made of several parts, several items that each have a picture and details, and fields with Buttons. ' +
-  'A table, list, text or single picture on its own belongs in Markdown, which already renders it, even inside a ' +
-  'Card; use Table and List only beside charts, metrics, progress, pictures or fields. Keep explanations, ' +
-  'opinions, short answers and code in prose. Styling is limited to the tokens the props offer; there is no way ' +
-  'to set colors or CSS. Fields and Buttons form a lightweight form: ' +
+  "Render UI inline in your reply, built from Cherry Studio's design-system components. Use it whenever layout, " +
+  'visual hierarchy or something to click would make the content easier to take in, compare or act on than ' +
+  'Markdown would, even if Markdown could also show it: figures (metrics, charts, progress), status overviews, ' +
+  'comparisons and recommendations, plans and itineraries, items that each have a picture and details, and fields ' +
+  'with Buttons. A plain table or list on its own reads much the same in Markdown, so prefer Markdown for it unless ' +
+  'you judge that UI, such as a Card around it, presents it better. Styling is limited to the tokens the props ' +
+  'offer; there is no way to set colors or CSS. Fields and Buttons form a lightweight form: ' +
   "clicking a Button sends its message as the user's next message, with each {name} replaced by that field's " +
   "value. The click may come several turns later, so write the message in the user's voice and make it clear on " +
   "its own. After the call, do not repeat the UI's contents in text, and if the UI has Buttons, end your turn."
@@ -37,29 +38,4 @@ export function describeGenUiIssues(input: GenUiInput, options: { localImages: b
   const issues = collectGenUiIssues(input, options)
   if (issues.length === 0) return undefined
   return [GEN_UI_ISSUES_HEADER, ...issues.map((issue) => `- ${formatGenUiIssue(issue)}`)].join('\n')
-}
-
-/**
- * The Inline UI system prompt section: without it, models seldom call the tool unasked.
- * @param tool How this runtime names the tool, in Markdown.
- * @param askTool A runtime tool that asks the user questions; when given, the model asks through it instead of a form.
- */
-export function buildGenUiGuidance(tool: string, askTool?: string): string {
-  const uses = [
-    'figures the user should take in at a glance: key metrics, trends, shares, progress',
-    'a status overview made of several parts, such as the state and progress of each workstream',
-    'pictures that need a layout, such as several items that each have a picture and details: a Grid with a Card for each',
-    ...(askTool ? [] : ['choices or details you need from the user before you can go on: fields and Buttons in a Card'])
-  ]
-  return [
-    '## Inline UI',
-    `${tool} draws UI from design-system components inside your reply. Use it on your own initiative, without ` +
-      'being asked, when the answer needs something Markdown cannot show:',
-    ...uses.map((use) => `- ${use}`),
-    'A table, list, text or picture that Markdown can show on its own stays in Markdown, including a ' +
-      'comparison of options without pictures. Wrapping it in a Card or adding Text does not change that: use Table ' +
-      'or List only beside charts, metrics, progress, pictures or fields.',
-    'Keep explanations, opinions, short answers and code in Markdown. With UI, add at most a sentence around it.',
-    ...(askTool ? [`To ask the user something, use ${askTool} rather than fields and Buttons in UI.`] : [])
-  ].join('\n')
 }

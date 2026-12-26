@@ -235,7 +235,7 @@ export function createBraveSearchServer(apiKey: string): McpServer {
 
   server.registerTool(
     'brave_web_search',
-    { description: WEB_SEARCH_DESCRIPTION, inputSchema: WebSearchArgsSchema },
+    { title: 'Search the web with Brave', description: WEB_SEARCH_DESCRIPTION, inputSchema: WebSearchArgsSchema },
     // offset is advertised but has never been forwarded to the API.
     async ({ query, count }) => ({
       content: [{ type: 'text', text: await performWebSearch(apiKey, query, count) }]
@@ -244,7 +244,11 @@ export function createBraveSearchServer(apiKey: string): McpServer {
 
   server.registerTool(
     'brave_local_search',
-    { description: LOCAL_SEARCH_DESCRIPTION, inputSchema: LocalSearchArgsSchema },
+    {
+      title: 'Search nearby places with Brave',
+      description: LOCAL_SEARCH_DESCRIPTION,
+      inputSchema: LocalSearchArgsSchema
+    },
     async ({ query, count }) => ({
       content: [{ type: 'text', text: await performLocalSearch(apiKey, query, count) }]
     })

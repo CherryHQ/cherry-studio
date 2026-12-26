@@ -1,9 +1,10 @@
-import { AlarmClock, Clock3, LoaderCircle, Pause } from 'lucide-react'
+import { AlarmClock, CircleDot, Clock3, Pause } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 
-import { formatRunWhen, useMinuteTick } from './ScheduledTaskRuns'
+import { useMinuteTick } from './ScheduledTaskRuns'
 
 const ROW_STATUS_CLASS =
   'pointer-events-none flex shrink-0 items-center gap-0.5 text-[11px] leading-4 tabular-nums group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
@@ -33,6 +34,7 @@ export function TaskConversationStatus({
   unread?: boolean
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { task, run } = rowBinding(bindings)
   const running = isTaskRunRunning(run)
   const queued = isTaskRunQueued(run)
@@ -46,11 +48,11 @@ export function TaskConversationStatus({
         : task.status === 'completed'
           ? t('scheduledTasks.conversation.ended')
           : task.nextRun
-            ? formatRunWhen(task.nextRun, t)
+            ? format.runWhen(task.nextRun)
             : null
   if (!text) return null
   const icon = running ? (
-    <LoaderCircle aria-hidden className="size-3 shrink-0 text-info motion-safe:animate-spin" />
+    <CircleDot aria-hidden className="size-3 shrink-0 text-info" />
   ) : queued ? (
     <Clock3 aria-hidden className="size-3 shrink-0" />
   ) : task.status === 'paused' || task.status === 'missed' ? (
@@ -69,7 +71,7 @@ export function TaskConversationStatus({
         />
       )}
       {icon}
-      <span className="truncate text-foreground-tertiary">{text}</span>
+      <span className={`truncate text-foreground-tertiary${queued ? ' dark:text-foreground' : ''}`}>{text}</span>
     </span>
   )
 }

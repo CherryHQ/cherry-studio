@@ -51,6 +51,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { isAgentWorkspaceAlreadyExistsError, isAgentWorkspaceGitUnavailableError } from '@shared/ipc/errors/ai'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
 
 const HOST_LOCAL_SOURCE_KEY = 'host:local'
 const HOST_EMPTY_SOURCE_KEY = 'host:empty'
@@ -106,14 +107,16 @@ export function WorkspaceCreateDialog({
 
   const registrySnapshot = useUiPluginRegistrySnapshot(registry)
   const pluginSources = useMemo(() => {
-    void registrySnapshot.version
+    registrySnapshot.version
     return [...registry.getExtensions(agentWorkspaceSourceSlot)].sort(
       (a, b) => (a.contribution.order ?? 0) - (b.contribution.order ?? 0)
     )
   }, [registry, registrySnapshot.version])
 
   const initGitSwitchId = useId()
+  const nameErrorId = useId()
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
+  const [visitedSources, setVisitedSources] = useState<ReadonlySet<string>>(() => new Set())
   const [openSeq, setOpenSeq] = useState(0)
   const [activeSourceKey, setActiveSourceKey] = useState<string>(HOST_LOCAL_SOURCE_KEY)
   const [name, setName] = useState('')
@@ -209,6 +212,7 @@ export function WorkspaceCreateDialog({
         emptyDefaultsLoadedForOpenSeqRef.current = null
       }
     } else if (!open && prevOpenRef.current) {
+      setVisitedSources(new Set())
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
       setActiveSourceKey(HOST_LOCAL_SOURCE_KEY)
@@ -375,13 +379,17 @@ export function WorkspaceCreateDialog({
   }
 
   const trimmedNameInput = name.trim()
-  const emptyNameInvalid =
-    activeSourceKey === HOST_EMPTY_SOURCE_KEY &&
-    trimmedNameInput.length > 0 &&
-    !isValidWorkspaceFolderName(trimmedNameInput)
+  let emptyNameError: string | null = null
+  if (activeSourceKey === HOST_EMPTY_SOURCE_KEY && trimmedNameInput) {
+    if (!isValidWorkspaceFolderName(trimmedNameInput)) {
+      emptyNameError = t('agent.workspace.create.empty.invalid_name')
+    } else if (trimmedNameInput.length > FILE_NAME_MAX_LENGTH) {
+      emptyNameError = t('agent.workspace.create.empty.name_too_long', { max: FILE_NAME_MAX_LENGTH })
+    }
+  }
 
   const emptyTargetPreview =
-    activeSourceKey === HOST_EMPTY_SOURCE_KEY && emptyParentDir && trimmedNameInput && !emptyNameInvalid
+    activeSourceKey === HOST_EMPTY_SOURCE_KEY && emptyParentDir && trimmedNameInput && !emptyNameError
       ? joinChildPath(emptyParentDir, trimmedNameInput)
       : null
 
@@ -389,7 +397,7 @@ export function WorkspaceCreateDialog({
     activeSourceKey === HOST_LOCAL_SOURCE_KEY
       ? Boolean(localFolderPath)
       : activeSourceKey === HOST_EMPTY_SOURCE_KEY
-        ? Boolean(emptyParentDir && trimmedNameInput && !emptyNameInvalid)
+        ? Boolean(emptyParentDir && trimmedNameInput && !emptyNameError)
         : Boolean(activePluginEntry && activePluginDraft?.canSubmit)
 
   const handleSubmit = async () => {
@@ -467,7 +475,7 @@ export function WorkspaceCreateDialog({
       }
 
       if (activeSourceKey === HOST_EMPTY_SOURCE_KEY) {
-        if (!emptyParentDir || !trimmedNameInput || emptyNameInvalid) return
+        if (!emptyParentDir || !trimmedNameInput || emptyNameError) return
         enteredRegistering = true
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null
@@ -502,6 +510,11 @@ export function WorkspaceCreateDialog({
           : ({ status: 'background' } as const)
 
         if (controller.signal.aborted || !mountedRef.current) return
+
+        if (preflightResult.status === 'rejected') {
+          setErrorMsg(preflightResult.message)
+          return
+        }
 
         if (preflightResult.status === 'ready') {
           await registerAndFinishWorkspace(preflightResult)
@@ -594,6 +607,10 @@ export function WorkspaceCreateDialog({
           value={activeSourceKey}
           onValueChange={(nextKey) => {
             if (submitting) return
+            // Keep the outgoing plugin mounted without starting sources the user hasn't opened.
+            if (activePluginEntry && !visitedSources.has(activeSourceKey)) {
+              setVisitedSources(new Set(visitedSources).add(activeSourceKey))
+            }
             setActiveSourceKey(nextKey)
             setErrorMsg(null)
           }}
@@ -656,6 +673,8 @@ export function WorkspaceCreateDialog({
                 />
                 <Input
                   id="workspace-create-name"
+                  aria-invalid={emptyNameError ? true : undefined}
+                  aria-describedby={emptyNameError ? nameErrorId : undefined}
                   value={name}
                   disabled={submitting}
                   placeholder={t('agent.workspace.create.name_placeholder')}
@@ -763,8 +782,10 @@ export function WorkspaceCreateDialog({
                 />
               </div>
 
-              {emptyNameInvalid ? (
-                <p className="text-xs text-destructive">{t('agent.workspace.create.empty.invalid_name')}</p>
+              {emptyNameError ? (
+                <p id={nameErrorId} className="text-xs text-destructive">
+                  {emptyNameError}
+                </p>
               ) : emptyTargetPreview ? (
                 <div
                   className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs"
@@ -779,7 +800,12 @@ export function WorkspaceCreateDialog({
               const sourceKey = `${entry.pluginId}:${entry.contribution.id}`
               const Component = entry.contribution.component
               return (
-                <TabsContent key={sourceKey} value={sourceKey} className="m-0">
+                <TabsContent
+                  key={sourceKey}
+                  value={sourceKey}
+                  forceMount={visitedSources.has(sourceKey) ? true : undefined}
+                  hidden={activeSourceKey !== sourceKey}
+                  className="m-0">
                   <ErrorBoundary key={`${sourceKey}:${openSeq}`}>
                     <PluginScopeProvider pluginId={entry.pluginId}>
                       <PluginWorkspaceSourceBridge

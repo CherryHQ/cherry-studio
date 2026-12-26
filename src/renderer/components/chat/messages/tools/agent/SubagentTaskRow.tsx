@@ -1,8 +1,10 @@
-import { ChevronRight, Users } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall, isPlainRecord, nonEmptyString } from '@cherrystudio/agent-runtime/tools'
 import { Button, Tooltip } from '@cherrystudio/ui'
+import { extractSubagentAvatarIdentity, SubagentAvatar } from '@renderer/components/Avatar/SubagentAvatar'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalIsAgentToolFlowActive } from '../../MessageListProvider'
@@ -32,13 +34,13 @@ export function SubagentTaskRow({
   onOpenFlow
 }: SubagentTaskRowProps) {
   const { t } = useTranslation()
+  const [titleRef, titleOverflows] = useTextOverflow<HTMLSpanElement>(title)
   const isToolFlowActive = useOptionalIsAgentToolFlowActive()
   const isSelected = selected ?? (toolCallId ? (isToolFlowActive?.(toolCallId) ?? false) : false)
-  const requestedModel =
-    (canonicalTool?.kind === 'subagent' ? canonicalTool.model?.trim() : undefined) ||
-    (input && typeof input === 'object' && 'model' in input && typeof input.model === 'string'
-      ? input.model.trim()
-      : '')
+  const args: Record<string, unknown> = isPlainRecord(input) ? input : {}
+  const subagent = canonicalTool?.kind === 'subagent' ? canonicalTool : undefined
+  const { agentId, role } = extractSubagentAvatarIdentity(input, canonicalTool)
+  const requestedModel = nonEmptyString(subagent?.model) ?? nonEmptyString(args.model)
   const running = status === 'streaming' || status === 'invoking'
   const stopped = status === 'cancelled'
   const failed = hasError || status === 'error'
@@ -56,7 +58,7 @@ export function SubagentTaskRow({
             : t('message.tools.pending')
 
   return (
-    <Tooltip content={title} delay={600} asChild>
+    <Tooltip content={title} delay={600} isOpen={titleOverflows ? undefined : false} asChild>
       <Button
         variant="ghost"
         aria-pressed={isSelected}
@@ -66,8 +68,10 @@ export function SubagentTaskRow({
           (working || stopped) && 'text-muted-foreground',
           isSelected && 'bg-accent'
         )}>
-        <Users aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className={cn('min-w-0 flex-1 truncate text-left', working && 'text-muted-foreground')}>{title}</span>
+        <SubagentAvatar toolCallId={toolCallId} title={title} agentId={agentId} role={role} size={16} />
+        <span ref={titleRef} className={cn('min-w-0 flex-1 truncate text-left', working && 'text-muted-foreground')}>
+          {title}
+        </span>
         {requestedModel && (
           <span className="max-w-[55%] truncate text-xs text-muted-foreground" title={requestedModel}>
             {t('message.tools.subagent.requestedModel', { model: requestedModel })}

@@ -1,18 +1,21 @@
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { APICallError } from 'ai'
 import React from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import type * as labelModule from '@renderer/i18n/label'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import type { Provider } from '@shared/data/types/provider'
 import { createLocalError } from '@shared/utils/localError'
 
 import {
@@ -82,15 +85,21 @@ vi.mock('react-i18next', () => ({
   }: {
     i18nKey: string
     values?: Record<string, string>
-    components?: Record<string, React.ReactElement>
-  }) => (
-    <>
-      {i18nKey}
-      {components?.provider &&
-        // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Trans tag interpolation
-        React.cloneElement(components.provider, undefined, values?.provider)}
-    </>
-  ),
+    components?: Record<string, React.ReactElement<{ children?: React.ReactNode }>>
+  }) => {
+    const provider = components?.provider
+    // Mirrors react-i18next: a component that carries its own children keeps them, otherwise the
+    // <provider> content is the interpolated value. Markup parsing is covered by the real-<Trans> suite.
+    const label = provider?.props.children ?? values?.provider
+    return (
+      <>
+        {i18nKey}
+        {provider &&
+          // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Trans tag interpolation
+          React.cloneElement(provider, undefined, label)}
+      </>
+    )
+  },
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => {
       let translation = mocks.translations.get(key) ?? key
@@ -167,6 +176,26 @@ describe('ErrorBlock', () => {
       expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
     }
   )
+
+  it.each([undefined, 524, 404])('shows the upstream error diagnosis with status %s', (statusCode) => {
+    const reason = 'Upstream model provider is temporarily unavailable. Please try again in a moment.'
+    const failure =
+      statusCode === undefined
+        ? new Error(reason)
+        : new APICallError({
+            message: reason,
+            url: 'https://relay.example/v1/chat/completions',
+            requestBodyValues: {},
+            statusCode,
+            responseBody: JSON.stringify({ error: { message: reason, type: 'server_error', code: 'internal_error' } })
+          })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(
+      screen.getByText(statusCode === 404 ? 'error.diagnosis.model' : 'error.diagnosis.server')
+    ).toBeInTheDocument()
+  })
 
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
@@ -485,6 +514,29 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it.each(['en-US', 'zh-CN'] as const)(
+    'shows malformed codemode arguments without model-switch advice (%s)',
+    (language) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      const detail = 'Invalid input for tool codemode: JSON parsing failed: Text: {"code":"console.log(123'
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{ name: 'Error', message: detail, stack: null, streamStage: 'response-stream' }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'])).toBeInTheDocument()
+      expect(screen.getByText('Invalid input for tool codemode: JSON parsing failed')).toBeInTheDocument()
+      expect(screen.queryByText(/console\.log/)).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.parse'])).not.toBeInTheDocument()
+    }
+  )
+
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
@@ -732,6 +784,34 @@ required service tier.`
     expect(screen.getByText(heading)).toBeInTheDocument()
   })
 
+  it.each([
+    ['current', enUS, { streamStage: 'response-stream', reason: 'no-final-answer' }],
+    ['saved', zhCN, {}]
+  ])('explains %s durable stop that left a tool call open instead of an unknown error', (_, catalog, metadata) => {
+    mocks.actions = { diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add('error.stream_ended_before_tool_completed')
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: 'Durable response ended: stop',
+          stack: null,
+          ...metadata
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(catalog['error.stream_ended_before_tool_completed'])).toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText('Durable response ended: stop')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
+  })
+
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
     const i18nKey = 'tool_call_limit_reached'
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
@@ -838,6 +918,29 @@ required service tier.`
     expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
   })
 
+  it('names the missing reference and Work session in a local persistence error', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        message={message}
+        error={{
+          name: 'DataApiError',
+          message: 'Failed to save',
+          stack: null,
+          errorSource: 'local',
+          i18nKey: 'turn.persist_failed',
+          detailI18nKey: 'turn.persist_missing_reference',
+          detailI18nValues: { resource: 'Model', id: 'custom::model', sessionId: 'session-1' }
+        }}
+      />
+    )
+    expect(screen.getByText(enUS['error.turn.persist_failed'])).toBeInTheDocument()
+    expect(screen.getByText(/Model.*custom::model.*session-1/)).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+  })
+
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
     mocks.actions = { diagnoseMessageError }
@@ -869,7 +972,7 @@ required service tier.`
       <ErrorBlock partId="message-1-part-0" error={{ name: 'Error', message: 'boom', stack: null }} message={message} />
     )
 
-    expect(screen.queryByLabelText('close')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'common.close' })).toBeNull()
     expect(screen.queryByText('common.detail')).toBeNull()
   })
 
@@ -1443,7 +1546,7 @@ required service tier.`
       })
     )
 
-    fireEvent.click(screen.getByLabelText('close'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
     await waitFor(() =>
       expect(removeMessageErrorPart).toHaveBeenCalledWith({
         messageId: 'message-1',
@@ -1851,31 +1954,244 @@ required service tier.`
     expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
   })
 
-  it('explains server tool configuration, keeps the rejection and opens provider settings', async () => {
+  it.each(['cherryai-subscription', 'cherryai'])(
+    'hides provider settings for a %s fallback rejection',
+    (providerId) => {
+      mocks.actions = { navigateErrorTarget: vi.fn() }
+      mocks.translations = new Map(Object.entries(enUS))
+      const error = { name: 'AI_APICallError', message: 'Bad request', stack: null, statusCode: 400, providerId }
+      render(<ErrorBlock partId="part-1" error={error} message={message} />)
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    }
+  )
+
+  it('renders the managed fallback name as text for incomplete streams', () => {
+    mocks.actions = { navigateToRoute: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.i18nKeys.add('error.missing_finish_reason')
+    mocks.translations = new Map(Object.entries(enUS))
+    const providerId = 'cherryai-subscription'
+    const error = {
+      name: 'MissingFinishReasonError',
+      message: 'Incomplete',
+      stack: null,
+      i18nKey: 'missing_finish_reason',
+      providerId
+    }
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+    expect(screen.getByText(providerId)).toBeVisible()
+    expect(screen.queryByRole('button', { name: providerId })).not.toBeInTheDocument()
+  })
+
+  // BUG-29078: a custom backup provider was labelled with its internal id instead of its settings name.
+  describe('custom provider display name', () => {
+    afterEach(() => {
+      mockUseQuery.mockReset()
+    })
+
+    it('labels the incomplete-stream link with the backup provider name from settings', async () => {
+      const navigateToRoute = vi.fn()
+      mocks.actions = { navigateToRoute, navigateErrorTarget: vi.fn() }
+      mocks.i18nKeys.add('error.missing_finish_reason')
+      mocks.translations = new Map(Object.entries(enUS))
+      const providerId = 'mcv-backup-1763624760000'
+      MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+        id: providerId,
+        name: 'MCV Backup QA'
+      } as unknown as Provider)
+
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{
+            name: 'MissingFinishReasonError',
+            message: 'Incomplete',
+            stack: null,
+            i18nKey: 'missing_finish_reason',
+            providerId
+          }}
+          message={message}
+        />
+      )
+
+      const link = screen.getByRole('button', { name: 'MCV Backup QA' })
+      expect(link).toBeVisible()
+      expect(screen.queryByText(providerId)).not.toBeInTheDocument()
+      await userEvent.setup().click(link)
+      expect(navigateToRoute).toHaveBeenCalledWith({ path: '/settings/provider', query: { id: providerId } })
+    })
+
+    it('falls back to the provider ID when settings have no name for it', () => {
+      mocks.actions = { navigateToRoute: vi.fn(), navigateErrorTarget: vi.fn() }
+      mocks.i18nKeys.add('error.missing_finish_reason')
+      mocks.translations = new Map(Object.entries(enUS))
+      const providerId = 'mcv-backup-unknown'
+      MockUseDataApiUtils.mockQueryResult('/providers/:providerId', { data: undefined })
+
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{
+            name: 'MissingFinishReasonError',
+            message: 'Incomplete',
+            stack: null,
+            i18nKey: 'missing_finish_reason',
+            providerId
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByRole('button', { name: providerId })).toBeVisible()
+    })
+
+    it('falls back to the provider ID after the provider is deleted in settings', () => {
+      mocks.actions = { navigateToRoute: vi.fn(), navigateErrorTarget: vi.fn() }
+      mocks.i18nKeys.add('error.missing_finish_reason')
+      mocks.translations = new Map(Object.entries(enUS))
+      const providerId = 'mcv-backup-deleted'
+      // Deleting the provider revalidates its entity read into a 404 while SWR keeps the
+      // previously loaded row, so both the stale data and the error are present.
+      MockUseDataApiUtils.mockQueryResult('/providers/:providerId', {
+        data: { id: providerId, name: 'MCV Backup QA' } as unknown as Provider,
+        error: DataApiErrorFactory.notFound('Provider', providerId)
+      })
+
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{
+            name: 'MissingFinishReasonError',
+            message: 'Incomplete',
+            stack: null,
+            i18nKey: 'missing_finish_reason',
+            providerId
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByRole('button', { name: providerId })).toBeVisible()
+      expect(screen.queryByText('MCV Backup QA')).not.toBeInTheDocument()
+    })
+  })
+
+  it('opens the full primary provider ID when the diagnostic context is truncated', async () => {
     const navigateErrorTarget = vi.fn()
     mocks.actions = { navigateErrorTarget }
     mocks.translations = new Map(Object.entries(enUS))
-    const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
-    const error = serializeError(
-      new APICallError({
-        message: detail,
-        statusCode: 400,
-        url: 'https://local.test/v1/chat/completions',
-        requestBodyValues: {},
-        responseBody: JSON.stringify({ error: { message: detail } })
-      })
-    )
+    const provider = 'a'.repeat(129)
+    const error = {
+      name: 'AI_APICallError',
+      message: 'Bad request',
+      stack: null,
+      statusCode: 400,
+      executionFailure: { failure: { context: { providerId: provider.slice(0, 128) } } }
+    }
     render(
       <ErrorBlock
         partId="part-1"
         error={error}
-        message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+        message={{ ...message, model: { id: 'model', name: 'Model', provider } }}
       />
     )
-    expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
-    expect(screen.getByText(detail, { exact: false })).toBeVisible()
     await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
+    expect(navigateErrorTarget).toHaveBeenCalledWith(`/settings/provider?id=${provider}`)
+  })
+
+  it.each([
+    ['primary', {}, 'custom'],
+    ['fallback', { providerId: 'backup' }, 'backup'],
+    [
+      'persisted fallback',
+      {
+        providerId: 'backup',
+        modelId: 'local',
+        executionFailure: { failure: { context: { providerId: 'backup', modelId: 'local' } } }
+      },
+      'backup'
+    ]
+  ] as const)(
+    'explains server tool configuration and opens the %s provider settings',
+    async (_, attribution, target) => {
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations = new Map(Object.entries(enUS))
+      const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+      const error = serializeError(
+        new APICallError({
+          message: detail,
+          statusCode: 400,
+          url: 'https://local.test/v1/chat/completions',
+          requestBodyValues: {},
+          responseBody: JSON.stringify({ error: { message: detail } })
+        })
+      )
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{ ...error, ...attribution }}
+          message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+        />
+      )
+      expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(`/settings/provider?id=${target}`)
+    }
+  )
+
+  it('uses the persisted provider for both the API key link and settings action', async () => {
+    const navigateToRoute = vi.fn()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateToRoute, navigateErrorTarget }
+    mocks.i18nKeys.add('error.chat.no_api_key')
+    mocks.translations.set('error.chat.no_api_key', enUS['error.chat.no_api_key'])
+    render(
+      <ErrorBlock
+        partId="part-1"
+        message={message}
+        error={{
+          name: 'Error',
+          stack: null,
+          message: 'Invalid API key',
+          statusCode: 401,
+          i18nKey: 'chat.no_api_key',
+          providerId: 'backup',
+          executionFailure: { failure: { context: { providerId: 'backup' } } }
+        }}
+      />
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'backup' }))
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/settings/provider', query: { id: 'backup' } })
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=backup')
+  })
+
+  it.each([
+    ['network', '/settings/general'],
+    ['proxy', '/settings/general'],
+    ['region', '/settings/general'],
+    ['mcp', '/app/marketplace/mcp'],
+    ['knowledge', '/app/knowledge'],
+    ['content', null],
+    ['unknown', null]
+  ] as const)('preserves %s recovery on fallback failures', async (providerErrorCategory, target) => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    render(
+      <ErrorBlock
+        partId="part-1"
+        message={message}
+        error={{ ...unknownError, providerErrorCategory, providerId: 'backup' }}
+      />
+    )
+    if (!target) {
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      return
+    }
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(target)
   })
 
   it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {
@@ -1927,6 +2243,27 @@ required service tier.`
     render(<ErrorBlock partId="message-1-part-0" error={serializeError(new Error(detail))} message={message} />)
     expect(screen.getByText(enUS[key])).toBeVisible()
     expect(screen.getByText(/input\[9\]\.content\[1\]/)).toBeVisible()
+  })
+
+  it.each([
+    ['Error code: 429 - Provider rejected request.', undefined, 'error.diagnosis.rate_limit'],
+    ['Error code: 503 - Provider rejected request.', undefined, 'error.diagnosis.server'],
+    ['Error code: 503 - Provider rejected request.', 429, 'error.diagnosis.rate_limit'],
+    ['Provider rejected request. Upstream replied HTTP 503.', undefined, 'error.diagnosis.unknown']
+  ] as const)('shows the correct stream diagnosis for %s (structured status %s)', (detail, statusCode, key) => {
+    mocks.translations.set(key, enUS[key])
+    const error = {
+      name: 'StreamError',
+      message: detail,
+      stack: null,
+      streamStage: 'response-stream',
+      ...(statusCode !== undefined ? { statusCode } : {})
+    }
+    const persistedError = { ...error, executionFailure: toExecutionFailure(error, 'openai::gpt-test') }
+
+    render(<ErrorBlock partId="part-1" error={persistedError} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS[key])).toBeVisible()
   })
 
   describe('image-fetch provider failures (#27372)', () => {

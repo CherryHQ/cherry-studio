@@ -29,6 +29,15 @@
       "ownedBy": "ai21"
     },
     {
+      "capabilities": ["video-generation"],
+      "id": "happywan",
+      "inputModalities": ["text", "image", "video", "audio"],
+      "metadata": {},
+      "name": "HappyWan",
+      "outputModalities": ["video"],
+      "ownedBy": "alibaba"
+    },
+    {
       "capabilities": ["function-call", "reasoning", "image-recognition", "structured-output", "file-input"],
       "contextWindow": 1048576,
       "family": "macaron-venti",
@@ -285,6 +294,33 @@
         ],
         "supportedEfforts": ["none", "low", "medium", "high"]
       }
+    },
+    {
+      "capabilities": ["audio-recognition", "audio-transcript"],
+      "id": "qwen-audio-3-0-asr-flash",
+      "inputModalities": ["audio"],
+      "metadata": {},
+      "name": "Qwen Audio 3.0 ASR Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba"
+    },
+    {
+      "capabilities": ["audio-recognition", "audio-generation"],
+      "id": "qwen-audio-3-0-realtime-plus",
+      "inputModalities": ["audio"],
+      "metadata": {},
+      "name": "Qwen Audio 3.0 Realtime Plus",
+      "outputModalities": ["audio"],
+      "ownedBy": "alibaba"
+    },
+    {
+      "capabilities": ["audio-generation"],
+      "id": "qwen-audio-3-0-tts-plus",
+      "inputModalities": ["text"],
+      "metadata": {},
+      "name": "Qwen Audio 3.0 TTS Plus",
+      "outputModalities": ["audio"],
+      "ownedBy": "alibaba"
     },
     {
       "capabilities": ["function-call"],
@@ -3940,6 +3976,15 @@
       "ownedBy": "alibaba"
     },
     {
+      "capabilities": ["video-generation"],
+      "id": "wan3-0-video",
+      "inputModalities": ["text", "image", "video", "audio"],
+      "metadata": {},
+      "name": "Wan 3.0 Video",
+      "outputModalities": ["video"],
+      "ownedBy": "alibaba"
+    },
+    {
       "capabilities": ["image-generation"],
       "family": "z-image",
       "id": "z-image-turbo",
@@ -5248,6 +5293,64 @@
       }
     },
     {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "structured-output", "file-input"],
+      "contextWindow": 1000000,
+      "family": "claude-opus",
+      "id": "claude-opus-5-6",
+      "inputModalities": ["text", "image"],
+      "maxOutputTokens": 128000,
+      "metadata": {},
+      "name": "Claude Opus 5.6",
+      "outputModalities": ["text"],
+      "ownedBy": "anthropic",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "maxTokens": true,
+        "presencePenalty": false,
+        "stopSequences": true,
+        "systemMessage": true,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.2
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 5
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 20
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "medium",
+            "kind": "effort",
+            "values": ["low", "medium", "high", "xhigh", "max"]
+          }
+        ],
+        "defaultEffort": "medium",
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"],
+        "wireDialect": "adaptive-always"
+      }
+    },
+    {
       "capabilities": ["function-call", "reasoning", "image-recognition", "file-input"],
       "contextWindow": 1000000,
       "family": "claude-opus",
@@ -5570,6 +5673,64 @@
         "defaultEffort": "high",
         "supportedEfforts": ["low", "medium", "high", "xhigh", "max", "none"],
         "wireDialect": "adaptive-between-tools"
+      }
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "structured-output", "file-input"],
+      "contextWindow": 1000000,
+      "family": "claude-sonnet",
+      "id": "claude-sonnet-5-6",
+      "inputModalities": ["text", "image"],
+      "maxOutputTokens": 128000,
+      "metadata": {},
+      "name": "Claude Sonnet 5.6",
+      "outputModalities": ["text"],
+      "ownedBy": "anthropic",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "maxTokens": true,
+        "presencePenalty": false,
+        "stopSequences": true,
+        "systemMessage": true,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 2.5
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 10
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "medium",
+            "kind": "effort",
+            "values": ["low", "medium", "high", "xhigh", "max"]
+          }
+        ],
+        "defaultEffort": "medium",
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"],
+        "wireDialect": "adaptive-always"
       }
     },
     {
@@ -11455,6 +11616,68 @@
     },
     {
       "capabilities": [
+        "reasoning",
+        "function-call",
+        "image-recognition",
+        "audio-recognition",
+        "video-recognition",
+        "structured-output",
+        "file-input"
+      ],
+      "contextWindow": 1048576,
+      "family": "gemini-4",
+      "id": "gemini-helium",
+      "inputModalities": ["text", "image", "audio", "video"],
+      "maxOutputTokens": 65536,
+      "metadata": {},
+      "name": "Gemini Helium",
+      "outputModalities": ["text"],
+      "ownedBy": "google",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "maxTokens": true,
+        "presencePenalty": false,
+        "stopSequences": true,
+        "systemMessage": true,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "high",
+            "kind": "effort",
+            "values": ["minimal", "low", "medium", "high"]
+          }
+        ],
+        "defaultEffort": "high",
+        "supportedEfforts": ["minimal", "low", "medium", "high"],
+        "wireDialect": "effort"
+      }
+    },
+    {
+      "capabilities": [
         "function-call",
         "reasoning",
         "image-recognition",
@@ -16174,6 +16397,28 @@
       "name": "Voxtral Small Transcribe 3",
       "outputModalities": ["text"],
       "ownedBy": "mistral"
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition"],
+      "contextWindow": 1048576,
+      "family": "kimi-k3.2",
+      "id": "k3-2-flash",
+      "inputModalities": ["text", "image", "video"],
+      "metadata": {},
+      "name": "Kimi K3.2 Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "moonshot",
+      "reasoning": {
+        "controls": [
+          {
+            "default": "high",
+            "kind": "effort",
+            "values": ["low", "high", "max"]
+          }
+        ],
+        "defaultEffort": "high",
+        "supportedEfforts": ["low", "high", "max"]
+      }
     },
     {
       "capabilities": ["function-call", "reasoning", "structured-output"],
@@ -22865,6 +23110,16 @@
     {
       "capabilities": ["reasoning", "function-call", "structured-output", "image-recognition"],
       "contextWindow": 1048576,
+      "id": "hy4-1-flash",
+      "inputModalities": ["text", "image"],
+      "metadata": {},
+      "name": "Hunyuan 4.1 Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "tencent"
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "structured-output", "image-recognition"],
+      "contextWindow": 1048576,
       "family": "hy-flash",
       "id": "hy4-flash",
       "inputModalities": ["text", "image"],
@@ -26913,5 +27168,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "c9103e6270ffe265"
+  "version": "46c86ea26ec57129"
 }

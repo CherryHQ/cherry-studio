@@ -171,7 +171,8 @@ export function transformMarkdownOutsideHtmlArtifacts(source: string, transform:
 
   let transformed = transform(maskedSource)
   protectedSources.forEach((protectedSource, index) => {
-    transformed = transformed.replaceAll(`${placeholderPrefix}${index}__`, protectedSource)
+    // A replacement string would interpret $& in scripts and $$ in math.
+    transformed = transformed.replaceAll(`${placeholderPrefix}${index}__`, () => protectedSource)
   })
   return transformed
 }

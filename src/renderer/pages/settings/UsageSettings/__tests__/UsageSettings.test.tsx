@@ -10,6 +10,7 @@ import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
 import { EMPTY_STATS_METRICS } from '../usageAnalytics'
 import UsageSettings from '../UsageSettings'
+import type * as UseUsageDataModule from '../useUsageData'
 import { useUsageData, type useUsageEntriesData } from '../useUsageData'
 
 const usageDataOverride = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
@@ -72,7 +73,8 @@ vi.mock('../UsageEntriesTable', () => ({
   )
 }))
 
-vi.mock('../useUsageData', () => {
+vi.mock('../useUsageData', async (importOriginal) => {
+  const actual = await importOriginal<typeof UseUsageDataModule>()
   const totals = {
     costCurrency: null,
     totalCost: 0,
@@ -84,11 +86,13 @@ vi.mock('../useUsageData', () => {
     totalCacheWriteTokens: 0,
     recordCount: 0,
     requestCount: 0,
+    turnCount: 0,
     estimatedRequestCount: 0,
     unpricedRequestCount: 0
   }
 
   return {
+    ...actual,
     useUsageData: vi.fn(() => ({
       costTotals: [],
       costCurrency: undefined,
@@ -102,6 +106,9 @@ vi.mock('../useUsageData', () => {
       exploreOther: totals,
       timelineLoading: false,
       overviewLoading: false,
+      timelineError: undefined,
+      overviewError: undefined,
+      refetchOverview: vi.fn(),
       exploreStatsLoading: false,
       exploreTimelineLoading: false,
       ...usageDataOverride.current
@@ -305,7 +312,7 @@ describe('UsageSettings', () => {
     expect(screen.queryByRole('button', { name: '头像' })).not.toBeInTheDocument()
   })
 
-  it('filters entries by the clicked line chart point and clears on repeat click or clear action', async () => {
+  it('opens the Requests secondary page filtered by the clicked line chart point and returns cleanly', async () => {
     const user = userEvent.setup()
     const today = new Date()
     const yyyy = today.getFullYear()
@@ -323,7 +330,7 @@ describe('UsageSettings', () => {
       ]
     })
     usageDataOverride.current = {
-      overviewTotals: { ...EMPTY_STATS_METRICS, totalTokens: 100, requestCount: 1 },
+      overviewTotals: { ...EMPTY_STATS_METRICS, totalTokens: 100, requestCount: 1, recordCount: 1 },
       timelineBuckets: [
         {
           date: todayKey,
@@ -335,6 +342,7 @@ describe('UsageSettings', () => {
           totalCost: 0,
           recordCount: 1,
           requestCount: 1,
+          turnCount: 0,
           estimatedRequestCount: 0,
           unpricedRequestCount: 1
         }
@@ -353,6 +361,7 @@ describe('UsageSettings', () => {
           totalCost: 0,
           recordCount: 1,
           requestCount: 1,
+          turnCount: 0,
           estimatedRequestCount: 0,
           unpricedRequestCount: 1
         }
@@ -361,8 +370,12 @@ describe('UsageSettings', () => {
 
     render(<UsageSettings />)
 
+    // Entries list is not mounted on the overview page
+    expect(useUsageEntriesDataMock).not.toHaveBeenCalled()
+
     await user.click(await screen.findByRole('button', { name: 'MockChartPoint' }))
 
+    expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
     expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
         windowRange: {
@@ -374,7 +387,7 @@ describe('UsageSettings', () => {
     )
     expect(screen.getByText(/gpt-4o/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'MockChartPoint' }))
+    await user.click(screen.getByRole('button', { name: 'ClearFilter' }))
     expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
     expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -382,10 +395,8 @@ describe('UsageSettings', () => {
       })
     )
 
-    await user.click(screen.getByRole('button', { name: 'MockChartPoint' }))
-    expect(screen.getByRole('button', { name: 'ClearFilter' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'ClearFilter' }))
-    expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '返回' }))
+    expect(screen.getByRole('heading', { name: '概览' })).toBeVisible()
   })
 
   it('clears the Launchpad Requests drill-down when Settings changes the shared date window', async () => {
@@ -506,7 +517,7 @@ describe('UsageSettings', () => {
       expect(launchpad.queryByText('after-30d')).not.toBeInTheDocument()
       expect(launchpad.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
       expect(launchpad.getByRole('radio', { name: '最近 30 天' })).toHaveAttribute('aria-checked', 'true')
-      expect(launchpad.getByText(/^最近 30 天 \/ /)).toBeVisible()
+      expect(launchpad.getByText(/^最近 30 天 · /)).toBeVisible()
 
       rerender(<TwoUsageTabs activeTab="settings" />)
       await user.click(settings.getByRole('radio', { name: '最近 90 天' }))
@@ -518,5 +529,94 @@ describe('UsageSettings', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('defaults to model providers, opens the secondary page, switches to local agents with turns labels, and clears drill-down on scope change', async () => {
+    const user = userEvent.setup()
+    MockCacheUtils.setInitialState({
+      persist: [
+        ['settings.usage.chart_type', 'bar'],
+        ['settings.usage.chart_metric', 'requests'],
+        ['settings.usage.group_by', 'provider'],
+        ['settings.usage.rollup', 'total']
+      ]
+    })
+    const providerMetrics = {
+      ...EMPTY_STATS_METRICS,
+      totalTokens: 400,
+      totalNoCacheTokens: 100,
+      requestCount: 1,
+      turnCount: 0,
+      recordCount: 1
+    }
+    const localMetrics = {
+      ...EMPTY_STATS_METRICS,
+      totalTokens: 400,
+      totalNoCacheTokens: 100,
+      requestCount: 0,
+      turnCount: 3,
+      recordCount: 3
+    }
+    usageDataOverride.current = {
+      overviewTotals: providerMetrics,
+      timelineBuckets: [{ ...providerMetrics, date: '2026-06-10' }],
+      exploreBuckets: [{ ...providerMetrics, groupBy: 'provider', providerId: 'openai', providerName: 'OpenAI' }],
+      exploreTotals: providerMetrics
+    }
+
+    render(<UsageSettings />)
+
+    // Default scope is 'provider' (Local Agents panel hidden)
+    expect(screen.getByRole('radio', { name: '模型服务' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByRole('radio', { name: '全部' })).not.toBeInTheDocument()
+    expect(vi.mocked(useUsageData)).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'provider' }))
+    expect(useUsageEntriesDataMock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('heading', { name: '本地智能体' })).not.toBeInTheDocument()
+
+    // Clicking a chart point drills into the Requests secondary page
+    await user.click(screen.getByRole('button', { name: 'MockChartPoint' }))
+    expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
+    expect(screen.getByText('OpenAI')).toBeVisible()
+    expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'provider' }))
+
+    // Switching to local-agent scope clears drill-down, updates header to Reported turns, and forwards scope='local-agent'
+    usageDataOverride.current = {
+      overviewTotals: localMetrics,
+      timelineBuckets: [{ ...localMetrics, date: '2026-06-10' }],
+      exploreBuckets: [
+        { ...localMetrics, groupBy: 'provider', providerId: 'local-agent:claude', providerName: 'Claude Code' }
+      ],
+      exploreTotals: localMetrics
+    }
+    await user.click(screen.getByRole('radio', { name: '本地智能体' }))
+    expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'local-agent' }))
+    expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '已报告轮次' })).toBeVisible()
+
+    // Returning to overview in local-agent scope shows Local Agents panel and uses '轮次' metric label
+    await user.click(screen.getByRole('button', { name: '返回' }))
+    expect(screen.getByRole('heading', { name: '概览' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: '指标' })).toHaveTextContent('轮次')
+    expect(screen.getByRole('status', { name: /轮次/ })).toHaveTextContent('3')
+    await user.click(screen.getByRole('button', { name: /已报告轮次/ }))
+    expect(screen.getByRole('heading', { name: '已报告轮次' })).toBeVisible()
+  })
+
+  it('shows an error alert with retry and hides stale KPI cards and heatmap when overview query fails', async () => {
+    const user = userEvent.setup()
+    const refetchOverview = vi.fn()
+    usageDataOverride.current = {
+      overviewTotals: { ...EMPTY_STATS_METRICS },
+      overviewError: new Error('Overview failed'),
+      refetchOverview
+    }
+
+    render(<UsageSettings />)
+
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(screen.queryByText('每日活跃度')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(refetchOverview).toHaveBeenCalledTimes(1)
   })
 })

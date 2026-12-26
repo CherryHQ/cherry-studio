@@ -2,9 +2,9 @@ import '@cherrystudio/ui/components/composites/markdown/styles'
 import '@renderer/assets/styles/vendor/katex.css'
 import { use, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Components } from 'streamdown'
 import type { Pluggable } from 'unified'
 
+import type { Components } from '@cherrystudio/ui'
 import {
   createCodeHighlightPlugin,
   defaultMarkdownPlugins,
@@ -20,7 +20,6 @@ import { streamFenceMarker } from '@renderer/utils/streamUnits'
 import { EXTERNAL_LINK_PROTOCOLS } from '@shared/utils/externalUrlSafety'
 
 import { useMarkdownComponents } from './MarkdownRenderers'
-import { createLatexMarkdownBlockParser } from './parseLatexMarkdownBlocks'
 import { remarkLiteralAutolinkFix } from './remarkLiteralAutolinkFix'
 import { useMarkdownHost } from './useMarkdownHost'
 import { MarkdownStreamingContext } from './useMarkdownStreaming'
@@ -86,15 +85,20 @@ function MarkdownContent({
   const [hasStreamed, setHasStreamed] = useState(isStreaming)
   if (isStreaming && !hasStreamed) setHasStreamed(true)
 
-  const parseMarkdownBlocks = useMemo(createLatexMarkdownBlockParser, [])
   const codeStyle = use(CodeStyleContext)
   const code = useMemo(
     () => createCodeHighlightPlugin({ execute: codeHighlightService.highlightSnapshot, themes: codeStyle?.codeThemes }),
     [codeStyle?.codeThemes]
   )
+  // Keep plugin identities stable through completion for replies without math.
+  const streamingMath = isStreaming && /[$\\]|^ {0,3}(?:`{3,}|~{3,})[ \t]*math\b/m.test(children)
   const plugins = useMemo(
-    () => ({ ...defaultMarkdownPlugins, code, math: withMath({ singleDollar: singleDollarMath }) }),
-    [singleDollarMath, code]
+    () => ({
+      ...defaultMarkdownPlugins,
+      code,
+      math: withMath({ singleDollar: singleDollarMath, streaming: streamingMath })
+    }),
+    [singleDollarMath, code, streamingMath]
   )
   const content = useMemo(() => {
     if (isStreaming && children.length > MAX_STREAMING_TRANSFORM_LENGTH) return children
@@ -124,9 +128,7 @@ function MarkdownContent({
         <StreamingMarkdown
           {...commonProps}
           preserveRelativeImageSrcs={Boolean(resolveImageSrc)}
-          animated={false}
-          parseIncompleteMarkdown={isStreaming}
-          parseMarkdownIntoBlocksFn={parseMarkdownBlocks}>
+          parseIncompleteMarkdown={isStreaming}>
           {content}
         </StreamingMarkdown>
       ) : (

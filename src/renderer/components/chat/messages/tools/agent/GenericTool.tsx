@@ -4,7 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
+import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
+import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -12,7 +15,7 @@ import MessageImageBlock from '../../blocks/MessageImageBlock'
 import ChatMarkdown from '../../markdown/ChatMarkdown'
 import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
+import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { ToolText, useIsStreaming } from '../shared/GenericTools'
@@ -26,6 +29,10 @@ const LazyToolAudioBlock = lazy(async () => {
   return { default: module.ToolAudioBlock }
 })
 
+const PI_TOOL_CATEGORIES = new Map<string, GenericToolCall['category']>(
+  PI_BUILTIN_TOOLS.map((tool) => [tool.name, tool.category])
+)
+
 type GenericToolProps = {
   tool: GenericToolCall
   output?: unknown
@@ -33,6 +40,13 @@ type GenericToolProps = {
 }
 
 const RAW_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
+
+// Claude Code projects these tools as generic calls whose titles are fixed English names.
+const GENERIC_TOOL_LABEL_KEYS = new Map<string, string>([
+  ['EnterPlanMode', 'message.tools.labels.enterPlanMode'],
+  [AgentToolsType.EnterWorktree, 'message.tools.labels.enterWorktree'],
+  [AgentToolsType.ExitWorktree, 'message.tools.labels.exitWorktree']
+])
 
 function extractCommand(args: unknown): { key: string; command: string } | undefined {
   if (!isPlainRecord(args)) return undefined
@@ -300,7 +314,7 @@ function ToolMarkdownBlock({ text }: { text: string }) {
   const id = useId()
   const live = useIsStreaming()
   return (
-    <StreamText source={text} live={live} settings={technical} markdown>
+    <StreamText source={text} live={live} settings={sourceCode} markdown>
       {(shown, busy) => (
         <ChatMarkdown block={{ id, content: shown, status: busy ? 'streaming' : 'success' }} linkifyFilePaths />
       )}
@@ -370,11 +384,22 @@ function GenericToolHeader({
   labelText: string
   preview?: string
 }) {
-  const Icon = genericCategoryIcon(tool.category)
+  const { t } = useTranslation()
+  const parsed = parseFunctionCallToolName(tool.name)
+  const name =
+    parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
+  const labelKey = tool.name ? GENERIC_TOOL_LABEL_KEYS.get(tool.name) : undefined
+  const title = labelKey
+    ? t(labelKey)
+    : name && (tool.title === name || tool.title === tool.name)
+      ? t(builtinToolLabelKey(name), { defaultValue: labelText })
+      : labelText
+  const category = (name && PI_TOOL_CATEGORIES.get(name)) || tool.category
+  const Icon = genericCategoryIcon(category)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium text-foreground">{labelText}</span>
+      <span className="truncate font-normal text-muted-foreground">{title}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
     </span>
   )
@@ -416,14 +441,28 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
   }
 }
 
+function getDeletedDiffPaths(blocks: readonly ToolContentBlock[]): ReadonlySet<string> {
+  const byPath = Map.groupBy(
+    blocks.filter((block) => block.type === 'diff'),
+    (block) => block.path.trim()
+  )
+  const deleted = new Set<string>()
+  for (const [path, group] of byPath) {
+    if (group.every((block) => block.changeKind === 'deleted')) deleted.add(path)
+  }
+  return deleted
+}
+
 function GenericToolBlockView({
   block,
+  deletedDiffPaths,
   toolCallId,
   toolName,
   headerTitle,
   openAgentToolFlow
 }: {
   block: ToolContentBlock
+  deletedDiffPaths: ReadonlySet<string>
   toolCallId?: string
   toolName?: string
   headerTitle: string
@@ -441,11 +480,13 @@ function GenericToolBlockView({
           <pre className="selectable whitespace-pre-wrap break-words text-foreground">{block.code}</pre>
         </ScrollArea>
       )
-    case 'diff':
-      if (block.changeKind === 'unknown') return <ClickableFilePath path={block.path} />
+    case 'diff': {
+      const interactive = !deletedDiffPaths.has(block.path.trim())
+      const filePath = <ClickableFilePath path={block.path} interactive={interactive} />
+      if (block.changeKind === 'unknown') return filePath
       return (
         <div className="space-y-1.5">
-          <ClickableFilePath path={block.path} />
+          {filePath}
           <AgentFileDiffView
             filePath={block.path}
             hunks={[
@@ -459,11 +500,12 @@ function GenericToolBlockView({
           />
         </div>
       )
+    }
     case 'terminal':
       return (
         <div className="space-y-1">
           <LazyTerminalOutput content={block.output ?? block.terminalId} maxHeight="16rem" />
-          <TerminalMetadataBadges exitCode={block.exitCode} signal={block.signal} truncated={block.truncated} />
+          <TerminalMetadataBadges signal={block.signal} truncated={block.truncated} />
         </div>
       )
     case 'subagent_link':
@@ -500,13 +542,16 @@ function GenericToolDetails({
   toolCallId
 }: GenericToolProps & { command?: { key: string; command: string } }) {
   const { t } = useTranslation()
-  const messageListActions = useOptionalMessageListActions()
+  const messageListActions = useOptionalMessageListActions('tool')
 
   const argsEntries = getFilteredArgEntries(tool.args, command?.key)
   const filteredArgs =
     argsEntries.length > 0 ? Object.fromEntries(argsEntries) : isPlainRecord(tool.args) ? undefined : tool.args
 
   const blocks = tool.blocks ?? []
+  const diffBlockPaths = new Set(blocks.filter((block) => block.type === 'diff').map((block) => block.path.trim()))
+  const deletedDiffPaths = getDeletedDiffPaths(blocks)
+  const visibleLocations = tool.locations?.filter((loc) => loc.line != null || !diffBlockPaths.has(loc.path.trim()))
   const hasBlocks = blocks.length > 0
   const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
   const showRawOutput = !hasContentBlock && !isEmptyDisplayValue(normalizeDisplayOutput(output))
@@ -519,10 +564,15 @@ function GenericToolDetails({
           <LazyTerminalOutput content={command.command} commandMode />
         </div>
       )}
-      {tool.locations && tool.locations.length > 0 && (
+      {visibleLocations && visibleLocations.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {tool.locations.map((loc, idx) => (
-            <ClickableFilePath key={`${loc.path}:${loc.line ?? ''}:${idx}`} path={loc.path} line={loc.line} />
+          {visibleLocations.map((loc, idx) => (
+            <ClickableFilePath
+              key={`${loc.path}:${loc.line ?? ''}:${idx}`}
+              path={loc.path}
+              line={loc.line}
+              interactive={!deletedDiffPaths.has(loc.path.trim())}
+            />
           ))}
         </div>
       )}
@@ -533,6 +583,7 @@ function GenericToolDetails({
             <GenericToolBlockView
               key={`${block.type}:${index}`}
               block={block}
+              deletedDiffPaths={deletedDiffPaths}
               toolCallId={toolCallId}
               toolName={tool.name ?? tool.title}
               headerTitle={getHeaderTitle(tool)}

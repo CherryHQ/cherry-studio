@@ -19,6 +19,8 @@ This document describes how Cherry Studio loads, parses, and merges provider/mod
 ├── data/
 │   ├── models.json           Preset models (capabilities, pricing, modalities...)
 │   ├── providers.json        Preset providers (endpoints, apiFeatures, metadata)
+│   ├── local-models.json     GGUF, MLX, optional native engine releases and hardware recommendations
+│   ├── local-runtimes.json   App-pinned bindings and remotely updatable engine archives
 │   └── provider-models.json  Provider-specific model overrides (per-provider tweaks)
 ├── src/
 │   ├── registry-loader.ts    RegistryLoader: load, validate, cache, index, idle TTL
@@ -191,7 +193,7 @@ Cached, indexed access to registry JSON with idle auto-expiry.
 - **Idle TTL**: Auto-invalidates after 30s of no access
 - **Touch on access**: Every `findModel/findOverride/loadModels` resets the timer
 - **Fallback retry**: A file served from the in-bundle catalog is retried on its first access after 30s, even while other cached files stay active.
-- **Downloaded snapshots**: `ProviderRegistryService` validates both model files before serving either. If either fails, both come from the bundled directory until the downloaded pair can be read again. Provider routing stays bundled, and the provider seeder owns its own loader.
+- **Downloaded snapshots**: `ProviderRegistryService` validates the model and override files together with `local-models.json` and `local-runtimes.json` when listed in the manifest. If validation fails, the bundled snapshot remains available. Older manifests use bundled local releases. Provider routing stays bundled, and the provider seeder owns its own loader.
 
 ### Indexes
 

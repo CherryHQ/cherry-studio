@@ -709,6 +709,82 @@ describe('main taskPlanProjection', () => {
     ])
     expect(explicitClear).toEqual({ writer: 'tool', entries: [] })
   })
+  it.each([undefined, '00024'])(
+    'replays a reference-only TaskList completion without renaming a known numeric subject (subject: %s)',
+    (subject) => {
+      const created = {
+        id: 'create',
+        role: 'assistant',
+        parts: [
+          toolPart('create', 'TaskCreate', undefined, 'output-available', { subject: '00024' }, { task: { id: '24' } })
+        ]
+      }
+      const listed = {
+        id: 'list',
+        role: 'assistant',
+        parts: [
+          toolPart(
+            'list',
+            'TaskList',
+            undefined,
+            'output-available',
+            {},
+            {
+              tasks: [
+                { id: '24', task: '#24', status: 'completed', ...(subject ? { subject } : {}) },
+                { id: '42', task: '#42', status: 'completed' }
+              ]
+            }
+          )
+        ]
+      }
+
+      synthesizeLegacyHistoryTaskPlans([created, listed])
+
+      expect(listed.parts.at(-1)).toEqual({
+        type: 'data-agent-plan',
+        id: SYNTHETIC_TASK_PLAN_DATA_ID,
+        data: { entries: [{ id: '24', content: '00024', status: 'completed' }] }
+      })
+    }
+  )
+
+  it('keeps a completed numeric task completed when a list only repeats its reference', () => {
+    const projector = createTaskPlanProjector()
+    projector.applyMessage('create', [
+      toolPart('create', 'TaskCreate', undefined, 'output-available', { subject: '00024' }, { task: { id: '24' } })
+    ])
+    projector.applyMessage('complete', [
+      toolPart(
+        'complete',
+        'TaskUpdate',
+        undefined,
+        'output-available',
+        { taskId: '24', status: 'completed' },
+        { success: true }
+      )
+    ])
+    const listed = projector.applyMessage('list', [
+      toolPart('list', 'TaskList', undefined, 'output-available', {}, { tasks: [{ id: '24', task: '#24' }] })
+    ])
+    expect(listed.entries).toEqual([{ id: '24', content: '00024', status: 'completed' }])
+  })
+
+  it('does not create an unknown task from an ordinal-only TaskList row', () => {
+    const unknown = createTaskPlanProjector().applyMessage('unknown', [
+      toolPart(
+        'unknown',
+        'TaskList',
+        undefined,
+        'output-available',
+        {},
+        {
+          tasks: [{ id: '42', task: '#42', status: 'completed' }]
+        }
+      )
+    ])
+    expect(unknown.entries).toEqual([])
+  })
 
   it('ignores unapplied TaskCreate and non-delete TaskUpdate states without corrupting prior or concurrent plans', () => {
     const ledgerProjector = createTaskPlanProjector()
@@ -916,7 +992,29 @@ describe('plan write eligibility', () => {
     },
     { isError: true, content: 'Cannot save' }
   )
+  const list = toolPart(
+    'list',
+    'TaskList',
+    undefined,
+    'output-available',
+    {},
+    { tasks: [{ id: '1', subject: 'Step 1' }] }
+  )
+  const idOnly = { taskId: '91' }
+  const receipt = { success: true, taskId: '91', updatedFields: [] }
+  const deferred = { $deferredToolResult: { topicId: 'agent-session:s1', messageId: 'last', toolCallId: 'deferred' } }
   const rejected = [
+    toolPart('no-output', 'TaskUpdate', undefined, 'output-available', idOnly),
+    toolPart('empty-output', 'TaskUpdate', undefined, 'output-available', idOnly, {}),
+    toolPart('deferred', 'TaskUpdate', undefined, 'output-available', idOnly, deferred),
+    toolPart('owner', 'TaskUpdate', undefined, 'output-available', { ...idOnly, owner: 'alice' }),
+    toolPart('blank', 'TaskUpdate', undefined, 'output-available', { ...idOnly, subject: ' ', activeForm: ' ' }),
+    toolPart('ordinal', 'TaskUpdate', undefined, 'output-available', { ...idOnly, task: '91' }),
+    toolPart('id-only', 'TaskUpdate', undefined, 'input-available', idOnly),
+    toolPart('empty-success', 'TaskUpdate', undefined, 'output-available', idOnly, { success: true }),
+    toolPart('empty-fields', 'TaskUpdate', undefined, 'output-available', idOnly, receipt),
+    toolPart('receipt-id', 'TaskUpdate', undefined, 'output-available', {}, receipt),
+    toolPart('invalid-status', 'TaskUpdate', undefined, 'output-available', { ...idOnly, status: 'bogus' }, 'ok'),
     stringFailure,
     toolPart('empty', 'TodoWrite', undefined, 'output-available', { todos: [] }, { isError: true }),
     {
@@ -942,14 +1040,17 @@ describe('plan write eligibility', () => {
       ...toolPart('canonical', 'TaskUpdate', undefined, 'output-available', update, {}),
       callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'update', status: 'failed' } } }
     } as CherryMessagePart,
-    ...['output-denied', 'approval-requested', 'approval-responded', 'input-streaming', 'cancelled'].map((state) =>
-      toolPart(state, 'TaskCreate', undefined, state, { subject: 'Wrong' })
+    ...['output-denied', 'approval-requested', 'approval-responded', 'input-streaming', 'cancelled'].flatMap(
+      (state) => [
+        toolPart(state, 'TaskCreate', undefined, state, { subject: 'Wrong' }),
+        toolPart(`update-${state}`, 'TaskUpdate', undefined, state, update)
+      ]
     )
   ]
   it.each(rejected.map((part) => ({ id: 'toolCallId' in part ? part.toolCallId : '', part })))(
     'ignores $id with and without an existing plan',
     ({ part }) => {
-      for (const prior of [[], [todo], [create], [native]]) {
+      for (const prior of [[], [todo], [create], [list], [native]]) {
         const projector = createTaskPlanProjector()
         const expected = projector.applyMessage('first', prior)
         expect(createTaskPlanProjector().applyMessage('first', [...prior, part])).toEqual(expected)
@@ -957,6 +1058,42 @@ describe('plan write eligibility', () => {
       }
     }
   )
+
+  it.each(['1', '91'])('keeps the newer TodoWrite snapshot when update %s has no changes', (taskId) => {
+    const entry = { content: 'Review deployment checklist', status: 'in_progress' }
+    const write = toolPart('write', 'TodoWrite', undefined, 'output-available', { todos: [entry] }, 'ok')
+    const noop = toolPart('update', 'TaskUpdate', undefined, 'output-available', { taskId })
+    for (const sameMessage of [true, false]) {
+      const history = [
+        { id: 'first', role: 'assistant', parts: [create] },
+        { id: 'snapshot', role: 'assistant', parts: sameMessage ? [write, noop] : [write] },
+        { id: 'last', role: 'assistant', parts: sameMessage ? [] : [noop] }
+      ]
+      synthesizeLegacyHistoryTaskPlans(history)
+      expect(history[1].parts.at(-1)).toMatchObject({ type: 'data-agent-plan', data: { entries: [entry] } })
+      expect(history[2].parts.some((part) => part.type === 'data-agent-plan')).toBe(false)
+    }
+  })
+
+  it.each([
+    [{ task: 'Revised' }, { content: 'Revised' }],
+    [{ subject: 'Renamed' }, { content: 'Renamed' }],
+    [{ description: 'Reviewing' }, { activeForm: 'Reviewing' }],
+    [{ activeForm: 'Testing' }, { activeForm: 'Testing' }],
+    [{ activeText: 'Building' }, { activeForm: 'Building' }]
+  ])('applies %j even with an invalid status and empty updatedFields', (fields, expected) => {
+    const projector = createTaskPlanProjector()
+    projector.applyMessage('first', [create])
+    const input = { taskId: '1', status: 'bogus', ...fields }
+    const part = toolPart('update', 'TaskUpdate', undefined, 'output-available', input, {
+      success: true,
+      updatedFields: []
+    })
+    expect(projector.applyMessage('second', [part]).entries).toEqual([
+      { id: '1', content: 'Step 1', status: 'pending', ...expected }
+    ])
+  })
+
   it('applies a successful task failure status and confirmed deletion', () => {
     const projector = createTaskPlanProjector()
     projector.applyMessage('first', [create])

@@ -110,6 +110,7 @@ const actionOptions: QuickPanelCallBackOptions = {
     updateList: vi.fn(),
     updateFooterActions: vi.fn(),
     isVisible: true,
+    isLoading: false,
     symbol: '/',
     list: [],
     defaultIndex: 0,

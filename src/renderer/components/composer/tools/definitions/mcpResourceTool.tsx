@@ -196,6 +196,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
     })
   }, [handleSelect, resources, t])
 
+  const isCatalogLoading = resources === undefined
   const resourceLauncher = useMemo<ComposerToolLauncher>(
     () => ({
       id: MCP_RESOURCES_LAUNCHER_ID,
@@ -206,24 +207,28 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
       description: t('chat.input.mcp_resources.description'),
       icon: <McpLogo aria-hidden />,
       rootSearchItems: items,
+      rootSearchLoading: isCatalogLoading,
       action: ({ inputAdapter, parentPanel, queryAnchor, quickPanel, triggerInfo }) => {
         quickPanel.open({
           title: t('chat.input.mcp_resources.title'),
           list: items,
+          isLoading: isCatalogLoading,
           symbol: ComposerPanelSymbol.McpResources,
           parentPanel,
           ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo })
         })
       }
     }),
-    [items, t]
+    [isCatalogLoading, items, t]
   )
 
   useEffect(() => launcher.registerLaunchers([resourceLauncher]), [launcher, resourceLauncher])
 
   useEffect(() => {
-    if (isOpen) updateList(items)
-  }, [isOpen, items, updateList])
+    if (!isOpen) return
+    if (isCatalogLoading) updateList(items, { isLoading: true })
+    else updateList(items)
+  }, [isCatalogLoading, isOpen, items, updateList])
 
   return null
 }

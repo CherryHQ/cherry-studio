@@ -24,8 +24,6 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { obj, str } from '@earendil-works/pi-schema'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
-import { callKeyOf } from '@cherrystudio/agent-behavior'
-import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import {
   isLivePartInput,
   runtimeId,
@@ -37,9 +35,20 @@ import {
 import {
   createPiDurableRuntime,
   type DurableObservation,
+  type PiDurableRuntime,
   type PiDurableRuntimeOptions,
   type PiDurableThreadHandle
 } from '../src'
+import { callKeyOf } from '../src/behavior/core/facts'
+import { conversationId, DurableFolds, readFacts } from '../src/behavior/history'
+import { createScriptedHost } from './fake/scriptedHost'
+
+function factsOf(runtime: PiDurableRuntime, handle: PiDurableThreadHandle) {
+  return runtime.durable.commit(
+    (tx) => readFacts(tx, new DurableFolds(), conversationId(handle.thread.id)),
+    BACKGROUND_CONTEXT
+  )
+}
 
 function gate() {
   let resolve!: () => void
@@ -153,7 +162,7 @@ describe('Pi Durable runtime contract', () => {
     await handle.durable.initializeContext('Remember reference mango')
     expect(faux.state.callCount).toBe(0)
     expect(confirmed(await handle.archive()).messages).toEqual([])
-    expect((await handle.durable.facts()).history.filter((entry) => entry.kind === 'user')).toEqual([])
+    expect((await factsOf(runtime, handle)).history.filter((entry) => entry.kind === 'user')).toEqual([])
     await runtime.shutdown()
     const recovered = confirmed(await createPiDurableRuntime(options))
     onTestFinished(async () => {
@@ -179,6 +188,35 @@ describe('Pi Durable runtime contract', () => {
       expect.objectContaining({ type: 'text', text: 'The reference word is mango' })
     )
     expect(JSON.stringify(archive.messages)).not.toContain('Remember reference mango')
+  })
+
+  it('delivers repeated hidden reference contexts with distinct requestIds while deduplicating identical requestIds', async () => {
+    const { runtime, faux } = await setup()
+    const handle = confirmed(await runtime.create(sessionOptions))
+    await handle.durable.initializeContext('First delta reference papaya', 'cherry.context-sync:msg-1')
+    await handle.durable.initializeContext('First delta reference papaya', 'cherry.context-sync:msg-1')
+    await handle.durable.initializeContext('Second delta reference guava', 'cherry.context-sync:msg-2')
+    expect(faux.state.callCount).toBe(0)
+    expect(confirmed(await handle.archive()).messages).toEqual([])
+    faux.setResponses([
+      (context) => {
+        const serialized = JSON.stringify(context.messages)
+        expect(serialized.match(/First delta reference papaya/g)).toHaveLength(1)
+        expect(serialized.match(/Second delta reference guava/g)).toHaveLength(1)
+        return fauxAssistantMessage('Both delta references received')
+      }
+    ])
+    await handle.input.submit!(draft('Confirm delta references'))
+    const events = await observe(handle)
+    await expect
+      .poll(() => current(events)?.inputs.find((input) => input.inputId === 'Confirm delta references')?.outcome)
+      .toBe('completed')
+    const archive = confirmed(await handle.archive())
+    expect(archive.messages.flatMap((message) => message.parts)).toContainEqual(
+      expect.objectContaining({ type: 'text', text: 'Both delta references received' })
+    )
+    expect(JSON.stringify(archive.messages)).not.toContain('First delta reference papaya')
+    expect(JSON.stringify(archive.messages)).not.toContain('Second delta reference guava')
   })
 
   it('pairs final content, input failure and foreground completion at one native revision for a delayed observer', async () => {
@@ -802,6 +840,7 @@ describe('Pi Durable runtime contract', () => {
     expect(current(events)?.inputs.find((input) => input.inputId === 'survive restart')?.outcome).toBeUndefined()
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(faux.state.callCount).toBe(before)
+    expect(await access.durable.runState()).toBe('running')
     expect(await reopened.resume()).toEqual({
       status: 'confirmed',
       value: undefined
@@ -957,7 +996,6 @@ it('resolves a fresh model registry for each request with shared behavior enable
       goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
       autonomy: 'auto',
       permissionMode: 'default',
-      attendance: 'stream',
       maxBackground: 2,
       offloadThreshold: 4000
     }
@@ -1350,19 +1388,65 @@ it('predicts from durable context without committing prediction messages or task
     fauxAssistantMessage([fauxToolCall('bash', { command: 'echo forbidden' })], { stopReason: 'toolUse' })
   ])
   const root = confirmed(await runtime.create(sessionOptions))
+  expect(await root.durable.runState()).toBe('idle')
   expect((await root.input.submit!(draft('Fix the original issue'))).status).toBe('acknowledged')
   await runtime.settled()
   expect(await root.durable.predictPrompt('exact prediction instruction', new AbortController().signal)).toBe('')
   await root.input.submit!(draft('Check the fix'))
   await runtime.settled()
   const before = confirmed(await root.archive())
-  const facts = await root.durable.facts()
+  expect(await root.durable.runState()).toBe('completed')
+  expect(await root.durable.hasGoal()).toBe(false)
+  const facts = await factsOf(runtime, root)
   expect(await root.durable.predictPrompt('exact prediction instruction', new AbortController().signal)).toBe(
     'run the tests'
   )
   expect(confirmed(await root.archive())).toEqual(before)
-  expect(await root.durable.facts()).toEqual(facts)
+  expect(await factsOf(runtime, root)).toEqual(facts)
   expect(await root.durable.predictPrompt('exact prediction instruction', new AbortController().signal)).toBe('')
   expect(confirmed(await root.archive())).toEqual(before)
-  expect(await root.durable.facts()).toEqual(facts)
+  expect(await factsOf(runtime, root)).toEqual(facts)
+})
+
+it('keeps native compaction summaries out of live observations and committed archives', async () => {
+  const { runtime, faux } = await setup()
+  faux.setResponses([
+    fauxAssistantMessage('First answer. '.repeat(20)),
+    fauxAssistantMessage('Second answer. '.repeat(20)),
+    fauxAssistantMessage('Compacted summary secret body'),
+    fauxAssistantMessage('Post-compaction answer')
+  ])
+  const root = confirmed(
+    await runtime.create({
+      ...sessionOptions,
+      agent: { ...sessionOptions.agent, compaction: { keepRecentTokens: 1 } }
+    })
+  )
+  const events = await observe(root)
+  expect((await root.input.submit!(draft('First turn. '.repeat(20)))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect((await root.input.submit!(draft('Second turn. '.repeat(20)))).status).toBe('acknowledged')
+  await runtime.settled()
+
+  const compacted = confirmed(await root.compact!())
+  expect(compacted).toEqual({ compacted: true, summary: 'Compacted summary secret body' })
+
+  const texts = (messages: readonly { parts: readonly { type: string; text?: string }[] }[]) =>
+    messages.flatMap((message) =>
+      message.parts.flatMap((part) => (part.type === 'text' && part.text ? [part.text] : []))
+    )
+
+  await expect.poll(() => current(events)).toBeDefined()
+  expect(texts(current(events)!.messages).join('\n')).not.toContain('Compacted summary secret body')
+  expect(texts(current(events)!.messages).join('\n')).not.toContain(
+    'The conversation history before this point was compacted'
+  )
+
+  const archive = confirmed(await root.archive())
+  expect(texts(archive.messages).join('\n')).not.toContain('Compacted summary secret body')
+  expect(texts(archive.messages).join('\n')).not.toContain('The conversation history before this point was compacted')
+
+  expect((await root.input.submit!(draft('Continue after compaction'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(texts(confirmed(await root.archive()).messages)).toContain('Post-compaction answer')
 })

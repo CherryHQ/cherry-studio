@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-10-28-skill-labels-and-grouped-selection.md
+2026-10-28-skill-labels-and-grouped-selection.md: 6cd01cb8c3ad47d124dfbdffcc1e68faecb616e0
+2026-10-28-skill-labels-and-grouped-selection.zh.md: eb8740ff4fa1a428191c2d64a941e291d6c31301

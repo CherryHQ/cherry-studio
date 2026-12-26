@@ -8,7 +8,7 @@ import { application } from '@application'
 import { QWEN3_TTS_BUNDLE_ID, VoiceModelSupport } from '@shared/ai/localVoice'
 
 import { mlxVoiceSupport } from '../../voicePlatform'
-import { createQwen3SpeechModel } from '../qwen3Tts'
+import { createQwen3SpeechModel, qwen3SpeechDefinition } from '../qwen3Tts'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -82,12 +82,19 @@ describe('Qwen3-TTS adapter', () => {
 
   it.each([
     { voice: 'missing', language: 'en-US' },
-    { voice: 'vivian', language: 'ar-SA' }
+    { voice: 'vivian', language: 'ar-SA' },
+    { voice: 'vivian', language: 'toString' },
+    { voice: 'vivian', language: 'valueOf' }
   ])('rejects unsupported selection %j', async (options) => {
     await expect(createQwen3SpeechModel(options).doGenerate({ text: 'Hello' })).rejects.toMatchObject({
       reason: 'invalid_request'
     })
+    expect(synthesize).not.toHaveBeenCalled()
     expect(await readdir(directory)).toEqual([])
+  })
+
+  it.each(['toString', 'valueOf'])('does not derive a default voice from inherited language %s', async (language) => {
+    await expect(qwen3SpeechDefinition.getDefaultVoice(language)).resolves.toBeNull()
   })
 
   it('offers the runtime only on supported Apple Silicon systems', () => {

@@ -14,6 +14,7 @@ import { application } from '@application'
 import { installBinaryAgent } from '../installBinary'
 
 const exec = promisify(execFile)
+const sha256 = (body: string | Buffer) => createHash('sha256').update(body).digest('hex')
 
 describe('system binary installation', () => {
   let root: string
@@ -26,6 +27,7 @@ describe('system binary installation', () => {
   })
   afterEach(async () => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     await fs.rm(root, { recursive: true, force: true })
   })
   const serve = (body: Buffer) =>
@@ -47,7 +49,7 @@ describe('system binary installation', () => {
         version: '1.0.0',
         archive: 'https://example.com/agent.zip',
         cmd: './bundle/agent',
-        sha256: createHash('sha256').update(body).digest('hex')
+        sha256: sha256(body)
       },
       new AbortController().signal
     )
@@ -63,15 +65,17 @@ describe('system binary installation', () => {
       cmd: './agent'
     }
     const signal = new AbortController().signal
-    serve(Buffer.from('#!/bin/sh\necho old\n'))
-    const entry = await installBinaryAgent('example-agent', recipe, signal)
+    const old = Buffer.from('#!/bin/sh\necho old\n')
+    serve(old)
+    const entry = await installBinaryAgent('example-agent', { ...recipe, sha256: sha256(old) }, signal)
     const original = await fs.readFile(entry, 'utf8')
-    serve(Buffer.from('#!/bin/sh\necho new\n'))
+    const updated = Buffer.from('#!/bin/sh\necho new\n')
+    serve(updated)
     await expect(
       installBinaryAgent('example-agent', { ...recipe, version: '2.0.0', sha256: '0'.repeat(64) }, signal, entry)
     ).rejects.toThrow('SHA-256')
     expect(await fs.readFile(entry, 'utf8')).toBe(original)
-    await installBinaryAgent('example-agent', { ...recipe, version: '2.0.0' }, signal, entry)
+    await installBinaryAgent('example-agent', { ...recipe, version: '2.0.0', sha256: sha256(updated) }, signal, entry)
     if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('new\n')
     expect(await fs.readdir(path.dirname(entry))).toEqual([path.basename(entry)])
   })
@@ -84,24 +88,39 @@ describe('system binary installation', () => {
       cmd: './agent'
     }
     const signal = new AbortController().signal
-    serve(Buffer.from('#!/bin/sh\necho v1\n'))
-    const entry = await installBinaryAgent('example-agent', recipe, signal)
+    const v1 = Buffer.from('#!/bin/sh\necho v1\n')
+    serve(v1)
+    const entry = await installBinaryAgent('example-agent', { ...recipe, sha256: sha256(v1) }, signal)
     const original = await fs.readFile(entry, 'utf8')
 
-    serve(Buffer.from('#!/bin/sh\nexit 1\n'))
+    const failing = Buffer.from('#!/bin/sh\nexit 1\n')
+    serve(failing)
     await expect(
-      installBinaryAgent('example-agent', { ...recipe, version: '2.0.0' }, signal, entry, async () => {
-        throw new Error('Installed executable failed verification (--version)')
-      })
+      installBinaryAgent(
+        'example-agent',
+        { ...recipe, version: '2.0.0', sha256: sha256(failing) },
+        signal,
+        entry,
+        async () => {
+          throw new Error('Installed executable failed verification (--version)')
+        }
+      )
     ).rejects.toThrow('--version')
     expect(await fs.readFile(entry, 'utf8')).toBe(original)
     if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('v1\n')
     expect(await fs.readdir(path.join(root, 'agents'))).toHaveLength(1)
 
-    serve(Buffer.from('#!/bin/sh\necho v2\n'))
-    await installBinaryAgent('example-agent', { ...recipe, version: '2.0.0' }, signal, entry, async (staged) => {
-      if (process.platform !== 'win32') await exec(staged)
-    })
+    const v2 = Buffer.from('#!/bin/sh\necho v2\n')
+    serve(v2)
+    await installBinaryAgent(
+      'example-agent',
+      { ...recipe, version: '2.0.0', sha256: sha256(v2) },
+      signal,
+      entry,
+      async (staged) => {
+        if (process.platform !== 'win32') await exec(staged)
+      }
+    )
     if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('v2\n')
   })
 
@@ -113,19 +132,27 @@ describe('system binary installation', () => {
       cmd: './agent'
     }
     const signal = new AbortController().signal
-    serve(Buffer.from('#!/bin/sh\nexit 1\n'))
+    const failing = Buffer.from('#!/bin/sh\nexit 1\n')
+    serve(failing)
     await expect(
-      installBinaryAgent('example-agent', recipe, signal, undefined, async () => {
+      installBinaryAgent('example-agent', { ...recipe, sha256: sha256(failing) }, signal, undefined, async () => {
         throw new Error('Installed executable failed verification (--version)')
       })
     ).rejects.toThrow('--version')
     expect(await fs.readdir(path.join(root, 'agents'))).toEqual([])
     await expect(fs.stat(path.join(root, 'bin'))).rejects.toMatchObject({ code: 'ENOENT' })
 
-    serve(Buffer.from('#!/bin/sh\necho ok\n'))
-    const entry = await installBinaryAgent('example-agent', recipe, signal, undefined, async (staged) => {
-      if (process.platform !== 'win32') await exec(staged)
-    })
+    const working = Buffer.from('#!/bin/sh\necho ok\n')
+    serve(working)
+    const entry = await installBinaryAgent(
+      'example-agent',
+      { ...recipe, sha256: sha256(working) },
+      signal,
+      undefined,
+      async (staged) => {
+        if (process.platform !== 'win32') await exec(staged)
+      }
+    )
     if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('ok\n')
   })
 
@@ -137,12 +164,19 @@ describe('system binary installation', () => {
       cmd: './agent'
     }
     const controller = new AbortController()
-    serve(Buffer.from('#!/bin/sh\necho ok\n'))
+    const body = Buffer.from('#!/bin/sh\necho ok\n')
+    serve(body)
 
     await expect(
-      installBinaryAgent('example-agent', recipe, controller.signal, undefined, async () => {
-        controller.abort(new Error('Installation cancelled'))
-      })
+      installBinaryAgent(
+        'example-agent',
+        { ...recipe, sha256: sha256(body) },
+        controller.signal,
+        undefined,
+        async () => {
+          controller.abort(new Error('Installation cancelled'))
+        }
+      )
     ).rejects.toThrow('Installation cancelled')
     expect(await fs.readdir(path.join(root, 'agents'))).toEqual([])
     await expect(fs.stat(path.join(root, 'bin'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -151,14 +185,16 @@ describe('system binary installation', () => {
   it('resolves registry Windows command separators to the extracted file', async () => {
     const zip = new JSZip()
     zip.file('dist-package/cursor-agent.cmd', Buffer.from('@echo ready'))
-    serve(await zip.generateAsync({ type: 'nodebuffer' }))
+    const body = await zip.generateAsync({ type: 'nodebuffer' })
+    serve(body)
     const entry = await installBinaryAgent(
       'example-agent',
       {
         manager: 'binary',
         version: '1.0.0',
         archive: 'https://example.com/windows.zip',
-        cmd: './dist-package\\cursor-agent.cmd'
+        cmd: './dist-package\\cursor-agent.cmd',
+        sha256: sha256(body)
       },
       new AbortController().signal
     )
@@ -172,14 +208,16 @@ describe('system binary installation', () => {
   it('extracts safe relative Windows backslash zip entries while still rejecting zip-slip', async () => {
     const validZip = new JSZip()
     validZip.file('junie\\junie.exe', Buffer.from('MZ-junie'))
-    serve(await validZip.generateAsync({ type: 'nodebuffer' }))
+    const body = await validZip.generateAsync({ type: 'nodebuffer' })
+    serve(body)
     const entry = await installBinaryAgent(
       'junie',
       {
         manager: 'binary',
         version: '4171.4.0',
         archive: 'https://example.com/junie.zip',
-        cmd: './junie/junie.exe'
+        cmd: './junie/junie.exe',
+        sha256: sha256(body)
       },
       new AbortController().signal
     )
@@ -190,7 +228,8 @@ describe('system binary installation', () => {
     for (const badEntry of ['..\\outside.exe', 'C:\\outside.exe', '\\\\server\\share\\outside.exe']) {
       const badZip = new JSZip()
       badZip.file(badEntry, Buffer.from('evil'))
-      serve(await badZip.generateAsync({ type: 'nodebuffer' }))
+      const badBody = await badZip.generateAsync({ type: 'nodebuffer' })
+      serve(badBody)
       await expect(
         installBinaryAgent(
           'bad-agent',
@@ -198,12 +237,29 @@ describe('system binary installation', () => {
             manager: 'binary',
             version: '1.0.0',
             archive: 'https://example.com/bad.zip',
-            cmd: './agent.exe'
+            cmd: './agent.exe',
+            sha256: sha256(badBody)
           },
           new AbortController().signal
         )
       ).rejects.toThrow(/escapes|Invalid archive path|Unsafe zip entry/)
     }
+  })
+
+  it('refuses a registry entry without sha256 before downloading or writing anything', async () => {
+    const chmod = vi.spyOn(fs, 'chmod')
+    serve(Buffer.from('#!/bin/sh\necho unverified\n'))
+    await expect(
+      installBinaryAgent(
+        'example-agent',
+        { manager: 'binary', version: '1.0.0', archive: 'https://example.com/agent', cmd: './agent' },
+        new AbortController().signal
+      )
+    ).rejects.toThrow('Agent registry entry has no SHA-256')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(chmod).not.toHaveBeenCalled()
+    await expect(fs.stat(path.join(root, 'agents'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.stat(path.join(root, 'bin'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('never publishes an executable for a checksum mismatch', async () => {
@@ -228,7 +284,8 @@ describe('system binary installation', () => {
     await fs.mkdir(path.join(root, 'bin'))
     const entry = path.join(root, 'bin', process.platform === 'win32' ? 'example-agent.cmd' : 'example-agent')
     await fs.writeFile(entry, 'existing command')
-    serve(Buffer.from('binary contents'))
+    const body = Buffer.from('binary contents')
+    serve(body)
     await expect(
       installBinaryAgent(
         'example-agent',
@@ -236,7 +293,8 @@ describe('system binary installation', () => {
           manager: 'binary',
           version: '1.0.0',
           archive: 'https://example.com/agent',
-          cmd: './agent'
+          cmd: './agent',
+          sha256: sha256(body)
         },
         new AbortController().signal
       )
@@ -252,14 +310,16 @@ describe('system binary installation', () => {
     await fs.chmod(path.join(source, 'agent'), 0o755)
     const archive = path.join(root, 'archive.tgz')
     await tar.c({ cwd: source, file: archive, gzip: true }, ['agent'])
-    serve(await fs.readFile(archive))
+    const body = await fs.readFile(archive)
+    serve(body)
     const entry = await installBinaryAgent(
       'example-agent',
       {
         manager: 'binary',
         version: '1.0.0',
         archive: 'https://example.com/agent.tar.gz',
-        cmd: './agent'
+        cmd: './agent',
+        sha256: sha256(body)
       },
       new AbortController().signal
     )
@@ -267,19 +327,19 @@ describe('system binary installation', () => {
   })
 
   it('extracts bzip2 tar distributions without requiring an external decompressor', async () => {
-    serve(
-      Buffer.from(
-        'QlpoOTFBWSZTWRaa+J0AAHHbgMrQaALfgAAIfuHeMAgIIAB1EImgGgAM0geo2oJKgGgAAAAH3Uo2hAx1CEUc1MKY4YECGga82b5q+7s7tiExQCBLEFu1fiQSzMUHj3wazlxHJ8ZpGmC5/bEdXFG5ikH4u5IpwoSAtNfE6A==',
-        'base64'
-      )
+    const body = Buffer.from(
+      'QlpoOTFBWSZTWRaa+J0AAHHbgMrQaALfgAAIfuHeMAgIIAB1EImgGgAM0geo2oJKgGgAAAAH3Uo2hAx1CEUc1MKY4YECGga82b5q+7s7tiExQCBLEFu1fiQSzMUHj3wazlxHJ8ZpGmC5/bEdXFG5ikH4u5IpwoSAtNfE6A==',
+      'base64'
     )
+    serve(body)
     const entry = await installBinaryAgent(
       'example-agent',
       {
         manager: 'binary',
         version: '1.0.0',
         archive: 'https://example.com/agent.tar.bz2',
-        cmd: './agent'
+        cmd: './agent',
+        sha256: sha256(body)
       },
       new AbortController().signal
     )
@@ -295,7 +355,8 @@ describe('system binary installation', () => {
       await fs.symlink('../../outside', path.join(source, 'escape'))
       const archive = path.join(root, 'unsafe.tgz')
       await tar.c({ cwd: source, file: archive, gzip: true }, ['escape'])
-      serve(await fs.readFile(archive))
+      const body = await fs.readFile(archive)
+      serve(body)
       await expect(
         installBinaryAgent(
           'example-agent',
@@ -303,7 +364,8 @@ describe('system binary installation', () => {
             manager: 'binary',
             version: '1.0.0',
             archive: 'https://example.com/agent.tar.gz',
-            cmd: './escape'
+            cmd: './escape',
+            sha256: sha256(body)
           },
           new AbortController().signal
         )
@@ -315,7 +377,8 @@ describe('system binary installation', () => {
   it.each(['../../outside', '..\\..\\outside', 'C:\\outside', '\\\\server\\share'])(
     'rejects registry executable paths outside the extracted bundle: %s',
     async (cmd) => {
-      serve(Buffer.from('binary contents'))
+      const body = Buffer.from('binary contents')
+      serve(body)
       await expect(
         installBinaryAgent(
           'example-agent',
@@ -323,7 +386,8 @@ describe('system binary installation', () => {
             manager: 'binary',
             version: '1.0.0',
             archive: 'https://example.com/agent',
-            cmd
+            cmd,
+            sha256: sha256(body)
           },
           new AbortController().signal
         )

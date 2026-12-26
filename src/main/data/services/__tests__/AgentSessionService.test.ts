@@ -17,6 +17,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -677,9 +678,9 @@ describe('AgentSessionService', () => {
       ).toMatchObject({
         session: { id: 'system-empty' },
         created: false,
-        deletedDuplicateSessionIds: ['system-empty-old']
+        deletedDuplicateSessionIds: []
       })
-      expect(() => agentSessionService.getById('system-empty-old')).toThrow()
+      expect(agentSessionService.getById('system-empty-old').id).toBe('system-empty-old')
     })
 
     it('preserves an empty task with a model override and creates a default task', async () => {
@@ -744,6 +745,17 @@ describe('AgentSessionService', () => {
         updatedAt: oldActivityAt
       })
 
+      await dbh.db.insert(agentSessionTable).values({
+        id: 'previous-latest-session',
+        agentId: 'agent-session-test',
+        name: 'Existing task',
+        workspaceId: userWorkspace.id,
+        orderKey: 'a1',
+        lastActivityAt: oldActivityAt + 1000,
+        updatedAt: oldActivityAt + 1000
+      })
+      expect(agentSessionService.getLatestActive()?.id).toBe('previous-latest-session')
+      notifyDataApiDataChangeMock.mockClear()
       const result = agentSessionService.reuseOrCreatePlaceholderWithImpact({
         agentId: 'agent-session-test',
         workspace: { type: 'user', workspaceId: userWorkspace.id }
@@ -753,23 +765,95 @@ describe('AgentSessionService', () => {
       expect(result.session.id).toBe('reuse-activity-session')
       expect(result.session.lastActivityAt).not.toBe(oldActivityAt)
       expect(new Date(result.session.lastActivityAt).getTime()).toBeGreaterThanOrEqual(Date.now() - 1000)
+      expect(agentSessionService.getLatestActive()?.id).toBe(result.session.id)
+      expect(notifyDataApiDataChangeMock.mock.calls.flat()).toEqual([
+        [
+          { endpoint: '/agent-sessions', kind: 'projection', entityIds: [result.session.id] },
+          { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [result.session.id] },
+          { endpoint: '/agent-sessions/:sessionId', entityIds: [result.session.id] },
+          { endpoint: '/agent-sessions/latest' }
+        ]
+      ])
     })
 
-    it('publishes pin membership after deleting a pinned system placeholder duplicate', async () => {
-      const retained = agentSessionService.create({
-        agentId: 'agent-session-test',
-        name: '',
-        workspace: { type: 'system' }
-      })
-      const duplicate = agentSessionService.create({
-        agentId: 'agent-session-test',
-        name: '',
-        workspace: { type: 'system' }
-      })
+    it('preserves pinned candidates and their workspaces when reusing another placeholder', async () => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const retained = agentSessionService.create({ ...target, name: '' })
+      const pinned = agentSessionService.create({ ...target, name: '' })
       await dbh.db.update(agentSessionTable).set({ updatedAt: 200 }).where(eq(agentSessionTable.id, retained.id))
-      await dbh.db.update(agentSessionTable).set({ updatedAt: 100 }).where(eq(agentSessionTable.id, duplicate.id))
-      pinService.pin({ entityType: 'session', entityId: duplicate.id })
-      notifyDataApiDataChangeMock.mockClear()
+      await dbh.db.update(agentSessionTable).set({ updatedAt: 100 }).where(eq(agentSessionTable.id, pinned.id))
+      pinService.pin({ entityType: 'session', entityId: pinned.id })
+
+      const result = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+
+      expect(result).toMatchObject({
+        session: { id: retained.id },
+        created: false,
+        deletedDuplicateSessionIds: [],
+        deliveryResults: []
+      })
+      expect(agentSessionService.getById(pinned.id).workspaceId).toBe(pinned.workspaceId)
+      expect(await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, pinned.id))).toHaveLength(1)
+      expect(agentWorkspaceService.getById(pinned.workspaceId, { includeSystem: true }).path).toBe(
+        pinned.workspace.path
+      )
+    })
+
+    it.each([100, 300])('preserves a paused schedule binding on a candidate updated at %s', async (updatedAt) => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const bound = agentSessionService.create({ ...target, name: '' })
+      const other = agentSessionService.create({ ...target, name: '' })
+      const task = createTaskSchedule()
+      bindTaskSession(bound.id, task.id)
+      jobScheduleService.setEnabled(task.id, false)
+      await dbh.db.update(agentSessionTable).set({ updatedAt }).where(eq(agentSessionTable.id, bound.id))
+      await dbh.db.update(agentSessionTable).set({ updatedAt: 200 }).where(eq(agentSessionTable.id, other.id))
+
+      const result = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+
+      expect(result).toMatchObject({
+        session: { id: updatedAt > 200 ? bound.id : other.id },
+        created: false,
+        deletedDuplicateSessionIds: [],
+        deliveryResults: []
+      })
+      expect(dbh.db.select().from(agentTaskConversationTable).all()).toMatchObject([
+        { taskId: task.id, sessionId: bound.id, isBound: true }
+      ])
+      expect(jobScheduleService.getById(task.id)).toMatchObject({ enabled: false })
+      for (const session of [bound, other]) {
+        expect(agentSessionService.getById(session.id).workspaceId).toBe(session.workspaceId)
+        expect(agentWorkspaceService.getById(session.workspaceId, { includeSystem: true }).path).toBe(
+          session.workspace.path
+        )
+      }
+    })
+
+    it('keeps the newer active empty system placeholder when an older completed one is restored', async () => {
+      const olderCompleted = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: '',
+        workspace: { type: 'system' }
+      })
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: 100, updatedAt: 100 })
+        .where(eq(agentSessionTable.id, olderCompleted.id))
+
+      const completed = agentSessionService.update(olderCompleted.id, { completed: true })
+
+      const newerActive = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: '',
+        workspace: { type: 'system' }
+      })
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: 300, updatedAt: 300 })
+        .where(eq(agentSessionTable.id, newerActive.id))
+
+      const restored = agentSessionService.update(olderCompleted.id, { completed: false })
+      pinService.pin({ entityType: 'session', entityId: olderCompleted.id })
 
       const result = agentSessionService.reuseOrCreatePlaceholderWithImpact({
         agentId: 'agent-session-test',
@@ -777,20 +861,18 @@ describe('AgentSessionService', () => {
       })
 
       expect(result).toMatchObject({
-        session: { id: retained.id },
+        session: { id: newerActive.id },
         created: false,
-        deletedDuplicateSessionIds: [duplicate.id]
+        deletedDuplicateSessionIds: []
       })
-      expect(await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, duplicate.id))).toHaveLength(0)
-      expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(1, [
-        { endpoint: '/agent-sessions', kind: 'membership', entityIds: [duplicate.id] },
-        { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [duplicate.id] },
-        { endpoint: '/agent-sessions/:sessionId', entityIds: [duplicate.id] },
-        { endpoint: '/agent-sessions/latest' },
-        { endpoint: '/agent-workspaces', kind: 'membership' }
-      ])
-      expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [{ endpoint: '/pins', kind: 'membership' }])
-      expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(2)
+      expect(agentSessionService.getById(newerActive.id).id).toBe(newerActive.id)
+      expect(agentSessionService.getById(olderCompleted.id)).toMatchObject({
+        completedAt: null,
+        workspaceId: olderCompleted.workspaceId
+      })
+      expect(completed.updatedAt).toBe(new Date(100).toISOString())
+      expect(restored.completedAt).toBeNull()
+      expect(restored.updatedAt).toBe(new Date(100).toISOString())
     })
   })
 
@@ -1761,6 +1843,77 @@ describe('AgentSessionService', () => {
     expect(agentSessionService.getById(session.id).agentId).toBe('agent-session-test')
   })
 
+  it('deactivates active channel bindings and emits channel read-model notifications on reassignment', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-channel-target',
+      type: 'claude-code',
+      name: 'Target Agent',
+      instructions: '',
+      orderKey: 'z0'
+    })
+    const channel = agentChannelService.createChannel({
+      type: 'feishu',
+      name: 'Feishu',
+      agentId: 'agent-session-test',
+      workspace: { type: 'system' },
+      config: {
+        app_id: 'app',
+        app_secret: 'secret',
+        encrypt_key: '',
+        verification_token: '',
+        domain: 'feishu'
+      }
+    })
+    const session = await createSession('Channel bound session')
+    dbh.db.transaction((tx) => {
+      agentChannelService.activateSessionTx(tx, {
+        channelId: channel.id,
+        conversationId: 'dm-bob',
+        sessionId: session.id
+      })
+    })
+    expect(agentChannelService.findBySessionId(session.id)?.id).toBe(channel.id)
+    notifyDataApiDataChangeMock.mockClear()
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-channel-target' })
+    expect(updated.agentId).toBe('agent-channel-target')
+    expect(agentChannelService.getActiveSessionId(channel.id, 'dm-bob')).toBeNull()
+    expect(agentChannelService.findBySessionId(session.id)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ endpoint: '/agent-channels', entityIds: [channel.id] }),
+        expect.objectContaining({
+          endpoint: '/agent-channels/:channelId',
+          routeParams: { channelId: channel.id },
+          entityIds: [channel.id]
+        })
+      ])
+    )
+  })
+
+  it('rejects standalone reassignment of child archive sessions while allowing parent cascade updates', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-child-target',
+      type: 'claude-code',
+      name: 'Child Target',
+      instructions: '',
+      orderKey: 'z0'
+    })
+    const parent = await createSession('Parent session')
+    const childId = dbh.db.transaction((tx) =>
+      agentSessionService.createChildArchiveTx(tx, parent.id, 'Owned child archive')
+    )
+
+    expect(captureError(() => agentSessionService.update(childId, { agentId: 'agent-child-target' }))).toMatchObject({
+      code: ErrorCode.INVALID_OPERATION
+    })
+    expect(agentSessionService.getById(childId).agentId).toBe('agent-session-test')
+
+    agentSessionService.update(parent.id, { agentId: 'agent-child-target' })
+    expect(agentSessionService.getById(parent.id).agentId).toBe('agent-child-target')
+    expect(agentSessionService.getById(childId).agentId).toBe('agent-child-target')
+  })
+
   it('keeps a binding and emits nothing when an outer transaction rolls back session deletion', async () => {
     const task = createTaskSchedule()
     const session = await createSession('Rollback bound task')
@@ -2529,6 +2682,60 @@ describe('AgentSessionService', () => {
       agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
       expect(agentSessionService.getById(sessionA.id).groupId).toBe(SESSION_GROUP_A)
     })
+  })
+
+  it('persists explicit completion without bumping lastActivityAt, auto-reopens on activity, and skips completed placeholders', async () => {
+    const workspace = await createWorkspace('status-completion')
+    const session = await createSession('Task to complete', workspace.id)
+    const initialActivityAt = session.lastActivityAt
+    expect(session.completedAt).toBeNull()
+
+    const completed = agentSessionService.update(session.id, { completed: true })
+    expect(completed.completedAt).toBeTypeOf('string')
+    expect(completed.lastActivityAt).toBe(initialActivityAt)
+
+    const reopenedByUser = agentSessionService.update(session.id, { completed: false })
+    expect(reopenedByUser.completedAt).toBeNull()
+    expect(reopenedByUser.lastActivityAt).toBe(initialActivityAt)
+
+    const completedBeforeActivity = agentSessionService.update(session.id, { completed: true })
+    const completedAtMs = Date.parse(completedBeforeActivity.completedAt!)
+    const earlierActivityMs = Date.parse(initialActivityAt) - 1_000
+    dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, session.id, earlierActivityMs))
+    expect(agentSessionService.getById(session.id).completedAt).toBe(completedBeforeActivity.completedAt)
+    expect(agentSessionService.getById(session.id).lastActivityAt).toBe(initialActivityAt)
+
+    // Delayed activity between lastActivityAt and completedAt advances lastActivityAt without reopening.
+    const delayedActivityMs = completedAtMs + 10_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ completedAt: delayedActivityMs + 10_000 })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+    const pinnedCompletedAt = new Date(delayedActivityMs + 10_000).toISOString()
+    dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, session.id, delayedActivityMs))
+    expect(agentSessionService.getById(session.id).completedAt).toBe(pinnedCompletedAt)
+    expect(agentSessionService.getById(session.id).lastActivityAt).toBe(new Date(delayedActivityMs).toISOString())
+
+    const nextActivityMs = delayedActivityMs + 20_000
+    dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, session.id, nextActivityMs))
+    expect(agentSessionService.getById(session.id).completedAt).toBeNull()
+    expect(agentSessionService.getById(session.id).lastActivityAt).toBe(new Date(nextActivityMs).toISOString())
+
+    const emptyCompleted = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: '',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    agentSessionService.update(emptyCompleted.id, { completed: true })
+
+    const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'agent-session-test',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    expect(reused.created).toBe(true)
+    expect(reused.session.id).not.toBe(emptyCompleted.id)
+    expect(agentSessionService.getById(emptyCompleted.id).completedAt).toBeTypeOf('string')
   })
 })
 

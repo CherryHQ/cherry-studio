@@ -1,62 +1,47 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import i18next from 'i18next'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { toast } from '@renderer/services/toast'
 import type { InstalledSkill } from '@shared/data/types/agent'
 
 const mocks = vi.hoisted(() => ({
-  enableSkill: vi.fn(),
-  ipcRequest: vi.fn(),
-  openRoute: vi.fn(),
-  toastError: vi.fn()
+  enablePlugin: vi.fn(),
+  getPlugin: vi.fn(),
+  setEnabled: vi.fn(),
+  createSession: vi.fn(),
+  openRoute: vi.fn()
 }))
 
-vi.mock('@renderer/data/hooks/useDataApi', () => ({
-  useMutation: () => ({ trigger: mocks.enableSkill })
+vi.unmock('@data/hooks/useDataApi')
+vi.unmock('@cherrystudio/ui')
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, input: unknown) => {
+      if (route === 'plugin.get') return mocks.getPlugin(input)
+      if (route === 'plugin.set_enabled') return mocks.setEnabled(input)
+      if (route === 'ai.agent.skill_session.create') return mocks.createSession(input)
+      throw new Error(`Unexpected IPC route: ${route}`)
+    }
+  }
 }))
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.ipcRequest } }))
 vi.mock('@renderer/services/mainWindowNavigation', () => ({ openRoute: mocks.openRoute }))
-vi.mock('@renderer/services/toast', () => ({ toast: { error: mocks.toastError } }))
-vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ error: vi.fn() }) } }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
-}))
-vi.mock('@cherrystudio/ui', () => ({
-  ConfirmDialog: ({
-    cancelText,
-    confirmText,
-    onConfirm,
-    onOpenChange,
-    open
-  }: {
-    cancelText: ReactNode
-    confirmText: ReactNode
-    onConfirm: () => Promise<void>
-    onOpenChange: (open: boolean) => void
-    open: boolean
-  }) =>
-    open ? (
-      <div role="dialog">
-        <button type="button" onClick={() => onOpenChange(false)}>
-          {cancelText}
-        </button>
-        <button type="button" onClick={() => void onConfirm()}>
-          {confirmText}
-        </button>
-      </div>
-    ) : null
+vi.mock('@renderer/services/plugins/uiPluginRegistry', () => ({
+  uiPluginRegistry: { enablePlugin: mocks.enablePlugin }
 }))
 
 import { SkillLauncherProvider, useSkillLauncher } from '../useSkillLauncher'
 
-function createSkill(isGlobalEnabled: boolean): InstalledSkill {
+function createSkill(isGlobalEnabled: boolean, sourcePluginId?: string): InstalledSkill {
   return {
     id: 'skill-1',
     name: 'Writer',
     description: null,
     folderName: 'writer',
-    source: 'local',
+    source: sourcePluginId ? 'plugin' : 'local',
+    sourcePluginId,
     sourceUrl: null,
     namespace: null,
     author: null,
@@ -71,85 +56,169 @@ function createSkill(isGlobalEnabled: boolean): InstalledSkill {
   }
 }
 
+const disabledPlugin = {
+  id: 'writing-tools',
+  display: { displayName: 'Writing Tools' },
+  installState: 'installed-disabled',
+  manifestSource: 'plugin.json',
+  skills: [{ installedSkillId: 'skill-1' }]
+}
+
 function LauncherProbe({ skill }: { skill: InstalledSkill }) {
   const launchSkill = useSkillLauncher()
   return (
     <button type="button" onClick={() => void launchSkill(skill)}>
-      Launch
+      Try now
     </button>
   )
 }
 
-function renderLauncher(skill: InstalledSkill) {
-  return render(
+async function launch(skill: InstalledSkill) {
+  const user = userEvent.setup()
+  render(
     <SkillLauncherProvider>
       <LauncherProbe skill={skill} />
     </SkillLauncherProvider>
   )
+  await user.click(screen.getByRole('button', { name: 'Try now' }))
+  return user
 }
 
-describe('useSkillLauncher', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mocks.enableSkill.mockImplementation(async () => createSkill(true))
-    mocks.ipcRequest.mockResolvedValue({ sessionId: 'session-1' })
-  })
-
-  it('creates one prepared Skill session and opens the Agent route for an enabled Skill', async () => {
-    const user = userEvent.setup()
-    renderLauncher(createSkill(true))
-
-    await user.click(screen.getByRole('button', { name: 'Launch' }))
-
-    await waitFor(() =>
-      expect(mocks.ipcRequest).toHaveBeenCalledExactlyOnceWith('ai.agent.skill_session.create', {
-        skillId: 'skill-1'
-      })
-    )
+async function expectSessionOpened() {
+  await waitFor(() =>
     expect(mocks.openRoute).toHaveBeenCalledExactlyOnceWith('/app/agents', {
       intent: 'skill',
       sessionId: 'session-1',
       skillId: 'skill-1'
     })
+  )
+  expect(mocks.createSession).toHaveBeenCalledExactlyOnceWith({ skillId: 'skill-1' })
+}
+
+describe('useSkillLauncher', () => {
+  beforeAll(async () => {
+    await i18next.changeLanguage('en-US')
   })
 
-  it('does not enable or create a session when the disabled-Skill confirmation is cancelled', async () => {
-    const user = userEvent.setup()
-    renderLauncher(createSkill(false))
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDataApiService.patch.mockResolvedValue(createSkill(true))
+    mocks.getPlugin.mockReset().mockResolvedValue(disabledPlugin)
+    mocks.setEnabled.mockReset().mockResolvedValue({ id: disabledPlugin.id, installState: 'installed-enabled' })
+    mocks.createSession.mockResolvedValue({ sessionId: 'session-1' })
+  })
 
-    await user.click(screen.getByRole('button', { name: 'Launch' }))
-    await user.click(screen.getByRole('button', { name: 'common.cancel' }))
+  it('creates one prepared Skill session and opens the Agent route for an enabled Skill', async () => {
+    await launch(createSkill(true))
+    await expectSessionOpened()
+    expect(mockDataApiService.patch).not.toHaveBeenCalled()
+  })
 
-    expect(mocks.enableSkill).not.toHaveBeenCalled()
-    expect(mocks.ipcRequest).not.toHaveBeenCalled()
+  it('names the disabled plugin and waits for it before enabling a separately disabled Skill and opening a session', async () => {
+    const skill = createSkill(false, disabledPlugin.id)
+    mockDataApiService.get.mockResolvedValue(skill)
+    const user = await launch(skill)
+    const confirm = await screen.findByRole('button', { name: 'Enable and try' })
+    const enabled = Promise.withResolvers<{ installState: string }>()
+    mocks.setEnabled.mockReturnValueOnce(enabled.promise)
+    expect(screen.getByRole('dialog')).toHaveTextContent(disabledPlugin.display.displayName)
+    expect(screen.getByRole('dialog')).toHaveTextContent(skill.name)
+    await user.click(confirm)
+    expect(mocks.setEnabled).toHaveBeenCalledExactlyOnceWith({ pluginId: disabledPlugin.id, enabled: true })
+    expect(mockDataApiService.patch).not.toHaveBeenCalled()
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    await act(async () => enabled.resolve({ installState: 'installed-enabled' }))
+
+    await expectSessionOpened()
+    expect(mocks.enablePlugin).toHaveBeenCalledWith(disabledPlugin.id)
+    expect(mockDataApiService.patch).toHaveBeenCalledWith('/skills/skill-1', { body: { isGlobalEnabled: true } })
+    expect(mockDataApiService.patch).toHaveBeenCalledBefore(mocks.createSession)
+  })
+
+  it('does not rewrite an already enabled component when the parent alone was disabled', async () => {
+    mockDataApiService.get.mockResolvedValue(createSkill(true, disabledPlugin.id))
+    const user = await launch(createSkill(false, disabledPlugin.id))
+    await user.click(await screen.findByRole('button', { name: 'Enable and try' }))
+
+    await expectSessionOpened()
+    expect(mocks.setEnabled).toHaveBeenCalledWith({ pluginId: disabledPlugin.id, enabled: true })
+    expect(mockDataApiService.patch).not.toHaveBeenCalled()
+  })
+
+  it('does not enable the plugin or Skill or create a session on cancel', async () => {
+    const user = await launch(createSkill(false, disabledPlugin.id))
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+
+    expect(mocks.setEnabled).not.toHaveBeenCalled()
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.enablePlugin).not.toHaveBeenCalled()
+    expect(mockDataApiService.patch).not.toHaveBeenCalled()
+    expect(mocks.openRoute).not.toHaveBeenCalled()
+  })
+
+  it('ignores a slow plugin lookup after a newer confirmation has been cancelled', async () => {
+    const first = Promise.withResolvers<typeof disabledPlugin>()
+    mocks.getPlugin.mockReturnValueOnce(first.promise)
+    const user = await launch(createSkill(false, disabledPlugin.id))
+    await user.click(screen.getByRole('button', { name: 'Try now' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await act(async () => first.resolve(disabledPlugin))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('reports a failed plugin enable without activating its UI, changing the Skill or creating a session', async () => {
+    const user = await launch(createSkill(false, disabledPlugin.id))
+    const confirm = await screen.findByRole('button', { name: 'Enable and try' })
+    mocks.setEnabled.mockRejectedValueOnce(new Error('enable failed'))
+    await user.click(confirm)
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(mocks.enablePlugin).not.toHaveBeenCalled()
+    expect(mockDataApiService.patch).not.toHaveBeenCalled()
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.openRoute).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Try now' })).toBeEnabled()
+  })
+
+  it.each([
+    ['bundled Skill', disabledPlugin.id, 'plugin.json'],
+    ['standalone wrapper Skill', 'skill-local-writer-1a2b3c4d', 'SKILL.md']
+  ])('only enables the %s when its plugin is already enabled', async (_, id, manifestSource) => {
+    mocks.getPlugin.mockResolvedValueOnce({ ...disabledPlugin, id, manifestSource, installState: 'installed-enabled' })
+    const user = await launch(createSkill(false, id))
+    const confirm = await screen.findByRole('button', { name: 'Enable and try' })
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(disabledPlugin.display.displayName)
+    await user.click(confirm)
+
+    await expectSessionOpened()
+    expect(mockDataApiService.patch).toHaveBeenCalledWith('/skills/skill-1', { body: { isGlobalEnabled: true } })
+    expect(mocks.setEnabled).not.toHaveBeenCalled()
   })
 
   it('enables a disabled Skill before creating its prepared session', async () => {
-    const user = userEvent.setup()
-    renderLauncher(createSkill(false))
+    const user = await launch(createSkill(false))
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Enable and try' }))
 
-    await user.click(screen.getByRole('button', { name: 'Launch' }))
-    expect(mocks.ipcRequest).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'settings.skills.enableToTry.confirm' }))
-
-    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledOnce())
-    expect(mocks.enableSkill).toHaveBeenCalledExactlyOnceWith({
-      params: { skillId: 'skill-1' },
+    await expectSessionOpened()
+    expect(mockDataApiService.patch).toHaveBeenCalledExactlyOnceWith('/skills/skill-1', {
       body: { isGlobalEnabled: true }
     })
-    expect(mocks.enableSkill.mock.invocationCallOrder[0]).toBeLessThan(mocks.ipcRequest.mock.invocationCallOrder[0])
+    expect(mockDataApiService.patch).toHaveBeenCalledBefore(mocks.createSession)
   })
 
-  it('does not create an empty session when enabling the Skill fails', async () => {
-    const user = userEvent.setup()
-    mocks.enableSkill.mockRejectedValueOnce(new Error('enable failed'))
-    renderLauncher(createSkill(false))
+  it.each(['fails', 'returns a still-disabled Skill'])(
+    'does not create an empty session when the Skill update %s',
+    async (failure) => {
+      if (failure === 'fails') mockDataApiService.patch.mockRejectedValueOnce(new Error('enable failed'))
+      else mockDataApiService.patch.mockResolvedValueOnce(createSkill(false))
+      const user = await launch(createSkill(false))
+      await user.click(screen.getByRole('button', { name: 'Enable and try' }))
 
-    await user.click(screen.getByRole('button', { name: 'Launch' }))
-    await user.click(screen.getByRole('button', { name: 'settings.skills.enableToTry.confirm' }))
-
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('settings.skills.launchFailed'))
-    expect(mocks.ipcRequest).not.toHaveBeenCalled()
-    expect(mocks.openRoute).not.toHaveBeenCalled()
-  })
+      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+      expect(mocks.createSession).not.toHaveBeenCalled()
+      expect(mocks.openRoute).not.toHaveBeenCalled()
+    }
+  )
 })

@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { createContext, type ReactNode, useMemo } from 'react'
+import { createContext, type ReactNode, use, useCallback, useMemo } from 'react'
 
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -8,9 +8,44 @@ import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
+import { SubagentStatusContext } from './SubagentStatusContext'
 
 const empty = new Set<string>()
 export const BackgroundShellContext = createContext<ReadonlySet<string>>(empty)
+
+export function getShellToolCallId(part: CherryMessagePart): string | undefined {
+  if (!isToolUIPart(part)) return undefined
+  const canonical = readCachedCherryCallMeta(part)?.canonicalTool
+  const isShell = canonical ? canonical.kind === 'shell' : part.type === 'tool-Bash'
+  return isShell ? part.toolCallId : undefined
+}
+
+/**
+ * A shell tool call is background work while its task is in the runtime snapshot or while its
+ * projected transcript carries a task lifecycle event. Both stay out of foreground progress.
+ */
+export function useBackgroundShellChecker(): (toolCallId: string | undefined) => boolean {
+  const shells = use(BackgroundShellContext)
+  const lookupTaskStatus = use(SubagentStatusContext)
+  return useCallback(
+    (toolCallId) => {
+      if (!toolCallId) return false
+      return shells.has(toolCallId) || lookupTaskStatus(toolCallId) !== undefined
+    },
+    [shells, lookupTaskStatus]
+  )
+}
+
+export function useBackgroundShellPartMatcher(): (part: CherryMessagePart) => boolean {
+  const isBackground = useBackgroundShellChecker()
+  return useCallback(
+    (part) => {
+      const toolCallId = getShellToolCallId(part)
+      return !!toolCallId && isBackground(toolCallId)
+    },
+    [isBackground]
+  )
+}
 
 export function BackgroundShellProvider({
   sessionId,

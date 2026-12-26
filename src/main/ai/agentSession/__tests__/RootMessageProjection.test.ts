@@ -1781,6 +1781,49 @@ it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate af
   })
 })
 
+it.each([{}, { status: 'bogus' }])(
+  'preserves the live TodoWrite plan through a no-op update %j and reopen',
+  (fields) => {
+    const f = fixture()
+    const first = f.reply()
+    const todo = { content: 'Review deployment checklist', status: 'pending' }
+    const write = {
+      type: 'dynamic-tool',
+      toolName: 'TodoWrite',
+      toolCallId: 'write',
+      state: 'output-available',
+      input: { todos: [todo] },
+      output: 'ok'
+    } as const
+    f.projection.accept(f.update([{ id: 'previous', role: 'assistant', parts: [write] }]), first)
+    f.save(first)
+    const second = f.reply()
+    const pending = {
+      type: 'dynamic-tool',
+      toolName: 'TaskUpdate',
+      toolCallId: 'update',
+      state: 'input-available',
+      input: { taskId: '91', ...fields }
+    } as const
+    f.projection.accept(f.update([{ id: 'current', role: 'assistant', parts: [pending] }]), second)
+    const plans = () => f.projection.parts(second)?.filter((part) => part.type === 'data-agent-plan')
+    expect(plans()).toEqual([])
+    f.projection.changePart({
+      type: 'message.tool-output',
+      part: 0,
+      ref: { session: { backendId: runtimeId('test'), id: runtimeId('thread') }, id: runtimeId('current') },
+      tool: { ...pending, state: 'output-available', output: { success: true } }
+    })
+    expect(plans()).toEqual([])
+    f.save(second)
+    const reopened = f.reopen()
+    expect(reopened.parts(first)?.filter((part) => part.type === 'data-agent-plan')).toMatchObject([
+      { data: { entries: [todo] } }
+    ])
+    expect(reopened.parts(second)?.filter((part) => part.type === 'data-agent-plan')).toEqual([])
+  }
+)
+
 it.each(['live', 'interrupted'])('rolls back an optimistic TodoWrite on %s failure through save and reopen', (mode) => {
   const f = fixture()
   const first = f.reply()
@@ -1947,6 +1990,70 @@ it.each(['paused', 'error'] as const)('preserves a deferred TaskList when Read e
   f.expectDeferred()
   f.save(f.replyId)
   expect(f.reopen().parts(f.replyId)).toContainEqual(listPlan)
+})
+
+it('streams tool input without rereading the stored reply', () => {
+  const f = deferredListFixture()
+  using reads = vi.spyOn(messages, 'getStoredMessageParts')
+  const command = 'x'.repeat(100)
+  for (let length = 1; length <= command.length; length += 1) {
+    f.putTodo({
+      type: 'dynamic-tool',
+      toolName: 'Bash',
+      toolCallId: 'bash',
+      state: 'input-streaming',
+      input: { command: command.slice(0, length) }
+    })
+  }
+  expect(reads).not.toHaveBeenCalled()
+  expect(f.projection.parts(f.replyId)).toContainEqual(expect.objectContaining({ input: { command } }))
+  expect(f.projection.parts(f.replyId)).toContainEqual(listPlan)
+})
+
+it('applies a late task result from an earlier reply once the next tool input completes', () => {
+  const f = fixture()
+  const ref = (id: string) => ({
+    session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+    id: runtimeId<'item'>(id)
+  })
+  const create = {
+    type: 'dynamic-tool',
+    toolName: 'TaskCreate',
+    toolCallId: 'create',
+    input: { subject: 'Build plan' }
+  } as const
+  f.projection.accept(
+    f.update([{ id: 'earlier', role: 'assistant', parts: [{ ...create, state: 'input-streaming' }] }]),
+    f.reply()
+  )
+  const later = f.reply()
+  const update = {
+    type: 'dynamic-tool',
+    toolName: 'TaskUpdate',
+    toolCallId: 'update',
+    state: 'output-available',
+    input: { taskId: '1', status: 'completed' },
+    output: { success: true }
+  } as const
+  f.projection.accept(f.update([{ id: 'later', role: 'assistant', parts: [update] }]), later)
+  const plan = (content: string) => ({ ...listPlan, data: { entries: [{ id: '1', content, status: 'completed' }] } })
+  expect(f.projection.parts(later)).toContainEqual(plan('1'))
+
+  f.projection.changePart({
+    type: 'message.tool-output',
+    ref: ref('earlier'),
+    part: 0,
+    tool: { ...create, state: 'output-available', output: { task: { id: '1', subject: 'Build plan' } } }
+  })
+  const putRead = (state: 'input-streaming' | 'input-available') =>
+    f.projection.changePart({
+      type: 'message.parts',
+      ref: ref('later'),
+      changes: [{ type: 'put', part: 1, value: { ...readTool, state } }]
+    })
+  putRead('input-streaming')
+  putRead('input-available')
+  expect(f.projection.parts(later)).toContainEqual(expect.objectContaining(plan('Build plan')))
 })
 
 it('replays deferred task titles and siblings for a later reply after reopen', () => {

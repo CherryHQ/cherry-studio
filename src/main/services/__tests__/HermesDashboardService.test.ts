@@ -84,6 +84,7 @@ describe('HermesDashboardService', () => {
     mocks.appGet.mockImplementation((name: string) => {
       if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -182,6 +183,7 @@ describe('HermesDashboardService', () => {
     mocks.appGet.mockImplementation((name: string) => {
       if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return {
         getToolSnapshots: vi.fn(async () => ({
           hermes: { availability: { source: 'mise', path: '/managed/bin/hermes' } }
@@ -236,10 +238,35 @@ describe('HermesDashboardService', () => {
     await expect(new HermesDashboardService().start()).resolves.toMatchObject({ success: true })
   })
 
+  it('fails startup without spawning when the agent installation is being updated', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
+      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') {
+        return {
+          acquirePresetLaunchLease: () => {
+            throw new Error('Local agent is being updated')
+          }
+        }
+      }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const service = new HermesDashboardService()
+
+    await expect(service.start()).resolves.toEqual({
+      success: false,
+      reason: 'startup_failed',
+      message: 'Local agent is being updated'
+    })
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(service.getStatus()).toEqual({ status: 'error' })
+  })
+
   it('reports a missing Hermes binary without spawning a process', async () => {
     mocks.appGet.mockImplementation((name: string) => {
       if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return {
         getToolSnapshots: vi.fn(async () => ({ hermes: { availability: { source: 'none' } } }))
       }
@@ -304,6 +331,7 @@ describe('HermesDashboardService', () => {
     mocks.appGet.mockImplementation((name: string) => {
       if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return { getToolSnapshots }
     })
     const service = new HermesDashboardService()

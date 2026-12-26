@@ -40,7 +40,7 @@ describe('narrowKnowledgeJobInput', () => {
     })
   })
 
-  it('accepts subtree job snapshots', () => {
+  it('accepts subtree job snapshots and preserves reindex force flags', () => {
     expect(
       narrowKnowledgeJobInput({ type: 'knowledge.reindex-subtree', input: { baseId: 'kb-1', rootItemIds: ['dir-1'] } })
     ).toEqual({
@@ -48,6 +48,32 @@ describe('narrowKnowledgeJobInput', () => {
       input: {
         baseId: 'kb-1',
         rootItemIds: ['dir-1']
+      }
+    })
+    expect(
+      narrowKnowledgeJobInput({
+        type: 'knowledge.reindex-subtree',
+        input: { baseId: 'kb-1', rootItemIds: ['file-1'], force: true }
+      })
+    ).toEqual({
+      type: 'knowledge.reindex-subtree',
+      input: {
+        baseId: 'kb-1',
+        rootItemIds: ['file-1'],
+        force: true
+      }
+    })
+    expect(
+      narrowKnowledgeJobInput({
+        type: 'knowledge.reindex-subtree',
+        input: { baseId: 'kb-1', rootItemIds: ['file-1'], force: false }
+      })
+    ).toEqual({
+      type: 'knowledge.reindex-subtree',
+      input: {
+        baseId: 'kb-1',
+        rootItemIds: ['file-1'],
+        force: false
       }
     })
   })
@@ -96,6 +122,12 @@ describe('narrowKnowledgeJobInput', () => {
     expect(narrowKnowledgeJobInput({ type: 'other.job', input: { baseId: 'kb-1', itemId: 'note-1' } })).toBeNull()
     expect(
       narrowKnowledgeJobInput({ type: 'knowledge.reindex-subtree', input: { baseId: 'kb-1', rootItemIds: [1] } })
+    ).toBeNull()
+    expect(
+      narrowKnowledgeJobInput({
+        type: 'knowledge.reindex-subtree',
+        input: { baseId: 'kb-1', rootItemIds: ['file-1'], force: 'yes' }
+      })
     ).toBeNull()
     expect(narrowKnowledgeJobInput({ type: 'knowledge.prepare-root', input: null })).toBeNull()
   })

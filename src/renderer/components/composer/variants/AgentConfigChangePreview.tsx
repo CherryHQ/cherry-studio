@@ -29,7 +29,13 @@ export function AgentConfigChangePreview({
       <div data-testid="agent-config-change-preview">
         <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
           {failed || data ? (
-            t('agent.toolPermission.agent_config.error')
+            data?.unknownSkillIds ? (
+              <span className="min-w-0 break-words">
+                {t('agent.toolPermission.agent_config.unknown_skills', { ids: data.unknownSkillIds.join(', ') })}
+              </span>
+            ) : (
+              t('agent.toolPermission.agent_config.error')
+            )
           ) : (
             <>
               <Loader2 aria-hidden="true" className="size-3 animate-spin" />

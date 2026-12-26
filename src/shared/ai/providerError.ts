@@ -4,7 +4,8 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
-import { redactSecretText } from '../utils/redaction'
+import { redactSecretText, redactSecretTokens } from '../utils/redaction'
+import { clampSurrogateBoundary } from '../utils/text'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -25,6 +26,17 @@ const UNPROCESSABLE_RESPONSE_MESSAGE =
 
 export const PROXY_413_ERROR_MESSAGE =
   'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+
+/**
+ * Cloud gateways declare quota exhaustion in `Cherry-Error-Code` even when the body stays neutral.
+ * Response headers are dropped before the renderer sees the error, so every reader must ask here.
+ */
+export function hasQuotaExhaustedErrorCodeHeader(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object') return false
+  return Object.entries(headers as Record<string, unknown>).some(
+    ([name, code]) => name.toLowerCase() === 'cherry-error-code' && code === 'QUOTA_EXHAUSTED'
+  )
+}
 
 interface ProviderErrorSource {
   message?: unknown
@@ -274,7 +286,9 @@ export function getSafeProviderErrorMessage(source: ProviderErrorSource): string
     payloadText(source.data) ||
     payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
     providerPayloadText(source.message)
-  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
+  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+    ? `${text.slice(0, clampSurrogateBoundary(text, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
+    : text
 }
 
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
@@ -299,6 +313,86 @@ export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>):
   if (typeof source.isRetryable === 'boolean') discriminants.isRetryable = source.isRetryable
 
   return discriminants
+}
+
+export interface ValidationPayloadProviderError {
+  message: string
+  category: ErrorCategory
+  type?: string
+  code?: string | number
+  status?: number
+}
+
+/**
+ * Unwrap an explicit provider `{ error: { message } }` object carried on an AI SDK
+ * `TypeValidationError` (for example, an Anthropic-compatible SSE error frame missing a
+ * top-level `type: "error"` discriminator). Non-error payloads return `undefined` so
+ * arbitrary model output stays redacted behind `INVALID_STRUCTURE_MESSAGE`.
+ */
+export function extractProviderErrorFromValidationValue(value: unknown): ValidationPayloadProviderError | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const payload = value as Record<string, unknown>
+  const errorValue = payload.error
+  const isNestedError = errorValue !== null && typeof errorValue === 'object' && !Array.isArray(errorValue)
+  // Also unwrap flat provider error envelopes (`{ code, message }`, e.g. DashScope InvalidParameter).
+  const isFlatError =
+    !isNestedError &&
+    (typeof payload.type !== 'string' || !payload.type.startsWith('response.')) &&
+    (typeof payload.code === 'string' || (typeof payload.code === 'number' && Number.isInteger(payload.code))) &&
+    typeof payload.message === 'string'
+  if (!isNestedError && !isFlatError) return undefined
+  const errorRecord = (isNestedError ? errorValue : payload) as Record<string, unknown>
+
+  const rawMessage = redactSecretTokens(providerPayloadText(errorRecord.message))
+  if (!rawMessage) return undefined
+  const message =
+    rawMessage.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+      ? `${rawMessage.slice(0, clampSurrogateBoundary(rawMessage, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
+      : rawMessage
+
+  const rawType = typeof errorRecord.type === 'string' ? redactSecretTokens(providerPayloadText(errorRecord.type)) : ''
+  const type = rawType && rawType.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? rawType : undefined
+
+  let code: string | number | undefined
+  if (typeof errorRecord.code === 'string') {
+    const rawCode = redactSecretTokens(providerPayloadText(errorRecord.code))
+    if (rawCode && rawCode.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH) {
+      code = rawCode
+    }
+  } else if (typeof errorRecord.code === 'number' && Number.isInteger(errorRecord.code)) {
+    code = errorRecord.code
+  }
+
+  let status: number | undefined
+  for (const candidate of [
+    errorRecord.statusCode,
+    errorRecord.status,
+    payload.statusCode,
+    payload.status,
+    errorRecord.code
+  ]) {
+    if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 400 && candidate < 600) {
+      status = candidate
+      break
+    }
+  }
+
+  const classified = classifyErrorCategory({
+    text: rawMessage,
+    codes: [type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
+    status
+  })
+  // A structured provider error payload arrived over a completed HTTP exchange, never a local network error.
+  const category: ErrorCategory =
+    status === undefined && (classified === 'network' || classified === 'unknown') ? 'server' : classified
+
+  return {
+    message,
+    category,
+    ...(type !== undefined && { type }),
+    ...(code !== undefined && { code }),
+    ...(status !== undefined && { status })
+  }
 }
 
 function sdkResponseDiagnostic(error: unknown): string | undefined {
@@ -361,28 +455,48 @@ function apiResponseDiagnostic(error: APICallError, depth: number): string | und
   return UNPROCESSABLE_RESPONSE_MESSAGE
 }
 
-function serializeNestedAiSdkError(error: AISDKError, depth: number): SerializedError {
+type GetAttribution = (error: unknown) => { providerId?: string; modelId?: string } | undefined
+
+function serializeNestedAiSdkError(error: AISDKError, depth: number, getAttribution?: GetAttribution): SerializedError {
   const source = error as unknown as Record<string, unknown>
-  const diagnostic = sdkResponseDiagnostic(error)
+  const providerError = TypeValidationError.isInstance(error)
+    ? extractProviderErrorFromValidationValue(error.value)
+    : undefined
+  const diagnostic = providerError ? undefined : sdkResponseDiagnostic(error)
   const serialized: SerializedError = {
     name: getSafeProviderErrorMessage({ message: error.name }),
-    message: diagnostic ?? getSafeProviderErrorMessage({ message: error.message }),
-    ...(diagnostic ? { providerErrorCategory: 'parse' as const } : {}),
+    message: providerError?.message ?? diagnostic ?? getSafeProviderErrorMessage({ message: error.message }),
+    ...(providerError
+      ? { providerErrorCategory: providerError.category }
+      : diagnostic
+        ? { providerErrorCategory: 'parse' as const }
+        : {}),
     stack: null,
     cause: null,
-    ...getSafeAiSdkErrorDiscriminants(source)
+    ...getSafeAiSdkErrorDiscriminants(source),
+    ...(providerError?.status !== undefined ? { statusCode: providerError.status } : {})
   }
 
   if (RetryError.isInstance(error)) {
-    serialized.lastError = serializeNestedProviderErrorAtDepth(error.lastError, depth + 1)
-    serialized.errors = error.errors.map((nested) => serializeNestedProviderErrorAtDepth(nested, depth + 1))
+    serialized.lastError = serializeNestedProviderErrorAtDepth(error.lastError, depth + 1, getAttribution)
+    serialized.errors = error.errors.map((nested) =>
+      serializeNestedProviderErrorAtDepth(nested, depth + 1, getAttribution)
+    )
   }
 
   return serialized
 }
 
-function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Serializable {
+function serializeNestedProviderErrorAtDepth(
+  value: unknown,
+  depth: number,
+  getAttribution?: GetAttribution
+): Serializable {
   if (depth >= MAX_NESTED_PROVIDER_ERROR_DEPTH) return null
+  const attached = getAttribution?.(value)
+  const attribution: Record<string, Serializable> = {}
+  if (attached?.providerId) attribution.providerId = attached.providerId
+  if (attached?.modelId) attribution.modelId = attached.modelId
   if (APICallError.isInstance(value)) {
     const safeMessage = getSafeProviderErrorMessage(value)
     const frame = framedMessagePayload(value.message)
@@ -407,15 +521,18 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
+    const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)
     return {
+      ...attribution,
       name: value.name,
       message,
       ...(value.statusCode === 422 && code === 'reasoning_off_unsupported' ? { providerErrorCode: code } : {}),
       ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
         ? { providerErrorCodeCategory: structuredCodeCategory }
         : {}),
-      providerErrorCategory:
-        diagnostic === INTERRUPTED_RESPONSE_MESSAGE
+      providerErrorCategory: headerQuotaRefusal
+        ? 'quota'
+        : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'
           : diagnostic && (category === 'unknown' || category === 'parse')
             ? 'parse'
@@ -433,6 +550,7 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
   }
   if (GatewayError.isInstance(value)) {
     return {
+      ...attribution,
       name: getSafeProviderErrorMessage({ message: value.name }),
       message: getSafeProviderErrorMessage({ message: value.message }),
       statusCode:
@@ -444,9 +562,12 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
       cause: null
     }
   }
-  if (AISDKError.isInstance(value)) return serializeNestedAiSdkError(value, depth)
+  if (AISDKError.isInstance(value)) {
+    return { ...attribution, ...serializeNestedAiSdkError(value, depth, getAttribution) }
+  }
   if (value instanceof Error) {
     return {
+      ...attribution,
       name: getSafeProviderErrorMessage({ message: value.name }),
       message: getSafeProviderErrorMessage({ message: value.message }),
       stack: null,
@@ -456,6 +577,6 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
   return null
 }
 
-export function serializeNestedProviderError(value: unknown): Serializable {
-  return serializeNestedProviderErrorAtDepth(value, 0)
+export function serializeNestedProviderError(value: unknown, getAttribution?: GetAttribution): Serializable {
+  return serializeNestedProviderErrorAtDepth(value, 0, getAttribution)
 }

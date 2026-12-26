@@ -37,7 +37,7 @@ export const NoteReferenceComposerRuntime = ({ context }: { context: NoteReferen
 
   const noteFiles = useMemo(() => {
     // The directory mirror mutates root in place; reading version keeps this projection synced.
-    void version
+    version
     if (!root || !resolvedNotesPath) return []
     return flattenTreeToFiles(projectNotesTree(root, resolvedNotesPath))
   }, [resolvedNotesPath, root, version])
