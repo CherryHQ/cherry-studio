@@ -63,6 +63,20 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it('routes Chinese quota JSON without a precomputed category to provider quota recovery (#23588)', () => {
+    const error = makeApiCallAttempt({
+      message: 'Forbidden',
+      statusCode: 403,
+      responseBody: JSON.stringify({ error: { type: 'new_api_error', message: '用户额度不足, 剩余额度: ＄0.000000' } })
+    })
+
+    expect(classifyError(error, 'cherryin')).toEqual({
+      category: 'quota',
+      i18nKey: 'error.diagnosis.quota',
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
   describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
     it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
       expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
