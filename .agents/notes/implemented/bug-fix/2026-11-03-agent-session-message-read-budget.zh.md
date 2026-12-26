@@ -10,7 +10,7 @@ Issue #23359 报告了读取智能体会话历史时的内存分配失败。旧�
 
 ## 决策
 
-`src/main/data/services/AgentSessionMessageService.ts` 负责读取预算和投影。`listSessionMessages` 在同步 deferred 只读事务内，先用 SQL `coalesce(octet_length(column), 0)` 只读 `limit+1` 行的元数据，再预检单条和整页输入预算。如果输入引用了更早的助手回复，初始窗口可扩展至该回复。预检覆盖所选路径片段内的消息文本列、有序部件行，以及原文读取时的归档工具输出。延后加载时，任务计划回放在还原所选消息中所需的增量任务归档结果前检查其大小。仅作为 sentinel 的行只用于判断 `hasNext`，不计入预算，也不读取其 payload。随后按所选 id 用主键 `.get()` 逐条取行，附上部件，经 `rowToEntity`、可选投影、含兄弟消息 id 的返回实体预算检查后才保留实体。输入、其 `replyId` 指向的更早回复及中间所有行组成不可拆分的组。遇到会让输入或返回实体超限的组时，在该组前截断，组内有单行超限时也如此。若合成任务计划后返回实体超限，移除最旧组，按新页尾从原始投影重新回放。即使初始查询没有 sentinel，缩页也会按实际保留的最后一行返回 `nextCursor`。handler 补充历史操作。
+`src/main/data/services/AgentSessionMessageService.ts` 负责读取预算和投影。`listSessionMessages` 在同步 deferred 只读事务内，先按展示顺序只解析 `limit+1` 行的 ID（普通快速路径和有序导入/回退路径均如此），再按主键分批用 SQL `coalesce(octet_length(column), 0)` 计算元数据并预检单条和整页输入预算。如果输入引用了更早的助手回复，初始窗口可扩展至该回复。预检覆盖所选路径片段内的消息文本列、有序部件行，以及原文读取时的归档工具输出。延后加载时，任务计划回放在还原所选消息中所需的增量任务归档结果前检查其大小。历史任务计划回放（`readPriorTaskPlanHistory` 与更早消息的归档水合）同样在加载 `parts.payload` 前预检部件字节、在水合 `agent_session_tool_output.output` 前预检归档字节；若回放超预算且当前保留多组，则弹出最旧组重试，仅剩一组时抛出 `AGENT_SESSION_MESSAGE_READ_BUDGET_EXCEEDED` 且不解码超限行。仅作为 sentinel 的行只用于判断 `hasNext`，不计入预算，也不读取其 payload。随后按所选 id 用主键 `.get()` 逐条取行，附上部件，经 `rowToEntity`、可选投影、含兄弟消息 id 的返回实体预算检查后才保留实体。输入、其 `replyId` 指向的更早回复及中间所有行组成不可拆分的组。遇到会让输入或返回实体超限的组时，在该组前截断，组内有单行超限时也如此。若合成任务计划后返回实体超限，移除最旧组，按新页尾从原始投影重新回放。即使初始查询没有 sentinel，缩页也会按实际保留的最后一行返回 `nextCursor`。handler 补充历史操作。
 
 单条输入预算为 16 MiB（`AGENT_SESSION_MESSAGE_READ_INPUT_BUDGET`）。整页输入预算在 `deferToolOutputs=true` 时为 512 MiB，缺省或 false 时为 16 MiB。整页返回实体预算为 16 MiB。恰好等于预算时允许通过。
 
@@ -18,7 +18,7 @@ Issue #23359 报告了读取智能体会话历史时的内存分配失败。旧�
 
 service 逐行投影，通过 `ListSessionMessagesOptions.deferToolOutputs` 控制。缺省仍为 false，返回保留原文内容的公开实体。true 时逐条使用既有 `projectMessagePartsForRenderer` 投影；其 32 KiB 阈值、citation skeleton 和 `$persistedToolOutput` 信封语义不变。
 
-`useAgentSessionParts` 在读取失败时保留已加载的消息。瞬时失败后再次滚顶会重新验证已请求的页面，页数保持不变。不可重试的 `DataApiError` 会阻止滚顶重试。`useAgentChatRuntimeState` 透传 `historyError` 和 `retryHistory`，因此即使首屏失败，也能通过 `AgentChat` 的提示框手动重试。
+`useAgentSessionParts` 在读取失败时保留已加载的消息。瞬时失败后再次滚顶会重新验证已请求的页面，页数保持不变。不可重试的 `DataApiError` 会阻止滚顶重试。切换分支（`setActiveBranch`）会停止 load-all 模式并将页数重置为 1，避免旧分支更早页的预算失败让新分支卡在过期数据上（若触发时处于 load-all 模式则补调第 1 页重验）。`loadOlder` 返回布尔值表示分页请求是否被接受，`AgentChat` 仅在接受后写入搜索定位去重锁，从而在并发后台刷新完成后继续完成跳转。`useAgentChatRuntimeState` 透传 `historyError` 和 `retryHistory`，因此即使首屏失败，也能通过 `AgentChat` 的提示框手动重试。
 
 ## 备选方案
 

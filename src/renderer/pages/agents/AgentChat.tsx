@@ -616,9 +616,8 @@ const AgentChat = ({
 
     if (!targetLoaded && !locateToEnd && runtimeHasOlder) {
       const requestKey = `${runtimeSessionId}:${locateMessageId}:${runtimeUiMessages.length}`
-      if (locateLoadRequestRef.current !== requestKey) {
+      if (locateLoadRequestRef.current !== requestKey && runtimeLoadOlder?.() !== false) {
         locateLoadRequestRef.current = requestKey
-        runtimeLoadOlder?.()
       }
       return
     }

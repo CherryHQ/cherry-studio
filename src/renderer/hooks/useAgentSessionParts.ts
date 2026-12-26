@@ -179,6 +179,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     hasNext,
     loadNext,
     mutate,
+    reset,
     refresh: refreshPages
   } = useAgentSessionHistoryQuery(sessionId, {
     enabled,
@@ -199,9 +200,11 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   const setActiveBranch = useCallback(
     async (messageId: string) => {
       await selectBranchTrigger({ params: { sessionId }, body: { messageId } })
-      await mutate()
+      stopLoadAll()
+      await Promise.resolve(reset())
+      if (loadAllRequested) await mutate()
     },
-    [mutate, selectBranchTrigger, sessionId]
+    [loadAllRequested, mutate, reset, selectBranchTrigger, sessionId, stopLoadAll]
   )
   const writeSessionMessagesCache = useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
     params: { sessionId },
@@ -414,10 +417,17 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     [deleteMessageTrigger, locallyRemovedIds, pages, sessionId, writeSessionMessagesCache]
   )
 
-  const loadOlder = useCallback(() => {
-    if (!enabled || isLoading || isRefreshing) return
-    if (!error) loadNext()
-    else if (!(error instanceof DataApiError) || error.isRetryable) void revalidate()
+  const loadOlder = useCallback((): boolean => {
+    if (!enabled || isLoading || isRefreshing) return false
+    if (!error) {
+      loadNext()
+      return true
+    }
+    if (!(error instanceof DataApiError) || error.isRetryable) {
+      void revalidate()
+      return true
+    }
+    return false
   }, [enabled, error, isLoading, isRefreshing, loadNext, revalidate])
 
   const selectAllPagination = useMemo<MessageListSelectAllPagination>(

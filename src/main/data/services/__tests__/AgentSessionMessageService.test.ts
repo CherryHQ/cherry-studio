@@ -494,6 +494,230 @@ describe('AgentSessionMessageService', () => {
       )
     })
 
+    function tableBytes(table: string, id: string): number {
+      const key = table === 'agent_session_message' ? 'id' : 'message_id'
+      const columns = dbh.sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+        name: string
+        type: string
+      }>
+      const sum = columns
+        .filter((c) => c.type === 'TEXT')
+        .map((c) => `coalesce(length(cast("${c.name}" as blob)), 0)`)
+        .join(' + ')
+      return (
+        dbh.sqlite.prepare(`SELECT coalesce(sum(${sum}), 0) AS bytes FROM ${table} WHERE ${key} = ?`).get(id) as {
+          bytes: number
+        }
+      ).bytes
+    }
+
+    it('preflights oversized archived TaskCreate results during prior task-plan replay', () => {
+      const ref = { topicId: 'agent-session:' + SESSION_ID, messageId: 'older-create', toolCallId: 'create' }
+      insertHistorical('older-create', 100, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskCreate',
+          toolCallId: 'create',
+          state: 'output-available',
+          input: { subject: 'Task' },
+          output: { $deferredToolResult: ref }
+        }
+      ])
+      dbh.db
+        .insert(agentSessionToolOutputTable)
+        .values({ messageId: 'older-create', toolCallId: 'create', sessionId: SESSION_ID, output: '' })
+        .run()
+      dbh.sqlite
+        .prepare("UPDATE agent_session_tool_output SET output = ? WHERE message_id = 'older-create'")
+        .run('{'.repeat(MESSAGE_BUDGET + 1))
+      const expectedTotal =
+        tableBytes('agent_session_message_part', 'older-create') +
+        tableBytes('agent_session_tool_output', 'older-create')
+      insertHistorical('recent-update', 200, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskUpdate',
+          toolCallId: 'update',
+          state: 'output-available',
+          input: { taskId: '1', status: 'completed' },
+          output: { success: true }
+        }
+      ])
+      insertHistorical('newest-plain', 300, [{ type: 'text', text: 'Newest plain' }])
+      const decodeArchive = vi.spyOn(agentSessionToolOutputTable.output, 'mapFromDriverValue')
+      try {
+        const page1 = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
+        expect(page1.items.map((m) => m.id)).toEqual(['newest-plain'])
+        expect(page1.nextCursor).toBe('300:newest-plain')
+        expect(decodeArchive).not.toHaveBeenCalled()
+
+        expectBudget(
+          () =>
+            agentSessionMessageService.listSessionMessages(SESSION_ID, {
+              cursor: page1.nextCursor,
+              deferToolOutputs: true
+            }),
+          'message',
+          'older-create',
+          expectedTotal,
+          MESSAGE_BUDGET,
+          true
+        )
+        expect(decodeArchive).not.toHaveBeenCalled()
+      } finally {
+        decodeArchive.mockRestore()
+      }
+    })
+
+    it('preflights prior task-plan part payloads for per-message and cumulative page budgets', () => {
+      insertHistorical('older-big-part', 100, [
+        {
+          type: 'tool-TaskCreate',
+          toolCallId: 'create',
+          state: 'output-available',
+          input: { subject: 'Task' },
+          output: { task: { id: '1' } }
+        }
+      ])
+      dbh.sqlite
+        .prepare(
+          "UPDATE agent_session_message_part SET payload = json_set(payload, '$.input.subject', replace(hex(zeroblob(?)), '00', 'x')) WHERE message_id = 'older-big-part'"
+        )
+        .run(MESSAGE_BUDGET + 1)
+      const expectedPartBytes = tableBytes('agent_session_message_part', 'older-big-part')
+      insertHistorical('recent-update', 200, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskUpdate',
+          toolCallId: 'update',
+          state: 'output-available',
+          input: { taskId: '1', status: 'completed' },
+          output: { success: true }
+        }
+      ])
+      const decodePart = vi.spyOn(agentSessionMessagePartTable.payload, 'mapFromDriverValue')
+      try {
+        expectBudget(
+          () => agentSessionMessageService.listSessionMessages(SESSION_ID, { limit: 1, deferToolOutputs: true }),
+          'message',
+          'older-big-part',
+          expectedPartBytes,
+          MESSAGE_BUDGET,
+          true
+        )
+        expect(decodePart.mock.calls.some(([v]) => typeof v === 'string' && v.length > MESSAGE_BUDGET)).toBe(false)
+      } finally {
+        decodePart.mockRestore()
+      }
+
+      dbh.sqlite.prepare('DELETE FROM agent_session_message').run()
+      historicalHeads.delete(SESSION_ID)
+      insertHistorical('older-create', 100, [
+        {
+          type: 'tool-TaskCreate',
+          toolCallId: 'create',
+          state: 'output-available',
+          input: { subject: 'x'.repeat(9 * 1024 * 1024) },
+          output: { task: { id: '1' } }
+        }
+      ])
+      insertHistorical('recent-update', 200, [
+        {
+          type: 'dynamic-tool',
+          toolName: 'TaskUpdate',
+          toolCallId: 'update',
+          state: 'output-available',
+          input: { taskId: '1', status: 'completed' },
+          output: { success: true }
+        },
+        { type: 'text', text: 'y'.repeat(9 * 1024 * 1024) }
+      ])
+      const recentBytes = inputBytes('recent-update')
+      const olderPartBytes = tableBytes('agent_session_message_part', 'older-create')
+      expect(recentBytes).toBeLessThanOrEqual(MESSAGE_BUDGET)
+      expect(olderPartBytes).toBeLessThanOrEqual(MESSAGE_BUDGET)
+      expect(recentBytes + olderPartBytes).toBeGreaterThan(MESSAGE_BUDGET)
+
+      const decodePartCumulative = vi.spyOn(agentSessionMessagePartTable.payload, 'mapFromDriverValue')
+      try {
+        expectBudget(
+          () => agentSessionMessageService.listSessionMessages(SESSION_ID, { limit: 1, deferToolOutputs: false }),
+          'page-input',
+          'older-create',
+          recentBytes + olderPartBytes,
+          MESSAGE_BUDGET,
+          false
+        )
+        expect(
+          decodePartCumulative.mock.calls.some(([v]) => typeof v === 'string' && v.includes('x'.repeat(1024)))
+        ).toBe(false)
+      } finally {
+        decodePartCumulative.mockRestore()
+      }
+    })
+
+    it('separates ordered import page ID selection from PK-batched byte accounting', () => {
+      const base = 1_700_000_000_000
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(
+          tx,
+          SESSION_ID,
+          Array.from({ length: 80 }, (_, sourceOrder) => ({
+            id: `wb-${sourceOrder.toString().padStart(3, '0')}`,
+            role: sourceOrder % 2 === 0 ? 'user' : 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: `msg-${sourceOrder}` }] },
+            createdAt: base + (80 - sourceOrder),
+            updatedAt: base + (80 - sourceOrder),
+            provenance: { source: 'workbuddy', sourceOrder }
+          }))
+        )
+      })
+      const nativePrepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const calls: Array<{ query: string; params: unknown[] }> = []
+      const prepare = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((query) => {
+        const statement = nativePrepare(query)
+        const all = statement.all.bind(statement)
+        vi.spyOn(statement, 'all').mockImplementation((...params: unknown[]) => {
+          calls.push({ query, params })
+          return all(...params)
+        })
+        return statement
+      })
+      try {
+        const page = agentSessionMessageService.listSessionMessages(SESSION_ID, { limit: 10, deferToolOutputs: true })
+        expect(page.items.map((m) => m.id)).toEqual(
+          Array.from({ length: 10 }, (_, i) => `wb-${(79 - i).toString().padStart(3, '0')}`)
+        )
+        expect(page.nextCursor).toBeDefined()
+      } finally {
+        prepare.mockRestore()
+      }
+      const orderQuery = calls.find(
+        ({ query }) =>
+          /^select/i.test(query) &&
+          query.includes('from "agent_session_message"') &&
+          /order by/i.test(query) &&
+          /limit/i.test(query)
+      )
+      expect(orderQuery).toBeDefined()
+      expect(orderQuery!.query).not.toContain('octet_length')
+      expect(orderQuery!.query).not.toContain('agent_session_message_part')
+      expect(orderQuery!.query).not.toContain('agent_session_tool_output')
+
+      const metaQuery = calls.find(
+        ({ query }) =>
+          /^select/i.test(query) && query.includes('from "agent_session_message"') && query.includes('octet_length')
+      )
+      expect(metaQuery).toBeDefined()
+      const inMatch = metaQuery!.query.match(/"agent_session_message"\."id"\s+in\s+\(([^)]+)\)/i)
+      expect(inMatch).not.toBeNull()
+      expect(inMatch![1].split(',').map((token) => token.trim())).toHaveLength(10)
+      expect(metaQuery!.params.slice(-10)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `wb-${(79 - i).toString().padStart(3, '0')}`)
+      )
+    })
+
     it('does not read or charge an oversized sentinel', () => {
       insertHistorical('sentinel', 100)
       padTo('sentinel', 64 * 1024 * 1024)

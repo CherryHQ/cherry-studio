@@ -495,6 +495,66 @@ describe('AgentChat locate pending message', () => {
     })
   })
 
+  it('retries a pending locate jump when a concurrent refresh rejected the first attempt', async () => {
+    const onLocateMessageHandled = vi.fn()
+    const loadOlderWhileRefreshing = vi.fn(() => false)
+    const loadOlderAfterRefresh = vi.fn(() => true)
+    const baseProps = {
+      ...activeSessionProps(),
+      pane: <aside data-testid="session-pane" />,
+      paneOpen: true,
+      panePosition: 'left' as const,
+      locateMessageId: 'session-message-target',
+      onLocateMessageHandled
+    }
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [{ id: 'session-message-old', role: 'user', parts: [] }],
+      isLoading: false,
+      hasOlder: true,
+      loadOlder: loadOlderWhileRefreshing
+    }
+
+    const { rerender } = renderAgentChat(<AgentChat {...baseProps} />)
+
+    await waitFor(() => expect(loadOlderWhileRefreshing).toHaveBeenCalledTimes(1))
+    expect(onLocateMessageHandled).not.toHaveBeenCalled()
+
+    // Background refresh completes with unchanged message count; new loadOlder accepts the call.
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [{ id: 'session-message-old', role: 'user', parts: [] }],
+      isLoading: false,
+      hasOlder: true,
+      loadOlder: loadOlderAfterRefresh
+    }
+    rerender(<AgentChat {...baseProps} />)
+
+    await waitFor(() => expect(loadOlderAfterRefresh).toHaveBeenCalledTimes(1))
+    expect(onLocateMessageHandled).not.toHaveBeenCalled()
+
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [
+        { id: 'session-message-old', role: 'user', parts: [] },
+        { id: 'session-message-target', role: 'assistant', parts: [] }
+      ],
+      isLoading: false,
+      hasOlder: false,
+      loadOlder: loadOlderAfterRefresh
+    }
+    rerender(<AgentChat {...baseProps} />)
+
+    await waitFor(() => {
+      expect(agentSessionPartsMocks.locateAgentMessageInList).toHaveBeenCalledWith(
+        'agent-session:session-1',
+        'session-message-target',
+        true
+      )
+      expect(onLocateMessageHandled).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('opens the classic-layout resource pane when a locate reveal request arrives on the same session branch', async () => {
     const resourcePane = { node: <div data-testid="session-resource-list">Sessions</div>, label: 'title.work' }
     const baseProps = {

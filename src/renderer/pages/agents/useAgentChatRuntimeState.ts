@@ -271,7 +271,7 @@ export interface AgentChatRuntimeState {
   historyError?: Error
   retryHistory: () => Promise<void>
   hasOlder?: boolean
-  loadOlder?: () => void
+  loadOlder?: () => boolean | void
   selectAllPagination?: MessageListSelectAllPagination
   isPending: boolean
   stop: () => Promise<void>

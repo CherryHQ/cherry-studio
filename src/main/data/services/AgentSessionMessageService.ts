@@ -263,6 +263,17 @@ function replyGroups<T extends { id: string; replyId: string | null }>(rows: T[]
   return groups
 }
 
+class PriorTaskPlanBudgetError extends Error {
+  constructor(
+    readonly messageId: string,
+    readonly scope: 'message' | 'page-input',
+    readonly bytes: number,
+    readonly budget: number
+  ) {
+    super('Prior task plan read exceeded budget')
+  }
+}
+
 function assertMessageReadBudget(
   sessionId: string,
   messageId: string,
@@ -3423,6 +3434,20 @@ export class AgentSessionMessageService {
             inputBytes: number
           }
 
+          const loadMetadataByIds = (ids: readonly string[]): Meta[] => {
+            if (!ids.length) return []
+            const metaById = new Map<string, Meta>()
+            for (const batchIds of chunk([...ids], SQLITE_INARRAY_CHUNK)) {
+              const batch = database
+                .select(metadata)
+                .from(sessionMessagesTable)
+                .where(inArray(sessionMessagesTable.id, batchIds))
+                .all()
+              for (const row of batch) metaById.set(row.id, row)
+            }
+            return ids.map((id) => metaById.get(id)!)
+          }
+
           let selectedRows: Meta[]
           let hasNext: boolean
 
@@ -3431,28 +3456,18 @@ export class AgentSessionMessageService {
             : undefined
           if (fastPage) {
             hasNext = fastPage.hasNext
-            const pageRowIds = fastPage.pageRows.map(({ id }) => id)
-            const metaById = new Map<string, Meta>()
-            for (let i = 0; i < pageRowIds.length; i += SQLITE_INARRAY_CHUNK) {
-              const batch = database
-                .select(metadata)
-                .from(sessionMessagesTable)
-                .where(inArray(sessionMessagesTable.id, pageRowIds.slice(i, i + SQLITE_INARRAY_CHUNK)))
-                .all()
-              for (const row of batch) metaById.set(row.id, row)
-            }
-            selectedRows = fastPage.pageRows.map(({ id }) => metaById.get(id)!)
+            selectedRows = loadMetadataByIds(fastPage.pageRows.map(({ id }) => id))
           } else {
             const filters = buildPathFilters()
             const rows = database
-              .select(metadata)
+              .select({ id: sessionMessagesTable.id })
               .from(sessionMessagesTable)
               .where(and(...filters))
               .orderBy(...ordering.orderBy)
               .limit(limit + 1)
               .all()
             hasNext = rows.length > limit
-            selectedRows = hasNext ? rows.slice(0, limit) : rows
+            selectedRows = loadMetadataByIds((hasNext ? rows.slice(0, limit) : rows).map(({ id }) => id))
           }
 
           const selectedIds = new Set(selectedRows.map((row) => row.id))
@@ -3505,12 +3520,14 @@ export class AgentSessionMessageService {
                 .limit(1)
                 .get()
               if (owner) {
-                selectedRows = database
-                  .select(metadata)
+                const ownerIds = database
+                  .select({ id: sessionMessagesTable.id })
                   .from(sessionMessagesTable)
                   .where(and(...filters, not(ordering.whereRow(owner))))
                   .orderBy(...ordering.orderBy)
                   .all()
+                  .map(({ id }) => id)
+                selectedRows = loadMetadataByIds(ownerIds)
               }
             }
           }
@@ -3576,6 +3593,7 @@ export class AgentSessionMessageService {
           const history = this.prepareHistory(database, sessionId, groups.flat(), load, deferToolOutputs)
           const projected: AgentSessionMessageEntity[] = []
           const ends: number[] = []
+          const groupInputBytes: number[] = []
           let resultBytes = 0
           const fitsResult = (entity: AgentSessionMessageEntity, first: boolean) => {
             stage = 'page-result'
@@ -3608,28 +3626,84 @@ export class AgentSessionMessageService {
               break
             }
             ends.push(projected.length)
+            groupInputBytes.push(inputBytes)
           }
 
           // Replay may append plans. Retry from the original projections with the new history boundary.
           while (true) {
             const tail = selectedRows[projected.length - 1]
             const more = hasNext || projected.length < selectedRows.length
+            const retainedInputBytes = groupInputBytes.at(-1) ?? 0
+            let priorInputBytes = 0
+            const priorMessageBytes = new Map<string, number>()
+            const chargePriorBudget = (priorId: string, deltaBytes: number) => {
+              const nextMessageBytes = (priorMessageBytes.get(priorId) ?? 0) + deltaBytes
+              if (nextMessageBytes > AGENT_SESSION_MESSAGE_READ_INPUT_BUDGET) {
+                throw new PriorTaskPlanBudgetError(
+                  priorId,
+                  'message',
+                  nextMessageBytes,
+                  AGENT_SESSION_MESSAGE_READ_INPUT_BUDGET
+                )
+              }
+              const nextTotalInputBytes = retainedInputBytes + priorInputBytes + deltaBytes
+              if (nextTotalInputBytes > pageInputBudget) {
+                throw new PriorTaskPlanBudgetError(priorId, 'page-input', nextTotalInputBytes, pageInputBudget)
+              }
+              priorMessageBytes.set(priorId, nextMessageBytes)
+              priorInputBytes += deltaBytes
+            }
             const readPrior =
               head && more && tail
                 ? () => {
                     stage = 'prior-task-plans'
                     messageId = undefined
-                    return this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail))
+                    return this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail), {
+                      hasOrdered: provenanceInfo.hasOrdered,
+                      beforeLoad: chargePriorBudget
+                    })
                   }
                 : undefined
+            const beforeHydratePrior = (priorId: string, parts: CherryMessagePart[]) => {
+              const extra = archiveSize(priorId, parts)
+              if (extra > 0) {
+                stage = 'prior-task-plans'
+                messageId = priorId
+                chargePriorBudget(priorId, extra)
+              }
+            }
             stage = 'task-plan'
-            const items = history.synthesize(projected, readPrior)
+            let items: AgentSessionMessageEntity[]
+            try {
+              items = history.synthesize(projected, readPrior, beforeHydratePrior)
+            } catch (error) {
+              if (error instanceof PriorTaskPlanBudgetError) {
+                if (ends.length > 1) {
+                  ends.pop()
+                  groupInputBytes.pop()
+                  projected.length = ends.at(-1) ?? 0
+                  continue
+                }
+                stage = 'prior-task-plans'
+                messageId = error.messageId
+                assertMessageReadBudget(
+                  sessionId,
+                  error.messageId,
+                  error.scope,
+                  error.bytes,
+                  error.budget,
+                  deferToolOutputs
+                )
+              }
+              throw error
+            }
             resultBytes = 0
             if (items.every((entity) => fitsResult(entity, ends.length === 1))) {
               stage = 'commit'
               return { items, nextCursor: more && tail ? ordering.encode(tail) : undefined }
             }
             ends.pop()
+            groupInputBytes.pop()
             projected.length = ends.at(-1) ?? 0
           }
         },
@@ -3658,37 +3732,81 @@ export class AgentSessionMessageService {
     database: DbOrTx,
     sessionId: string,
     pathHead: string,
-    olderThan: SQL
+    olderThan: SQL,
+    options?: {
+      hasOrdered?: boolean
+      beforeLoad?: (messageId: string, bytes: number) => void
+    }
   ): LegacyTaskPlanHistoryItem[] {
     const parts = sessionMessagePartsTable
-    const rows = database
-      .select({
-        messageId: sessionMessagesTable.id,
-        partId: parts.id,
-        payload: parts.payload
-      })
-      .from(sessionMessagesTable)
-      .innerJoin(parts, eq(parts.messageId, sessionMessagesTable.id))
-      .where(
+    const taskPartFilter = and(
+      eq(sessionMessagesTable.sessionId, sessionId),
+      eq(sessionMessagesTable.role, 'assistant'),
+      inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, pathHead)),
+      olderThan,
+      or(eq(parts.type, 'dynamic-tool'), sql`${parts.type} LIKE 'tool-%'`),
+      or(
+        inArray(parts.type, LEGACY_INCREMENTAL_TASK_STATIC_TYPES),
         and(
-          eq(sessionMessagesTable.sessionId, sessionId),
-          eq(sessionMessagesTable.role, 'assistant'),
-          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, pathHead)),
-          olderThan,
-          or(eq(parts.type, 'dynamic-tool'), sql`${parts.type} LIKE 'tool-%'`),
-          or(
-            and(
-              sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.kind') = 'task_control'`,
-              sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.action') IN ('create', 'update', 'list')`
-            ),
-            inArray(sql`json_extract(${parts.payload}, '$.toolName')`, LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES),
-            inArray(parts.type, LEGACY_INCREMENTAL_TASK_STATIC_TYPES)
-          )
-        )
+          sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.kind') = 'task_control'`,
+          sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.action') IN ('create', 'update', 'list')`
+        ),
+        inArray(sql`json_extract(${parts.payload}, '$.toolName')`, LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES)
       )
-      .orderBy(...sessionMessageOrdering(database, sessionId, 'asc').orderBy, asc(parts.seq))
-      .all()
-    if (!rows.length) return []
+    )
+    const orderBy = [...sessionMessageOrdering(database, sessionId, 'asc', options?.hasOrdered).orderBy, asc(parts.seq)]
+    let rows: { messageId: string; partId: string; payload: CherryMessagePart }[]
+    if (options?.beforeLoad) {
+      const candidates = database
+        .select({
+          messageId: sessionMessagesTable.id,
+          partId: parts.id,
+          partBytes: sql<number>`${textBytes(parts)}`
+        })
+        .from(sessionMessagesTable)
+        .innerJoin(parts, eq(parts.messageId, sessionMessagesTable.id))
+        .where(taskPartFilter)
+        .orderBy(...orderBy)
+        .all()
+      if (!candidates.length) return []
+      const bytesByMessage = new Map<string, number>()
+      for (const candidate of candidates) {
+        bytesByMessage.set(candidate.messageId, (bytesByMessage.get(candidate.messageId) ?? 0) + candidate.partBytes)
+      }
+      for (const [msgId, msgBytes] of bytesByMessage) {
+        options.beforeLoad(msgId, msgBytes)
+      }
+      const payloadsByPartId = new Map<string, CherryMessagePart>()
+      for (const partIds of chunk(
+        candidates.map((candidate) => candidate.partId),
+        SQLITE_INARRAY_CHUNK
+      )) {
+        const batch = database
+          .select({ partId: parts.id, payload: parts.payload })
+          .from(parts)
+          .where(inArray(parts.id, partIds))
+          .all()
+        for (const row of batch) payloadsByPartId.set(row.partId, row.payload)
+      }
+      rows = candidates.map((candidate) => ({
+        messageId: candidate.messageId,
+        partId: candidate.partId,
+        payload: payloadsByPartId.get(candidate.partId)!
+      }))
+    } else {
+      rows = database
+        .select({
+          messageId: sessionMessagesTable.id,
+          partId: parts.id,
+          payload: parts.payload
+        })
+        .from(sessionMessagesTable)
+        .innerJoin(parts, eq(parts.messageId, sessionMessagesTable.id))
+        .where(taskPartFilter)
+        .orderBy(...orderBy)
+        .all()
+      if (!rows.length) return []
+    }
 
     const groupedRows: { id: string; data: { parts: CherryMessagePart[] }; partIds: string[] }[] = []
     for (const row of rows) {
@@ -3766,7 +3884,8 @@ export class AgentSessionMessageService {
     }
     const synthesize = (
       entities: AgentSessionMessageEntity[],
-      readPrior?: () => readonly LegacyTaskPlanHistoryItem[]
+      readPrior?: () => readonly LegacyTaskPlanHistoryItem[],
+      beforeHydratePrior?: (messageId: string, parts: CherryMessagePart[]) => void
     ) => {
       const planItems = entities.map(({ id, role, data, partIds, partPositions }) => ({
         id,
@@ -3778,7 +3897,8 @@ export class AgentSessionMessageService {
       // Dropped groups now belong to readPrior, which already supplies their original task parts.
       const retained = new Set(entities.map((entity) => entity.id))
       synthesizeLegacyHistoryTaskPlans(planItems.toReversed(), readPrior, (id, parts, partIds) => {
-        const meta = retained.has(id) ? replayRows.get(id) : undefined
+        const isRetained = retained.has(id)
+        const meta = isRetained ? replayRows.get(id) : undefined
         if (meta) {
           const row = load(meta)
           parts = normalizeStoredMessagePartsWithIds(
@@ -3786,6 +3906,8 @@ export class AgentSessionMessageService {
             row.partIds,
             row.partPositions
           ).parts
+        } else if (!isRetained) {
+          beforeHydratePrior?.(id, parts)
         }
         return hydrateAgentSessionMessagePartRefsTx(database, id, parts, partIds, isIncrementalTaskPlanPart)
       })
