@@ -2073,6 +2073,8 @@
   "error.chat.chunk.non_json": "Zwrócono nieprawidłowy format danych",
   "error.chat.insufficient_balance": "Przejdź do witryny dostawcy <provider>{{provider}}</provider>, aby doładować konto.",
   "error.chat.no_api_key": "Nie skonfigurowano klucza API. Przejdź do dostawcy <provider>{{provider}}</provider>, aby uzyskać klucz API.",
+  "error.chat.provider_disabled": "{{provider}} jest wyłączony. Włącz go ponownie w ustawieniach dostawców lub wybierz inny dostępny model.",
+  "error.chat.provider_disabled_locked": "{{provider}} jest wyłączony. Włącz go ponownie w ustawieniach dostawców lub zakończ edycję, aby wybrać inny model lub wysłać nową wiadomość.",
   "error.chat.provider_sign_in_required": "Zaloguj się ponownie do {{provider}} w sekcji Dostawcy modeli, a następnie spróbuj ponownie.",
   "error.chat.quota_exceeded": "Twój dzienny darmowy limit ({{quota}}) został wyczerpany. Przejdź do witryny dostawcy <provider>{{provider}}</provider>, aby uzyskać klucz API i skonfiguruj go, aby kontynuować korzystanie.",
   "error.chat.response": "Coś poszło nie tak. Sprawdź, czy klucz API został ustawiony w Ustawienia > Dostawcy",

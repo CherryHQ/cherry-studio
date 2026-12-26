@@ -3938,6 +3938,55 @@ describe('AiService tool approval', () => {
     expect(dispatch).not.toHaveBeenCalled()
   })
 
+  it('refuses MCP tool approval before mutating DB when provider is disabled so re-enabling can still resume (#29970)', async () => {
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
+    const dispatch = vi.fn().mockResolvedValue(undefined)
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
+      return undefined
+    })
+
+    vi.spyOn(messageService, 'getById').mockReturnValue({
+      id: 'anchor-1',
+      topicId: 'topic-1',
+      role: 'assistant',
+      modelId: 'aimock::gpt-4o-mini'
+    } as never)
+    mockProviderGetByProviderId
+      .mockReturnValueOnce({ id: 'aimock', isEnabled: false })
+      .mockReturnValueOnce({ id: 'aimock', isEnabled: true })
+    const committed = [{ ...pendingToolPart('mcp-approval-1'), state: 'approval-responded' }]
+    const apply = vi
+      .spyOn(messageService, 'applyToolApprovalDecisions')
+      .mockReturnValue(approvalMutationResult(committed, ['mcp-approval-1']) as never)
+
+    const handler = getApprovalHandler()
+    const blocked = await handler(fakeEvent(), {
+      approvalId: 'mcp-approval-1',
+      approved: true,
+      topicId: 'topic-1',
+      anchorId: 'anchor-1'
+    })
+
+    expect(blocked).toEqual({ ok: false, reason: 'rejected' })
+    expect(apply).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    // Once the provider is re-enabled, submitting the same approval settles and resumes cleanly.
+    const resumed = await handler(fakeEvent(), {
+      approvalId: 'mcp-approval-1',
+      approved: true,
+      topicId: 'topic-1',
+      anchorId: 'anchor-1'
+    })
+
+    expect(mockProviderGetByProviderId).toHaveBeenCalledWith('aimock')
+    expect(resumed).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+  })
+
   // Payload validation (empty `approvalId`, missing `approved`) now lives in the IpcApi router's
   // zod parse of `ai.tool.respond_approval`, not in `respondToolApproval` — so the invalid-payload
   // case is no longer unit-tested here (a thin schema contract; see ipc-usage.md "Testing").

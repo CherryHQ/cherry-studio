@@ -47,6 +47,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { topicService } from '@main/data/services/TopicService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
@@ -830,6 +831,18 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
 
+    // Refuse before committing the approval decision when the continuation's provider is disabled:
+    // otherwise `applyToolApprovalDecisions` settles the row in DB while `prepareContinueDispatch`
+    // rejects with `PROVIDER_DISABLED`, permanently stranding the approval after re-enabling.
+    if (this.isToolApprovalProviderDisabled(payload.topicId, payload.anchorId)) {
+      logger.warn('Tool-approval response refused: continuation provider is disabled', {
+        approvalId: payload.approvalId,
+        topicId: payload.topicId,
+        anchorId: payload.anchorId
+      })
+      return { ok: false, reason: 'rejected' }
+    }
+
     // Main is the single authority for the approval mutation: the
     // renderer no longer PATCHes (it sourced parts from a DB projection
     // that didn't carry the overlay-only `approval-requested` part and
@@ -904,6 +917,42 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
     return { ok: true }
+  }
+
+  private isToolApprovalProviderDisabled(topicId: string, anchorId: string): boolean {
+    let continueModelId: UniqueModelId | null | undefined
+    try {
+      const anchor = messageService.getById(anchorId)
+      if (anchor.topicId !== topicId) return false
+      continueModelId = anchor.modelId as UniqueModelId | null | undefined
+    } catch {
+      return false
+    }
+
+    if (!continueModelId) {
+      try {
+        const topic = topicService.getById(topicId)
+        if (topic.assistantId) {
+          continueModelId = assistantDataService.getById(topic.assistantId).modelId
+        } else {
+          continueModelId = application.getExisting('PreferenceService')?.get('chat.default_model_id') as
+            | UniqueModelId
+            | null
+            | undefined
+        }
+      } catch {
+        return false
+      }
+    }
+
+    if (!continueModelId) return false
+    try {
+      const { providerId } = parseUniqueModelId(continueModelId)
+      const provider = providerService.getByProviderId(providerId)
+      return !provider.isEnabled
+    } catch {
+      return false
+    }
   }
 
   // ── Streaming chat (agent.stream) ──

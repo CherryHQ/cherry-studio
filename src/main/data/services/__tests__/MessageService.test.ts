@@ -2589,6 +2589,76 @@ describe('MessageService', () => {
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-sibling-status')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
     })
+
+    it('rejects before mutating sibling grouping or inserting a row when the inherited resend provider is disabled (#29970)', async () => {
+      const [providerKey, modelKey] = generateOrderKeySequence(2)
+      const disabledModelId = createUniqueModelId('aimock', 'gpt-4o-mini')
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'aimock', name: 'aimock', isEnabled: false, orderKey: providerKey })
+      await dbh.db.insert(userModelTable).values({
+        id: disabledModelId,
+        providerId: 'aimock',
+        modelId: 'gpt-4o-mini',
+        presetModelId: 'gpt-4o-mini',
+        name: 'gpt-4o-mini',
+        orderKey: modelKey
+      })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-disabled-sibling',
+        name: 'Disabled Sibling',
+        activeNodeId: 'a-disabled',
+        orderKey: 'a0'
+      })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-disabled-sibling', [
+          {
+            id: 'u-disabled',
+            parentId: null,
+            topicId: 'topic-disabled-sibling',
+            role: 'user',
+            data: mainText('original prompt'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          },
+          {
+            id: 'a-disabled',
+            parentId: 'u-disabled',
+            topicId: 'topic-disabled-sibling',
+            role: 'assistant',
+            data: mainText('original answer'),
+            status: 'success',
+            modelId: disabledModelId,
+            siblingsGroupId: 0,
+            createdAt: 200,
+            updatedAt: 200
+          }
+        ])
+      )
+
+      const beforeRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+
+      expect(() => messageService.createSibling('u-disabled', mainText('edited prompt'))).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.INVALID_OPERATION,
+          message: expect.stringContaining('PROVIDER_DISABLED')
+        })
+      )
+
+      const afterRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+      expect(afterRows.map((row) => row.id)).toEqual(beforeRows.map((row) => row.id))
+      expect(afterRows.find((row) => row.id === 'u-disabled')?.siblingsGroupId).toBe(0)
+      const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-disabled-sibling')).limit(1)
+      expect(topic.activeNodeId).toBe('a-disabled')
+    })
   })
 
   describe('getPathToNode — regression for raw SQL casing bug', () => {
