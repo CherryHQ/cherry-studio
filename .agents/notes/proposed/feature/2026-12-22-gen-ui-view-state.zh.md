@@ -4,7 +4,7 @@ Status: proposed
 
 [English](2026-12-22-gen-ui-view-state.md) | 中文
 
-扩展 [对话中的生成式界面](../../implemented/feature/2026-12-06-generative-ui.md)，并以 [协议核心模块](../architecture/2026-12-14-gen-ui-protocol-core-module.md) 的四个入口为基础。本文改变控件何时禁用，新增 Slider 组件，并增加那篇 note 记录的请求体积。工具本身、清单中的其他组件、宽松读取、永久可读和提供规则仍按那两篇 note 的决定。
+扩展 [对话中的生成式界面](../../implemented/feature/2026-12-06-generative-ui.md)，并以 [协议核心模块](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md) 的四个入口为基础。本文改变控件何时禁用，新增 Slider 组件，并增加那篇 note 记录的请求体积。工具本身、清单中的其他组件、宽松读取、永久可读和提供规则仍按那两篇 note 的决定。
 
 ## Problem
 
@@ -163,4 +163,4 @@ OpenAI 的 [intelligent UI](https://openai.com/index/how-we-built-intelligent-ui
 - **模型差异。** 评测只测了一个模型。检查能发现未知的名字和求值失败的表达式，但发现不了逻辑错误：一个 BMI 界面在体重低于目标后显示「还有 -10.2 kg」，因为它的公式没有在零处截住。
 - **测验写得长。** 在有选择控件之前，每个选项都是一个带自己 `set` 的 Button，测验的输出开销最大。
 - **漏填的必填字段。** 分成几步的表单，可能在前面步骤的必填字段还空着时就发出去，因为那个字段此时已经隐藏。消息里看得出这处空缺，模型可以追问缺少的值。
-- **与提供规则重叠。** 协议核心模块剩下的那一层会把 Inline UI 段落移进 `resolveAgentMcpToolExposure`，而本 Spec 的接入层要改这个段落的文字。后合入的一方负责适配。
+- **与提供规则重叠。** 协议核心模块的提供规则那一层还没有发布，它会把 Inline UI 段落移进 `resolveAgentMcpToolExposure`，而本 Spec 的接入层要改这个段落的文字。后合入的一方负责适配。

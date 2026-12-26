@@ -4,7 +4,7 @@ Status: proposed
 
 English | [中文](2026-12-22-gen-ui-view-state.zh.md)
 
-Extends [Generative UI in conversations](../../implemented/feature/2026-12-06-generative-ui.md) and builds on the four entries of the [protocol core module](../architecture/2026-12-14-gen-ui-protocol-core-module.md). It changes when controls are disabled, adds a Slider component and adds to the request size that note records. The tool, the catalog's other components, lenient reading, permanence and the offering rules stay as those notes decide.
+Extends [Generative UI in conversations](../../implemented/feature/2026-12-06-generative-ui.md) and builds on the four entries of the [protocol core module](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md). It changes when controls are disabled, adds a Slider component and adds to the request size that note records. The tool, the catalog's other components, lenient reading, permanence and the offering rules stay as those notes decide.
 
 ## Problem
 
@@ -163,4 +163,4 @@ A prototype on the branch `eurfelux/gen-ui-state-prototype`, not meant for mergi
 - **Model variance.** The evaluation measured one model. The checks catch unknown names and expressions that fail, not wrong logic: one BMI UI showed "-10.2 kg to go" once the weight fell below the target, because its formula had no floor at zero.
 - **Verbose quizzes.** Until a choice control exists, each option is a Button with its own `set`, and quizzes cost the most output.
 - **Skipped required fields.** A form split into steps can be sent with a required field of an earlier step left empty, because that field is hidden by then. The message shows the gap, and the model can ask for the missing value.
-- **Overlap with the offering rule.** The protocol core module's remaining layer moves the Inline UI section into `resolveAgentMcpToolExposure`, and this Spec's integration layer edits that section's text. Whichever lands second adapts.
+- **Overlap with the offering rule.** The protocol core module's offering-rule layer has not shipped yet. It moves the Inline UI section into `resolveAgentMcpToolExposure`, while this Spec's integration layer edits that section's text. Whichever lands second adapts.

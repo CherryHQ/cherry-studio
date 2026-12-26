@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-22-gen-ui-view-state.md
-2026-12-22-gen-ui-view-state.md: 3706df03f1a9783883eded8ebddd378f72a62610
-2026-12-22-gen-ui-view-state.zh.md: ce5ad3c34605fe8105e6d4a776437d8eacab9ef7
+2026-12-22-gen-ui-view-state.md: 30366dfed5654f5319d5b3b318dcfac430f498af
+2026-12-22-gen-ui-view-state.zh.md: 655ab4cc3d9d2ca3cc8c30a3cc73fa1f6617aeca
