@@ -1292,6 +1292,169 @@ it('stays at the live output when a full-screen program quits before it answers 
   answer.resolve()
   await waitFor(() => expect(stream.frames).toBeGreaterThan(frames + 3))
   expect(log).toHaveTextContent(/^LINE_980 .* LINE_999$/)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('ignores a stale_control wheel rejection before the next frame without alerting or scrolling', async () => {
+  const stream = streamOutput()
+  stream.step = 0
+  const answer = delayWheel({ kind: 'rejected', reason: 'stale_control' })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await input()
+  const log = screen.getByRole('log')
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
+  fireEvent.wheel(screen.getByRole('region'), { deltaY: -190, clientX: 30, clientY: 80 })
+  answer.resolve()
+  const { frames } = stream
+  await waitFor(() => expect(stream.frames).toBeGreaterThan(frames + 2))
+  expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('repaints visible canvas rows when a discarded delta frame is followed by an unchanged-span delta', async () => {
+  const stream = streamOutput()
+  stream.step = 0
+  let staleOnce = false
+  let phase: 'initial' | 'discarded' | 'followup' = 'initial'
+  const painted: string[] = []
+  const origGetContext = vi.mocked(HTMLCanvasElement.prototype.getContext).getMockImplementation()!
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement, ...args) {
+    const ctx = origGetContext.apply(this, args)
+    if (!ctx) return ctx
+    return {
+      ...ctx,
+      fillText(text: string) {
+        painted.push(text)
+      }
+    }
+  })
+  const baseRequest = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route === 'terminal.blocks.list' && staleOnce) {
+      staleOnce = false
+      return { ok: true, data: { kind: 'stale', indexRevision: stream.indexRevision + 1 } }
+    }
+    const result = await baseRequest(route, payload)
+    if (route !== 'terminal.frame' || typeof result !== 'object' || result === null || !('data' in result))
+      return result
+    const frame = result.data as TerminalViewFrame
+    const input = payload as InputFor<'terminal.frame'>
+    if (phase === 'initial') return { ok: true, data: { ...frame, revision: 100, baseRevision: null } }
+    if (phase === 'discarded') {
+      phase = 'followup'
+      const style = { bold: false, italic: false, invisible: false, strikethrough: false, overline: false }
+      const { foreground, background } = frame.snapshot
+      const rowData = encodeTerminalRows([
+        {
+          text: 'UPDATED_ROW',
+          isWrapContinuation: false,
+          wrapsToNext: false,
+          cells: Array.from('UPDATED_ROW', (ch) => ({
+            ...style,
+            text: ch,
+            wide: 0,
+            foreground,
+            background,
+            underline: false,
+            selected: false
+          }))
+        }
+      ])
+      return {
+        ok: true,
+        data: {
+          ...frame,
+          revision: 101,
+          baseRevision: input.revision ?? 100,
+          blockIndexRevision: 2,
+          rowIndices: [0],
+          styles: rowData.styles,
+          snapshot: { ...frame.snapshot, dirtyRows: [0], rowData: rowData.rowData }
+        }
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        ...frame,
+        revision: 101,
+        baseRevision: 101,
+        blockIndexRevision: 2,
+        rowIndices: [],
+        styles: [],
+        snapshot: { ...frame.snapshot, dirtyRows: [], rowData: [] }
+      }
+    }
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await input()
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent(/^LINE_20/))
+  painted.length = 0
+  stream.indexRevision = 2
+  staleOnce = true
+  phase = 'discarded'
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent(/^UPDATED_ROW/))
+  await waitFor(() => expect(painted.join('')).toContain('UPDATED_ROW'))
+})
+
+it('resets the scroller position when typing before a scrolled-up frame commits', async () => {
+  const stream = streamOutput()
+  stream.step = 0
+  let holdFrame: (() => void) | null = null
+  const baseRequest = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route === 'terminal.frame' && holdFrame) {
+      await new Promise<void>((resolve) => {
+        const prev = holdFrame
+        holdFrame = () => {
+          prev?.()
+          resolve()
+        }
+      })
+    }
+    return baseRequest(route, payload)
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  const textarea = await input()
+  const log = screen.getByRole('log')
+  const region = screen.getByRole('region')
+  const viewport = region.closest('[data-slot="scroll-area-viewport"]')!
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
+  const bottomTop = viewport.scrollTop
+  expect(bottomTop).toBeGreaterThan(0)
+  holdFrame = () => {}
+  fireEvent.scroll(viewport, { target: { scrollTop: 5 * 19 } })
+  fireEvent.input(textarea, { target: { value: 'a' } })
+  const release = holdFrame
+  holdFrame = null
+  release()
+  await waitFor(() => expect(stdin).toContain('a'))
+  await waitFor(() => expect(viewport.scrollTop).toBe(bottomTop))
+  fireEvent.wheel(region, { deltaY: 19, clientX: 30, clientY: 80 })
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
+  expect(viewport.scrollTop).toBe(bottomTop)
+})
+
+it('does not re-render TerminalCanvas on idle polls when the block layout has not changed', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  const renderHeader = vi.fn(() => null)
+  try {
+    render(
+      <TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} renderHeader={renderHeader} />
+    )
+    for (let tick = 0; tick < 3; tick++) await act(() => vi.advanceTimersByTimeAsync(110))
+    expect(screen.getByRole('log')).toHaveTextContent(/^LINE_20 .* LINE_39$/)
+    const renders = renderHeader.mock.calls.length
+    const { frames } = stream
+    for (let tick = 0; tick < 8; tick++) await act(() => vi.advanceTimersByTimeAsync(110))
+    expect(stream.frames - frames).toBeGreaterThanOrEqual(8)
+    expect(renderHeader.mock.calls.length).toBe(renders)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
 })
 
 it('follows live output when only the browser moves the scroller after a resize or typed input', async () => {

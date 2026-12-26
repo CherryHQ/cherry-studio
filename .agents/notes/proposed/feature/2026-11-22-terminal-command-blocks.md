@@ -119,7 +119,7 @@ Block listing, reads and search results are schema-backed discriminated values; 
 
 A serialized native turn means a synchronous read/write/index/format/search step on the Host event loop, not a promise queue held until a command, PTY write or stop finishes. Apply VT bytes and verified boundary events in source order; resolve ranges and copy the requested result before yielding. Resume asynchronous process work only after rechecking resource/control/admission fences. Never retain a borrowed grid selection across `await`. The incremental search pump yields between bounded turns, with input/replies/control/close ahead of more search work; a long-running process cannot hold a search lock or delay its own stop.
 
-Frame assembly reuses the existing bounded per-view snapshot/baseline and chunk path. Freeze the source values for one baseline; all chunks carry the same attachment, baseline, native mutation, geometry and layout identities. Commit only a complete matching set. A superseded layout, mutation without a retained baseline, or missing chunk discards the set and requests a fresh baseline; never combine cells from one frame with controls/highlights from another. Offscreen summaries/anchors are metadata, not eagerly formatted text or an all-history React tree.
+Frame assembly reuses the existing bounded per-view snapshot/baseline and chunk path. Freeze the source values for one baseline; all chunks carry the same attachment, baseline, block index, geometry and layout identities. Commit only a complete matching set. A superseded layout, mutation without a retained baseline, or missing chunk discards the set and requests a fresh baseline; never combine cells from one frame with controls/highlights from another. Offscreen summaries/anchors are metadata, not eagerly formatted text or an all-history React tree.
 
 ### Component hierarchy and contracts
 
@@ -151,22 +151,24 @@ The drawing describes composition and ownership, not literal DOM nesting: both C
 | Existing `TerminalPane` | Selected resource, `active`, `renderHeader`, attachment action, provider presentation state and closing status. | Select live PTY Canvas, pipe/retained fallback or cleanup/error state. Pass `onResource`, presentation callbacks and the existing provider `close` action; never create a second close flow. |
 | Existing `TerminalCanvas` | DOM/canvas/textarea refs, controller result, measured metrics/theme and existing `renderHeader` slot. Own the single RAF paint and its content/interaction layers. | Compose controls with the existing context menu; draw coherent frames; forward pointer/keyboard/composition/resize events to the controller. It does not run native search or ingest attachments. |
 | Planned `useTerminalView.ts` | Resource/active/closing props, viewport/input refs, presentation callbacks, `onResource` and attachment action. Own one attachment/frame loop, input queue, IME/control/geometry fences, selection, block pages, find state and pending block actions. | Return the coherent frame/layout, visible block models, find model, event bindings and intent callbacks. It is the sole terminal IpcApi caller for this surface; no new context/provider or global store. |
-| Planned `terminalBlockLayout.ts` | Revisioned source ranges, anchor/scroll, cell metrics and viewport. Pure shared code that the Host and renderer each run on the same frame's content; no hooks, IPC or native handles. | Return ordered runs, visible spans/control rectangles and shared visual↔source mapping. Canvas rendering, hit testing, links, selection, cursor and textarea positioning all use it. |
+| Planned `terminalBlockLayout.ts` | Revisioned source ranges and projection intent (`src/shared/utils/terminalBlockLayout.ts`), plus renderer-side cell metrics and viewport helpers (`src/renderer/components/terminal/terminalBlockLayout.ts`). Pure shared row-projection code that the Host and renderer each run on the same frame's content; no hooks, IPC or native handles. | Shared projection returns ordered row runs, visible source spans and visual↔source row mapping; renderer helpers derive control rectangles and find-reveal offsets. Canvas rendering, hit testing, links, selection, cursor and textarea positioning all use it. |
 | Planned `TerminalBlockControls.tsx` | Only visible block IDs/metadata, rectangles, acknowledged action availability and busy state; callbacks for select/copy/attach/rerun/search. Own only transient menu-open UI state. | Render result metadata and contextual actions using `@cherrystudio/ui`. No duplicate prompt/command/output DOM, resource fetch or control acquisition. |
 | Planned `TerminalFindBar.tsx` | Controlled open/text/scope/progress/count/selected/partial/error model; callbacks for change, next/previous and close. | One find bar per view below the tab strip. It consumes its own keyboard events and never directly calls IPC or sends PTY input. |
 | Existing `TerminalContextMenu` / header controls | Selection, block or terminal actions chosen from the context target. | Keep selection menus limited to Copy selection and Find, block menus limited to block actions, and terminal management/cursor settings in the terminal menu. Block More targets its block; terminal More remains resource-wide. |
 | Existing `TerminalOutput` | Existing pipe or retained capture, revisioned read result and generated-text attachment action. | Reuse read-only copy/attach/bounded-snapshot search models. Do not mount `useTerminalView`, attach a PTY view or create a Ghostty core for this branch. |
 
-The intended renderer-only value shapes and attachment action contract are:
+The intended renderer-only presentation/attachment shapes and shared projection shapes are:
 
 ```text
 TerminalPresentationKey = window + paneInstance + resourceRef(hostGeneration, resourceId)
 TerminalPresentation = topSourceAnchor/pixelOffset + followBottom
                      + selectionIntent + findText/scope
-TerminalViewLayout = layoutRevision + screenIdentity + geometryEpoch + cellMetrics
-                   + orderedRuns + visibleSourceSpans + visibleControls
-LayoutRun = terminalSpan(opaqueSourceRange, visualRect)
-          | blockControls(blockId, visualRect)
+TerminalViewLayout = revision + geometryEpoch + rows + offset + anchor
+                   + leadingRows + hiddenHeader + expandedBlocks   // shared wire intent
+TerminalBlockLayout = runs + total + top + rows                    // shared row projection
+TerminalLayoutRun = terminal(start, count, sourceStart)
+                  | controls(start, count, block)
+                  | fold(start, count, sourceStart, sourceCount, block)
 
 GeneratedTextRequest = intentId + targetConversationId
                      + capture(AbortSignal) -> Promise<immutable text + completeness>
@@ -215,7 +217,7 @@ Current long-text paste uses `createTempFile` / `write` / `get` and ordinary pas
 | --- | --- |
 | First active view | Provider supplies intent → Canvas controller attaches once → fetch bounded summaries and coherent frame → resolve projection → restore valid selection/focus/find intent. No action uses cached coordinates before this completes. |
 | New output / boundary | Host applies ordered bytes/events → updates source/index/content state → next view frame carries bounded visible changes → controller commits one coherent layout → one RAF paints. Search progress uses the same pull. |
-| Reveal search match | Controller changes only local projection intent, requests missing visible spans and preserves its source anchor. It does not send resize, shell command or control changes. |
+| Reveal search match | Controller updates local projection intent (scroll offset, leading rows, expansion) and requests a frame for the Host to resolve. It does not send resize, shell command or control changes. |
 | Hide / switch tab / component unmount | Save bounded presentation intent; cancel view reads/pump, detach and free native query/frame state. Ignore late replies. Keep execution, Host/core and managed scope alive. |
 | Run again | Controller submits the recorded block identity and current fences through existing `terminal.action` → Main `userAction` → Host `mutate` new command variant. Host resolves text and checks shared whole-command admission before any PTY write; one normal operation receipt and a new block result. No automatic takeover, `cd` or replay. |
 | Confirmed terminal-tab close | Existing provider confirmation/stop flow first; after stop admission cancel view queries, reject new/queued mutations and continue cleanup observation. Free native queries and range leases before core disposal; confirm scope cleanup before removing the tab/presentation. Dispose the Host runtime only after all sibling cores/resources are released. |

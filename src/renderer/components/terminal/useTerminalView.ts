@@ -143,7 +143,11 @@ export function useTerminalView({
   const [context, setContext] = useState<
     { kind: 'terminal' } | { kind: 'block'; id: string } | { kind: 'selection'; text: string }
   >({ kind: 'terminal' })
-  const [controls, setControls] = useState<{ layout: TerminalBlockLayout; height: number } | null>(null)
+  const [controls, setControls] = useState<{
+    layout: TerminalBlockLayout
+    height: number
+    blockIndexRevision?: number
+  } | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const findPadding = useRef(0)
   const findVisible = useRef(false)
@@ -222,8 +226,18 @@ export function useTerminalView({
     maxOffset: 0,
     offset: 0
   })
+  const scrollGeometryRef = useRef(scrollGeometry)
+  scrollGeometryRef.current = scrollGeometry
   const scrollRange = useRef(0)
   const scrolledRow = useRef(0)
+  const syncScrollPosition = useCallback((maxOffset: number, targetOffset: number) => {
+    const element = scrollViewport.current
+    if (!element || offset.current !== targetOffset) return
+    const top = Math.max(0, maxOffset - targetOffset) * metrics.current.height
+    if (Math.round(element.scrollTop / metrics.current.height) !== Math.round(top / metrics.current.height))
+      element.scrollTop = top
+    scrolledRow.current = Math.round(element.scrollTop / metrics.current.height)
+  }, [])
   const visibleRows = useCallback(
     (rows: number) =>
       viewport.current
@@ -237,13 +251,8 @@ export function useTerminalView({
   )
 
   useLayoutEffect(() => {
-    const element = scrollViewport.current
-    if (!element || offset.current !== scrollGeometry.offset) return
-    const top = (scrollGeometry.maxOffset - scrollGeometry.offset) * metrics.current.height
-    if (Math.round(element.scrollTop / metrics.current.height) !== Math.round(top / metrics.current.height))
-      element.scrollTop = top
-    scrolledRow.current = Math.round(element.scrollTop / metrics.current.height)
-  }, [scrollGeometry])
+    syncScrollPosition(scrollGeometry.maxOffset, scrollGeometry.offset)
+  }, [scrollGeometry, syncScrollPosition])
 
   const paint = useCallback(() => {
     draw.current = null
@@ -391,9 +400,9 @@ export function useTerminalView({
   }, [paint])
 
   const send = useCallback(
-    (intent: Action, acceptedPress?: Promise<boolean>) => {
+    (intent: Action, acceptedPress?: Promise<boolean>): Promise<'handled' | 'unhandled' | 'rejected'> => {
       if (!acceptsActions() || (intent.kind === 'rerun' && (composing.current || queued.current)))
-        return Promise.resolve(false)
+        return Promise.resolve('rejected')
       const action: WireAction =
         intent.kind === 'key' || intent.kind === 'paste' ? { ...intent, geometryEpoch: epoch.current } : intent
       const controlChange = action.kind === 'take-control' || action.kind === 'return-control'
@@ -414,11 +423,11 @@ export function useTerminalView({
       if (!viewId || queued.current >= 32 || queuedBytes.current + bytes > 128 * 1024) {
         if (controlChange) setControlPending(false)
         setError(t('terminal.error.input_queue'))
-        return Promise.resolve(false)
+        return Promise.resolve('rejected')
       }
       queued.current++
       queuedBytes.current += bytes
-      let handled = false
+      let outcome: 'handled' | 'unhandled' | 'rejected' = 'rejected'
       const work = queue.current
         .then(async () => {
           if (acceptedPress && !(await acceptedPress)) return
@@ -452,6 +461,7 @@ export function useTerminalView({
             receipt = await submit()
           }
           if (action.kind === 'focus') return
+          if (receipt.kind === 'rejected' && receipt.reason === 'stale_control' && action.kind === 'wheel') return
           if (receipt.kind === 'rejected' && receipt.reason === 'stale_generation') {
             if (acceptsActions()) setError({ reason: receipt.reason })
             return
@@ -470,7 +480,7 @@ export function useTerminalView({
           if (action.kind === 'take-control') setControlling(true)
           if (action.kind === 'take-control') input.current?.focus()
           if (action.kind === 'return-control') setControlling(false)
-          handled = receipt.inputHandled === true || action.kind === 'resize'
+          outcome = receipt.inputHandled === true || action.kind === 'resize' ? 'handled' : 'unhandled'
           refreshView.current?.()
           setError(null)
         })
@@ -486,7 +496,7 @@ export function useTerminalView({
           queuedBytes.current -= bytes
         })
       queue.current = work
-      return work.then(() => handled)
+      return work.then(() => outcome)
     },
     [t, acceptsActions, scrollTo]
   )
@@ -522,6 +532,7 @@ export function useTerminalView({
         let receivedSnapshot = snapshot.current
         let receivedBlocks = [...blocks.current]
         let listedRevision: number | undefined
+        let discardedDirty = false
         let updating = false
         let refreshRequested = false
         const refresh = () => {
@@ -643,6 +654,7 @@ export function useTerminalView({
                   (!isFixedScreen(frame) &&
                     (listedRevision !== frame.blockIndexRevision || needsProjection(frame) !== hasProjection))
                 ) {
+                  if (frame.baseRevision === null || frame.snapshot.dirtyRows.length) discardedDirty = true
                   revision = frame.revision
                   refreshRequested = true
                   return
@@ -673,7 +685,18 @@ export function useTerminalView({
                 }
                 projected.current = nextLayout
                 projectedHeader.current = omittedHeader
-                setControls(nextLayout ? { layout: nextLayout, height: metrics.current.height } : null)
+                setControls((previous) => {
+                  if (!nextLayout) return previous === null ? previous : null
+                  const height = metrics.current.height
+                  if (
+                    previous &&
+                    previous.height === height &&
+                    previous.blockIndexRevision === frame.blockIndexRevision &&
+                    isEqual(previous.layout, nextLayout)
+                  )
+                    return previous
+                  return { layout: nextLayout, height, blockIndexRevision: frame.blockIndexRevision }
+                })
                 const committedOffset = nextLayout
                   ? nextLayout.total - nextLayout.rows - nextLayout.top
                   : frame.scrollOffset
@@ -684,7 +707,8 @@ export function useTerminalView({
                   setSearchResult(frame.search)
                 }
                 epoch.current = frame.geometryEpoch
-                if (frame.baseRevision === null) force.current = true
+                if (frame.baseRevision === null || discardedDirty) force.current = true
+                discardedDirty = false
                 pendingRevision.current = frame.revision
                 if (
                   requestedControlEpoch === controlEpoch.current &&
@@ -720,6 +744,13 @@ export function useTerminalView({
                     maxOffset: scrollRange.current,
                     offset: committedOffset
                   }
+                  const unchanged =
+                    scrollGeometryRef.current.width === geometry.width &&
+                    scrollGeometryRef.current.height === geometry.height &&
+                    scrollGeometryRef.current.contentWidth === geometry.contentWidth &&
+                    scrollGeometryRef.current.contentHeight === geometry.contentHeight &&
+                    scrollGeometryRef.current.maxOffset === geometry.maxOffset &&
+                    scrollGeometryRef.current.offset === geometry.offset
                   setScrollGeometry((previous) =>
                     previous.width === geometry.width &&
                     previous.height === geometry.height &&
@@ -730,6 +761,8 @@ export function useTerminalView({
                       ? previous
                       : geometry
                   )
+                  if (!isFixedScreen(frame) && unchanged && settled)
+                    syncScrollPosition(geometry.maxOffset, geometry.offset)
                 }
                 if (settled && pendingSelection.current && nextLayout) {
                   const target = blocks.current.find(
@@ -810,6 +843,7 @@ export function useTerminalView({
     send,
     t,
     scrollTo,
+    syncScrollPosition,
     expandedBlocks,
     visibleRows,
     hiddenHeader,
@@ -1002,7 +1036,9 @@ export function useTerminalView({
       }
     } else if (!valid) return Promise.resolve(false)
     else if (lastMouse.current) lastMouse.current = { ...data, button: lastMouse.current.button }
-    return send({ kind: 'mouse', geometryEpoch: epoch.current, event: data }, acceptedPress)
+    return send({ kind: 'mouse', geometryEpoch: epoch.current, event: data }, acceptedPress).then(
+      (outcome) => outcome === 'handled'
+    )
   }
   const onScroll = useCallback(() => {
     const element = scrollViewport.current
@@ -1064,8 +1100,8 @@ export function useTerminalView({
         data.y >= 0 &&
         !event.shiftKey
       )
-        void send({ kind: 'wheel', rows, geometryEpoch: shownEpoch, event: data }).then((handled) => {
-          if (!handled && epoch.current === shownEpoch) scroll()
+        void send({ kind: 'wheel', rows, geometryEpoch: shownEpoch, event: data }).then((outcome) => {
+          if (outcome === 'unhandled' && epoch.current === shownEpoch) scroll()
         })
       else scroll()
     }

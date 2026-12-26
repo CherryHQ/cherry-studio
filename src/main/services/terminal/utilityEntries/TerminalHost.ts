@@ -72,6 +72,7 @@ interface Resource {
       geometryEpoch: number
       baseRevision: number | null
       offset: number
+      scrollOffset: number
       historyTotal: number
       sourceContentEnd: number
       sourceOrigin: number
@@ -860,20 +861,20 @@ export class TerminalHost {
         const layout = input.layout
         let sourceRows: number[] | undefined
         let spans: ReturnType<typeof terminalVisibleSpans> | undefined
+        let projected: ReturnType<typeof projectTerminalView> | undefined
         if (
           layout &&
           layout.geometryEpoch === resource.state.geometryEpoch &&
           layout.rows <= snapshot.rows &&
           !resource.core.isAlternateScreen()
         ) {
-          spans = terminalVisibleSpans(
-            projectTerminalView(layout, {
-              blocks: summaries,
-              total: historyTotal,
-              contentEnd: sourceContentEnd,
-              rows: snapshot.rows
-            })
-          )
+          projected = projectTerminalView(layout, {
+            blocks: summaries,
+            total: historyTotal,
+            contentEnd: sourceContentEnd,
+            rows: snapshot.rows
+          })
+          spans = terminalVisibleSpans(projected)
           sourceRows = Array.from({ length: snapshot.rows }, () => -1)
           const blank = snapshot.rowData[0] && {
             ...snapshot.rowData[0],
@@ -952,6 +953,9 @@ export class TerminalHost {
             resource.core.scrollToBottom()
           }
         }
+        const frameScrollOffset = projected
+          ? Math.max(0, projected.total - projected.rows - projected.top)
+          : scrollOffset
         view = {
           revision:
             (view?.revision ?? 0) +
@@ -959,6 +963,7 @@ export class TerminalHost {
             dirtyRows.size ||
             view?.resourceRevision !== resource.state.revision ||
             view?.offset !== scrollOffset ||
+            view?.scrollOffset !== frameScrollOffset ||
             view.sourceOrigin !== sourceOrigin
               ? 1
               : 0),
@@ -967,6 +972,7 @@ export class TerminalHost {
           geometryEpoch: resource.state.geometryEpoch ?? 0,
           baseRevision,
           offset: scrollOffset,
+          scrollOffset: frameScrollOffset,
           historyTotal,
           sourceContentEnd,
           sourceOrigin,
@@ -1004,7 +1010,7 @@ export class TerminalHost {
         layoutRevision: view.layoutRevision,
         controlling: false,
         agentConnected: false,
-        scrollOffset: view.offset,
+        scrollOffset: view.scrollOffset,
         viewId: input.viewId,
         resource: snapshotTerminalResource(resource.state),
         geometryEpoch: view.geometryEpoch,

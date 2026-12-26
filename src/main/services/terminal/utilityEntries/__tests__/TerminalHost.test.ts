@@ -358,6 +358,44 @@ describe('TerminalHost view projection', () => {
     }
   })
 
+  it('reports a non-zero scrollOffset for projected scrolled-up views while keeping incremental baselines', async () => {
+    const { host, ref, emit, start, view } = await openTerminal()
+    start('build')
+    for (let line = 1; line <= 40; line++) emit(`line ${line}\r\n`)
+    const initial = view({ offset: 10 })
+    expect(initial.frame.scrollOffset).toBe(10)
+    const [first] = terminalVisibleSpans(initial.project(initial.frame.blocks!))
+    const anchoredLayout: TerminalViewLayout = {
+      revision: 2,
+      geometryEpoch: 0,
+      rows: 12,
+      offset: 10,
+      anchor: { source: first.sourceStart, target: first.targetStart },
+      leadingRows: 0,
+      hiddenHeader: null,
+      expandedBlocks: []
+    }
+    const unchanged = host.view({
+      ...ref,
+      rowStart: 0,
+      offset: 0,
+      revision: initial.frame.revision,
+      layout: anchoredLayout
+    })
+    expect(unchanged.baseRevision).toBe(initial.frame.revision)
+    expect(unchanged.scrollOffset).toBe(10)
+    for (let line = 41; line <= 45; line++) emit(`line ${line}\r\n`)
+    const grown = host.view({
+      ...ref,
+      rowStart: 0,
+      offset: 0,
+      revision: unchanged.revision,
+      layout: { ...anchoredLayout, revision: 3 }
+    })
+    expect(grown.baseRevision).toBe(unchanged.revision)
+    expect(grown.scrollOffset).toBe(15)
+  })
+
   it('does not report changes when two windows draw one idle terminal in different themes', async () => {
     const { host, ref, start } = await openTerminal()
     start('build')
