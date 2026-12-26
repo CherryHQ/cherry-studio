@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import { type McpServerRow, mcpServerTable } from '@data/db/schemas/mcpServer'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
@@ -9,7 +9,10 @@ import { hashObject } from '../hashObject'
 
 const legacyMcpAutoInstallArgs = ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json']
 
-function isLegacyMcpAutoInstall(row: McpServerRow): boolean {
+function isLegacyMcpAutoInstall(
+  row: McpServerRow,
+  rawState: { envIsNull: boolean; headersIsNull: boolean; argsIsValidJson: boolean }
+): boolean {
   return (
     row.installSource === null &&
     row.name === BuiltinMcpServerNames.mcpAutoInstall &&
@@ -18,9 +21,10 @@ function isLegacyMcpAutoInstall(row: McpServerRow): boolean {
     row.baseUrl === null &&
     row.command === 'npx' &&
     row.registryUrl === null &&
+    rawState.argsIsValidJson &&
     JSON.stringify(row.args) === JSON.stringify(legacyMcpAutoInstallArgs) &&
-    row.env === null &&
-    row.headers === null &&
+    rawState.envIsNull &&
+    rawState.headersIsNull &&
     row.provider === 'CherryAI'
   )
 }
@@ -54,13 +58,26 @@ export class BuiltinMcpServerSeeder implements ISeeder {
         if (preset.type === 'inMemory' || preset.type === undefined) continue
 
         const rows = tx
-          .select()
+          .select({
+            row: mcpServerTable,
+            envIsNull: sql<number>`${mcpServerTable.env} is null`,
+            headersIsNull: sql<number>`${mcpServerTable.headers} is null`,
+            argsIsValidJson: sql<number>`${mcpServerTable.args} is null or json_valid(${mcpServerTable.args})`
+          })
           .from(mcpServerTable)
           .where(and(eq(mcpServerTable.name, preset.name), eq(mcpServerTable.type, 'inMemory')))
           .all()
 
-        for (const row of rows) {
-          if (row.installSource !== 'builtin' && !isLegacyMcpAutoInstall(row)) continue
+        for (const { row, envIsNull, headersIsNull, argsIsValidJson } of rows) {
+          if (
+            row.installSource !== 'builtin' &&
+            !isLegacyMcpAutoInstall(row, {
+              envIsNull: Boolean(envIsNull),
+              headersIsNull: Boolean(headersIsNull),
+              argsIsValidJson: Boolean(argsIsValidJson)
+            })
+          )
+            continue
 
           const transportFields =
             preset.type === 'stdio'

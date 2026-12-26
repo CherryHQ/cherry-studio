@@ -38,12 +38,21 @@ import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:McpServerService')
 
+// Fail closed when any execution or policy JSON column holds unparseable text so a row
+// with truncated env/args/headers/skill_permissions cannot activate with silently dropped config.
+const hasValidJsonConfig = sql`(
+  (${mcpServerTable.args} is null or json_valid(${mcpServerTable.args}))
+  and (${mcpServerTable.env} is null or json_valid(${mcpServerTable.env}))
+  and (${mcpServerTable.headers} is null or json_valid(${mcpServerTable.headers}))
+  and (${mcpServerTable.skillPermissions} is null or json_valid(${mcpServerTable.skillPermissions}))
+)`
+
 // Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
 const ownerId = pluginComponentTable.pluginId
 const effectiveActive = sql`(coalesce(${pluginComponentTable.enabled},${mcpServerTable.isActive}) and (
   (${ownerId} is null and ${mcpServerTable.installSource} is not 'plugin')
   or ${pluginTable.enabled} is 1
-))`.mapWith(mcpServerTable.isActive)
+) and ${hasValidJsonConfig})`.mapWith(mcpServerTable.isActive)
 
 /**
  * Convert database row to McpServer entity

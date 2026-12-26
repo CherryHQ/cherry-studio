@@ -1091,5 +1091,57 @@ describe('McpServerService', () => {
       expect(() => mcpServerService.delete('corrupt-2')).not.toThrow()
       expect(mcpServerService.list({}).items.map((s) => s.id)).toEqual(['healthy-2'])
     })
+
+    it('fails closed (effective isActive=false) when env or skill_permissions is truncated until repaired', async () => {
+      await seedServer({
+        id: 'fs-1',
+        name: '@cherry/filesystem',
+        type: 'inMemory',
+        isActive: true,
+        env: { WORKSPACE_ROOT: '/custom/root' }
+      })
+      await seedServer({
+        id: 'perm-1',
+        name: 'remote-skills',
+        isActive: true,
+        skillPermissions: { 'skill://secret/SKILL.md': 'disabled' }
+      })
+      await seedServer({
+        id: 'healthy-active',
+        name: 'healthy-active',
+        isActive: true
+      })
+
+      dbh.sqlite.prepare(`UPDATE mcp_server SET env = '{"WORKSPACE_ROOT":"/custom' WHERE id = ?`).run('fs-1')
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET skill_permissions = '{"skill://secret/SKILL.md":"dis' WHERE id = ?`)
+        .run('perm-1')
+
+      expect(mcpServerService.getById('fs-1').isActive).toBe(false)
+      expect(mcpServerService.getById('perm-1').isActive).toBe(false)
+      expect(mcpServerService.list({ isActive: true }).items.map((s) => s.id)).toEqual(['healthy-active'])
+      expect(
+        mcpServerService
+          .list({})
+          .items.map((s) => s.id)
+          .sort()
+      ).toEqual(['fs-1', 'healthy-active', 'perm-1'])
+
+      const repairedFs = mcpServerService.update('fs-1', { env: { WORKSPACE_ROOT: '/custom/root' } })
+      expect(repairedFs.isActive).toBe(true)
+      expect(repairedFs.env).toEqual({ WORKSPACE_ROOT: '/custom/root' })
+
+      const repairedPerm = mcpServerService.update('perm-1', {
+        skillPermissions: { 'skill://secret/SKILL.md': 'disabled' }
+      })
+      expect(repairedPerm.isActive).toBe(true)
+      expect(repairedPerm.skillPermissions).toEqual({ 'skill://secret/SKILL.md': 'disabled' })
+      expect(
+        mcpServerService
+          .list({ isActive: true })
+          .items.map((s) => s.id)
+          .sort()
+      ).toEqual(['fs-1', 'healthy-active', 'perm-1'])
+    })
   })
 })

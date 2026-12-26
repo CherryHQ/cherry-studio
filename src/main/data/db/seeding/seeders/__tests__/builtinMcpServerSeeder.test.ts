@@ -123,4 +123,27 @@ describe('BuiltinMcpServerSeeder', () => {
 
     expect(await dbh.db.select().from(mcpServerTable)).toEqual([])
   })
+
+  it('does not claim ownership of a legacy mcp-auto-install row with malformed non-null headers or env', async () => {
+    await insert({
+      id: 'legacy-bad-headers',
+      name: BuiltinMcpServerNames.mcpAutoInstall,
+      type: 'inMemory',
+      reference: 'https://docs.cherry-ai.com/advanced-basic/mcp/auto-install',
+      command: 'npx',
+      args: ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json'],
+      provider: 'CherryAI'
+    })
+    dbh.sqlite.prepare(`UPDATE mcp_server SET headers = '{malformed' WHERE id = ?`).run('legacy-bad-headers')
+
+    new BuiltinMcpServerSeeder().run(dbh.db)
+
+    const row = await rowFor(BuiltinMcpServerNames.mcpAutoInstall)
+    expect(row.installSource).toBeNull()
+    expect(row.type).toBe('inMemory')
+    const raw = dbh.sqlite.prepare('SELECT headers FROM mcp_server WHERE id = ?').get('legacy-bad-headers') as {
+      headers: string | null
+    }
+    expect(raw.headers).toBe('{malformed')
+  })
 })
