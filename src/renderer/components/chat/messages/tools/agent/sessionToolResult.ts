@@ -5,6 +5,7 @@ import {
   SESSION_SEARCH_TOOL_NAME,
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
+import { LOCAL_AGENT_SUBAGENT_SERVER_NAME, matchLocalSubagentToolName } from '@shared/ai/agentSubagentDelegation'
 import {
   CHERRY_MCP_SERVER,
   LEGACY_CHERRY_MCP_SERVER,
@@ -13,7 +14,7 @@ import {
 } from '@shared/ai/tools/cherryToolIdentity'
 
 import { projectToolCall } from '../model/projectToolCall'
-import type { ToolCallView } from '../model/toolCallView'
+import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
 
 export interface SessionCreateResult {
   ok: true
@@ -21,16 +22,21 @@ export interface SessionCreateResult {
   agentId?: string
   requestId?: string
   originSessionId?: string
+  workspace?: {
+    type?: string
+  }
   delivery?: {
+    delegation?: boolean
     status?: string
     sender?: { agentId?: string; sessionId?: string }
     receiver?: { agentId?: string }
-    receiverSnapshot?: { agentName?: string }
+    receiverSnapshot?: { agentName?: string; sessionName?: string }
   }
 }
 
-function isSessionCreateToolName(toolName: string | undefined): boolean {
+function isSessionCreateToolName(toolName: string | undefined, input?: unknown): boolean {
   if (!toolName) return false
+  if (matchLocalSubagentToolName(toolName, input) === AGENT_DELEGATE_TOOL_NAME) return true
   const stripped = stripCherryBuiltinPrefixes(toolName)
   return stripped === SESSION_CREATE_TOOL_NAME || stripped === AGENT_DELEGATE_TOOL_NAME
 }
@@ -47,17 +53,56 @@ function isSessionReadToolName(toolName: string | undefined): boolean {
   return toolName !== undefined && stripCherryBuiltinPrefixes(toolName) === SESSION_READ_TOOL_NAME
 }
 
+export function extractDelegationReceiptFromToolView(view: ToolCallView): SessionCreateResult | undefined {
+  const direct = parseSessionCreateResult(getToolCallRawOutput(view))
+  if (direct) return direct
+  const blocks = view.canonical && 'blocks' in view.canonical ? view.canonical.blocks : undefined
+  if (!Array.isArray(blocks)) return undefined
+  for (const block of blocks) {
+    if (!isRecord(block)) continue
+    const text =
+      block.type === 'media' && isRecord(block.block) && typeof block.block.text === 'string'
+        ? block.block.text
+        : 'text' in block && typeof block.text === 'string'
+          ? block.text
+          : undefined
+    if (!text) continue
+    const parsed = parseSessionCreateResult(text)
+    if (parsed) return parsed
+  }
+  return undefined
+}
+
+export function isDelegationToolCall(view: ToolCallView): boolean {
+  const { wireName } = view.identity
+  if (
+    matchLocalSubagentToolName(wireName, view.input) === AGENT_DELEGATE_TOOL_NAME ||
+    stripCherryBuiltinPrefixes(wireName) === AGENT_DELEGATE_TOOL_NAME
+  ) {
+    return true
+  }
+  const receipt = extractDelegationReceiptFromToolView(view)
+  return Boolean(
+    receipt?.delivery?.delegation &&
+    receipt.requestId &&
+    (receipt.originSessionId ?? receipt.delivery.sender?.sessionId)
+  )
+}
+
 export function isCherrySessionToolResponse(view: ToolCallView): boolean {
+  if (isDelegationToolCall(view)) return true
   const { wireName, mcp } = view.identity
   const isSessionTool =
-    isSessionCreateToolName(wireName) ||
+    isSessionCreateToolName(wireName, view.input) ||
     isSessionSendToolName(wireName) ||
     isSessionSearchToolName(wireName) ||
     isSessionReadToolName(wireName)
   if (!isSessionTool) return false
   return (
     mcp === undefined ||
-    matchesCherryServer(mcp.serverId, CHERRY_MCP_SERVER.WORKSPACE, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])
+    matchesCherryServer(mcp.serverId, CHERRY_MCP_SERVER.WORKSPACE, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) ||
+    mcp.serverId === LOCAL_AGENT_SUBAGENT_SERVER_NAME ||
+    mcp.serverId === LOCAL_AGENT_SUBAGENT_SERVER_NAME.replaceAll('-', '_')
   )
 }
 
@@ -82,8 +127,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseJsonResult(value: unknown): unknown {
-  if (isRecord(value) && Array.isArray(value.content)) {
-    const text = value.content
+  const blocks = Array.isArray(value)
+    ? value
+    : isRecord(value) && Array.isArray(value.content)
+      ? value.content
+      : undefined
+  if (blocks) {
+    const text = blocks
       .map((item) => (isRecord(item) && typeof item.text === 'string' ? item.text : ''))
       .filter(Boolean)
       .join('\n')
@@ -104,6 +154,7 @@ function parseJsonResult(value: unknown): unknown {
 export function parseSessionCreateResult(value: unknown): SessionCreateResult | undefined {
   const candidate = parseJsonResult(value)
   if (!isRecord(candidate) || candidate.ok !== true || typeof candidate.sessionId !== 'string') return undefined
+  const workspace = isRecord(candidate.workspace) ? candidate.workspace : undefined
   const delivery = isRecord(candidate.delivery) ? candidate.delivery : undefined
   const sender = delivery && isRecord(delivery.sender) ? delivery.sender : undefined
   const receiver = delivery && isRecord(delivery.receiver) ? delivery.receiver : undefined
@@ -115,8 +166,14 @@ export function parseSessionCreateResult(value: unknown): SessionCreateResult | 
     agentId: typeof candidate.agentId === 'string' ? candidate.agentId : undefined,
     requestId: typeof candidate.requestId === 'string' ? candidate.requestId : undefined,
     originSessionId: typeof candidate.originSessionId === 'string' ? candidate.originSessionId : undefined,
+    workspace: workspace
+      ? {
+          type: typeof workspace.type === 'string' ? workspace.type : undefined
+        }
+      : undefined,
     delivery: delivery
       ? {
+          ...(delivery.delegation === true ? { delegation: true } : {}),
           status: typeof delivery.status === 'string' ? delivery.status : undefined,
           sender: sender
             ? {
@@ -129,7 +186,8 @@ export function parseSessionCreateResult(value: unknown): SessionCreateResult | 
             : undefined,
           receiverSnapshot: receiverSnapshot
             ? {
-                agentName: typeof receiverSnapshot.agentName === 'string' ? receiverSnapshot.agentName : undefined
+                agentName: typeof receiverSnapshot.agentName === 'string' ? receiverSnapshot.agentName : undefined,
+                sessionName: typeof receiverSnapshot.sessionName === 'string' ? receiverSnapshot.sessionName : undefined
               }
             : undefined
         }

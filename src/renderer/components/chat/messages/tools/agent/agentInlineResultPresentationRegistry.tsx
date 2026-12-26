@@ -1,8 +1,10 @@
+import { isToolUIPart } from 'ai'
 import type { ReactElement } from 'react'
 
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { AgentDelegationCard } from '../AgentDelegationCard'
 import { getAgentConfigToolKind } from '../model/agentConfigTool'
 import { getAgentNavigateResult, isAgentNavigateResponse, isAgentNavigateResultPart } from '../model/navigateResult'
 import {
@@ -10,6 +12,7 @@ import {
   isPrepareDiagnosticReportResultPart,
   isPrepareDiagnosticReportToolResponse
 } from '../model/prepareDiagnosticReportResult'
+import { projectToolCall } from '../model/projectToolCall'
 import { getResourceIdentityResult, isResourceIdentityResultPart } from '../model/resourceIdentityResult'
 import {
   getScheduledTaskResult,
@@ -22,6 +25,7 @@ import { useToolCallPreview } from '../useToolCallPreview'
 import { PrepareDiagnosticReportTool } from './PrepareDiagnosticReportTool'
 import { ResourceIdentityCard } from './ResourceIdentityCard'
 import { ScheduledTaskToolInline } from './ScheduledTaskTool'
+import { extractDelegationReceiptFromToolView, isDelegationToolCall } from './sessionToolResult'
 
 interface AgentInlineResultPresentation {
   readonly matches: (view: ToolCallView) => boolean
@@ -29,7 +33,52 @@ interface AgentInlineResultPresentation {
   readonly renderResult: (view: ToolCallView) => ReactElement | undefined
 }
 
+function firstLine(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const line = value
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .find(Boolean)
+  return line || undefined
+}
+
+function extractDelegationTitleHint(input: unknown): string | undefined {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined
+  const record = input as Record<string, unknown>
+  const nested =
+    typeof record.Arguments === 'object' && record.Arguments !== null && !Array.isArray(record.Arguments)
+      ? (record.Arguments as Record<string, unknown>)
+      : typeof record.arguments === 'object' && record.arguments !== null && !Array.isArray(record.arguments)
+        ? (record.arguments as Record<string, unknown>)
+        : undefined
+  const raw = firstLine(record.title) ?? firstLine(nested?.title)
+  if (!raw) return undefined
+  return raw.length > 72 ? `${raw.slice(0, 71)}…` : raw
+}
+
+function isDelegationResultPart(part: CherryMessagePart): boolean {
+  if (!isToolUIPart(part) || part.state !== 'output-available') return false
+  const view = projectToolCall(part)
+  if (!view || view.execution.phase !== 'done' || !isDelegationToolCall(view)) return false
+  if (extractDelegationReceiptFromToolView(view) !== undefined) return true
+  const raw = getToolCallRawOutput(view)
+  return isDeferredToolOutput(raw) || isPersistedToolOutput(raw)
+}
+
 const AGENT_INLINE_RESULT_PRESENTATIONS = [
+  {
+    isResultPart: isDelegationResultPart,
+    matches: isDelegationToolCall,
+    renderResult: (view) => {
+      if (!isDelegationToolCall(view)) return undefined
+      return (
+        <AgentDelegationCard
+          output={extractDelegationReceiptFromToolView(view) ?? getToolCallRawOutput(view)}
+          titleHint={extractDelegationTitleHint(view.input)}
+        />
+      )
+    }
+  },
   {
     isResultPart: isAgentNavigateResultPart,
     matches: isAgentNavigateResponse,

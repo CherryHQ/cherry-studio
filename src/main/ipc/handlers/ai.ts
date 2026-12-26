@@ -179,6 +179,8 @@ async function exposeAgentSessionArchiveError<T>(operation: () => T | Promise<T>
 }
 
 export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
+  'ai.agent.delegation.list': async ({ originSessionId }) =>
+    application.get('AgentDelegationService').list(originSessionId),
   'ai.agent.delegation.read': async ({ originSessionId, requestId }) =>
     application.get('AgentDelegationService').read(originSessionId, requestId),
   'ai.agent.delegation.cancel': ({ originSessionId, requestId }) =>

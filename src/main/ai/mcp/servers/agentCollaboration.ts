@@ -5,6 +5,10 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import {
+  dispatchSubagentDelegation,
+  resolveConfiguredSubagentsFromConfig
+} from '@main/ai/agentSession/subagentDelegation'
 import { conversationEvidence } from '@main/ai/messages/conversationEvidence'
 import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
@@ -13,6 +17,7 @@ import { AGENT_LIST_TOOL_NAME } from '@main/services/plugins/builtinAgentPlugins
 import {
   AGENT_DELEGATE_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
+  DELEGATION_RESPOND_APPROVAL_TOOL_NAME,
   AgentSessionDeliveryStatusSchema,
   SESSION_CREATE_TOOL_NAME,
   SESSION_DELIVERIES_TOOL_NAME,
@@ -23,6 +28,7 @@ import {
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { normalizeSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -76,8 +82,13 @@ const SessionCreateInputSchema = z.object({
 })
 
 const AgentDelegateInputSchema = z.strictObject({
-  target_agent_id: z.string().trim().min(1).describe('Enabled local Agent id from agent_list.'),
-  message: z.string().trim().min(1).describe('Task to delegate to the local Agent.'),
+  target_agent_id: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Enabled target Agent id from agent_list. Omit to use the configured default subagent when set.'),
+  message: z.string().trim().min(1).describe('Task to delegate to the subagent.'),
   title: z.string().trim().max(255).optional().describe('Optional task title.'),
   workspace_id: z
     .string()
@@ -98,7 +109,13 @@ const SessionSendInputSchema = z.object({
     .describe('completion returns one asynchronous terminal result in a separate turn.')
 })
 
-type SessionToolAccess = 'interactive' | 'inspect' | 'cancel-own'
+type SessionToolAccess =
+  | 'interactive'
+  | 'inspect'
+  | 'cancel-own'
+  | 'delegation-dispatch'
+  | 'delegation-control'
+  | 'delegation-approval'
 
 function assertSessionToolsAuthorized(ctx: AutonomyToolsContext, access: SessionToolAccess): void {
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
@@ -114,6 +131,20 @@ function assertSessionToolsAuthorized(ctx: AutonomyToolsContext, access: Session
       'Cross-Session discovery and delegation require an interactive user turn and are denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
     )
   }
+  const deliveryKind = interaction.deliveryTurnKind
+  if (!deliveryKind) return
+  if (access === 'delegation-dispatch' && deliveryKind === 'delegation-reply') return
+  if (access === 'delegation-approval' && deliveryKind === 'delegation-approval-review') return
+  if (
+    (access === 'inspect' || access === 'delegation-control' || access === 'cancel-own') &&
+    (deliveryKind === 'delegation-reply' || deliveryKind === 'delegation-approval-review')
+  ) {
+    return
+  }
+  throw new AgentSessionDeliveryRoutingError(
+    'SESSION_TOOL_FORBIDDEN',
+    'Cross-Session tools are restricted during automatic delivery turns'
+  )
 }
 
 /** Session tools share the sender gates; routing failures keep a machine-readable code for the model. */
@@ -154,23 +185,36 @@ function listSessions(ctx: AutonomyToolsContext, args: z.output<typeof SessionLi
   }
 }
 
-function listAgents(): CallToolResult {
+function listAgents(ctx: AutonomyToolsContext): CallToolResult {
+  const delegation = normalizeSubagentDelegation(agentSessionService.getSubagentDelegation(ctx.sessionId), ctx.agentId)
+  const configuredIds = delegation
+    ? new Set(resolveConfiguredSubagentsFromConfig(delegation, ctx.agentId).map((member) => member.id))
+    : undefined
+  const memberById = delegation ? new Map(delegation.members.map((member) => [member.agentId, member])) : undefined
   const agents = agentService
     .listAgents()
-    .agents.filter((agent) => agent.type !== 'local' || agent.localRuntime?.enabled)
-    .map((agent) => ({
-      id: agent.id,
-      name: agent.name,
-      emoji: agent.configuration?.avatar ?? '',
-      description: agent.description ?? '',
-      model: agent.model,
-      readOnly: isProtectedBuiltinAgentRole(agent.configuration?.builtin_role),
-      runtime: {
-        type: agent.type,
-        available: runtimeDriverRegistry.getAgentSessionDriver(agent.type) !== undefined
-      },
-      ...(agent.type === 'local' ? { readiness: 'unchecked' } : { modelConfigured: agent.model !== null })
-    }))
+    .agents.filter((agent) => {
+      if (configuredIds) return configuredIds.has(agent.id)
+      return agent.type !== 'local' || agent.localRuntime?.enabled
+    })
+    .map((agent) => {
+      const configured = memberById?.get(agent.id)
+      return {
+        id: agent.id,
+        name: agent.name,
+        emoji: agent.configuration?.avatar ?? '',
+        description: agent.description ?? '',
+        model: agent.model,
+        readOnly: isProtectedBuiltinAgentRole(agent.configuration?.builtin_role),
+        runtime: {
+          type: agent.type,
+          available: runtimeDriverRegistry.getAgentSessionDriver(agent.type) !== undefined
+        },
+        ...(configured?.role ? { role: configured.role } : {}),
+        ...(delegation?.defaultAgentId === agent.id ? { isDefault: true } : {}),
+        ...(agent.type === 'local' ? { readiness: 'unchecked' } : { modelConfigured: agent.model !== null })
+      }
+    })
   return { content: [{ type: 'text', text: JSON.stringify({ agents }) }] }
 }
 
@@ -334,23 +378,15 @@ function resolveWorkspaceForNewSession(
 }
 
 function delegateAgent(ctx: AutonomyToolsContext, args: z.output<typeof AgentDelegateInputSchema>): CallToolResult {
-  const target = agentService.getAgent(args.target_agent_id)
-  if (!target || target.type !== 'local' || !target.localRuntime?.enabled) {
-    throw new Error('Delegation requires an enabled local Agent from Agent Services')
-  }
-  if (!runtimeDriverRegistry.getAgentSessionDriver(target.type)) {
-    throw new Error('The target Agent runtime is unavailable')
-  }
-  const created = application.get('AgentSessionDeliveryService').acceptWithNewSession({
-    delegation: true,
-    senderAgentId: ctx.agentId,
-    senderSessionId: ctx.sessionId,
-    targetAgentId: target.id,
-    sessionName: args.title ?? '',
-    workspace: args.workspace_id
-      ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: args.workspace_id }
-      : ctx.workspaceSource,
-    content: args.message
+  const created = dispatchSubagentDelegation({
+    callerSessionId: ctx.sessionId,
+    callerAgentId: ctx.agentId,
+    callerWorkspaceSource: ctx.workspaceSource,
+    targetAgentId: args.target_agent_id,
+    message: args.message,
+    title: args.title,
+    explicitWorkspaceId: args.workspace_id,
+    requireConfiguredRoster: false
   })
   return {
     content: [
@@ -361,6 +397,7 @@ function delegateAgent(ctx: AutonomyToolsContext, args: z.output<typeof AgentDel
           agentId: created.session.agentId,
           sessionId: created.session.id,
           requestId: created.message.id,
+          originSessionId: ctx.sessionId,
           workspace: created.session.workspace,
           delivery: created.message.delivery
         })
@@ -455,7 +492,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
       description: 'List available Cherry Agents with their public identity and runtime readiness.',
       inputSchema: z.object({})
     },
-    () => runSessionTool(ctx, listAgents, 'inspect')
+    () => runSessionTool(ctx, () => listAgents(ctx), 'inspect')
   )
   server.registerTool(
     SESSION_SEARCH_TOOL_NAME,
@@ -515,6 +552,31 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
       )
   )
   server.registerTool(
+    DELEGATION_RESPOND_APPROVAL_TOOL_NAME,
+    {
+      title: 'Respond to delegation approval',
+      description:
+        'Arbitrate a pending tool permission request from a delegated subagent ("approve", "deny", or "ask_user" to escalate to the user).',
+      inputSchema: z.strictObject({
+        request_id: z.string().trim().min(1),
+        approval_id: z.string().trim().min(1),
+        decision: z.enum(['approve', 'deny', 'ask_user']),
+        reason: z.string().trim().max(500).optional()
+      })
+    },
+    (args) =>
+      runSessionTool(
+        ctx,
+        () => {
+          const result = application
+            .get('AgentDelegationService')
+            .arbitrate(ctx.sessionId, args.request_id, args.approval_id, args.decision, args.reason)
+          return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+        },
+        'delegation-approval'
+      )
+  )
+  server.registerTool(
     AGENT_DELEGATE_TOOL_NAME,
     {
       title: 'Delegate to agent',
@@ -522,7 +584,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
         'Delegate a project task to an enabled local Agent in a new dedicated Session. Uses the current project unless workspace_id is provided. Returns a durable request immediately; one terminal result arrives asynchronously. Runtime availability does not prove CLI authentication or model access.',
       inputSchema: AgentDelegateInputSchema
     },
-    (args) => runSessionTool(ctx, () => delegateAgent(ctx, args))
+    (args) => runSessionTool(ctx, () => delegateAgent(ctx, args), 'delegation-dispatch')
   )
   server.registerTool(
     SESSION_DELIVERIES_TOOL_NAME,

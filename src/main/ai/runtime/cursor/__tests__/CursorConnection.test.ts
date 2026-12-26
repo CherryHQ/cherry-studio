@@ -12,6 +12,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
+import { acquireLocalAgentSubagentLease } from '../../../mcp/localAgentSubagentBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import { runtimeDriverRegistry } from '../../registry'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../../types'
@@ -38,6 +39,11 @@ vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
   acquireLocalAgentBrowserLease: vi.fn()
 }))
 
+vi.mock(import('../../../mcp/localAgentSubagentBridge'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  acquireLocalAgentSubagentLease: vi.fn()
+}))
+
 function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
   return {
     message: {
@@ -49,7 +55,11 @@ function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
   } as unknown as AgentRuntimeUserInput
 }
 
-async function createCursorSession(nativeModel?: string, resume?: string) {
+async function createCursorSession(
+  nativeModel?: string,
+  resume?: string,
+  startOptions?: Parameters<CursorConnection['start']>[2]
+) {
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   const agent: SDKAgent = {
     agentId: resume ?? 'cursor-agent-1',
@@ -76,7 +86,7 @@ async function createCursorSession(nativeModel?: string, resume?: string) {
     for await (const event of connection.events) events.push(event)
   })()
 
-  await connection.start('/tmp/cursor-workspace', resume)
+  await connection.start('/tmp/cursor-workspace', resume, startOptions)
   return {
     connection,
     events,
@@ -281,5 +291,72 @@ describe('CursorConnection', () => {
       { model: 'claude-sonnet-4-6', agentId: undefined },
       { model: 'claude-sonnet-4-6', agentId: 'cursor-agent-1' }
     ])
+  })
+
+  it('mounts cherry-subagents MCP lease, injects turn-1 fallback subagent prompt only when mounted, and disposes lease on close or concurrent failure', async () => {
+    const disposeLease = vi.fn(async () => {})
+    vi.mocked(acquireLocalAgentSubagentLease).mockResolvedValueOnce({
+      url: 'http://127.0.0.1:19999/mcp',
+      token: 'cursor-subagent-token',
+      headers: { Authorization: 'Bearer cursor-subagent-token' },
+      dispose: disposeLease
+    })
+    const makeRun = (): Run =>
+      ({
+        status: 'completed',
+        wait: async () => ({ id: 'run-1', status: 'completed' }) as unknown as Awaited<ReturnType<Run['wait']>>,
+        cancel: vi.fn()
+      }) as unknown as Run
+    vi.mocked(sendCursorTurn).mockResolvedValue(makeRun())
+
+    const subagentPrompt = 'SUBAGENT_ROSTER_MARKER'
+    const mounted = await createCursorSession('claude-sonnet-4-6', undefined, {
+      optionalSystemPrompt: `BASE_PROMPT\n\n${subagentPrompt}`,
+      optionalSubagentPrompt: subagentPrompt
+    })
+    expect(vi.mocked(openCursorSession).mock.calls.at(-1)?.[0]).toMatchObject({
+      mcpServers: {
+        'cherry-subagents': {
+          type: 'http',
+          url: 'http://127.0.0.1:19999/mcp'
+        }
+      }
+    })
+
+    await mounted.connection.send(userInput('turn-1', 'first question'))
+    await mounted.connection.send(userInput('turn-2', 'second question'))
+    expect(vi.mocked(sendCursorTurn).mock.calls[0]?.[1].text).toContain('BASE_PROMPT')
+    expect(vi.mocked(sendCursorTurn).mock.calls[0]?.[1].text).toContain(subagentPrompt)
+    expect(vi.mocked(sendCursorTurn).mock.calls[0]?.[1].text).toContain('first question')
+    expect(vi.mocked(sendCursorTurn).mock.calls[1]?.[1].text).toBe('second question')
+    await mounted.closeAndDrain()
+    expect(disposeLease).toHaveBeenCalledTimes(1)
+
+    // When subagentLease is undefined, optionalSubagentPrompt is stripped from turn-1 fallback instructions.
+    vi.mocked(sendCursorTurn).mockClear()
+    vi.mocked(acquireLocalAgentSubagentLease).mockResolvedValueOnce(undefined)
+    const unmounted = await createCursorSession('claude-sonnet-4-6', undefined, {
+      optionalSystemPrompt: `BASE_PROMPT\n\n${subagentPrompt}`,
+      optionalSubagentPrompt: subagentPrompt
+    })
+    await unmounted.connection.send(userInput('turn-unmounted', 'ask directly'))
+    expect(vi.mocked(sendCursorTurn).mock.calls[0]?.[1].text).toContain('BASE_PROMPT')
+    expect(vi.mocked(sendCursorTurn).mock.calls[0]?.[1].text).not.toContain(subagentPrompt)
+    await unmounted.closeAndDrain()
+
+    // Concurrent browser lease failure disposes an already-acquired subagent lease via connection.close().
+    const disposeOnError = vi.fn(async () => {})
+    vi.mocked(acquireLocalAgentSubagentLease).mockResolvedValueOnce({
+      url: 'http://127.0.0.1:19999/mcp',
+      token: 'err-token',
+      headers: { Authorization: 'Bearer err-token' },
+      dispose: disposeOnError
+    })
+    vi.mocked(acquireLocalAgentBrowserLease).mockRejectedValueOnce(new Error('cursor browser bridge error'))
+    const launch = localLaunch({ presetId: 'cursor', enabled: true, args: [], env: {} })
+    const failedConn = new CursorConnection('session-cursor-err', 'agent-cursor', launch.config, launch.target)
+    await expect(failedConn.start('/tmp/cursor-workspace')).rejects.toThrow('cursor browser bridge error')
+    await failedConn.close()
+    expect(disposeOnError).toHaveBeenCalledTimes(1)
   })
 })

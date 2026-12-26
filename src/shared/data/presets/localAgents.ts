@@ -77,6 +77,7 @@ export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   promptSuggestion: PromptSuggestionCapability
   supportsSessionRestoreCheck?: boolean
   requiresActiveModelForSubscriptionUsage?: boolean
+  sessionMcp?: 'unsupported'
   modelPicker?: z.infer<typeof LocalRuntimeModelPickerCapabilitiesSchema>
 }
 
@@ -151,7 +152,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...openClawCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'Gateway ACP exposes no verified Skill command identity' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    sessionMcp: 'unsupported'
   },
   {
     ...dshCli,

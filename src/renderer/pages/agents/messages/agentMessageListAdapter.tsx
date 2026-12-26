@@ -208,6 +208,9 @@ interface AgentMessageListParams {
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   assistantProfile?: MessageUserProfile
+  authorProfiles?: MessageListMeta['authorProfiles']
+  subagentBadgeIcon?: MessageListMeta['subagentBadgeIcon']
+  activeModelLabel?: MessageListMeta['activeModelLabel']
   assistantId?: string
   providerErrorSettingsPath?: string
   isLoading: boolean
@@ -288,6 +291,9 @@ export function useAgentMessageListProviderValue({
   partsByMessageId,
   streamingLayers,
   assistantProfile,
+  authorProfiles,
+  subagentBadgeIcon,
+  activeModelLabel,
   assistantId,
   providerErrorSettingsPath,
   isLoading,
@@ -402,30 +408,59 @@ export function useAgentMessageListProviderValue({
         .map((row) => row.id)
     }
   }, [streamingLayers, timeline])
-  const visibleRows = useMemo(
-    () =>
-      timeline.rows.filter(({ message, parts }) => {
-        if (!parts.length) return true
-        if (
-          message.role === 'system' &&
-          message.metadata?.provenance?.source === 'workbuddy' &&
-          parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
-        )
-          return false
-        return parts.some((part) => !hasPartParentToolCallId(part))
-      }),
-    [timeline.rows]
-  )
+  const visibleEntries = useMemo(() => {
+    const entries: Array<{ row: AgentTimelineRow; hideHeader?: boolean }> = []
+    let sawHiddenDelegation = false
+    for (const row of timeline.rows) {
+      const { message, parts } = row
+      const delivery = message.metadata?.delivery
+      if (delivery?.delegation && (delivery.inReplyTo || delivery.approvalReview)) {
+        sawHiddenDelegation = true
+        continue
+      }
+      if (
+        parts.length &&
+        message.role === 'system' &&
+        message.metadata?.provenance?.source === 'workbuddy' &&
+        parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
+      ) {
+        continue
+      }
+      if (parts.length && !parts.some((part) => !hasPartParentToolCallId(part))) {
+        continue
+      }
+      const isAssistantContent = message.role === 'assistant' && row.kind !== 'marker' && row.kind !== 'interrupted'
+      let hideHeader = false
+      if (sawHiddenDelegation) {
+        const previous = entries.at(-1)
+        const prevIsAssistantContent =
+          previous &&
+          previous.row.message.role === 'assistant' &&
+          previous.row.kind !== 'marker' &&
+          previous.row.kind !== 'interrupted'
+        if (isAssistantContent && prevIsAssistantContent) {
+          hideHeader = true
+        }
+        sawHiddenDelegation = false
+      }
+      entries.push({ row, ...(hideHeader && { hideHeader }) })
+    }
+    return entries
+  }, [timeline.rows])
   const messageItems = useMemo(
     () =>
-      visibleRows.map((row) => {
+      visibleEntries.map(({ row, hideHeader }) => {
         const waitingForModel = row.message.role === 'user' && pendingSteerIds?.includes(row.id)
+        const showHeader = hideHeader ? false : row.showHeader
+        const isRunBoundary = row.isRunBoundary
         const cached = messageItemCacheRef.current.get(row)
         if (
           cached &&
           cached.assistantId === resolvedAgentId &&
           cached.topicId === topic.id &&
-          cached.item.waitingForModel === waitingForModel
+          cached.item.waitingForModel === waitingForModel &&
+          cached.item.showHeader === showHeader &&
+          cached.item.isRunBoundary === isRunBoundary
         )
           return cached.item
         const item: MessageListItem = {
@@ -433,20 +468,20 @@ export function useAgentMessageListProviderValue({
           id: row.id,
           partIds: row.partIds,
           ...(row.kind !== undefined && { presentation: row.kind }),
-          showHeader: row.showHeader,
+          showHeader,
           waitingForModel,
           ...(row.sourceMessageId && { parentId: null }),
           sourceMessageId: row.sourceMessageId,
           ...(row.isFilteredSlice && { isFilteredSlice: true }),
           isBeforeLatestRunInput: row.isBeforeLatestRunInput,
-          isRunBoundary: row.isRunBoundary,
-          ...(row.isRunBoundary === false && { stats: undefined })
+          isRunBoundary,
+          ...(isRunBoundary === false && { stats: undefined })
         }
         if (row.message.role === 'assistant' && row.message.metadata?.provenance) item.messageSnapshot = undefined
         messageItemCacheRef.current.set(row, { assistantId: resolvedAgentId, item, topicId: topic.id })
         return item
       }),
-    [resolvedAgentId, visibleRows, topic.id, pendingSteerIds]
+    [resolvedAgentId, visibleEntries, topic.id, pendingSteerIds]
   )
 
   const getDoctorSubject = useCallback(
@@ -659,7 +694,7 @@ export function useAgentMessageListProviderValue({
     }
     const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
     const turnIdByRowId = new Map<string, string>()
-    for (const row of visibleRows) {
+    for (const { row } of visibleEntries) {
       if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
       if (row.isRunBoundary === false) continue
       const status = row.message.metadata?.status
@@ -687,7 +722,7 @@ export function useAgentMessageListProviderValue({
     normalInteractionsEnabled,
     openDiffReview,
     sessionChangesIndex,
-    visibleRows
+    visibleEntries
   ])
 
   const messageFooters = useMemo(() => {
@@ -919,15 +954,26 @@ export function useAgentMessageListProviderValue({
       selectionLayer: true,
       userProfile: headerCapabilities.userProfile,
       assistantProfile,
+      authorProfiles,
       authorAvatars:
         assistantProfile?.id && assistantProfile.avatar !== undefined
           ? new Map([[assistantProfile.id, assistantProfile.avatar]])
           : undefined,
       assistantAvatarSources,
+      subagentBadgeIcon,
+      activeModelLabel,
       imageExportFileName: topic.name,
       aiUsageMessageKind: 'agent-session'
     }),
-    [assistantProfile, assistantAvatarSources, headerCapabilities.userProfile, topic.name]
+    [
+      activeModelLabel,
+      assistantProfile,
+      assistantAvatarSources,
+      authorProfiles,
+      headerCapabilities.userProfile,
+      subagentBadgeIcon,
+      topic.name
+    ]
   )
 
   return useMemo(() => ({ state, actions, meta }), [actions, meta, state])

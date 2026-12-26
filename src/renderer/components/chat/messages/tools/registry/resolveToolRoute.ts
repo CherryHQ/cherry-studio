@@ -35,6 +35,7 @@ import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
+import { extractDelegationReceiptFromToolView, isDelegationToolCall } from '../agent/sessionToolResult'
 import { getAutomationReplKind } from '../automation/automationRepl'
 import { isChannelAuthQrRequest } from '../channelConfigTool'
 import { isCodemodeToolName, isMetaToolName } from '../meta/metaToolNames'
@@ -58,6 +59,7 @@ export type ToolRouteKind =
   | 'diagnostic-report-card'
   | 'resource-identity-card'
   | 'scheduled-task-card'
+  | 'agent-delegation-card'
   | 'report-artifacts'
   | 'channel-auth-qr'
   | 'automation-repl'
@@ -233,6 +235,14 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   const rawServer = mcp?.serverId ?? parsed?.serverPart
   const mcpToolName = mcp?.toolName ?? parsed?.toolPart
   const normalizedServer = normalizeCherryMcpServerId(rawServer)
+
+  if (
+    view.execution.phase === 'done' &&
+    isDelegationToolCall(view) &&
+    (hasDeferredRawOutput(view) || extractDelegationReceiptFromToolView(view) !== undefined)
+  ) {
+    return { kind: 'agent-delegation-card', placement: 'inline-card' }
+  }
 
   // Unrelated servers can expose the same names and output shape as a local action.
   if (mcp && !canonical && !isKnownCherryMcpServer(normalizedServer ?? '')) {

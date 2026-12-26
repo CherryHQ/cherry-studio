@@ -4,6 +4,7 @@
 
 import * as z from 'zod'
 
+import { AgentSubagentDelegationSchema } from '@shared/ai/agentSubagentDelegation'
 import { AgentSessionImportMetadataSchema } from '@shared/data/types/conversationImport'
 import { GroupIdSchema } from '@shared/data/types/group'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
@@ -37,6 +38,8 @@ export const AgentSessionEntitySchema = z.strictObject({
   groupId: GroupIdSchema.nullable().optional(),
   /** Per-session model override; null/missing follows the parent agent's model. */
   model: UniqueModelIdSchema.nullable().optional(),
+  /** Per-session delegated subagent roster and per-subagent overrides. */
+  subagentDelegation: AgentSubagentDelegationSchema.nullable().optional(),
   /** May be empty for an untitled placeholder session, matching topic.name semantics. */
   name: SessionNameEntitySchema,
   isNameManuallyEdited: z.boolean(),
@@ -86,6 +89,7 @@ export const UpdateAgentSessionSchema = z.strictObject({
   description: z.string().optional(),
   groupId: GroupIdSchema.nullable().optional(),
   model: UniqueModelIdSchema.nullable().optional(),
+  subagentDelegation: AgentSubagentDelegationSchema.nullable().optional(),
   completed: z.boolean().optional()
 })
 

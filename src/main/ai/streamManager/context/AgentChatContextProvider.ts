@@ -20,6 +20,10 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import {
+  type AgentSessionDeliveryTurnKind,
+  resolveAgentSessionDeliveryTurnKind
+} from '@main/ai/agentSession/subagentDelegation'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -90,6 +94,7 @@ export type ValidatedAgentDispatch = {
   userMessageId: string
   userMessageParts: CherryMessagePart[]
   deliveryMessage?: AgentSessionMessageEntity
+  deliveryTurnKind?: AgentSessionDeliveryTurnKind
   resendUnsent?: Pick<AgentSessionMessageEntity, 'id' | 'updatedAt'>
   shouldAutoNameInitialTurn: boolean
 }
@@ -244,6 +249,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         ? !agentSessionMessageService.hasSessionMessages(sessionId, deliveryMessage.id)
         : !agentSessionMessageService.hasSessionMessages(sessionId)) ||
       (!session.isNameManuallyEdited && isLocalAgentPlaceholderTitle(session.name, () => localRuntime?.presetId))
+    const deliveryTurnKind = deliveryMessage ? resolveAgentSessionDeliveryTurnKind(deliveryMessage.delivery) : undefined
     return {
       sessionId,
       parentMessageId,
@@ -285,6 +291,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       userMessageId: deliveryMessage?.id ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
+      ...(deliveryTurnKind ? { deliveryTurnKind } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
       shouldAutoNameInitialTurn
     }
@@ -392,6 +399,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         assistantMessageId,
         userMessage,
         headless: validated.headless,
+        ...(validated.deliveryTurnKind ? { deliveryTurnKind: validated.deliveryTurnKind } : {}),
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
         ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
         ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
@@ -544,6 +552,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
         headless: validated.headless,
+        ...(validated.deliveryTurnKind ? { deliveryTurnKind: validated.deliveryTurnKind } : {}),
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
         ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
         ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),

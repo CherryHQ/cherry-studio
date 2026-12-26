@@ -51,6 +51,8 @@ const mocks = vi.hoisted(() => ({
   hasUnsettledTopicWork: vi.fn(),
   getSubscribedChannels: vi.fn(),
   getAdapter: vi.fn(),
+  isApprovalReviewActive: vi.fn(),
+  onApprovalReviewSettled: vi.fn(),
   logger: {
     info: vi.fn(),
     warn: vi.fn(),
@@ -117,6 +119,7 @@ vi.mock('@data/services/AgentSessionService', () => ({
     listActiveIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByWorkspace: () => [],
+    listDelegatedChildIds: () => [],
     listSystemWorkspaceSessions: mocks.listSystemWorkspaceSessions,
     restore: mocks.restore,
     notifyPurged: vi.fn(),
@@ -200,6 +203,16 @@ const dbService = {
 vi.mock('@application', () => ({
   application: {
     getPath: mocks.getPath,
+    getExisting: (name: string) => {
+      if (name === 'AgentDelegationService') {
+        return {
+          cancelOwnedBy: async () => {},
+          isApprovalReviewActive: mocks.isApprovalReviewActive,
+          onApprovalReviewSettled: mocks.onApprovalReviewSettled
+        }
+      }
+      return undefined
+    },
     get: (name: string) => {
       if (name === 'TerminalService')
         return {
@@ -220,7 +233,12 @@ vi.mock('@application', () => ({
       if (name === 'AiStreamManager') return manager
       if (name === 'ComposerFollowupQueueService') return { hasRunnableItemsForSession: mocks.followupsRunnable }
       if (name === 'DbService') return dbService
-      if (name === 'AgentDelegationService') return { cancelOwnedBy: async () => {} }
+      if (name === 'AgentDelegationService')
+        return {
+          cancelOwnedBy: async () => {},
+          isApprovalReviewActive: mocks.isApprovalReviewActive,
+          onApprovalReviewSettled: mocks.onApprovalReviewSettled
+        }
       if (name === 'AgentImportService') return defaultServiceInstances.AgentImportService
       if (name === 'AgentSessionDeliveryService') return deliveryOwner
       if (name === 'JobManager')
@@ -289,8 +307,8 @@ describe('AgentSessionDeliveryService', () => {
     vi.clearAllMocks()
     mocks.terminalListeners.clear()
     mocks.idleListeners.clear()
-    mocks.listAccepted.mockReturnValue([])
-    mocks.listRecoverable.mockReturnValue([])
+    mocks.listAccepted.mockReset().mockReturnValue([])
+    mocks.listRecoverable.mockReset().mockReturnValue([])
     mocks.listRuntimeResumeTokensBySession.mockReturnValue(new Map<string, Set<string>>())
     mocks.hasLiveStream.mockReturnValue(false)
     mocks.hasUnsettledTopicWork.mockReturnValue(false)
@@ -304,7 +322,9 @@ describe('AgentSessionDeliveryService', () => {
     mocks.getPath.mockReturnValue('/mock/feature.agents.system_workspaces')
     mocks.purgeSystemWorkspace.mockResolvedValue(undefined)
     mocks.listSystemWorkspaceSessions.mockReturnValue([])
-    mocks.getMessage.mockReturnValue(accepted)
+    mocks.getMessage.mockReset().mockReturnValue(accepted)
+    mocks.isApprovalReviewActive.mockReset().mockReturnValue(true)
+    mocks.onApprovalReviewSettled.mockReset()
     mocks.markTerminalError.mockReset()
     mocks.validateDispatch.mockResolvedValue({
       sessionId: 'target',
@@ -314,11 +334,11 @@ describe('AgentSessionDeliveryService', () => {
       agentDefaultModel: 'provider::model',
       uniqueModelId: 'provider::model'
     })
-    mocks.persistDispatchTx.mockReturnValue({
+    mocks.persistDispatchTx.mockReset().mockReturnValue({
       assistantMessageId: assistant.id,
       savedMessages: [accepted, assistant]
     })
-    mocks.claim.mockReturnValue({ ...accepted, delivery: { ...accepted.delivery, status: 'delivering' } })
+    mocks.claim.mockReset().mockReturnValue({ ...accepted, delivery: { ...accepted.delivery, status: 'delivering' } })
     mocks.activateDispatch.mockReturnValue({
       topicId: 'agent-session:target',
       models: [{ modelId: 'provider::model', request: {} }],
@@ -518,7 +538,61 @@ describe('AgentSessionDeliveryService', () => {
     await service.drainInFlight({ timeoutMs: 100 })
 
     expect(mocks.getSubscribedChannels).not.toHaveBeenCalled()
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ listeners: [] }))
+  })
+
+  it('keeps inline subagent reply callbacks interactive so the main agent can delegate rework rounds', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    const subagentReply = {
+      ...accepted,
+      delivery: {
+        ...accepted.delivery,
+        delegation: true as const,
+        inReplyTo: 'req-round-1'
+      }
+    }
+    mocks.getMessage.mockReturnValue(subagentReply)
+    mocks.listAccepted.mockReturnValueOnce([subagentReply]).mockReturnValue([])
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: false, agentDeliveryMessage: subagentReply })
+    )
+    expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  it('dispatches delegated subagent tasks interactively with requested reasoning effort so tool approvals route to arbitration', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    const delegatedTask = {
+      ...accepted,
+      delivery: {
+        ...accepted.delivery,
+        delegation: true as const,
+        inReplyTo: null,
+        reasoningEffort: 'high' as const
+      }
+    }
+    mocks.getMessage.mockReturnValue(delegatedTask)
+    mocks.listAccepted.mockReturnValueOnce([delegatedTask]).mockReturnValue([])
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headless: false,
+        reasoningEffort: 'high',
+        agentDeliveryMessage: delegatedTask
+      })
+    )
+    expect(mocks.send).toHaveBeenCalledOnce()
   })
 
   it('starts a native CLI delivery without treating its runtime identity as a configured model', async () => {
@@ -837,6 +911,96 @@ describe('AgentSessionDeliveryService', () => {
     expect(mocks.validateDispatch).toHaveBeenCalledTimes(2)
     expect(mocks.claim).toHaveBeenCalledOnce()
     expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  it('settles stale approvalReview deliveries immediately and continues dispatching the session queue', async () => {
+    const staleReview = {
+      ...accepted,
+      id: 'review-stale-1',
+      delivery: {
+        ...accepted.delivery,
+        delegation: true as const,
+        approvalReview: {
+          requestId: 'req-1',
+          approvalId: 'app-already-settled',
+          toolName: 'Bash',
+          subagentName: 'Codex'
+        }
+      }
+    }
+    const followUp = {
+      ...accepted,
+      id: 'delivery-next-2'
+    }
+    mocks.isApprovalReviewActive.mockReturnValue(false)
+    mocks.getMessage.mockImplementation((_sessionId: string, id: string) =>
+      id === 'review-stale-1' ? staleReview : followUp
+    )
+    mocks.listAccepted.mockReturnValueOnce([staleReview, followUp]).mockReturnValueOnce([followUp]).mockReturnValue([])
+    mocks.claim.mockReturnValue({ ...followUp, delivery: { ...followUp.delivery, status: 'delivering' } })
+
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.fail).toHaveBeenCalledWith(staleReview, {
+      code: 'APPROVAL_SETTLED',
+      message: 'The subagent approval request was already settled'
+    })
+    expect(mocks.onApprovalReviewSettled).toHaveBeenCalledWith('app-already-settled')
+    expect(mocks.validateDispatch).toHaveBeenCalledTimes(1)
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(expect.objectContaining({ agentDeliveryMessage: followUp }))
+    expect(mocks.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a concurrently retracted delivery claim loss as settled so runSessionQueue immediately dispatches the next row', async () => {
+    const retractedReview = {
+      ...accepted,
+      id: 'review-retracted-1',
+      delivery: {
+        ...accepted.delivery,
+        delegation: true as const,
+        approvalReview: {
+          requestId: 'req-1',
+          approvalId: 'app-retracted',
+          toolName: 'Bash',
+          subagentName: 'Codex'
+        }
+      }
+    }
+    const nextDelivery = {
+      ...accepted,
+      id: 'delivery-after-retract'
+    }
+    let claimCalls = 0
+    mocks.claim.mockImplementation((_tx: unknown, _sessionId: string, id: string) => {
+      claimCalls += 1
+      if (id === 'review-retracted-1') return null
+      return { ...nextDelivery, delivery: { ...nextDelivery.delivery, status: 'delivering' } }
+    })
+    mocks.getMessage.mockImplementation((_sessionId: string, id: string) => {
+      if (id === 'review-retracted-1') {
+        return claimCalls === 0
+          ? retractedReview
+          : { ...retractedReview, delivery: { ...retractedReview.delivery, status: 'failed' } }
+      }
+      return nextDelivery
+    })
+    mocks.listAccepted
+      .mockReturnValueOnce([retractedReview, nextDelivery])
+      .mockReturnValueOnce([nextDelivery])
+      .mockReturnValue([])
+
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(claimCalls).toBe(2)
+    expect(mocks.send).toHaveBeenCalledTimes(1)
   })
 
   it('bounds repeated concurrent-modification revalidation instead of spinning on one durable row', async () => {

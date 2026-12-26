@@ -52,6 +52,7 @@ import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/a
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { isLinux } from '@main/core/platform'
 import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
+import type { AgentSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -277,7 +278,8 @@ export async function buildClaudeCodeSessionSettings(
     skillRoots,
     sandboxPolicy !== undefined,
     session.workspace?.type,
-    builtin
+    builtin,
+    session.subagentDelegation
   )
 
   // 6. MCP servers (session + built-in)
@@ -651,7 +653,8 @@ export async function buildSystemPrompt(
   skillRoots: readonly string[] = [],
   sandboxed = false,
   workspaceType?: AgentWorkspaceType,
-  builtin?: BuiltinMcpContext
+  builtin?: BuiltinMcpContext,
+  subagentDelegation?: AgentSubagentDelegation | null
 ): Promise<{
   systemPrompt: ClaudeCodeSettings['systemPrompt']
   mcpInstructions: string
@@ -669,7 +672,8 @@ export async function buildSystemPrompt(
     channelLinked,
     nativeMcpInstructions: true,
     builtin,
-    genUiEnabled: builtin?.exposure.genUiEnabled ?? application.get('PreferenceService').get(genUiPlugin.preference)
+    genUiEnabled: builtin?.exposure.genUiEnabled ?? application.get('PreferenceService').get(genUiPlugin.preference),
+    subagentDelegation
   })
 
   const skillGuidance = skillRoots.length
@@ -714,12 +718,13 @@ export function buildClaudeAgentPrompt({
   genUiEnabled = false,
   builtin,
   nativeMcpInstructions,
-  instructionsSlot
+  instructionsSlot,
+  subagentDelegation
 }: {
   agent: Pick<
     AgentEntity,
     'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
-  >
+  > & { id?: string }
   cwd: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
@@ -733,6 +738,7 @@ export function buildClaudeAgentPrompt({
   builtin?: BuiltinMcpContext
   nativeMcpInstructions?: boolean
   instructionsSlot?: string
+  subagentDelegation?: AgentSubagentDelegation | null
 }) {
   const { allowsTool } = builtin ?? resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
   const genUiName = buildRawMcpToolName(CHERRY_MCP_SERVER.GEN_UI, GEN_UI_TOOL_NAME)
@@ -765,7 +771,8 @@ export function buildClaudeAgentPrompt({
     nativeBaseEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,
     instructionsSlot,
     effectiveLanguage,
-    modelName: promptModelName
+    modelName: promptModelName,
+    subagentDelegation
   })
 }
 

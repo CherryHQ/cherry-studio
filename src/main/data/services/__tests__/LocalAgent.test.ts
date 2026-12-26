@@ -429,7 +429,7 @@ describe('local agents on migrated SQLite', () => {
     const captured: Array<string | { mode: 'append' | 'override'; text: string } | undefined> = []
     const capturedConfigs: LocalAgentConfiguration[] = []
     using connectSpy = vi.spyOn(acpDriver, 'connect').mockImplementation(async (input, config) => {
-      captured.push(input.systemPrompt)
+      captured.push(input.systemPrompt ?? input.optionalSystemPrompt)
       capturedConfigs.push(config)
       return {} as never
     })

@@ -1530,4 +1530,73 @@ describe('useAgentMessageListProviderValue', () => {
       }
     })
   })
+
+  it('coalesces assistant handoff and continuation replies across hidden delegation delivery messages', () => {
+    const handoff: CherryUIMessage = {
+      id: 'assistant-handoff',
+      role: 'assistant',
+      parts: [{ type: 'text', text: '已交给 OpenCode 处理' }],
+      partIds: ['p-1'],
+      metadata: {
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success',
+        stats: { totalTokens: 15 }
+      }
+    }
+    const hiddenWakeup: CherryUIMessage = {
+      id: 'delegation-wakeup',
+      role: 'user',
+      parts: [{ type: 'text', text: 'MID_SWITCH_OK' }],
+      partIds: ['p-2'],
+      metadata: {
+        createdAt: '2026-01-01T00:00:01.000Z',
+        delivery: {
+          version: 1,
+          delegation: true,
+          sender: { agentId: 'opencode', sessionId: 'child-1' },
+          receiver: { agentId: 'ag', sessionId: 'session-1' },
+          replyPolicy: 'none',
+          sourceMessageId: 'child-msg-1',
+          outcome: 'success',
+          error: null,
+          statusAt: '2026-01-01T00:00:01.000Z',
+          status: 'consumed',
+          inReplyTo: 'req-1',
+          turnRef: null
+        }
+      }
+    }
+    const continuation: CherryUIMessage = {
+      id: 'assistant-continuation',
+      role: 'assistant',
+      parts: [{ type: 'text', text: '已完成回复：MID_SWITCH_OK' }],
+      partIds: ['p-3'],
+      metadata: {
+        createdAt: '2026-01-01T00:00:02.000Z',
+        status: 'success',
+        stats: { totalTokens: 30 }
+      }
+    }
+
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:session-1', name: 'Session', messages: [] } as unknown as Topic,
+        messages: [handoff, hiddenWakeup, continuation],
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+    )
+
+    expect(result.current.state.messages).toHaveLength(2)
+    expect(result.current.state.messages[0]).toMatchObject({
+      id: 'assistant-handoff',
+      isRunBoundary: true
+    })
+    expect(result.current.state.messages[1]).toMatchObject({
+      id: 'assistant-continuation',
+      showHeader: false,
+      isRunBoundary: true
+    })
+  })
 })

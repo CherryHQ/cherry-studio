@@ -3,7 +3,9 @@ import {
   extractAcpToolPaths as extractRawInputPaths
 } from '@cherrystudio/agent-runtime-acp/tools'
 import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
+import { LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS } from '@main/ai/agentSession/subagentDelegation'
 import { isPathWithinRootSync } from '@main/ai/toolApproval/pathContainment'
+import { matchLocalSubagentToolName } from '@shared/ai/agentSubagentDelegation'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
@@ -294,8 +296,10 @@ export function evaluateAcpClientTerminal({
   return 'ask'
 }
 
-const INJECTED_ACP_AUTOMATION_TOOL_PATTERN =
-  /^(?:mcp__automation__(?:js|reset)|mcp_automation\.(?:js|reset)|automation(?:__|\s*:\s*|\/|-|_)(?:js|reset))$/i
+const INJECTED_ACP_AUTOMATION_TOOL_PATTERN = new RegExp(
+  `^(?:mcp__automation(?:_[0-9a-f]{12})?__(?:js|reset)|mcp_automation(?:_[0-9a-f]{12})?_(?:js|reset)|mcp_automation(?:_[0-9a-f]{12})?\\.(?:js|reset)|automation(?:_[0-9a-f]{12})?(?:__|\\s*:\\s*|\\/|-|_)(?:js|reset))$`,
+  'i'
+)
 
 export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetId: string | undefined): boolean {
   if (classifyAcpToolKind(tool) !== 'other') return false
@@ -303,4 +307,15 @@ export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetI
   if (INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(name)) return true
   const native = acpPreset(presetId)?.automationName?.(name, tool.rawInput)
   return !!native && INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(native)
+}
+
+export function isAutoApprovedAcpSubagentTool(tool: AcpPermissionToolLike, presetId?: string): boolean {
+  if (classifyAcpToolKind(tool) !== 'other') return false
+  const name = (tool.name ?? tool.title ?? '').trim()
+  const native = acpPreset(presetId)?.automationName?.(name, tool.rawInput)
+  const matched =
+    matchLocalSubagentToolName(tool.name ?? undefined, tool.rawInput) ??
+    matchLocalSubagentToolName(tool.title ?? undefined, tool.rawInput) ??
+    (native ? matchLocalSubagentToolName(native, tool.rawInput) : undefined)
+  return Boolean(matched && LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS.includes(matched))
 }

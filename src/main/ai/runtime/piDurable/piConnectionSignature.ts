@@ -8,6 +8,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import { resolveConfiguredSubagentsFromConfig } from '@main/ai/agentSession/subagentDelegation'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
@@ -136,7 +137,13 @@ export async function capturePiConnectionSnapshot(
             workspaceId: session.workspaceId,
             workspace: session.workspace,
             environmentId: session.environmentId ?? null,
-            environment: session.environment ?? null
+            environment: session.environment ?? null,
+            subagentDelegation: session.subagentDelegation
+              ? {
+                  config: session.subagentDelegation,
+                  roster: resolveConfiguredSubagentsFromConfig(session.subagentDelegation, agent.id)
+                }
+              : null
           },
           compactionPercent,
           taskRunResult,

@@ -2503,9 +2503,13 @@ describe('AgentSessionMessageService', () => {
       })
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
         { endpoint: '/agent-sessions', kind: 'membership', entityIds: [created.session.id] },
+        { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [created.session.id] },
+        { endpoint: '/agent-sessions/:sessionId', entityIds: [created.session.id] },
+        { endpoint: '/agent-sessions/latest' },
         {
           endpoint: '/agent-sessions/:sessionId/messages',
           kind: 'membership',
+          routeParams: { sessionId: created.session.id },
           entityIds: [created.message.id]
         }
       ])

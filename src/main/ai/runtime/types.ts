@@ -161,6 +161,10 @@ export interface AgentRuntimeConnectInput {
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
   systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  /** Agent/subagent instructions applied only when the runtime supports them (or prepended on turn 1). */
+  optionalSystemPrompt?: string
+  /** Session-scoped subagent delegation instructions applied on both fresh and resumed connections when native system-prompt injection is unavailable. */
+  optionalSubagentPrompt?: string
   additionalDirectories?: readonly string[]
 }
 

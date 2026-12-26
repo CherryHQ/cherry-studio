@@ -49,6 +49,7 @@ const BLOCK_TITLES: Record<string, string> = {
   bootstrap: 'library.config.agent.prompt.block.bootstrap',
   memories: 'library.config.agent.prompt.block.memories',
   citations: 'library.config.agent.prompt.block.citations',
+  subagents: 'library.config.agent.subagents.title',
   language: 'library.config.agent.prompt.block.language'
 }
 /** What keeps each live or setting block current. */

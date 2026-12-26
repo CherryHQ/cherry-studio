@@ -150,6 +150,7 @@ function translatePluginTitleKey(
 export interface WorkbenchFlowTabMeta {
   readonly toolCallId: string
   readonly title: string
+  readonly agentId?: string
   readonly status?: AgentRunTask['status']
 }
 
@@ -182,6 +183,7 @@ export type WorkbenchOpenTab =
       readonly key: string
       readonly toolCallId: string
       readonly label: string
+      readonly agentId?: string
       readonly status?: AgentRunTask['status']
     }
   | {
@@ -931,6 +933,7 @@ export function AgentWorkbenchProvider({
         key: `flow:${flowTab.toolCallId}`,
         toolCallId: flowTab.toolCallId,
         label: flowTab.title,
+        ...(flowTab.agentId ? { agentId: flowTab.agentId } : {}),
         status: flowTab.status
       })
     }

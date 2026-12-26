@@ -162,7 +162,14 @@ describe('upgrading task conversations (AC16)', () => {
     expect(agentTaskService.listBoundTasks().map((task) => [task.id, task.reuseSessionId])).toEqual([
       ['task-reuse', 'bound']
     ])
-    const expectedPerRun: Record<string, unknown> = { ...perRunBefore, task_id: null, completed_at: null }
+    const expectedPerRun: Record<string, unknown> = {
+      ...perRunBefore,
+      task_id: null,
+      completed_at: null,
+      delegated_by_session_id: null,
+      is_delegated_subagent: 0,
+      subagent_delegation: null
+    }
     delete expectedPerRun.is_task_reuse_target
     expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'per-run'").get()).toEqual(expectedPerRun)
     expect(messageIds(dbh.db, 'per-run')).toEqual(perRunMessages)

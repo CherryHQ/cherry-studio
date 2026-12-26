@@ -21,6 +21,7 @@ import {
   getAcpHostPermissionModeSelection,
   getAcpLaunchBypassArgs,
   getAcpLaunchPermission,
+  isAutoApprovedAcpSubagentTool,
   isPathWithinWorkspace,
   recordAcpAlwaysAllowGrant,
   selectAutoAllowPermissionOption
@@ -510,5 +511,84 @@ describe('acpPermissionPolicy', () => {
         })
       ).toBe('ask')
     }
+  })
+
+  it('auto-approves only allowlisted ACP subagent control tools (including CodeBuddy DeferExecuteTool) and excludes agent_delegate', () => {
+    expect(isAutoApprovedAcpSubagentTool({ kind: 'other', name: 'mcp__cherry-subagents__agent_list' })).toBe(true)
+    expect(isAutoApprovedAcpSubagentTool({ kind: 'other', name: 'mcp__cherry-subagents__delegation_cancel' })).toBe(
+      true
+    )
+    expect(
+      isAutoApprovedAcpSubagentTool({ kind: 'other', name: 'mcp__cherry-subagents__delegation_respond_approval' })
+    ).toBe(true)
+    expect(
+      isAutoApprovedAcpSubagentTool({
+        kind: 'other',
+        name: 'mcp__cherry-subagents_0123456789ab__agent_list'
+      })
+    ).toBe(true)
+    expect(
+      isAutoApprovedAcpSubagentTool(
+        {
+          kind: 'other',
+          name: 'DeferExecuteTool',
+          rawInput: { toolName: 'mcp__cherry-subagents__agent_list', params: {} }
+        },
+        'codebuddy-code'
+      )
+    ).toBe(true)
+    expect(
+      isAutoApprovedAcpSubagentTool(
+        {
+          kind: 'other',
+          name: 'DeferExecuteTool',
+          rawInput: { toolName: 'mcp__cherry-subagents__agent_delegate', params: {} }
+        },
+        'codebuddy-code'
+      )
+    ).toBe(false)
+    expect(
+      isAutoApprovedAcpSubagentTool(
+        {
+          kind: 'other',
+          name: 'call_mcp_tool',
+          rawInput: { ServerName: 'cherry-subagents', ToolName: 'delegation_respond_approval' }
+        },
+        'antigravity-acp'
+      )
+    ).toBe(true)
+    expect(
+      isAutoApprovedAcpSubagentTool(
+        {
+          kind: 'other',
+          name: 'call_mcp_tool',
+          rawInput: { ServerName: 'cherry-subagents_0123456789ab', ToolName: 'agent_list' }
+        },
+        'antigravity-acp'
+      )
+    ).toBe(true)
+    expect(
+      isAutoApprovedAcpSubagentTool(
+        {
+          kind: 'other',
+          name: 'call_mcp_tool',
+          rawInput: { ServerName: 'cherry-subagents', ToolName: 'agent_delegate' }
+        },
+        'antigravity-acp'
+      )
+    ).toBe(false)
+    expect(
+      isAutoApprovedAcpSubagentTool(
+        {
+          kind: 'other',
+          name: 'call_mcp_tool',
+          rawInput: { ServerName: 'other-server', ToolName: 'delegation_respond_approval' }
+        },
+        'antigravity-acp'
+      )
+    ).toBe(false)
+    expect(isAutoApprovedAcpSubagentTool({ kind: 'other', name: 'mcp__cherry-subagents__agent_delegate' })).toBe(false)
+    expect(isAutoApprovedAcpSubagentTool({ kind: 'other', name: 'agent_list' })).toBe(false)
+    expect(isAutoApprovedAcpSubagentTool({ kind: 'edit', name: 'mcp__cherry-subagents__agent_list' })).toBe(false)
   })
 })

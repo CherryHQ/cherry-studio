@@ -65,6 +65,7 @@ const LEGACY_SERVERS_FOR_TOOL: Readonly<Record<string, readonly LegacyCherryMcpS
   'workspace/session_rename': ['cherry-tools'],
   'workspace/session_create': ['cherry-tools'],
   'workspace/delegation_cancel': ['cherry-tools'],
+  'workspace/delegation_respond_approval': ['cherry-tools'],
   'workspace/agent_delegate': ['cherry-tools'],
   'workspace/session_deliveries': ['cherry-tools'],
   'workspace/session_send': ['cherry-tools'],

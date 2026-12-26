@@ -1,5 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -682,17 +683,37 @@ function OpenFlowButton({
   label = 'open flow',
   title = 'Inspect flow',
   toolCallId = 'flow-1',
-  nested = false
+  nested = false,
+  sourceSessionId,
+  delegationSessionId,
+  delegationAgentId
 }: {
   label?: string
   title?: string
   toolCallId?: string
   nested?: boolean
+  sourceSessionId?: string
+  delegationSessionId?: string
+  delegationAgentId?: string
 }) {
   const { openAgentToolFlow } = useAgentRightPaneActions()
 
   return (
-    <button type="button" onClick={() => openAgentToolFlow({ toolCallId, toolName: 'task', title }, nested)}>
+    <button
+      type="button"
+      onClick={() =>
+        openAgentToolFlow(
+          {
+            toolCallId,
+            toolName: 'task',
+            title,
+            ...(sourceSessionId ? { sourceSessionId } : {}),
+            ...(delegationSessionId ? { delegationSessionId } : {}),
+            ...(delegationAgentId ? { delegationAgentId } : {})
+          },
+          nested
+        )
+      }>
       {label}
     </button>
   )
@@ -2968,6 +2989,181 @@ describe('AgentRightPane', () => {
     expect(useAgentMessageListProviderValueMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ openArtifactFile: undefined })
     )
+  })
+
+  it('mounts DelegatedSubagentChatPane with real agent logo tab for delegated flows', async () => {
+    const originSessionId = 'session-origin'
+    const childSessionId = 'session-child'
+    const requestId = 'req-delegation-1'
+
+    MockUseDataApiUtils.mockQueryData('/agents/:agentId', {
+      id: 'agent-opencode',
+      name: 'OpenCode',
+      type: 'local',
+      localRuntime: { enabled: true, presetId: 'opencode-acp' }
+    } as never)
+
+    try {
+      render(
+        <TestAgentRightPane
+          sessionId={originSessionId}
+          agentId="agent-parent"
+          workspacePath="/workspace"
+          messages={[]}
+          partsByMessageId={{}}
+          renderDelegatedSession={({ sessionId, agentId }) => (
+            <div data-testid="delegated-subagent-chat-pane" data-session-id={sessionId} data-agent-id={agentId ?? ''} />
+          )}>
+          <OpenFlowButton
+            label="open delegation"
+            toolCallId={`delegation:${requestId}`}
+            title="OpenCode"
+            delegationSessionId={childSessionId}
+            delegationAgentId="agent-opencode"
+          />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'open delegation' }))
+
+      const chatPane = await screen.findByTestId('delegated-subagent-chat-pane')
+      expect(chatPane).toHaveAttribute('data-session-id', childSessionId)
+      expect(chatPane).toHaveAttribute('data-agent-id', 'agent-opencode')
+      expect(screen.queryByRole('navigation', { name: 'agent.right_pane.flow.main_task' })).not.toBeInTheDocument()
+
+      const workbenchTab = document.querySelector(`[data-workbench-tab-key="flow:delegation:${requestId}"]`)
+      expect(workbenchTab).not.toBeNull()
+      expect(within(workbenchTab as HTMLElement).getByText('OpenCode')).toBeInTheDocument()
+      expect(within(workbenchTab as HTMLElement).getByTestId('workbench-flow-tab-agent-logo')).toBeInTheDocument()
+    } finally {
+      MockUseDataApiUtils.resetMocks()
+    }
+  })
+
+  it('binds nested tool-flow topic, projection, and workspacePath to sourceSessionId when opened from a delegated session', async () => {
+    const originSessionId = 'session-origin'
+    const childSessionId = 'session-child'
+    MockUseDataApiUtils.mockQueryData('/agent-sessions/:sessionId', {
+      id: childSessionId,
+      agentId: 'agent-child',
+      workspace: { type: 'system', path: '/child-workspace' }
+    } as never)
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'grandchild-archive',
+            contextId: 'grandchild-context',
+            revision: 1,
+            messages: [{ id: 'gm-1', role: 'assistant', parts: [], metadata: {} }],
+            active: true,
+            available: true,
+            canSubmit: false
+          }
+        : undefined
+    )
+
+    try {
+      render(
+        <TestAgentRightPane
+          sessionId={originSessionId}
+          agentId="agent-parent"
+          workspacePath="/parent-workspace"
+          messages={[]}
+          partsByMessageId={{}}>
+          <OpenFlowButton
+            label="open child tool flow"
+            toolCallId="child-tool-1"
+            title="Child Subtask"
+            sourceSessionId={childSessionId}
+          />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'open child tool flow' }))
+
+      await waitFor(() =>
+        expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
+          target: { kind: 'child', sessionId: childSessionId, toolCallId: 'child-tool-1' },
+          subscriptionId: expect.any(String)
+        })
+      )
+      expect(useAgentMessageListProviderValueMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          topic: expect.objectContaining({
+            id: 'agent-session:grandchild-archive',
+            name: childSessionId,
+            assistantId: 'agent-child'
+          }),
+          projectionTarget: { kind: 'child', sessionId: childSessionId, toolCallId: 'child-tool-1' },
+          assistantId: 'agent-child',
+          workspacePath: '/child-workspace'
+        })
+      )
+    } finally {
+      MockUseDataApiUtils.resetMocks()
+    }
+  })
+
+  it('surfaces delegation cancel failures via toast.error in Session Details', async () => {
+    toastErrorMock.mockClear()
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route === 'ai.agent.delegation.list') {
+        return [
+          {
+            requestId: 'req-fail-cancel',
+            originSessionId: 'session-origin',
+            targetSessionId: 'session-child',
+            agentId: 'agent-opencode',
+            agentName: 'OpenCode',
+            sessionName: 'Inspect repo',
+            workspacePath: '/workspace',
+            terminal: false,
+            approvals: [],
+            createdAt: '2026-12-17T00:00:00.000Z',
+            delivery: {
+              version: 1,
+              delegation: true,
+              sender: { agentId: 'agent-parent', sessionId: 'session-origin' },
+              receiver: { agentId: 'agent-opencode', sessionId: 'session-child' },
+              replyPolicy: 'completion',
+              sourceMessageId: null,
+              status: 'delivering',
+              statusAt: '2026-12-17T00:00:00.000Z',
+              outcome: null,
+              error: null,
+              inReplyTo: null,
+              turnRef: null
+            }
+          }
+        ]
+      }
+      if (route === 'ai.agent.delegation.cancel') {
+        throw new Error('Cancel RPC failed')
+      }
+      return undefined
+    })
+
+    const user = userEvent.setup()
+    render(
+      <TestAgentRightPane
+        sessionId="session-origin"
+        agentId="agent-parent"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    const cancelBtn = await screen.findByRole('button', { name: 'common.cancel' })
+    await user.click(cancelBtn)
+
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('Cancel RPC failed'))
   })
 
   it('marks direct artifact opening as user initiated', async () => {

@@ -233,6 +233,7 @@ import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBac
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
+import { type AgentSessionDeliveryTurnKind, resolveAgentSessionDeliveryTurnKind } from './subagentDelegation'
 
 const logger = loggerService.withContext('AgentSessionRuntimeService')
 const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
@@ -312,6 +313,7 @@ export interface BeginAgentSessionTurnInput {
   assistantMessageId: string
   userMessage?: AgentSessionMessageEntity
   headless?: boolean
+  deliveryTurnKind?: AgentSessionDeliveryTurnKind
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
@@ -349,9 +351,10 @@ export interface AgentSessionRuntimeSnapshot {
   activeToolCount: number
 }
 
-export type AgentSessionInteractionState = ToolGuardInteractionState & {
+export interface AgentSessionInteractionState extends ToolGuardInteractionState {
   /** Current user-turn attachments that read-only tools may access. */
   readonly attachmentPaths?: readonly string[]
+  deliveryTurnKind?: AgentSessionDeliveryTurnKind
 }
 
 type AgentSessionRun = {
@@ -386,6 +389,7 @@ type AgentSessionRun = {
   parentId?: string
   origin?: AutonomousTurnOrigin
   headless?: boolean
+  deliveryTurnKind?: AgentSessionDeliveryTurnKind
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
@@ -404,6 +408,7 @@ type QueuedAgentSessionInput = {
   steer?: boolean
   /** The follow-up must open a responder-less/headless turn. */
   headless?: boolean
+  deliveryTurnKind?: AgentSessionDeliveryTurnKind
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
@@ -566,7 +571,7 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly workspaceChanges = new Set<string>()
   private readonly workspaceUsage = new WeakMap<AgentRuntimeConnection, string>()
   private readonly forks = new AgentSessionForkOperations()
-  private readonly interactiveLocalSessions = new Map<WindowId, string>()
+  private readonly interactiveLocalSessions = new Map<WindowId, Set<string>>()
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
   private readonly localPermissionUpdates = new WeakMap<AgentRuntimeConnection, Promise<AgentRuntimeReconcileResult>>()
   private readonly failedClosureResumeTokens = new WeakMap<AgentRuntimeConnection, string>()
@@ -1427,6 +1432,7 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? []) ?? [],
       fastMode: input.fastMode === true,
       headless: input.headless === true,
+      ...(input.deliveryTurnKind ? { deliveryTurnKind: input.deliveryTurnKind } : {}),
       ...(input.headless === true && input.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
       ...(input.headless === true && input.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       permissionModeOverride: input.permissionModeOverride,
@@ -1825,7 +1831,12 @@ export class AgentSessionRuntimeService extends BaseService {
 
   async setLocalSessionInteractive(windowId: WindowId, sessionId: string, active: boolean): Promise<void> {
     if (!active) {
-      if (this.interactiveLocalSessions.get(windowId) === sessionId) this.releaseLocalSessionInterest(windowId)
+      const current = this.interactiveLocalSessions.get(windowId)
+      if (!current?.has(sessionId)) return
+      current.delete(sessionId)
+      if (current.size === 0) this.interactiveLocalSessions.delete(windowId)
+      const entry = this.entries.get(sessionId)
+      if (entry) this.refreshIdleTimer(entry)
       return
     }
     if (this.isShuttingDown || this.isWriteQuiesced) return
@@ -1833,22 +1844,26 @@ export class AgentSessionRuntimeService extends BaseService {
     const config = this.localConfigForSession(sessionId, session.agentId)
     if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
 
-    if (this.interactiveLocalSessions.get(windowId) !== sessionId) {
-      this.releaseLocalSessionInterest(windowId)
-      this.interactiveLocalSessions.set(windowId, sessionId)
+    let sessions = this.interactiveLocalSessions.get(windowId)
+    if (!sessions) {
+      sessions = new Set<string>()
+      this.interactiveLocalSessions.set(windowId, sessions)
     }
+    sessions.add(sessionId)
     const entry = this.entries.get(sessionId)
     if (entry) this.clearIdleTimer(entry)
     await this.closingSessions.get(sessionId)?.promise
-    if (this.interactiveLocalSessions.get(windowId) === sessionId) await this.refreshSessionCommands(sessionId)
+    if (this.interactiveLocalSessions.get(windowId)?.has(sessionId)) await this.refreshSessionCommands(sessionId)
   }
 
   private releaseLocalSessionInterest(windowId: WindowId): void {
-    const sessionId = this.interactiveLocalSessions.get(windowId)
-    if (!sessionId) return
+    const sessions = this.interactiveLocalSessions.get(windowId)
+    if (!sessions?.size) return
     this.interactiveLocalSessions.delete(windowId)
-    const entry = this.entries.get(sessionId)
-    if (entry) this.refreshIdleTimer(entry)
+    for (const sessionId of sessions) {
+      const entry = this.entries.get(sessionId)
+      if (entry) this.refreshIdleTimer(entry)
+    }
   }
 
   private async ensureSessionConnection(
@@ -2096,6 +2111,7 @@ export class AgentSessionRuntimeService extends BaseService {
     message: AgentSessionMessageEntity,
     opts: {
       headless?: boolean
+      deliveryTurnKind?: AgentSessionDeliveryTurnKind
       autoApproveHeadlessTools?: boolean
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentPermissionMode
@@ -2153,6 +2169,7 @@ export class AgentSessionRuntimeService extends BaseService {
       fastMode,
       steer: !opts.followUp,
       ...(headless ? { headless } : {}),
+      ...(opts.deliveryTurnKind ? { deliveryTurnKind: opts.deliveryTurnKind } : {}),
       ...(headless && opts.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
       ...(headless && opts.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       ...(opts.permissionModeOverride ? { permissionModeOverride: opts.permissionModeOverride } : {}),
@@ -3497,6 +3514,13 @@ export class AgentSessionRuntimeService extends BaseService {
         return false
       }
       if (
+        !localOverrides?.thoughtLevel &&
+        !(await this.applyRequestedLocalThoughtLevel(entry, connection, attemptId, target.reasoningEffort))
+      ) {
+        await this.closeRuntimeConnection(connection, entry, false, interrupt)
+        return false
+      }
+      if (
         target.localPermissionMode &&
         (await this.applyLocalPermission(connection, target.localPermissionMode)) === 'rebuild'
       ) {
@@ -3507,7 +3531,7 @@ export class AgentSessionRuntimeService extends BaseService {
       throw error
     }
     if (
-      ((localOverrides || target.localPermissionMode) && !this.connectionTargetEquals(entry, target)) ||
+      !this.connectionTargetEquals(entry, target) ||
       !this.observeConnection(entry, connection, target.modelId, attemptId)
     ) {
       await this.closeRuntimeConnection(connection, entry, false, interrupt)
@@ -5685,6 +5709,7 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: pending.knowledgeBaseIds,
       fastMode: pending.fastMode,
       headless: pending.headless,
+      ...(pending.deliveryTurnKind ? { deliveryTurnKind: pending.deliveryTurnKind } : {}),
       ...(pending.headless === true && pending.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
         : {}),
@@ -5825,16 +5850,20 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
+    const turnDeliveryKind = turn?.deliveryTurnKind ?? resolveAgentSessionDeliveryTurnKind(turn?.userMessage?.delivery)
     const attachmentPaths = extractAttachmentPaths(turn?.userMessage)
     const attachments = attachmentPaths.length > 0 ? { attachmentPaths } : {}
     const local = turn?.localToolRefusal ? { localToolRefusal: turn.localToolRefusal } : undefined
     if (execution.kind === 'run-handoff') {
       const replyTurn = execution.reply.turn
+      const replyDeliveryKind =
+        replyTurn.deliveryTurnKind ?? resolveAgentSessionDeliveryTurnKind(replyTurn.userMessage?.delivery)
       const replyAttachments = extractAttachmentPaths(replyTurn.userMessage)
       return {
         currentTurn,
         ...(replyTurn.localToolRefusal && { localToolRefusal: replyTurn.localToolRefusal }),
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
+        ...(replyDeliveryKind ? { deliveryTurnKind: replyDeliveryKind } : {}),
         ...(replyAttachments.length > 0 ? { attachmentPaths: replyAttachments } : {}),
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
@@ -5846,6 +5875,7 @@ export class AgentSessionRuntimeService extends BaseService {
       ...local,
       currentTurn,
       userResponse: 'unavailable',
+      ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
       ...attachments,
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
@@ -5860,16 +5890,34 @@ export class AgentSessionRuntimeService extends BaseService {
       // A background wake is deliberately an independent interaction. It must not attach approval
       // UI to a prior turn's stream merely because the receive-only projection is still opening.
       if (execution.kind === 'autonomous-turn') {
-        return { ...local, currentTurn, userResponse: 'message', ...attachments }
+        return {
+          ...local,
+          currentTurn,
+          userResponse: 'message',
+          ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
+          ...attachments
+        }
       }
       const hasStream =
         hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-      return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message', ...attachments }
+      return {
+        ...local,
+        currentTurn,
+        userResponse: hasStream ? 'stream' : 'message',
+        ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
+        ...attachments
+      }
     }
     if (currentTurn !== 'interactive') return unattended
     const hasStream =
       hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-    return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message', ...attachments }
+    return {
+      ...local,
+      currentTurn,
+      userResponse: hasStream ? 'stream' : 'message',
+      ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
+      ...attachments
+    }
   }
 
   private startRuntimeRootSpan(
@@ -6055,6 +6103,42 @@ export class AgentSessionRuntimeService extends BaseService {
         if (!this.isCurrentGeneration(entry, attemptId) || entry.closing) {
           return false
         }
+      }
+    }
+    return this.isCurrentGeneration(entry, attemptId) && !entry.closing
+  }
+
+  private async applyRequestedLocalThoughtLevel(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection,
+    attemptId: string,
+    effort: ReasoningEffortOption
+  ): Promise<boolean> {
+    if (entry.agentType !== 'local' || !effort || effort === 'default') return true
+    const thoughtInfo = connection.localSessionInfo?.thoughtLevel
+    if (!thoughtInfo || !connection.setThoughtLevel) return true
+
+    const aliasMap: Record<string, readonly string[]> = {
+      none: ['none', 'off', 'disabled'],
+      minimal: ['minimal', 'min'],
+      low: ['low'],
+      medium: ['medium', 'balanced', 'normal', 'default'],
+      high: ['high', 'deep'],
+      xhigh: ['xhigh', 'extra_high', 'very_high'],
+      max: ['max', 'ultra'],
+      auto: ['auto', 'default']
+    }
+    const candidates = aliasMap[effort.toLowerCase()] ?? [effort.toLowerCase()]
+    const matched = thoughtInfo.options.find((option) => candidates.includes(option.value.toLowerCase()))
+    if (matched && thoughtInfo.currentValue !== matched.value) {
+      try {
+        await connection.setThoughtLevel(thoughtInfo.id, matched.value)
+      } catch (error) {
+        logger.warn('Failed to apply local session reasoning effort', error as Error, {
+          sessionId: entry.sessionId,
+          configId: thoughtInfo.id,
+          value: matched.value
+        })
       }
     }
     return this.isCurrentGeneration(entry, attemptId) && !entry.closing
@@ -6246,7 +6330,10 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private hasInteractiveLocalSession(sessionId: string): boolean {
-    return [...this.interactiveLocalSessions.values()].includes(sessionId)
+    for (const sessions of this.interactiveLocalSessions.values()) {
+      if (sessions.has(sessionId)) return true
+    }
+    return false
   }
 
   private refreshIdleTimer(entry: AgentSessionRuntimeEntry): void {

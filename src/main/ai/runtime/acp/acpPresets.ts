@@ -156,6 +156,7 @@ type DesktopAcpPreset = {
   catalogId?(model: string, available: readonly string[]): string
   defaultEnv?(): Record<string, string>
   automationName?(name: string, input: unknown): string | undefined
+  sessionMeta?(mcpServerNames: readonly string[]): Record<string, unknown> | undefined
   hostBinary?: AcpHostBinary
   prepareCommand?: PrepareCliCommand
   prepareLoginCommand?: (command: AcpLaunch & { executable: string }) => AcpLaunch & { executable: string }
@@ -323,6 +324,9 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     antigravityPreset.id,
     {
       selectModel: antigravityPreset.selectModel,
+      // Antigravity 1.5.26+ lazy-loads ACP MCP tools unless the server opts in.
+      sessionMeta: (mcpServerNames) =>
+        mcpServerNames.length > 0 ? { antigravity: { eagerMcpServers: [...mcpServerNames] } } : undefined,
       protocol: (_decide, launch) => {
         const home = application.getPath('sys.home')
         if (

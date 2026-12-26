@@ -82,6 +82,8 @@ vi.mock('@data/services/AgentSessionService', () => ({
     getLatestActive: mockGetLatestActive,
     listAddressableByCursor: mockListSessions,
     searchWithMetadataEvidence: mockSearchSessions,
+    getSubagentDelegation: vi.fn().mockReturnValue(null),
+    isDelegatedSubagentSession: vi.fn().mockReturnValue(false),
     // No calling conversation is bindable here; binding is covered by cherryCron.integration.test.ts.
     getTaskBindingFactsTx: () => null
   }

@@ -1,6 +1,6 @@
 import { ContactRound, Settings2, TriangleAlert } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -90,6 +90,7 @@ import {
   type AgentFileNavigationRequest,
   AgentComposerStatusCapsule,
   AgentRightPane,
+  type DelegatedSessionRenderProps,
   useAgentRightPaneActions,
   useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
@@ -111,6 +112,15 @@ import type { AgentConversationBootstrap } from './useAgentConversationBootstrap
 const EMPTY_MESSAGES: CherryUIMessage[] = []
 const EMPTY_PARTS: Record<string, CherryMessagePart[]> = {}
 const logger = loggerService.withContext('AgentChat')
+const DelegatedSubagentChatPane = lazy(() => import('./DelegatedSubagentChatPane'))
+
+function renderDelegatedSessionPane(props: DelegatedSessionRenderProps) {
+  return (
+    <Suspense fallback={null}>
+      <DelegatedSubagentChatPane key={props.sessionId} {...props} />
+    </Suspense>
+  )
+}
 
 function AgentPermissionRequestComposer(props: PermissionRequestComposerProps) {
   const { openAgentToolFlow, canOpenAgentToolFlow } = useAgentRightPaneActions()
@@ -194,6 +204,8 @@ interface AgentChatLayoutProps {
   subscriptionUsageRevision?: string
   /** Active model — the right pane needs it for the context-usage denominator. */
   model?: Model
+  /** Resolved local CLI model name for the right pane summary. */
+  localModelName?: string
   /** The same confirmed model switch as the top bar, for the profile pane. */
   onModelChange?: (model: Model) => void
   center?: ReactNode
@@ -295,12 +307,17 @@ const AgentChat = ({
             providerId: view.providerId,
             presetId: view.presetId,
             subscriptionUsage: view.subscriptionUsage,
-            activeModelId: view.info?.activeModel?.id
+            activeModelId: view.info?.activeModel?.id,
+            activeModelName:
+              view.info?.models?.find((option) => option.id === view.info?.activeModel?.id)?.name ||
+              view.info?.activeModel?.name ||
+              view.info?.activeModel?.id
           }
         : undefined,
     activeAgent && JSON.stringify([activeAgent.id, activeAgent.updatedAt])
   )
   const localPresetId = localMeta?.providerId ? localMeta.presetId : localRuntime?.presetId
+  const localModelName = localMeta?.activeModelName || activeAgent?.localRuntime?.nativeModel
   const subscriptionUsageRevision =
     activeAgent?.type === 'local' &&
     activeAgent.id === visibleAgentId &&
@@ -786,6 +803,7 @@ const AgentChat = ({
         activeAgent={activeAgent}
         localPresetId={localPresetId}
         activeModel={activeModel}
+        localModelName={localModelName}
         workspaceWarning={workspaceWarning}
         isEmptyConversation={isEmptyConversation}
         isMultiSelectMode={isMultiSelectMode}
@@ -818,6 +836,7 @@ const AgentChat = ({
     browserEnabled,
     subscriptionUsageRevision,
     model: activeModel,
+    localModelName,
     onModelChange: handleAgentModelChange,
     center,
     centerClassName,
@@ -912,6 +931,7 @@ interface AgentChatSessionCenterProps {
   activeAgent: GetAgentResponse | undefined
   localPresetId?: string
   activeModel?: Model
+  localModelName?: string
   workspaceWarning?: string
   isEmptyConversation: boolean
   isMultiSelectMode: boolean
@@ -946,6 +966,7 @@ const AgentChatSessionCenter = ({
   activeAgent,
   localPresetId,
   activeModel,
+  localModelName,
   workspaceWarning,
   isEmptyConversation,
   isMultiSelectMode,
@@ -1232,6 +1253,7 @@ const AgentChatSessionCenter = ({
       messages={runtime.uiMessages}
       historyActions={runtime.historyActions}
       activeAgent={activeAgent}
+      activeModelLabel={activeModel?.name ?? localModelName}
       partsByMessageId={runtime.partsByMessageId}
       streamingLayers={runtime.streamingLayers}
       optimisticAskUserQuestionInputsByToolCallId={runtime.optimisticAskUserQuestionInputsByToolCallId}
@@ -1307,6 +1329,7 @@ function AgentChatLayout({
   browserEnabled = true,
   subscriptionUsageRevision,
   model,
+  localModelName,
   onModelChange,
   center,
   centerClassName,
@@ -1344,6 +1367,7 @@ function AgentChatLayout({
     <AgentRightPane.Scope
       browserEnabled={browserEnabled}
       model={model}
+      localModelName={localModelName}
       onModelChange={onModelChange}
       conversationState={conversationState}
       isStreaming={isStreaming}
@@ -1360,6 +1384,7 @@ function AgentChatLayout({
       hasOlder={hasOlder}
       partsByMessageId={partsByMessageId}
       resourcePane={resourcePane}
+      renderDelegatedSession={renderDelegatedSessionPane}
       defaultOpen={rightPanelDefaultOpen}
       onOpenChange={onRightPanelOpenChange}
       onFileNavigationRequestChange={onFileNavigationRequestChange}

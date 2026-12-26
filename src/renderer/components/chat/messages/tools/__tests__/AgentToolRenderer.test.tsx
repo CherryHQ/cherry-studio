@@ -53,6 +53,7 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMarkdownActions: () => mockMessageListActions(),
   useOptionalMessageFileActions: () => mockMessageListActions(),
   useOptionalMessageListActions: () => mockMessageListActions(),
+  useOptionalMessageListMeta: () => null,
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({}),
   useOptionalIsAgentToolFlowActive: () => undefined,

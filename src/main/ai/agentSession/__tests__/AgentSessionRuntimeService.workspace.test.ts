@@ -346,6 +346,46 @@ it('reclaims an idle ACP connection after the last interactive view leaves and r
   )
 })
 
+it('retains parent window interactive ACP lease when opening and closing a child session in the same window', async () => {
+  await service._doInit()
+  setup('acp')
+  const child = agentSessionService.create({
+    agentId: 'agent',
+    name: 'Delegated child',
+    workspace: { type: 'user', workspaceId: 'B' }
+  })
+  const parentAnchor = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Parent' }] } }
+  })
+  const childAnchor = agentSessionMessageService.saveMessage({
+    sessionId: child.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Child' }] } }
+  })
+  for (const [sid, anchorId, token] of [
+    ['session', parentAnchor.id, 'native-parent'],
+    [child.id, childAnchor.id, 'native-child']
+  ] as const) {
+    const launch = resolveLocalLaunch(sid, 'agent')!
+    const ctx = localContext(sid, 'agent', anchorId, launch.target, undefined)!
+    bindLocalContext(ctx.id, token)
+    agentSessionContextService.confirmNativeAdmission(ctx.id)
+  }
+
+  await service.setLocalSessionInteractive('same-window', 'session', true)
+  await service.setLocalSessionInteractive('same-window', child.id, true)
+  expect(service.getLocalSessionView('session').info?.resume).toBe(true)
+  expect(service.getLocalSessionView(child.id).info?.resume).toBe(true)
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await service.setLocalSessionInteractive('same-window', child.id, false)
+  await vi.advanceTimersByTimeAsync(5 * 60_000)
+  vi.useRealTimers()
+
+  expect(service.getLocalSessionView('session').info?.resume).toBe(true)
+  await vi.waitFor(() => expect(service.getLocalSessionView(child.id).info).toBeNull())
+})
+
 it('does not open a cold ACP session to peek at the command catalog', async () => {
   setup('acp')
   await expect(service.listSessionCommands('session')).resolves.toEqual([])

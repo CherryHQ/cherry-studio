@@ -39,6 +39,16 @@ type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'pres
   presentation?: PendingApproval['presentation']
 }
 
+export type RegisteredApproval = {
+  approvalId: string
+  sessionId: string
+  contextId?: string
+  toolCallId: string
+  toolName: string
+  input: Record<string, unknown>
+  presentation: PendingApproval['presentation']
+}
+
 /** An approval killed without a user decision — see `ToolApprovalRegistry.onAborted`. */
 export type AbortedApproval = ApprovalRegistration & {
   approvalId: string
@@ -60,9 +70,13 @@ export type ResolvedApproval = ApprovalRegistration & {
  */
 class ToolApprovalRegistry {
   private readonly pending = new Map<string, PendingApproval>()
+  private readonly _onRegistered = new Emitter<RegisteredApproval>()
   private readonly _onAborted = new Emitter<AbortedApproval>()
   private readonly _onAutoResolved = new Emitter<ResolvedApproval>()
   private readonly _onSessionChanged = new Emitter<string>()
+  private readonly _onDispatched = new Emitter<ResolvedApproval>()
+
+  public readonly onRegistered: Event<RegisteredApproval> = this._onRegistered.event
 
   /**
    * Fired once for each pending approval cancelled by its signal or registry cleanup.
@@ -78,6 +92,12 @@ class ToolApprovalRegistry {
 
   /** Fired whenever a session gains or loses a pending approval. */
   public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
+
+  /**
+   * Fired once whenever a pending approval is settled via `dispatch()`, including direct user
+   * responses from side panes or remote access.
+   */
+  public readonly onDispatched: Event<ResolvedApproval> = this._onDispatched.event
 
   /**
    * Register a pending approval. Returns `true` when the request is now pending a
@@ -107,6 +127,15 @@ class ToolApprovalRegistry {
     }
 
     this.pending.set(approvalId, stored)
+    this._onRegistered.fire({
+      approvalId,
+      sessionId: stored.sessionId,
+      contextId: stored.contextId,
+      toolCallId: stored.toolCallId,
+      toolName: stored.toolName,
+      input: stored.originalInput,
+      presentation: stored.presentation
+    })
     this._onSessionChanged.fire(entry.sessionId)
     return true
   }
@@ -149,12 +178,14 @@ class ToolApprovalRegistry {
     this.detachAbort(entry)
     this._onSessionChanged.fire(entry.sessionId)
     entry.resolve(decision)
-    return {
+    const registration: ApprovalRegistration = {
       sessionId: entry.sessionId,
       contextId: entry.contextId,
       toolCallId: entry.toolCallId,
       presentation: entry.presentation
     }
+    this._onDispatched.fire({ ...registration, approvalId, decision })
+    return registration
   }
 
   abort(sessionId: string, reason = 'session-aborted', contextId?: string): number {

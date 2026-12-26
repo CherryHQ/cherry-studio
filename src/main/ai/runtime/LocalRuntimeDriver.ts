@@ -1,6 +1,8 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { buildSubagentRosterPrompt, resolveConfiguredSubagents } from '@main/ai/agentSession/subagentDelegation'
+import { isLocalAgentSubagentBridgeAvailable } from '@main/ai/mcp/localAgentSubagentBridge'
 import type { CodeCliService } from '@main/services/cliHost'
 import {
   authenticateViaCli,
@@ -97,6 +99,22 @@ const localRuntimeAdapters: Record<LocalAgentProtocol, () => Promise<LocalRuntim
   cursor: () => import('./cursor/cursorDriver')
 }
 
+export function stripUnmountedSubagentPrompt(
+  optionalSystemPrompt: string | undefined,
+  optionalSubagentPrompt: string | undefined,
+  hasSubagentLease: boolean
+): string | undefined {
+  if (hasSubagentLease || !optionalSystemPrompt || !optionalSubagentPrompt) return optionalSystemPrompt
+  const target = optionalSubagentPrompt.trim()
+  if (!target) return optionalSystemPrompt
+  const current = optionalSystemPrompt.trim()
+  if (current === target) return undefined
+  if (current.endsWith(`\n\n${target}`)) {
+    return current.slice(0, current.length - target.length - 2).trim() || undefined
+  }
+  return optionalSystemPrompt
+}
+
 export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   async commands(context: RuntimeCommandContext): Promise<RuntimeCommandCapabilities> {
     const launch = resolveLocalLaunch(context.session.id, context.agent.id, context.branchHead)
@@ -171,7 +189,18 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const resolvedInstructions = agent?.instructions?.trim()
       ? await replacePromptVariables(agent.instructions, promptModelName)
       : undefined
-    const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
+    const canMountSubagents =
+      !input.headless &&
+      Boolean(agent) &&
+      getLocalAgentPreset(config.presetId)?.sessionMcp !== 'unsupported' &&
+      isLocalAgentSubagentBridgeAvailable() &&
+      !agentSessionService.isDelegatedSubagentSession(session.id)
+    const subagentRoster = canMountSubagents && agent ? resolveConfiguredSubagents(session.id, agent.id) : []
+    const subagentPrompt = subagentRoster.length > 0 ? buildSubagentRosterPrompt(subagentRoster) : undefined
+    const instructionBlocks = [resolvedInstructions?.trim(), subagentPrompt].filter((part): part is string =>
+      Boolean(part)
+    )
+    const instructions = instructionBlocks.length > 0 ? instructionBlocks.join('\n\n') : undefined
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
@@ -179,7 +208,8 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         {
           ...input,
           localTarget,
-          ...(instructions ? { systemPrompt: instructions } : {}),
+          ...(instructions ? { optionalSystemPrompt: instructions } : {}),
+          ...(subagentPrompt ? { optionalSubagentPrompt: subagentPrompt } : {}),
           resumeToken: saved?.status === 'active' ? (saved.nativeThreadId ?? undefined) : undefined,
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },

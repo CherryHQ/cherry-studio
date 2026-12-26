@@ -101,7 +101,8 @@ export async function prepareDurableDesktop(
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
-    mcpInstructions: snapshot.mcpInstructions
+    mcpInstructions: snapshot.mcpInstructions,
+    subagentDelegation: session.subagentDelegation ?? undefined
   })
   const mcp = await createDurableMcp(
     buildAgentMcpServers(

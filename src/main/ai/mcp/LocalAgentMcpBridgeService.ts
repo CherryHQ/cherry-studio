@@ -2,10 +2,10 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 
-import { createMcpHandler, type McpHttpHandler } from '@modelcontextprotocol/server'
+import { createMcpHandler, type McpHttpHandler, type McpServer } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
-import { type AutomationReplController, createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
+import { createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -21,16 +21,18 @@ export interface LocalAgentBrowserLeaseInput {
   isReadOnly?: () => boolean
 }
 
-export interface LocalAgentBrowserLease {
+export interface LocalAgentMcpLease {
   readonly url: string
   readonly token: string
   readonly headers: Readonly<Record<string, string>>
   dispose(): Promise<void>
 }
 
+export type LocalAgentBrowserLease = LocalAgentMcpLease
+
 interface ActiveLease {
-  readonly controller: AutomationReplController
   readonly handler: McpHttpHandler
+  readonly onDispose?: () => Promise<void> | void
   readonly tokenHash: Buffer
   disposed: boolean
   closing?: Promise<void>
@@ -108,24 +110,41 @@ export class LocalAgentMcpBridgeService extends BaseService {
     if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
     if (!input.agentId) throw new Error('Browser lease requires an agentId')
 
-    const port = await this.ensureServer()
-    if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
-
-    const leaseId = randomUUID()
-    const token = randomBytes(32).toString('hex')
     const controller = createAutomationReplController(input.sessionId, input.agentId, {
       browserOnly: true,
       permissionMode: input.permissionMode,
       isBrowserAllowed: input.isBrowserAllowed,
       isReadOnly: input.isReadOnly
     })
-    const handler = createMcpHandler(() => controller.createServer(), {
+    try {
+      return await this.issueMcpLease(
+        () => controller.createServer(),
+        () => controller.dispose()
+      )
+    } catch (error) {
+      await controller.dispose().catch(() => {})
+      throw error
+    }
+  }
+
+  async issueMcpLease(
+    createServer: () => McpServer,
+    onDispose?: () => Promise<void> | void
+  ): Promise<LocalAgentMcpLease> {
+    if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
+
+    const port = await this.ensureServer()
+    if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
+
+    const leaseId = randomUUID()
+    const token = randomBytes(32).toString('hex')
+    const handler = createMcpHandler(createServer, {
       legacy: 'stateless',
       maxRequestBodySize: MAX_REQUEST_BODY_BYTES
     })
     const entry: ActiveLease = {
-      controller,
       handler,
+      onDispose,
       tokenHash: hashToken(token),
       disposed: false
     }
@@ -135,7 +154,7 @@ export class LocalAgentMcpBridgeService extends BaseService {
       if (entry.closing) return entry.closing
       entry.disposed = true
       this.leases.delete(leaseId)
-      const task = Promise.allSettled([handler.close(), controller.dispose()]).then(() => undefined)
+      const task = Promise.allSettled([handler.close(), Promise.resolve(onDispose?.())]).then(() => undefined)
       entry.closing = task
       this.closingLeases.add(task)
       void task.finally(() => this.closingLeases.delete(task))
@@ -298,9 +317,10 @@ export class LocalAgentMcpBridgeService extends BaseService {
     for (const [leaseId, entry] of this.leases) {
       this.leases.delete(leaseId)
       entry.disposed = true
-      const task = (entry.closing ??= Promise.allSettled([entry.handler.close(), entry.controller.dispose()]).then(
-        () => undefined
-      ))
+      const task = (entry.closing ??= Promise.allSettled([
+        entry.handler.close(),
+        Promise.resolve(entry.onDispose?.())
+      ]).then(() => undefined))
       disposals.push(task)
     }
     await Promise.allSettled(disposals)

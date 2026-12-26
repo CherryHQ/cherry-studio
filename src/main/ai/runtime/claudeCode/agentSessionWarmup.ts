@@ -15,6 +15,7 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
+import { resolveConfiguredSubagentsFromConfig } from '@main/ai/agentSession/subagentDelegation'
 import {
   CHERRY_FAST_MODE_HEADER,
   CHERRY_REASONING_EFFORT_HEADER,
@@ -479,6 +480,12 @@ async function deriveConnectionConfigFromSnapshot(
       .sort(([a], [b]) => a.localeCompare(b)),
     proxyEnvironment: proxyEnvironmentFingerprint,
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
+    subagentDelegation: session.subagentDelegation
+      ? {
+          config: session.subagentDelegation,
+          roster: resolveConfiguredSubagentsFromConfig(session.subagentDelegation, agent.id)
+        }
+      : null,
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
     knowledgeBaseIds,
     mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),

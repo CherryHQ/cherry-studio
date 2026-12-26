@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
@@ -22,6 +24,7 @@ import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { MB } from '@shared/utils/constants'
 
+import * as subagentBridge from '../../mcp/localAgentSubagentBridge'
 import { AcpConnection } from '../acp/AcpConnection'
 import {
   connect as connectAcp,
@@ -42,6 +45,7 @@ import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { checkLocalAgent, listLocalAgentModels } from '../LocalRuntimeDriver'
+import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../types'
 import { localLaunch } from './fixtures/localLaunch'
 import { finalObservedParts, observedParts } from './observedParts'
@@ -338,11 +342,10 @@ describe('local protocol processes', () => {
       if (sessionMcpPresets.includes(presetId)) {
         await open('disabled', 'same', 'disabled').connection.start(cwd)
         expect(await starts()).toBe(1)
-        const servers = (await readWire())
-          .filter((frame) => frame.method === 'session/new')
-          .map((frame) => frame.params.mcpServers)
+        const frames = (await readWire()).filter((frame) => frame.method === 'session/new')
+        const servers = frames.map((frame) => frame.params.mcpServers)
         const unique = uniqueMcpPresets.includes(presetId)
-        const name = unique ? expect.stringMatching(/^automation_/) : 'automation'
+        const name = unique ? expect.stringMatching(/^automation_[0-9a-f]{12}$/) : 'automation'
         const expected = ['x', 'y'].map((id) => {
           const url = 'http://127.0.0.1:45555/' + id
           if (presetId === 'mistral-vibe') {
@@ -361,6 +364,17 @@ describe('local protocol processes', () => {
         expect(servers.slice(0, 2)).toEqual(expect.arrayContaining(expected))
         expect(servers[2]).toEqual([])
         if (unique) expect(servers[0][0].name).not.toBe(servers[1][0].name)
+        if (presetId === 'antigravity-acp') {
+          expect(frames.map((frame) => frame.params._meta)).toEqual(
+            frames.map((frame) => {
+              const names = (frame.params.mcpServers as Array<{ name: string }>).map((server) => server.name)
+              return names.length > 0 ? { antigravity: { eagerMcpServers: names } } : undefined
+            })
+          )
+          expect(frames[0].params._meta.antigravity.eagerMcpServers).toContain(servers[0][0].name)
+        } else if (unique) {
+          expect(frames.every((frame) => frame.params._meta === undefined)).toBe(true)
+        }
       }
       if (protocol === 'codex') {
         await open('disabled', 'same', 'disabled').connection.start(cwd)
@@ -407,6 +421,121 @@ describe('local protocol processes', () => {
       }
     } finally {
       bridge.mockRestore()
+    }
+  })
+
+  it('isolates concurrent OpenCode sessions when a subagent MCP lease is present', async () => {
+    const { open, starts } = await sharedFixture('acp', 'opencode')
+    const dispose = vi.fn(async () => {})
+    const leaseSpy = vi
+      .spyOn(subagentBridge, 'acquireLocalAgentSubagentLease')
+      .mockImplementation(async ({ sessionId }) => ({
+        url: `http://127.0.0.1:48888/mcp/${sessionId}`,
+        token: `token-${sessionId}`,
+        headers: { Authorization: `Bearer token-${sessionId}` },
+        dispose
+      }))
+    try {
+      const a = open('a', 'same', 'disabled')
+      const b = open('b', 'same', 'disabled')
+      await Promise.all([a.connection.start(cwd), b.connection.start(cwd)])
+      expect(await starts()).toBe(2)
+      const servers = (await readWire())
+        .filter((frame) => frame.method === 'session/new')
+        .map((frame) => frame.params.mcpServers)
+      expect(servers).toContainEqual([
+        {
+          type: 'http',
+          name: 'cherry-subagents',
+          url: 'http://127.0.0.1:48888/mcp/a',
+          headers: [{ name: 'Authorization', value: 'Bearer token-a' }]
+        }
+      ])
+      expect(servers).toContainEqual([
+        {
+          type: 'http',
+          name: 'cherry-subagents',
+          url: 'http://127.0.0.1:48888/mcp/b',
+          headers: [{ name: 'Authorization', value: 'Bearer token-b' }]
+        }
+      ])
+      await Promise.all([a.connection.close(), b.connection.close()])
+      expect(dispose).toHaveBeenCalledTimes(2)
+    } finally {
+      leaseSpy.mockRestore()
+    }
+  })
+
+  it.each(uniqueMcpPresets)('gives concurrent %s sessions unique subagent MCP server names', async (presetId) => {
+    const { open, starts } = await sharedFixture('acp', presetId)
+    const leaseSpy = vi
+      .spyOn(subagentBridge, 'acquireLocalAgentSubagentLease')
+      .mockImplementation(async ({ sessionId }) => ({
+        url: `http://127.0.0.1:48889/mcp/${sessionId}`,
+        token: `token-${sessionId}`,
+        headers: { Authorization: `Bearer token-${sessionId}` },
+        dispose: async () => {}
+      }))
+    try {
+      const x = open('x', 'same', 'disabled')
+      const y = open('y', 'same', 'disabled')
+      await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
+      expect(await starts()).toBe(1)
+      const frames = (await readWire()).filter((frame) => frame.method === 'session/new')
+      const servers = frames.map(
+        (frame) =>
+          frame.params.mcpServers as Array<{
+            name: string
+            url?: string
+            env?: Array<{ name: string; value: string }>
+          }>
+      )
+      expect(servers).toHaveLength(2)
+      const names = servers.map((entries) => {
+        expect(entries).toHaveLength(1)
+        return entries[0].name
+      })
+      expect(new Set(names).size).toBe(2)
+      for (const name of names) {
+        expect(name).toMatch(/^cherry-subagents_[0-9a-f]{12}$/)
+        expect(`mcp_${name}_delegation_respond_approval`.length).toBeLessThanOrEqual(64)
+      }
+      if (presetId === 'antigravity-acp') {
+        expect(frames.map((frame) => frame.params._meta)).toEqual(
+          names.map((name) => ({ antigravity: { eagerMcpServers: [name] } }))
+        )
+      } else {
+        expect(frames.every((frame) => frame.params._meta === undefined)).toBe(true)
+      }
+      for (const id of ['x', 'y']) {
+        expect(
+          servers.some(([server]) =>
+            server.url
+              ? server.url.endsWith(`/mcp/${id}`)
+              : server.env?.some(({ name, value }) => name === 'CHERRY_MCP_URL' && value.endsWith(`/mcp/${id}`))
+          )
+        ).toBe(true)
+      }
+    } finally {
+      leaseSpy.mockRestore()
+    }
+  })
+
+  it('opts Antigravity restore requests into eager host MCP schemas', async () => {
+    const leaseSpy = vi.spyOn(subagentBridge, 'acquireLocalAgentSubagentLease').mockResolvedValue({
+      url: 'http://127.0.0.1:48889/mcp/resume',
+      token: 'token-resume',
+      headers: { Authorization: 'Bearer token-resume' },
+      dispose: async () => {}
+    })
+    try {
+      const { connection, closeAndDrain } = create('acp', 'resume-both', undefined, 'antigravity-acp')
+      await connection.start(cwd, 'native-session')
+      const frame = (await readWire()).find((message) => message.method === 'session/resume')
+      expect(frame?.params._meta).toEqual({ antigravity: { eagerMcpServers: ['cherry-subagents'] } })
+      await closeAndDrain()
+    } finally {
+      leaseSpy.mockRestore()
     }
   })
 
@@ -2940,6 +3069,97 @@ describe('local protocol processes', () => {
       content: [{ type: 'text', text: 'Replace' }]
     })
     expect(overrideRestore.params.additionalDirectories).toEqual([extraDir])
+
+    const optionalLog = 'wire-optional-fallback.jsonl'
+    const optionalBase = fixtureConfig('acp', 'session-caps-none')
+    const { config: optionalConfig, target: optionalTarget } = localLaunch({
+      ...optionalBase,
+      env: { FIXTURE_LOG: path.join(cwd, optionalLog) }
+    })
+    const optionalConn = await connectAcp(
+      {
+        sessionId: 'session-optional',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: optionalTarget,
+        optionalSystemPrompt: 'Subagent roster instructions'
+      },
+      optionalConfig,
+      cwd
+    )
+    connections.push(optionalConn)
+    await optionalConn.send(input)
+    const optionalWire = await readWire(optionalLog)
+    const optionalCreate = optionalWire.find((message) => message.method === 'session/new')
+    expect(optionalCreate.params.systemPrompt).toBeUndefined()
+    const optionalPrompt = optionalWire.find((message) => message.method === 'session/prompt')
+    expect(optionalPrompt.params.prompt[0]).toEqual({ type: 'text', text: 'Subagent roster instructions\n\n' })
+
+    const resumeSubagentLog = 'wire-resume-subagent-fallback.jsonl'
+    const resumeSubagentBase = fixtureConfig('acp', 'session-caps-none')
+    const { config: resumeSubagentConfig, target: resumeSubagentTarget } = localLaunch({
+      ...resumeSubagentBase,
+      env: { FIXTURE_LOG: path.join(cwd, resumeSubagentLog) }
+    })
+    const subagentLeaseSpy = vi.spyOn(subagentBridge, 'acquireLocalAgentSubagentLease').mockResolvedValueOnce({
+      url: 'http://127.0.0.1:19999/mcp',
+      token: 'resume-subagent-token',
+      headers: { Authorization: 'Bearer resume-subagent-token' },
+      dispose: async () => {}
+    })
+    const resumeSubagentConn = await connectAcp(
+      {
+        sessionId: 'session-resume-subagent',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: resumeSubagentTarget,
+        resumeToken: 'native-session',
+        optionalSystemPrompt: 'Static agent instructions\n\nSubagent roster instructions',
+        optionalSubagentPrompt: 'Subagent roster instructions'
+      },
+      resumeSubagentConfig,
+      cwd
+    )
+    subagentLeaseSpy.mockRestore()
+    connections.push(resumeSubagentConn)
+    await resumeSubagentConn.send(input)
+    await resumeSubagentConn.send(input)
+    const resumeSubagentWire = await readWire(resumeSubagentLog)
+    const resumePrompts = resumeSubagentWire.filter((message) => message.method === 'session/prompt')
+    expect(resumePrompts).toHaveLength(2)
+    expect(resumePrompts[0].params.prompt[0].type).toBe('text')
+    expect(resumePrompts[0].params.prompt[0].text).toContain('<system-reminder>')
+    expect(resumePrompts[0].params.prompt[0].text).toContain('Subagent roster instructions')
+    expect(resumePrompts[0].params.prompt[0].text).not.toContain('Static agent instructions')
+    expect(resumePrompts[1].params.prompt[0].text).not.toContain('<system-reminder>')
+
+    const resumeStaticLog = 'wire-resume-static-only.jsonl'
+    const resumeStaticBase = fixtureConfig('acp', 'session-caps-none')
+    const { config: resumeStaticConfig, target: resumeStaticTarget } = localLaunch({
+      ...resumeStaticBase,
+      env: { FIXTURE_LOG: path.join(cwd, resumeStaticLog) }
+    })
+    const resumeStaticConn = await connectAcp(
+      {
+        sessionId: 'session-resume-static-only',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: resumeStaticTarget,
+        resumeToken: 'native-session',
+        optionalSystemPrompt: 'Static agent instructions'
+      },
+      resumeStaticConfig,
+      cwd
+    )
+    connections.push(resumeStaticConn)
+    await resumeStaticConn.send(input)
+    const resumeStaticWire = await readWire(resumeStaticLog)
+    const resumeStaticPrompt = resumeStaticWire.find((message) => message.method === 'session/prompt')
+    expect(
+      resumeStaticPrompt.params.prompt.every(
+        (part: { text?: string }) => !part.text?.includes('Static agent instructions')
+      )
+    ).toBe(true)
   })
 
   it.each(['permission', 'form', 'write', 'terminal', 'wait'])(
@@ -3481,6 +3701,73 @@ describe('local protocol processes', () => {
     } finally {
       binding.mockRestore()
       MockMainPreferenceServiceUtils.resetMocks()
+    }
+  })
+
+  it('always rebuilds interactive connections for unattended headless turns and when resolved subagent roster changes', async () => {
+    const baseConfig: LocalAgentConfiguration = {
+      presetId: 'qwen',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [fixture, 'acp', 'normal'],
+      env: { FIXTURE_LOG: path.join(cwd, 'wire-subagent-reconcile.jsonl') }
+    }
+    const launch = localLaunch(baseConfig)
+    const initialDelegation = { members: [{ agentId: 'sub-1', role: 'research' }] }
+    let subEnabled = false
+    const subName = 'Helper Subagent'
+    const getAgent = vi.spyOn(agentService, 'getAgent').mockImplementation((id) =>
+      id === 'sub-1'
+        ? ({
+            id: 'sub-1',
+            name: subName,
+            type: 'local',
+            localRuntime: { enabled: subEnabled, presetId: 'codex' }
+          } as any)
+        : undefined
+    )
+    const getDriver = vi
+      .spyOn(runtimeDriverRegistry, 'getAgentSessionDriver')
+      .mockReturnValue({ type: 'local', capabilities: ['agent-session'] } as any)
+    const target = {
+      ...launch.target,
+      subagentDelegation: initialDelegation,
+      subagentRoster: []
+    }
+
+    let currentDelegation: typeof initialDelegation | undefined = initialDelegation
+    const binding = vi
+      .spyOn(agentProviderService, 'getBinding')
+      .mockReturnValue({ ...launch.config, encryptedEnv: null })
+    const getDelegation = vi
+      .spyOn(agentSessionService, 'getSubagentDelegation')
+      .mockImplementation(() => currentDelegation)
+
+    try {
+      const conn = new AcpConnection('subagent-reconcile-session', 'agent-1', launch.config, target)
+      connections.push(conn)
+      await conn.start(cwd)
+
+      expect(await conn.reconcile({ headless: true })).toBe('rebuild')
+      expect(await conn.reconcile()).toBe('current')
+
+      // Enabling the configured subagent without touching session.subagentDelegation must rebuild to mount MCP
+      subEnabled = true
+      expect(await conn.reconcile()).toBe('rebuild')
+
+      subEnabled = false
+      expect(await conn.reconcile()).toBe('current')
+
+      currentDelegation = { members: [{ agentId: 'sub-2', role: 'reviewer' }] }
+      expect(await conn.reconcile()).toBe('rebuild')
+
+      currentDelegation = { members: [{ agentId: 'sub-1', role: 'research' }] }
+      expect(await conn.reconcile()).toBe('current')
+    } finally {
+      getAgent.mockRestore()
+      getDriver.mockRestore()
+      binding.mockRestore()
+      getDelegation.mockRestore()
     }
   })
 
@@ -4227,7 +4514,11 @@ describe('local protocol processes', () => {
       'automation_js',
       'automation: js',
       'automation/reset',
-      'mcp_automation.js'
+      'mcp_automation.js',
+      'mcp_automation_js',
+      'mcp_automation_0123456789ab_js',
+      'mcp_automation_0123456789ab_reset',
+      'mcp__automation_0123456789ab__js'
     ]) {
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(true)
     }
