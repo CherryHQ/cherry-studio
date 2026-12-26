@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md
-2026-12-14-gen-ui-protocol-core-module.md: 5235172197e9005fde9e15389fdb4a0b1f67aefa
-2026-12-14-gen-ui-protocol-core-module.zh.md: 65f370b01122d1122ad1001049e38e85d752a1a6
+2026-12-14-gen-ui-protocol-core-module.md: fa4443f385ce7d3f1e1d4a17411b3fe69f48184d
+2026-12-14-gen-ui-protocol-core-module.zh.md: 5d36afb7c89d419649cea06c35daa0493eaa055d

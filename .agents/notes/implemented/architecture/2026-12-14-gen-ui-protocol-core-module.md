@@ -6,6 +6,8 @@ English | [中文](2026-12-14-gen-ui-protocol-core-module.zh.md)
 
 Partly supersedes [Generative UI in conversations](../../implemented/feature/2026-12-06-generative-ui.md): its Button rule and the list of rendering helpers the package exports give way to four entries and a narrower Button rule. The `render_ui` tool, the catalog, lenient reading, permanence, the offering rules, json-render rendering and the global switch stay as that note decides.
 
+[GenUI composition and interaction](../../proposed/architecture/2026-12-27-gen-ui-composition.md) proposes richer children and actions alongside the existing message contract. The current write and history rules still apply.
+
 ## Problem
 
 Generative UI shipped in v2.2.8 (2026-12-10) as the `render_ui` function tool. The tool stays: it gives a UI its own message part, so every reader of reply text stays correct without knowing about UI, and its structural checks let a model fix a UI in the same turn. Three costs remain inside that design.
