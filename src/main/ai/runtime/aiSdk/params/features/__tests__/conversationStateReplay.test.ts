@@ -13,6 +13,7 @@ import { makeModel } from '../../../../../__tests__/fixtures'
 import { toModelMessages } from '../../../../../messages/messageRules'
 import { dropEmptyContentParts } from '../../../../../streamManager/persistence/PersistenceBackend'
 import { withReasoningTimingMetadata } from '../../../../../streamManager/withReasoningTimingMetadata'
+import { withResponsesSseNormalizer } from '../../../../../utils/responsesSseNormalizer'
 import type { RequestScope } from '../../scope'
 import { conversationStateReplayFeature } from '../conversationStateReplay'
 
@@ -540,4 +541,231 @@ it('drops unstored Responses item ids in the active tool turn', async () => {
   expect(assistant?.id).toBeUndefined()
   expect(reasoning).toMatchObject({ encrypted_content: 'opaque-state' })
   expect(reasoning).not.toHaveProperty('id')
+})
+
+it('treats response-level store=false as unstored across generate and SSE stream turns (#30037)', async () => {
+  const modelId = 'gpt-4o-mini'
+  for (const mode of ['generate', 'stream'] as const) {
+    const requests: Array<{ input?: Array<Record<string, unknown>> }> = []
+    const baseFetch: typeof globalThis.fetch = async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      const responsePayload = {
+        id: `resp_${requests.length}`,
+        created_at: 0,
+        model: modelId,
+        status: 'completed',
+        store: false,
+        output: [
+          {
+            type: 'message',
+            id: `msg_unstored_${requests.length}`,
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: `Reply ${requests.length}`, annotations: [] }]
+          }
+        ],
+        usage: { input_tokens: 1, output_tokens: 1 }
+      }
+      if (mode === 'generate') return Response.json(responsePayload)
+      const events = [
+        { type: 'response.created', response: { id: responsePayload.id, created_at: 0, model: modelId, store: false } },
+        {
+          type: 'response.output_item.added',
+          output_index: 0,
+          item: { ...responsePayload.output[0], status: 'in_progress', content: [] }
+        },
+        {
+          type: 'response.output_text.delta',
+          item_id: responsePayload.output[0].id,
+          delta: `Reply ${requests.length}`,
+          logprobs: []
+        },
+        { type: 'response.output_item.done', output_index: 0, item: responsePayload.output[0] },
+        { type: 'response.completed', response: responsePayload }
+      ]
+      return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    }
+    const model = wrapLanguageModel({
+      model: createOpenAI({
+        apiKey: 'test',
+        baseURL: origin,
+        fetch: withResponsesSseNormalizer(baseFetch)
+      }).responses(modelId),
+      middleware: await middleware(ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', modelId, origin)
+    })
+
+    let firstMessages: ModelMessage[]
+    if (mode === 'generate') {
+      firstMessages = (await generateText({ model, prompt: 'Hello', maxRetries: 0 })).response.messages
+    } else {
+      const result = streamText({ model, prompt: 'Hello', maxRetries: 0 })
+      await result.consumeStream()
+      firstMessages = (await result.response).messages
+    }
+
+    const followUp: ModelMessage[] = [
+      { role: 'user', content: 'Hello' },
+      ...firstMessages,
+      { role: 'user', content: 'Hello again' }
+    ]
+    if (mode === 'generate') {
+      await generateText({ model, messages: followUp, maxRetries: 0 })
+    } else {
+      const result = streamText({ model, messages: followUp, maxRetries: 0 })
+      await result.consumeStream()
+    }
+
+    const input = requests.at(-1)?.input ?? []
+    expect(input.some((item) => item.type === 'item_reference')).toBe(false)
+    expect(input.find((item) => item.role === 'assistant')).toMatchObject({
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'output_text', text: 'Reply 1' }]
+    })
+  }
+})
+
+it('recovers once with inline history when a persisted Responses item_reference returns HTTP 404 (#30037)', async () => {
+  const modelId = 'gpt-4o-mini'
+  const requests: Array<{ input?: Array<Record<string, unknown>> }> = []
+  const baseFetch: typeof globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { input?: Array<Record<string, unknown>> }
+    requests.push(body)
+    if (body.input?.some((item) => item.type === 'item_reference')) {
+      return Response.json(
+        {
+          error: {
+            message: "Item with id 'msg_stale_1' not found. (tid: 2026122506442795097758085006178)",
+            type: 'Aihubmix_api_error'
+          },
+          type: 'error'
+        },
+        { status: 404 }
+      )
+    }
+    const responsePayload = {
+      id: 'resp_recovered',
+      created_at: 0,
+      model: modelId,
+      status: 'completed',
+      store: false,
+      output: [
+        {
+          type: 'message',
+          id: 'msg_recovered',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text: 'Recovered reply', annotations: [] }]
+        }
+      ],
+      usage: { input_tokens: 1, output_tokens: 1 }
+    }
+    const events = [
+      { type: 'response.created', response: { id: 'resp_recovered', created_at: 0, model: modelId, store: false } },
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: { ...responsePayload.output[0], status: 'in_progress', content: [] }
+      },
+      { type: 'response.output_text.delta', item_id: 'msg_recovered', delta: 'Recovered reply', logprobs: [] },
+      { type: 'response.output_item.done', output_index: 0, item: responsePayload.output[0] },
+      { type: 'response.completed', response: responsePayload }
+    ]
+    return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' }
+    })
+  }
+  const wrapped = wrapLanguageModel({
+    model: createOpenAI({
+      apiKey: 'test',
+      baseURL: origin,
+      fetch: withResponsesSseNormalizer(baseFetch)
+    }).responses(modelId),
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', modelId, origin)
+  })
+  const staleCherry = { replayRouteId: origin, replayBinding: 'opaque-state' as const, responsesStore: true }
+  const result = streamText({
+    model: wrapped,
+    messages: [
+      { role: 'user', content: 'Hello' },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'text',
+            text: 'Prior reply',
+            providerOptions: { openai: { itemId: 'msg_stale_1' }, cherry: staleCherry }
+          }
+        ]
+      },
+      { role: 'user', content: 'Hello again' }
+    ],
+    maxRetries: 0
+  })
+  expect(await result.text).toBe('Recovered reply')
+  expect(requests).toHaveLength(2)
+  expect(requests[0].input).toEqual(expect.arrayContaining([{ type: 'item_reference', id: 'msg_stale_1' }]))
+  expect(requests[1].input?.some((item) => item.type === 'item_reference')).toBe(false)
+  expect(requests[1].input?.find((item) => item.role === 'assistant')).toMatchObject({
+    type: 'message',
+    role: 'assistant',
+    content: [{ type: 'output_text', text: 'Prior reply' }]
+  })
+
+  // Turn 3 uses the recovered reply stamped with responsesStore: false and succeeds on the first try.
+  const turn3 = streamText({
+    model: wrapped,
+    messages: [
+      { role: 'user', content: 'Hello again' },
+      ...(await result.response).messages,
+      { role: 'user', content: 'Third turn' }
+    ],
+    maxRetries: 0
+  })
+  expect(await turn3.text).toBe('Recovered reply')
+  expect(requests).toHaveLength(3)
+  expect(requests[2].input?.some((item) => item.type === 'item_reference')).toBe(false)
+})
+
+it('does not retry a model-not-found HTTP 404 when replaying Responses history (#30037)', async () => {
+  const modelId = 'gpt-4o-mini'
+  let calls = 0
+  const wrapped = wrapLanguageModel({
+    model: createOpenAI({
+      apiKey: 'test',
+      baseURL: origin,
+      fetch: async () => {
+        calls += 1
+        return Response.json(
+          { error: { message: "The model 'gpt-4o-mini' does not exist", code: 'model_not_found' } },
+          { status: 404 }
+        )
+      }
+    }).responses(modelId),
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', modelId, origin)
+  })
+  const staleCherry = { replayRouteId: origin, replayBinding: 'opaque-state' as const, responsesStore: true }
+  await expect(
+    generateText({
+      model: wrapped,
+      messages: [
+        { role: 'user', content: 'Hello' },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'text',
+              text: 'Prior reply',
+              providerOptions: { openai: { itemId: 'msg_stale_1' }, cherry: staleCherry }
+            }
+          ]
+        },
+        { role: 'user', content: 'Hello again' }
+      ],
+      maxRetries: 0
+    })
+  ).rejects.toThrow(/does not exist/)
+  expect(calls).toBe(1)
 })

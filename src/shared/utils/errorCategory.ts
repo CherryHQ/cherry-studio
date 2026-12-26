@@ -692,6 +692,12 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'server'
   }
 
+  // OpenAI Responses API returns HTTP 404 when a replayed item_reference id is missing or unstored.
+  // Treat it as a request rejection rather than falsely reporting the model as unavailable (#30037).
+  if ((status === undefined || status === 404) && /\bitem with id ['"][^'"]+['"] not found\b/.test(msg)) {
+    return 'bad_request'
+  }
+
   // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||

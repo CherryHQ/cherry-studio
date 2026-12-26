@@ -1370,3 +1370,23 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
     ).toBe('content')
   })
 })
+
+describe('OpenAI Responses missing item reference 404 (#30037)', () => {
+  it('classifies HTTP 404 Item with id not found as bad_request rather than model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "Item with id 'msg_09e008217cfea1af016b2e10be542887d1a919cb5df7c4afe8' not found. (tid: 2026122506442795097758085006178)"
+      })
+    ).toBe('bad_request')
+  })
+
+  it('keeps real model-not-found HTTP 404 errors classified as model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "The model 'gpt-4o-mini' does not exist"
+      })
+    ).toBe('model')
+  })
+})

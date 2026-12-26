@@ -15,6 +15,7 @@ import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { resolveAihubmixChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
@@ -498,7 +499,10 @@ export async function resolveProviderAiSdkConfig(
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  const isResponsesEndpoint = endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  const isResponsesEndpoint =
+    endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+    (config.providerId === 'aihubmix' &&
+      resolveAihubmixChatRoute(model.apiModelId ?? model.id).endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES)
   const streamFetch = isOpenAICompatibleChat
     ? withSseKeepaliveFilter(baseFetch)
     : isResponsesEndpoint

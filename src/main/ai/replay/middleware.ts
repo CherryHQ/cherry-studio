@@ -1,12 +1,60 @@
-import type { LanguageModelV3StreamPart, SharedV3ProviderMetadata } from '@ai-sdk/provider'
+import type { LanguageModelV3Prompt, LanguageModelV3StreamPart, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
+import { type ResponsesStoreObserver, runWithResponsesStoreObserver } from '../utils/responsesSseNormalizer'
 import { isReplayUserMessage } from './routePolicy'
 import type { AssistantPart, ReplayBinding, ReplayContract } from './types'
 
 interface ReasoningBlockState {
   hasText: boolean
   hasOpaque: boolean
+}
+
+const RESPONSES_ITEM_NOT_FOUND_PATTERN = /\bitem with id ['"][^'"]+['"] not found\b/i
+
+function readResponseBodyStore(body: unknown): boolean | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
+  const store = (body as { store?: unknown }).store
+  return typeof store === 'boolean' ? store : undefined
+}
+
+function isResponsesItemReferenceNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const candidate = error as { statusCode?: unknown; message?: unknown; responseBody?: unknown }
+  if (candidate.statusCode !== 404) return false
+  return (
+    (typeof candidate.message === 'string' && RESPONSES_ITEM_NOT_FOUND_PATTERN.test(candidate.message)) ||
+    (typeof candidate.responseBody === 'string' && RESPONSES_ITEM_NOT_FOUND_PATTERN.test(candidate.responseBody))
+  )
+}
+
+function hasProviderResponsesItemId(part: AssistantPart, optionsKey: string): boolean {
+  if (!part.providerOptions) return false
+  for (const key of new Set(['openai', 'xai', optionsKey])) {
+    const options = part.providerOptions[key] as Record<string, unknown> | undefined
+    if (!options || typeof options !== 'object') continue
+    if (typeof options.itemId === 'string' && !options.itemId.startsWith('cherry-local:')) return true
+  }
+  return false
+}
+
+function stripResponsesItemIdsFromPrompt(
+  prompt: LanguageModelV3Prompt,
+  optionsKey: string
+): { prompt: LanguageModelV3Prompt; stripped: boolean } {
+  let stripped = false
+  const next = prompt.map((message) => {
+    if (message.role !== 'assistant') return message
+    let messageChanged = false
+    const content = message.content.map((part) => {
+      if (!hasProviderResponsesItemId(part, optionsKey)) return part
+      messageChanged = true
+      stripped = true
+      return omitResponsesItemId(part, optionsKey)
+    })
+    return messageChanged ? { ...message, content } : message
+  })
+  return { prompt: next, stripped }
 }
 
 const omitResponsesItemId = <T extends AssistantPart>(part: T, optionsKey: string | undefined): T => {
@@ -55,11 +103,31 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
 
   return {
     specificationVersion: 'v3',
-    wrapGenerate: async ({ doGenerate, params }) => {
-      const result = await doGenerate()
-      const store = contract.responsesOptionsKey
-        ? params.providerOptions?.[contract.responsesOptionsKey]?.store !== false
+    wrapGenerate: async ({ doGenerate, params, model }) => {
+      const responsesOptionsKey = contract.responsesOptionsKey
+      const requestStore = responsesOptionsKey
+        ? params.providerOptions?.[responsesOptionsKey]?.store !== false
         : undefined
+      let observer: ResponsesStoreObserver = { responseStore: undefined }
+      let result
+      try {
+        result = responsesOptionsKey ? await runWithResponsesStoreObserver(observer, doGenerate) : await doGenerate()
+      } catch (error) {
+        if (!responsesOptionsKey || !isResponsesItemReferenceNotFoundError(error)) throw error
+        const retry = stripResponsesItemIdsFromPrompt(params.prompt, responsesOptionsKey)
+        if (!retry.stripped) throw error
+        observer = { responseStore: undefined }
+        result = await runWithResponsesStoreObserver(observer, () =>
+          model.doGenerate({ ...params, prompt: retry.prompt })
+        )
+      }
+      const bodyStore = readResponseBodyStore(result.response?.body)
+      const store =
+        requestStore === undefined
+          ? undefined
+          : requestStore === false || bodyStore === false || observer.responseStore === false
+            ? false
+            : true
       return {
         ...result,
         content: result.content.map((part) => {
@@ -74,11 +142,31 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
         })
       }
     },
-    wrapStream: async ({ doStream, params }) => {
-      const result = await doStream()
-      const store = contract.responsesOptionsKey
-        ? params.providerOptions?.[contract.responsesOptionsKey]?.store !== false
+    wrapStream: async ({ doStream, params, model }) => {
+      const responsesOptionsKey = contract.responsesOptionsKey
+      const requestStore = responsesOptionsKey
+        ? params.providerOptions?.[responsesOptionsKey]?.store !== false
         : undefined
+      let observer: ResponsesStoreObserver = { responseStore: undefined }
+      let result
+      try {
+        result = responsesOptionsKey ? await runWithResponsesStoreObserver(observer, doStream) : await doStream()
+      } catch (error) {
+        if (!responsesOptionsKey || !isResponsesItemReferenceNotFoundError(error)) throw error
+        const retry = stripResponsesItemIdsFromPrompt(params.prompt, responsesOptionsKey)
+        if (!retry.stripped) throw error
+        observer = { responseStore: undefined }
+        result = await runWithResponsesStoreObserver(observer, () =>
+          model.doStream({ ...params, prompt: retry.prompt })
+        )
+      }
+      const activeObserver = observer
+      const currentStore = () =>
+        requestStore === undefined
+          ? undefined
+          : requestStore === false || activeObserver.responseStore === false
+            ? false
+            : true
       const blocks = new Map<string, ReasoningBlockState>()
       return {
         ...result,
@@ -89,6 +177,7 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
                 controller.enqueue(part)
                 return
               }
+              const store = currentStore()
               if (part.type === 'reasoning-start') {
                 const hasOpaque = contract.hasOpaqueState(part.providerMetadata)
                 blocks.set(part.id, { hasText: false, hasOpaque })
