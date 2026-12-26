@@ -1,11 +1,15 @@
 import { Search } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { webSearchInputSchema, type WebSearchOutputItem, webSearchOutputSchema } from '@shared/ai/builtinTools'
 
 import { ToolRowFrame } from '../frame/ToolRowFrame'
-import { DEFAULT_TOOL_TEXT_BUDGET, truncateToolText } from '../model/textBudget'
+import { DEFAULT_TOOL_TEXT_BUDGET } from '../model/textBudget'
 import { getToolCallRawOutput, isToolCallActive, isToolCallError, type ToolCallView } from '../model/toolCallView'
+import { DeferredToolDetails } from '../shared/DeferredToolDetails'
+import { TruncatedIndicator } from '../shared/GenericTools'
 import { WebProviderMark } from '../shared/ProviderMark'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { SourceLink } from '../webSearch/SourceLink'
@@ -87,12 +91,12 @@ function serializeFallbackWebSearchOutput(rawOutput: unknown): string | undefine
   if (rawOutput === undefined || rawOutput === null) return undefined
   if (typeof rawOutput === 'string') {
     const trimmed = rawOutput.trim()
-    return trimmed ? truncateToolText(trimmed, DEFAULT_TOOL_TEXT_BUDGET).text : undefined
+    return trimmed || undefined
   }
   try {
     const serialized = JSON.stringify(rawOutput, null, 2)
     if (!serialized || serialized === '{}' || serialized === '[]') return undefined
-    return truncateToolText(serialized, DEFAULT_TOOL_TEXT_BUDGET).text
+    return serialized
   } catch {
     return undefined
   }
@@ -118,9 +122,8 @@ function extractWebSearchDisplay(view: ToolCallView, rawOutput: unknown): Extrac
 
   if (view.execution.phase === 'done') {
     const inlineText = view.execution.output.storage === 'inline' ? view.execution.output.text?.trim() : undefined
-    const boundedInlineText = inlineText ? truncateToolText(inlineText, DEFAULT_TOOL_TEXT_BUDGET).text : undefined
     const fallbackText =
-      boundedInlineText ||
+      inlineText ||
       (view.canonical?.kind === 'web_search' || view.identity.wireName === 'WebSearch'
         ? serializeFallbackWebSearchOutput(rawOutput)
         : undefined)
@@ -164,7 +167,7 @@ const MessageWebSearchToolLabel = ({
 }
 
 export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCallView }) => {
-  const { view } = useToolCallPreview(originalView)
+  const { view, deferredOutput } = useToolCallPreview(originalView)
   const rawOutput = getToolCallRawOutput(view)
   const display = extractWebSearchDisplay(view, rawOutput)
   // Group only identical targets for display. Citation ids stay in the original result.
@@ -177,7 +180,10 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
     })
   }
   const hasResults =
-    view.execution.phase === 'done' && ((display.items?.length ?? 0) > 0 || Boolean(display.fallbackText))
+    view.execution.phase === 'done' &&
+    ((display.items === null && Boolean(deferredOutput)) ||
+      (display.items?.length ?? 0) > 0 ||
+      Boolean(display.fallbackText))
   const label = <MessageWebSearchToolLabel view={view} rawOutput={rawOutput} display={display} />
 
   if (!hasResults) return label
@@ -192,7 +198,13 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
         className="message-tools-container border-none"
         contentTestId={`collapse-content-${view.id}`}
         header={label}
-        renderBody={() => <MessageWebSearchToolBody display={display} />}
+        renderBody={() =>
+          deferredOutput && display.items === null ? (
+            <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} fallbackText={display.fallbackText} />
+          ) : (
+            <MessageWebSearchToolBody display={display} />
+          )
+        }
       />
     </div>
   )
@@ -201,11 +213,7 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
 export const MessageWebSearchToolBody = ({ display }: { display: ExtractedWebSearchDisplay }) => {
   if (!display.items || display.items.length === 0) {
     if (!display.fallbackText) return null
-    return (
-      <pre className="m-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">
-        {display.fallbackText}
-      </pre>
-    )
+    return <WebSearchText text={display.fallbackText} />
   }
 
   return (
@@ -240,5 +248,36 @@ export const MessageWebSearchToolBody = ({ display }: { display: ExtractedWebSea
         )
       })}
     </ul>
+  )
+}
+
+function WebSearchText({ text }: { text: string }) {
+  const { t } = useTranslation()
+  const [offsets, setOffsets] = useState([0])
+  useEffect(() => setOffsets([0]), [text])
+  const offset = offsets.at(-1) ?? 0
+  let end = Math.min(offset + DEFAULT_TOOL_TEXT_BUDGET, text.length)
+  // Keep a surrogate pair together when it straddles the page boundary.
+  if ((text.codePointAt(end - 1) ?? 0) > 0xffff) end -= 1
+  const truncated = end < text.length
+  return (
+    <div>
+      <pre className="m-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">
+        {text.slice(offset, end)}
+      </pre>
+      {truncated && <TruncatedIndicator originalLength={new TextEncoder().encode(text).byteLength} />}
+      <div className="flex items-center gap-2">
+        {offset > 0 && (
+          <Button size="sm" variant="ghost" onClick={() => setOffsets((current) => current.slice(0, -1))}>
+            {t('common.previous')}
+          </Button>
+        )}
+        {truncated && (
+          <Button size="sm" variant="ghost" onClick={() => setOffsets((current) => [...current, end])}>
+            {t('common.next')}
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }
