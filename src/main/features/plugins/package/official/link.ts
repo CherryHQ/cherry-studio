@@ -12,7 +12,6 @@ import { allowedImports, type HostModules, pluginCssPrefix, type PluginSide } fr
 
 import { compilePluginFactory, type LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
 import { namespace } from './contracts'
-import hostExports from './hostExports.json'
 import type { parseOfficialManifest } from './manifest'
 
 /** The linker and server loader must expose exactly the same Node exports. */
@@ -25,11 +24,9 @@ export const serverNodeModules = {
   'node:path': path
 } satisfies Record<Extract<keyof HostModules<'server'>, `node:${string}`>, object>
 
-// Renderer modules cannot be loaded in main. The plugin CLI test checks the generated names against the host.
-const exportsByModule = new Map<string, Set<string>>([
-  ...Object.entries(hostExports).map(([id, names]) => [id, new Set(names)] as const),
-  ...Object.entries(serverNodeModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
-])
+const nodeExportsByModule = new Map<string, Set<string>>(
+  Object.entries(serverNodeModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
+)
 
 // A synchronous Function can reinterpret module syntax like `await (value)` as an ordinary call.
 function rejectTopLevelAwait(program: Program) {
@@ -56,7 +53,11 @@ function rejectTopLevelAwait(program: Program) {
 }
 
 /** Link only the flat ESM subset emitted by the builder. Never resolve a path or invoke a global module loader. */
-export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginModule {
+export function linkPluginEntry(
+  source: string,
+  side: PluginSide,
+  hostModules?: ReadonlyMap<string, object>
+): LinkedPluginModule {
   const allowed = allowedImports(side)
   const imports = new Set<number>()
   const program = parse(source, {
@@ -77,7 +78,8 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
       const from = node.source.value
       if (typeof from !== 'string' || !allowed.has(from) || node.attributes.length || !node.specifiers.length)
         throw new Error(`Unexpected external import: ${from}`)
-      const names = exportsByModule.get(from)
+      const hostMod = hostModules?.get(from)
+      const names = hostMod ? new Set(Object.getOwnPropertyNames(hostMod)) : nodeExportsByModule.get(from)
       for (const spec of node.specifiers) {
         const name =
           spec.type === 'ImportNamespaceSpecifier'
@@ -87,7 +89,7 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
               : spec.imported.type === 'Identifier'
                 ? spec.imported.name
                 : String(spec.imported.value)
-        if (name !== null && !names?.has(name)) throw new Error(`Missing host export: ${from}/${name}`)
+        if (name !== null && names && !names.has(name)) throw new Error(`Missing host export: ${from}/${name}`)
         bindings.push({ from, local: spec.local.name, name })
       }
     } else if (node.type === 'ExportNamedDeclaration' && !node.source && !node.declaration) {

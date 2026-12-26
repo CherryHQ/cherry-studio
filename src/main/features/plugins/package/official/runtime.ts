@@ -30,7 +30,7 @@ export const prepareOfficialServer: PrepareOfficialPlugin = async (pkg, signal, 
   if (createHash('sha512').update(pkg.bytes).digest('hex') !== pkg.archive.digest) throw new Error('Package changed')
   const files = pkg.archive.files
   const source = new TextDecoder().decode(files[extension.native.server.slice(2)])
-  const entry = linkPluginEntry(source, 'server')
+  const entry = linkPluginEntry(source, 'server', modules)
   const mod = instantiatePluginModule(entry, modules) as server.ServerPluginModule
   if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
     throw new Error('Unexpected server identity')
