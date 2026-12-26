@@ -45,6 +45,28 @@ describe('toSlackMarkdown', () => {
     expect(toSlackMarkdown('[a](https://a.com) and [b](https://b.com)')).toBe('<https://a.com|a> and <https://b.com|b>')
   })
 
+  it('preserves balanced and escaped parentheses in link destinations', () => {
+    const page = 'https://en.wikipedia.org/wiki/Java_(programming_language)#History'
+    const query = 'https://example.org/search?q=(one+(two))&lang=en'
+    expect(toSlackMarkdown(`See [Java](${page}), [search](${query}) and [file](https://example.org/a\\).pdf).`)).toBe(
+      `See <${page}|Java>, <${query}|search> and <https://example.org/a).pdf|file>.`
+    )
+  })
+
+  it('leaves an incomplete link in a streaming draft untouched until the outer parenthesis arrives', () => {
+    const draft = '[Plan](https://example.org/Plan_(final)'
+    expect(toSlackMarkdown(draft)).toBe(draft)
+    expect(toSlackMarkdown(draft + ')')).toBe('<https://example.org/Plan_(final)|Plan>')
+  })
+
+  it('keeps a title and surrounding punctuation out of the destination and skips code', () => {
+    const url = 'https://example.org/docs (v2)?q=a&gt;b'
+    const link = `[docs](<${url}> "Docs (v2)")`
+    expect(toSlackMarkdown(`(${link}) and \`${link}\``)).toBe(
+      `(<https://example.org/docs%20(v2)?q=a%3Eb|docs>) and \`${link}\``
+    )
+  })
+
   // ─── Headers ──────────────────────────────────────────────
 
   // ─── Code preservation ────────────────────────────────────
