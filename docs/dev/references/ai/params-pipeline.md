@@ -243,6 +243,11 @@ params merge into `providerOptions[aiSdkProviderId]` (after a
 options). The selected provider-model row supplies this list for each AI SDK
 request, including requests without an Assistant.
 
+For OpenRouter, model parameters override generated `reasoning` fields, and
+per-call options take precedence over both. Setting `effort` replaces an inherited
+`max_tokens` budget and vice versa. Independent fields such as `exclude` survive
+unless explicitly overridden.
+
 Standard sampling params are assembled directly in `buildAgentOptions`;
 they are not contributed by a `RequestFeature`. Assistant `temperature`
 and `topP` values are capability-filtered, then custom standard params

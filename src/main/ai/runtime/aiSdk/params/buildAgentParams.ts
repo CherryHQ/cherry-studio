@@ -93,6 +93,7 @@ import {
   buildCapabilityProviderOptions,
   extractAiSdkStandardParams,
   mergeCustomProviderParameters,
+  mergeProviderOptions,
   resolveServiceTierWireValue
 } from '../../../utils/options'
 import { getCustomParameters } from '../../../utils/reasoning'
@@ -1077,11 +1078,7 @@ export function applyCallOverrides(
 
   let providerOptions = base.providerOptions
   if (callOverrides.providerOptions) {
-    const merged: ProviderOptions = { ...providerOptions }
-    for (const [pid, opts] of Object.entries(callOverrides.providerOptions)) {
-      merged[pid] = { ...merged[pid], ...opts }
-    }
-    providerOptions = merged
+    providerOptions = mergeProviderOptions(providerOptions, callOverrides.providerOptions)
   }
   return { standardParams, providerOptions }
 }

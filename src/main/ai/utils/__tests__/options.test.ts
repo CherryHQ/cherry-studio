@@ -13,6 +13,7 @@ import {
   buildResolvedReasoningProviderOptions,
   extractAiSdkStandardParams,
   mergeCustomProviderParameters,
+  mergeProviderOptions,
   resolveServiceTierWireValue
 } from '../options'
 import type { ResolvedReasoningInvocation } from '../reasoningSerializers'
@@ -90,7 +91,50 @@ describe('extractAiSdkStandardParams', () => {
   })
 })
 
+describe('provider option composition', () => {
+  it.each([
+    { override: { effort: 'high' }, expected: { effort: 'high', exclude: true } },
+    { override: { max_tokens: 3000 }, expected: { max_tokens: 3000, exclude: true } },
+    { override: { effort: 'high', max_tokens: 3000 }, expected: { effort: 'high', max_tokens: 3000, exclude: true } }
+  ])(
+    'keeps only the higher layer reasoning control when it provides one control: $override',
+    ({ override, expected }) => {
+      const base = { openrouter: { reasoning: { effort: 'low', max_tokens: 2000, exclude: true } } }
+      expect(mergeProviderOptions(base, { openrouter: { reasoning: override } })).toEqual({
+        openrouter: { reasoning: expected }
+      })
+      expect(base.openrouter.reasoning).toEqual({ effort: 'low', max_tokens: 2000, exclude: true })
+    }
+  )
+
+  it('keeps shallow namespace merging for other providers', () => {
+    expect(
+      mergeProviderOptions(
+        { openai: { reasoning: { effort: 'low', summary: 'auto' }, seed: 7 } },
+        { openai: { reasoning: { effort: 'high' } } }
+      )
+    ).toEqual({ openai: { reasoning: { effort: 'high' }, seed: 7 } })
+  })
+})
+
 describe('mergeCustomProviderParameters', () => {
+  it('keeps a flat gateway parameter in a different provider namespace', () => {
+    expect(
+      mergeCustomProviderParameters({ openai: {} }, { gateway: { order: ['anthropic'] } }, 'custom-local')
+    ).toEqual({ openai: { gateway: { order: ['anthropic'] } } })
+  })
+
+  it('preserves generated reasoning when a custom namespace is null', () => {
+    expect(
+      mergeCustomProviderParameters(
+        { openrouter: { reasoning: { effort: 'high' } } },
+        { openrouter: null },
+        'custom-local',
+        'openrouter'
+      )
+    ).toEqual({ openrouter: { reasoning: { effort: 'high' } } })
+  })
+
   it('Case 1: key in actualAiSdkProviderIds → merge directly', () => {
     const initial = { openai: { reasoningEffort: 'low' as never } }
     const result = mergeCustomProviderParameters(initial, { openai: { customFlag: true } }, 'openai')
