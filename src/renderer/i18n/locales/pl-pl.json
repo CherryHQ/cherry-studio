@@ -7660,6 +7660,8 @@
   "settings.tool.file_processing.processors.doc2x.fields.merge_cross_page_forms": "Łącz tabele między stronami",
   "settings.tool.file_processing.processors.doc2x.fields.model": "Model",
   "settings.tool.file_processing.processors.doc2x.name": "Doc2x",
+  "settings.tool.file_processing.processors.jina.description": "Konwertuj pliki PDF, DOCX, XLSX i PPTX na Markdown za pomocą Jina Reader.",
+  "settings.tool.file_processing.processors.jina.name": "Jina",
   "settings.tool.file_processing.processors.local_document.description": "Konwertuje pliki PDF do formatu Markdown całkowicie na tym urządzeniu. Dokumenty z warstwą tekstową są przetwarzane bezpośrednio; w przypadku skanów używany jest lokalny model OCR.",
   "settings.tool.file_processing.processors.local_document.name": "Dokument lokalny",
   "settings.tool.file_processing.processors.local_paddleocr.description": "PaddleOCR (PP-OCRv6 medium) działający wewnątrz aplikacji — w pełni offline, bez klucza API, a rozpoznawanie odbywa się w wątku w tle, dzięki czemu interfejs użytkownika pozostaje responsywny.",
