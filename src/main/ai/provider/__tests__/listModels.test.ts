@@ -14,7 +14,7 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
-import { isNonChatModel } from '@shared/utils/model'
+import { isEditImageModel, isNonChatModel } from '@shared/utils/model'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
@@ -2627,5 +2627,191 @@ describe('listModels — OpenAI-compatible generation metadata', () => {
     const customChat = byId.get('custom-chat')
     expect(customChat).toBeDefined()
     expect(isNonChatModel(makeModel(customChat))).toBe(false)
+  })
+
+  it('normalizes versioned chat and generation endpoint routes across duplicate rows regardless of order', async () => {
+    const v2Provider = makeProvider({
+      id: 'agnes-custom-v2',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v2' }
+      }
+    })
+
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'custom-omni-chat-first', supported_endpoints: ['/v2/chat/completions'] },
+          { id: 'custom-omni-chat-first', supported_endpoints: ['/v1/videos'] },
+          { id: 'custom-omni-video-first', supported_endpoints: ['/v1/videos'] },
+          { id: 'custom-omni-video-first', supported_endpoints: ['/v2/chat/completions'] },
+          { id: 'custom-beta-responses', supported_endpoints: ['/v1/videos'] },
+          { id: 'custom-beta-responses', supported_endpoints: ['/v1beta/responses'] },
+          { id: 'custom-v2-video', supported_endpoints: ['/v2/videos'] },
+          { id: 'custom-v2-image', supported_endpoints: ['/v2/images/generations'] },
+          { id: 'custom-v2-image-edit', supported_endpoints: ['/v2/images/edits'] }
+        ]
+      }
+    })
+
+    const { models } = await listModels(v2Provider, undefined, { throwOnError: true })
+    const byId = new Map(models.map((m) => [m.apiModelId, m]))
+
+    for (const id of ['custom-omni-chat-first', 'custom-omni-video-first', 'custom-beta-responses']) {
+      const entry = byId.get(id)
+      expect(entry, `expected ${id} to be listed`).toBeDefined()
+      expect(isNonChatModel(makeModel(entry))).toBe(false)
+    }
+
+    expect(byId.get('custom-v2-video')).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+      capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+      outputModalities: [MODALITY.VIDEO]
+    })
+    expect(isNonChatModel(makeModel(byId.get('custom-v2-video')))).toBe(true)
+
+    expect(byId.get('custom-v2-image')).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      outputModalities: [MODALITY.IMAGE]
+    })
+    expect(isNonChatModel(makeModel(byId.get('custom-v2-image')))).toBe(true)
+
+    const v2ImageEdit = byId.get('custom-v2-image-edit')
+    expect(v2ImageEdit).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      inputModalities: [MODALITY.IMAGE],
+      outputModalities: [MODALITY.IMAGE]
+    })
+    expect(isEditImageModel(makeModel(v2ImageEdit))).toBe(true)
+    expect(isNonChatModel(makeModel(v2ImageEdit))).toBe(true)
+  })
+
+  it('preserves explicit chat declarations across rows even when another row declares generation endpoints or modalities', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'type-chat-then-video-ep', type: 'chat' },
+          { id: 'type-chat-then-video-ep', supported_endpoints: ['/v1/videos'] },
+          { id: 'video-ep-then-type-chat', supported_endpoints: ['/v1/videos'] },
+          { id: 'video-ep-then-type-chat', type: 'chat' },
+          { id: 'task-chat-then-image-ep', task: 'chat' },
+          { id: 'task-chat-then-image-ep', supported_endpoints: ['/v1/images/generations'] },
+          { id: 'image-ep-then-task-chat', supported_endpoints: ['/v1/images/generations'] },
+          { id: 'image-ep-then-task-chat', task: 'chat' },
+          { id: 'text-mod-then-video-ep', output_modalities: ['text'] },
+          { id: 'text-mod-then-video-ep', supported_endpoints: ['/v1/videos'] },
+          { id: 'video-ep-then-text-mod', supported_endpoints: ['/v1/videos'] },
+          { id: 'video-ep-then-text-mod', output_modalities: ['text'] },
+          { id: 'video-mod-then-type-chat', output_modalities: ['video'] },
+          { id: 'video-mod-then-type-chat', type: 'chat' },
+          { id: 'type-chat-then-video-mod', type: 'chat' },
+          { id: 'type-chat-then-video-mod', output_modalities: ['video'] }
+        ]
+      }
+    })
+
+    const { models } = await listModels(customProvider, undefined, { throwOnError: true })
+    const byId = new Map(models.map((m) => [m.apiModelId, m]))
+
+    for (const id of [
+      'type-chat-then-video-ep',
+      'video-ep-then-type-chat',
+      'task-chat-then-image-ep',
+      'image-ep-then-task-chat',
+      'text-mod-then-video-ep',
+      'video-ep-then-text-mod',
+      'video-mod-then-type-chat',
+      'type-chat-then-video-mod'
+    ]) {
+      const entry = byId.get(id)
+      expect(entry, `expected ${id} to be listed`).toBeDefined()
+      expect(isNonChatModel(makeModel(entry)), `expected ${id} to remain chat-capable`).toBe(false)
+    }
+  })
+
+  it('classifies mixed video and image output modalities as non-chat without flagging non-generation mixes', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'custom-media-vi', output_modalities: ['video'] },
+          { id: 'custom-media-vi', output_modalities: ['image'] },
+          { id: 'custom-media-iv', output_modalities: ['image'] },
+          { id: 'custom-media-iv', output_modalities: ['video'] },
+          { id: 'custom-media-combined', output_modalities: ['video', 'image'] },
+          { id: 'custom-video-audio', output_modalities: ['video', 'audio'] },
+          { id: 'custom-text-image', output_modalities: ['text', 'image'] }
+        ]
+      }
+    })
+
+    const { models } = await listModels(customProvider, undefined, { throwOnError: true })
+    const byId = new Map(models.map((m) => [m.apiModelId, m]))
+
+    for (const id of ['custom-media-vi', 'custom-media-iv', 'custom-media-combined']) {
+      const entry = byId.get(id)
+      expect(entry, `expected ${id} to be listed`).toBeDefined()
+      expect(entry).toMatchObject({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+        outputModalities: [MODALITY.VIDEO]
+      })
+      expect(isNonChatModel(makeModel(entry)), `expected ${id} to be non-chat`).toBe(true)
+    }
+
+    for (const id of ['custom-video-audio', 'custom-text-image']) {
+      const entry = byId.get(id)
+      expect(entry, `expected ${id} to be listed`).toBeDefined()
+      expect(isNonChatModel(makeModel(entry)), `expected ${id} to remain chat-capable`).toBe(false)
+    }
+  })
+
+  it('preserves image-edit capability and input modality when image output modality is also declared', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'edit-task-first', task: 'image-edit' },
+          { id: 'edit-task-first', output_modalities: ['image'] },
+          { id: 'edit-mod-first', output_modalities: ['image'] },
+          { id: 'edit-mod-first', task: 'image-edit' },
+          { id: 'edit-same-row', task: 'image-edit', output_modalities: ['image'] },
+          {
+            id: 'edit-and-gen',
+            task: 'image-edit',
+            supported_endpoints: ['/v1/images/generations'],
+            output_modalities: ['image']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(customProvider, undefined, { throwOnError: true })
+    const byId = new Map(models.map((m) => [m.apiModelId, m]))
+
+    for (const id of ['edit-task-first', 'edit-mod-first', 'edit-same-row']) {
+      const entry = byId.get(id)
+      expect(entry, `expected ${id} to be listed`).toBeDefined()
+      expect(entry).toMatchObject({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        inputModalities: [MODALITY.IMAGE],
+        outputModalities: [MODALITY.IMAGE]
+      })
+      const model = makeModel(entry)
+      expect(isEditImageModel(model), `expected ${id} to support image editing`).toBe(true)
+      expect(isNonChatModel(model), `expected ${id} to be non-chat`).toBe(true)
+    }
+
+    const editAndGen = byId.get('edit-and-gen')
+    expect(editAndGen).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      inputModalities: [MODALITY.IMAGE],
+      outputModalities: [MODALITY.IMAGE]
+    })
+    const editAndGenModel = makeModel(editAndGen)
+    expect(isEditImageModel(editAndGenModel)).toBe(true)
+    expect(isNonChatModel(editAndGenModel)).toBe(true)
   })
 })

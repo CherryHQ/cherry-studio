@@ -1064,40 +1064,23 @@ function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] 
   return readStringArray(model.output_modalities) ?? readStringArray(model.output)
 }
 
-const OPENAI_COMPAT_CHAT_ROUTE_ALIASES = new Set([
-  '/v1/chat/completions',
-  '/chat/completions',
-  'chat/completions',
-  '/v1/responses',
-  '/responses',
-  'responses',
-  '/v1/messages',
-  '/messages',
-  'messages'
-])
+function normalizeDeclaredEndpointRoute(raw: string): string {
+  return raw.replace(/\/+$/, '').replace(/^\/?(?:(?:api\/)?v\d+(?:alpha|beta)?\/)?/, '')
+}
+
+const OPENAI_COMPAT_CHAT_ROUTE_ALIASES = new Set(['chat/completions', 'responses', 'messages'])
 
 const OPENAI_COMPAT_VIDEO_ROUTE_ALIASES = new Set([
-  '/v1/videos',
-  '/videos',
   'videos',
-  '/v1/video/generations',
-  '/video/generations',
+  'video/generations',
   'video-generation',
   'openai-video',
   'openai-video-generation'
 ])
 
-const OPENAI_COMPAT_IMAGE_EDIT_ROUTE_ALIASES = new Set([
-  '/v1/images/edits',
-  '/images/edits',
-  'images/edits',
-  'image-edit',
-  'openai-image-edit'
-])
+const OPENAI_COMPAT_IMAGE_EDIT_ROUTE_ALIASES = new Set(['images/edits', 'image-edit', 'openai-image-edit'])
 
 const OPENAI_COMPAT_IMAGE_GENERATION_ROUTE_ALIASES = new Set([
-  '/v1/images/generations',
-  '/images/generations',
   'images/generations',
   'image-generation',
   'openai-image-generation'
@@ -1167,46 +1150,41 @@ function buildImageModelMetadata(hasImageGen: boolean, hasImageEdit: boolean): P
 
 /** Map explicit non-chat generation declarations across all catalog rows sharing a model ID. */
 function resolveOpenAICompatibleModelMetadata(entries: readonly OpenAIModelResponseItem[]): Partial<Model> {
+  let hasChatEndpoint = false
+  let hasVideoEndpoint = false
+  let hasImageGenEndpoint = false
+  let hasImageEditEndpoint = false
+
   const declaredEndpoints = entries.flatMap((entry) => [
     ...(readStringArray(entry.supported_endpoints) ?? []),
     ...(readStringArray(entry.supported_endpoint_types) ?? [])
   ])
-  if (declaredEndpoints.length > 0) {
-    let hasChat = false
-    let hasVideo = false
-    let hasImageGen = false
-    let hasImageEdit = false
-    for (const raw of declaredEndpoints) {
-      const normalized = raw.replace(/\/+$/, '')
-      if (OPENAI_COMPAT_CHAT_ROUTE_ALIASES.has(normalized)) {
-        hasChat = true
-      } else if (OPENAI_COMPAT_VIDEO_ROUTE_ALIASES.has(normalized)) {
-        hasVideo = true
-      } else if (OPENAI_COMPAT_IMAGE_EDIT_ROUTE_ALIASES.has(normalized)) {
-        hasImageEdit = true
-      } else if (OPENAI_COMPAT_IMAGE_GENERATION_ROUTE_ALIASES.has(normalized)) {
-        hasImageGen = true
-      } else {
-        const mapped = normalizeEndpointTypes([normalized])?.[0]
-        if (mapped) {
-          if (endpointImpliedCapability(mapped) === undefined) hasChat = true
-          else if (mapped === ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION) hasVideo = true
-          else if (mapped === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) hasImageEdit = true
-          else if (mapped === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) hasImageGen = true
-        }
+  for (const raw of declaredEndpoints) {
+    const normalized = normalizeDeclaredEndpointRoute(raw)
+    if (OPENAI_COMPAT_CHAT_ROUTE_ALIASES.has(normalized)) {
+      hasChatEndpoint = true
+    } else if (OPENAI_COMPAT_VIDEO_ROUTE_ALIASES.has(normalized)) {
+      hasVideoEndpoint = true
+    } else if (OPENAI_COMPAT_IMAGE_EDIT_ROUTE_ALIASES.has(normalized)) {
+      hasImageEditEndpoint = true
+    } else if (OPENAI_COMPAT_IMAGE_GENERATION_ROUTE_ALIASES.has(normalized)) {
+      hasImageGenEndpoint = true
+    } else {
+      const mapped = normalizeEndpointTypes([normalized])?.[0]
+      if (mapped) {
+        if (endpointImpliedCapability(mapped) === undefined) hasChatEndpoint = true
+        else if (mapped === ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION) hasVideoEndpoint = true
+        else if (mapped === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) hasImageEditEndpoint = true
+        else if (mapped === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) hasImageGenEndpoint = true
       }
     }
-    if (hasChat) return {}
-    if (hasVideo) return VIDEO_GENERATION_MODEL_METADATA
-    if (hasImageGen || hasImageEdit) return buildImageModelMetadata(hasImageGen, hasImageEdit)
   }
 
   const modalities = entries.flatMap((entry) => readDeclaredOutputModalities(entry) ?? [])
-  if (modalities.length > 0) {
-    if (modalities.includes('text')) return {}
-    if (modalities.every((m) => m === 'video')) return VIDEO_GENERATION_MODEL_METADATA
-    if (modalities.every((m) => m === 'image')) return IMAGE_GENERATION_MODEL_METADATA
-  }
+  const hasTextOutput = modalities.includes('text')
+  const allGenerationOutputModalities = modalities.length > 0 && modalities.every((m) => m === 'video' || m === 'image')
+  const hasVideoModality = allGenerationOutputModalities && modalities.includes('video')
+  const hasImageModality = allGenerationOutputModalities && modalities.includes('image')
 
   // Evaluate both type and task across all rows so generic values like type: "model" never mask a generation task.
   const declaredTypes = entries.flatMap((entry) =>
@@ -1215,14 +1193,21 @@ function resolveOpenAICompatibleModelMetadata(entries: readonly OpenAIModelRespo
       .map((value) => value.trim().toLowerCase())
       .filter(Boolean)
   )
-  if (declaredTypes.length > 0) {
-    if (declaredTypes.some((value) => OPENAI_COMPAT_CHAT_TYPES.has(value))) return {}
-    const hasVideo = declaredTypes.some((value) => OPENAI_COMPAT_VIDEO_TYPES.has(value))
-    const hasImageEdit = declaredTypes.some((value) => OPENAI_COMPAT_IMAGE_EDIT_TYPES.has(value))
-    const hasImageGen = declaredTypes.some((value) => OPENAI_COMPAT_IMAGE_GENERATION_TYPES.has(value))
-    if (hasVideo) return VIDEO_GENERATION_MODEL_METADATA
-    if (hasImageGen || hasImageEdit) return buildImageModelMetadata(hasImageGen, hasImageEdit)
+  const hasChatType = declaredTypes.some((value) => OPENAI_COMPAT_CHAT_TYPES.has(value))
+  const hasVideoType = declaredTypes.some((value) => OPENAI_COMPAT_VIDEO_TYPES.has(value))
+  const hasImageEditType = declaredTypes.some((value) => OPENAI_COMPAT_IMAGE_EDIT_TYPES.has(value))
+  const hasImageGenType = declaredTypes.some((value) => OPENAI_COMPAT_IMAGE_GENERATION_TYPES.has(value))
+
+  if (hasChatEndpoint || hasTextOutput || hasChatType) {
+    return {}
   }
+
+  const hasVideo = hasVideoEndpoint || hasVideoModality || hasVideoType
+  const hasImageEdit = hasImageEditEndpoint || hasImageEditType
+  const hasImageGen = hasImageGenEndpoint || hasImageGenType || (hasImageModality && !hasImageEdit)
+
+  if (hasVideo) return VIDEO_GENERATION_MODEL_METADATA
+  if (hasImageGen || hasImageEdit) return buildImageModelMetadata(hasImageGen, hasImageEdit)
 
   return {}
 }
