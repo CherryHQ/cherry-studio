@@ -93,7 +93,7 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
         ctx.mcpReq.signal,
         async () => {
           const signal = ctx.mcpReq.signal
-          const live = await liveCoordinatedAttachments(context.sessionId, { reference: input.filename })
+          const live = await liveCoordinatedAttachments(context.sessionId, { reference: input.filename, read: true })
           let attachments = live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId))
           const selected = live?.find(({ handle }) => handle === input.filename)
           if (managed && !selected) {
@@ -110,7 +110,8 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
                 readFile(input, { attachments: [snapshot] }, signal)
               )
             : await readFile(input, { attachments }, signal)
-          if (selected) {
+          if (selected?.upload) await selected.upload.assertCurrent()
+          else if (selected) {
             const current = await liveCoordinatedAttachments(context.sessionId, { reference: selected.handle })
             if (!current?.some((ref) => ref.fileEntryId === selected.fileEntryId))
               throw new Error('Attachment is unavailable')

@@ -317,13 +317,101 @@ describe('coordinator attachment delivery', () => {
     expect(sessions.getById(usable.sessionId).agentId).toBe('pi-without-files')
   })
 
-  it('reads and saves only current coordinator uploads and rejects revoked references', async () => {
+  it('reopens exact coordinator uploads on the current branch without granting save or dispatch', async () => {
+    const { sessionId } = host
+    const upload = async (name: string, value: string) => {
+      const file = await managed('statement', value)
+      const id = readCherryMeta(file)!.fileEntryId!
+      const turn = host.next(name)
+      setSource(turn, [file], [id])
+      publications.recordInputTx(db.db, sessionId, turn.sourceRef)
+      return { turn, id, file, handle: createAssistantFileAttachmentHandle(id) }
+    }
+    const north = await upload('north', 'north,4387')
+    const south = await upload('south', 'south,8256')
+    const query = host.next('query', 'Check the first statement.')
+    publications.recordInputTx(db.db, sessionId, query.sourceRef)
+    db.db
+      .update(agentSessionTable)
+      .set({ activeNodeId: query.turnRef })
+      .where(eq(agentSessionTable.id, sessionId))
+      .run()
+    const context = { sessionId, coordinator: true, workspacePath: source, workspaceType: 'system' as const }
+    const client = await connectMcpTestClient(() => {
+      const server = createTestFileServer(context)
+      registerDocumentTools(server, { ...context, agentDataPath: path.join(root, 'agent') })
+      return server
+    })
+    const call = (name: string, args: Record<string, unknown>) =>
+      runWithCoordinatorToolScope({ sessionId, inputRefs: [query.sourceRef], isCurrent: () => true }, () =>
+        client.callTool({ name, arguments: args })
+      )
+    const read = (filename: string) => call('read_file', { filename })
+    const convert = (path: string) => call('to_markdown', { path })
+    try {
+      const reopened = new Database(db.sqlite.name, { readonly: true })
+      try {
+        MockMainDbServiceUtils.setDb(drizzle({ client: reopened, casing: 'snake_case' }))
+        BaseService.resetInstances()
+        files = new FileManager()
+        MockApplicationUtils.setService('FileManager', files)
+        expect((await read(north.handle)).content).toEqual([{ type: 'text', text: 'north,4387' }])
+        expect((await read(south.handle)).content).toEqual([{ type: 'text', text: 'south,8256' }])
+      } finally {
+        MockMainDbServiceUtils.setDb(db.db)
+        reopened.close()
+      }
+      expect((await read('statement.csv')).isError).toBe(true)
+      setSource(query, [north.file])
+      expect((await read(north.handle)).isError).toBe(true)
+      setSource(query, [{ type: 'text', text: 'Check the first statement.' }])
+      expect((await read(north.handle)).content).toEqual([{ type: 'text', text: 'north,4387' }])
+      expect((await convert(files.getPhysicalPath(north.id))).isError).toBe(true)
+      expect((await client.callTool({ name: 'read_file', arguments: { filename: north.handle } })).isError).toBe(true)
+      expect((await call('save_attachment', { filename: north.handle, output_path: 'copy.csv' })).isError).toBe(true)
+      await expect(prepareMaterials(query, { message: 'Review.', attachments: [north.handle] })).rejects.toThrow()
+      db.db
+        .update(agentSessionMessageTable)
+        .set({ parentId: north.turn.turnRef })
+        .where(eq(agentSessionMessageTable.id, query.sourceRef))
+        .run()
+      expect((await read(south.handle)).isError).toBe(true)
+      expect((await convert(south.handle)).isError).toBe(true)
+      expect((await read(north.handle)).content).toEqual([{ type: 'text', text: 'north,4387' }])
+      const getById = files.getById.bind(files)
+      const revoke = vi.spyOn(files, 'getById').mockImplementationOnce(async (id) => {
+        const entry = await getById(id)
+        db.db
+          .delete(agentSessionMessageFileRefTable)
+          .where(eq(agentSessionMessageFileRefTable.fileEntryId, north.id))
+          .run()
+        return entry
+      })
+      try {
+        expect((await read(north.handle)).isError).toBe(true)
+      } finally {
+        revoke.mockRestore()
+      }
+      expect((await read(north.handle)).isError).toBe(true)
+      expect((await convert(north.handle)).isError).toBe(true)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('reads and saves current coordinator uploads and rejects unadmitted or revoked references', async () => {
     const previous = await managed('quote', 'old data')
     const first = await managed('quote', 'first,10')
     const second = await managed('quote', 'second,20')
     const [previousId, firstId, secondId] = [previous, first, second].map((part) => readCherryMeta(part)!.fileEntryId!)
     setSource(host.next('earlier'), [previous], [previousId])
     const turn = host.next('current')
+    publications.recordInputTx(db.db, turn.sessionId, turn.sourceRef)
+    db.db
+      .update(agentSessionTable)
+      .set({ activeNodeId: turn.turnRef })
+      .where(eq(agentSessionTable.id, turn.sessionId))
+      .run()
     setSource(turn, [{ type: 'text', text: 'Read the second quote.' }, first, second], [firstId, secondId])
     const prompt = buildAgentUserContent(messages.getSessionMessage(turn.sessionId, turn.sourceRef), undefined, true)
     expect(prompt).not.toContain(files.getPhysicalPath(secondId))

@@ -14,6 +14,7 @@ import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnecti
 import { TasksClientExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
+import { isAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { consumePiDispatch } from '@main/ai/toolApproval/piToolGate'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
@@ -159,7 +160,8 @@ export async function createDurableMcp(
       const declaration = options?.coordinator?.coordinatorRoot && (report || navigate || (builtin && isGenUi))
       if (declaration) declarationTools.add(name)
       const attachment = builtinFiles && (tool.name === READ_FILE_TOOL_NAME || tool.name === SAVE_ATTACHMENT_TOOL_NAME)
-      if (report || attachment || (builtinFiles && tool.name === TO_MARKDOWN_TOOL_NAME)) deliveryTools.add(name)
+      const document = builtinFiles && tool.name === TO_MARKDOWN_TOOL_NAME
+      if (report || attachment || document) deliveryTools.add(name)
       const target = Object.freeze({
         title: mcpToolTitle(tool),
         ...(server.connector && { connector: server.connector }),
@@ -228,7 +230,14 @@ export async function createDurableMcp(
               return coordinator.declare(name, args, api, context, report ? undefined : view)
             }
             const scope =
-              deliveryTools.has(name) && coordinator && (await coordinator.mcpScope(name, api, context, attachment))
+              deliveryTools.has(name) &&
+              coordinator &&
+              (await coordinator.mcpScope(
+                name,
+                api,
+                context,
+                attachment || (document && isAssistantFileAttachmentHandle(args.path))
+              ))
             if (coordinator && scope && report)
               return runWithCoordinatorToolScope(scope, () => coordinator.reportArtifacts(args, context))
             let result: Awaited<ReturnType<Client['callTool']>>

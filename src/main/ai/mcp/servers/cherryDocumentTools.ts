@@ -10,6 +10,7 @@ import { loggerService } from '@logger'
 import { resolveLocalFile, resolveWorkspaceFile } from '@main/ai/channels'
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
+import { isAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import {
   liveCoordinatedAttachments,
   liveCoordinatorDeliveryId,
@@ -36,6 +37,7 @@ import {
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 export interface CherryDocumentContext {
+  coordinator?: boolean
   agentDataPath: string
   sessionId: string
   workspacePath: string
@@ -63,7 +65,12 @@ function loadAnydocModule(): Promise<AnydocModule> {
 async function isAuthorizedOutsideWorkspace(context: CherryDocumentContext, requestedPath: string): Promise<boolean> {
   const agentDataRoot = await realpath(AbsoluteFilePathSchema.parse(context.agentDataPath)).catch(() => null)
   if (agentDataRoot && isSameOrInside(requestedPath, agentDataRoot)) return true
-  if (liveCoordinatorDeliveryId(context.sessionId)) return false
+  if (
+    context.coordinator ||
+    getLiveCoordinatorToolScope(context.sessionId) ||
+    liveCoordinatorDeliveryId(context.sessionId)
+  )
+    return false
 
   const fileManager = application.get('FileManager')
   for (const attachment of listAgentSessionAttachments(context.sessionId)) {
@@ -80,12 +87,15 @@ async function isAuthorizedOutsideWorkspace(context: CherryDocumentContext, requ
  */
 async function resolveDocumentSource(
   context: CherryDocumentContext,
-  sourcePath: string
-): Promise<{ source: FileAttachment; selectedPath?: string; handle?: string }> {
-  if (/^file_[a-f0-9]{16}$/.test(sourcePath) && liveCoordinatorDeliveryId(context.sessionId)) {
-    const attachments = await liveCoordinatedAttachments(context.sessionId, { reference: sourcePath })
+  sourcePath: string,
+  coordinated: boolean
+): Promise<{ source: FileAttachment; selectedPath?: string; handle?: string; assertUpload?: () => Promise<void> }> {
+  if (coordinated && isAssistantFileAttachmentHandle(sourcePath)) {
+    const attachments = await liveCoordinatedAttachments(context.sessionId, { reference: sourcePath, read: true })
     const selected = attachments?.find(({ handle }) => handle === sourcePath)
     if (!selected) throw new Error('Attachment is unavailable')
+    if (selected.upload)
+      return { source: await selected.upload.readDocument(), assertUpload: selected.upload.assertCurrent }
     const selectedPath = application.get('FileManager').getPhysicalPath(selected.fileEntryId)
     const source = await readLiveCoordinatorMaterial(context.sessionId, selectedPath)
     if (!source) throw new Error('Attachment is unavailable')
@@ -193,13 +203,18 @@ export function registerDocumentTools(
     async ({ path: sourcePath }, ctx) => {
       const signal = ctx.mcpReq.signal
       const scope = getLiveCoordinatorToolScope(context.sessionId)
-      const coordinated = Boolean(scope || liveCoordinatorDeliveryId(context.sessionId))
+      const coordinated = Boolean(context.coordinator || scope || liveCoordinatorDeliveryId(context.sessionId))
       try {
-        const { source, selectedPath, handle } = await resolveDocumentSource(context, sourcePath)
+        const { source, selectedPath, handle, assertUpload } = await resolveDocumentSource(
+          context,
+          sourcePath,
+          coordinated
+        )
         signal.throwIfAborted()
 
         const assertCurrent = async () => {
           if (scope && !scope.isCurrent()) throw new Error('Attachment is unavailable')
+          await assertUpload?.()
           if (selectedPath) await assertDocumentMaterial(context.sessionId, selectedPath, handle)
         }
         const writeOutput = async (markdownText: string, signal: AbortSignal) => {

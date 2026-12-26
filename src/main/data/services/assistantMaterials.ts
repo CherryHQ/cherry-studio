@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, lt, not, or, sql } from 'drizzle-orm'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import {
@@ -21,9 +21,10 @@ import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
 
-import { agentSessionPathIds } from './agentSessionMessageTree'
+import { agentSessionPathIds, getAgentSessionHead } from './agentSessionMessageTree'
 import { readAssignmentTx } from './assistantAssignments'
 import { assistantWorkService } from './AssistantWorkService'
+import { coordinatedMessageSql } from './coordinatedMessageVisibility'
 import { personalAssistantService } from './PersonalAssistantService'
 
 export function workspaceFileUrl(id: string) {
@@ -102,6 +103,36 @@ export function hasMaterialFileRefTx(tx: DbOrTx, messageId: string, fileEntryId:
       .where(and(eq(refs.sourceId, messageId), eq(refs.fileEntryId, fileEntryId), eq(refs.role, 'attachment')))
       .get()
   )
+}
+
+// Check placed inputs and uploads on the same visible branch, without loading unrelated message bodies.
+export function coordinatorUploadRefsTx(
+  tx: DbOrTx,
+  sessionId: string,
+  inputRefs: readonly string[],
+  sourceId?: string
+) {
+  const head = getAgentSessionHead(tx, sessionId)
+  if (!head || !inputRefs.length) return []
+  const rows = tx
+    .select({ id: messages.id, fileEntryId: refs.fileEntryId })
+    .from(messages)
+    .leftJoin(refs, and(eq(messages.id, refs.sourceId), eq(refs.role, 'attachment')))
+    .where(
+      and(
+        eq(messages.sessionId, sessionId),
+        eq(messages.role, 'user'),
+        or(inArray(messages.id, [...inputRefs]), sourceId ? eq(messages.id, sourceId) : isNotNull(refs.fileEntryId)),
+        sql`json_extract(${messages.data}, '$.paInput.id') = ${messages.id}`,
+        sql`json_extract(${messages.data}, '$.stagedFollowup') IS NULL`,
+        sql`json_extract(${messages.data}, '$.coordinatorInput') IS NULL`,
+        not(coordinatedMessageSql()),
+        inArray(messages.id, agentSessionPathIds(sessionId, head, { stopAtContextBoundary: true }))
+      )
+    )
+    .all()
+  if (!inputRefs.every((input) => rows.some(({ id }) => id === input))) return []
+  return rows.filter(({ id }) => !inputRefs.includes(id))
 }
 
 export function readMaterialWorkspaceTx(tx: DbOrTx, sessionId: string): AbsoluteFilePath {

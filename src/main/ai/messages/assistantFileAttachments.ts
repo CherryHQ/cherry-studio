@@ -8,6 +8,10 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
 
+export function isAssistantFileAttachmentHandle(value: unknown): value is string {
+  return typeof value === 'string' && /^file_[a-f0-9]{16}$/.test(value)
+}
+
 export function createAssistantFileAttachmentHandle(fileEntryId: string): string {
   const digest = createHash('sha256').update(fileEntryId).digest('hex').slice(0, 16)
   return `file_${digest}`

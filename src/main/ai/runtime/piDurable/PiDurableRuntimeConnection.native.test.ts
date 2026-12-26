@@ -729,6 +729,64 @@ describe('desktop Pi Durable connection', () => {
       }
     )
 
+    it('reads and converts an earlier coordinator upload through the interactive native root', async () => {
+      await selectCoordinator()
+      await mountDesktopServers()
+      const files = new FileManager()
+      MockApplicationUtils.setService('FileManager', files)
+      const upload = await files.createInternalEntry({
+        source: 'bytes',
+        data: Buffer.from('region,amount\nnorth,4387\n'),
+        name: 'statement',
+        ext: 'csv',
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+      const prior = messages.saveMessage({
+        sessionId: input.sessionId,
+        message: {
+          id: uuid(),
+          role: 'user',
+          status: 'success',
+          data: {
+            parts: [
+              withCherryMeta(
+                { type: 'file', url: files.getUrl(upload.id), filename: 'statement.csv', mediaType: 'text/csv' },
+                { fileEntryId: upload.id }
+              )
+            ]
+          }
+        }
+      })
+      recordCoordinatorInput(prior.id)
+      const user = message('Read the prior statement.')
+      recordCoordinatorInput(user.id)
+      const handle = createAssistantFileAttachmentHandle(upload.id)
+      const read = 'mcp__files__read_file'
+      const convert = 'mcp__files__to_markdown'
+      setScript([
+        assistantReply(
+          [read, convert].map((name) => toolCallPart('find-' + name, 'tool_search', { query: name, limit: 1 })),
+          'toolUse'
+        ),
+        assistantReply(
+          [
+            toolCallPart('read-prior', read, { filename: handle }),
+            toolCallPart('convert-prior', convert, { path: handle })
+          ],
+          'toolUse'
+        ),
+        assistantReply('Done.')
+      ])
+      const { settled } = await mainTurn(user, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      const result = findToolOutput('read-prior')!
+      expect(result, messageText(result)).toMatchObject({ isError: false })
+      expect(messageText(result)).toContain('north,4387')
+      const converted = findToolOutput('convert-prior')!
+      expect(converted, messageText(converted)).toMatchObject({ isError: false })
+      expect(readFileSync(JSON.parse(messageText(converted)).path, 'utf8')).toContain('4387')
+    })
+
     it('reads the second same-name upload and saves it only to the approved workspace destination', async () => {
       await selectCoordinator()
       const files = new FileManager()
