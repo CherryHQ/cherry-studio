@@ -92,6 +92,15 @@ describe('classifyErrorCategory Chinese quota failures (#23588)', () => {
     }
   })
 
+  it.each([
+    '额度不足是另一种错误；本次仅为请求频率过高',
+    '额度不足是另一种错误；rate_limit',
+    '余额不足是另一种错误；请求过于频繁'
+  ])('keeps an explicit rate-limit statement ahead of a Chinese quota mention: %s', (text) => {
+    expect(classifyErrorCategory({ status: 429, text })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
   it('recognizes insufficient quota even when the remaining balance is positive', () => {
     expect(classifyErrorCategory({ status: 403, text: '用户额度不足, 剩余额度: ＄12.340000' })).toBe('quota')
   })
