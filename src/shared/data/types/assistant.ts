@@ -92,6 +92,14 @@ export const AssistantSettingsSchema = z.object({
   enableGenerateImage: z.boolean(),
   /** Absent = no constraint; see `AssistantReplyLanguageSchema`. */
   replyLanguage: AssistantReplyLanguageSchema.optional(),
+  /** Optional assistant default used when the image tool omits geometry. */
+  imageGenerationGeometry: z
+    .union([
+      z.strictObject({ aspectRatio: z.string().trim().min(1) }),
+      z.strictObject({ size: z.string().trim().min(1) })
+    ])
+    .nullable()
+    .optional(),
 
   /** Per-assistant context-settings override (P2-D assistant layer). Absent or
    *  `null` = inherit the global `chat.context_settings.*` preferences. `null`

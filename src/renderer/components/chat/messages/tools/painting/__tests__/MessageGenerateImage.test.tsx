@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({
+    t: (key: string, args?: { width: number; height: number; ratio: string }) =>
+      args ? `${key}: ${args.width} × ${args.height} · ${args.ratio}` : key
+  })
 }))
 vi.mock('@shared/utils/file', async (importOriginal) => ({
   ...(await importOriginal<typeof SharedFileUtils>()),
@@ -89,6 +92,47 @@ describe('MessageGenerateImageToolTitle', () => {
         request: async (route: string, input: unknown) =>
           route === 'file.get_physical_path' ? { ok: true, data: await mocks.getPhysicalPath(input) } : undefined
       }
+    }
+  })
+
+  it.each([
+    [128, 80, '8:5'],
+    [128, 128, '1:1']
+  ])('shows decoded dimensions %i × %i', async (width, height, ratio) => {
+    class DecodedImage {
+      naturalWidth = width
+      naturalHeight = height
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.())
+      }
+    }
+    vi.stubGlobal('Image', DecodedImage)
+    try {
+      render(<MessageGenerateImageToolTitle view={createImageView({ rawOutput: [{ id: 'f1', name: 'a.png' }] })} />)
+      expect(
+        await screen.findByText(`chat.input.tools.generate_image.actual_dimensions: ${width} × ${height} · ${ratio}`)
+      ).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows unavailable when decoding fails', async () => {
+    class BrokenImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      set src(_value: string) {
+        queueMicrotask(() => this.onerror?.())
+      }
+    }
+    vi.stubGlobal('Image', BrokenImage)
+    try {
+      render(<MessageGenerateImageToolTitle view={createImageView({ rawOutput: [{ id: 'f1', name: 'a.png' }] })} />)
+      expect(await screen.findByText('chat.input.tools.generate_image.dimensions_unavailable')).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 
