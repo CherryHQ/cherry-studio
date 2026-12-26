@@ -12,7 +12,7 @@ This proposal applies the [module boundaries](../../implemented/architecture/202
 
 ## Decision
 
-The [official plugin proposal](../../implemented/architecture/2026-12-18-official-plugin-platform.md) extends these ownership rules to separately verified native packages and hosted MCP endpoints. The static import restriction still applies to ordinary packages.
+The [official plugin proposal](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) extends these ownership rules to separately verified native packages and hosted MCP endpoints. The static import restriction still applies to ordinary packages.
 
 ### Ownership — Who writes each fact, and who can only observe it?
 

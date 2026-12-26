@@ -89,7 +89,7 @@ With a fixed list of sessions, record data requests, mounted pages and surviving
 
 ## Alternatives considered
 
-The [official platform](../../implemented/architecture/2026-12-18-official-plugin-platform.md) describes linking external React entries into the renderer. This couples independent releases to host module exports. A WebView in every row multiplies page lifetimes. A universal document for a diff editor forces the host to own selection and virtualization. [MiniMax extensions](https://code.minimax.cn/docs/extension/overview) and [Mini Apps](https://code.minimax.cn/docs/miniapp/overview) illustrate separate responsibilities. Cherry can reuse existing services without requiring a local HTTP server per plugin.
+The [official platform](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) retired external React linking because it couples independent releases to renderer exports. A WebView in every row multiplies page lifetimes. A universal document for a diff editor forces the host to own selection and virtualization. [MiniMax extensions](https://code.minimax.cn/docs/extension/overview) and [Mini Apps](https://code.minimax.cn/docs/miniapp/overview) illustrate separate responsibilities. Cherry can reuse existing services without requiring a local HTTP server per plugin.
 
 ## Proposal
 
@@ -116,7 +116,7 @@ flowchart TD
 
 ## Compatibility and migration
 
-This proposal replaces only external UI loading in the official platform design. Preserve package verification, service trust and the built-in path. Validate the external GitHub path in isolation with one owner per contribution. Remove the built-in path only after parity. An unsupported entry stays unavailable with a diagnostic, never falling back to host execution.
+This proposal covers the gap left by retiring external UI loading. Preserve package verification, service trust and the built-in path. Validate the external GitHub path in isolation with one owner per contribution. Remove the built-in path only after parity. An unsupported entry stays unavailable with a diagnostic, never falling back to host execution.
 
 ## Acceptance criteria
 

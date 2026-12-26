@@ -16,7 +16,7 @@ The host owns [shared diff rendering](../architecture/2026-12-15-host-diff-surfa
 
 ## Decision
 
-The [official plugin proposal](../../implemented/architecture/2026-12-18-official-plugin-platform.md) changes GitHub distribution and makes automated review associations durable. Git remains built in. The domain and worktree safety rules below continue to apply.
+The [official plugin proposal](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) changes GitHub distribution and makes automated review associations durable. Git remains built in. The domain and worktree safety rules below continue to apply.
 
 ### 1. Package layout, process boundaries, and IPC transport
 
