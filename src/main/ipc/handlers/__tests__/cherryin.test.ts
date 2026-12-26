@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { cherryInOAuthService, runtimeService } = vi.hoisted(() => ({
   cherryInOAuthService: {
     getBalance: vi.fn(() => Promise.resolve({ balance: 1, profile: null })),
+    getTopupOptions: vi.fn(() => Promise.resolve({ methods: [], amountOptions: [] })),
     logout: vi.fn(() => Promise.resolve())
   },
   runtimeService: {
@@ -79,6 +80,13 @@ describe('cherryinHandlers', () => {
       cherryinHandlers['cherryin.get_balance']({ apiHost: 'https://open.cherryin.ai' }, { senderId: 'w1' })
     ).resolves.toEqual({ balance: 1, profile: null })
     expect(cherryInOAuthService.getBalance).toHaveBeenCalledWith('https://open.cherryin.ai')
+  })
+
+  it('dispatches top-up options to the service', async () => {
+    await expect(
+      cherryinHandlers['cherryin.get_topup_options']({ apiHost: 'https://open.cherryin.ai' }, { senderId: 'w1' })
+    ).resolves.toEqual({ methods: [], amountOptions: [] })
+    expect(cherryInOAuthService.getTopupOptions).toHaveBeenCalledWith('https://open.cherryin.ai')
   })
 
   it('dispatches logout to the service', async () => {

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-17-cherryin-topup-currency.md
+2026-12-17-cherryin-topup-currency.md: 8cbebd3962b915f7416e7c12c5810ccdba364ed0
+2026-12-17-cherryin-topup-currency.zh.md: ca1f9f3b6fda1370779b380aa2687497ae7ab4bb

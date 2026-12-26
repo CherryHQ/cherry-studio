@@ -23,6 +23,32 @@ const cherryInBalanceSchema = z.object({
   profile: cherryInProfileSchema.nullable()
 })
 
+/** Settlement currencies CherryIN currently accepts for top-ups. */
+export const cherryInTopupCurrencySchema = z.enum(['CNY', 'USD'])
+export type CherryInTopupCurrency = z.infer<typeof cherryInTopupCurrencySchema>
+
+/**
+ * One top-up channel derived from CherryIN's published unit prices; online
+ * payment and Stripe both settle in CNY on CherryIN.
+ */
+const cherryInTopupMethodSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  currency: cherryInTopupCurrencySchema,
+  /** In-app whole-credit floor (1); checkout may enforce a higher channel minimum. */
+  minCredit: z.number(),
+  /** Published unit price: settlement currency charged per 1 credit, when published. */
+  unitPrice: z.number().nullable()
+})
+export type CherryInTopupMethod = z.infer<typeof cherryInTopupMethodSchema>
+
+/** Top-up options from public unit prices: channels plus preset credit amounts. */
+const cherryInTopupOptionsSchema = z.object({
+  methods: z.array(cherryInTopupMethodSchema),
+  amountOptions: z.array(z.number())
+})
+export type CherryInTopupOptions = z.infer<typeof cherryInTopupOptionsSchema>
+
 export type CherryInProfile = z.infer<typeof cherryInProfileSchema>
 export type CherryInBalance = z.infer<typeof cherryInBalanceSchema>
 
@@ -34,5 +60,6 @@ export const cherryinRequestSchemas = {
     output: z.object({ apiKeys: z.string() })
   }),
   'cherryin.get_balance': defineRoute({ input: apiHostInput, output: cherryInBalanceSchema }),
+  'cherryin.get_topup_options': defineRoute({ input: apiHostInput, output: cherryInTopupOptionsSchema }),
   'cherryin.logout': defineRoute({ input: apiHostInput, output: z.void() })
 }
