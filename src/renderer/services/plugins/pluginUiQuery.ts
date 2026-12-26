@@ -137,6 +137,7 @@ export class PluginQueryHostManager {
   private readonly scheduledEventMutates = new Set<string>()
   private readonly failureCounts = new Map<string, number>()
   private readonly updatedAtMap = new Map<string, number>()
+  private readonly flightSeqs = new Map<string, number>()
   private readonly barrierUnsubs = new Map<string, () => void>()
   private readonly lastBarriers = new Map<string, PluginBarrierSnapshot>()
 
@@ -188,6 +189,9 @@ export class PluginQueryHostManager {
     for (const key of [...this.updatedAtMap.keys()]) {
       if (key.startsWith(prefix)) this.updatedAtMap.delete(key)
     }
+    for (const key of [...this.flightSeqs.keys()]) {
+      if (key.startsWith(prefix)) this.flightSeqs.delete(key)
+    }
     this.cache.clearPlugin(pluginId)
   }
 
@@ -230,6 +234,20 @@ export class PluginQueryHostManager {
     for (const controller of [...controllers]) {
       controller.abort()
     }
+  }
+
+  beginFlight(swrKey: string): number {
+    const next = (this.flightSeqs.get(swrKey) ?? 0) + 1
+    this.flightSeqs.set(swrKey, next)
+    return next
+  }
+
+  bumpFlight(swrKey: string): void {
+    this.flightSeqs.set(swrKey, (this.flightSeqs.get(swrKey) ?? 0) + 1)
+  }
+
+  isLatestFlight(swrKey: string, seq: number): boolean {
+    return this.flightSeqs.get(swrKey) === seq
   }
 
   markForce(swrKey: string): void {
@@ -283,6 +301,7 @@ export class PluginQueryHostManager {
     this.scheduledEventMutates.clear()
     this.failureCounts.clear()
     this.updatedAtMap.clear()
+    this.flightSeqs.clear()
     this.cache.clearAll()
   }
 }
@@ -340,15 +359,22 @@ export function useHostPluginQuery<T>(
   const fetcher = useCallback(
     async (key: string): Promise<T> => {
       const startBarrier = barrierRef.current
+      const flightSeq = manager.beginFlight(key)
       const force = manager.consumeForce(key)
       const controller = new AbortController()
       const untrack = manager.trackController(pluginId, key, controller)
       try {
         const result = await optionsRef.current.fetcher({ signal: controller.signal, force })
-        if (!registry.isBarrierCurrent(pluginId, startBarrier)) {
-          throw new DOMException('Plugin barrier changed', 'AbortError')
+        if (!registry.isBarrierCurrent(pluginId, startBarrier) || !manager.isLatestFlight(key, flightSeq)) {
+          return undefined as T
         }
         return result
+      } catch (error) {
+        if (!registry.isBarrierCurrent(pluginId, startBarrier) || !manager.isLatestFlight(key, flightSeq)) {
+          // SWR 2.3.8 omits timestamp fencing in its catch branch; resolve cleanly into its discard path.
+          return undefined as T
+        }
+        throw error
       } finally {
         untrack()
       }
@@ -532,6 +558,7 @@ export function useHostPluginQuery<T>(
       if (!swrKey) return undefined
       const force = refreshOptions?.force !== false
       if (force) {
+        manager.bumpFlight(swrKey)
         manager.abortKey(swrKey)
         manager.markForce(swrKey)
       }

@@ -54,11 +54,13 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
 
     let callCount = 0
     const resolvers: Array<(v: string) => void> = []
+    const rejecters: Array<(err: Error) => void> = []
     const fetcher = vi.fn(({ force }: { signal: AbortSignal; force: boolean }) => {
       callCount += 1
       if (force) return Promise.resolve('forced-result')
-      return new Promise<string>((resolve) => {
+      return new Promise<string>((resolve, reject) => {
         resolvers.push(resolve)
+        rejecters.push(reject)
       })
     })
 
@@ -72,6 +74,7 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
       return (
         <div>
           <output data-testid={`val-${id}`}>{q.data ?? 'empty'}</output>
+          <output data-testid={`err-${id}`}>{q.error ? String(q.error) : 'none'}</output>
           <button type="button" onClick={() => void q.refresh({ force: true })}>
             refresh-{id}
           </button>
@@ -107,11 +110,29 @@ describe('host-bridged usePluginQuery (SWR + bounded LRU + host barrier)', () =>
     expect(screen.getByTestId('val-1').textContent).toBe('fresh-v2')
     expect(screen.getByTestId('val-2').textContent).toBe('fresh-v2')
 
+    // Late rejection from an older superseded flight MUST NOT overwrite newer successful state.
+    act(() => emitEvent('changed', { v: 3 }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+    act(() => emitEvent('changed', { v: 4 }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4))
+
+    act(() => resolvers[3]('fresh-v4'))
+    await waitFor(() => expect(screen.getByTestId('val-1').textContent).toBe('fresh-v4'))
+
+    act(() => rejecters[2](new Error('stale-v3-failure')))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('val-1').textContent).toBe('fresh-v4')
+    expect(screen.getByTestId('err-1').textContent).toBe('none')
+    expect(screen.getByTestId('err-2').textContent).toBe('none')
+
     // Manual refresh forwards `force: true`.
     fireEvent.click(screen.getByRole('button', { name: 'refresh-1' }))
     await waitFor(() => expect(screen.getByTestId('val-1').textContent).toBe('forced-result'))
     expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ force: true }))
-    expect(callCount).toBe(3)
+    expect(callCount).toBe(5)
   })
 
   it('restores polling on fresh remount, handles falsy results, recovers from sync throws, and aborts on Clear Cache', async () => {

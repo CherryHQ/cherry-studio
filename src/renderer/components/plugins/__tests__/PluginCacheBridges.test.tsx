@@ -7,8 +7,11 @@ import { defineUiPlugin, usePersistCache, useSharedCache } from '@cherrystudio/p
 import { cacheService } from '@data/CacheService'
 import { installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
 import {
+  pluginUiPersistCacheEntryStorageKey,
   pluginUiPersistCacheStorageKey,
-  resetPluginUiPersistCacheForTests
+  readPluginUiPersistCacheValue,
+  resetPluginUiPersistCacheForTests,
+  setPluginUiPersistCacheValue
 } from '@renderer/services/plugins/pluginUiPersistCache'
 import { clearPluginUiSharedCache, pluginUiSharedCacheEntryKey } from '@renderer/services/plugins/pluginUiSharedCache'
 import { clearPluginUiCaches, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
@@ -234,5 +237,63 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
       })
     )
     expect(screen.getByTestId('persist-val').textContent).toBe('next')
+  })
+
+  it('converges concurrent multi-window writes to distinct keys in localStorage across restarts', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-concurrent'
+
+    // Both windows start from the same initial snapshot persisted to localStorage.
+    setPluginUiPersistCacheValue(pluginId, 'issue_query_preferences', 'v1-issue')
+    setPluginUiPersistCacheValue(pluginId, 'pr_query_preferences', 'v1-pr')
+
+    // Window B hydrates the initial snapshot into its in-memory Map.
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'issue_query_preferences')).toBe('v1-issue')
+    expect(readPluginUiPersistCacheValue(pluginId, 'pr_query_preferences')).toBe('v1-pr')
+
+    // Window A concurrently persists `issue_query_preferences = 'v2-issue'` before Window B receives IPC.
+    window.localStorage.setItem(
+      pluginUiPersistCacheEntryStorageKey(pluginId, 'issue_query_preferences'),
+      JSON.stringify('v2-issue')
+    )
+
+    // Window B updates `pr_query_preferences` while its RAM still holds `v1-issue`.
+    setPluginUiPersistCacheValue(pluginId, 'pr_query_preferences', 'v2-pr')
+
+    // Reopen the application from cold localStorage — neither preference may be lost.
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'issue_query_preferences')).toBe('v2-issue')
+    expect(readPluginUiPersistCacheValue(pluginId, 'pr_query_preferences')).toBe('v2-pr')
+  })
+
+  it('rolls back partial per-key writes on QuotaExceededError during multi-key legacy migration', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-rollback'
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      [pluginId]: { first: 'ok', second: 'too-big' }
+    })
+
+    const originalSetItem = Storage.prototype.setItem
+    let attempts = 0
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      attempts += 1
+      if (attempts === 2) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return originalSetItem.call(this, key, value)
+    })
+
+    expect(readPluginUiPersistCacheValue(pluginId, 'first')).toBe('ok')
+    // Partial write for `first` was rolled back and legacy bucket remains intact.
+    expect(window.localStorage.getItem(pluginUiPersistCacheEntryStorageKey(pluginId, 'first'))).toBeNull()
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+      [pluginId]: { first: 'ok', second: 'too-big' }
+    })
+    spy.mockRestore()
   })
 })

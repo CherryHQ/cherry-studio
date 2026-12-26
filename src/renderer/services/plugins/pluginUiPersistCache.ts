@@ -22,6 +22,28 @@ export function pluginUiPersistCacheStorageKey(pluginId: string): string {
   return `${STORAGE_PREFIX}${encodePluginCacheSegment(pluginId)}`
 }
 
+export function pluginUiPersistCacheEntryStorageKey(pluginId: string, entryKey: string): string {
+  return `${pluginUiPersistCacheStorageKey(pluginId)}.${encodePluginCacheSegment(entryKey)}`
+}
+
+function entryStorageKeyFromPrefix(storageKey: string, entryKey: string): string {
+  return `${storageKey}.${encodePluginCacheSegment(entryKey)}`
+}
+
+function decodePluginCacheSegment(encoded: string): string | null {
+  if (encoded === '_') return ''
+  if (encoded.length === 0 || encoded.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(encoded)) return null
+  const bytes = new Uint8Array(encoded.length / 2)
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(encoded.slice(i * 2, i * 2 + 2), 16)
+  }
+  try {
+    return new TextDecoder().decode(bytes)
+  } catch {
+    return null
+  }
+}
+
 function getStorage(): Storage | null {
   try {
     return window.localStorage
@@ -44,35 +66,83 @@ function notifyState(state: PluginUiPersistState): void {
   }
 }
 
-function serializeEntries(state: PluginUiPersistState): string {
-  // Null-prototype object ensures keys like `__proto__` serialize as own JSON properties.
-  const bucket: Record<string, unknown> = Object.create(null)
-  for (const [key, value] of state.entries) {
-    bucket[key] = value
+function listPluginEntryStorageKeys(storage: Storage, storageKey: string): string[] {
+  const prefix = `${storageKey}.`
+  const matched: string[] = []
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i)
+      if (key?.startsWith(prefix)) matched.push(key)
+    }
+  } catch {
+    return matched
   }
-  return JSON.stringify(bucket)
+  return matched
+}
+
+function removeAllPluginStorageEntries(storage: Storage | null, storageKey: string): void {
+  if (!storage) return
+  const keys = listPluginEntryStorageKeys(storage, storageKey)
+  for (const key of keys) {
+    try {
+      storage.removeItem(key)
+    } catch {
+      // Ignore blocked storage.
+    }
+  }
+  try {
+    storage.removeItem(storageKey)
+  } catch {
+    // Ignore blocked storage.
+  }
+}
+
+function saveEntry(storageKey: string, entryKey: string, value: unknown): boolean {
+  const storage = getStorage()
+  if (!storage) return false
+  const itemKey = entryStorageKeyFromPrefix(storageKey, entryKey)
+  try {
+    if (value === undefined) {
+      storage.removeItem(itemKey)
+    } else {
+      storage.setItem(itemKey, JSON.stringify(value))
+    }
+    return true
+  } catch (error) {
+    logger.warn('Failed to save plugin UI persist cache entry', error as Error)
+    return false
+  }
+}
+
+function migrateEntriesAtomically(storageKey: string, entries: ReadonlyArray<readonly [string, unknown]>): boolean {
+  const storage = getStorage()
+  if (!storage) return false
+  const writtenKeys: string[] = []
+  for (const [entryKey, value] of entries) {
+    const itemKey = entryStorageKeyFromPrefix(storageKey, entryKey)
+    try {
+      if (value === undefined) continue
+      storage.setItem(itemKey, JSON.stringify(value))
+      writtenKeys.push(itemKey)
+    } catch (error) {
+      logger.warn('Failed to migrate plugin UI persist cache entry; rolling back', error as Error)
+      for (const written of writtenKeys) {
+        try {
+          storage.removeItem(written)
+        } catch {
+          // Best-effort rollback.
+        }
+      }
+      return false
+    }
+  }
+  return true
 }
 
 function populateEntries(state: PluginUiPersistState, rawBucket: unknown): void {
   state.entries.clear()
   for (const [key, value] of Object.entries(readPlainRecord(rawBucket))) {
     state.entries.set(key, value)
-  }
-}
-
-function saveState(state: PluginUiPersistState): boolean {
-  const storage = getStorage()
-  if (!storage) return false
-  try {
-    if (state.entries.size === 0) {
-      storage.removeItem(state.storageKey)
-    } else {
-      storage.setItem(state.storageKey, serializeEntries(state))
-    }
-    return true
-  } catch (error) {
-    logger.warn('Failed to save plugin UI persist cache', error as Error)
-    return false
   }
 }
 
@@ -132,11 +202,7 @@ function installSyncListener(): void {
   onSync((message) => {
     if (message.type !== 'plugin-persist') return
     if (message.entryKey === undefined && message.value === undefined) {
-      try {
-        getStorage()?.removeItem(message.key)
-      } catch {
-        // Ignore blocked storage.
-      }
+      removeAllPluginStorageEntries(getStorage(), message.key)
       for (const state of states.values()) {
         if (state.storageKey !== message.key) continue
         state.entries.clear()
@@ -169,22 +235,51 @@ function ensureState(pluginId: string): PluginUiPersistState {
   }
   states.set(pluginId, state)
   const storage = getStorage()
-  let raw: unknown
-  try {
-    const stored = storage?.getItem(state.storageKey)
-    if (stored !== null && stored !== undefined) raw = JSON.parse(stored)
-  } catch {
-    raw = undefined
+  if (storage) {
+    const prefix = `${state.storageKey}.`
+    const perKeyStorageKeys = listPluginEntryStorageKeys(storage, state.storageKey)
+    if (perKeyStorageKeys.length > 0) {
+      for (const itemKey of perKeyStorageKeys) {
+        const entryKey = decodePluginCacheSegment(itemKey.slice(prefix.length))
+        if (entryKey === null) continue
+        try {
+          const stored = storage.getItem(itemKey)
+          if (stored !== null && stored !== undefined) {
+            state.entries.set(entryKey, JSON.parse(stored))
+          }
+        } catch {
+          // Ignore corrupt per-key entry.
+        }
+      }
+      return state
+    }
+
+    // Upgrade any earlier single-bucket per-plugin localStorage item into disjoint per-key entries.
+    let rawSingleBucket: unknown
+    try {
+      const stored = storage.getItem(state.storageKey)
+      if (stored !== null && stored !== undefined) rawSingleBucket = JSON.parse(stored)
+    } catch {
+      rawSingleBucket = undefined
+    }
+    if (rawSingleBucket !== undefined && rawSingleBucket !== null) {
+      populateEntries(state, rawSingleBucket)
+      if (migrateEntriesAtomically(state.storageKey, [...state.entries.entries()])) {
+        try {
+          storage.removeItem(state.storageKey)
+        } catch {
+          // Best-effort cleanup of single-bucket item.
+        }
+      }
+      return state
+    }
   }
-  if (raw !== undefined && raw !== null) {
-    populateEntries(state, raw)
-    return state
-  }
-  // Write-before-delete migration: retire the legacy bucket only after destination save succeeds.
+
+  // Write-before-delete migration: retire the legacy global bucket only after every per-key entry saves.
   const legacyBucket = readLegacyPluginBucket(pluginId)
   if (legacyBucket !== null) {
     populateEntries(state, legacyBucket)
-    if (saveState(state)) {
+    if (migrateEntriesAtomically(state.storageKey, [...state.entries.entries()])) {
       retireLegacyPluginBucket(pluginId)
     }
   }
@@ -210,7 +305,7 @@ export function setPluginUiPersistCacheValue(pluginId: string, key: string, valu
     return
   }
   state.entries.set(key, value)
-  saveState(state)
+  saveEntry(state.storageKey, key, value)
   broadcastKeySync(pluginId, key, value)
   notifyState(state)
 }
@@ -222,11 +317,7 @@ export function clearPluginUiPersistCache(pluginId: string, options?: { readonly
     state.entries.clear()
     notifyState(state)
   }
-  try {
-    getStorage()?.removeItem(storageKey)
-  } catch {
-    // Ignore blocked storage.
-  }
+  removeAllPluginStorageEntries(getStorage(), storageKey)
   if (options?.broadcast !== false) {
     broadcastClearSync(pluginId)
   }
