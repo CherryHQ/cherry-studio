@@ -1057,11 +1057,41 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 
+  it.each([
+    ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'claude-opus-5-5@default', true],
+    ['aihubmix', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'claude-sonnet-4', true],
+    ['dmxapi', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'anthropic/claude-sonnet-4', true],
+    ['aihubmix', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gpt-4o', false],
+    ['dmxapi', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gemini-2.5-pro', false]
+  ] as const)(
+    'applies the Messages limit by runtime route for %s on %s with %s',
+    async (adapterFamily, endpoint, apiModelId, messages) => {
+      const provider = makeProvider({
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily, baseUrl: 'https://example.test' } }
+      })
+      const vertex = adapterFamily === 'google-vertex'
+      if (vertex) getAuthConfigMock.mockReturnValue({ type: 'iam-gcp', project: 'test', location: 'global' })
+      const model = makeModel({ apiModelId, endpointTypes: vertex ? [] : [endpoint] })
+      const config = await providerToAiSdkConfig(provider, model)
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+      const response = config.providerSettings.fetch!('https://example.test', {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(32 * 1024 * 1024) }] })
+      })
+      if (messages) await expect(response).rejects.toMatchObject({ statusCode: 413 })
+      else await expect(response).resolves.toMatchObject({ status: 200 })
+      expect(net.fetch).toHaveBeenCalledTimes(messages ? 0 : 1)
+    }
+  )
+
   it('allows exactly 32 MiB of Messages JSON and rejects one extra UTF-8 byte', async () => {
     const provider = makeProvider({
       id: 'anthropic',
       defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
-      endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com' } }
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com', adapterFamily: 'anthropic' }
+      }
     })
     const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
     const send = (body: string) =>
