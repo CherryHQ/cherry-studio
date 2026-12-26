@@ -699,6 +699,7 @@ function executeAssistantCreate(
       enableWebSearch: input.webSearch,
       replyLanguage
     }),
+    undefined,
     // A create from a conversation goes to the top of the list, where the user can see it.
     { position: 'first' }
   )
