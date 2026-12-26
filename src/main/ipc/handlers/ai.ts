@@ -25,6 +25,7 @@ import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/strea
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
+import { stripChannelContextParts } from '@main/utils/channelContextParts'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
@@ -263,7 +264,18 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (!senderId) throw new Error('ai.stream.open requires a managed window')
     const wc = senderWebContents(senderId)
     if (!wc) throw new Error('ai.stream.open requires a managed window')
-    const dispatchRequest: MainDispatchRequest = { ...request, interactionWindowId: senderId }
+    // Renderer ingress: hidden channel metadata is host-owned, so renderer-supplied parts never
+    // keep it (schema-valid is not authority). Trusted main-process facades dispatch directly and
+    // never pass through this strip. Only submit turns carry parts (regenerate forbids them), so
+    // narrow on the trigger instead of spreading conditionally.
+    const dispatchRequest: MainDispatchRequest =
+      request.trigger === 'submit-message'
+        ? {
+            ...request,
+            userMessageParts: stripChannelContextParts(request.userMessageParts),
+            interactionWindowId: senderId
+          }
+        : { ...request, interactionWindowId: senderId }
     return exposeAiStreamAdmission(() => application.get('AiStreamManager').dispatchCommand(dispatchRequest))
   },
   'ai.stream.attach': async (request, { senderId }) => {
@@ -283,7 +295,19 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
   'ai.followups.enqueue': async (input, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
-    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
+    // Renderer ingress strip, same contract as ai.stream.open: hidden channel metadata is
+    // host-owned, so queued renderer parts never keep it. Trusted main-process callers enqueue
+    // through the service directly and keep authority.
+    return application.get('ComposerFollowupQueueService').enqueue(
+      {
+        ...input,
+        payload: {
+          ...input.payload,
+          userMessageParts: stripChannelContextParts(input.payload.userMessageParts)
+        }
+      },
+      senderId
+    )
   },
   'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.remove requires a managed window')
@@ -303,7 +327,15 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
-    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
+    // Same renderer ingress strip for the edited outgoing payload.
+    const strippedOutgoing = outgoing && {
+      ...outgoing,
+      payload: {
+        ...outgoing.payload,
+        userMessageParts: stripChannelContextParts(outgoing.payload.userMessageParts)
+      }
+    }
+    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, strippedOutgoing)
   },
   'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
@@ -528,8 +560,13 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const sender = senderWebContents(senderId)
     if (!sender || sender.isDestroyed()) return false
     const editor = 'token' in change ? followupEditOwner(sender) : undefined
+    // Renderer ingress strip for native follow-up edits: the edit validator accepts
+    // data-channel-context because trusted stored edit targets carry it; renderer-supplied
+    // parts never keep it.
+    const strippedChange =
+      change.type === 'edit' ? { ...change, parts: stripChannelContextParts(change.parts) } : change
     return exposeAiStreamAdmission(() =>
-      application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
+      application.get('AgentSessionRuntimeService').changeFollowups(topicId, strippedChange, editor)
     )
   },
   'ai.agent.session.edit_resend': ({ sessionId, target, ...input }, { senderId }) =>
@@ -539,6 +576,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       try {
         return await application.get('AiStreamManager').dispatchCommand({
           ...input,
+          // Renderer ingress strip; the resent turn's hidden metadata is restored from the
+          // stored edit target inside the edit transaction, never from renderer input.
+          userMessageParts: stripChannelContextParts(input.userMessageParts ?? []),
           trigger: 'edit-agent-message',
           topicId: buildAgentSessionTopicId(sessionId),
           editTarget: target,

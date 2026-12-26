@@ -1369,6 +1369,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         }
         if (
           this.failure ||
+          // The source-chat identity is baked into the system prompt when the desktop is built; a
+          // warm connection prepared without it (or with another chat's) must rebuild.
+          (input.channelContext ?? undefined) !== this.input.channelContext ||
           next.signature !== this.desktop!.snapshot.signature ||
           (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default') ||
           (input.serviceTier ?? 'standard') !== (this.input.serviceTier ?? 'standard') ||

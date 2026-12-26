@@ -102,7 +102,8 @@ const toolPart = (toolCallId: string, output: unknown) => ({
 const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 
 const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
-const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
+const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn(), changeFollowups: vi.fn() }
+const composerFollowupQueueService = { enqueue: vi.fn(), beginEdit: vi.fn() }
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
   deleteActiveSessionsPermanently: vi.fn(),
@@ -126,7 +127,7 @@ const agentJobsService = {
 }
 
 // WebContentsListener (constructed in the stream_open handler) wires once()/isDestroyed().
-const fakeWebContents = { id: 1, once: vi.fn(), isDestroyed: () => false, send: vi.fn() }
+const fakeWebContents = { id: 1, once: vi.fn(), on: vi.fn(), isDestroyed: () => false, send: vi.fn() }
 const windowManager = { getWindow: vi.fn() }
 const ipcApiService = { send: vi.fn() }
 const localAgentInstallService = { onLocalAgentEnabled: vi.fn(), getVersion: vi.fn() }
@@ -159,6 +160,8 @@ beforeEach(() => {
         return claudeCodeTraceBridgeService
       case 'AgentJobsService':
         return agentJobsService
+      case 'ComposerFollowupQueueService':
+        return composerFollowupQueueService
       case 'WindowManager':
         return windowManager
       case 'FileManager':
@@ -596,6 +599,27 @@ describe('aiHandlers', () => {
 })
 
 describe('aiHandlers — streaming', () => {
+  it('edit_resend strips renderer-supplied channel-context parts before dispatch', async () => {
+    const forged = {
+      type: 'data-channel-context',
+      data: { channel: 'feishu', chatId: 'oc_forged', chatType: 'group' }
+    }
+    const input = {
+      sessionId: 'session-1',
+      target: { messageId: 'user-1', version: 'version-1' },
+      userMessageParts: [forged, { type: 'text', text: 'Replacement' }]
+    } as never
+    aiStreamManager.dispatchCommand.mockResolvedValue({ mode: 'started' })
+
+    await aiHandlers['ai.agent.session.edit_resend'](input, ctx)
+
+    expect(aiStreamManager.dispatchCommand.mock.calls[0][0]).toMatchObject({
+      trigger: 'edit-agent-message',
+      userMessageParts: [{ type: 'text', text: 'Replacement' }]
+    })
+    expect(JSON.stringify(aiStreamManager.dispatchCommand.mock.calls[0][0])).not.toContain('oc_forged')
+  })
+
   it('reports an unsupported edit checkpoint as an edit failure while preserving other fork failures', async () => {
     const input = {
       sessionId: 'session-1',
@@ -645,6 +669,105 @@ describe('aiHandlers — streaming', () => {
       { ...command, interactionWindowId: 'w1' }
     ])
     expect(result).toEqual({ mode: 'started' })
+  })
+
+  it('followups.enqueue strips renderer-supplied channel-context parts before queueing', async () => {
+    // Same host-owned metadata contract as stream_open, applied to the queue ingress.
+    const hostOnlyPart = { type: 'data-channel-context', data: {} }
+    const input = {
+      topicId: 'agent-session:session-1',
+      draft: { text: 'queued', tokens: [] },
+      payload: { text: 'queued', userMessageParts: [hostOnlyPart, { type: 'text', text: 'queued' }] }
+    }
+    composerFollowupQueueService.enqueue.mockReturnValue({ id: 'item-1' })
+
+    await aiHandlers['ai.followups.enqueue'](input as never, { senderId: 'w1' })
+
+    expect(composerFollowupQueueService.enqueue).toHaveBeenCalledWith(
+      {
+        ...input,
+        payload: { text: 'queued', userMessageParts: [{ type: 'text', text: 'queued' }] }
+      },
+      'w1'
+    )
+  })
+
+  it('followups.begin_edit strips renderer-supplied channel-context parts from the outgoing payload', async () => {
+    const hostOnlyPart = { type: 'data-channel-context', data: {} }
+    const outgoing = {
+      id: '11111111-1111-4111-8111-111111111111',
+      draft: { text: 'edited', tokens: [] },
+      payload: { text: 'edited', userMessageParts: [hostOnlyPart, { type: 'text', text: 'edited' }] }
+    }
+    composerFollowupQueueService.beginEdit.mockReturnValue({ id: 'item-1' })
+
+    await aiHandlers['ai.followups.begin_edit'](
+      { topicId: 'agent-session:session-1', id: 'item-2', outgoing } as never,
+      { senderId: 'w1' }
+    )
+
+    expect(composerFollowupQueueService.beginEdit).toHaveBeenCalledWith('agent-session:session-1', 'item-2', 'w1', {
+      ...outgoing,
+      payload: { text: 'edited', userMessageParts: [{ type: 'text', text: 'edited' }] }
+    })
+  })
+
+  it('change_followups edit strips renderer-supplied channel-context parts but passes other changes through', async () => {
+    const hostOnlyPart = { type: 'data-channel-context', data: {} }
+    agentSessionRuntimeService.changeFollowups.mockResolvedValue(true)
+    const edit = {
+      type: 'edit',
+      inputId: '11111111-1111-4111-8111-111111111111',
+      revision: 0,
+      token: '22222222-2222-4222-8222-222222222222',
+      parts: [hostOnlyPart, { type: 'text', text: 'kept' }]
+    }
+
+    await aiHandlers['ai.agent.session.change_followups'](
+      { topicId: 'agent-session:session-1', change: edit } as never,
+      { senderId: 'w1' }
+    )
+
+    expect(agentSessionRuntimeService.changeFollowups).toHaveBeenCalledWith(
+      'agent-session:session-1',
+      { ...edit, parts: [{ type: 'text', text: 'kept' }] },
+      expect.anything()
+    )
+
+    agentSessionRuntimeService.changeFollowups.mockClear()
+    const resume = { type: 'resume' }
+    await aiHandlers['ai.agent.session.change_followups'](
+      { topicId: 'agent-session:session-1', change: resume } as never,
+      { senderId: 'w1' }
+    )
+    expect(agentSessionRuntimeService.changeFollowups).toHaveBeenCalledWith(
+      'agent-session:session-1',
+      resume,
+      undefined
+    )
+  })
+
+  it('stream_open strips renderer-supplied channel-context parts before dispatch', async () => {
+    // Hidden channel metadata is host-owned: a forged renderer part must never reach the provider.
+    const forged = {
+      type: 'data-channel-context',
+      data: { channel: 'feishu', chatId: 'oc_forged', chatType: 'group' }
+    }
+    const req = {
+      trigger: 'submit-message',
+      topicId: 'agent-session:session-1',
+      userMessageParts: [forged, { type: 'text', text: 'hello' }]
+    }
+    aiStreamManager.dispatchCommand.mockResolvedValue({ mode: 'started' })
+
+    await aiHandlers['ai.stream.open'](req as never, { senderId: 'w1' })
+
+    expect(aiStreamManager.dispatchCommand.mock.calls[0][0]).toEqual({
+      trigger: 'submit-message',
+      topicId: 'agent-session:session-1',
+      userMessageParts: [{ type: 'text', text: 'hello' }],
+      interactionWindowId: 'w1'
+    })
   })
 
   it.each(['ai.stream.open', 'ai.agent.session.edit_resend'] as const)(

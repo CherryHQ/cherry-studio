@@ -71,6 +71,7 @@ import {
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
+import { restoreStoredChannelContext, stripChannelContextParts } from '@main/utils/channelContextParts'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import {
   projectMessagePartForRenderer,
@@ -1923,7 +1924,7 @@ export class AgentSessionMessageService {
     tx: DbOrTx,
     sessionId: string,
     plan: RunEditPlan & { readonly [editVersion]: string }
-  ): AgentSessionContextRow[] {
+  ): { storedUserParts: CherryMessagePart[]; orphanedContexts: AgentSessionContextRow[] } {
     const snapshot = this.readEditVersionTx(tx, sessionId, plan.targetInputId)
     if (snapshot.version !== plan[editVersion]) throw new AgentSessionEditError('history_changed')
     const root = ensureAgentSessionRootTx(tx, sessionId)
@@ -1954,7 +1955,10 @@ export class AgentSessionMessageService {
       rows.map((row) => row.id)
     )
     if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
-    return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
+    return {
+      storedUserParts: snapshot.user.data.parts ?? [],
+      orphanedContexts: agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
+    }
   }
 
   hasRuntimeResumeToken(sessionId: string, resumeToken: string, contextId?: string): boolean {
@@ -3836,6 +3840,15 @@ export class AgentSessionMessageService {
       // PATCH callers send partial data (usually just parts); shallow-merge so
       // omitted keys like main-authoritative turnOptions survive the update.
       const mergedData: AgentSessionMessageData = publicMessageData({ ...existing.data, ...dto.data })
+      if (dto.data?.parts) {
+        // Hidden channel metadata is host-owned: renderer parts never keep it, and the stored
+        // message's own context part stays authoritative across the update (read-modify-write
+        // round-trips re-attach the same stored part, never a renderer-supplied one).
+        mergedData.parts = restoreStoredChannelContext(
+          stripChannelContextParts(dto.data.parts),
+          existing.data.parts ?? []
+        )
+      }
       delete mergedData.localTurnUsage
       if (existing.data.localTurnUsage) mergedData.localTurnUsage = existing.data.localTurnUsage
       delete mergedData.localSessionCost

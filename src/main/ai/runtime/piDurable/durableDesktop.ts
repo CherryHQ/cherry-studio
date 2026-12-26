@@ -96,6 +96,7 @@ export async function prepareDurableDesktop(
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
+    channelContext: input.channelContext,
     builtin,
     genUiEnabled: builtin.exposure.genUiEnabled,
     disabledTools: disabled,
