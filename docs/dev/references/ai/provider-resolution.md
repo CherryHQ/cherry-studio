@@ -3,6 +3,8 @@ description: Endpoint resolution chain from provider.endpointConfigs and adapter
 sources:
   - src/main/ai/provider/endpoint.ts
   - src/main/ai/provider/config.ts
+  - src/main/features/apiGateway/gatewayRequest.ts
+  - src/shared/data/types/model.ts
   - packages/aiCore/src/core/providers/core/initialization.ts
 ---
 
@@ -47,6 +49,34 @@ variant suffix if the endpoint type has one, falls back to
 `providerOptions` namespace used by that gateway's concrete model. The result is
 carried through `SdkConfig`; reasoning encoders consume the resolved namespace
 and never inspect provider or model ids themselves.
+
+Chat precedence is `preferredEndpointType` (single-dialect callers only) →
+gateway-elected endpoint (carried as the runtime-only
+`model.gatewayElectedEndpointType` on gateway-materialized models, see
+`materializeGatewayModel`) → supported provider default (model declares it and
+the provider configures a base URL) → gateway/model routing → relay default →
+model fallback. The gateway election is explicit rather than inferred from the
+collapsed `endpointTypes`: a collapsed native-only model is indistinguishable
+from a genuine native-only relay model, so inference would let the relay step
+re-collapse a gateway election (e.g. a Poe duplicate retargeted to a distinct
+relay origin at duplication). Fresh DB/registry models never carry the field,
+and the election is honored only when the collapsed `endpointTypes` declare
+it. Re-derivations that receive a materialized model without an explicit
+endpoint (server-tool eligibility, the CherryIN web-search config) honor the
+same carried election instead of re-electing on the collapsed shape.
+The relay step
+covers #25759 single-protocol stations: a user-manageable provider (or known
+single-host relay family) whose default is an OpenAI endpoint with an
+OpenAI-compatible adapter routes every chat model through the edited default
+URL, even when the model declares only a native protocol — provided that native
+endpoint is itself configured, the model declares no OpenAI endpoint, the
+native URL is not a customized row override (`baseUrlCustomized`, set by the
+read-time merge when the row URL differs from the preset's), and the native
+route is not already established on the default origin (see
+`shouldUseRelayDefault`). Unconfigured secondaries (e.g. canonical
+`new-api` google/anthropic entries) keep their protocol and fall back to the
+default host via `getBaseUrl`, and gateway-routed hosts keep per-model routing.
+Non-chat models never take a chat default.
 
 ```ts
 // Full resolver — 6 lines

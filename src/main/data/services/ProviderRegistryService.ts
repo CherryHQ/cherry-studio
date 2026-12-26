@@ -971,8 +971,11 @@ class ProviderRegistryService {
    *
    * Ownership per field: `adapterFamily` / `modelsApiUrls` are registry-owned
    * (registry wins, row is a legacy fallback); `baseUrl` is user-owned (row
-   * wins); `dialect` merges key by key, the row stating only its deviations.
-   * Registry and row endpoint keys are unioned, so additions need no migration.
+   * wins) and is marked `baseUrlCustomized` when the row's URL differs from
+   * the preset's (or there is no preset), so relay routing can tell a
+   * deliberate native URL from a stale preset leftover; `dialect` merges key
+   * by key, the row stating only its deviations. Registry and row endpoint
+   * keys are unioned, so additions need no migration.
    *
    * Custom providers (no registry preset) keep their row configs, with
    * `adapterFamily` inferred from the endpoint type when absent — mirroring
@@ -1008,6 +1011,13 @@ class ProviderRegistryService {
         }
         const baseUrl = rowConfig?.baseUrl ?? presetConfig?.baseUrl
         if (baseUrl !== undefined) config.baseUrl = baseUrl
+        // Provenance for relay routing: the row states a URL the user chose
+        // (the write path delta-reduces preset-equal URLs away, and seeded
+        // rows may still carry them verbatim, so compare values). Preset-less
+        // custom providers have no preset baseline — any row URL is theirs.
+        if (rowConfig?.baseUrl !== undefined && rowConfig.baseUrl !== presetConfig?.baseUrl) {
+          config.baseUrlCustomized = true
+        }
         if (presetConfig?.modelsApiUrls !== undefined) config.modelsApiUrls = presetConfig.modelsApiUrls
         // Dialect merges per key: the row states only the deviations the user found.
         const dialect = { ...presetConfig?.dialect, ...rowConfig?.dialect }

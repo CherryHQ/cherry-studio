@@ -215,6 +215,14 @@ export const EndpointConfigSchema = z.object({
   baseUrl: z.string().optional(),
   /** URLs for fetching available models via this endpoint type */
   modelsApiUrls: ModelsApiUrlsSchema.optional(),
+  /**
+   * Whether the persisted row overrides this endpoint's base URL with a value
+   * differing from the registry preset. Runtime-only provenance set by the
+   * read-time merge in main; never persisted (absent from
+   * {@link EndpointConfigOverrideSchema}). Relay routing reads it to tell a
+   * deliberately configured native URL apart from a stale preset leftover.
+   */
+  baseUrlCustomized: z.boolean().optional(),
   /** AI SDK adapter family that handles this endpoint. Carried over from the catalog */
   adapterFamily: z.string().optional(),
   /** Dialect deviations of this host's implementation of the endpoint */

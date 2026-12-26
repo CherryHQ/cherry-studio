@@ -6,7 +6,8 @@
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isNonChatModel } from '@shared/utils/model'
+import { isChatEndpointType, shouldUseRelayDefault } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type AppProviderId, appProviderIds } from '../types'
@@ -38,18 +39,34 @@ export function resolveWireModelId(model: Model, endpointType: EndpointType | un
 }
 
 /**
- * Priority: `preferredEndpointType` → `model.endpointTypes[0]` → gateway per-model route →
- * `provider.defaultChatEndpoint` → `undefined`. The gateway step resolves the wire endpoint from the
- * model id for multi-backend gateways (AiHubMix, …) whose models carry no explicit `endpointTypes`
- * (see `gatewayRouting`). `getBaseUrl` applies its own fallback among `endpointConfigs`.
+ * Priority for chat models: `preferredEndpointType` → gateway-elected
+ * endpoint (only on a gateway-materialized model) → supported provider
+ * default (#19688) → gateway-aware relay/model routing (#25759) → `undefined`.
+ * The gateway step resolves the wire endpoint from the model id for
+ * multi-backend gateways (AiHubMix, …) whose models carry no explicit
+ * `endpointTypes` (see `gatewayRouting`). `getBaseUrl` applies its own
+ * fallback among `endpointConfigs`.
  *
- * `preferredEndpointType` serves callers that speak exactly one dialect — the Claude Agent SDK speaks
- * Anthropic Messages and nothing else, so it asks for that rather than the in-app-chat default
- * `endpointTypes[0]` expresses. It wins only when the model declares that endpoint AND the provider
- * configures a base URL for it; otherwise the normal order applies and the caller sees the declined
- * preference in the returned `endpointType`. The base-URL condition is not redundant: `getBaseUrl`
- * cascades across `endpointConfigs`, so an unconfigured preference would resolve to another
- * endpoint's host instead of failing.
+ * - Supported default wins when the model declares it and the provider
+ *   configures a base URL for it, regardless of `endpointTypes` order.
+ * - Relay stations (user-manageable providers and the known single-host
+ *   relay families) fall through to the configured default even when the
+ *   model does not declare it, so one edited relay URL serves every model.
+ *   Gateway-routed providers keep per-model routing: an explicit
+ *   `model.endpointTypes[0]` wins over the gateway route, and the gateway
+ *   route wins over the default fallback.
+ * - Non-chat models never take a chat default; they keep
+ *   `model.endpointTypes[0]`.
+ *
+ * `preferredEndpointType` serves callers that speak exactly one dialect — the
+ * Claude Agent SDK speaks Anthropic Messages and nothing else, so it asks for
+ * that rather than the in-app-chat default `endpointTypes[0]` expresses. It
+ * wins only when the model declares that endpoint AND the provider configures
+ * a base URL for it; otherwise the normal order applies and the caller sees
+ * the declined preference in the returned `endpointType`. The base-URL
+ * condition is not redundant: `getBaseUrl` cascades across `endpointConfigs`,
+ * so an unconfigured preference would resolve to another endpoint's host
+ * instead of failing.
  */
 export function resolveEffectiveEndpoint(
   provider: Provider,
@@ -63,8 +80,77 @@ export function resolveEffectiveEndpoint(
     provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
       ? preferredEndpointType
       : undefined
-  const endpointType =
-    preferred ?? model.endpointTypes?.[0] ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
+
+  // Test fixtures pass minimal `{ id, endpointTypes } as never` rows without
+  // `capabilities`; `isNonChatModel` reads `capabilities` and would throw.
+  // Chat endpoints are never non-chat, so skip the capability read for them;
+  // otherwise fall back to the endpoint-implied check when capabilities are absent.
+  const firstEndpoint = model.endpointTypes?.[0]
+  const capabilities = (model as { capabilities?: unknown }).capabilities
+  const nonChat = Array.isArray(capabilities)
+    ? isNonChatModel(model)
+    : firstEndpoint !== undefined && !isChatEndpointType(firstEndpoint)
+
+  const defaultEndpoint = provider.defaultChatEndpoint
+  const defaultConfigured =
+    defaultEndpoint !== undefined &&
+    isChatEndpointType(defaultEndpoint) &&
+    Boolean(provider.endpointConfigs?.[defaultEndpoint]?.baseUrl)
+
+  // A carried election is only honored together with the collapse that
+  // `materializeGatewayModel` performs alongside it: the elected endpoint
+  // must be the model's declared (only) endpoint. A stray field on a
+  // fresh/manual model can therefore never override the precedence below.
+  const gatewayElected =
+    model.gatewayElectedEndpointType && model.endpointTypes?.includes(model.gatewayElectedEndpointType)
+      ? model.gatewayElectedEndpointType
+      : undefined
+
+  let endpointType: EndpointType | undefined
+  if (preferred) {
+    endpointType = preferred
+  } else if (gatewayElected) {
+    // A gateway-materialized model carries the endpoint the gateway already
+    // elected for this request. Honoring it ahead of the supported-default
+    // and relay steps keeps that election sticky through preference-less
+    // re-resolution: collapsing `endpointTypes` alone is indistinguishable
+    // from a genuine native-only relay model, so a retargeted duplicate
+    // (e.g. Poe duplicated with a different relay URL written only into its
+    // Responses default) would otherwise collapse a Pi-elected Anthropic
+    // transport onto the customized default despite the relay guards.
+    // Fresh DB/registry models never carry the field, so genuine relay
+    // routing below is unaffected.
+    endpointType = gatewayElected
+  } else if (nonChat && firstEndpoint !== undefined) {
+    endpointType = firstEndpoint
+  } else if (defaultConfigured && defaultEndpoint !== undefined && model.endpointTypes?.includes(defaultEndpoint)) {
+    // #19688: a configured default the model declares outranks declaration order.
+    endpointType = defaultEndpoint
+  } else if (gatewayRoute) {
+    // Gateway-routed hosts (AiHubMix/DMXAPI) keep per-model routing: an
+    // explicit model hint wins, otherwise the model-id route wins over the
+    // default fallback. Relay override must not collapse these distinct
+    // per-model protocols onto the default.
+    if (model.endpointTypes?.[0]) {
+      endpointType = model.endpointTypes[0]
+    } else {
+      endpointType = gatewayRoute.endpointType
+    }
+  } else if (shouldUseRelayDefault(provider, model.endpointTypes)) {
+    // #25759: OpenAI-only relay stations serve every chat model through the edited
+    // default URL, even when the model declares only a native protocol (Gemini /
+    // Claude). See `shouldUseRelayDefault` for the shared condition (eligible
+    // provider + OpenAI-only default + configured native model endpoint) that
+    // keeps multi-protocol `newapi`/`cherryin` hosts on per-protocol routing.
+    endpointType = provider.defaultChatEndpoint
+  } else {
+    endpointType = model.endpointTypes?.[0] ?? provider.defaultChatEndpoint
+  }
+
+  // Base equality-based namespace derivation: retain the gateway's options
+  // namespace whenever the elected endpoint matches its route, including
+  // preferred and explicit-model branches. Clearing it silently drops
+  // reasoning options for native adapters (e.g. DMXAPI `openai` namespace).
   const providerOptionsKey =
     gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }

@@ -2,6 +2,7 @@ import type { EndpointType, Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { formatApiHost, withoutTrailingApiVersion, withoutTrailingSlash } from '@shared/utils/api'
 import { resolveGeminiBaseUrl } from '@shared/utils/gemini'
+import { resolveCanonicalChatEndpoint } from '@shared/utils/provider'
 
 import {
   CODEX_CHAT_ENDPOINT,
@@ -89,6 +90,13 @@ export function resolveSupportedEndpointType(
   const hasEndpoint = (type: EndpointType) => Boolean(provider.endpointConfigs?.[type]?.baseUrl)
   const isSupported = (type: EndpointType | undefined): type is EndpointType =>
     Boolean(type && supportedEndpoints.includes(type))
+
+  // Shared precedence (#19688 supported default, #25759 relay override):
+  // when the canonical chat endpoint is usable for this CLI, it wins over
+  // declaration order so chat requests, compatibility checks, and exported
+  // configs cannot disagree.
+  const canonical = resolveCanonicalChatEndpoint(provider, modelEndpointTypes)
+  if (isSupported(canonical) && hasEndpoint(canonical)) return canonical
 
   return (
     modelEndpointTypes?.find((type) => isSupported(type) && hasEndpoint(type)) ??

@@ -39,7 +39,7 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/fil
 import { formatApiHost, hasApiVersion, withoutTrailingSlash } from '@shared/utils/api'
 import { formatGatewayModelId, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
-import { isAgentOnlyProvider } from '@shared/utils/provider'
+import { isAgentOnlyProvider, resolveCanonicalChatEndpoint } from '@shared/utils/provider'
 import { redactSecretText } from '@shared/utils/redaction'
 
 import type { Model, Provider, ProviderType, VertexProvider } from './openClawProviderTypes'
@@ -1824,11 +1824,11 @@ export class OpenClawService extends BaseService {
             (model) =>
               !model.isHidden && !isNonChatModel(model) && this.getModelEndpointType(model, provider) === endpointType
           )
-          .map((model) => this.toOpenClawModel(model)),
+          .map((model) => this.toOpenClawModel(model, this.getModelEndpointType(model, provider))),
         presetProviderId: provider.presetProviderId,
         headers: provider.settings?.extraHeaders
       },
-      primaryModel: this.toOpenClawModel(primaryModel)
+      primaryModel: this.toOpenClawModel(primaryModel, endpointType)
     }
   }
 
@@ -1848,7 +1848,12 @@ export class OpenClawService extends BaseService {
   }
 
   private getModelEndpointType(model: DataModel, provider: DataProvider): EndpointType {
-    return model.endpointTypes?.[0] ?? provider.defaultChatEndpoint ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    return (
+      resolveCanonicalChatEndpoint(provider, model.endpointTypes, { isNonChat: isNonChatModel(model) }) ??
+      model.endpointTypes?.[0] ??
+      provider.defaultChatEndpoint ??
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    )
   }
 
   private getNoKeyPlaceholder(provider: { id: string; type?: string; presetProviderId?: string }): string | undefined {
@@ -1870,6 +1875,16 @@ export class OpenClawService extends BaseService {
     if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
       return 'gemini'
     }
+    // An anthropic-only preset identity cannot speak Chat Completions: when
+    // canonical resolution elects the Chat default (duplicated provider
+    // retargeted at a relay), keeping type 'anthropic' would make the
+    // serialized OpenClaw config pair a Chat host with the Anthropic API.
+    if (
+      endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+      ANTHROPIC_ONLY_PROVIDERS.includes(providerType as ProviderType)
+    ) {
+      return 'openai'
+    }
     return providerType as Provider['type']
   }
 
@@ -1880,7 +1895,7 @@ export class OpenClawService extends BaseService {
     }
   }
 
-  private toOpenClawModel(model: DataModel): OpenClawSyncModel {
+  private toOpenClawModel(model: DataModel, effectiveEndpointType?: EndpointType): OpenClawSyncModel {
     const { modelId } = parseUniqueModelId(model.id)
     const input = model.inputModalities?.filter((modality) => modality === 'text' || modality === 'image')
     const cost = this.toOpenClawCost(model)
@@ -1889,7 +1904,7 @@ export class OpenClawService extends BaseService {
       provider: model.providerId,
       name: model.name,
       group: model.group ?? '',
-      endpoint_type: this.toOpenClawEndpointType(model.endpointTypes?.[0]),
+      endpoint_type: this.toOpenClawEndpointType(effectiveEndpointType ?? model.endpointTypes?.[0]),
       ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
       ...(model.maxOutputTokens ? { maxTokens: model.maxOutputTokens } : {}),
       ...(model.reasoning || model.capabilities.includes(MODEL_CAPABILITY.REASONING) ? { reasoning: true } : {}),
@@ -2012,8 +2027,21 @@ export class OpenClawService extends BaseService {
     const providerKey = `cherry-${provider.id}`
 
     // Determine the API type based on model, not provider type
-    // Mixed providers (cherryin, aihubmix, etc.) can have both OpenAI and Anthropic endpoints
-    const apiType = this.determineApiType(provider, primaryModel)
+    // Mixed providers (cherryin, aihubmix, etc.) can have both OpenAI and Anthropic endpoints.
+    // The primary model's projected `endpoint_type` carries the canonical
+    // endpoint `resolveSyncConfig` elected, so the serialized API type and
+    // base URL stay on that protocol even for preset-derived provider types.
+    const effectiveEndpointType =
+      primaryModel.endpoint_type === 'anthropic'
+        ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        : primaryModel.endpoint_type === 'openai-response'
+          ? ENDPOINT_TYPE.OPENAI_RESPONSES
+          : primaryModel.endpoint_type === 'openai'
+            ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+            : primaryModel.endpoint_type === 'gemini'
+              ? ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+              : undefined
+    const apiType = this.determineApiType(provider, primaryModel, effectiveEndpointType)
     const baseUrl = this.getBaseUrlForApiType(provider, apiType)
 
     // Get API key - for vertexai, get access token from VertexAiService
@@ -2196,7 +2224,23 @@ export class OpenClawService extends BaseService {
    * 3. Provider has anthropicApiHost configured
    * 4. Default to OpenAI-compatible
    */
-  private determineApiType(provider: Provider, model: Model): string {
+  private determineApiType(provider: Provider, model: Model, effectiveEndpointType?: EndpointType): string {
+    // Effective endpoint wins over every provider/model heuristic when the
+    // caller resolved one (direct sync): it keeps the provider type, model
+    // projection, and base URL on the same protocol instead of mixing a
+    // Chat host with an Anthropic API (or vice versa). It must run before
+    // the anthropic-only provider check, whose preset identity survives
+    // onto duplicated providers even when the elected endpoint is Chat.
+    if (effectiveEndpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
+      return OPENCLAW_API_TYPES.ANTHROPIC
+    }
+    if (effectiveEndpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
+      return OPENCLAW_API_TYPES.OPENAI_RESPOSNE
+    }
+    if (effectiveEndpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+      return OPENCLAW_API_TYPES.OPENAI
+    }
+
     // 1. Check if provider type is always Anthropic
     if (ANTHROPIC_ONLY_PROVIDERS.includes(provider.type)) {
       return OPENCLAW_API_TYPES.ANTHROPIC

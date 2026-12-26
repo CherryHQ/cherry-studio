@@ -2,12 +2,18 @@ import type { WebSearchToolConfigMap } from '@cherrystudio/ai-core/provider'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { mapRegexToPatterns } from '@shared/utils/blacklistMatchPattern'
-import { getRawModelId, isOpenAIDeepResearchModel, isOpenAIWebSearchChatCompletionOnlyModel } from '@shared/utils/model'
+import {
+  getRawModelId,
+  isNonChatModel,
+  isOpenAIDeepResearchModel,
+  isOpenAIWebSearchChatCompletionOnlyModel
+} from '@shared/utils/model'
 import {
   DASHSCOPE_HOSTED_WEB_SEARCH_MODELS,
   isBuiltinWebFetchAvailable,
   isBuiltinWebSearchAvailable,
-  matchesPreset
+  matchesPreset,
+  resolveCanonicalChatEndpoint
 } from '@shared/utils/provider'
 
 import type { KimiFormulaCredentials } from '../provider/custom/moonshotProvider'
@@ -235,17 +241,38 @@ export function buildProviderBuiltinWebSearchConfig(
       return { openrouter: openrouterWebConfig }
     }
     case 'cherryin': {
-      // cherryin proxies to a real endpoint forced via model.endpointTypes[0];
+      // cherryin proxies to a real endpoint resolved through the shared
+      // canonical precedence (supported default → relay default → model);
       // map it to the AppProviderId whose web-search case applies.
-      const endpoint = model?.endpointTypes?.[0]
+      // A gateway-materialized model carries the endpoint the gateway
+      // elected for this request; honor it (when declared) so the proxied
+      // transport below matches the actual request transport instead of a
+      // canonical re-election on the collapsed shape (which could elect
+      // the relay Chat default and suppress a deliverable native tool).
+      const elected = model?.gatewayElectedEndpointType
+      const endpoint =
+        model && provider
+          ? elected && model.endpointTypes?.includes(elected)
+            ? elected
+            : (resolveCanonicalChatEndpoint(
+                provider,
+                model.endpointTypes,
+                model.capabilities ? { isNonChat: isNonChatModel(model) } : undefined
+              ) ?? model.endpointTypes?.[0])
+          : model?.endpointTypes?.[0]
+      // CherryIN's Chat endpoint is an OpenAI-compatible model whose
+      // serializer discards provider-defined tools, so an `openai-chat`
+      // web-search config there would inject a tool that never reaches the
+      // wire. Suppress it (routing already falls back to client search via
+      // `isBuiltinWebSearchAvailable`); Anthropic/Google/Responses proxied
+      // transports do deliver provider tools.
+      if (endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) return undefined
       const proxied: AppProviderId | undefined =
         endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES
           ? 'openai'
-          : endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-            ? 'openai-chat'
-            : endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-              ? 'anthropic'
-              : endpoint
+          : endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+            ? 'anthropic'
+            : endpoint
       return proxied ? buildProviderBuiltinWebSearchConfig(proxied, webSearchConfig, model, provider, serving) : {}
     }
     default: {

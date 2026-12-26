@@ -1716,10 +1716,15 @@ describe('buildAgentParams standard model parameters', () => {
     const flash = preset.models?.find((entry) => entry.apiModelId === apiModelId)
     assert.isDefined(flash)
     const isOpenAI = providerId === 'openai'
+    // The Responses serializer tests must resolve to the Responses endpoint.
+    // `deepseek-flash` declares both Responses and Chat, and with the #19688
+    // supported-default precedence a Chat default would select Chat — so the
+    // fixture defaults to Responses here. Endpoint selection itself is pinned
+    // in `endpoint.test.ts` (`#19688`); these tests cover serialization only.
     const provider = makeProvider({
       id: providerId,
       presetProviderId: providerId === 'custom-deepseek' ? 'deepseek' : undefined,
-      defaultChatEndpoint: isOpenAI ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
       endpointConfigs:
         (isOpenAI ? providerRegistryService.getProviderPreset('openai', ['endpointConfigs']) : preset)
           .endpointConfigs ?? undefined

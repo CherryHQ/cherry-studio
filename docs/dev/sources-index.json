@@ -115,7 +115,7 @@
     },
     {
       "path": "docs/dev/references/ai/provider-resolution.md",
-      "sources": ["packages/aiCore/src/core/providers/core/initialization.ts","src/main/ai/provider/config.ts","src/main/ai/provider/endpoint.ts"]
+      "sources": ["packages/aiCore/src/core/providers/core/initialization.ts","src/main/ai/provider/config.ts","src/main/ai/provider/endpoint.ts","src/main/features/apiGateway/gatewayRequest.ts","src/shared/data/types/model.ts"]
     },
     {
       "path": "docs/dev/references/ai/provider-state-ownership.md",

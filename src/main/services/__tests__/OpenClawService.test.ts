@@ -2386,10 +2386,17 @@ describe('OpenClawService gateway status state machine', () => {
       vi.mocked(providerService.getByProviderId).mockReturnValue(
         createProvider({
           id: 'new-api',
+          presetProviderId: 'new-api',
           name: 'New API',
           endpointConfigs: {
-            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://new-api.example.com/openai' },
-            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://new-api.example.com/anthropic' }
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              baseUrl: 'https://new-api.example.com/openai',
+              adapterFamily: 'newapi'
+            },
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+              baseUrl: 'https://new-api.example.com/anthropic',
+              adapterFamily: 'newapi'
+            }
           }
         })
       )
@@ -2788,6 +2795,20 @@ describe('OpenClawService gateway status state machine', () => {
       )
 
       expect(apiType).toBe('openai-responses')
+    })
+
+    it('prefers an explicit Chat effective endpoint over an anthropic provider type', () => {
+      const apiType = (service as any).determineApiType(
+        {
+          id: 'duplicated-anthropic',
+          type: 'anthropic',
+          apiHost: 'https://relay.example.com/v1'
+        },
+        { id: 'claude-sonnet-4-6', provider: 'duplicated-anthropic', endpoint_type: 'openai' },
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      )
+
+      expect(apiType).toBe('openai-completions')
     })
 
     it('returns an error for providers OpenClaw sync cannot adapt yet', async () => {
@@ -3229,6 +3250,80 @@ describe('OpenClawService gateway status state machine', () => {
       const written = JSON.parse(fs.readFileSync(path.join(configDir, 'openclaw.json'), 'utf-8'))
       expect(written.models.providers['cherry-openai']).toMatchObject({ apiKey: 'sk-test' })
       expect(written.agents.defaults.model.primary).toBe('cherry-openai/gpt-4o')
+    })
+
+    it('serializes a Chat-elected anthropic-preset provider as openai-completions on the Chat host', async () => {
+      // Duplicated Anthropic provider retargeted at a Chat relay: canonical
+      // resolution elects Chat (endpoint_type 'openai', apiHost = Chat host)
+      // while the provider type stays the anthropic preset identity. The
+      // serialized config must pair the Chat host with openai-completions,
+      // not anthropic-messages on the Chat host.
+      const chatRelayProvider = {
+        id: 'duplicated-anthropic',
+        type: 'anthropic',
+        name: 'Duplicated Anthropic',
+        apiKey: 'sk-test',
+        apiHost: 'https://relay.example.com/v1',
+        models: [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }]
+      } as any
+      const chatModel = {
+        id: 'claude-sonnet-4-6',
+        provider: 'duplicated-anthropic',
+        name: 'Claude Sonnet 4.6',
+        endpoint_type: 'openai'
+      } as any
+
+      await service.syncProviderConfig(chatRelayProvider, chatModel)
+
+      const written = JSON.parse(fs.readFileSync(path.join(configDir, 'openclaw.json'), 'utf-8'))
+      expect(written.models.providers['cherry-duplicated-anthropic']).toMatchObject({
+        api: 'openai-completions',
+        baseUrl: 'https://relay.example.com/v1'
+      })
+    })
+
+    it('serializes a Chat-elected anthropic-preset provider through the production syncConfig path', async () => {
+      // Production path (not a hand-built sync provider): syncConfig →
+      // resolveSyncConfig elects Chat for the duplicated Anthropic provider
+      // retargeted at a relay, then syncProviderConfig serializes it.
+      // Deleting the endpoint plumbing in any of resolveSyncConfig /
+      // toOpenClawProviderType / applyCherryProvider must fail this test.
+      const { modelService } = await import('@data/services/ModelService')
+      const { providerService } = await import('@data/services/ProviderService')
+      const duplicatedId = 'duplicated-anthropic'
+      vi.mocked(providerService.getByProviderId).mockReturnValue(
+        createProvider({
+          id: duplicatedId,
+          presetProviderId: 'anthropic',
+          name: 'Duplicated Anthropic',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com' }
+          }
+        })
+      )
+      const claude = createModel({
+        id: `${duplicatedId}::claude-sonnet-4-6`,
+        providerId: duplicatedId,
+        apiModelId: 'claude-sonnet-4-6',
+        name: 'Claude Sonnet 4.6',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+      })
+      vi.mocked(modelService.getByKey).mockReturnValue(claude)
+      vi.mocked(modelService.list).mockReturnValue([claude])
+      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+
+      const result = await service.syncConfig(`${duplicatedId}::claude-sonnet-4-6` as UniqueModelId)
+
+      expect(result).toEqual({ success: true })
+      const written = JSON.parse(fs.readFileSync(path.join(configDir, 'openclaw.json'), 'utf-8'))
+      expect(written.models.providers[`cherry-${duplicatedId}`]).toMatchObject({
+        api: 'openai-completions',
+        baseUrl: 'https://relay.example.com/v1',
+        models: [{ id: 'claude-sonnet-4-6' }]
+      })
+      expect(written.agents.defaults.model.primary).toBe(`cherry-${duplicatedId}/claude-sonnet-4-6`)
     })
 
     it('disables the OpenClaw update hint so its banner cannot swap the managed binary', async () => {

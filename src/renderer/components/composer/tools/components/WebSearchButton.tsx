@@ -21,7 +21,12 @@ import { getWebSearchProviderIconRef } from '@renderer/utils/webSearchProviderMe
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { Model } from '@shared/data/types/model'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
-import { resolveWebToolRoutes, type WebToolUnavailableReason } from '@shared/utils/provider'
+import { isNonChatModel } from '@shared/utils/model'
+import {
+  resolveCanonicalChatEndpoint,
+  resolveWebToolRoutes,
+  type WebToolUnavailableReason
+} from '@shared/utils/provider'
 import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
 interface Props {
@@ -101,9 +106,17 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
           clientSearchAvailable,
           clientFetchAvailable,
           modelToolsPreferred,
-          endpointType:
-            model.endpointTypes?.[0] ??
-            (modelProvider ? resolveGatewayChatRoute(modelProvider, model)?.endpointType : undefined),
+          endpointType: modelProvider
+            ? model.endpointTypes?.[0] === undefined
+              ? (resolveGatewayChatRoute(modelProvider, model)?.endpointType ??
+                resolveCanonicalChatEndpoint(modelProvider, model.endpointTypes, {
+                  isNonChat: isNonChatModel(model)
+                }) ??
+                modelProvider.defaultChatEndpoint)
+              : (resolveCanonicalChatEndpoint(modelProvider, model.endpointTypes, {
+                  isNonChat: isNonChatModel(model)
+                }) ?? modelProvider.defaultChatEndpoint)
+            : model.endpointTypes?.[0],
           hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled',
           reasoningEffort: assistant.settings.reasoning_effort
         })

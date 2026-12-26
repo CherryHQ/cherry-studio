@@ -299,6 +299,7 @@ user_provider (DB, delta)  >  providers.json (registry)  >  app defaults
 | field | ownership | resolution |
 | --- | --- | --- |
 | `endpointConfigs[ep].baseUrl` | user | row > registry |
+| `endpointConfigs[ep].baseUrlCustomized` | runtime provenance | set when the row `baseUrl` differs from the registry value (or no preset exists); consumed by relay routing in [provider resolution](../ai/provider-resolution.md) |
 | `endpointConfigs[ep].adapterFamily` | registry | registry > row (custom-provider hint) > `inferAdapterFamily(ep)` |
 | `endpointConfigs[ep].modelsApiUrls` | registry | registry only |
 | endpoint-type key set | registry ∪ user | union of registry and row keys |
