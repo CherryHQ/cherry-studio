@@ -5,6 +5,7 @@ sources:
   - src/main/data/db/applyMigrations.ts
   - src/main/data/db/databaseUpgrade.ts
   - src/main/data/db/databaseUpgradeWorker.ts
+  - src/main/data/db/migrationChain.ts
   - src/main/data/db/runMigrations.ts
   - src/main/data/db/customSqls.ts
   - migrations/sqlite-drizzle
@@ -24,15 +25,24 @@ How the SQLite database is **built at boot and evolved over time**. Scope: drizz
 |---|---|---|
 | 1 | `ensureDatabaseIntegrity()` (constructor) | Deletes a 0-byte `.db` and orphaned `-wal`/`-shm` sidecars to avoid `SQLITE_IOERR_SHORT_READ`. Opening the DB can delete files. |
 | 2 | `configurePragmas()` | `journal_mode=WAL` via `db.run()` (persisted in the file, once); `synchronous=NORMAL` + `foreign_keys=ON` set once on the single persistent connection (see below). |
-| 3 | `runMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
-| 4 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
-| 5 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
+| 3 | `diagnoseMigrationChain()` | Compares the live and bundled migration chains before checking for a pending upgrade. This read-only check does not gate startup. |
+| 4 | `runMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
+| 5 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
+| 6 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
 
-After configuring PRAGMAs, `DbService` compares the bundled journal with the last applied timestamp on its open connection. A pending upgrade starts immediately in a worker. The upgrade event exposes worker completion and a snapshot reader on the existing connection. If the worker is still running after one second, the panel requests its display preferences and the occupied byte count. Preference keys missing from an older schema use their defaults. The calculation `(page_count − freelist_count) × page_size` paces the visual estimate. [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow)
+After the compatibility check, `DbService` compares the bundled journal with the last applied timestamp on its open connection. A pending upgrade starts immediately in a worker. The upgrade event exposes worker completion and a snapshot reader on the existing connection. If the worker is still running after one second, the panel requests its display preferences and the occupied byte count. Preference keys missing from an older schema use their defaults. The calculation `(page_count − freelist_count) × page_size` paces the visual estimate. [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow)
 
-`DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 3–4. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 3–4 on the main connection.
+`DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 4–5. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 4–5 on the main connection.
 
 The main process keeps one persistent business connection. Its per-connection settings remain in effect for its lifetime.
+
+### Migration chain compatibility
+
+After the preboot v1→v2 gate and PRAGMA setup, `DbService.migrateDb()` inspects the live connection before choosing between `runDatabaseUpgrade()` and `applyMigrations()`. It cannot diagnose a schema that prevents preboot from completing.
+
+If `__drizzle_migrations` is absent, the database is fresh. Otherwise, startup and backup restore use `migrationChain.ts` to compare applied and bundled entries by timestamp and hash. At the original timestamp of migration `0042`, a known earlier SQL revision is compatible with a known later bundled revision. The reverse direction and all other mismatches indicate a fork. When the common entries are compatible, chain length determines whether the database is behind, in sync or ahead. Restore accepts only in-sync and behind chains.
+
+An ahead or forked chain logs an error and schedules one warning dialog after `app.whenReady()`. On macOS, the dialog has no parent window and can delay the `WhenReady` phase until the user dismisses it. A failed inspection logs a warning. In either case, the normal upgrade check continues and the migration success message is suppressed.
 
 ## 2. Drizzle migrations
 
@@ -69,7 +79,7 @@ A DB column `DEFAULT` is effectively **near-permanent** (SQLite has no `ALTER CO
 
 ## 3. Custom SQL (`CUSTOM_SQL_STATEMENTS`)
 
-Drizzle cannot manage **virtual tables (FTS5) or triggers**, so they are NOT in any `.sql`. They live as `string[]` in the schema files (`MESSAGE_FTS_STATEMENTS` in `schemas/message.ts`, `AGENT_SESSION_MESSAGE_FTS_STATEMENTS` in `schemas/agentSessionMessage.ts`), are aggregated in `customSqls.ts` (`CUSTOM_SQL_STATEMENTS`), and `applyMigrations()` (`src/main/data/db/applyMigrations.ts` — the migration path shared by `DbService.onInit()`, the test harness, and the backup restore pipeline) replays them after `migrate()` on **every boot**. This is mandatory: a table rebuild's `DROP TABLE` silently drops the table's triggers, so they must be re-asserted afterward — which happens in the same boot (self-healing).
+Drizzle cannot manage **virtual tables (FTS5) or triggers**, so they are NOT in any `.sql`. They live as `string[]` in the schema files (`MESSAGE_FTS_STATEMENTS` in `schemas/message.ts`, `AGENT_SESSION_MESSAGE_FTS_STATEMENTS` in `schemas/agentSessionMessage.ts`), are aggregated in `customSqls.ts` (`CUSTOM_SQL_STATEMENTS`), and `runMigrations()` replays them after `migrate()` on **every boot**. This is mandatory: a table rebuild's `DROP TABLE` silently drops the table's triggers, so they must be re-asserted afterward — which happens in the same boot (self-healing).
 
 ### Cost: O(1) metadata, ~0.1 ms — do NOT gate it on "did a migration run"
 

@@ -311,7 +311,7 @@
     },
     {
       "path": "docs/dev/references/data/database-construction.md",
-      "sources": ["migrations/sqlite-drizzle","src/main/data/db/DbService.ts","src/main/data/db/applyMigrations.ts","src/main/data/db/customSqls.ts","src/main/data/db/databaseUpgrade.ts","src/main/data/db/databaseUpgradeWorker.ts","src/main/data/db/runMigrations.ts"]
+      "sources": ["migrations/sqlite-drizzle","src/main/data/db/DbService.ts","src/main/data/db/applyMigrations.ts","src/main/data/db/customSqls.ts","src/main/data/db/databaseUpgrade.ts","src/main/data/db/databaseUpgradeWorker.ts","src/main/data/db/migrationChain.ts","src/main/data/db/runMigrations.ts"]
     },
     {
       "path": "docs/dev/references/data/database-patterns.md",
