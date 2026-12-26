@@ -263,6 +263,10 @@ export function useHostPluginQuery<T>(
         })
         unsubscribers.push(unsub)
       }
+      manager.registerQueryEvents(
+        swrKey,
+        events.map((token) => `${token.pluginId}:${token.event}`)
+      )
     } catch (error) {
       for (const unsub of unsubscribers) unsub()
       throw error
