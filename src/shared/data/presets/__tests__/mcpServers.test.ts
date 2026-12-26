@@ -77,6 +77,27 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   )
 
+  it('keeps HypePaper opt-in and prompts before spending AI credits or changing account state', () => {
+    const server = preset('@cherry/hypepaper')!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://api.hypepaper.app/api/v1/mcp/oauth',
+      isActive: false
+    })
+    const installed = { ...server, id: 'hypepaper', isActive: true }
+    for (const tool of [
+      'expert_ask',
+      'api_get_llm',
+      'library_synthesize_papers',
+      'sota_alarm_watch',
+      'sota_alarm_unwatch',
+      'sota_alarm_ack'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'search' })).toEqual({ enabled: true, approval: 'auto' })
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.

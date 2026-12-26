@@ -15,6 +15,7 @@ export const BuiltinMcpServerNames = {
   qveris: '@cherry/qveris',
   kling: '@cherry/kling',
   klingCn: '@cherry/kling-cn',
+  hypepaper: '@cherry/hypepaper',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
@@ -38,7 +39,12 @@ export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerNa
 }
 
 export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
-  return isBuiltinMcpServerName(name) && name !== BuiltinMcpServerNames.kling && name !== BuiltinMcpServerNames.klingCn
+  return (
+    isBuiltinMcpServerName(name) &&
+    name !== BuiltinMcpServerNames.kling &&
+    name !== BuiltinMcpServerNames.klingCn &&
+    name !== BuiltinMcpServerNames.hypepaper
+  )
 }
 
 export type BuiltinMcpServer = McpServer & {
