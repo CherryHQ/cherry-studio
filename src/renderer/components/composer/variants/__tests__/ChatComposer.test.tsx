@@ -3650,6 +3650,78 @@ describe('ChatComposer', () => {
     )
   })
 
+  it('does not let an unedited composer overwrite a newer draft from another tab on unmount', () => {
+    const store = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => store.get(key) as never)
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      store.set(key, value)
+    })
+
+    const tuesdayDraft = {
+      text: 'Tuesday draft',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    cacheService.set('chat.composer_draft.topic-1', tuesdayDraft, 60_000)
+    mocks.getDraft.mockReturnValue({ text: 'Tuesday draft', tokens: [] })
+
+    const originalTab = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const secondTab = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    // Second tab edits the draft to Friday and unmounts
+    cacheService.set('chat.composer_draft.topic-1', { ...tuesdayDraft, text: 'Friday draft' }, 60_000)
+    mocks.getDraft.mockReturnValue({ text: 'Friday draft', tokens: [] })
+    secondTab.unmount()
+
+    // Original tab was never edited; its unmount must not overwrite Friday with Tuesday
+    mocks.getDraft.mockReturnValue({ text: 'Tuesday draft', tokens: [] })
+    originalTab.unmount()
+
+    expect(cacheService.get('chat.composer_draft.topic-1')).toEqual(
+      expect.objectContaining({
+        text: 'Friday draft'
+      })
+    )
+  })
+
+  it('does not let an unedited empty composer clear a newer draft from another tab on topic switch', () => {
+    const store = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => store.get(key) as never)
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      store.set(key, value)
+    })
+
+    mocks.getDraft.mockReturnValue({ text: '', tokens: [] })
+
+    const originalTab = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    // Another tab writes a new question for the same topic
+    cacheService.set(
+      'chat.composer_draft.topic-1',
+      {
+        text: 'New tab question',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        mentionedModelIds: [],
+        modelMultiSelectMode: false
+      },
+      60_000
+    )
+
+    // Original tab switches to another topic without ever editing topic-1
+    originalTab.rerender(<ChatComposer topic={{ ...topic, id: 'topic-2' }} onSend={vi.fn()} />)
+
+    expect(cacheService.get('chat.composer_draft.topic-1')).toEqual(
+      expect.objectContaining({
+        text: 'New tab question'
+      })
+    )
+  })
+
   it('persists token-only draft changes when the serialized text stays unchanged', async () => {
     const url = 'https://example.com'
     const linkToken = {
