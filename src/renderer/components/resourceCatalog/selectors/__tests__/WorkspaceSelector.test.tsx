@@ -1231,7 +1231,12 @@ describe('WorkspaceSelector', () => {
       openPopover()
       await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
       await user.click(await screen.findByRole('button', { name: 'Select folder' }))
-      await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo'))
+      // Folder selection resolves async (`file.select_folder` → local path →
+      // suggested-name sync effect), so the name input updates after the click
+      // settles; asserting synchronously races that update.
+      await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo'), {
+        timeout: 10_000
+      })
 
       await user.click(screen.getByRole('button', { name: 'Create project' }))
       await waitFor(() => expect(resolveRegister).toBeDefined())

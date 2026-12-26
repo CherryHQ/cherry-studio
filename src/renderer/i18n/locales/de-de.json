@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "Benutzerdefinierte API-Anfrage-URL; leer lassen, wenn der Katalogstandard gilt.",
   "settings.provider.api_host_no_valid": "API-Adresse ist ungültig",
   "settings.provider.api_host_placeholder": "Nicht konfiguriert",
+  "settings.provider.api_host_preview": "Anfragevorschau: {{url}}",
   "settings.provider.api_key.copy": "Kopieren",
   "settings.provider.api_key.enabled_suffix": "aktiviert",
   "settings.provider.api_key.hide_key": "Schlüssel ausblenden",

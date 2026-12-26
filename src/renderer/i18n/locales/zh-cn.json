@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "自定义 API 请求地址；留空则使用目录默认地址。",
   "settings.provider.api_host_no_valid": "API 地址不合法",
   "settings.provider.api_host_placeholder": "未配置",
+  "settings.provider.api_host_preview": "请求预览：{{url}}",
   "settings.provider.api_key.copy": "复制",
   "settings.provider.api_key.enabled_suffix": "已启用",
   "settings.provider.api_key.hide_key": "隐藏密钥",

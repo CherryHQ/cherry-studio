@@ -6971,6 +6971,7 @@
   "settings.provider.api_host_drawer_hint": "Vlastní URL pro požadavky API; ponechte prázdné, pokud platí výchozí adresa z katalogu.",
   "settings.provider.api_host_no_valid": "Adresa API je neplatná",
   "settings.provider.api_host_placeholder": "Nenakonfigurováno",
+  "settings.provider.api_host_preview": "Náhled požadavku: {{url}}",
   "settings.provider.api_key.copy": "Kopírovat",
   "settings.provider.api_key.enabled_suffix": "povoleno",
   "settings.provider.api_key.hide_key": "Skrýt klíč",

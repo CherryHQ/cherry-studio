@@ -7073,6 +7073,7 @@
   "settings.provider.api_host_drawer_hint": "Пользовательский URL запроса API; оставьте пустым, если применяется каталог по умолчанию.",
   "settings.provider.api_host_no_valid": "Недопустимый адрес API",
   "settings.provider.api_host_placeholder": "Не настроено",
+  "settings.provider.api_host_preview": "Предпросмотр запроса: {{url}}",
   "settings.provider.api_key.copy": "Копировать",
   "settings.provider.api_key.enabled_suffix": "включено",
   "settings.provider.api_key.hide_key": "Скрыть ключ",

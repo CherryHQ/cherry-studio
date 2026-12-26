@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "Custom API request URL; leave empty when the catalog default applies.",
   "settings.provider.api_host_no_valid": "API address is invalid",
   "settings.provider.api_host_placeholder": "Not configured",
+  "settings.provider.api_host_preview": "Request preview: {{url}}",
   "settings.provider.api_key.copy": "Copy",
   "settings.provider.api_key.enabled_suffix": "enabled",
   "settings.provider.api_key.hide_key": "Hide key",

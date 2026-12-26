@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "Προσαρμοσμένο URL αιτήματος API· αφήστε το κενό όταν ισχύει ο κατάλογος προεπιλογής.",
   "settings.provider.api_host_no_valid": "Η διεύθυνση API δεν είναι έγκυρη",
   "settings.provider.api_host_placeholder": "Δεν έχει διαμορφωθεί",
+  "settings.provider.api_host_preview": "Προεπισκόπηση αιτήματος: {{url}}",
   "settings.provider.api_key.copy": "Αντιγραφή",
   "settings.provider.api_key.enabled_suffix": "ενεργοποιημένο",
   "settings.provider.api_key.hide_key": "Απόκρυψη κλειδιού",

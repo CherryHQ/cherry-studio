@@ -7073,6 +7073,7 @@
   "settings.provider.api_host_drawer_hint": "Niestandardowy adres URL żądań API; pozostaw puste, gdy obowiązuje wartość domyślna z katalogu.",
   "settings.provider.api_host_no_valid": "Adres API jest nieprawidłowy",
   "settings.provider.api_host_placeholder": "Nie skonfigurowano",
+  "settings.provider.api_host_preview": "Podgląd żądania: {{url}}",
   "settings.provider.api_key.copy": "Kopiuj",
   "settings.provider.api_key.enabled_suffix": "włączone",
   "settings.provider.api_key.hide_key": "Ukryj klucz",

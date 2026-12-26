@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "Özel API istek URL'si; katalog varsayılanı geçerliyse boş bırakın.",
   "settings.provider.api_host_no_valid": "API adresi geçersiz",
   "settings.provider.api_host_placeholder": "Yapılandırılmadı",
+  "settings.provider.api_host_preview": "İstek önizlemesi: {{url}}",
   "settings.provider.api_key.copy": "Kopyala",
   "settings.provider.api_key.enabled_suffix": "etkin",
   "settings.provider.api_key.hide_key": "Anahtarı gizle",

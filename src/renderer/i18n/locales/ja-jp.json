@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "カスタムAPIリクエストURL; カタログのデフォルトが適用される場合は空のままにしてください。",
   "settings.provider.api_host_no_valid": "APIアドレスが無効です",
   "settings.provider.api_host_placeholder": "未設定",
+  "settings.provider.api_host_preview": "リクエストプレビュー：{{url}}",
   "settings.provider.api_key.copy": "コピー",
   "settings.provider.api_key.enabled_suffix": "有効",
   "settings.provider.api_key.hide_key": "キーを隠す",

@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "自訂 API 請求網址；留空則使用目錄預設。",
   "settings.provider.api_host_no_valid": "API 位址不合法",
   "settings.provider.api_host_placeholder": "未設定",
+  "settings.provider.api_host_preview": "請求預覽：{{url}}",
   "settings.provider.api_key.copy": "複製",
   "settings.provider.api_key.enabled_suffix": "已啟用",
   "settings.provider.api_key.hide_key": "隱藏金鑰",

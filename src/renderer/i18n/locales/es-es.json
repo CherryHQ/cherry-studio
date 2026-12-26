@@ -6966,6 +6966,7 @@
   "settings.provider.api_host_drawer_hint": "URL de solicitud de API personalizada; déjelo vacío cuando se aplique el valor predeterminado del catálogo.",
   "settings.provider.api_host_no_valid": "La dirección de la API no es válida",
   "settings.provider.api_host_placeholder": "No configurado",
+  "settings.provider.api_host_preview": "Vista previa de la solicitud: {{url}}",
   "settings.provider.api_key.copy": "Copiar",
   "settings.provider.api_key.enabled_suffix": "habilitado",
   "settings.provider.api_key.hide_key": "Ocultar clave",

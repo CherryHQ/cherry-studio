@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "사용자 지정 API 요청 URL입니다. 카탈로그 기본값을 사용하려면 비워 두세요.",
   "settings.provider.api_host_no_valid": "API 주소가 유효하지 않습니다",
   "settings.provider.api_host_placeholder": "설정되지 않음",
+  "settings.provider.api_host_preview": "요청 미리보기: {{url}}",
   "settings.provider.api_key.copy": "복사",
   "settings.provider.api_key.enabled_suffix": "활성화됨",
   "settings.provider.api_key.hide_key": "키 숨기기",

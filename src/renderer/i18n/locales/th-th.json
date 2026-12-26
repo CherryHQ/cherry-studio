@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "URL คำขอ API ที่กำหนดเอง ปล่อยว่างเมื่อใช้ค่าจากแคตตาล็อก",
   "settings.provider.api_host_no_valid": "ที่อยู่ API ไม่ถูกต้อง",
   "settings.provider.api_host_placeholder": "ไม่ได้กำหนดค่า",
+  "settings.provider.api_host_preview": "ตัวอย่างคำขอ: {{url}}",
   "settings.provider.api_key.copy": "คัดลอก",
   "settings.provider.api_key.enabled_suffix": "เปิดใช้",
   "settings.provider.api_key.hide_key": "ซ่อนคีย์",

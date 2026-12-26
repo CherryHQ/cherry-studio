@@ -6965,6 +6965,7 @@
   "settings.provider.api_host_drawer_hint": "URL yêu cầu API tùy chỉnh; để trống khi áp dụng mặc định của danh mục.",
   "settings.provider.api_host_no_valid": "Địa chỉ API không hợp lệ",
   "settings.provider.api_host_placeholder": "Chưa được cấu hình",
+  "settings.provider.api_host_preview": "Xem trước yêu cầu: {{url}}",
   "settings.provider.api_key.copy": "Sao chép",
   "settings.provider.api_key.enabled_suffix": "đã bật",
   "settings.provider.api_key.hide_key": "Ẩn khóa",

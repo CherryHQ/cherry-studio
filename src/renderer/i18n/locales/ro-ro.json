@@ -6971,6 +6971,7 @@
   "settings.provider.api_host_drawer_hint": "URL personalizat pentru cererea API; lăsați gol când se aplică valoarea implicită a catalogului.",
   "settings.provider.api_host_no_valid": "Adresa API este invalidă",
   "settings.provider.api_host_placeholder": "Neconfigurat",
+  "settings.provider.api_host_preview": "Previzualizare cerere: {{url}}",
   "settings.provider.api_key.copy": "Copiază",
   "settings.provider.api_key.enabled_suffix": "activat",
   "settings.provider.api_key.hide_key": "Ascunde cheia",
