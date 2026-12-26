@@ -3,6 +3,8 @@ description: How preset provider and model registry data is loaded, normalized, 
 sources:
   - packages/provider-registry
   - src/main/data/services/ProviderRegistryService.ts
+  - src/main/data/services/ProviderService.ts
+  - src/main/data/services/utils/coHostedEndpoints.ts
   - src/main/services/CherryInModelSyncService.ts
   - src/main/data/services/ModelService.ts
   - src/main/data/db/seeding
@@ -316,6 +318,12 @@ For example, an untouched preset `baseUrl` is absent from the row. If the
 provider changes that URL in `providers.json`, the next read returns the new
 URL. A user-defined proxy URL remains in the row and continues to win until the
 user resets it to the current registry value.
+
+One exception: when a preset declares the identical `baseUrl` for the primary
+endpoint and a sibling, the sibling inherits the primary row's `baseUrl`
+unless its own row value diverges from the primary row (a sibling row mirroring
+the primary row is not divergence). Endpoints whose preset host differs from
+the primary's keep the plain row-over-registry resolution.
 
 The provider `name` is intentionally different: it is a user-owned, complete
 value initialized during seeding, not a registry delta. A later registry rename

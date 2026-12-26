@@ -53,6 +53,7 @@ import { maskApiKey } from '@shared/utils/api'
 import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { isRetiredProvider } from '../retiredProviders'
+import { getCoHostedSiblingEndpoints, normalizePresetBaseUrlForComparison } from './utils/coHostedEndpoints'
 
 const logger = loggerService.withContext('DataApi:ProviderService')
 
@@ -96,14 +97,19 @@ function rowToReasoningProviderContext(
   metadata: ProviderDisplayMetadata
 ): ReasoningProviderContext {
   const providerRegistryService = getDataService('ProviderRegistryService')
+  const effectiveDefaultChatEndpoint = row.defaultChatEndpoint ?? metadata.defaultChatEndpoint
 
   return {
     id: row.providerId,
     presetProviderId: row.presetProviderId,
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
-    defaultChatEndpoint: row.defaultChatEndpoint ?? metadata.defaultChatEndpoint
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        effectiveDefaultChatEndpoint
+      ) ?? undefined,
+    defaultChatEndpoint: effectiveDefaultChatEndpoint
   }
 }
 
@@ -232,23 +238,63 @@ function unknownCredential(value: string): ResolvedProviderApiKey {
  * custom (preset-less) providers, where it is a legacy relay routing hint
  * (new-api/gateway) that endpoint-type inference cannot reproduce. Everything
  * else resolves from the registry at read time (#17096).
+ *
+ * Co-hosted delta (#27221): siblings sharing the preset primary host must not
+ * freeze an inherited URL into the row. The main Host editor writes only the
+ * primary, so the runtime snapshot it echoes still carries the sibling's old
+ * (stale inherited) or new (same-as-primary) value — persisting either would
+ * pin the sibling and defeat read-time inheritance on the next edit/reset.
  */
 function projectEndpointConfigOverrides(
   configs: Partial<Record<EndpointType, EndpointConfigOverride>> | null | undefined,
   providerId: string,
   presetProviderId: string | null,
-  storedConfigs?: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null
+  storedConfigs?: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null,
+  effectiveDefaultChatEndpoint?: EndpointType | null,
+  // Creation DTOs are built only from non-empty form fields, so a present
+  // entry is typed input rather than a runtime echo to delta-reduce.
+  isCreation = false,
+  // The row's stored default before this write, so echo/divergence checks
+  // judge stored pins against the primary they were stored under — a PATCH
+  // that promotes a distinct-host endpoint must not reclassify them.
+  storedDefaultChatEndpoint?: EndpointType | null
 ): Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null {
   if (!configs || Object.keys(configs).length === 0) return null
 
   // Registry baseline for delta reduction. Renderer PATCHes echo the merged
   // runtime snapshot, so without this every settings edit would re-freeze
   // registry baseUrls into the row and defeat the delta.
-  const presetConfigs = getDataService('ProviderRegistryService').getProviderPreset(
+  const registryService = getDataService('ProviderRegistryService')
+  const presetConfigs = registryService.getProviderPreset(
     providerId,
     ['endpointConfigs'],
     presetProviderId
   ).endpointConfigs
+  const presetPrimary =
+    registryService.getProviderDisplayMetadata(providerId, presetProviderId).defaultChatEndpoint ?? null
+  // Prefer the effective default when the caller knows it (row override or
+  // in-flight PATCH); fall back to the registry default when it has no
+  // preset entry.
+  const primary: EndpointType | null =
+    effectiveDefaultChatEndpoint && presetConfigs?.[effectiveDefaultChatEndpoint]
+      ? effectiveDefaultChatEndpoint
+      : presetPrimary
+  const coHostedSiblings = primary ? getCoHostedSiblingEndpoints(presetConfigs, primary) : new Set<EndpointType>()
+  // Previous effective primary (the stored default before this write):
+  // stored pins/mirrors are judged against it, since a promotion PATCH
+  // changes `primary` without touching the sibling values it echoes.
+  const previousPrimary: EndpointType | null =
+    storedDefaultChatEndpoint && presetConfigs?.[storedDefaultChatEndpoint] ? storedDefaultChatEndpoint : presetPrimary
+  const previousCoHostedSiblings = previousPrimary
+    ? getCoHostedSiblingEndpoints(presetConfigs, previousPrimary)
+    : new Set<EndpointType>()
+  const incomingPrimaryBaseUrl = primary ? configs[primary]?.baseUrl : undefined
+  const storedPrimaryBaseUrl = primary ? storedConfigs?.[primary]?.baseUrl : undefined
+  const storedPreviousPrimaryBaseUrl = previousPrimary ? storedConfigs?.[previousPrimary]?.baseUrl : undefined
+  const presetPrimaryBaseUrl = primary ? presetConfigs?.[primary]?.baseUrl : undefined
+  // Effective primary for explicit-vendor detection: the in-flight primary
+  // when the PATCH touches it, otherwise the currently stored primary.
+  const effectivePrimaryBaseUrl = incomingPrimaryBaseUrl ?? storedPrimaryBaseUrl
 
   const result: Partial<Record<EndpointType, StoredEndpointConfigOverride>> = {}
   for (const [key, config] of Object.entries(configs)) {
@@ -257,6 +303,143 @@ function projectEndpointConfigOverrides(
     const presetConfig = presetConfigs?.[ep]
     const override: StoredEndpointConfigOverride = {}
     if (config.baseUrl !== undefined && config.baseUrl !== presetConfig?.baseUrl) override.baseUrl = config.baseUrl
+    const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
+    // Runtime sibling before this PATCH: a stored row value wins, else the
+    // co-hosted inheritance from the previous primary's stored row, else the
+    // preset. Inheritance only applies when the sibling was co-hosted with
+    // the *previous* primary — an unrelated previous primary's host is not
+    // this sibling's runtime value, so an echo of the preset must not look
+    // like a change. An echoed sibling equal to that value was not edited here.
+    const inheritedFromPreviousPrimaryBaseUrl = previousCoHostedSiblings.has(ep)
+      ? storedPreviousPrimaryBaseUrl
+      : undefined
+    const preEditSiblingBaseUrl = storedSiblingBaseUrl ?? inheritedFromPreviousPrimaryBaseUrl ?? presetConfig?.baseUrl
+    // Mirroring is judged against the *previous* primary row, and only when
+    // the sibling was co-hosted with that primary: equality with an unrelated
+    // primary's host is coincidence (e.g. a multiplexed proxy), not mirroring.
+    // A sibling-only preset pin (no primary row stored) mirrors nothing and
+    // is an explicit pin, not a frozen snapshot, and a promotion must not
+    // reclassify a frozen snapshot (mirroring the previous primary) as
+    // diverged merely because the new primary has no stored row.
+    const storedSiblingMirrorsPreviousPrimary =
+      previousCoHostedSiblings.has(ep) &&
+      storedSiblingBaseUrl !== undefined &&
+      storedPreviousPrimaryBaseUrl !== undefined &&
+      normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) ===
+        normalizePresetBaseUrlForComparison(storedPreviousPrimaryBaseUrl)
+    // An unchanged echo of a stored sibling pin that diverges from the
+    // previous primary row (normalized comparison: read-time mirroring may
+    // have normalized a trailing-slash variant away). This survives a
+    // primary reset too: while the primary sits at the preset, the pin and
+    // the inherited value coincide, but dropping the pin would make the
+    // sibling inherit the *next* primary host instead of staying pinned.
+    const echoesStoredDivergedSiblingPin =
+      storedSiblingBaseUrl !== undefined &&
+      !storedSiblingMirrorsPreviousPrimary &&
+      normalizePresetBaseUrlForComparison(config.baseUrl) === normalizePresetBaseUrlForComparison(storedSiblingBaseUrl)
+    // The sibling changed in this PATCH relative to its pre-edit runtime
+    // value (normalized, so a trailing-slash-only difference from a mirrored
+    // frozen row is still an unchanged echo, not an edit).
+    const siblingChangedInPatch =
+      normalizePresetBaseUrlForComparison(config.baseUrl) !== normalizePresetBaseUrlForComparison(preEditSiblingBaseUrl)
+    // Explicitly re-selecting the preset host for a co-hosted sibling while
+    // the primary stays custom is an intentional split (Request Configuration
+    // drawer): the delta would otherwise drop it as catalog-equal and the
+    // read-time inheritance would then replace it with the custom primary.
+    // Preserve it so the sibling resolves to the vendor URL (#27843/3).
+    // A first Host edit is not a split: the PATCH echoes the untouched preset
+    // sibling from the runtime snapshot, so a change in this PATCH only
+    // counts while the effective primary is custom — resetting the primary
+    // to the preset still reverts inherited siblings. But an unchanged echo
+    // of a stored pin that already diverged from the previous primary is
+    // kept regardless of the new primary's grouping — even when a promotion
+    // moves the effective primary out of the co-hosted group — or the next
+    // primary move would silently re-host it. A stored sibling mirroring
+    // the previous primary is a frozen snapshot echo, not a split. Without
+    // this the first edit pins the preset sibling.
+    // On creation there is no echo to reduce: the duplicate form submits
+    // only non-empty fields, so a present catalog-equal sibling is typed
+    // input and is preserved even though it equals the preset.
+    const isCatalogEqualSiblingValue =
+      override.baseUrl === undefined && config.baseUrl !== undefined && config.baseUrl === presetConfig?.baseUrl
+    if (
+      ep !== primary &&
+      isCatalogEqualSiblingValue &&
+      (echoesStoredDivergedSiblingPin ||
+        (primary !== null &&
+          coHostedSiblings.has(ep) &&
+          (isCreation ||
+            (effectivePrimaryBaseUrl !== undefined &&
+              presetPrimaryBaseUrl !== undefined &&
+              effectivePrimaryBaseUrl !== presetPrimaryBaseUrl &&
+              siblingChangedInPatch))))
+    ) {
+      override.baseUrl = config.baseUrl
+    }
+    // Co-hosted siblings inherit the primary host at read time — drop the
+    // echoed value instead of freezing it, unless the row already holds a
+    // diverged sibling override (user diverged it via Request Configuration).
+    if (primary && ep !== primary && coHostedSiblings.has(ep) && override.baseUrl !== undefined) {
+      if (storedSiblingBaseUrl === undefined) {
+        // A PATCH without the primary (e.g. Responses-only replacement) is
+        // not a Host-editor echo: never treat its sibling as stale (#27843/1).
+        if (!isCreation && incomingPrimaryBaseUrl !== undefined && override.baseUrl === incomingPrimaryBaseUrl) {
+          // Same-as-primary echo: inherited, not an explicit pin. Creation
+          // entries are typed form input, never echoes, so they stay.
+          delete override.baseUrl
+        } else if (
+          incomingPrimaryBaseUrl !== undefined &&
+          storedPrimaryBaseUrl !== undefined &&
+          override.baseUrl === storedPrimaryBaseUrl
+        ) {
+          // Stale inherited value from the previous primary host (main Host
+          // editor spreads the runtime snapshot and overwrites only the
+          // primary) — drop so the sibling follows the new primary.
+          delete override.baseUrl
+        }
+        // Otherwise the sibling diverges from both the current primary and
+        // the previous primary: an explicit Request Configuration edit — keep.
+      } else if (
+        // Historical frozen snapshot: the unchanged echo mirrors the previous
+        // primary row (both froze at the seed-time catalog host) while the
+        // primary moves. Dropping it lets read-time inheritance follow the
+        // new primary instead of leaking requests to the old catalog host.
+        // A diverged stored pin, or a sibling changed in this PATCH, is kept.
+        incomingPrimaryBaseUrl !== undefined &&
+        storedPrimaryBaseUrl !== undefined &&
+        normalizePresetBaseUrlForComparison(config.baseUrl) ===
+          normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) &&
+        normalizePresetBaseUrlForComparison(override.baseUrl) ===
+          normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl) &&
+        normalizePresetBaseUrlForComparison(incomingPrimaryBaseUrl) !==
+          normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl)
+      ) {
+        delete override.baseUrl
+      }
+    }
+    // Leaving the co-hosted group by promotion: an unchanged echo of the
+    // previous primary's host is not an explicit pin, so drop it and let the
+    // sibling resolve to the current catalog host instead of leaking to the
+    // seed-time (frozen snapshot) or previous-primary (live inherited) host.
+    // The inherited case has no stored sibling row: the drawer seeded the
+    // read-time inherited value, and merely promoting another endpoint must
+    // not freeze it. A diverged stored pin (kept above) and a sibling
+    // changed in this PATCH are unaffected.
+    if (
+      !isCreation &&
+      primary !== null &&
+      previousPrimary !== null &&
+      primary !== previousPrimary &&
+      ep !== primary &&
+      ep !== previousPrimary &&
+      previousCoHostedSiblings.has(ep) &&
+      !coHostedSiblings.has(ep) &&
+      !siblingChangedInPatch &&
+      (storedSiblingMirrorsPreviousPrimary || storedSiblingBaseUrl === undefined) &&
+      override.baseUrl !== undefined
+    ) {
+      delete override.baseUrl
+    }
     // Same delta rule per dialect key: a value equal to the registry's is not an override.
     const baselineDialect = resolveEndpointDialect({ endpointConfigs: presetConfigs ?? undefined }, ep)
     const dialect = Object.fromEntries(
@@ -330,9 +513,14 @@ function rowToRuntimeProvider(
     // (#17096 — the seeder is insert-only, so the row alone goes stale);
     // the row contributes user-owned baseUrl and dialect overrides. Legacy
     // registry-only fields such as `reasoningFormatType` are stripped first.
+    // Co-hosted siblings (#27221) inherit the user's primary host here.
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        row.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint
+      ) ?? undefined,
     defaultChatEndpoint: row.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint,
     modelListSource: presetMetadata.modelListSource,
     supplementModelsFromRegistry: presetMetadata.supplementModelsFromRegistry,
@@ -503,14 +691,17 @@ class ProviderService {
     }
     assertManagedCherryProviderMutationAllowed(dto.providerId, `create provider ${dto.providerId}`)
 
-    const endpointConfigs = projectEndpointConfigOverrides(
-      dto.endpointConfigs,
-      dto.providerId,
-      dto.presetProviderId ?? null
-    )
     const presetMetadata = getDataService('ProviderRegistryService').getProviderDisplayMetadata(
       dto.providerId,
       dto.presetProviderId ?? null
+    )
+    const endpointConfigs = projectEndpointConfigOverrides(
+      dto.endpointConfigs,
+      dto.providerId,
+      dto.presetProviderId ?? null,
+      undefined,
+      dto.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint ?? null,
+      true
     )
     const defaultChatEndpoint =
       dto.defaultChatEndpoint !== presetMetadata.defaultChatEndpoint ? (dto.defaultChatEndpoint ?? null) : null
@@ -569,7 +760,8 @@ class ProviderService {
         .select({
           ...providerAvailabilityColumns,
           endpointConfigs: userProviderTable.endpointConfigs,
-          providerSettings: userProviderTable.providerSettings
+          providerSettings: userProviderTable.providerSettings,
+          defaultChatEndpoint: userProviderTable.defaultChatEndpoint
         })
         .from(userProviderTable)
         .where(eq(userProviderTable.providerId, providerId))
@@ -588,12 +780,18 @@ class ProviderService {
       }
       // PATCH replaces endpointConfigs wholesale; only the user-owned override
       // shape is persisted — registry-owned fields resolve at read time.
+      // Co-hosted siblings (#27221) inherit the primary host, so an echoed
+      // inherited URL must not freeze into the row.
       if (dto.endpointConfigs !== undefined) {
+        const effectiveDefaultChatEndpoint = dto.defaultChatEndpoint ?? current.defaultChatEndpoint ?? null
         updates.endpointConfigs = projectEndpointConfigOverrides(
           dto.endpointConfigs,
           providerId,
           current.presetProviderId,
-          current.endpointConfigs
+          current.endpointConfigs,
+          effectiveDefaultChatEndpoint,
+          false,
+          current.defaultChatEndpoint ?? null
         )
       }
       if (dto.authConfig !== undefined) updates.authConfig = dto.authConfig
