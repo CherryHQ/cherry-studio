@@ -63,7 +63,9 @@ describe('saving selected conversation text to Notes', () => {
     await user.click(await screen.findByRole('button', { name: 'notes.save' }))
 
     await waitFor(() =>
-      expect(addNote).toHaveBeenCalledWith('Keep this excerpt.', 'Keep this excerpt.', '/synthetic-notes')
+      expect(addNote).toHaveBeenCalledWith('Keep this excerpt.', 'Keep this excerpt.', '/synthetic-notes', {
+        reuseIdentical: true
+      })
     )
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
@@ -85,7 +87,9 @@ describe('saving selected conversation text to Notes', () => {
     await selectText(screen.getByText(passage))
     await user.click(await screen.findByRole('button', { name: 'notes.save' }))
 
-    await waitFor(() => expect(addNote).toHaveBeenCalledWith(title, passage, '/synthetic-notes'))
+    await waitFor(() =>
+      expect(addNote).toHaveBeenCalledWith(title, passage, '/synthetic-notes', { reuseIdentical: true })
+    )
   })
 
   it('captures the context-menu selection before focus or the live selection changes', async () => {
@@ -102,7 +106,8 @@ describe('saving selected conversation text to Notes', () => {
       expect(addNote).toHaveBeenCalledWith(
         'First paragraph.',
         'First paragraph.\n\nSecond paragraph.',
-        '/synthetic-notes'
+        '/synthetic-notes',
+        { reuseIdentical: true }
       )
     )
   })
@@ -116,7 +121,9 @@ describe('saving selected conversation text to Notes', () => {
     window.getSelection()?.removeAllRanges()
 
     await waitFor(() =>
-      expect(addNote).toHaveBeenCalledWith('Native menu excerpt', 'Native menu excerpt', '/synthetic-notes')
+      expect(addNote).toHaveBeenCalledWith('Native menu excerpt', 'Native menu excerpt', '/synthetic-notes', {
+        reuseIdentical: true
+      })
     )
   })
 
@@ -155,7 +162,9 @@ describe('saving selected conversation text to Notes', () => {
     fireEvent.contextMenu(content)
     await user.click(await screen.findByRole('menuitem', { name: 'notes.save' }))
 
-    await waitFor(() => expect(addNote).toHaveBeenCalledWith('\\(x^2\\)', '\\(x^2\\)', '/synthetic-notes'))
+    await waitFor(() =>
+      expect(addNote).toHaveBeenCalledWith('\\(x^2\\)', '\\(x^2\\)', '/synthetic-notes', { reuseIdentical: true })
+    )
   })
 
   it.each([
@@ -167,7 +176,9 @@ describe('saving selected conversation text to Notes', () => {
     await selectText(screen.getByText(/^(?:```|~~~~)/))
     await user.click(await screen.findByRole('button', { name: 'notes.save' }))
 
-    await waitFor(() => expect(addNote).toHaveBeenCalledWith(title, excerpt, '/synthetic-notes'))
+    await waitFor(() =>
+      expect(addNote).toHaveBeenCalledWith(title, excerpt, '/synthetic-notes', { reuseIdentical: true })
+    )
   })
 
   it('saves code without displayed line numbers from the context menu', async () => {
@@ -195,7 +206,9 @@ describe('saving selected conversation text to Notes', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'notes.save' }))
 
     await waitFor(() =>
-      expect(addNote).toHaveBeenCalledWith('const total = 3', 'const total = 3\n  return total', '/synthetic-notes')
+      expect(addNote).toHaveBeenCalledWith('const total = 3', 'const total = 3\n  return total', '/synthetic-notes', {
+        reuseIdentical: true
+      })
     )
   })
 
