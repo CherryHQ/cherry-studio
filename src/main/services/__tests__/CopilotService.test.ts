@@ -191,6 +191,22 @@ describe('CopilotService headers', () => {
     await expect(settled).resolves.toEqual({ access_token: 'gho_after_slowdown' })
   })
 
+  it('preserves a long slow_down interval after a transient HTTP failure', async () => {
+    vi.useFakeTimers()
+    netFetchMock
+      .mockResolvedValueOnce(fetchResponse({ error: 'slow_down', interval: 20 }))
+      .mockResolvedValueOnce({ ok: false, status: 503, statusText: 'Service Unavailable' })
+      .mockResolvedValueOnce(fetchResponse({ access_token: 'synthetic-token' }))
+
+    const result = copilotService.getCopilotToken('device-code')
+    await vi.advanceTimersByTimeAsync(21000)
+    expect(netFetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(19999)
+    expect(netFetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(result).resolves.toEqual({ access_token: 'synthetic-token' })
+  })
+
   it('aborts polling immediately on terminal GitHub OAuth device-flow errors', async () => {
     vi.useFakeTimers()
     netFetchMock.mockResolvedValueOnce(
@@ -223,6 +239,7 @@ describe('CopilotService headers', () => {
     await expect(copilotService.logout()).rejects.toThrow()
 
     const enoent = Object.assign(new Error('no such file'), { code: 'ENOENT' })
+    unlinkMock.mockResolvedValueOnce(undefined)
     unlinkMock.mockRejectedValueOnce(enoent)
 
     await expect(copilotService.logout()).resolves.toBeUndefined()
@@ -240,13 +257,15 @@ describe('CopilotService headers', () => {
     const legacyPath = readFileMock.mock.calls.at(-1)?.[0] as string
     expect(legacyPath).toBeTruthy()
 
-    // Logout removes the legacy file; legacy file no longer exists
-    existsSyncMock.mockReturnValue(false)
+    unlinkMock.mockClear()
     await copilotService.logout()
+    existsSyncMock.mockReturnValue(false)
 
     await copilotService.getToken()
     const currentPath = readFileMock.mock.calls.at(-1)?.[0] as string
     expect(currentPath).toBeTruthy()
     expect(currentPath).not.toBe(legacyPath)
+    expect(unlinkMock).toHaveBeenCalledWith(legacyPath)
+    expect(unlinkMock).toHaveBeenCalledWith(currentPath)
   })
 })

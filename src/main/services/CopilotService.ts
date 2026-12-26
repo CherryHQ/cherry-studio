@@ -128,9 +128,12 @@ class CopilotService {
     return (this._tokenFilePath ??= this.getTokenFilePath())
   }
 
+  private get legacyTokenFilePath(): string {
+    return path.join(application.getPath('app.userdata'), CONFIG.TOKEN_FILE_NAME)
+  }
+
   private getTokenFilePath = (): string => {
-    // Legacy path: token was previously stored directly under userData
-    const oldTokenFilePath = path.join(application.getPath('app.userdata'), CONFIG.TOKEN_FILE_NAME)
+    const oldTokenFilePath = this.legacyTokenFilePath
     if (fs.existsSync(oldTokenFilePath)) {
       return oldTokenFilePath
     }
@@ -248,8 +251,10 @@ class CopilotService {
           throw error
         }
 
-        // 指数退避策略
-        currentDelay = Math.min(currentDelay * 2, CONFIG.POLLING.MAX_DELAY_MS)
+        // The network backoff cap must never shorten a slow_down interval.
+        if (currentDelay < CONFIG.POLLING.MAX_DELAY_MS) {
+          currentDelay = Math.min(currentDelay * 2, CONFIG.POLLING.MAX_DELAY_MS)
+        }
 
         // 仅在最后一次尝试失败时记录详细错误
         const isLastAttempt = attempt === CONFIG.POLLING.MAX_ATTEMPTS - 1
@@ -314,21 +319,19 @@ class CopilotService {
    */
   public logout = async (): Promise<void> => {
     try {
-      const tokenPath = this.tokenFilePath
-      try {
-        await fs.promises.unlink(tokenPath)
-        logger.debug('Successfully logged out from Copilot')
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          throw error
+      const paths = new Set([this.legacyTokenFilePath, application.getPath('feature.copilot.token_file')])
+      const results = await Promise.allSettled(Array.from(paths, (file) => fs.promises.unlink(file)))
+      for (const result of results) {
+        if (result.status === 'rejected' && (result.reason as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          throw result.reason
         }
-        // 文件不存在不是错误，只是记录一下
-        logger.debug('Token file not found, nothing to delete')
       }
-      this._tokenFilePath = undefined
+      logger.debug('Successfully logged out from Copilot')
     } catch (error) {
       logger.error('Failed to logout:', error as Error)
       throw new CopilotServiceError('无法完成退出登录操作', error)
+    } finally {
+      this._tokenFilePath = undefined
     }
   }
 
