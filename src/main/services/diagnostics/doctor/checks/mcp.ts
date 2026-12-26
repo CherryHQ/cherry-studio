@@ -57,12 +57,12 @@ export const mcpServersConnected = defineDoctorCheck({
     }
   },
   fixes: {
-    async restart({ target }) {
+    async restart({ target, signal }) {
       const server = mcpServerService.getById(target)
       if (!server.isActive) return { status: 'failed', message: 'MCP server is disabled' }
       const runtime = application.get('McpRuntimeService')
       if (!runtime.isReady) throw new Error('MCP runtime is not ready')
-      await runtime.restartServer(target)
+      const outcome = await runtime.restartServer(target, null, { followSuperseding: true, signal })
       let latest: McpServer
       try {
         latest = mcpServerService.getById(target)
@@ -71,7 +71,7 @@ export const mcpServersConnected = defineDoctorCheck({
       }
       if (!latest.isActive) return { status: 'failed', message: 'MCP server is disabled' }
       const status = application.get('CacheService').getShared(`mcp.status.${target}`)
-      if (status?.state !== 'connected') {
+      if (outcome !== 'completed' || status?.state !== 'connected') {
         return { status: 'failed', message: status?.lastError ?? 'MCP server restart did not complete' }
       }
       return { status: 'fixed' }

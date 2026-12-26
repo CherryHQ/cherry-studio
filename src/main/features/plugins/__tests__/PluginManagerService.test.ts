@@ -139,7 +139,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     runtime = new McpRuntimeService()
     vi.spyOn(runtime as any, 'closeConnectionsForServer').mockImplementation(closeConnectionsSpy)
-    restartServerSpy = vi.spyOn(runtime, 'restartServer').mockResolvedValue(undefined)
+    restartServerSpy = vi.spyOn(runtime, 'restartServer').mockResolvedValue('completed')
     cleanupRemovedServerSpy = vi.spyOn(runtime, 'cleanupRemovedServer')
     listToolsSpy = vi.spyOn(runtime, 'listTools').mockResolvedValue([])
     await runtime._doInit()
