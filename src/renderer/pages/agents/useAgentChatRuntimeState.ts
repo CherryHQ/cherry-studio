@@ -6,7 +6,8 @@ import type { ToastConfig } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
   isAskUserQuestionToolName,
-  parseAskUserQuestionToolInput
+  parseAskUserQuestionToolInput,
+  parseAskUserQuestionToolOutput
 } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import type {
   MessageListSelectAllPagination,
@@ -68,6 +69,7 @@ import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -203,7 +205,7 @@ function isAskUserQuestionApprovalResponse(input: MessageToolApprovalInput): inp
 }
 
 function getAskUserQuestionAnswers(value: unknown): Record<string, string> | undefined {
-  const answers = parseAskUserQuestionToolInput(value)?.answers
+  const answers = parseAskUserQuestionToolOutput(value)?.answers
   return answers && Object.keys(answers).length > 0 ? answers : undefined
 }
 
@@ -653,7 +655,9 @@ export function useAgentChatRuntimeState({
       setEditPending(true)
       try {
         const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
-        if (currentSessionRef.current === sessionId) setEditDraft({ ...draft, sessionId })
+        if (currentSessionRef.current === sessionId) {
+          setEditDraft({ ...draft, parts: stripContextHandoffPart(draft.parts), sessionId })
+        }
       } catch (error) {
         if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
       } finally {

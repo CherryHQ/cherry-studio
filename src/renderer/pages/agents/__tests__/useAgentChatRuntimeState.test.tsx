@@ -1639,7 +1639,7 @@ describe('useAgentChatRuntimeState', () => {
     expect(currentRuntime().optimisticAskUserQuestionInputsByToolCallId).toEqual({})
   })
 
-  it('evicts the AskUserQuestion draft cache only when the persisted part settles the answers', async () => {
+  it.each(['input', 'pi-output'] as const)('retires temporary %s answers', async (source) => {
     MockCacheUtils.resetMocks()
     writeAskUserQuestionDraftCache('approval-ask', {
       selectedAnswers: { 0: ['Winston'] },
@@ -1665,7 +1665,18 @@ describe('useAgentChatRuntimeState', () => {
     })
     expect(readAskUserQuestionDraftCache('approval-ask').selectedAnswers[0]).toEqual(['Winston'])
 
-    const liveAnswer = makeAskUserQuestionPart({ state: 'output-available', input: askUserQuestionUpdatedInput })
+    const liveAnswer = makeAskUserQuestionPart(
+      source === 'input'
+        ? { state: 'output-available', input: askUserQuestionUpdatedInput }
+        : {
+            state: 'output-available',
+            output: {
+              content: [{ type: 'text', text: 'The user answered your questions.' }],
+              isError: false,
+              details: { ...askUserQuestionUpdatedInput, outcome: 'answered' }
+            }
+          }
+    )
     mocks.useAgentSessionParts.mockReturnValue({
       ...mocks.useAgentSessionParts(),
       messages: [{ ...assistantMessage, parts: [liveAnswer] }],
@@ -1673,6 +1684,7 @@ describe('useAgentChatRuntimeState', () => {
     })
     mocks.useHistoryReplies.mockReturnValue([{ ...assistantMessage, parts: [liveAnswer] }])
     rerender()
+    expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
     expect(readAskUserQuestionDraftCache('approval-ask').selectedAnswers[0]).toEqual(['Winston'])
 
     // Only the database update allows the draft to be retired.
@@ -1749,5 +1761,31 @@ describe('useAgentChatRuntimeState', () => {
       customAnswers: {},
       currentIndex: 0
     })
+  })
+
+  it('strips data-handoff parts when loading an edit target', async () => {
+    mocks.editTarget.mockResolvedValue({
+      messageId: 'user-1',
+      version: 'v1',
+      parts: [
+        {
+          type: 'data-handoff',
+          data: { mode: 'full', fromAgent: { name: 'Agent A' }, toAgent: { id: 'agent-b', name: 'Agent B' } }
+        },
+        { type: 'text', text: 'Original user message' }
+      ]
+    })
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    await act(() => result.current.startEditing('user-1'))
+
+    expect(result.current.editing?.parts).toEqual([{ type: 'text', text: 'Original user message' }])
   })
 })

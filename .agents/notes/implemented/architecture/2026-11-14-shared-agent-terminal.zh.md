@@ -144,7 +144,7 @@ TerminalHost 管理该对话的多个新 pipe 进程和持久 PTY。每个执行
 | Renderer 命令和事件 | `src/main/ipc/handlers/` 及 renderer IPC 客户端 | 轻量发送方与访问校验，再委派执行 |
 | 终端 UI 与渲染 | `src/renderer/components/terminal/`，底层辅助模块放进现有 renderer 分类 | Canvas 交互及 `@cherrystudio/ui` 控件 |
 
-终端命令使用现有 IpcApi 请求，订阅使用定向事件。终端输出只发给有权订阅的调用方，不做全局广播。PTY 流量使用 utility 层的有界双向流。终端流归 `TerminalService` 所有；renderer 订阅是另一个生命周期更短的资源。释放后者不能取消前者。
+终端命令使用现有 IpcApi 请求，订阅使用定向事件。终端输出只发给有权订阅的调用方，不做全局广播。PTY 视图主动拉取画面：每次读取帧时登记一个不带内容的事件，该终端下一次变化时发给所属窗口。若改为直接推送帧，窗口绘制慢于输出时就需要另做流量控制。renderer 用一个低频定时器兜底丢失的事件。PTY 流量使用 utility 层的有界双向流。终端流归 `TerminalService` 所有；renderer 订阅是另一个生命周期更短的资源。释放后者不能取消前者。
 
 按现有原生包规则，将 `node-pty` 放入生产依赖。在打包产物中验证其 addon、spawn helper、Electron ABI 和各架构文件。固定 Ghostty 源码及 WASM 构建工具链，将 WASM 作为应用资源发布并保留许可证。新增资源、integration 脚本及输出存储路径统一走路径注册表。终端命令使用 IPC；原始输出和临时屏幕状态不进入 DataApi。
 

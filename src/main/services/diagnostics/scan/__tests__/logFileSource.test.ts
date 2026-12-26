@@ -230,6 +230,41 @@ describe('collectErrorLogRecords', () => {
     expect(record.detail?.length).toBeLessThanOrEqual(8 * 1024)
   })
 
+  it('keeps astral characters whole when capping message and stack', async () => {
+    const inRange = now - 10 * 60 * 1_000
+    await writeFile(
+      path.join(logsDir, logFileName(now)),
+      logLine({
+        timestamp: localTimestamp(inRange),
+        level: 'error',
+        message: `${'m'.repeat(4 * 1024 - 1)}🚀 tail`,
+        stack: `${'s'.repeat(4 * 1024 - 1)}🚀 tail`
+      })
+    )
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    const [record] = scan.records
+    expect(record.message).toBe('m'.repeat(4 * 1024 - 1))
+    expect(record.stack).toBe('s'.repeat(4 * 1024 - 1))
+  })
+
+  it('keeps astral characters whole when capping the serialized detail', async () => {
+    const inRange = now - 10 * 60 * 1_000
+    const prefix = '{"note":"'
+    const note = 'e'.repeat(8 * 1024 - 1 - prefix.length) + '🚀 tail'
+    await writeFile(
+      path.join(logsDir, logFileName(now)),
+      logLine({ timestamp: localTimestamp(inRange), level: 'error', message: 'detail cap', note })
+    )
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    const [record] = scan.records
+    expect(record.detail).toBe(`${prefix}${'e'.repeat(8 * 1024 - 1 - prefix.length)}`)
+    expect(record.truncated).toBe(true)
+  })
+
   it('drops the oldest records when the cap is exceeded, not the newest', async () => {
     const inRange = now - 5 * 60 * 1_000
     const overflow = 5

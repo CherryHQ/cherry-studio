@@ -654,9 +654,16 @@ class ModelService {
       return presetDeltaToNewUserModel(dto, presetModel.id, deltaFields)
     }
 
-    // No preset: a custom model. When the id/capabilities say the model reasons,
-    // infer the controls from the registry heuristics so custom rows are
-    // descriptor-driven like catalog rows (#16598).
+    // No preset: a custom model. Provider-declared intrinsic controls outrank id heuristics,
+    // while top-level `defaultEffort` stays reserved for explicit user overrides below (#24476).
+    if (dto.providerReasoning) {
+      dtoValues.reasoning = {
+        controls: dto.providerReasoning.controls,
+        ...(dto.providerReasoning.thinkingTokenLimits
+          ? { thinkingTokenLimits: dto.providerReasoning.thinkingTokenLimits }
+          : {})
+      }
+    }
     if (dtoValues.reasoning == null) {
       const declaredReasoning = (dtoValues.capabilities ?? []).includes(MODEL_CAPABILITY.REASONING)
       const inferred =
