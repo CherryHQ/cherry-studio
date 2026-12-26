@@ -8,6 +8,12 @@ import type { BackgroundBashExec, createBashTool } from '@earendil-works/pi-dura
 import * as z from 'zod'
 
 import { application } from '@application'
+import type {
+  ActiveShellCompletionClaim,
+  IdleShellWakeupClaim,
+  ShellClaimToken,
+  ShellWakeupLaunchBinding
+} from '@main/ai/agentSession/shellCompletion'
 import {
   terminalConversationId,
   terminalResourceId,
@@ -91,6 +97,7 @@ interface PipeOptions {
   signal?: AbortSignal
   waitSeconds?: number
   background?: boolean
+  wakeup?: ShellWakeupLaunchBinding
   onData?: (data: Uint8Array, truncated: boolean, source: 'stdout' | 'stderr' | 'terminal') => void
 }
 
@@ -99,6 +106,7 @@ export class TerminalTools {
   private readonly scope = new AsyncLocalStorage<Call>()
   private readonly leases = new Map<string, Promise<TerminalLease>>()
   private readonly bindingId = randomUUID()
+  private readonly activeClaims = new Set<ShellClaimToken>()
   private readonly invocations = new Map<
     string,
     { signature: string; result: Promise<Awaited<ReturnType<TerminalTools['runPipe']>>> }
@@ -112,6 +120,10 @@ export class TerminalTools {
     readonly env: Record<string, string>
   ) {
     this.conversationId = terminalConversationId.parse(conversationId)
+  }
+
+  private get notifications() {
+    return application.get('AgentTaskNotificationService')
   }
 
   private get service() {
@@ -200,6 +212,13 @@ export class TerminalTools {
       toolTaskId: call.toolTaskId,
       turnId: call.id,
       background: options.background,
+      onReserved: (id) =>
+        this.notifications.trackShellTask(
+          this.conversationId,
+          id,
+          call.toolCallId ?? call.id,
+          shell === 'bash' ? options.wakeup : undefined
+        ),
       onOutput: options.onData,
       launch: {
         kind: 'pipe',
@@ -230,6 +249,7 @@ export class TerminalTools {
       this.service.detachOutput(ref)
     }
     if (result.status === 'running') {
+      this.notifications.publishShellReceipt(ref)
       call.diagnostic?.(
         options.background
           ? 'Started in background'
@@ -487,18 +507,42 @@ export class TerminalTools {
   }
 
   pendingCompletions(thread: string) {
-    return this.service.pendingShellCompletions(this.conversationId, thread)
+    return this.notifications.pendingShellCompletions(this.conversationId, thread)
   }
 
   acknowledgeCompletions(thread: string, tasks: ReturnType<TerminalTools['pendingCompletions']>) {
-    this.service.acknowledgeShellCompletions(this.conversationId, thread, tasks)
+    this.notifications.acknowledgeShellCompletions(this.conversationId, thread, tasks)
   }
 
-  durableBackground(waitSeconds?: () => number | undefined): BackgroundBashExec {
+  claimActiveCompletions(thread: string): ActiveShellCompletionClaim | undefined {
+    const claim = this.notifications.claimActiveShellCompletions(this.conversationId, thread)
+    if (claim) this.activeClaims.add(claim.token)
+    return claim
+  }
+
+  acknowledgeClaim(token: ShellClaimToken): boolean {
+    this.activeClaims.delete(token)
+    return this.notifications.acknowledgeShellClaim(token)
+  }
+
+  releaseActiveClaim(token: ShellClaimToken, options?: { consumeBudget?: boolean }): boolean {
+    this.activeClaims.delete(token)
+    return this.notifications.releaseActiveShellClaim(token, options)
+  }
+
+  findIdleClaimBySubmission(submissionId: string): IdleShellWakeupClaim | undefined {
+    return this.notifications.findIdleShellClaimBySubmission(this.conversationId, submissionId)
+  }
+
+  durableBackground(
+    waitSeconds?: () => number | undefined,
+    resolveWakeup?: (call: { thread: string; toolCallId?: string }) => ShellWakeupLaunchBinding | undefined
+  ): BackgroundBashExec {
     return (command, options, context) => {
       const call = this.scope.getStore()
       if (!call) throw new Error('Shell call has no native identity')
-      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds?.())
+      const wakeup = resolveWakeup?.({ thread: call.thread, toolCallId: call.toolCallId })
+      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds?.(), wakeup)
     }
   }
 
@@ -508,7 +552,8 @@ export class TerminalTools {
     context: Context,
     call: Call,
     background = false,
-    waitSeconds?: number
+    waitSeconds?: number,
+    wakeup?: ShellWakeupLaunchBinding
   ): Promise<
     Result<ShellExecResult | { status: 'running'; executionId: string; outputCursor: number }, ExecutionError>
   > {
@@ -542,6 +587,7 @@ export class TerminalTools {
           signal: context.abortSignal,
           background,
           waitSeconds,
+          wakeup: typeof command === 'string' ? wakeup : undefined,
           onData: (data, truncated, source) => {
             if (truncated) throw new Error('Shell output observation was truncated')
             output.push(data, source === 'stderr' ? 'stderr' : 'stdout')
@@ -573,6 +619,10 @@ export class TerminalTools {
 
   async close(): Promise<void> {
     this.closed = true
+    for (const token of [...this.activeClaims]) {
+      this.activeClaims.delete(token)
+      this.notifications.releaseActiveShellClaim(token, { consumeBudget: true })
+    }
     await Promise.all([...this.leases.values()].map(async (lease) => this.service.releaseRuntime(await lease)))
   }
 }

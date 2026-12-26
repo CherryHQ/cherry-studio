@@ -96,6 +96,11 @@ export function DragDropRoot({ children, onDragStart, onDragMove, onDragEnd, ...
           longPressReleased.current = true
           releaseRowLongPress(event.operation.activatorEvent)
         }
+        /**
+         * @quirk dnd-kit-drag-move-midpoint: Update insertion-line drop state from onDragMove in addition to onDragOver
+         * @why dnd-kit only fires onDragOver when the target ID changes, leaving above/below insertion position stale when crossing a single row's midpoint
+         * @revisit Remove onDragMove listener only if dnd-kit emits geometry updates on within-target pointer movement
+         */
         onDragMove?.(event, manager)
       }}
       onDragEnd={(event, manager) => {

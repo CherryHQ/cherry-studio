@@ -8,7 +8,7 @@ English | [中文](2026-11-12-native-agent-compaction.zh.md)
 
 Pi and Pi Durable own compaction boundaries, but shared behavior requires the Cherry host to generate every summary. The host serializes raw native messages to JSON and can send an oversized summary request. Pi's native summarizer instead bounds tool-result excerpts and omits thinking content. Both runtimes already supply a native summarizer and route model calls through Cherry's gateway.
 
-If approved, this partially supersedes the summary-generation and mandatory acceptance decisions in the [harness-neutral behavior note](../architecture/2026-10-18-agent-behavior-package.md). The product still needs request limits, goal and child ownership, durable accounting, and compaction lifecycle facts.
+If approved, this partially supersedes the summary-generation and mandatory acceptance decisions in the [harness-neutral behavior note](../../rejected/architecture/2026-10-18-agent-behavior-package.md). The product still needs request limits, goal and child ownership, durable accounting, and compaction lifecycle facts.
 
 ## Proposal
 

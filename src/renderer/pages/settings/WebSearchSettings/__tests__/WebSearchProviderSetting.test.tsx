@@ -83,8 +83,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       variant,
       ...props
     }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => {
-      void size
-      void variant
       return (
         <button type="button" {...props}>
           {children}
@@ -145,6 +143,33 @@ describe('WebSearchProviderSetting', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     ipcRequestMock.mockResolvedValue({ results: [] })
+  })
+
+  it('saves a SerpApi engine and restores the default when the field is cleared', async () => {
+    const entry = createEntry({
+      provider: {
+        ...createEntry().provider,
+        id: 'serpapi',
+        name: 'SerpApi',
+        capabilities: [{ feature: 'searchKeywords' }]
+      }
+    })
+    const props = createProps(entry)
+    const { rerender } = render(<WebSearchProviderSetting {...props} />)
+    const field = screen.getByRole('textbox', { name: 'settings.tool.websearch.engine' })
+    fireEvent.change(field, { target: { value: ' bing ' } })
+    fireEvent.blur(field)
+    await waitFor(() => {
+      expect(props.onUpdateProvider).toHaveBeenLastCalledWith('serpapi', { engines: ['bing'] })
+      expect(field).toHaveValue('bing')
+    })
+
+    rerender(
+      <WebSearchProviderSetting {...props} entry={{ ...entry, provider: { ...entry.provider, engines: ['bing'] } }} />
+    )
+    fireEvent.change(field, { target: { value: '' } })
+    fireEvent.blur(field)
+    await waitFor(() => expect(props.onUpdateProvider).toHaveBeenLastCalledWith('serpapi', { engines: [] }))
   })
 
   it('persists the current draft when the API key list button is clicked', async () => {

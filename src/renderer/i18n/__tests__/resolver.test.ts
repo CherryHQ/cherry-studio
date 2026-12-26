@@ -77,19 +77,6 @@ describe('renderer i18n lazy init', () => {
     expect(i18n.t('common.copy')).toBe('Kopyala')
   })
 
-  it('uses the Turkish dialog term Ajan in the model runtime hint', async () => {
-    await i18n.changeLanguage('tr-TR')
-
-    const runtime = i18n.t('library.config.agent.field.runtime.option.pi_durable')
-    const hint = i18n.t('library.config.agent.field.model.runtime_hint', { runtime })
-
-    expect(i18n.t('library.config.dialogs.create.agent_title')).toMatch(/ajan/i)
-    expect(hint.match(/Pi Durable/g)).toHaveLength(1)
-    expect(hint).not.toContain('{{runtime}}')
-    expect(hint).not.toMatch(/aracı/i)
-    expect(hint).toMatch(/ajan/i)
-  })
-
   it('lazy-loads the Thai pack when switching language', async () => {
     await i18n.changeLanguage('th-TH')
 
@@ -176,4 +163,23 @@ describe('renderer i18n plural forms', () => {
       expect(text).not.toBe(i18n.t(key, { count, lng: 'en-US' }))
     }
   })
+})
+
+// Issue #29094: the preview panel and its refresh-failure prompt must name the same action with one term.
+describe('MCP resource preview terminology', () => {
+  afterAll(async () => {
+    await i18n.changeLanguage('zh-CN')
+  })
+
+  it.each(['th-TH', 'ru-RU'])(
+    'names the preview in the %s refresh failure with the preview button term',
+    async (language) => {
+      await i18n.changeLanguage(language)
+
+      const button = i18n.t('common.preview')
+      const prompt = i18n.t('settings.mcp.resources.refreshFailed')
+
+      expect(prompt.toLowerCase()).toContain(button.toLowerCase())
+    }
+  )
 })

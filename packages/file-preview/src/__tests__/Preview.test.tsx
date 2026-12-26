@@ -4,7 +4,13 @@ import type { CSSProperties } from 'react'
 import { Activity } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Dialog, DialogContent, DialogTitle } from '@cherrystudio/ui'
+import {
+  Dialog,
+  DialogContent,
+  DialogPortalContainerProvider,
+  DialogTitle,
+  PortalContainerProvider
+} from '@cherrystudio/ui'
 
 import { Preview } from '../Preview'
 import { PreviewError, type PreviewDocument, type PreviewSource } from '../source'
@@ -17,7 +23,7 @@ vi.mock('../filePreviewRegistry', async () => {
   const { PreviewError } = await import('../source')
   const { usePreviewHost } = await import('../previewContext')
   function TestPlugin({ sourceId, document, onSelection }: FilePreviewPluginProps) {
-    const { failDocument } = usePreviewHost()
+    const { dialogPortalContainer, failDocument } = usePreviewHost()
     const { t } = useTranslation()
     const [page, setPage] = useState(1)
     if (sourceId === 'render-error' || document.revision === 'render-error') {
@@ -25,6 +31,7 @@ vi.mock('../filePreviewRegistry', async () => {
     }
     return (
       <FilePreviewLayout.Frame>
+        <div data-testid="host-dialog-portal" data-portal-name={dialogPortalContainer?.dataset.portalName ?? ''} />
         <div>{sourceId}</div>
         <div>{document.revision}</div>
         <span>{t('file_preview.loading')}</span>
@@ -113,6 +120,24 @@ describe('preview root', () => {
     // Repeated roots redeclare packaged tokens and mask the host's root override.
     expect(view.container.querySelectorAll('.file-preview-root')).toHaveLength(1)
     expect(view.container.querySelectorAll('[data-file-preview-root]')).toHaveLength(1)
+  })
+
+  it('forwards the outer dialog portal target rather than an inner overlay container', async () => {
+    const pagePortal = globalThis.document.createElement('div')
+    pagePortal.dataset.portalName = 'page-dialog-portal'
+    const parentDialogContent = globalThis.document.createElement('div')
+    parentDialogContent.dataset.portalName = 'parent-dialog-content'
+
+    render(
+      <DialogPortalContainerProvider container={pagePortal}>
+        <PortalContainerProvider container={parentDialogContent}>
+          <Preview source={source('nested-dialog', async () => document())} />
+        </PortalContainerProvider>
+      </DialogPortalContainerProvider>
+    )
+
+    await screen.findByText('nested-dialog')
+    expect(screen.getByTestId('host-dialog-portal')).toHaveAttribute('data-portal-name', 'page-dialog-portal')
   })
 })
 

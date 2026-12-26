@@ -67,7 +67,7 @@ vi.mock('@cherrystudio/ui', async () => {
       return (
         <div>
           {items.map((item: any) => (
-            <div key={getKey(item)}>{renderItem(item)}</div>
+            <div key={getKey(item)}>{renderItem(item, { overlay: false })}</div>
           ))}
         </div>
       )

@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Otevřít ve výchozí aplikaci",
   "file_preview.unsupported.description": "Tento typ souboru zatím nelze zobrazit v náhledu.",
   "file_preview.unsupported.title": "Náhled není k dispozici",
+  "preview.dialog": "Otevřít okno náhledu",
   "preview.flip_horizontal": "Překlopit vodorovně",
   "preview.flip_vertical": "Překlopit svisle",
   "preview.label": "Náhled",

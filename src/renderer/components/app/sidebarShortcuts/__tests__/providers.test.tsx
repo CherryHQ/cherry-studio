@@ -43,7 +43,6 @@ describe('core sidebar shortcut providers', () => {
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
     ['core.app', 'phone_remote', 'workspace', '/app/phone-remote'],
     ['core.app', 'archive', 'workspace', '/app/archive'],
-    ['core.app', 'usage', 'workspace', '/app/usage'],
     ['core.app', 'code_tools', 'workspace', '/app/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
     ['core.agent', 'agent/one', 'workspace', '/app/agents?agentId=agent%2Fone'],
@@ -115,16 +114,16 @@ describe('core sidebar shortcut providers', () => {
     expect(icon).toHaveAttribute('fill-rule', 'evenodd')
   })
 
-  it('resolves the usage shortcut label and active route', async () => {
+  it('rejects legacy usage shortcuts now that usage lives in settings', async () => {
     const app = provider('core.app')
     const target = createSidebarShortcutTarget('core.app', 'usage')
-    expect(app.validate(target)).toBe(true)
+    expect(app.validate(target)).toBe(false)
     const resolved = await app.resolveMany([target])
-    expect([...resolved.values()][0]?.label).toBe('settings.usage.title')
-    expect(app.isActive?.(target, { url: '/app/usage' })).toBe(true)
+    expect(resolved.size).toBe(0)
+    expect(app.isActive?.(target, { url: '/app/usage' })).toBe(false)
   })
 
-  it('resolves the marketplace shortcut as Extensions with a cable icon and /app/marketplace* tab reuse', async () => {
+  it('resolves the marketplace shortcut as Extensions with an unplug icon and /app/marketplace* tab reuse', async () => {
     const app = provider('core.app')
     const target = createSidebarShortcutTarget('core.app', 'marketplace')
     expect(app.validate(target)).toBe(true)
@@ -154,12 +153,12 @@ describe('core sidebar shortcut providers', () => {
     expect(filesCall.matchesTab('/app/files')).toBe(false)
 
     const outline = render(<SidebarIcon icon="marketplace" size={16} />)
-    expect(outline.container.querySelector('svg.lucide-cable')).toBeInTheDocument()
+    expect(outline.container.querySelector('svg.lucide-unplug')).toBeInTheDocument()
 
     const active = render(<SidebarIcon icon="marketplace" active size={16} />)
     const activeSvg = active.container.querySelector('svg')!
-    expect(activeSvg).toHaveAttribute('fill', 'none')
-    expect(activeSvg).toHaveClass('lucide-cable')
+    expect(activeSvg).toHaveAttribute('fill', 'currentColor')
+    expect(activeSvg).toHaveClass('lucide-unplug')
   })
 
   it.each(CORE_SIDEBAR_SHORTCUT_PROVIDERS)('rejects unknown activations for $id', (shortcutProvider) => {

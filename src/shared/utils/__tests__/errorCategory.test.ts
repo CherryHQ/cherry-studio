@@ -594,6 +594,14 @@ describe('classifyErrorCategory transport failures', () => {
 })
 
 describe('classifyErrorCategory server failures', () => {
+  it.each([
+    ['Upstream model provider is temporarily unavailable. Please try again in a moment.', 'server'],
+    ['The requested model is unavailable.', 'model'],
+    ['model_not_found: upstream model provider is temporarily unavailable', 'model']
+  ])('classifies a provider message without an HTTP status: %s', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
   it.each([500, 502, 503, 504, 522, 524, 529])('maps HTTP %i to server', (status) => {
     expect(classifyErrorCategory({ status })).toBe('server')
   })
@@ -882,6 +890,24 @@ describe('request body buffer limit', () => {
     'Failed to buffer the request body: connection closed'
   ])('does not infer a request size rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).not.toBe('payload')
+  })
+})
+
+describe('classifyErrorCategory local VRAM and memory exhaustion', () => {
+  it.each([
+    'A context size of 24 is too large for the available VRAM',
+    'A context size of 24 is too large for the available VRAM and RAM (including swap)',
+    'Not enough VRAM to fit the model with the specified settings',
+    'CUDA out of memory',
+    'Vulkan out of memory',
+    'ggml_backend_cuda: failed to allocate CUDA buffer'
+  ])('classifies %s as prefill_memory for status-less and 400 errors', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('prefill_memory')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('prefill_memory')
+  })
+
+  it('preserves structured server failure status ahead of memory exhaustion wording', () => {
+    expect(classifyErrorCategory({ text: 'CUDA out of memory', status: 503 })).toBe('server')
   })
 })
 

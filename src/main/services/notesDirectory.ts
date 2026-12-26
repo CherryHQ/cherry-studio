@@ -4,9 +4,15 @@ import path from 'node:path'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
-import { isSameOrInside } from '@main/utils/file'
+import { isOutsidePath, nearestExistingRealPathSync } from '@main/utils/file'
 
 const logger = loggerService.withContext('NotesDirectory')
+
+function isSameOrInsideResolved(candidate: string, container: string): boolean {
+  if (candidate === container) return true
+  const relative = path.relative(container, candidate)
+  return relative.length > 0 && !isOutsidePath(relative)
+}
 
 export function validateNotesDirectory(dirPath: string): boolean {
   try {
@@ -15,13 +21,14 @@ export function validateNotesDirectory(dirPath: string): boolean {
     const normalizedPath = path.resolve(dirPath)
     if (!fs.existsSync(normalizedPath) || !fs.statSync(normalizedPath).isDirectory()) return false
 
-    const appDataPath = path.resolve(application.getPath('sys.appdata'))
-    const filesDir = path.resolve(application.getPath('feature.files.data'))
-    const currentNotesDir = path.resolve(application.getPath('feature.notes.data'))
+    const resolvedPath = nearestExistingRealPathSync(normalizedPath)
+    const appDataPath = nearestExistingRealPathSync(application.getPath('sys.appdata'))
+    const filesDir = nearestExistingRealPathSync(application.getPath('feature.files.data'))
+    const currentNotesDir = nearestExistingRealPathSync(application.getPath('feature.notes.data'))
     if (
-      isSameOrInside(normalizedPath, filesDir) ||
-      isSameOrInside(normalizedPath, appDataPath) ||
-      normalizedPath === currentNotesDir
+      isSameOrInsideResolved(resolvedPath, filesDir) ||
+      isSameOrInsideResolved(resolvedPath, appDataPath) ||
+      resolvedPath === currentNotesDir
     ) {
       logger.warn(`Invalid directory selection: ${normalizedPath} (app data directory)`)
       return false

@@ -6,7 +6,43 @@ import type {
   LineCommentReference
 } from '@renderer/types/selectionReference'
 
+import type { ChatTokenView } from './chatTokenView'
 import type { ComposerDraftToken } from './tokens'
+
+export interface LineCommentTokenTarget {
+  path: string
+  /** One-based and inclusive. */
+  startLine: number
+  endLine: number
+}
+
+/** Compact line-range label shared by comment boxes, anchors, and composer chips. */
+export function formatLineRangeLabel(startLine: number, endLine: number): string {
+  const start = Math.min(startLine, endLine)
+  const end = Math.max(startLine, endLine)
+  return start === end ? `L${start}` : `L${start}–${end}`
+}
+
+/** Parses the file path and inclusive line range back out of a `line-comment:` reference token. */
+export function parseLineCommentTokenTarget(
+  token: Pick<ChatTokenView, 'id' | 'kind' | 'promptText'>
+): LineCommentTokenTarget | null {
+  if (token.kind !== 'reference' || !token.id.startsWith('line-comment:') || typeof token.promptText !== 'string') {
+    return null
+  }
+  const firstLine = token.promptText.split(/\r?\n/, 1)[0]
+  // Greedy path match handles Windows drive letters (e.g. `C:\dir\file.md:4-8`) and colons in paths.
+  const match = /^`(.+):(\d+)(?:-(\d+))?`$/.exec(firstLine)
+  if (!match) return null
+  const rawStart = Number(match[2])
+  const rawEnd = match[3] ? Number(match[3]) : rawStart
+  if (!Number.isInteger(rawStart) || rawStart < 1 || !Number.isInteger(rawEnd) || rawEnd < 1) return null
+  return {
+    path: match[1],
+    startLine: Math.min(rawStart, rawEnd),
+    endLine: Math.max(rawStart, rawEnd)
+  }
+}
 
 /** The chip label is rendered to the user, so the words in it come from i18n. */
 type TranslateLabel = (key: string, options?: Record<string, unknown>) => string
@@ -46,7 +82,7 @@ function createLineCommentToken(reference: LineCommentReference): ComposerDraftT
     id: `line-comment:${path}:${Date.now()}`,
     kind: 'reference',
     icon: 'comment',
-    label: `${getPathBasename(path)} · L${startLine === endLine ? startLine : `${startLine}–${endLine}`}`,
+    label: `${getPathBasename(path)} · ${formatLineRangeLabel(startLine, endLine)}`,
     description: comment,
     promptText: `\`${path}:${lines}\`\n${fence}\n${excerpt}\n${fence}\n${comment}`
   }

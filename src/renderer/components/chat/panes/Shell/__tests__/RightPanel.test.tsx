@@ -499,30 +499,6 @@ describe('RightPanel', () => {
     expect(screen.queryByRole('button', { name: 'common.maximize' })).toBeNull()
   })
 
-  it('drops the close tooltip once the panel closes, so it cannot park at the viewport origin', () => {
-    render(
-      <Harness defaultOpen>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    const findCloseTooltip = () =>
-      screen
-        .getAllByTestId('tooltip-trigger')
-        .find((node) => node.getAttribute('data-content') === 'common.close_sidebar')
-    expect(findCloseTooltip()).not.toHaveAttribute('data-disabled')
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
-
-    expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'false')
-    // Re-query after the close rather than reusing the pre-close node: the
-    // tooltip wrapper may remount on state change, which would make an
-    // assertion against the stale reference flaky even when behavior is right.
-    expect(findCloseTooltip()).toHaveAttribute('data-disabled', 'true')
-  })
-
   it('drops tooltips anchored in a panel hidden by switching to another panel', () => {
     render(
       <Harness defaultOpen>

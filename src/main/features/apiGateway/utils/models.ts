@@ -99,6 +99,18 @@ async function listAllAvailableModels(providers?: Provider[]): Promise<Model[]> 
   }
 }
 
+/** The gateway address that selects a catalog model, honoring its `apiModelId`. */
+export function gatewayAddressForUniqueModelId(uniqueModelId: UniqueModelId): string {
+  const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+  let apiModelId = modelId
+  try {
+    apiModelId = modelService.getByKey(providerId, modelId).apiModelId ?? modelId
+  } catch {
+    // A model outside the catalog falls back to its internal id.
+  }
+  return formatGatewayModelId(providerId, apiModelId)
+}
+
 /**
  * Project a data-layer `Model` into the OpenAI `/v1/models` entry shape. The `id` is
  * the gateway-addressable `"providerId:apiModelId"`.

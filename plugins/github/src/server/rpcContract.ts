@@ -224,6 +224,7 @@ export const PullRequestDetailSchema = z.object({
   reviewThreadsError: z.string().optional(),
   reviewThreadsTruncated: z.boolean().optional(),
   allowedMergeMethods: z.array(PrMergeMethodSchema).optional(),
+  viewerIsAdmin: z.boolean().optional(),
   comments: z.array(PullRequestCommentSchema)
 })
 export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>
@@ -572,7 +573,8 @@ export const githubRpcContract = {
           number: z.number().int().positive(),
           method: PrMergeMethodSchema,
           deleteBranch: z.boolean().optional(),
-          expectedRepo: ExpectedGitHubRepoSchema.optional()
+          expectedRepo: ExpectedGitHubRepoSchema.optional(),
+          bypassBranchProtection: z.boolean().optional()
         })
       )
       .output(MergePullRequestOutputSchema)
@@ -847,7 +849,8 @@ export const githubRpcContract = {
           headRefOid: z
             .string()
             .regex(/^[0-9a-f]{40}$/i)
-            .optional()
+            .optional(),
+          bypassBranchProtection: z.boolean().optional()
         })
       )
       .output(MergePullRequestOutputSchema),

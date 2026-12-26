@@ -12,7 +12,7 @@ Desktop lets each interactive Session use its own model. A paired phone can see 
 
 Advertise optional model selection for new remote Sessions. Under the existing Agent grant, let the phone page through models selectable by the chosen Agent on that desktop. The desktop owns provider availability, runtime compatibility and Cherry Cloud access. Return provider and model identities and display names. The phone opens its picker from the draft composer, groups by provider, and offers the Agent default.
 
-An explicit selection travels with `agent.sessions.create`. Validate it against the desktop catalog at creation and save it with the Session in the existing transaction. Omission means the Session follows the Agent default. The phone records the selection with its pending create command for reconnects. The existing [Session model ownership decision](../../implemented/bug-fix/2026-11-14-agent-session-model-ownership.md) governs execution.
+An explicit selection travels with `agent.sessions.create`. Validate it against the desktop catalog at creation and save it with the Session in the existing transaction. Omission means the Session follows the Agent default. The phone records the selection with its pending create command for reconnects. The existing [Session model ownership decision](../../archived/bug-fix/2026-11-14-agent-session-model-ownership.md) governs execution.
 
 ## Alternatives considered
 
