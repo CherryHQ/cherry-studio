@@ -3303,7 +3303,7 @@
   "local_agents.host_permission.bypass_description": "Cherry tự động phê duyệt các yêu cầu dùng công cụ, ghi tệp và lệnh thiết bị đầu cuối đủ điều kiện trong phiên này. Các giới hạn riêng của tác nhân cục bộ vẫn áp dụng.",
   "local_agents.incompatible": "CLI đã cài đặt không tương thích",
   "local_agents.install_error.failed": "Cài đặt thất bại. Kiểm tra mạng và quyền truy cập.",
-  "local_agents.install_error.incompatible_runtime": "Phiên bản Node.js hoặc npm đã cài đặt không tương thích với gói này. Hãy xem chi tiết lỗi và cập nhật công cụ tương ứng.",
+  "local_agents.install_error.incompatible_runtime": "Phiên bản Node.js hoặc npm đã cài đặt có thể quá cũ hoặc quá mới đối với gói này. Hãy xem chi tiết lỗi và chuyển sang các phiên bản đáp ứng yêu cầu của gói.",
   "local_agents.install_error.managed_runtime": "{{manager}} đang dùng môi trường do Cherry quản lý. Hãy thiết lập môi trường hệ thống trước.",
   "local_agents.install_error.missing_runtime": "Hãy cài {{manager}} vào hệ thống trước rồi thử lại.",
   "local_agents.install_error.not_detected": "Cài đặt hoàn tất nhưng không tìm thấy lệnh. Kiểm tra PATH rồi dò tìm lại.",
