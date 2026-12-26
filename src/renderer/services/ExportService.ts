@@ -2,9 +2,12 @@ import type { Client } from '@notionhq/client'
 import type { markdownToBlocks } from '@tryfabric/martian'
 import dayjs from 'dayjs'
 import DOMPurify from 'dompurify'
-import type { Blockquote } from 'mdast'
+import type { Blockquote, Image, Link } from 'mdast'
 import type { appendBlocks } from 'notion-helper'
+import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
+import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
@@ -908,9 +911,46 @@ export const rewriteAlertQuotesToCallouts = (blocks: any[], markdown: string): a
   return blocks.map(rewriteBlock)
 }
 
+// Martian drops reference nodes and their definitions. Rewrite only those spans so
+// code examples, math and the original alert markers stay intact.
+function resolveNotionReferences(markdown: string): string {
+  if (!markdown.includes(']:')) return markdown
+
+  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify)
+  const tree = processor.parse(markdown)
+  const urls = new Map<string, string>()
+  visit(tree, 'definition', ({ identifier, url }) => {
+    if (!urls.has(identifier)) urls.set(identifier, url)
+  })
+
+  let result = ''
+  let cursor = 0
+  visit(tree, (node) => {
+    if (node.type !== 'linkReference' && node.type !== 'imageReference' && node.type !== 'footnoteDefinition') return
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined || start < cursor) return
+    if (node.type === 'footnoteDefinition') {
+      // Keep the label as visible text and let Martian parse the source links after it.
+      result += markdown.slice(cursor, start) + '\\'
+      cursor = start
+      return
+    }
+    const url = urls.get(node.identifier)
+    if (url === undefined) return
+    const inline: Link | Image =
+      node.type === 'linkReference'
+        ? { type: 'link', url, children: node.children }
+        : { type: 'image', url, alt: node.alt }
+    result += markdown.slice(cursor, start) + processor.stringify({ type: 'root', children: [inline] }).trimEnd()
+    cursor = end
+  })
+  return result + markdown.slice(cursor)
+}
+
 const convertMarkdownToNotionBlocks = async (markdown: string): Promise<any[]> => {
   const { markdownToBlocks } = await loadNotionDependencies()
-  return rewriteAlertQuotesToCallouts(markdownToBlocks(markdown), markdown)
+  return rewriteAlertQuotesToCallouts(markdownToBlocks(resolveNotionReferences(markdown)), markdown)
 }
 
 const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<any[]> => {
@@ -919,12 +959,10 @@ const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<a
   }
 
   try {
-    const { markdownToBlocks } = await loadNotionDependencies()
     // 预处理思维链内容：将HTML的<br>标签转换为真正的换行符
     const processedContent = thinkingContent.replace(/<br\s*\/?>/g, '\n')
 
-    // 使用 markdownToBlocks 处理思维链内容
-    const childrenBlocks = rewriteAlertQuotesToCallouts(markdownToBlocks(processedContent), processedContent)
+    const childrenBlocks = await convertMarkdownToNotionBlocks(processedContent)
 
     return [
       {
