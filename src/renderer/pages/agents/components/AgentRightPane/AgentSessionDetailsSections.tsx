@@ -2,13 +2,13 @@ import {
   Bot,
   CheckCircle,
   Circle,
+  CircleDot,
   CircleStop,
   Copy,
   FolderOpen,
   Gauge,
   ChartPie,
   ListChecks,
-  Loader2,
   Monitor,
   Package,
   Plug,
@@ -252,7 +252,7 @@ export function TaskStatusIcon({
       icon = <CheckCircle className="size-3.5" />
       break
     case 'in_progress':
-      icon = <Loader2 className="size-3.5 animate-spin" />
+      icon = <CircleDot className="size-3.5" />
       break
     case 'error':
       icon = compact ? <TriangleAlert className="size-3.5 text-error" /> : <Circle className="size-3.5" />
