@@ -21,7 +21,11 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
+import {
+  AIHubMixModelsResponseSchema,
+  OpenAIModelsResponseSchema,
+  UttapenModelsResponseSchema
+} from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -340,6 +344,46 @@ describe('listModels — TokenDance protocol routing', () => {
     const { models } = await listModels(makeTokenDanceProvider('97bd7816-e47f-47ba-b20f-6cbf6de38960'))
 
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+  })
+})
+
+describe('listModels — Uttapen model kinds', () => {
+  it('routes each kind to its endpoint and excludes kinds without one', async () => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: UttapenModelsResponseSchema.parse({
+        data: [
+          { id: 'uttapen/tuta', name: 'Uttapen Tuta 1.1', output_modalities: ['text'], context_length: 1000000 },
+          { id: 'openai/gpt-audio', kind: 'text', output_modalities: ['text', 'audio'] },
+          { id: 'openai/text-embedding-3-small', kind: 'text', output_modalities: ['embeddings'] },
+          { id: 'google/gemini-3-pro-image', kind: 'image', output_modalities: ['image', 'text'] },
+          { id: 'google/veo-3.1-fast', kind: 'video', output_modalities: ['video'] },
+          { id: 'openai/gpt-4o-mini-tts', kind: 'speech', output_modalities: ['speech'] },
+          { id: 'google/lyria-4', kind: 'music', output_modalities: ['text', 'audio'] },
+          { id: 42 }
+        ]
+      })
+    })
+
+    const { models, excludedModelIds } = await listModels(
+      makeProvider({
+        id: 'copied-provider',
+        presetProviderId: 'uttapen',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.uttapen.com/v1' } }
+      })
+    )
+
+    expect(models.map((m) => [m.apiModelId, m.endpointTypes, m.capabilities])).toEqual([
+      ['uttapen/tuta', [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS], []],
+      ['openai/gpt-audio', [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS], []],
+      ['openai/text-embedding-3-small', [ENDPOINT_TYPE.OPENAI_EMBEDDINGS], [MODEL_CAPABILITY.EMBEDDING]],
+      ['google/gemini-3-pro-image', [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION], [MODEL_CAPABILITY.IMAGE_GENERATION]],
+      ['google/veo-3.1-fast', [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION], [MODEL_CAPABILITY.VIDEO_GENERATION]],
+      ['openai/gpt-4o-mini-tts', [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH], [MODEL_CAPABILITY.AUDIO_GENERATION]]
+    ])
+    expect(models[0]).toMatchObject({ name: 'Uttapen Tuta 1.1', contextWindow: 1000000 })
+    expect(excludedModelIds).toEqual(['google/lyria-4'])
+    expect((aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }).url).toBe('https://api.uttapen.com/v1/models')
   })
 })
 

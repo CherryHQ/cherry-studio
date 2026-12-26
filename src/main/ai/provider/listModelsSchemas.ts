@@ -264,6 +264,28 @@ export const TokenDanceModelsResponseSchema = z.object({
   )
 })
 
+// === Uttapen (OpenAI-compatible with a declared kind per model) ===
+
+const UttapenModelSchema = OpenAIModelSchema.extend({
+  kind: z.string().nullish(),
+  output_modalities: z.array(z.string()).nullish(),
+  context_length: z.number().nullish()
+})
+
+export const UttapenModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = UttapenModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    )
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof UttapenModelSchema> => model !== undefined)
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
+
 // === Command Code (OpenAI-compatible with advertised endpoint routes) ===
 
 export const CommandCodeModelsResponseSchema = z.object({
