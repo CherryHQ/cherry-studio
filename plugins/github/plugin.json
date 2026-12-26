@@ -10,13 +10,7 @@
       "native": {
         "server": "./com.cherryai.studio/server/index.mjs"
       },
-      "hostAccess": [
-        "agent.context.provide",
-        "agent.conversation.embed",
-        "agent.sessions.create",
-        "agent.turns.submit",
-        "workspace.register"
-      ]
+      "hostAccess": ["agent.context.provide"]
     }
   }
 }
