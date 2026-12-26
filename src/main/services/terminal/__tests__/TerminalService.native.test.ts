@@ -10,6 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import { application } from '@application'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
+import * as commandResolver from '@main/utils/commandResolver'
 import * as shellEnv from '@main/utils/shellEnv'
 
 import type {
@@ -507,6 +508,15 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       context: { contextId: 'second', bindingId: 'binding-2' }
     })
     await expect.poll(() => stopRequests).toBe(1)
+  })
+
+  it('rejects an unavailable shell and releases workspace preparation', async () => {
+    using lookup = vi.spyOn(commandResolver, 'findExecutableInEnv')
+    lookup.mockResolvedValue(null)
+    const receipt = await service.createUserTerminal('missing', root, 'powershell', 'missing', 0, async () => {})
+    expect(receipt).toEqual({ kind: 'rejected', reason: 'shell_unavailable' })
+    expect(storage.listUnconfirmedUsage('missing')).toEqual([])
+    expect(service.hasActiveResources('missing')).toBe(false)
   })
 
   it('waits for admitted filesystem preparation before confirming conversation cleanup', async () => {

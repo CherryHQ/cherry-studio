@@ -405,7 +405,10 @@ export class TerminalService extends BaseService {
               ? requested
               : await findExecutableInEnv(requested, { env })
       if (!this.accepting || conversation.sealed) return { kind: 'rejected', reason: 'closing' }
-      if (!file) throw new Error('Terminal shell is unavailable')
+      if (!file) {
+        logger.warn('Terminal shell is unavailable', { conversationId, shell, requested })
+        return { kind: 'rejected', reason: 'shell_unavailable' }
+      }
       const name = path
         .basename(file)
         .replace(/\.exe$/i, '')

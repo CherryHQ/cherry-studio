@@ -7937,6 +7937,7 @@
   "terminal.error.frame_gap": "O ecrã do terminal mudou. A sincronizar novamente.",
   "terminal.error.input_queue": "A fila de entrada está cheia. Aguarde antes de escrever novamente.",
   "terminal.error.rejected": "Pedido do terminal rejeitado: {{reason}}",
+  "terminal.error.shell_unavailable": "Não foi encontrada nenhuma shell disponível para o terminal. Verifique a variável PATH do sistema ou a configuração da shell.",
   "terminal.error.start_unavailable": "O terminal local não está disponível. Tente novamente dentro de instantes.",
   "terminal.error.view_changed": "O controlo ou o tamanho do terminal mudou. Introduza o texto novamente.",
   "terminal.handover_to_human": "Passar para uma pessoa",

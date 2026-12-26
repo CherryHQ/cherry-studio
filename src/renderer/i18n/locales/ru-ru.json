@@ -8054,6 +8054,7 @@
   "terminal.error.frame_gap": "Экран терминала изменился. Повторная синхронизация.",
   "terminal.error.input_queue": "Очередь ввода заполнена. Подождите перед повторным вводом.",
   "terminal.error.rejected": "Запрос терминала отклонён: {{reason}}",
+  "terminal.error.shell_unavailable": "Не найдена доступная оболочка терминала. Проверьте системную переменную PATH или настройки оболочки.",
   "terminal.error.start_unavailable": "Локальный терминал недоступен. Повторите попытку чуть позже.",
   "terminal.error.view_changed": "Управление или размер терминала изменились. Повторите ввод.",
   "terminal.handover_to_human": "Передать человеку",

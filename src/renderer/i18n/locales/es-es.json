@@ -7937,6 +7937,7 @@
   "terminal.error.frame_gap": "La pantalla del terminal cambió. Resincronizando.",
   "terminal.error.input_queue": "La cola de entrada está llena. Espera antes de escribir de nuevo.",
   "terminal.error.rejected": "Solicitud del terminal rechazada: {{reason}}",
+  "terminal.error.shell_unavailable": "No se encontró ningún shell de terminal disponible. Comprueba la variable PATH del sistema o la configuración del shell.",
   "terminal.error.start_unavailable": "El terminal local no está disponible. Vuelve a intentarlo en unos momentos.",
   "terminal.error.view_changed": "El control o el tamaño del terminal cambió. Introduce el texto de nuevo.",
   "terminal.handover_to_human": "Ceder a una persona",

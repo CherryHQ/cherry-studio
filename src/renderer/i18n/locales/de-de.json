@@ -7936,6 +7936,7 @@
   "terminal.error.frame_gap": "Terminalanzeige geändert. Synchronisierung läuft.",
   "terminal.error.input_queue": "Die Eingabewarteschlange ist voll. Bitte kurz warten.",
   "terminal.error.rejected": "Terminalanfrage abgelehnt: {{reason}}",
+  "terminal.error.shell_unavailable": "Keine verfügbare Terminal-Shell gefunden. Überprüfen Sie die Systemvariable PATH oder die Shell-Konfiguration.",
   "terminal.error.start_unavailable": "Das lokale Terminal ist nicht verfügbar. Versuchen Sie es gleich noch einmal.",
   "terminal.error.view_changed": "Terminalsteuerung oder Größe geändert. Bitte erneut eingeben.",
   "terminal.handover_to_human": "An Mensch übergeben",

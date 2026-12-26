@@ -7942,6 +7942,7 @@
   "terminal.error.frame_gap": "Afișajul terminalului s-a schimbat. Se resincronizează.",
   "terminal.error.input_queue": "Coada de intrare este plină. Așteaptă înainte de a introduce din nou.",
   "terminal.error.rejected": "Cererea terminalului a fost respinsă: {{reason}}",
+  "terminal.error.shell_unavailable": "Nu s-a găsit niciun shell disponibil pentru terminal. Verificați variabila de sistem PATH sau configurația shell-ului.",
   "terminal.error.start_unavailable": "Terminalul local nu este disponibil. Încearcă din nou în câteva momente.",
   "terminal.error.view_changed": "Controlul sau dimensiunea terminalului s-a schimbat. Introdu textul din nou.",
   "terminal.handover_to_human": "Predă unui om",

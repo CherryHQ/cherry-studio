@@ -7942,6 +7942,7 @@
   "terminal.error.frame_gap": "Zobrazení terminálu se změnilo. Probíhá synchronizace.",
   "terminal.error.input_queue": "Fronta vstupu je plná. Před dalším psaním počkejte.",
   "terminal.error.rejected": "Požadavek terminálu zamítnut: {{reason}}",
+  "terminal.error.shell_unavailable": "Nebyl nalezen žádný dostupný shell terminálu. Zkontrolujte systémovou proměnnou PATH nebo konfiguraci shellu.",
   "terminal.error.start_unavailable": "Místní terminál není dostupný. Zkuste to za chvíli znovu.",
   "terminal.error.view_changed": "Ovládání nebo rozměry terminálu se změnily. Zadejte vstup znovu.",
   "terminal.handover_to_human": "Předat člověku",

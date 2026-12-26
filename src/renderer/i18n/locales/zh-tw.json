@@ -7936,6 +7936,7 @@
   "terminal.error.frame_gap": "終端機畫面已變更，正在重新同步。",
   "terminal.error.input_queue": "輸入佇列已滿，請稍後再輸入。",
   "terminal.error.rejected": "終端機請求遭拒：{{reason}}",
+  "terminal.error.shell_unavailable": "找不到可用的終端機 Shell，請檢查系統 PATH 或 Shell 設定。",
   "terminal.error.start_unavailable": "本機終端機暫時無法使用，請稍後再試。",
   "terminal.error.view_changed": "終端機控制權或尺寸已變更，請重新輸入。",
   "terminal.handover_to_human": "交給人類",

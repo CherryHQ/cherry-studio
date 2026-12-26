@@ -41,7 +41,46 @@ function toWindowsPathExt(extensions: string[]): string {
     .join(WINDOWS_PATH_DELIMITER)
 }
 
-function filterWindowsCommandCandidates(candidates: readonly string[], extensions: string[]): string[] {
+function readWindowsEnvValue(env: Record<string, string | undefined>, name: string): string | undefined {
+  const key = Object.keys(env).find((key) => key.toLowerCase() === name && env[key]?.trim())
+  return key ? env[key]?.trim() : undefined
+}
+
+function isPathWithinWindowsDirectory(targetPath: string, directory: string): boolean {
+  const relative = path.win32.relative(directory, targetPath)
+  return relative !== '..' && !relative.startsWith(`..${path.win32.sep}`) && !path.win32.isAbsolute(relative)
+}
+
+function resolveWindowsSystemRoot(env: Record<string, string | undefined>): string | null {
+  const raw =
+    readWindowsEnvValue(process.env, 'systemroot') ??
+    readWindowsEnvValue(process.env, 'windir') ??
+    readWindowsEnvValue(env, 'systemroot') ??
+    readWindowsEnvValue(env, 'windir') ??
+    'C:\\Windows'
+  if (!path.win32.isAbsolute(raw)) return null
+  const root = path.win32.resolve(raw).toLowerCase().replace(/\\$/, '')
+  return /^[a-z]:\\.+/.test(root) ? root : null
+}
+
+function isTrustedWindowsSystemExecutable(lowerPath: string, env: Record<string, string | undefined>): boolean {
+  const root = resolveWindowsSystemRoot(env)
+  if (!root) return false
+
+  // Windows also contains writable directories such as Temp. Only trust specific subtrees and direct files.
+  const relative = path.win32.relative(root, lowerPath)
+  if (relative && relative !== '..' && !path.win32.isAbsolute(relative) && !relative.includes(path.win32.sep))
+    return true
+  return ['system32', 'syswow64', 'sysnative'].some((name) =>
+    isPathWithinWindowsDirectory(lowerPath, path.win32.resolve(`${root}\\${name}`))
+  )
+}
+
+function filterWindowsCommandCandidates(
+  candidates: readonly string[],
+  extensions: string[],
+  env: Record<string, string | undefined>
+): string[] {
   const allowedExtensions = new Set(
     extensions.map((extension) => (extension.startsWith('.') ? extension : `.${extension}`).toLowerCase())
   )
@@ -56,13 +95,10 @@ function filterWindowsCommandCandidates(candidates: readonly string[], extension
       continue
     }
 
-    const relativeToCurrentDirectory = path.win32.relative(currentDirectory, lowerPath)
-    const isInCurrentDirectory =
-      relativeToCurrentDirectory === '' ||
-      (!relativeToCurrentDirectory.startsWith(`..${path.win32.sep}`) &&
-        relativeToCurrentDirectory !== '..' &&
-        !path.win32.isAbsolute(relativeToCurrentDirectory))
-    if (isInCurrentDirectory) {
+    if (
+      isPathWithinWindowsDirectory(lowerPath, currentDirectory) &&
+      !isTrustedWindowsSystemExecutable(lowerPath, env)
+    ) {
       logger.warn('Skipping potentially malicious executable in current directory', { path: resolvedPath })
       continue
     }
@@ -100,7 +136,7 @@ async function findWindowsCommandCandidates(
     if (candidates === undefined) {
       throw new Error(`Timed out resolving command '${command}' on Windows`)
     }
-    return filterWindowsCommandCandidates(candidates ?? [], extensions)
+    return filterWindowsCommandCandidates(candidates ?? [], extensions, env)
   } catch (error) {
     logger.warn(`Error checking command '${command}'`, { error, platform: 'windows' })
     throw error
@@ -122,7 +158,7 @@ function findWindowsCommandCandidatesSync(
       path: getPathFromEnvironment(env) ?? '',
       pathExt: toWindowsPathExt(extensions)
     })
-    return filterWindowsCommandCandidates(candidates ?? [], extensions)
+    return filterWindowsCommandCandidates(candidates ?? [], extensions, env)
   } catch (error) {
     logger.warn(`Error checking command '${command}'`, { error, platform: 'windows' })
     return []

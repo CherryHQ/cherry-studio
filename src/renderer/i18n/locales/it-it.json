@@ -7937,6 +7937,7 @@
   "terminal.error.frame_gap": "Schermata del terminale modificata. Sincronizzazione in corso.",
   "terminal.error.input_queue": "La coda di input è piena. Attendi prima di digitare di nuovo.",
   "terminal.error.rejected": "Richiesta del terminale rifiutata: {{reason}}",
+  "terminal.error.shell_unavailable": "Nessuna shell disponibile per il terminale. Controlla la variabile PATH di sistema o la configurazione della shell.",
   "terminal.error.start_unavailable": "Il terminale locale non è disponibile. Riprova tra poco.",
   "terminal.error.view_changed": "Il controllo o le dimensioni del terminale sono cambiati. Inserisci di nuovo il testo.",
   "terminal.handover_to_human": "Passa a una persona",

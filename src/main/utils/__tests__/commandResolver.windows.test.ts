@@ -31,8 +31,61 @@ describe('findCommandInShellEnv on Windows', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  const powershell = 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+
+  it.each([
+    ['C:\\Windows\\System32', 'C:\\Windows', powershell],
+    ['C:\\Windows', 'C:\\Windows', powershell],
+    ['C:\\Windows\\System32\\WindowsPowerShell\\v1.0', 'C:\\Windows', powershell],
+    ['C:\\Windows\\SysWOW64', 'C:\\Windows', powershell.replace('System32', 'SysWOW64')],
+    ['C:\\Windows', 'C:\\Windows', powershell.replace('System32', 'Sysnative')],
+    ['D:\\Windows', 'D:\\Windows\\', powershell.replace('C:', 'D:')]
+  ])('resolves system PowerShell from cwd %s under %s (%s)', async (cwd, root, expected) => {
+    vi.stubEnv('SystemRoot', root)
+    vi.spyOn(process, 'cwd').mockReturnValue(cwd)
+    vi.mocked(which).mockResolvedValue([expected] as never)
+    vi.mocked(which.sync).mockReturnValue([expected] as never)
+    const env = { Path: expected.slice(0, expected.lastIndexOf('\\')) }
+
+    await expect(findExecutableInEnv('powershell', { env })).resolves.toBe(expected)
+    await expect(findCommandInShellEnv('powershell', env)).resolves.toBe(expected)
+    expect(findExecutable('powershell', { env })).toBe(expected)
+    await expect(findAllCommandsInEnv('powershell', env)).resolves.toEqual([expected])
+  })
+
+  it('skips a workspace PowerShell even when it is the only match', async () => {
+    vi.spyOn(process, 'cwd').mockReturnValue('C:\\workspace')
+    const local = 'C:\\workspace\\powershell.exe'
+    const env = { Path: 'C:\\workspace;C:\\Windows\\System32\\WindowsPowerShell\\v1.0' }
+    vi.mocked(which).mockResolvedValue([local, powershell] as never)
+    await expect(findCommandInShellEnv('powershell', env)).resolves.toBe(powershell)
+    vi.mocked(which).mockResolvedValue([local] as never)
+    await expect(findCommandInShellEnv('powershell', env)).resolves.toBeNull()
+  })
+
+  it.each([
+    ['C:\\Windows\\Temp', 'C:\\Windows', 'C:\\Windows'],
+    ['C:\\Windows\\System32-copy', 'C:\\Windows', 'C:\\Windows'],
+    ['C:\\workspace', 'C:\\Windows', 'C:\\workspace'],
+    ['C:\\', 'C:\\', 'C:\\']
+  ])('blocks git in %s with process root %s and caller root %s', (cwd, root, callerRoot) => {
+    vi.stubEnv('SystemRoot', root)
+    vi.spyOn(process, 'cwd').mockReturnValue(cwd)
+    vi.mocked(which.sync).mockReturnValue([cwd + '\\git.exe'] as never)
+    expect(findExecutable('git', { env: { Path: cwd, SystemRoot: callerRoot } })).toBeNull()
+  })
+
+  it('allows direct Windows files but excludes writable subdirectories below the drive cwd', async () => {
+    vi.stubEnv('SystemRoot', 'C:\\Windows')
+    vi.spyOn(process, 'cwd').mockReturnValue('C:\\')
+    const explorer = 'C:\\Windows\\explorer.exe'
+    vi.mocked(which).mockResolvedValue(['C:\\Windows\\Temp\\explorer.exe', 'C:\\explorer.exe', explorer] as never)
+    await expect(findAllCommandsInEnv('explorer', { Path: 'C:\\Windows' })).resolves.toEqual([explorer])
   })
 
   it('resolves the npx.cmd launcher installed by Node.js', async () => {

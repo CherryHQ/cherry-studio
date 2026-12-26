@@ -7936,6 +7936,7 @@
   "terminal.error.frame_gap": "Terminal display changed. Resynchronizing.",
   "terminal.error.input_queue": "Input queue is full. Wait before typing again.",
   "terminal.error.rejected": "Terminal request rejected: {{reason}}",
+  "terminal.error.shell_unavailable": "No available terminal shell was found. Check your system PATH or shell configuration.",
   "terminal.error.start_unavailable": "The local terminal is unavailable. Try again in a moment.",
   "terminal.error.view_changed": "Terminal control or geometry changed. Enter the input again.",
   "terminal.handover_to_human": "Hand to human",

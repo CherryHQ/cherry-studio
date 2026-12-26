@@ -8054,6 +8054,7 @@
   "terminal.error.frame_gap": "Ekran terminala uległ zmianie. Ponowna synchronizacja.",
   "terminal.error.input_queue": "Kolejka wejścia jest pełna. Poczekaj przed kolejnym wpisaniem.",
   "terminal.error.rejected": "Żądanie terminala odrzucone: {{reason}}",
+  "terminal.error.shell_unavailable": "Nie znaleziono dostępnej powłoki terminala. Sprawdź zmienną systemową PATH lub konfigurację powłoki.",
   "terminal.error.start_unavailable": "Terminal lokalny jest niedostępny. Spróbuj ponownie za chwilę.",
   "terminal.error.view_changed": "Sterowanie lub rozmiar terminala uległy zmianie. Wpisz tekst ponownie.",
   "terminal.handover_to_human": "Oddaj człowiekowi",
