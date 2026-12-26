@@ -165,6 +165,8 @@ describe('chatDraftCache', () => {
       })
     ).toBe(true)
     expect(isSameChatDraftCache(base, { ...base, text: 'Friday draft' })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, tokens: [{ ...fileToken, textOffset: 5 }] })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, files: [{ ...file, fileTokenSourceId: 'source-2' }] })).toBe(false)
     expect(isSameChatDraftCache(base, { ...base, modelMultiSelectMode: true })).toBe(false)
     expect(isSameChatDraftCache(base, { ...base, knowledgeBaseIds: [] })).toBe(false)
   })

@@ -75,15 +75,13 @@ export function isSameChatDraftCache(left: ChatComposerDraftCache, right: ChatCo
   ) {
     return false
   }
+  if (left.tokens.some((token, index) => token.textOffset !== right.tokens[index]?.textOffset)) return false
   if (left.knowledgeBaseIds.some((id, index) => id !== right.knowledgeBaseIds[index])) return false
   if (left.mentionedModelIds.some((id, index) => id !== right.mentionedModelIds[index])) return false
   return left.files.every((file, index) => {
     const other = right.files[index]
     if (file === other) return true
-    if (file.fileTokenSourceId && other?.fileTokenSourceId) {
-      return file.fileTokenSourceId === other.fileTokenSourceId
-    }
-    return Boolean(file.id && other?.id && file.id === other.id)
+    return Boolean(other) && file.fileTokenSourceId === other.fileTokenSourceId
   })
 }
 
