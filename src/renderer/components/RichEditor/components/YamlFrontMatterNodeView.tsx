@@ -1,6 +1,6 @@
 import { type NodeViewProps, NodeViewWrapper } from '@tiptap/react'
 import { Calendar, Check, FileText, Hash, MoreHorizontal, Plus, Tag as TagIcon, Trash2, Type, X } from 'lucide-react'
-import React, { use, useCallback, useId, useMemo, useState } from 'react'
+import React, { use, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { type Document, isMap, parseDocument, stringify } from 'yaml'
@@ -27,6 +27,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
   const panelId = useId()
   const { t } = useTranslation()
   const [editingProperty, setEditingProperty] = useState<string | null>(null)
+  const initialInputValue = useRef('')
   const [newPropertyName, setNewPropertyName] = useState('')
   const [showAddProperty, setShowAddProperty] = useState(false)
   const [arrayInputValues, setArrayInputValues] = useState<Record<string, string>>({})
@@ -336,7 +337,15 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
       return (
         <Input
           defaultValue={String(property.value)}
+          onFocus={(e) => {
+            // A single-line input can lose line breaks or stringify a nested YAML value.
+            initialInputValue.current = e.currentTarget.value
+          }}
           onBlur={(e) => {
+            if (e.currentTarget.value === initialInputValue.current) {
+              setEditingProperty(null)
+              return
+            }
             let newValue: any = e.target.value
             if (property.type === 'number') {
               newValue = Number(newValue) || 0
