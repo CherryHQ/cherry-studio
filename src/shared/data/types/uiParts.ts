@@ -555,6 +555,125 @@ export function isBlankUserTurn(input: {
   return input.role === 'user' && input.status === 'success' && (input.parts?.length ?? 0) === 0
 }
 
+/** Whether a part is marked hidden via `providerMetadata.cherry.hidden`. */
+function isCherryHiddenPart(part: CherryMessagePart): boolean {
+  const meta = 'providerMetadata' in part ? part.providerMetadata : undefined
+  const cherry =
+    meta && typeof meta === 'object' && 'cherry' in meta
+      ? (meta as { cherry?: { hidden?: boolean } }).cherry
+      : undefined
+  return cherry?.hidden === true
+}
+
+/**
+ * Whether persisted parts contain any user-visible or actionable turn output.
+ * Blank text/reasoning, hidden metadata, transient retry parts, and non-manual
+ * compaction markers do not count as a completed answer. Reasoning counts as
+ * turn content here; {@link isReasoningWithoutAnswer} is the stricter #19314
+ * check for a reasoning panel with no answer behind it.
+ *
+ * Single owner for the empty-turn downgrade in `PersistenceListener` (moved
+ * here from `PersistenceBackend` so renderer/main share one classification).
+ */
+export function hasRenderableTurnContent(parts: readonly CherryMessagePart[] | undefined): boolean {
+  if (!parts || parts.length === 0) return false
+  for (const part of parts) {
+    if (isCherryHiddenPart(part)) continue
+    if (isStaticHiddenPart(part)) continue
+    switch (part.type) {
+      case 'text':
+      case 'reasoning':
+        if (part.text.trim().length > 0) return true
+        continue
+      case 'data-retry':
+        continue
+      case 'data-agent-plan':
+        if (!part.data.removed && Boolean(part.data.markdown?.content.trim())) return true
+        continue
+      case 'data-compaction-anchor':
+        if (part.data.phase === 'agent-session' && part.data.status === 'done' && part.data.trigger === 'manual') {
+          return true
+        }
+        continue
+      default:
+        return true
+    }
+  }
+  return false
+}
+
+/**
+ * Part types that never constitute a user-visible answer (#19314).
+ *
+ * - `step-start` / `source-*`: AI SDK step boundaries (`start-step` chunk →
+ *   `step-start` part) and source citations render as nothing.
+ * - Hidden `data-*` timeline/marker parts (see renderer `isHiddenPart` plus the
+ *   compaction anchor, conversation reset and session-fork markers).
+ * - `data-retry`: transient live status stripped before storage.
+ *
+ * Tool calls, files and visible data cards (error, translation, code, video,
+ * compact, etc.) are intentionally NOT in this set so agent tool-only turns
+ * keep their existing `done` contract.
+ */
+const NON_RENDERABLE_PART_TYPES: ReadonlySet<string> = new Set([
+  'step-start',
+  'source-url',
+  'source-document',
+  'data-citation',
+  'data-knowledge-scope',
+  'data-clear',
+  'data-agent-task-event',
+  'data-compaction-anchor',
+  'data-conversation-reset',
+  'data-agent-session-fork',
+  'data-retry'
+])
+
+function isNonRenderablePartType(type: string): boolean {
+  if (NON_RENDERABLE_PART_TYPES.has(type)) return true
+  // Future AI SDK source parts (`source-*`) are citations, never an answer.
+  return type.startsWith('source-')
+}
+
+/**
+ * Whether terminal assistant parts carry a user-visible answer (#19314).
+ *
+ * Single owner for the persistence empty-turn downgrade and the renderer
+ * retry eligibility so legacy reasoning-only `success` rows use one rule
+ * everywhere. Text counts only when non-empty after trimming. Reasoning
+ * alone never counts; tool calls, files and visible data cards count as
+ * progress so agent tool-only turns are not mistaken for the blank failure.
+ */
+export function hasRenderableAnswer(parts: readonly CherryMessagePart[] | undefined): boolean {
+  if (!parts) return false
+  return parts.some((part) => {
+    if (isCherryHiddenPart(part)) return false
+    if (part.type === 'text') return (part.text ?? '').trim().length > 0
+    if (part.type === 'reasoning') return false
+    if (part.type === 'data-agent-plan') {
+      return !part.data.removed && Boolean(part.data.markdown?.content.trim())
+    }
+    // Defer to the static hidden classification so hidden markers added
+    // there (e.g. `data-scheduled-run-report`) can never masquerade as an
+    // answer here; `data-retry` below is the one transient exception.
+    if (isStaticHiddenPart(part)) return false
+    if (isNonRenderablePartType(part.type)) return false
+    return true
+  })
+}
+
+/**
+ * Whether terminal parts hold reasoning content but no answer — the silent
+ * blank state from #19314 (reasoning finished, final answer missing).
+ */
+export function isReasoningWithoutAnswer(parts: readonly CherryMessagePart[] | undefined): boolean {
+  if (!parts || parts.length === 0) return false
+  const hasReasoning = parts.some(
+    (part) => part.type === 'reasoning' && !isCherryHiddenPart(part) && (part.text ?? '').trim().length > 0
+  )
+  return hasReasoning && !hasRenderableAnswer(parts)
+}
+
 /** Replace the aggregate knowledge scope part while preserving every content part. */
 export function withKnowledgeScopePart(parts: CherryMessagePart[], baseIds: readonly string[]): CherryMessagePart[] {
   const contentParts = parts.filter((part) => part.type !== KNOWLEDGE_SCOPE_PART_TYPE)

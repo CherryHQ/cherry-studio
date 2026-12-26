@@ -14,7 +14,9 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import {
   type AgentTaskEventPartData,
   type CherryReasoningMeta,
-  isStaticHiddenPart,
+  hasRenderableAnswer as hasSharedRenderableAnswer,
+  hasRenderableTurnContent as hasSharedRenderableTurnContent,
+  isReasoningWithoutAnswer as isSharedReasoningWithoutAnswer,
   readCherryMeta,
   withCherryMeta
 } from '@shared/data/types/uiParts'
@@ -106,6 +108,26 @@ export function finalizeInterruptedParts(
 }
 
 /**
+ * Whether a terminal message holds reasoning content but no answer — the
+ * silent blank state from #19314 (reasoning finished, final answer missing).
+ * Delegates to the shared owner (`@shared/data/types/uiParts`), which also
+ * owns `hasRenderableTurnContent` below; `PersistenceListener` treats this as
+ * an empty turn and downgrades it with the shared `turn.no_content` sentinel.
+ */
+export function isReasoningWithoutAnswer(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return isSharedReasoningWithoutAnswer(parts)
+}
+
+/**
+ * Whether terminal parts carry a user-visible answer (stricter than
+ * {@link hasRenderableTurnContent}: reasoning alone does not count).
+ * Delegates to the shared owner in `@shared/data/types/uiParts`.
+ */
+export function hasRenderableAnswer(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return hasSharedRenderableAnswer(parts)
+}
+
+/**
  * Drop parts that carry no renderable content — empty/whitespace-only `text`
  * and `reasoning` parts. The AI SDK accumulator can leave these behind at step
  * boundaries (e.g. a final text step that produced no output); persisting them
@@ -142,38 +164,13 @@ export function dropEmptyContentParts(parts: CherryMessagePart[]): CherryMessage
 /**
  * Whether persisted parts contain any user-visible or actionable turn output.
  * Blank text/reasoning, hidden metadata, transient retry parts, and non-manual
- * compaction markers do not count as a completed answer.
+ * compaction markers do not count as a completed answer. Reasoning counts as
+ * turn content here; {@link isReasoningWithoutAnswer} is the stricter #19314
+ * check for a reasoning panel with no answer behind it. Shared owner lives in
+ * `@shared/data/types/uiParts`.
  */
 export function hasRenderableTurnContent(parts: readonly CherryMessagePart[] | undefined): boolean {
-  if (!parts || parts.length === 0) return false
-  for (const part of parts) {
-    const meta = 'providerMetadata' in part ? part.providerMetadata : undefined
-    const cherry =
-      meta && typeof meta === 'object' && 'cherry' in meta
-        ? (meta as { cherry?: { hidden?: boolean } }).cherry
-        : undefined
-    if (cherry?.hidden === true) continue
-    if (isStaticHiddenPart(part)) continue
-    switch (part.type) {
-      case 'text':
-      case 'reasoning':
-        if (part.text.trim().length > 0) return true
-        continue
-      case 'data-retry':
-        continue
-      case 'data-agent-plan':
-        if (!part.data.removed && Boolean(part.data.markdown?.content.trim())) return true
-        continue
-      case 'data-compaction-anchor':
-        if (part.data.phase === 'agent-session' && part.data.status === 'done' && part.data.trigger === 'manual') {
-          return true
-        }
-        continue
-      default:
-        return true
-    }
-  }
-  return false
+  return hasSharedRenderableTurnContent(parts)
 }
 
 export interface PersistAssistantInput {

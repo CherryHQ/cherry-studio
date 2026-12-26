@@ -2661,6 +2661,11 @@ export class AiStreamManager extends BaseService {
       error.executionFailure = toExecutionFailure(error, modelId, 'host')
       await this.onExecutionError(topicId, modelId, error, exec)
     } else {
+      // #19314: a clean stream end with reasoning but no final answer must not
+      // persist as a silent blank `success`. The single empty-turn owner is
+      // `PersistenceListener.onDone` (reasoning-only included, `turn.no_content`
+      // sentinel); `dispatchToListeners` propagates its downgrade as `error`
+      // to later listeners, so no separate manager guard is needed here.
       await this.onExecutionDone(topicId, modelId, exec)
     }
   }
