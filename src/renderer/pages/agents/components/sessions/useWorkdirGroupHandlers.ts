@@ -37,7 +37,7 @@ export function useWorkdirGroupHandlers({
   const [editingWorkspaceGroup, setEditingWorkspaceGroup] = useState<{
     workspaceId: string
     name: string
-    icon: string | null
+    groupId: string
     path: string
   } | null>(null)
   const { trigger: updateWorkspace, isLoading: isUpdatingWorkspace } = useMutation(
@@ -77,7 +77,7 @@ export function useWorkdirGroupHandlers({
       setEditingWorkspaceGroup({
         workspaceId,
         name: workdirDisplay.labelByGroupId.get(group.id) ?? group.label,
-        icon: workdirDisplay.iconByGroupId.get(group.id) ?? null,
+        groupId: group.id,
         path: workdirDisplay.pathByGroupId.get(group.id) ?? ''
       })
     },
@@ -95,7 +95,7 @@ export function useWorkdirGroupHandlers({
         if (!trimmedName) return false
         if (trimmedName !== target.name.trim()) body.name = trimmedName
       }
-      if (patch.icon !== undefined && patch.icon !== target.icon) {
+      if (patch.icon !== undefined) {
         body.icon = patch.icon
       }
 

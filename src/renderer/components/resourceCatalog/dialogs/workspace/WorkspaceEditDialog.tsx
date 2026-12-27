@@ -25,6 +25,7 @@ import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/Worksp
 import { ipcApi } from '@renderer/ipc'
 import { uiPluginRegistry, useUiPluginRegistrySnapshot } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { isWorkspaceIconReselection, workspaceIconService } from '@renderer/services/WorkspaceIconService'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
 import { parseWorkspaceIcon, type UpdateAgentWorkspaceDto } from '@shared/data/api/schemas/agentWorkspaces'
@@ -72,7 +73,9 @@ export function WorkspaceEditDialog({
   }, [])
   const inputId = useId()
   const [name, setName] = useState(initialName)
-  const [icon, setIcon] = useState<string | null>(() => normalizeWorkspaceIcon(initialIcon))
+  // Until edited locally, follow the latest icon saved by any window. Null means automatic.
+  const [editedIcon, setIcon] = useState<string | null>()
+  const [previewPending, setPreviewPending] = useState(false)
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [copiedPath, setCopiedPath] = useState(false)
@@ -88,15 +91,9 @@ export function WorkspaceEditDialog({
     setHasAttemptedSubmit(false)
     setIsSubmitting(false)
 
-    if (!open) {
-      setName('')
-      setIcon(null)
-      return
-    }
-
-    setName(initialName)
-    setIcon(normalizeWorkspaceIcon(initialIcon))
-  }, [initialIcon, initialName, open])
+    setName(open ? initialName : '')
+    setIcon(undefined)
+  }, [initialName, open, workspaceId])
 
   useEffect(() => {
     return () => {
@@ -107,12 +104,13 @@ export function WorkspaceEditDialog({
   const normalizedInitialName = initialName.trim()
   const normalizedInitialIcon = normalizeWorkspaceIcon(initialIcon)
   const trimmedName = name.trim()
-  const normalizedIcon = normalizeWorkspaceIcon(icon)
+  const normalizedIcon = editedIcon === undefined ? normalizedInitialIcon : normalizeWorkspaceIcon(editedIcon)
   const trimmedPath = workspacePath.trim()
 
   const nameChanged = trimmedName !== normalizedInitialName
   const iconChanged = normalizedIcon !== normalizedInitialIcon
-  const isDirty = nameChanged || iconChanged || pendingSaves.length > 0
+  const reselectedImage = !!workspaceId && isWorkspaceIconReselection(editedIcon, normalizedInitialIcon)
+  const isDirty = nameChanged || iconChanged || reselectedImage || pendingSaves.length > 0
   const fieldError = hasAttemptedSubmit && !trimmedName ? t('common.required_field') : undefined
 
   const copyPathLabel = t('agent.session.copy.workspace_path')
@@ -124,7 +122,7 @@ export function WorkspaceEditDialog({
   }
 
   const submitChanges = async () => {
-    if (isSubmitting) return
+    if (isSubmitting || previewPending) return
     setHasAttemptedSubmit(true)
 
     if (!trimmedName || !isDirty) return
@@ -139,6 +137,7 @@ export function WorkspaceEditDialog({
       for (const save of pendingSaves) {
         if (!(await save())) return
       }
+      if (reselectedImage && workspaceId) workspaceIconService.invalidate(workspaceId)
       onOpenChange(false)
     } finally {
       setIsSubmitting(false)
@@ -216,6 +215,11 @@ export function WorkspaceEditDialog({
             </Label>
             <div className="flex items-center gap-2">
               <WorkspaceIconPicker
+                key={open ? (workspaceId ?? trimmedPath) : undefined}
+                previewPending={previewPending}
+                onPreviewPendingChange={setPreviewPending}
+                workspaceId={open ? workspaceId : undefined}
+                workspacePath={trimmedPath}
                 value={normalizedIcon}
                 onChange={setIcon}
                 disabled={isSubmitting}
@@ -303,7 +307,7 @@ export function WorkspaceEditDialog({
             </Button>
             <Button
               type="submit"
-              disabled={!trimmedName || !isDirty || isSubmitting}
+              disabled={!trimmedName || !isDirty || isSubmitting || previewPending}
               loading={isSubmitting}
               variant="emphasis">
               {t('common.save')}

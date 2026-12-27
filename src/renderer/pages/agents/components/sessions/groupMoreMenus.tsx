@@ -129,7 +129,7 @@ export function WorkdirGroupMoreMenu({
   const binding = useActionMenu(workdirGroupMenu(actionContext))
 
   return (
-    <CommandPopupMenu {...binding} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom" deferActionsUntilClosed>
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}

@@ -1906,7 +1906,14 @@ const Sessions = ({
         if (group.id === SESSION_NO_WORKDIR_GROUP_ID || group.id === SESSION_NO_PROJECT_GROUP_ID) return null
         // Open vs closed is the group's state, not a hover affordance — swapping it under the pointer
         // said "expanded" about a collapsed folder. The chevron is what answers "can I open this".
-        return <WorkspaceIcon icon={workdirDisplay.iconByGroupId.get(group.id)} open={!context.collapsed} size={16} />
+        return (
+          <WorkspaceIcon
+            workspaceId={workdirDisplay.workspaceIdByGroupId.get(group.id)}
+            icon={workdirDisplay.iconByGroupId.get(group.id)}
+            open={!context.collapsed}
+            size={16}
+          />
+        )
       }
 
       if (displayMode !== 'agent') return undefined
@@ -1916,7 +1923,7 @@ const Sessions = ({
       const agent = agentId ? agentById.get(agentId) : undefined
       return renderAgentEntityIcon(assistantIconType, agent, defaultModelId)
     },
-    [agentById, assistantIconType, defaultModelId, displayMode, workdirDisplay.iconByGroupId]
+    [agentById, assistantIconType, defaultModelId, displayMode, workdirDisplay]
   )
   // Which headers name a task's owner (an agent, a folder) and which merely gather rows. Declared by
   // id rather than inferred from "does this header happen to have buttons": a group that is still
@@ -2287,7 +2294,9 @@ const Sessions = ({
       <WorkspaceEditDialog
         open={!!editingWorkspaceGroup}
         initialName={editingWorkspaceGroup?.name ?? ''}
-        initialIcon={editingWorkspaceGroup?.icon ?? null}
+        initialIcon={
+          editingWorkspaceGroup ? (workdirDisplay.iconByGroupId.get(editingWorkspaceGroup.groupId) ?? null) : null
+        }
         workspaceId={editingWorkspaceGroup?.workspaceId}
         workspacePath={editingWorkspaceGroup?.path ?? ''}
         onSubmit={handleUpdateWorkdirGroup}

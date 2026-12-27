@@ -11,6 +11,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import type { WorkspaceIconQuery, WorkspaceIconSnapshot } from '@shared/ipc/schemas/workspaceIcon'
 
 const {
   closeConversationTabsMock,
@@ -119,7 +120,9 @@ vi.mock('react-i18next', async (importOriginal) => {
             String(options?.max ?? '')
           ),
           'agent.workspace.create.icon_aria': 'Choose project icon',
-          'agent.workspace.create.icon_reset': 'Reset to default folder icon',
+          'agent.workspace.icon.automatic': 'Automatically detect the project icon',
+          'agent.workspace.icon.files': 'Project files',
+          'agent.workspace.icon.folder': 'Folder',
           'agent.workspace.create.icon_tab_emoji': 'Emoji',
           'agent.workspace.create.icon_tab_icons': 'Icons',
           'agent.workspace.create.local_folder_placeholder': 'Select a folder on this computer',
@@ -191,6 +194,10 @@ const WORKSPACES = [
     updatedAt: '2026-01-02T00:00:00.000Z'
   }
 ]
+
+function missingIcon({ workspaceId }: WorkspaceIconQuery): WorkspaceIconSnapshot {
+  return { workspaceId, status: 'missing', revision: 0 }
+}
 
 const CREATED_WORKSPACE = {
   id: 'workspace-created',
@@ -343,6 +350,13 @@ beforeEach(() => {
   updateWorkspaceMock.mockResolvedValue({ ...CREATED_WORKSPACE })
   deleteWorkspaceMock.mockResolvedValue({ deletedIds: ['session-alpha-recent', 'session-alpha-older'] })
   ipcRequestMock.mockImplementation((route, input) => {
+    if (route === 'ai.agent.workspace.icon.query') return Promise.resolve(input.items.map(missingIcon))
+    if (route === 'ai.agent.workspace.icon.forget') return Promise.resolve()
+    if (route === 'ai.agent.workspace.select_folder')
+      return selectFolderMock().then((path: string | null) =>
+        path ? { path, selectionId: 'a803aa62-1f46-4cf2-9390-266f31336cd3' } : null
+      )
+    if (route === 'ai.agent.workspace.icon.preview') return Promise.resolve({ status: 'missing' })
     if (route === 'file.select_folder') return selectFolderMock(input)
     if (route === 'ai.agent.workspace.register') return createWorkspaceMock(input)
     if (route === 'ai.agent.workspace.get_create_defaults') return getCreateDefaultsMock(input)
@@ -456,7 +470,7 @@ describe('WorkspaceSelector', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Select folder' }))
-    await waitFor(() => expect(selectFolderMock).toHaveBeenCalledWith({ canCreateDirectory: true }))
+    expect(selectFolderMock).toHaveBeenCalledOnce()
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -546,6 +560,7 @@ describe('WorkspaceSelector', () => {
     await user.type(nameInput, 'My Rocket Project')
 
     await user.click(screen.getByRole('button', { name: 'Choose project icon' }))
+    await user.click(await screen.findByRole('tab', { name: 'Icons' }))
     await user.click(await screen.findByRole('radio', { name: 'rocket' }))
 
     await user.click(screen.getByRole('button', { name: 'Create project' }))
@@ -758,6 +773,7 @@ describe('WorkspaceSelector', () => {
 
       // Manually pick a lucide icon; a subsequent suggestedIcon must not overwrite it.
       await user.click(iconTrigger)
+      await user.click(await screen.findByRole('tab', { name: 'Icons' }))
       await user.click(await screen.findByRole('radio', { name: 'rocket' }))
       await user.click(screen.getByRole('button', { name: 'Load second avatar' }))
       expect(iconTrigger.querySelector('img')).toBeNull()
@@ -1124,7 +1140,7 @@ describe('WorkspaceSelector', () => {
     }
   })
 
-  it('preserves existing workspace icons on auto-suggestion, PATCHes explicit folder resets, disables Cancel during registration, keeps POSIX backslashes, and supports radiogroup arrows', async () => {
+  it('preserves an existing icon unless Automatic is chosen and keeps POSIX folder names during registration', async () => {
     const user = userEvent.setup()
 
     const AvatarReuseSource = ({ onDraftChange }: AgentWorkspaceSourceProps) => (
@@ -1181,7 +1197,7 @@ describe('WorkspaceSelector', () => {
       expect(updateWorkspaceMock).not.toHaveBeenCalled()
       expect(invalidateCacheMock).toHaveBeenCalledWith('/agent-sessions/*')
 
-      // 2. Explicit reset to default folder icon PATCHes `{ icon: null }`.
+      // 2. Only choosing Automatic clears the saved icon, even if a plugin suggests an avatar.
       createWorkspaceMock.mockResolvedValueOnce({
         ...CREATED_WORKSPACE,
         id: 'ws-reset-icon',
@@ -1200,20 +1216,9 @@ describe('WorkspaceSelector', () => {
       await user.click(await screen.findByRole('tab', { name: /avatar-reuse/ }))
       await user.click(screen.getByRole('button', { name: 'Select existing repo' }))
 
-      // Test composite keyboard navigation in WorkspaceIconPicker radiogroup then reset via folder radio.
       await user.click(screen.getByRole('button', { name: 'Choose project icon' }))
-      const rocketRadio = await screen.findByRole('radio', { name: 'rocket' })
-      const folderRadio = screen.getByRole('radio', { name: 'folder' })
-      expect(folderRadio).toHaveAttribute('tabindex', '0')
-      expect(rocketRadio).toHaveAttribute('tabindex', '-1')
-      folderRadio.focus()
-      fireEvent.keyDown(folderRadio, { key: 'ArrowRight' })
-      const codeRadio = screen.getByRole('radio', { name: 'code' })
-      expect(codeRadio).toHaveAttribute('aria-checked', 'true')
-      expect(codeRadio).toHaveAttribute('tabindex', '0')
-      expect(document.activeElement).toBe(codeRadio)
-
-      await user.click(folderRadio)
+      await user.click(await screen.findByRole('tab', { name: 'Project files' }))
+      await user.click(await screen.findByRole('switch', { name: 'Automatically detect the project icon' }))
       await user.click(screen.getByRole('button', { name: 'Create project' }))
 
       await waitFor(() =>
@@ -1236,9 +1241,7 @@ describe('WorkspaceSelector', () => {
       openPopover()
       await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
       await user.click(await screen.findByRole('button', { name: 'Select folder' }))
-      // Folder selection resolves async (`file.select_folder` → local path →
-      // suggested-name sync effect), so the name input updates after the click
-      // settles; asserting synchronously races that update.
+      // The folder selection and suggested-name update settle asynchronously.
       await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo'), {
         timeout: 10_000
       })
@@ -1331,7 +1334,6 @@ describe('WorkspaceSelector', () => {
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.create_empty', {
         parentDir: '/Users/jd/.cherrystudio/projects',
         name: 'hello-world',
-        icon: null,
         initGit: true
       })
     )
@@ -1347,6 +1349,10 @@ describe('WorkspaceSelector', () => {
     selectFolderMock.mockResolvedValueOnce('/Users/jd/custom-root')
     await user.click(screen.getByRole('button', { name: 'Select folder' }))
     await waitFor(() => expect(screen.getByText('/Users/jd/custom-root')).toBeInTheDocument())
+    expect(ipcRequestMock).toHaveBeenCalledWith('file.select_folder', {
+      canCreateDirectory: true,
+      defaultPath: '/Users/jd/.cherrystudio/projects'
+    })
 
     await user.click(screen.getByRole('switch', { name: 'Initialize Git repository' }))
     expect(screen.getByRole('switch', { name: 'Initialize Git repository' })).not.toBeChecked()
@@ -1358,7 +1364,6 @@ describe('WorkspaceSelector', () => {
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.create_empty', {
         parentDir: '/Users/jd/custom-root',
         name: 'plain-folder',
-        icon: null,
         initGit: false
       })
     )

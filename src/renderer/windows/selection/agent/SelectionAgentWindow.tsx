@@ -15,9 +15,10 @@ import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import { ipcApi } from '@renderer/ipc'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { formatErrorMessage } from '@renderer/utils/error'
-import { expandSelectionPrompt, parseSelectionActions } from '@renderer/utils/selectionAction'
+import { expandSelectionPrompt } from '@renderer/utils/selectionAction'
 import { cn } from '@renderer/utils/style'
 import { type AgentSelectionAction, isAgentSelectionAction, type SelectionActionSession } from '@shared/types/selection'
+import { resolveAgentSelectionAction } from '@shared/utils/selectionAction'
 
 import { SelectionAgentComposeBar } from './components/SelectionAgentComposeBar'
 import { SelectionAgentConversation } from './components/SelectionAgentConversation'
@@ -69,10 +70,10 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
   const selectedText = action.selectedText ?? ''
   const actionName = action.isBuiltIn ? t(action.name) : action.name
   // The binding is changed in the selection settings while this window stays open, so follow it there.
-  const target = useMemo(() => {
-    const current = parseSelectionActions(actionItems ?? []).find((item) => item.id === action.id)
-    return getSelectionAgentTarget(current && isAgentSelectionAction(current) ? current : action)
-  }, [action, actionItems])
+  const target = useMemo(
+    () => getSelectionAgentTarget(resolveAgentSelectionAction(action, actionItems ?? [])),
+    [action, actionItems]
+  )
   const { agent: boundAgent } = useAgent(action.isBuiltIn ? null : target.agentId)
   const agentName = boundAgent?.name ?? actionName
 

@@ -87,7 +87,11 @@ export const SelectionWorkspacePicker: FC<SelectionWorkspacePickerProps> = ({ va
       align="start"
       trigger={
         <Button type="button" variant="outline" className="w-full justify-start">
-          {workspaceId === null ? <CircleSlash /> : <WorkspaceIcon icon={selectedWorkspace?.icon} size={16} />}
+          {workspaceId === null ? (
+            <CircleSlash />
+          ) : (
+            <WorkspaceIcon workspaceId={selectedWorkspace?.id} icon={selectedWorkspace?.icon} size={16} />
+          )}
           <span className="min-w-0 flex-1 truncate text-left">{label}</span>
           <ChevronDown />
         </Button>

@@ -15,6 +15,7 @@ import {
   type UpdateAgentWorkspaceDto
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { workspaceRegistrationEdits } from '@shared/utils/workspaceRegistrationEdits'
 
 import {
   classifyWorkspaceCreationError,
@@ -113,6 +114,22 @@ interface TaskRecord {
   controller: AbortController | null
   dismissTimer: ReturnType<typeof setTimeout> | null
   runToken: number
+}
+
+/** Only an omitted edit lets the plugin suggest an icon. An explicit null always restores automatic mode. */
+export function resolveWorkspaceCreationIcon(
+  editedIcon: string | null | undefined,
+  draftIcon?: string | null,
+  preparedIcon?: string
+): string | null {
+  if (editedIcon !== undefined) return editedIcon
+  for (const suggestion of [preparedIcon, draftIcon]) {
+    if (!suggestion) continue
+    // Only an explicit choice may pin a local file. Suggestions cannot turn off discovery this way.
+    const parsed = parseWorkspaceIcon(suggestion)
+    if (parsed && parsed.kind !== 'project') return suggestion.trim()
+  }
+  return null
 }
 
 function normalizeTargetPathKey(targetPath: string | undefined): string | null {
@@ -440,10 +457,8 @@ export class WorkspaceCreationTaskService {
       const isRunInvalidated = () => this.records.get(record.view.id)?.runToken !== runToken
       const parsedPath = AbsoluteFilePathSchema.parse(prepared.path)
       const finalName = record.input.trimmedName || prepared.suggestedName?.trim() || getPathBasename(parsedPath)
-      const trimmedPreparedIcon = prepared.suggestedIcon?.trim()
-      const validPreparedIcon =
-        trimmedPreparedIcon && parseWorkspaceIcon(trimmedPreparedIcon) ? trimmedPreparedIcon : null
-      const finalIcon = record.input.isIconManuallyEdited ? record.input.icon : (validPreparedIcon ?? record.input.icon)
+      const editedIcon = record.input.isIconManuallyEdited ? record.input.icon : undefined
+      const finalIcon = resolveWorkspaceCreationIcon(editedIcon, record.input.icon, prepared.suggestedIcon)
 
       let workspace = await this.registerWorkspace({
         path: parsedPath,
@@ -453,17 +468,11 @@ export class WorkspaceCreationTaskService {
 
       if (isRunInvalidated()) return
 
-      const patch: UpdateAgentWorkspaceDto = {}
-      if (
-        record.input.isNameManuallyEdited &&
-        record.input.trimmedName &&
-        record.input.trimmedName !== workspace.name
-      ) {
-        patch.name = record.input.trimmedName
-      }
-      if (record.input.isIconManuallyEdited && (finalIcon ?? null) !== (workspace.icon ?? null)) {
-        patch.icon = finalIcon ?? null
-      }
+      const patch = workspaceRegistrationEdits(
+        workspace,
+        record.input.isNameManuallyEdited ? record.input.trimmedName : undefined,
+        editedIcon
+      )
       if (Object.keys(patch).length > 0) {
         workspace = await this.patchWorkspace(workspace.id, patch)
       }
@@ -492,7 +501,7 @@ export class WorkspaceCreationTaskService {
       record.view = {
         ...record.view,
         name: workspace.name,
-        icon: workspace.icon ?? finalIcon,
+        icon: workspace.icon ?? null,
         status: 'succeeded',
         phase: 'done',
         percent: 100,

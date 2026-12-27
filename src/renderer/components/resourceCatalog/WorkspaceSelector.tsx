@@ -34,7 +34,7 @@ import {
   workspaceCreationTaskService,
   type WorkspaceCreationTaskView
 } from '@renderer/services/WorkspaceCreationTaskService'
-import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 
 const DEFAULT_MIN_LIST_HEIGHT = 144
 const loadWorkspaceCreateDialog = () =>
@@ -342,7 +342,15 @@ export function WorkspaceSelector({
         <ModelSelectorRow
           selected={selected}
           showSelectedIndicator={selected}
-          leading={<WorkspaceIcon icon={workspace.icon} size={16} className="text-muted-foreground" />}
+          leading={
+            <WorkspaceIcon
+              workspaceId={workspace.type === AGENT_WORKSPACE_TYPE.USER ? workspace.id : undefined}
+              icon={workspace.icon}
+              current={selected}
+              size={16}
+              className="text-muted-foreground"
+            />
+          }
           actions={
             <ModelSelectorRowActionButton
               disabled={disabled}
