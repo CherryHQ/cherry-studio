@@ -46,6 +46,7 @@ export interface AppliedModelPurposeFields {
 export interface ApplyModelPurposeOptions {
   chatEndpointType?: ModelChatEndpointType
   previousPurpose?: ModelPurpose
+  explicitVision?: boolean
 }
 
 type ModelDrawerProvider = Pick<Provider, 'id' | 'presetProviderId'>
@@ -157,6 +158,8 @@ export function applyModelPurpose(
 
   const endpointTypes = [...IMAGE_ENDPOINTS[purpose]]
   if (endpointTypes.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)) {
+    // Editing always needs image input. Record Vision separately so it survives reopening the drawer.
+    if (options.explicitVision) capabilities = addUnique(capabilities, MODEL_CAPABILITY.IMAGE_RECOGNITION)
     inputModalities = addUnique(inputModalities, MODALITY.IMAGE)
   }
 

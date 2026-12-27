@@ -610,6 +610,45 @@ describe('Model drawers', () => {
     expect(screen.getByRole('button', { name: 'models.type.vision' })).toHaveAttribute('aria-pressed', String(vision))
   })
 
+  it('saves explicit Vision when adding an image editor and honors the latest choice when switching purposes', async () => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'custom-provider',
+        name: 'Custom Provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+      }
+    })
+    const props = { providerId: 'custom-provider', open: true, onClose: vi.fn() }
+    const view = render(<AddModelDrawer {...props} prefill={null} />)
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_edit\.label/ }))
+    await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'editor')
+    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    const vision = () => screen.getByRole('button', { name: 'models.type.vision' })
+    await user.click(vision())
+    await user.click(screen.getByRole('button', { name: /settings\.models\.add\.add_model/i }))
+    await waitFor(() => expect(createModelMock).toHaveBeenCalled())
+    const saved = createModelMock.mock.lastCall?.[0]
+    expect(saved.capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    view.unmount()
+
+    render(<EditModelDrawer {...props} model={{ ...saved, id: 'custom-provider::editor' }} />)
+    expect(vision()).toHaveAttribute('aria-pressed', 'true')
+    await user.click(vision())
+    expect(updateModelMock.mock.lastCall?.[2].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).toContain(MODALITY.IMAGE)
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_generation_and_edit\.label/ }))
+    await user.click(screen.getByRole('radio', { name: /purpose\.chat\.label/ }))
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).not.toContain(MODALITY.IMAGE)
+    expect(vision()).toHaveAttribute('aria-pressed', 'false')
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_edit\.label/ }))
+    await user.click(vision())
+    expect(updateModelMock.mock.lastCall?.[2].capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_generation\.label/ }))
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).toContain(MODALITY.IMAGE)
+  })
+
   it.each([false, true])('drops edit-only image input on autosave (recognition enabled: %s)', async (recognition) => {
     const user = userEvent.setup()
     useProviderMock.mockReturnValue({
