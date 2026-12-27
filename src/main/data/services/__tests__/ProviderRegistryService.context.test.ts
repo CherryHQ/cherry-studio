@@ -4,6 +4,8 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { modelHandlers } from '@data/api/handlers/models'
+import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
@@ -193,7 +195,7 @@ describe('ProviderRegistryService explicit provider context', () => {
     }
   })
 
-  it('resolves every live NVIDIA model to a preset and lists exactly the served chat models', () => {
+  it('resolves every live NVIDIA model to a preset and lists exactly the served models', async () => {
     const context = {
       id: 'nvidia',
       presetProviderId: 'nvidia',
@@ -230,6 +232,14 @@ describe('ProviderRegistryService explicit provider context', () => {
     expect(cosmos.merged).toMatchObject({ name: 'Cosmos Reason2 8B', contextWindow: 256000 })
     expect(cosmos.merged.capabilities).toContain('reasoning')
     expect(isVisionModel(cosmos.merged)).toBe(true)
+    // The chat transport cannot deliver video parts to this host, so neither
+    // Cosmos nor the (video-only) synthetic-video detector may advertise
+    // video input on the NVIDIA provider.
+    expect(isVideoModel(cosmos.merged)).toBe(false)
+    expect(cosmos.merged.inputModalities).toEqual(['text', 'image'])
+    const detector = resolveServed('nvidia/ai-synthetic-video-detector')
+    expect(isVideoModel(detector.merged)).toBe(false)
+    expect(detector.merged.inputModalities).toEqual(['text'])
 
     // The hosted endpoint is free; $0 override pricing must not leak the base
     // models' paid rates from other providers (#28198 review).
@@ -256,5 +266,20 @@ describe('ProviderRegistryService explicit provider context', () => {
     expect(listed.find((model) => model.apiModelId === 'nvidia/cosmos-reason2-8b')?.presetModelId).toBe(
       'cosmos-reason2-8b'
     )
+
+    // The listing assigns that link during projection, so also prove the
+    // reported `preset_model_id = NULL` symptom is gone on the real creation
+    // path (model handler -> ModelService.create -> persisted row).
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'nvidia', presetProviderId: 'nvidia', name: 'NVIDIA', orderKey: 'a0' })
+      .run()
+    // Earlier tests in this file stub the global DB away; point it back at the test DB for creation.
+    vi.spyOn(application.get('DbService'), 'getDb').mockImplementation(() => dbh.db)
+    await modelHandlers['/models'].POST({
+      body: [{ providerId: 'nvidia', modelId: 'nvidia/cosmos-reason2-8b', name: 'Cosmos Reason2 8B' }]
+    })
+    const rows = dbh.db.select().from(userModelTable).all()
+    expect(rows.find((row) => row.modelId === 'nvidia/cosmos-reason2-8b')?.presetModelId).toBe('cosmos-reason2-8b')
   })
 })

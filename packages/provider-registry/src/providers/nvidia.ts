@@ -49,9 +49,12 @@ export default openaiCompatible({
   // Curated against the served list from `GET /v1/models` (33 ids, verified
   // 2026-12-28), not models.dev: the models.dev `nvidia` listing includes NIMs
   // this endpoint does not serve and misses endpoint-only models, and the
-  // daily regeneration would keep re-adding retired rows. Every served chat
-  // model is listed with its exact API id so this file can be checked
-  // directly against the live list; retired rows are removed, not disabled.
+  // daily regeneration would keep re-adding retired rows. Every served model
+  // except the two decision models below is listed with its exact API id so
+  // this file can be checked directly against the live list; retired rows are
+  // removed, not disabled. The list includes specialized embedding/task
+  // models, so correspondence with it does not by itself claim chat
+  // compatibility.
   // The two decision models (`nvidia/nemotron-3.5-decision-8b`,
   // `perplexity-ai/pplx-decider-v1.3`) are deliberately not offered here:
   // they serve only `/v1/decisions` + `/v1/systemone`, which this app does
@@ -91,7 +94,16 @@ export default openaiCompatible({
       apiModelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
       pricing: FREE_PRICING
     },
-    { modelId: 'cosmos-reason2-8b', apiModelId: 'nvidia/cosmos-reason2-8b', pricing: FREE_PRICING },
+    {
+      modelId: 'cosmos-reason2-8b',
+      apiModelId: 'nvidia/cosmos-reason2-8b',
+      pricing: FREE_PRICING,
+      // Creator-intrinsic video input stays on the base model, but this app's
+      // chat transport cannot deliver video parts to this host, so the offer
+      // here does not advertise it.
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image']
+    },
     { modelId: 'embed-qa-4', apiModelId: 'nvidia/embed-qa-4', pricing: FREE_PRICING },
     { modelId: 'nv-embedqa-mistral-7b-v2', apiModelId: 'nvidia/nv-embedqa-mistral-7b-v2', pricing: FREE_PRICING },
     { modelId: 'llama-3-2-nv-embedqa-1b-v1', apiModelId: 'nvidia/llama-3.2-nv-embedqa-1b-v1', pricing: FREE_PRICING },
@@ -115,8 +127,16 @@ export default openaiCompatible({
       apiModelId: 'nvidia/riva-translate-4b-instruct-v2',
       pricing: FREE_PRICING
     },
-    // Served under a renamed id; resolves to the existing base model.
-    { modelId: 'synthetic-video-detector', apiModelId: 'nvidia/ai-synthetic-video-detector', pricing: FREE_PRICING },
+    // Served under a renamed id; resolves to the existing base model. Its
+    // video-only base input is stripped here for the same transport reason
+    // as Cosmos above, leaving text as the only input this host receives.
+    {
+      modelId: 'synthetic-video-detector',
+      apiModelId: 'nvidia/ai-synthetic-video-detector',
+      pricing: FREE_PRICING,
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text']
+    },
     {
       modelId: 'llama-3-1-nemoguard-8b-topic-control',
       apiModelId: 'nvidia/llama-3.1-nemoguard-8b-topic-control',

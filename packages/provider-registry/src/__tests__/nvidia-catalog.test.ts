@@ -29,14 +29,15 @@ describe('NVIDIA embedding catalog', () => {
 
 // Single source for the live list, shared with the main-process resolver
 // test. When NVIDIA rotates its catalog, update the fixture together with
-// `src/providers/nvidia.ts` (#28198).
+// `src/providers/nvidia.ts` (#28198). This is the served list, not a chat
+// compatibility claim: it includes specialized embedding/task models.
 const NVIDIA_LIVE_MODEL_IDS: readonly string[] = nvidiaLiveModels.liveModelIds
 const NVIDIA_DECISION_MODEL_IDS: readonly string[] = nvidiaLiveModels.decisionModelIds
 
 describe('NVIDIA served catalog correspondence', () => {
   const registry = createRegistry(bundledCatalog)
 
-  it('offers exactly the live chat models (decision-endpoint models excluded)', () => {
+  it('offers exactly the live served models (decision-endpoint models excluded)', () => {
     const offered = registry
       .getOverridesForProvider('nvidia')
       .map((override) => override.apiModelId ?? override.modelId)
@@ -51,6 +52,17 @@ describe('NVIDIA served catalog correspondence', () => {
     // a renamed-id override instead points its modelId at the existing base model.
     expect(model?.id ?? override?.modelId).toBeTruthy()
     if (!model && !registry.findModel(override?.modelId ?? '')) expect(override?.name).toBeTruthy()
+  })
+
+  it('does not advertise video input on the NVIDIA offers the chat transport cannot carry', () => {
+    for (const [apiId, inputModalities] of [
+      ['nvidia/cosmos-reason2-8b', ['text', 'image']],
+      ['nvidia/ai-synthetic-video-detector', ['text']]
+    ] as const) {
+      const override = registry.findOverride('nvidia', apiId)
+      expect(override?.capabilities).toEqual({ remove: ['video-recognition'] })
+      expect(override?.inputModalities).toEqual(inputModalities)
+    }
   })
 
   it('resolves Cosmos Reason2 8B to its NVIDIA preset', () => {
