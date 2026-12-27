@@ -6692,6 +6692,8 @@
   "settings.models.add.purpose.image_edit.label": "Édition d'image",
   "settings.models.add.purpose.image_generation.description": "Générer des images à partir d'une invite",
   "settings.models.add.purpose.image_generation.label": "Génération d'images",
+  "settings.models.add.purpose.image_generation_and_edit.description": "Générer des images à partir d’une description ou retoucher une image existante",
+  "settings.models.add.purpose.image_generation_and_edit.label": "Génération et retouche d’images",
   "settings.models.add.purpose.label": "Objectif du modèle",
   "settings.models.add.quick_presets": "Préréglages rapides",
   "settings.models.add.supported_text_delta.label": "sortie de texte incrémentielle",

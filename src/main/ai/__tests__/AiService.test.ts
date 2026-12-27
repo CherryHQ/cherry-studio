@@ -10,6 +10,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
+import { startAimockServer } from '@test-helpers/ai/aimockServer'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
@@ -25,9 +26,10 @@ import {
 } from 'ai'
 import { net, session } from 'electron'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 
+import type * as AiCoreModule from '@cherrystudio/ai-core'
 import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -1627,6 +1629,68 @@ describe('AiService', () => {
       mockDownloadImageAsBase64.mockReset()
       mockGenerateImage.mockReset()
     })
+
+    it.each([
+      { editFirst: false, generationHost: 'generate', editHost: 'edit' },
+      { editFirst: true, generationHost: 'generate', editHost: 'edit' },
+      { editFirst: false, generationHost: 'generate', editHost: 'chat' },
+      { editFirst: true, generationHost: 'chat', editHost: 'edit' }
+    ])(
+      'routes a dual-purpose model to $generationHost and $editHost (edit first: $editFirst)',
+      async ({ editFirst, generationHost, editHost }) => {
+        const server = await startAimockServer({
+          wireTap: () => Response.json({ data: [{ b64_json: base64 }] })
+        })
+        onTestFinished(() => server.close())
+        const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+        mockGenerateImage.mockImplementation(core.generateImage)
+        const { customFetch } = await import('../utils/customFetch')
+        const transport = await vi.importActual<typeof CustomFetchModule>('../utils/customFetch')
+        vi.mocked(customFetch).mockImplementation(transport.customFetch)
+        onTestFinished(() => {
+          vi.mocked(customFetch).mockReset()
+        })
+        mockNetFetch.mockImplementation(globalThis.fetch)
+        const generation = ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+        const edit = ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+        const uniqueModelId = 'test-provider::test-model'
+        mockProviderGetByProviderId.mockReturnValue(
+          makeProvider({
+            id: 'test-provider',
+            defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+            endpointConfigs: {
+              [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: `${server.url}/chat/v1` },
+              ...(generationHost !== 'chat' && { [generation]: { baseUrl: `${server.url}/generate/v1` } }),
+              ...(editHost !== 'chat' && { [edit]: { baseUrl: `${server.url}/edit/v1` } })
+            }
+          })
+        )
+        mockModelGetByKey.mockReturnValue(
+          makeModel({
+            id: uniqueModelId,
+            providerId: 'test-provider',
+            apiModelId: 'test-model',
+            capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+            endpointTypes: editFirst ? [edit, generation] : [generation, edit]
+          })
+        )
+        const service = createService()
+        const request = { uniqueModelId, prompt: 'draw a cat', paramValues: {}, cleanupPolicy: 'manual' } as const
+        await expect(service.generateImage(request)).resolves.toEqual({ files: [fileEntry] })
+        await expect(
+          service.generateImage({ ...request, inputImages: [`data:image/png;base64,${base64}`] })
+        ).resolves.toEqual({ files: [fileEntry] })
+
+        expect(server.wireRequests).toMatchObject([
+          {
+            method: 'POST',
+            path: `/${generationHost}/v1/images/generations`,
+            body: { model: 'test-model', prompt: 'draw a cat' }
+          },
+          { method: 'POST', path: `/${editHost}/v1/images/edits` }
+        ])
+      }
+    )
 
     function generate(
       item: { url: string; b64_json?: string },
