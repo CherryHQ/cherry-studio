@@ -20,7 +20,7 @@ import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { openRequestPath } from '@main/services/file'
-import { fitMainWindowBounds, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
+import { expandMainWindowBoundsToMinimum, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
 import { openTabInMainWindow, resetMainRendererTabAttachDelivery } from '@main/services/mainWindowNavigation'
 import {
   AgentDevPreviewRequestPolicy,
@@ -195,10 +195,12 @@ export class MainWindowService extends BaseService {
     const mainWindow = this.requireMainWindow()
     const bounds = mainWindow.getBounds()
     const { workArea } = screen.getDisplayMatching(bounds)
-    mainWindow.setMinimumSize(Math.min(width, workArea.width), Math.min(height, workArea.height))
+    const effectiveMinWidth = Math.min(width, workArea.width)
+    const effectiveMinHeight = Math.min(height, workArea.height)
+    mainWindow.setMinimumSize(effectiveMinWidth, effectiveMinHeight)
     if (mainWindow.isMaximized() || mainWindow.isFullScreen() || mainWindow.isMinimized()) return
 
-    const placed = fitMainWindowBounds(bounds, workArea, width, height)
+    const placed = expandMainWindowBoundsToMinimum(bounds, workArea, width, height)
     if (
       bounds.x !== placed.x ||
       bounds.y !== placed.y ||
