@@ -77,7 +77,8 @@ import {
   useVcsTargetBranchChanged
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
-import { subscribeGitHubCacheCleared, workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
+import { subscribeGitHubPrCacheReset, workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
+import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
 import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
@@ -299,7 +300,7 @@ export function GitHubPrRightPanel({
   const detailTargetRef = useRef<string | null>(null)
   const createDraftTouchedRef = useRef(false)
 
-  const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
+  const [tab, setTab] = useState<'overview' | 'checks' | 'reviews' | 'artifacts'>('overview')
   const [draftsByPrKey, setDraftsByPrKey] = useState<Record<string, PrRightPanelDraft>>({})
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
@@ -327,8 +328,6 @@ export function GitHubPrRightPanel({
     setSelectedPr(getSelectedGitHubPr(workspacePath))
     return subscribeSelectedGitHubPr(workspacePath, setSelectedPr)
   }, [workspacePath])
-
-  useEffect(() => subscribeGitHubCacheCleared(() => setDraftsByPrKey({})), [])
 
   const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
   const uniqueBoundPr = useMemo(() => (boundPrRefs.length === 1 ? boundPrRefs[0] : null), [boundPrRefs])
@@ -385,17 +384,18 @@ export function GitHubPrRightPanel({
     [activePrDraftKey]
   )
 
+  const clearWritableDetail = useCallback(() => {
+    detailTargetRef.current = null
+    setDetail(null)
+    setActiveBoundHost(null)
+    setPendingMerge(null)
+    setReviewPopoverOpen(false)
+    setExpandedLogs({})
+  }, [])
+
   const loadData = useCallback(async () => {
     const targetWorkspace = workspacePath
     const seq = ++loadSeqRef.current
-    const clearWritableDetail = () => {
-      detailTargetRef.current = null
-      setDetail(null)
-      setActiveBoundHost(null)
-      setPendingMerge(null)
-      setReviewPopoverOpen(false)
-      setExpandedLogs({})
-    }
     if (!targetWorkspace && !repoScope) {
       setStatus(null)
       clearWritableDetail()
@@ -504,26 +504,21 @@ export function GitHubPrRightPanel({
         setLoading(false)
       }
     }
-  }, [client, repoScope, scope.sessionId, selectedPr, uniqueBoundPr, workspacePath])
+  }, [clearWritableDetail, client, repoScope, scope.sessionId, selectedPr, uniqueBoundPr, workspacePath])
 
   useEffect(() => {
     latestWorkspaceRef.current = workspacePath
     loadSeqRef.current += 1
-    detailTargetRef.current = null
+    clearWritableDetail()
     createDraftTouchedRef.current = false
     setStatus(null)
-    setDetail(null)
-    setActiveBoundHost(null)
     setLoading(false)
     setSubmitting(false)
     setErrorMsg(null)
     setPluginDisabled(false)
-    setExpandedLogs({})
     setShowCreatePrForm(false)
-    setReviewPopoverOpen(false)
     setCreateDraft(false)
-    setPendingMerge(null)
-  }, [workspacePath, panelScopeKey])
+  }, [clearWritableDetail, workspacePath, panelScopeKey])
 
   useEffect(() => {
     return () => {
@@ -542,6 +537,16 @@ export function GitHubPrRightPanel({
       void loadData()
     }
   }, [active, loadData])
+
+  useEffect(() => {
+    return subscribeGitHubPrCacheReset(() => {
+      // A reset can precede the next viewer's detail. Never reload artifacts under the previous viewer.
+      loadSeqRef.current += 1
+      clearWritableDetail()
+      setDraftsByPrKey({})
+      if (active) void loadData()
+    })
+  }, [active, clearWritableDetail, loadData])
 
   useEffect(() => {
     return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
@@ -617,7 +622,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.reviewBody !== submittedBody) return prev
           return { ...prev, [submitDraftKey]: { ...cur, reviewBody: '' } }
         })
       }
@@ -663,7 +668,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.comment !== newComment) return prev
           return { ...prev, [submitDraftKey]: { ...cur, comment: '' } }
         })
       }
@@ -864,7 +869,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.replyDrafts[threadId] !== replyDrafts[threadId]) return prev
           return {
             ...prev,
             [submitDraftKey]: {
@@ -1137,6 +1142,7 @@ export function GitHubPrRightPanel({
 
   if (!detail) return null
 
+  const supportsArtifacts = detail.host === 'github.com'
   const unresolvedCount = detail.reviewThreads.filter((thread) => !thread.isResolved).length
   const failedCheckCount = detail.checks.filter(
     (check) => check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
@@ -1377,12 +1383,11 @@ export function GitHubPrRightPanel({
         )}
       </div>
 
-      {/* Tabs: Overview / Checks / Reviews */}
       <Tabs
-        value={tab}
-        onValueChange={(value) => setTab(value as 'overview' | 'checks' | 'reviews')}
+        value={tab === 'artifacts' && !supportsArtifacts ? 'overview' : tab}
+        onValueChange={(value) => setTab(value as 'overview' | 'checks' | 'reviews' | 'artifacts')}
         className="flex min-h-0 flex-1 flex-col">
-        <TabsList className="mx-4 mt-2.5 grid w-auto grid-cols-3">
+        <TabsList className="mx-4 mt-2.5 w-auto shrink-0 justify-start overflow-x-auto [&>*]:shrink-0">
           <TabsTrigger value="overview" className="text-xs">
             {t('pr.tabs.overview')}
           </TabsTrigger>
@@ -1400,9 +1405,19 @@ export function GitHubPrRightPanel({
               <TabCount className="bg-warning-subtle text-warning-subtle-foreground">{unresolvedCount}</TabCount>
             )}
           </TabsTrigger>
+          {supportsArtifacts && (
+            <TabsTrigger value="artifacts" className="text-xs">
+              {t('pr.tabs.artifacts')}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <TabsContent value="artifacts" className="min-w-0 p-4">
+            {tab === 'artifacts' && supportsArtifacts && (
+              <GitHubPrArtifactsTab key={detail.url} detail={detail} onOpenUrl={openExternalUrl} />
+            )}
+          </TabsContent>
           <TabsContent
             value="overview"
             className="min-w-0 space-y-4 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">

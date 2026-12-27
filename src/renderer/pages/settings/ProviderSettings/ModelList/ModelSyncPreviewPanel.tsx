@@ -7,6 +7,7 @@ import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
+import { toast } from '@renderer/services/toast'
 import { getModelLogoRef } from '@renderer/utils/model'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -180,7 +181,11 @@ const ManageModelRow = memo(function ManageModelRow({
           onClick={() => {
             if (isAdded) {
               if (isRemovable) {
-                void onRemoveModels([model.id])
+                // Row removals have no in-dialog progress, so a failed write reports as a toast;
+                // the hook rethrows so the in-dialog bulk confirmation can offer a retry instead.
+                void Promise.resolve(onRemoveModels([model.id])).catch(() =>
+                  toast.error(t('settings.models.manage.operation_failed'))
+                )
               }
               return
             }
@@ -332,7 +337,10 @@ export default function ModelSyncPreviewPanel(props: ModelSyncPreviewPanelProps)
           onClick={(event) => {
             event.stopPropagation()
             if (isAllInProvider) {
-              void props.onRemoveModels(removableGroupModelIds)
+              // Same failure contract as row removal: toast here, retry lives in the bulk dialog.
+              void Promise.resolve(props.onRemoveModels(removableGroupModelIds)).catch(() =>
+                toast.error(t('settings.models.manage.operation_failed'))
+              )
               return
             }
             void props.onAddModels(models.filter((model) => !localModelIds.has(model.id)))

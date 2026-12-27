@@ -43,6 +43,7 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
   ): Promise<void>
   provision(
     input: {
+      readonly workspaceId?: string
       readonly parentPath: string
       readonly options: TOptions
       /** The source session's current code baseline, independent of the history checkpoint. */

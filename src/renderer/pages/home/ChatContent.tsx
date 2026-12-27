@@ -15,6 +15,10 @@ import { ConversationGreeting } from '@renderer/components/chat/shell/Conversati
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
 import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
+import {
+  type ChatComposerState,
+  ChatComposerStateProvider
+} from '@renderer/components/composer/variants/chat/ChatComposerStateContext'
 import type {
   ChatComposerResolvedContext,
   ChatContextUsageSource,
@@ -480,42 +484,55 @@ const ChatContentInner: FC<InnerProps> = ({
       })}
     </div>
   )
-  const composer = runtime.shouldRenderHomeComposer ? (
-    <ChatComposerSlot
-      placement="home"
-      topic={topic}
-      contextUsage={contextUsage}
-      lastUsedModelId={lastUsedModelId}
-      lastUsedModelPending={isHistoryLoading || isHistoryStale}
-      providerQuotaExhausted={providerQuotaExhausted}
-      onSend={runtime.sendMessage}
-      chatTarget={runtime.composerChatTarget}
-      onNewTopic={onNewTopic}
-      composerContext={runtime.composerContext}
-      assistantContext={assistantContext}
-      providers={providers}
-      onConversationControlsChange={handleConversationControlsChange}
-      suggestSubscriptionModel={suggestSubscriptionModel}
-    />
-  ) : (
-    <ChatComposerSlot
-      placement="docked"
-      topic={topic}
-      contextUsage={contextUsage}
-      lastUsedModelId={lastUsedModelId}
-      lastUsedModelPending={isHistoryLoading || isHistoryStale}
-      providerQuotaExhausted={providerQuotaExhausted}
-      onSend={runtime.sendMessage}
-      chatTarget={runtime.composerChatTarget}
-      onNewTopic={onNewTopic}
-      onCreateEmptyTopic={onCreateEmptyTopic}
-      sendDisabled={isHistoryLoading && !hasWarmTopicHistory}
-      composerContext={runtime.composerContext}
-      assistantContext={assistantContext}
-      providers={providers}
-      onConversationControlsChange={handleConversationControlsChange}
-      suggestSubscriptionModel={suggestSubscriptionModel}
-    />
+  const composerState = useMemo<ChatComposerState>(
+    () => ({
+      contextUsage,
+      lastUsedModelId,
+      lastUsedModelPending: isHistoryLoading || isHistoryStale,
+      providerQuotaExhausted,
+      suggestSubscriptionModel,
+      chatTarget: runtime.composerChatTarget,
+      assistantContext,
+      providers
+    }),
+    [
+      assistantContext,
+      contextUsage,
+      isHistoryLoading,
+      isHistoryStale,
+      lastUsedModelId,
+      providerQuotaExhausted,
+      providers,
+      runtime.composerChatTarget,
+      suggestSubscriptionModel
+    ]
+  )
+  const composer = (
+    <ChatComposerStateProvider value={composerState}>
+      {runtime.shouldRenderHomeComposer ? (
+        <ChatComposerSlot
+          placement="home"
+          topicId={topic.id}
+          assistantId={topic.assistantId}
+          onSend={runtime.sendMessage}
+          onNewTopic={onNewTopic}
+          composerContext={runtime.composerContext}
+          onConversationControlsChange={handleConversationControlsChange}
+        />
+      ) : (
+        <ChatComposerSlot
+          placement="docked"
+          topicId={topic.id}
+          assistantId={topic.assistantId}
+          onSend={runtime.sendMessage}
+          onNewTopic={onNewTopic}
+          onCreateEmptyTopic={onCreateEmptyTopic}
+          sendDisabled={isHistoryLoading && !hasWarmTopicHistory}
+          composerContext={runtime.composerContext}
+          onConversationControlsChange={handleConversationControlsChange}
+        />
+      )}
+    </ChatComposerStateProvider>
   )
   const placement = runtime.shouldRenderHomeComposer ? 'home' : 'docked'
 

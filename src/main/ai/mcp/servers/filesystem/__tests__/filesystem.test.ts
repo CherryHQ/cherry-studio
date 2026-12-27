@@ -31,6 +31,15 @@ const deleteTool = (args: Record<string, unknown>, root: string) => callFsTool('
 
 const tempDirs: string[] = []
 
+function loneSurrogateCount(text: string): number {
+  let count = 0
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) count++
+  }
+  return count
+}
+
 async function createTempDir(prefix: string) {
   const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
   await fs.mkdir(tempRoot, { recursive: true })
@@ -126,6 +135,19 @@ describe('filesystem MCP read size limit', () => {
     await fs.truncate(hugeFile, types.MAX_READ_FILE_BYTES + 1)
 
     await expect(readTool({ file_path: 'huge.log', limit: 1 }, workspace)).rejects.toThrow(/read limit/)
+  })
+})
+
+describe('filesystem MCP long line truncation', () => {
+  it('does not split a surrogate pair when truncating a long read line', async () => {
+    const workspace = await createTempDir('read-surrogate-')
+    const prefix = 'a'.repeat(types.MAX_LINE_LENGTH - 1)
+    await fs.writeFile(path.join(workspace, 'long.txt'), `${prefix}😀tail`, 'utf-8')
+
+    const content = toolText(await readTool({ file_path: 'long.txt' }, workspace))
+
+    expect(content).toContain(`${prefix}...`)
+    expect(loneSurrogateCount(content)).toBe(0)
   })
 })
 

@@ -36,7 +36,7 @@ export const REGISTRY_URL_GITHUB = `https://raw.githubusercontent.com/CherryHQ/c
 export const REGISTRY_URL_GITCODE = `https://raw.gitcode.com/CherryHQ/cherry-studio/raw/${encodeURIComponent(REMOTE_BRANCH)}/${REMOTE_SUBPATH}`
 
 /**
- * The mirror an update cycle fetches from; the network doctor probes the same one.
+ * The network doctor probes the preferred mirror for an update cycle.
  * Unknown egress keeps the updater's historical GitCode fallback.
  */
 export const resolveRegistryBaseUrl = async (): Promise<string> =>
@@ -107,8 +107,13 @@ export class ProviderRegistryUpdaterService extends BaseService {
   /** Run one update cycle: fetch → compatibility+revision validate → apply → notify. Never throws. */
   public async check(): Promise<void> {
     try {
-      const result = await this.fetchAndValidate()
-      if (!result) return
+      const primary = await resolveRegistryBaseUrl()
+      let result = await this.fetchAndValidate(primary)
+      if (result === 'unavailable' && primary === REGISTRY_URL_GITCODE) {
+        // Mirrors can lag independently. Restart from the origin manifest to avoid mixing revisions.
+        result = await this.fetchAndValidate(REGISTRY_URL_GITHUB)
+      }
+      if (!result || result === 'unavailable') return
       const { staged, manifest, manifestBody } = result
       const currentManifest = readActiveOverrideManifest()
       if (
@@ -131,15 +136,17 @@ export class ProviderRegistryUpdaterService extends BaseService {
   }
 
   /**
-   * Fetch and validate the manifest + remote-safe files. Returns `null` when
-   * compatibility, monotonic revision, download, or validation checks fail.
+   * Only transport failures permit a retry. Reject incompatible, stale or malformed snapshots as a unit.
    */
-  private async fetchAndValidate(): Promise<{
-    staged: StagedFile[]
-    manifest: CatalogManifest
-    manifestBody: string
-  } | null> {
-    const baseUrl = await resolveRegistryBaseUrl()
+  private async fetchAndValidate(baseUrl: string): Promise<
+    | {
+        staged: StagedFile[]
+        manifest: CatalogManifest
+        manifestBody: string
+      }
+    | 'unavailable'
+    | null
+  > {
     const headers = {
       'User-Agent': generateUserAgent(),
       'Cache-Control': 'no-cache',
@@ -151,13 +158,13 @@ export class ProviderRegistryUpdaterService extends BaseService {
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         return await response.text()
       } catch (error) {
-        logger.warn(`registry update: fetch failed for ${name}, skipping cycle`, error as Error)
+        logger.warn(`registry update: fetch failed for ${baseUrl}/${name}`, error as Error)
         return null
       }
     }
 
     const manifestBody = await fetchText(MANIFEST_FILE)
-    if (manifestBody === null) return null
+    if (manifestBody === null) return 'unavailable'
     const manifest = this.parseManifest(manifestBody)
     if (!manifest) return null
     if (!isCatalogManifestCompatible(manifest, app.getVersion())) {
@@ -182,7 +189,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
     for (const file of REMOTE_REGISTRY_FILES) {
       if ((file === 'local-models.json' || file === 'local-runtimes.json') && !(file in manifest.files)) continue
       const body = await fetchText(file)
-      if (body === null) return null
+      if (body === null) return 'unavailable'
       let version: string
       try {
         version = this.parseVersion(file, body)

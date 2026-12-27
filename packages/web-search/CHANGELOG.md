@@ -6,6 +6,24 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.10.1
+
+### Patch Changes
+
+- [#30120](https://github.com/CherryHQ/cherry-studio/pull/30120) [`10c5a87`](https://github.com/CherryHQ/cherry-studio/commit/10c5a877ab56c4b38b66344b661af3a24a161100) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Avoid duplicating the API version in search and page fetch URLs when the configured host already ends with the provider's version path.
+
+## 0.10.0
+
+### Minor Changes
+
+- [#30140](https://github.com/CherryHQ/cherry-studio/pull/30140) [`21e00a5`](https://github.com/CherryHQ/cherry-studio/commit/21e00a564112deed57bd54768f1cbddfffef670f) Thanks [@ilyazub](https://github.com/ilyazub)! - Add SerpApi web search provider protocol.
+
+## 0.9.6
+
+### Patch Changes
+
+- [#29402](https://github.com/CherryHQ/cherry-studio/pull/29402) [`a0e61ff`](https://github.com/CherryHQ/cherry-studio/commit/a0e61ff9cf3aa8f57505e83318a672d90562978d) Thanks [@1lck](https://github.com/1lck)! - Apply configured result limits to Bocha responses and to usable Querit results after filtering missing or blank URLs.
+
 ## 0.9.5
 
 ### Patch Changes

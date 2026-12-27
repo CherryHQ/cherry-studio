@@ -160,7 +160,11 @@ export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft
   return revision
 }
 
-/** Writes only while no other composer has persisted this session since expectedRevision. */
+/**
+ * @quirk react-activity-draft-revision-guard: Stale composers check monotonic revision before unmount flush
+ * @why React Activity reconnects passive effects with unchanged deps on tab resume, risking older drafts overwriting newer ones
+ * @revisit React Activity avoids passive effect replay on resume or cross-tab drafts move to main-owned state
+ */
 export function writeAgentDraftCacheIfCurrent(
   cacheKey: AgentComposerDraftCacheKey,
   draft: AgentComposerDraftCache,

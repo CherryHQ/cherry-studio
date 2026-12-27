@@ -92,7 +92,7 @@ import {
   shouldAbsorbSubagentControlInStream,
   type ToolRenderItem
 } from '../tools/toolResponse'
-import type { MessageListItem } from '../types'
+import type { MessageListItem, OpenAgentToolFlowInput } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
 import {
   EMPTY_LAYOUT,
@@ -143,15 +143,22 @@ import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
-import { AddressedShellRun, ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
+import {
+  AddressedShellRun,
+  ToolBlockGroupContent,
+  ToolBlockGroupRow,
+  ToolStretchFold,
+  ToolSubFold
+} from './ToolBlockGroup'
 import { digestCompletedTools } from './toolGroupDigest'
+import { isToolStretchFoldEligible } from './toolGroupFold'
 import TranslationBlock from './TranslationBlock'
 
 const logger = loggerService.withContext('MessagePartsRenderer')
 
 // The same references array must convert to the same citation array identities
 // across renders: a fresh array here cascades into ChatMarkdown's components
-// map and forces Streamdown to re-render (and re-animate) every markdown block
+// map and forces the markdown renderer to re-render every markdown block
 // on each streaming tick.
 const referenceCitationsCache = new WeakMap<
   ContentReference[],
@@ -420,10 +427,12 @@ interface RenderGroupedEntryOptions {
   onTextPlayoutSettledChange?: (partId: string, settled: boolean) => void
   onTextPartExpandedChange?: (partId: string, expanded: boolean) => void
   reasoningDisplay?: 'content' | 'disclosure'
+  foldToolStretches?: boolean
+  isBackgroundItem?: (item: ToolRenderItem) => boolean
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
-  openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
 }
 
 const EMPTY_CITATION_PROJECTIONS: ReadonlyMap<CherryMessagePart, ResolvedCitationMarkers> = new Map()
@@ -1038,6 +1047,10 @@ function renderPart(
       // Context boundaries render at the message-frame level as a divider.
       return null
 
+    case 'data-handoff':
+      // Context handoff dividers render at the message-frame level above the triggering user message.
+      return null
+
     case 'data-scheduled-run-report':
       // Scheduled run reports render at the message-frame level via ScheduledRunReportCard.
       return null
@@ -1370,22 +1383,55 @@ function groupNestedHistoryEntries(entries: readonly PartEntry[]): NestedHistory
   return result
 }
 
+function splitToolEntriesForStretch(
+  entries: readonly PartEntry[],
+  message: MessageListItem,
+  options: RenderGroupedEntryOptions
+): Array<{ entries: PartEntry[]; foldable: boolean }> {
+  const segments: Array<{ entries: PartEntry[]; foldable: boolean }> = []
+  let current: PartEntry[] = []
+  let currentFoldable = false
+  const flush = () => {
+    if (!current.length) return
+    segments.push({ entries: current, foldable: currentFoldable })
+    current = []
+  }
+  for (const entry of entries) {
+    const partId = entry.partId ?? `${message.id}-part-${entry.index}`
+    const cached = getCachedToolProjection(entry.part, partId).renderItem
+    const item = cached && options.settleActiveTools ? settleToolRenderItem(cached) : cached
+    const foldable = !!item && isToolStretchFoldEligible(item, options.isBackgroundItem?.(item) ?? false)
+    if (current.length && foldable !== currentFoldable) flush()
+    if (!current.length) currentFoldable = foldable
+    current.push(entry)
+  }
+  flush()
+  return segments
+}
+
 function renderNestedHistory(
   entries: readonly PartEntry[],
   message: MessageListItem,
   options: RenderGroupedEntryOptions
 ): React.ReactNode {
   const nested = groupNestedHistoryEntries(entries)
+  const renderEntry = (entry: GroupedEntry) =>
+    renderGroupedEntry(entry, message, false, { ...options, enableAnimation: false, reasoningDisplay: 'disclosure' })
   return nested.map((item) => {
     if (item.kind === 'content') return renderGroupedEntry(item.entry, message, false, options)
     const groups = groupPartEntries(item.entries)
     return (
       <React.Fragment key={item.key}>
-        {groups.map((entry) => {
-          return renderGroupedEntry(entry, message, false, {
-            ...options,
-            enableAnimation: false,
-            reasoningDisplay: 'disclosure'
+        {groups.flatMap((entry) => {
+          if (!options.foldToolStretches || !Array.isArray(entry) || !isToolUIPart(entry[0].part)) {
+            return [renderEntry(entry)]
+          }
+          return splitToolEntriesForStretch(entry, message, options).map((segment) => {
+            if (!segment.foldable || segment.entries.length < 2) return renderEntry(segment.entries)
+            const toolItems = buildToolRenderItems(segment.entries, message.id, options.settleActiveTools)
+            if (toolItems.length < 2) return renderEntry(segment.entries)
+            const groupKey = segment.entries.map((e) => e.partId ?? `${message.id}-part-${e.index}`).join('-')
+            return <ToolStretchFold key={`tool-stretch-${groupKey}`} items={toolItems} />
           })
         })}
       </React.Fragment>
@@ -1519,7 +1565,9 @@ function ProcessHistory({
     renderNestedHistory(entries, message, {
       ...options,
       settleStreamingReasoning: !live,
-      settleActiveTools: !running
+      settleActiveTools: !running,
+      foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part)),
+      isBackgroundItem: (item) => !!item.part && isBackgroundPart(item.part)
     })
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
@@ -1535,7 +1583,9 @@ function ProcessHistory({
     ? renderNestedHistory([latestEntry], message, {
         ...options,
         settleStreamingReasoning: !live,
-        settleActiveTools: !running
+        settleActiveTools: !running,
+        foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part)),
+        isBackgroundItem: (item) => !!item.part && isBackgroundPart(item.part)
       })
     : null
   return (
@@ -1843,6 +1893,22 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     () => (hideProcessDetails ? 'preparing' : (liveLayout?.status ?? getProcessingPlaceholderStatus(partEntries))),
     [hideProcessDetails, liveLayout?.status, partEntries]
   )
+  const promptProgress = useMemo(() => {
+    if (liveLayout) return undefined
+    const progressPart = messageParts.findLast((part) => part.type === 'data-prompt-progress')
+    const hasSemanticOutput = messageParts.some((part) => {
+      if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim())
+      return (
+        part.type === 'file' ||
+        part.type === 'data-video' ||
+        part.type.startsWith('tool-') ||
+        part.type === 'dynamic-tool'
+      )
+    })
+    return !hasSemanticOutput && progressPart?.type === 'data-prompt-progress'
+      ? (progressPart.data ?? undefined)
+      : undefined
+  }, [liveLayout, messageParts])
   const nextReportArtifactToolResponses = useMemo(
     () => getReportArtifactToolViews(partEntries, message.id),
     [partEntries, message.id]
@@ -2043,9 +2109,24 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const placeholder = isActiveTurnProcessing ? (
     <AnimatedBlockWrapper key="message-loading-placeholder" enableAnimation={true}>
       {activeRetry ? (
-        <RetryStatusBlock data={activeRetry} />
+        <>
+          <RetryStatusBlock data={activeRetry} />
+          {promptProgress && (
+            <PlaceholderBlock
+              isProcessing={true}
+              createdAt={message.createdAt}
+              status={placeholderStatus}
+              progress={promptProgress}
+            />
+          )}
+        </>
       ) : (
-        <PlaceholderBlock isProcessing={true} createdAt={message.createdAt} status={placeholderStatus} />
+        <PlaceholderBlock
+          isProcessing={true}
+          createdAt={message.createdAt}
+          status={placeholderStatus}
+          progress={promptProgress}
+        />
       )}
     </AnimatedBlockWrapper>
   ) : null

@@ -154,7 +154,7 @@ const FETCHERS: Record<string, Fetcher> = {
  * or "github:{https URL of the skill's SKILL.md}".
  */
 export async function fetchRemoteSkill(source: string, identifier: string): Promise<FetchedSkill> {
-  const fetcher = FETCHERS[source]
+  const fetcher = Object.hasOwn(FETCHERS, source) ? FETCHERS[source] : undefined
   if (!fetcher) {
     throw new Error(`Unknown install source: ${source}`)
   }

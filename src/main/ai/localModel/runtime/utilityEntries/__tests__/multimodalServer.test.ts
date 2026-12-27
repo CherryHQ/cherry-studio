@@ -56,9 +56,11 @@ const REQUEST: LlamaServerGenerationRequest = {
   },
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
   stream: false,
+  loadPlan: { backend: 'cpu', slots: 1 },
   engine: 'llama-server',
   executable: '/tmp/llama-server',
   projector: '/tmp/mmproj.gguf',
+  imageMinTokens: 512,
   ffmpegDir: '/tmp/ffmpeg'
 }
 
@@ -70,6 +72,192 @@ beforeEach(async () => {
 })
 
 describe('multimodalServer', () => {
+  it('recovers a reasoning-only stop after a tool result without exposing thought text or repeating the tool', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const requests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path, body }) => {
+      if (path === '/props')
+        return { statusCode: 200, body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }) } }
+      const request = JSON.parse(body)
+      requests.push(request)
+      const delta = requests.length === 1 ? { reasoning_content: 'private draft' } : { content: '13' }
+      const frame = {
+        choices: [{ delta, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 200, completion_tokens: requests.length === 1 ? 20 : 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+    const emit = vi.fn()
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Previous question' }] },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: 'previous' },
+              { type: 'tool-call', toolName: 'read', toolCallId: 'past', input: {} }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-result', toolName: 'read', toolCallId: 'past', output: { type: 'text', value: 'old' } }
+            ]
+          },
+          { role: 'user', content: [{ type: 'text', text: 'Check the stock.' }] },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: 'check inventory' },
+              { type: 'tool-call', toolName: 'read', toolCallId: 'now', input: {} }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-result', toolName: 'read', toolCallId: 'now', output: { type: 'text', value: '18 - 5' } }
+            ]
+          }
+        ],
+        tools: [{ type: 'function', name: 'read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'local-llm': { reasoningEffort: 'medium' } },
+        maxOutputTokens: 128
+      },
+      new AbortController().signal,
+      emit
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22381\n')
+    const result = await run
+    expect(requests.map((r) => r.chat_template_kwargs)).toEqual([{ enable_thinking: true }, { enable_thinking: false }])
+    expect(requests[0]).not.toHaveProperty('messages.1.reasoning_content')
+    expect(requests[0]).toHaveProperty('messages.4.reasoning_content', 'check inventory')
+    expect(requests[0]).toHaveProperty('messages.5.tool_call_id', 'now')
+    expect(requests[1]).not.toHaveProperty('messages.4.reasoning_content')
+    expect(requests[1]).toMatchObject({ id_slot: 0, max_tokens: 108 })
+    expect(result.content).toEqual([
+      { type: 'reasoning', text: 'private draft' },
+      { type: 'text', text: '13' }
+    ])
+    expect(result.usage).toMatchObject({ inputTokens: { total: 200 }, outputTokens: { total: 21 } })
+    expect(result.finishReason.unified).toBe('stop')
+  })
+
+  it('reserves a separate title slot, reports real input progress and only loads the selected CUDA plugin', async ({
+    onTestFinished
+  }) => {
+    vi.stubEnv('GGML_BACKEND_PATH', '/unrelated')
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const child = makeChildProcess()
+    spawnMock.mockReturnValue(child)
+    const cuda = { runtimeDir: '/gpu/libs', plugin: '/gpu/backend/libggml-cuda.so' }
+    const { llmHandlers, disposeLlm } = await import('../inferenceLlmHandlers')
+    const request = { ...REQUEST, loadPlan: undefined }
+    const callHost = vi.fn(async () => ({ backend: 'cuda', slots: 4, cuda }))
+    const requests: Record<string, unknown>[] = []
+    const pending = Promise.withResolvers<void>()
+    agentRequestMock.mockImplementation(async ({ path, body }) => {
+      if (path === '/props') return { statusCode: 503, body: { dump: async () => {} } }
+      const request = JSON.parse(body)
+      requests.push(request)
+      if (request.id_slot === 0) await pending.promise
+      const sse =
+        'data: {"prompt_progress":{"processed":60,"cache":40,"total":80}}\n\ndata: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      return { statusCode: 200, body: Readable.from([Buffer.from(sse)]) }
+    })
+    const emit = vi.fn()
+    const context = {
+      signal: new AbortController().signal,
+      callHost,
+      emit,
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    }
+    onTestFinished(async () => {
+      pending.resolve()
+      await disposeLlm()
+    })
+    const first = llmHandlers.generate(
+      { ...request, providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }, stream: true },
+      context
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+    child.stderr.write(
+      'using device CUDA0 (NVIDIA)\noffloaded 33/33 layers to GPU\nserver is listening on http://127.0.0.1:12345\n'
+    )
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    await llmHandlers.generate({ ...request, utilityTask: true }, { ...context, emit: vi.fn() })
+    await llmHandlers.generate(request, { ...context, emit: vi.fn() })
+    pending.resolve()
+    await first
+    expect(callHost).toHaveBeenCalledOnce()
+    expect(callHost).toHaveBeenCalledWith('prepareLoad', null)
+    expect(spawnMock).toHaveBeenCalledOnce()
+    const [, args, opts] = spawnMock.mock.calls[0]
+    expect(args).toEqual(expect.arrayContaining(['CUDA0', 'auto', '--parallel', '4', '32768']))
+    expect(args).toContain('--image-min-tokens')
+    expect(args[args.indexOf('--image-min-tokens') + 1]).toBe('512')
+    expect(opts.env.GGML_BACKEND_PATH).toBe(cuda.plugin)
+    expect(process.env.GGML_BACKEND_PATH).toBe('/unrelated')
+    expect(requests.map((req) => req.id_slot)).toEqual([0, 3, 1])
+    expect(requests[0]).toMatchObject({ return_progress: true, chat_template_kwargs: { enable_thinking: true } })
+    expect(requests[1]).toMatchObject({ chat_template_kwargs: { enable_thinking: false } })
+    expect(emit.mock.calls.map(([event]) => event)).toContainEqual({ type: 'prefill', percent: 75 })
+    expect(emit.mock.calls.map(([event]) => event)).toContainEqual({ type: 'text-delta', id: '0', delta: 'ok' })
+  })
+
+  it.each([
+    ['metal', 'MTL0'],
+    ['vulkan', 'Vulkan0']
+  ] as const)('keeps a working partial %s placement', async (backend, device) => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      body: { json: async () => ({ default_generation_settings: { n_ctx: 4096 } }) }
+    })
+    const { default: open } = await import('../../../engines/llamaServer/executor')
+    const pending = open(
+      { ...REQUEST, loadPlan: { backend, slots: 1, fitTargetMiB: 256 } },
+      new AbortController().signal
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+    child.stderr.write(`using device ${device}\noffloaded 14/25 layers to GPU\nlistening on http://127.0.0.1:12345\n`)
+    const session = await pending
+    expect(session.info).toMatchObject({ backend, gpuLayers: 14, effectiveContextSize: 4096 })
+    const args = spawnMock.mock.calls[0][1]
+    expect(args[args.indexOf('--fit') + 1]).toBe('on')
+    expect(args[args.indexOf('--fit-target') + 1]).toBe('256')
+    expect(args[args.indexOf('--gpu-layers') + 1]).toBe('auto')
+    await session.dispose()
+  })
+
+  it.each([
+    'using device Vulkan0\noffloaded 0/33 layers to GPU',
+    'using device CUDA0\noffloaded 33/33 layers to GPU',
+    'CPU only'
+  ])('rejects a server that did not use Vulkan (%s)', async (output) => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const completion = generateMultimodal(
+      { ...REQUEST, loadPlan: { backend: 'vulkan', slots: 1 } },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+    child.stderr.write(output + '\nserver is listening on http://127.0.0.1:12345\n')
+    await expect(completion).rejects.toMatchObject({ code: 'offload_failed' })
+    expect(child.kill).toHaveBeenCalled()
+    expect(agentRequestMock).not.toHaveBeenCalled()
+  })
+
   it('does not cache a destroyed connection when the child exits during the /props probe', async () => {
     const firstChild = makeChildProcess()
     const secondChild = makeChildProcess()
@@ -114,7 +302,7 @@ describe('multimodalServer', () => {
     expect(events).toEqual([])
     const { default: open } = await import('../../../engines/llamaServer/executor')
     const session = await open(REQUEST, new AbortController().signal)
-    expect(session.info).toEqual({ engine: 'llama-server', effectiveContextSize: 4096 })
+    expect(session.info).toMatchObject({ engine: 'llama-server', effectiveContextSize: 4096, backend: 'cpu', slots: 1 })
   })
 
   it('omits --mmproj and --video-ffmpeg-dir for text-only llama-server requests', async () => {
@@ -144,6 +332,7 @@ describe('multimodalServer', () => {
     const spawnedArgs = spawnMock.mock.calls[0][1] as string[]
     expect(spawnedArgs).toContain('--model')
     expect(spawnedArgs).not.toContain('--mmproj')
+    expect(spawnedArgs).not.toContain('--image-min-tokens')
     expect(spawnedArgs).not.toContain('--video-ffmpeg-dir')
   })
 

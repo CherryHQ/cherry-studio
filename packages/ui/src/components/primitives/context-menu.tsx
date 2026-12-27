@@ -394,12 +394,13 @@ function ContextMenuSeparator({ className, ...props }: React.ComponentProps<type
   )
 }
 
-function ContextMenuShortcut({ className, ...props }: React.ComponentProps<'kbd'>) {
+function ContextMenuShortcut({ className, ...props }: React.ComponentProps<'span'>) {
   return (
-    <kbd
+    <span
       data-slot="context-menu-shortcut"
       className={cn(
-        'pointer-events-none ms-auto shrink-0 font-sans text-xs tracking-widest whitespace-nowrap text-muted-foreground select-none',
+        // A span keeps the keycap out of `.markdown kbd`, which wins over utilities for a portaled menu.
+        'pointer-events-none ms-auto inline-flex shrink-0 items-center rounded-sm bg-muted px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium whitespace-nowrap text-muted-foreground select-none',
         className
       )}
       {...props}

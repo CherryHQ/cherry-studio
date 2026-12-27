@@ -2173,6 +2173,13 @@ describe('redactSensitive (mcp-services-3)', () => {
     expect(out.keep).toBe('ok')
   })
 
+  it('preserves surrogate pairs when truncating long values', () => {
+    const truncated = redactSensitive(`${'a'.repeat(299)}😀b`) as string
+
+    expect(truncated.isWellFormed()).toBe(true)
+    expect(truncated).toBe(`${'a'.repeat(299)}…<3 more>`)
+  })
+
   it('does not stack-overflow on a circular enumerable graph', () => {
     const a: Record<string, unknown> = { name: 'a' }
     const b: Record<string, unknown> = { name: 'b', a }

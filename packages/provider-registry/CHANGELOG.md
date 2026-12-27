@@ -1,5 +1,35 @@
 # @cherrystudio/provider-registry
 
+## 0.13.7
+
+### Patch Changes
+
+- [#30443](https://github.com/CherryHQ/cherry-studio/pull/30443) [`f6894dc`](https://github.com/CherryHQ/cherry-studio/commit/f6894dc7417d2e6e1f6ad6fbdbb366ed450ff27d) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native Gemini search and URL context for Gemini 4 Carbon and Helium, including alongside function tools, and resolve the AI Studio `gemini-4-helium` alias to `gemini-helium`.
+
+## 0.13.6
+
+### Patch Changes
+
+- [#30442](https://github.com/CherryHQ/cherry-studio/pull/30442) [`be2a2ec`](https://github.com/CherryHQ/cherry-studio/commit/be2a2ec871b598ef57fd5ad5c5d898a89e3b2b24) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native search for Claude 5 models on Anthropic, Vertex AI, AiHubMix and Claude Code, and send the Vertex web-search beta header for Claude 5 requests.
+
+## 0.13.5
+
+### Patch Changes
+
+- [#30055](https://github.com/CherryHQ/cherry-studio/pull/30055) [`c30b0ea`](https://github.com/CherryHQ/cherry-studio/commit/c30b0ea429199921faa17a9873bd4108fec3b9a1) Thanks [@DeJeune](https://github.com/DeJeune)! - Add local model browser display metadata and mirror fields to the local model catalog schema and generated data.
+
+## 0.13.4
+
+### Patch Changes
+
+- [#30132](https://github.com/CherryHQ/cherry-studio/pull/30132) [`56f0d71`](https://github.com/CherryHQ/cherry-studio/commit/56f0d716e93761924297da9d8bb9d2e55964022b) Thanks [@DeJeune](https://github.com/DeJeune)! - Default standard GGUF releases to llama-server and remove the unused node-llama-cpp runtime archives and binding option.
+
+## 0.13.3
+
+### Patch Changes
+
+- [#30006](https://github.com/CherryHQ/cherry-studio/pull/30006) [`7e55255`](https://github.com/CherryHQ/cherry-studio/commit/7e55255d40a3b4f5391c410bcd8f567e3fb491da) Thanks [@1lck](https://github.com/1lck)! - Update desktop model recommendations for AMD and NVIDIA hardware, pin the CUDA packages for llama-server, and use llama-server for new text-only LFM, GPT-OSS and Qwen3 Instruct installations.
+
 ## 0.13.2
 
 ### Patch Changes

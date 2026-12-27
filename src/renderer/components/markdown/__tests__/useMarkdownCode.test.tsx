@@ -1,7 +1,7 @@
 import { render, renderHook, screen } from '@testing-library/react'
-import type { Components } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { Components } from '@cherrystudio/ui'
 import { scanStandaloneHtmlArtifact } from '@renderer/components/chat/messages/markdown/standaloneHtmlArtifact'
 import { updateCodeBlock } from '@renderer/utils/markdown'
 

@@ -69,15 +69,17 @@ import type {
 import {
   authStatusCache,
   getGitHubIdentityKey,
+  getGitHubPrResetGeneration,
   getLastGitHubIdentityKey,
   invalidatePrCaches,
   prDetailCache,
   prDetailCacheKey,
   prDiffCache,
-  prDiffCacheKey,
   prInboxCache,
   prInboxCacheKey,
+  prRevisionCacheKey,
   subscribeGitHubCacheCleared,
+  subscribeGitHubPrCacheReset,
   syncGitHubIdentity,
   useIntentPrefetch,
   useLoadGitHubListOnEntry
@@ -85,6 +87,7 @@ import {
 import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
 import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
+import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import {
   GitHubPrChecksPill,
   GitHubPrChecksSection,
@@ -340,7 +343,7 @@ export function GitHubPrInboxPage() {
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
   const [selectedCommitByKey, setSelectedCommitByKey] = useState<Record<string, string | null>>({})
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null)
-  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code' | 'checks'>('overview')
+  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code' | 'checks' | 'artifacts'>('overview')
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
@@ -359,7 +362,9 @@ export function GitHubPrInboxPage() {
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
   const [copiedCheckout, setCopiedCheckout] = useState(false)
 
+  const accountGeneration = useRef(getGitHubPrResetGeneration())
   const resetPerAccountState = useCallback(() => {
+    accountGeneration.current = getGitHubPrResetGeneration()
     activeCacheKeyRef.current = ''
     latestBodyByKeyRef.current = {}
     pendingBodyByKeyRef.current = {}
@@ -376,6 +381,8 @@ export function GitHubPrInboxPage() {
     setReplyDrafts({})
   }, [])
 
+  useEffect(() => subscribeGitHubPrCacheReset(resetPerAccountState), [resetPerAccountState])
+
   useEffect(() => {
     return subscribeGitHubCacheCleared(() => {
       listLoadSeqRef.current += 1
@@ -388,9 +395,8 @@ export function GitHubPrInboxPage() {
       setLoadingMore(false)
       setLoadingDetailKey(null)
       setLoadingDiffKey(null)
-      resetPerAccountState()
     })
-  }, [resetPerAccountState])
+  }, [])
 
   useEffect(() => {
     setEditingTitle(false)
@@ -440,7 +446,9 @@ export function GitHubPrInboxPage() {
 
       const getCacheKey = (identityKey: string, query = getListQuery(identityKey)) =>
         prInboxCacheKey({ ...query, identityKey })
-      const cachedIdentity = revalidate ? getLastGitHubIdentityKey() : null
+      // Don't reuse a preview after a reset while the inbox was hidden.
+      const cachedIdentity =
+        revalidate && accountGeneration.current === getGitHubPrResetGeneration() ? getLastGitHubIdentityKey() : null
       if (revalidate && activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
         activeIdentityRef.current = null
         setAuth(null)
@@ -720,6 +728,7 @@ export function GitHubPrInboxPage() {
 
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
+      if (activeIdentityRef.current !== tab.identityKey) return
       const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
         const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
         const optimisticBody = latestBodyByKeyRef.current[tab.key]
@@ -731,7 +740,6 @@ export function GitHubPrInboxPage() {
       }
       const cached = force ? null : prDetailCache.get(tab.key)
       if (cached) {
-        if (activeIdentityRef.current !== tab.identityKey) return
         setDetailsByKey((prev) => (prev[tab.key] ? prev : mergePendingBody(prev, cached.value)))
         if (!cached.isStale) return
       }
@@ -785,7 +793,7 @@ export function GitHubPrInboxPage() {
           : pinnedHead
             ? `head:${pinnedHead}`
             : 'all'
-      const diffKey = prDiffCacheKey(tab.identityKey, tab.owner, tab.repo, tab.number, diffRevision)
+      const diffKey = prRevisionCacheKey(tab.identityKey, tab.owner, tab.repo, tab.number, diffRevision)
       const cached = force ? null : prDiffCache.get(diffKey)
       if (cached) {
         if (activeIdentityRef.current !== tab.identityKey) return
@@ -899,6 +907,7 @@ export function GitHubPrInboxPage() {
   )
   const activeCommitOid = activeKey ? (selectedCommitByKey[activeKey] ?? null) : null
   const activeBaseRefOid = isValidFullOid(activeDetail?.baseRefOid) ? activeDetail.baseRefOid : undefined
+  const supportsArtifacts = activeDetail?.host === 'github.com'
   const activeHeadRefOid = isValidFullOid(activeDetail?.headRefOid) ? activeDetail.headRefOid : undefined
   const hasActiveDetail = activeDetail !== null
   const activeDiffRevision = activeCommitOid
@@ -909,7 +918,7 @@ export function GitHubPrInboxPage() {
         ? `head:${activeHeadRefOid}`
         : 'all'
   const activeDiffKey = activeTab
-    ? prDiffCacheKey(activeTab.identityKey, activeTab.owner, activeTab.repo, activeTab.number, activeDiffRevision)
+    ? prRevisionCacheKey(activeTab.identityKey, activeTab.owner, activeTab.repo, activeTab.number, activeDiffRevision)
     : null
   const activeDiff = activeDiffKey ? (diffsByKey[activeDiffKey] ?? null) : null
 
@@ -1066,7 +1075,7 @@ export function GitHubPrInboxPage() {
     )
     if (ok && activeIdentityRef.current === targetTab.identityKey) {
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next
@@ -1092,7 +1101,7 @@ export function GitHubPrInboxPage() {
         .then(() => undefined)
     )
     if (ok && activeIdentityRef.current === targetTab.identityKey) {
-      setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
+      setReplyDrafts((prev) => (prev[threadId] === replyDrafts[threadId] ? { ...prev, [threadId]: '' } : prev))
     }
   }
 
@@ -1203,7 +1212,7 @@ export function GitHubPrInboxPage() {
     )
     if (ok && comment && activeIdentityRef.current === targetTab.identityKey) {
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next
@@ -2238,13 +2247,12 @@ export function GitHubPrInboxPage() {
                     </div>
                   </div>
 
-                  {/* 4 Tabs: Overview / Activity / Checks / Code */}
                   <Tabs
-                    value={detailTab}
-                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code' | 'checks')}
+                    value={detailTab === 'artifacts' && !supportsArtifacts ? 'overview' : detailTab}
+                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code' | 'checks' | 'artifacts')}
                     className="flex min-h-0 flex-1 flex-col">
                     <div className="flex items-center justify-between border-b border-border px-6 py-2">
-                      <TabsList className="inline-flex w-fit">
+                      <TabsList className="min-w-0 justify-start overflow-x-auto [&>*]:flex-none">
                         <TabsTrigger value="overview" className="px-3 text-xs">
                           {t('pr.tabs.overview')}
                         </TabsTrigger>
@@ -2274,6 +2282,11 @@ export function GitHubPrInboxPage() {
                           <span>{t('inbox.tabs.code')}</span>
                           <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
                         </TabsTrigger>
+                        {supportsArtifacts && (
+                          <TabsTrigger value="artifacts" className="text-xs">
+                            {t('pr.tabs.artifacts')}
+                          </TabsTrigger>
+                        )}
                       </TabsList>
 
                       <GitHubPrChecksPill
@@ -2314,6 +2327,15 @@ export function GitHubPrInboxPage() {
                     ) : (
                       <ScrollArea className="min-h-0 flex-1">
                         <div className="p-6">
+                          <TabsContent value="artifacts" className="m-0">
+                            {detailTab === 'artifacts' && supportsArtifacts && (
+                              <GitHubPrArtifactsTab
+                                key={activeDetail.url}
+                                detail={activeDetail}
+                                onOpenUrl={openExternalUrl}
+                              />
+                            )}
+                          </TabsContent>
                           <TabsContent value="overview" className="m-0 space-y-5">
                             {activeStack && activeStackKey && (
                               <GitHubPrStackBar
