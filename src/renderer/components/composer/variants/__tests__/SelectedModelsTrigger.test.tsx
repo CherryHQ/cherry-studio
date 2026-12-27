@@ -43,12 +43,6 @@ vi.mock('@cherrystudio/ui', () => {
       onPointerEnter?: () => void
       onPointerLeave?: () => void
     }) => {
-      void align
-      void side
-      void sideOffset
-      void onOpenAutoFocus
-      void onCloseAutoFocus
-
       return currentPopoverOpen ? (
         <div {...props} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
           {children}
@@ -202,5 +196,32 @@ describe('SelectedModelsTrigger', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('caps trigger avatars at 3 and shows an overflow count while listing all selected models in the popover', () => {
+    const manyModels: Model[] = Array.from({ length: 12 }, (_, index) => ({
+      ...modelA,
+      id: `provider-a::model-${index}`,
+      apiModelId: `model-${index}`,
+      name: `Model ${index}`
+    }))
+
+    render(
+      <SelectedModelsTrigger
+        models={manyModels}
+        assistantModel={manyModels[0]}
+        providers={providers}
+        fallbackLabel="Select model"
+        onModelsChange={vi.fn()}
+        onRestore={vi.fn()}
+      />
+    )
+
+    const icons = screen.getByTestId('selected-models-trigger-icons')
+    expect(icons.querySelectorAll('[data-testid^="model-avatar-"]')).toHaveLength(3)
+    expect(screen.getByTestId('selected-models-trigger-overflow')).toHaveTextContent('+9')
+
+    openSelectedModelsPopover()
+    expect(screen.getByText('Model 11')).toBeInTheDocument()
   })
 })

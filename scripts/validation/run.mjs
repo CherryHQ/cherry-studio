@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -17,6 +18,7 @@ const { values } = parseArgs({
     committed: { type: 'boolean' },
     group: { type: 'string' },
     shard: { type: 'string' },
+    'format-checked': { type: 'boolean' },
     'no-tests': { type: 'boolean' },
     'github-output': { type: 'boolean' }
   }
@@ -69,7 +71,9 @@ else {
 if (values.plan || values['github-output']) process.exit(0)
 
 const tasks = plan.tasks.filter(
-  (task) => !values.group || values.group === 'checks' || checkTasks[task].group === values.group
+  (task) =>
+    !(task === 'format' && values['format-checked']) &&
+    (!values.group || values.group === 'checks' || checkTasks[task].group === values.group)
 )
 const projects =
   values.group === 'platform' && plan.platform
@@ -99,25 +103,69 @@ if (tasks.some((task) => task.startsWith('types-')) || projects.length) {
 }
 for (const task of tasks) run(checkTasks[task].args)
 if (projects.length) {
-  const files =
-    values.group === 'platform'
-      ? execFileSync('git', ['ls-files', '-z', '--', 'src/main', 'src/shared', 'native/system-speech'], {
-          cwd: root,
-          encoding: 'utf8'
-        })
-          .split('\0')
-          .filter(
-            (file) =>
-              /\.(test|spec)\.tsx?$/.test(file) && readFileSync(join(root, file), 'utf8').includes('process.platform')
-          )
-      : []
-  if (values.group === 'platform' && !files.length) throw new Error('No platform-gated tests found')
-  run([
+  const vitest = [
     'exec',
     'vitest',
     'run',
     ...projects.flatMap((project) => ['--project', project]),
-    ...files,
     ...(values.shard ? [`--shard=${values.shard}`] : [])
-  ])
+  ]
+  if (values.group !== 'platform') run(vitest)
+  else {
+    const platform = { win32: 'windows', darwin: 'macos' }[process.platform]
+    if (!platform) throw new Error('Native validation requires a Windows or macOS host')
+    const files = execFileSync(
+      'git',
+      [
+        'ls-files',
+        '-z',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '--',
+        'src/main',
+        'src/shared',
+        'native/system-speech'
+      ],
+      { cwd: root, encoding: 'utf8' }
+    )
+      .split('\0')
+      .filter((file) => /\.native\.(test|spec)\.tsx?$/.test(file) && existsSync(join(root, file)))
+    if (!files.length) throw new Error('No native test files found')
+    const reportDirectory = mkdtempSync(join(tmpdir(), 'cherry-native-platform-'))
+    const report = join(reportDirectory, 'vitest.json')
+    try {
+      run([
+        ...vitest,
+        ...files,
+        `--tags-filter=native/${platform}`,
+        '--reporter=verbose',
+        '--reporter=json',
+        `--outputFile=${report}`
+      ])
+      const { testResults } = JSON.parse(readFileSync(report, 'utf8'))
+      const required = ['workspaceStorage.native.test.ts']
+      if (platform === 'windows') required.push('piPowerShell.native.test.ts', 'browserCookieKey.native.test.ts')
+      for (const file of required) {
+        if (
+          !testResults.some(
+            (suite) => basename(suite.name) === file && suite.assertionResults.some((test) => test.status === 'passed')
+          )
+        )
+          throw new Error(`No tagged native test passed in ${file}`)
+      }
+    } finally {
+      rmSync(reportDirectory, { recursive: true, force: true })
+    }
+    run(['--filter', '@cherrystudio/system-speech', 'build:native'])
+    run(['--filter', '@cherrystudio/system-speech', `smoke:${platform}`])
+    run([
+      'exec',
+      'vitest',
+      'run',
+      '--project',
+      'sandbox',
+      ...(platform === 'windows' ? ['packages/sandbox/tests/contracts/'] : [])
+    ])
+  }
 }

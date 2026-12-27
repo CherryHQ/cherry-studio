@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -90,29 +91,31 @@ export function ExportAssistantsDialog({
             <EmptyState title={t('common.no_results')} />
           ) : (
             visible.map((assistant) => (
-              <label
+              <ControlRow
                 key={assistant.id}
-                className="flex cursor-pointer items-start gap-3 rounded-md p-3 hover:bg-accent focus-within:bg-accent">
-                <Checkbox
-                  aria-label={assistant.name}
-                  checked={selected.has(assistant.id)}
-                  disabled={exporting}
-                  onCheckedChange={(checked) =>
-                    setSelected((previous) => {
-                      const next = new Set(previous)
-                      if (checked === true) next.add(assistant.id)
-                      else next.delete(assistant.id)
-                      return next
-                    })
-                  }
-                />
+                className="gap-3 rounded-md p-3 hover:bg-accent focus-within:bg-accent"
+                control={
+                  <Checkbox
+                    aria-label={assistant.name}
+                    checked={selected.has(assistant.id)}
+                    disabled={exporting}
+                    onCheckedChange={(checked) =>
+                      setSelected((previous) => {
+                        const next = new Set(previous)
+                        if (checked === true) next.add(assistant.id)
+                        else next.delete(assistant.id)
+                        return next
+                      })
+                    }
+                  />
+                }>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm text-foreground">{assistant.name}</span>
+                  <span className="block truncate text-foreground">{assistant.name}</span>
                   {assistant.description && (
-                    <span className="block line-clamp-2 text-sm text-muted-foreground">{assistant.description}</span>
+                    <span className="block line-clamp-2 text-muted-foreground">{assistant.description}</span>
                   )}
                 </span>
-              </label>
+              </ControlRow>
             ))
           )}
         </ScrollArea>

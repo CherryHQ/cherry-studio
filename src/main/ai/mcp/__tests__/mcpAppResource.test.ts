@@ -41,6 +41,16 @@ describe('prepareMcpAppResource', () => {
       ])
     )
     expect(prepared.origins).toEqual(['https://static.example.com', 'https://api.example.com'])
+    expect(prepared.prefersBorder).toBeUndefined()
+  })
+
+  it('forwards explicit prefersBorder declarations from resource UI metadata', () => {
+    expect(prepareMcpAppResource([{ ...resource, _meta: { ui: { prefersBorder: true } } }], uri).prefersBorder).toBe(
+      true
+    )
+    expect(prepareMcpAppResource([{ ...resource, _meta: { ui: { prefersBorder: false } } }], uri).prefersBorder).toBe(
+      false
+    )
   })
 
   it('does not load a legacy MIME type, the wrong URI, or ambiguous resources', () => {

@@ -199,6 +199,69 @@ describe('SpanDetail copy', () => {
     })
   })
 
+  it('preserves the original JSON numbers when displaying and copying an HTTP response', async () => {
+    const user = setupUser()
+    const outputs = '{"recordId":9007199254740993,"ratio":1.2300}'
+    const expected = '{\n  "recordId": 9007199254740993,\n  "ratio": 1.2300\n}'
+    render(<SpanDetail node={node({ attributes: { tags: 'HTTP', outputs } })} onShowList={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'trace.outputs' }))
+    expect(screen.getByTestId('code-viewer').textContent).toBe(expected)
+
+    await user.click(screen.getByRole('button', { name: 'common.copy' }))
+    expect(mocks.writeText).toHaveBeenCalledWith(expected)
+  })
+
+  it('displays and copies valid depth-100 HTTP JSON without changing its source tokens', async () => {
+    const user = setupUser()
+    const outputs =
+      '{"a":'.repeat(99) + '{"2":9007199254740993,"1":1.2300,"dup":"first","dup":"second"}' + '}'.repeat(99)
+    render(<SpanDetail node={node({ attributes: { tags: 'HTTP', outputs } })} onShowList={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'trace.outputs' }))
+    await user.click(screen.getByRole('button', { name: 'common.copy' }))
+
+    const displayed = screen.getByTestId('code-viewer').textContent ?? ''
+    expect(mocks.writeText).toHaveBeenCalledWith(displayed)
+    expect(displayed).not.toContain('undefined')
+    expect(() => JSON.parse(displayed)).not.toThrow()
+    expect(displayed).toContain('9007199254740993')
+    expect(displayed).toContain('1.2300')
+    expect(Array.from(displayed.matchAll(/"dup"\s*:\s*"([^"]*)"/g), (match) => match[1])).toEqual(['first', 'second'])
+    expect(displayed).toMatch(/"2"\s*:[\s\S]*"1"\s*:/)
+  })
+
+  it('copies formatted HTTP JSON with its CRLF layout, duplicate keys, and literal escapes', async () => {
+    const user = setupUser()
+    const outputs =
+      String.raw`{"2":"b","1":"a","k":1,"k":2,"emptyObj":{},"emptyArr":[],"esc":"a{b}[c]:d,\"e\\n\u0041"}` + '\r\n   '
+    const expected = [
+      '{',
+      '  "2": "b",',
+      '  "1": "a",',
+      '  "k": 1,',
+      '  "k": 2,',
+      '  "emptyObj": {},',
+      '  "emptyArr": [],',
+      String.raw`  "esc": "a{b}[c]:d,\"e\\n\u0041"`,
+      '}'
+    ].join('\r\n')
+    render(<SpanDetail node={node({ attributes: { tags: 'HTTP', outputs } })} onShowList={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'trace.outputs' }))
+    await user.click(screen.getByRole('button', { name: 'common.copy' }))
+
+    expect(mocks.writeText).toHaveBeenCalledWith(expected)
+  })
+
+  it('keeps a malformed JSON response as plain text', () => {
+    const data = '{"recordId":9007199254740993,}'
+    const result = formatTabData(node(), [{ value: 'outputs', label: 'outputs', data }], 'outputs')
+
+    expect(result.contentLanguage).toBe('text')
+    expect(result.content).toBe(data)
+  })
+
   it('copies the exception event shown on an error span output tab', async () => {
     const user = setupUser()
     render(
@@ -283,6 +346,31 @@ describe('formatTabData large-payload guard (issue #19564)', () => {
     const result = formatTabData(node({}), [{ value: 'raw', label: 'raw', data: circular }], 'raw')
     expect(typeof result.content).toBe('string')
     expect(result.contentLanguage).toBe('text')
+  })
+})
+
+describe('formatTabData JSON formatting (issue #26257)', () => {
+  it('returns a depth-3000 array as valid, unchanged JSON', () => {
+    const data = '['.repeat(3000) + '"leaf"' + ']'.repeat(3000)
+    const result = formatTabData(node(), [{ value: 'outputs', label: 'outputs', data }], 'outputs')
+
+    expect(result.content).toBe(data)
+    expect(result.contentLanguage).toBe('json')
+    expect(result.isLarge).toBe(false)
+    expect(result.fullLength).toBe(data.length)
+    expect(result.content).not.toContain('undefined')
+    expect(() => JSON.parse(result.content)).not.toThrow()
+  })
+
+  it('flags a 100,000-character input as large when formatting takes it over the threshold', () => {
+    const value = 'a'.repeat(99_992)
+    const data = '{"a":"' + value + '"}'
+    const result = formatTabData(node(), [{ value: 'outputs', label: 'outputs', data }], 'outputs')
+
+    expect(result.content).toBe('{\n  "a": "' + value + '"\n}')
+    expect(result.contentLanguage).toBe('json')
+    expect(result.fullLength).toBe(100_005)
+    expect(result.isLarge).toBe(true)
   })
 })
 

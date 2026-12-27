@@ -1,7 +1,12 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const piCli = {
-  modelConfig: { target: 'pi-settings', overrides: ['PI_CODING_AGENT_DIR'] },
+  legacyCliId: 'pi',
+  modelConfig: { tool: 'pi', target: 'pi-settings', overrides: ['PI_CODING_AGENT_DIR'] },
+  modelSupport: {
+    endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
+  },
+  launchBinding: { kind: 'overlay-home', variable: 'PI_CODING_AGENT_DIR' },
   id: 'pi-acp',
   credentialScope: 'provider',
   loginArgs: ['auth', 'login'],

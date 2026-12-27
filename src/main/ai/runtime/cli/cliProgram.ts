@@ -17,10 +17,10 @@ import { autoDiscoverGitBash, findExecutableInEnv } from '@main/utils/commandRes
 import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
 import { getRawShellEnv } from '@main/utils/shellEnv'
 import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
+import type { CliConfigTarget } from '@shared/cliConfig'
 
 import { readModelProfile, type CliModelBinding, type CliModelProfile } from './cliModelProfile'
-import { type InstalledBinary, selectAvailableInstallation } from './installedCli'
+import { getClaudeSdkFallback, type InstalledBinary, selectAvailableInstallation } from './installedCli'
 import { bindLaunchModel } from './launchBinding'
 import { resolveRequiredRuntime } from './runtimeDependency'
 
@@ -29,7 +29,7 @@ type LaunchPurpose = 'session' | 'chat' | 'models' | 'account' | 'terminal-accou
 type CliCommand = { executable: string; args: string[]; env: Record<string, string> }
 export type PrepareCliCommand = (command: CliCommand) => Promise<CliCommand & { source: InstalledBinary['source'] }>
 
-type CliLaunchPolicy = CliModelBinding & {
+export type CliLaunchPolicy = CliModelBinding & {
   componentId?: string
   defaultEnv?(): Record<string, string>
   hostBinary?: AcpHostBinary
@@ -132,6 +132,24 @@ export async function resolveCliProgram(
   /** `bindModel` hands the Agent's Cherry model to this launch; the caller owns `modelBinding.dispose`. */
   options: { sessionId?: string; bindModel?: boolean } = {}
 ) {
+  // Hold a shared launch lease while resolving so install/update/uninstall cannot swap the executable mid-resolution.
+  const launchLease = config.presetId
+    ? application.get('LocalAgentInstallService').acquirePresetLaunchLease(config.presetId)
+    : undefined
+  try {
+    return await resolveCliProgramWithLease(config, purpose, signal, policy, options)
+  } finally {
+    launchLease?.dispose()
+  }
+}
+
+async function resolveCliProgramWithLease(
+  config: LocalAgentConfiguration,
+  purpose: LaunchPurpose,
+  signal?: AbortSignal,
+  policy?: CliLaunchPolicy,
+  options: { sessionId?: string; bindModel?: boolean } = {}
+) {
   const terminal = purpose === 'cli' || purpose === 'terminal-account'
   const definition = getLocalAgentPreset(config.presetId)
   if (definition?.protocol === 'cursor' || (config.presetId !== undefined && !definition))
@@ -165,12 +183,11 @@ export async function resolveCliProgram(
     const names = [preset.executable, ...(preset.aliases ?? [])]
     const snapshots = await application.get('BinaryManager').getToolSnapshots(names)
     installation = await selectAvailableInstallation(preset, snapshots)
+    if (installation.source === 'none') installation = getClaudeSdkFallback(preset.executable) ?? installation
   }
   if (installation.source === 'none') {
     throw Object.assign(new Error('Local agent is not installed'), { code: 'LOCAL_AGENT_NOT_INSTALLED' })
   }
-  if (config.presetId && application.get('LocalAgentInstallService').isUninstalling(config.presetId))
-    throw new Error('Local agent is being uninstalled')
   const installed: InstalledBinary = installation
   const { path: executable, source } = installed
   const dependencies = [

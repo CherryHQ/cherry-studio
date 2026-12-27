@@ -1,7 +1,9 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { describe, expect, it, vi } from 'vitest'
 
-import { searchWithCursor } from '../ftsSearch'
+import { buildSearchSnippet } from '@main/utils/searchSnippet'
+
+import { type SearchFetchContext, searchWithCursor } from '../ftsSearch'
 
 type TestSearchRow = {
   id: string
@@ -49,6 +51,74 @@ describe('searchWithCursor', () => {
     expect(result.items).toEqual([{ id: 'message-1', createdAt: 100, snippet: 'custom snippet' }])
   })
 
+  it('retains a candidate whose search term is between literal comparison operators', () => {
+    const text = 'score < 100 and limit > 10'
+    const row = { id: 'comparison', createdAt: 100, searchableText: text }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: 'limit',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([{ id: 'comparison', createdAt: 100, snippet: text }])
+  })
+
+  it('retains an email autolink candidate and displays the address without brackets', () => {
+    const row = {
+      id: 'email-autolink',
+      createdAt: 100,
+      searchableText: 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+    }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: '314qa@example.invalid',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([
+      { id: 'email-autolink', createdAt: 100, snippet: 'Contact 314qa@example.invalid if 41<42 and demand > 10.' }
+    ])
+  })
+
+  it('unwraps an email autolink when the query also contains a comparison operator', () => {
+    const row = {
+      id: 'email-autolink-after-comparison',
+      createdAt: 100,
+      searchableText: 'Rule 41<42. Contact <919mcv19qa@example.invalid>.'
+    }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: '41<42 919mcv19qa@example.invalid',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([
+      {
+        id: 'email-autolink-after-comparison',
+        createdAt: 100,
+        snippet: 'Rule 41<42. Contact 919mcv19qa@example.invalid.'
+      }
+    ])
+  })
+
   it('rejects an empty raw cursor before fetching rows', async () => {
     const fetchRows = vi.fn(() => [])
 
@@ -90,12 +160,15 @@ describe('searchWithCursor', () => {
   it('continues scanning into a later chunk when the first candidates fail regex validation', async () => {
     const fetchRows = vi
       .fn()
-      .mockReturnValueOnce([{ id: 'rejected-1', createdAt: 300, searchableText: 'haystack only' }])
+      .mockReturnValueOnce([
+        { id: 'rejected-1', createdAt: 400, searchableText: 'haystack only' },
+        { id: 'rejected-2', createdAt: 300, searchableText: 'haystack again' }
+      ])
       .mockReturnValueOnce([{ id: 'accepted-1', createdAt: 200, searchableText: 'needle appears here' }])
-      .mockReturnValueOnce([])
 
     const result = searchWithCursor<TestSearchRow, TestSearchItem>({
       q: 'needle',
+      limit: 1,
       cursorConfig: {
         fieldMessage: 'must be a valid search cursor',
         errorMessage: 'Invalid search cursor'
@@ -117,7 +190,40 @@ describe('searchWithCursor', () => {
     })
 
     expect(result.items).toEqual([{ id: 'accepted-1', createdAt: 200, snippet: 'needle appears here' }])
+    expect(fetchRows.mock.calls.map(([context]) => context.chunkSize)).toEqual([2, 200])
   })
+
+  it.each([
+    { matchCount: 300, expectedIds: ['m-0', 'm-1', 'm-2', 'm-3', 'm-4'], expectedCursor: '996:m-4' },
+    { matchCount: 3, expectedIds: ['m-0', 'm-1', 'm-2'], expectedCursor: undefined }
+  ])(
+    'fills a page of five from $matchCount matches with one small query',
+    ({ matchCount, expectedIds, expectedCursor }) => {
+      const matches = Array.from({ length: matchCount }, (_, index) => ({
+        id: `m-${index}`,
+        createdAt: 1000 - index,
+        searchableText: 'needle'
+      }))
+      const fetchRows = vi.fn(({ offset, chunkSize }: SearchFetchContext) => matches.slice(offset, offset + chunkSize))
+
+      const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+        q: 'needle',
+        limit: 5,
+        cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+        fetchRows,
+        getSearchableText: (row) => row.searchableText,
+        buildSnippet: (text) => text,
+        mapRow: (row, { snippet }) => ({
+          item: { id: row.id, createdAt: row.createdAt, snippet },
+          sort: { createdAt: row.createdAt, id: row.id }
+        })
+      })
+
+      expect(result.items.map((item) => item.id)).toEqual(expectedIds)
+      expect(result.nextCursor).toBe(expectedCursor)
+      expect(fetchRows.mock.calls.map(([context]) => context.chunkSize)).toEqual([6])
+    }
+  )
 
   it('uses the last returned item as the next cursor boundary when limit plus one matches exist', async () => {
     const fetchRows = vi.fn().mockReturnValueOnce([

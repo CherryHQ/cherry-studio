@@ -30,6 +30,7 @@ export const mockPreferenceDefaults: Record<string, any> = {
 
   // Feature flags
   'feature.code_cli.agent_order': [],
+  'feature.code_cli.auto_update': getDefaultValue('feature.code_cli.auto_update'),
   'feature.web_search': true,
   'feature.reasoning': false,
   'feature.tool_calling': true,
@@ -63,7 +64,9 @@ export const mockPreferenceDefaults: Record<string, any> = {
   'feature.agent.file_pane.tab_size': 2,
   'chat.topics.sort': getDefaultValue('chat.topics.sort'),
   'agent.session.sort': getDefaultValue('agent.session.sort'),
-  'agent.details.sections': getDefaultValue('agent.details.sections')
+  'agent.details.sections': getDefaultValue('agent.details.sections'),
+  'agent.workbench.config': getDefaultValue('agent.workbench.config'),
+  'agent.workbench.hints': getDefaultValue('agent.workbench.hints')
 
   // Add more defaults as needed
 }

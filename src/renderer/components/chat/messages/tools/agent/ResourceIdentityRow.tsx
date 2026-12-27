@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { EmojiAvatar } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { DEFAULT_AGENT_CREATE_AVATAR } from '@shared/ai/agentCreateCommand'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 
@@ -66,9 +67,9 @@ export function ResourceIdentityRow({
       <ResourceAvatar kind={kind} emoji={emoji} avatarSrc={avatarSrc} size={32} />
       <div className="min-w-40 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-medium text-[13px] text-foreground leading-5" title={name}>
-            {name}
-          </span>
+          <OverflowTitle title={name}>
+            <span className="truncate font-medium text-[13px] text-foreground leading-5">{name}</span>
+          </OverflowTitle>
           <span className="shrink-0 text-[11px] text-foreground-tertiary leading-5">
             {kind === 'agent' ? t('library.type.agent') : t('library.type.assistant')}
           </span>

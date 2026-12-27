@@ -161,7 +161,12 @@ required service tier.`,
       await expect(diagnoseError(makeError(), 'en')).resolves.toMatchObject({ summary: 'Error' })
       expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith(
         'ai.text.generate',
-        expect.objectContaining({ uniqueModelId: defaultModel.id, requestOptions: { maxRetries: 0 } })
+        expect.objectContaining({
+          uniqueModelId: defaultModel.id,
+          // Diagnosis must keep working for a signed-out user on the built-in free model.
+          utilityTask: true,
+          requestOptions: { maxRetries: 0 }
+        })
       )
     })
 
@@ -197,6 +202,38 @@ required service tier.`,
 
       const result = await diagnoseError(makeError(), 'en')
       expect(result.category).toBe('unknown')
+    })
+
+    it('treats an invalid inline image as a request error, not a rate limit', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'bad_request', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          message:
+            'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64: string argument should contain only ASCII characters)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context).toContain('inline image')
+      expect(context.toLowerCase()).not.toContain('rate limit')
+      expect(context.toLowerCase()).not.toContain('too many requests')
+    })
+
+    it('keeps rate-limit context for a real HTTP 429 with the same wording', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'rate_limit', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          statusCode: 429,
+          message: 'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context.toLowerCase()).toContain('rate limit')
     })
 
     it('forwards responseBody and uses its quota signal in the prompt', async () => {

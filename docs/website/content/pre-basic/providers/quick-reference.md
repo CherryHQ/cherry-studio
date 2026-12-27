@@ -34,7 +34,7 @@ Cherry Studio 内置 **60+ 家服务商**，本页提供总览表，找到目标
 | 服务商 | 一句话特点 | 官网 | 专题文档 |
 |---|---|---|---|
 | **DeepSeek** | 编程与推理性价比之王 | [deepseek.com](https://platform.deepseek.com/) | [→](deepseek.md) |
-| **Moonshot AI (Kimi)** | 超长上下文（最长 200 万字） | [moonshot.cn](https://platform.moonshot.cn/) | [→](moonshot.md) |
+| **Moonshot AI (Kimi)** | 超长上下文（100 万 token） | [kimi.com](https://platform.kimi.com/) | [→](moonshot.md) |
 | **ZhiPu (智谱)** | GLM 系列，多模态，兼容 Anthropic 可跑智能体 | [bigmodel.cn](https://open.bigmodel.cn/) | [→](zhipu.md) |
 | **doubao (豆包/火山引擎)** | 字节出品，价格亲民 | [volcengine.com](https://www.volcengine.com/product/doubao) | [→](doubao.md) |
 | **Baidu Cloud (文心一言)** | 百度 ERNIE 系列 | [cloud.baidu.com](https://cloud.baidu.com/) | — |

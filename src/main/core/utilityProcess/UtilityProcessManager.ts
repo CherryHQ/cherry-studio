@@ -13,7 +13,8 @@ import type {
   UtilityProcessClient,
   UtilityProcessContract,
   UtilityProcessDefinition,
-  UtilityProcessInstance
+  UtilityProcessInstance,
+  UtilityProcessInstanceOptions
 } from './types'
 import { UtilityProcessError } from './UtilityProcessError'
 
@@ -62,6 +63,10 @@ export class UtilityProcessManager extends BaseService {
     this.definitions.set(definition.id, definition)
   }
 
+  isProcessReady(id: string): boolean {
+    return this.hosts.get(id)?.isReady ?? false
+  }
+
   /** Returns the cached client for a registered definition; accepts only the registered object itself. */
   client<Contract extends UtilityProcessContract, InitData>(
     definition: UtilityProcessDefinition<Contract, InitData>
@@ -74,6 +79,7 @@ export class UtilityProcessManager extends BaseService {
     const cached = this.clients.get(definition)
     if (cached !== undefined) return cached as UtilityProcessClient<Contract>
     const client: UtilityProcessClient<Contract> = {
+      setIdleTimeoutMs: (timeoutMs) => this.hostFor(definition).setIdleTimeoutMs(timeoutMs),
       request: async (method, input, options) => {
         if (!this.accepting) {
           throw new UtilityProcessError(
@@ -102,17 +108,21 @@ export class UtilityProcessManager extends BaseService {
 
   /** Creates an independently owned process; disposing it permanently closes this client. */
   createInstance<Contract extends UtilityProcessContract, InitData>(
-    definition: UtilityProcessDefinition<Contract, InitData>
+    definition: UtilityProcessDefinition<Contract, InitData>,
+    options: UtilityProcessInstanceOptions<InitData> = {}
   ): UtilityProcessInstance<Contract> {
     if (this.definitions.get(definition.id) !== definition || !this.accepting) {
       throw new Error('Utility process definition is not registered or manager is stopped')
     }
     const id = randomUUID()
     const key = `${definition.id}:${id}`
-    const host = new ProcessHost(definition, this.deps, id)
+    const instanceDefinition =
+      options.createInitData === undefined ? definition : { ...definition, createInitData: options.createInitData }
+    const host = new ProcessHost(instanceDefinition, this.deps, id, options.restart)
     this.hosts.set(key, host)
     let disposed = false
     return {
+      setIdleTimeoutMs: (timeoutMs) => host.setIdleTimeoutMs(timeoutMs),
       request: async (method, input, options) => {
         if (disposed || !this.accepting) throw new Error('Utility process instance is closed')
         return host.request(method, input, options)

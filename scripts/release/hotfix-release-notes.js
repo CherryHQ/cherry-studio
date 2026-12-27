@@ -24,9 +24,11 @@ function parseBilingualReleaseNotes(releaseNotes) {
   return { english, chinese }
 }
 
+class InvalidHotfixNoteError extends Error {}
+
 function extractHotfixReleaseNote(prBody) {
   const blocks = [...prBody.matchAll(/^ {0,3}```release-note[ \t]*\r?\n([\s\S]*?)^```/gm)]
-  if (blocks.length > 1) throw new Error('A hotfix PR may contain at most one release-note block')
+  if (blocks.length > 1) throw new InvalidHotfixNoteError('A hotfix PR may contain at most one release-note block')
   if (blocks.length === 0) return null
 
   const content = blocks[0][1].replace(/\r\n/g, '\n').trim()
@@ -41,17 +43,17 @@ function extractHotfixReleaseNote(prBody) {
     markerIndexes[1] >= markerIndexes[2] ||
     content.slice(markerIndexes[2] + LANGUAGE_MARKERS[2].length).trim()
   ) {
-    throw new Error('Hotfix release notes must use the exact English and Chinese language markers')
+    throw new InvalidHotfixNoteError('Hotfix release notes must use the exact English and Chinese language markers')
   }
 
   const english = content.slice(markerIndexes[0] + LANGUAGE_MARKERS[0].length, markerIndexes[1]).trim()
   const chinese = content.slice(markerIndexes[1] + LANGUAGE_MARKERS[1].length, markerIndexes[2]).trim()
   const linePattern = /^\[[^\]\r\n]+\] \S[^\r\n]*$/u
   if (!linePattern.test(english) || !linePattern.test(chinese)) {
-    throw new Error('Each hotfix language section must contain one [Component] release-note line')
+    throw new InvalidHotfixNoteError('Each hotfix language section must contain one [Component] release-note line')
   }
   if (!/\p{Script=Han}/u.test(chinese.slice(chinese.indexOf('] ') + 2))) {
-    throw new Error('The Chinese hotfix release-note description must contain Chinese content')
+    throw new InvalidHotfixNoteError('The Chinese hotfix release-note description must contain Chinese content')
   }
 
   return { english, chinese }
@@ -159,8 +161,7 @@ function main() {
   const prBody = process.env.PR_BODY
   if (prBody === undefined) throw new Error('PR_BODY is required')
 
-  extractHotfixReleaseNote(prBody)
-  if (process.argv.includes('--check')) return
+  if (process.argv.includes('--check')) return extractHotfixReleaseNote(prBody)
 
   const packageManifest = JSON.parse(fs.readFileSync('package.json', 'utf8'))
   updateHotfixReleaseMetadata({
@@ -175,11 +176,15 @@ if (require.main === module) {
   try {
     main()
   } catch (error) {
-    if (process.env.RUNNER_TEMP) {
-      fs.writeFileSync(`${process.env.RUNNER_TEMP}/backport-failure-message`, error.message)
+    if (error instanceof InvalidHotfixNoteError) {
+      console.warn(`::warning::Skipping hotfix release note. ${error.message}`)
+    } else {
+      if (process.env.RUNNER_TEMP) {
+        fs.writeFileSync(`${process.env.RUNNER_TEMP}/backport-failure-message`, error.message)
+      }
+      console.error(error.message)
+      process.exitCode = 1
     }
-    console.error(error.message)
-    process.exitCode = 1
   }
 }
 

@@ -95,7 +95,7 @@ index 0055af0c73ad638a59df92fa5d46edc7995da151..e2923dfdd124505790ecc628c5579a2b
  }
  interface OpenRouterProviderSettings {
 diff --git a/dist/index.js b/dist/index.js
-index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b8738b1834c 100644
+index 3c6c1b100611983d32172288e9e40a1e6736320d..93e006b0c6269c23f0e63a355f861778bdc58f0b 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -2585,7 +2585,8 @@ var OpenRouterProviderOptionsSchema = import_v43.z.object({
@@ -108,6 +108,20 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
    }).optional()
  }).optional();
  
+@@ -3449,11 +3450,11 @@ var OpenRouterStreamChatCompletionChunkSchema = import_v46.z.union([
+             import_v46.z.object({
+               index: import_v46.z.number().nullish(),
+               id: import_v46.z.string().nullish(),
+-              type: import_v46.z.literal("function").optional(),
++              type: import_v46.z.string().nullish(),
+               function: import_v46.z.object({
+                 name: import_v46.z.string().nullish(),
+                 arguments: import_v46.z.string().nullish()
+-              }).passthrough()
++              }).passthrough().nullish()
+             }).passthrough()
+           ).nullish(),
+           annotations: import_v46.z.array(
 @@ -3548,7 +3549,8 @@ var OpenRouterChatLanguageModel = class {
      responseFormat,
      topK,
@@ -146,7 +160,311 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
      const args = __spreadValues(__spreadValues(__spreadValues({}, this.getArgs(options)), restOpenrouterOptions), cacheControl != null && !("cache_control" in restOpenrouterOptions) ? { cache_control: cacheControl } : {});
      const { value: response, responseHeaders } = await postJsonToApi({
        url: this.config.url({
-@@ -4542,7 +4545,7 @@ var OpenRouterCompletionLanguageModel = class {
+@@ -3849,7 +3852,31 @@ var OpenRouterChatLanguageModel = class {
+       streamError = err;
+     });
+     const toolCalls = [];
++    const toolCallsByIndex = /* @__PURE__ */ new Map();
++    const toolCallsById = /* @__PURE__ */ new Map();
++    const pendingToolCalls = [];
+     const seenToolCallIds = /* @__PURE__ */ new Set();
++    let latestToolCall;
++    const getNonBlank = (v) => typeof v === "string" && v.trim().length > 0 ? v : void 0;
++    const nextToolCallId = (wireId) => {
++      if (wireId && !seenToolCallIds.has(wireId)) {
++        seenToolCallIds.add(wireId);
++        return wireId;
++      }
++      const id = generateId();
++      seenToolCallIds.add(id);
++      return id;
++    };
++    const sliceCumulative = (current, incoming, allowCumulative) => {
++      if (allowCumulative && current.length > 0 && incoming.length >= current.length && incoming.startsWith(current)) {
++        const trimmed = current.trimStart();
++        if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && !isParsableJson(current)) {
++          return incoming.slice(current.length);
++        }
++      }
++      return incoming;
++    };
++    let hasFinishReason = false;
+     let finishReason = createFinishReason("other");
+     const usage = {
+       inputTokens: {
+@@ -3943,6 +3970,7 @@ var OpenRouterChatLanguageModel = class {
+             }
+             const choice = value.choices[0];
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = mapOpenRouterFinishReason(choice.finish_reason);
+             }
+             if ((choice == null ? void 0 : choice.delta) == null) {
+@@ -4067,126 +4095,85 @@ var OpenRouterChatLanguageModel = class {
+             }
+             if (delta.tool_calls != null) {
+               for (const toolCallDelta of delta.tool_calls) {
+-                const index = (_j = toolCallDelta.index) != null ? _j : toolCalls.length - 1;
+-                if (toolCalls[index] == null) {
+-                  if (toolCallDelta.type !== "function") {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function' type.`
+-                    });
+-                  }
+-                  if (((_k = toolCallDelta.function) == null ? void 0 : _k.name) == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
++                const index = typeof toolCallDelta.index === "number" ? toolCallDelta.index : void 0;
++                const wireId = getNonBlank(toolCallDelta.id);
++                const wireName = getNonBlank(toolCallDelta.function?.name);
++                const rawArgs = toolCallDelta.function?.arguments;
++                let toolCall = (wireId != null ? toolCallsById.get(wireId) : void 0) ?? (index != null ? toolCallsByIndex.get(index) : void 0);
++                if (toolCall != null && wireId != null && !toolCallsById.has(wireId) && wireName != null && (toolCall.function.name !== wireName || isParsableJson(toolCall.function.arguments))) {
++                  toolCall = void 0;
++                }
++                if (toolCall == null && index == null && wireId == null && wireName == null && pendingToolCalls.length === 0) {
++                  toolCall = latestToolCall;
++                }
++                if (toolCall == null) {
++                  let pending = (index != null ? pendingToolCalls.find((item) => item.indexes.includes(index)) : void 0) ?? (wireId != null ? pendingToolCalls.find((item) => item.ids.includes(wireId)) : void 0) ?? (index == null && wireId == null ? (wireName == null ? pendingToolCalls[pendingToolCalls.length - 1] : pendingToolCalls.find((item) => item.indexes.length === 0 && item.ids.length === 0)) : void 0);
++                  if (wireName == null) {
++                    if (pending == null) {
++                      pending = { indexes: [], ids: [], arguments: "" };
++                      pendingToolCalls.push(pending);
++                    }
++                    if (index != null && !pending.indexes.includes(index)) pending.indexes.push(index);
++                    if (wireId != null && !pending.ids.includes(wireId)) pending.ids.push(wireId);
++                    if (typeof rawArgs === "string" && rawArgs.length > 0) pending.arguments += rawArgs;
++                    continue;
+                   }
+-                  let toolCallId = (_l = toolCallDelta.id) != null ? _l : "";
+-                  if (!toolCallId || seenToolCallIds.has(toolCallId)) {
+-                    toolCallId = generateId();
++                  if (pending != null) {
++                    const pos = pendingToolCalls.indexOf(pending);
++                    if (pos !== -1) pendingToolCalls.splice(pos, 1);
+                   }
+-                  seenToolCallIds.add(toolCallId);
+-                  toolCalls[index] = {
++                  const preferredId = (pending == null ? void 0 : pending.ids[0]) ?? wireId;
++                  const toolCallId = nextToolCallId(preferredId);
++                  const buffered = pending ? pending.arguments : "";
++                  const initialArgs = typeof rawArgs === "string" ? buffered + sliceCumulative(buffered, rawArgs, true) : buffered;
++                  toolCall = {
+                     id: toolCallId,
++                    index,
++                    sequence: toolCalls.length,
+                     type: "function",
+                     function: {
+-                      name: toolCallDelta.function.name,
+-                      arguments: (_m = toolCallDelta.function.arguments) != null ? _m : ""
++                      name: wireName,
++                      arguments: initialArgs
+                     },
+-                    inputStarted: false,
++                    inputStarted: true,
+                     sent: false
+                   };
+-                  const toolCall2 = toolCalls[index];
+-                  if (toolCall2 == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: { index, toolCallsLength: toolCalls.length },
+-                      message: `Tool call at index ${index} is missing after creation.`
+-                    });
+-                  }
+-                  if (((_n = toolCall2.function) == null ? void 0 : _n.name) != null && ((_o = toolCall2.function) == null ? void 0 : _o.arguments) != null && isParsableJson(toolCall2.function.arguments)) {
+-                    toolCall2.inputStarted = true;
+-                    controller.enqueue({
+-                      type: "tool-input-start",
+-                      id: toolCall2.id,
+-                      toolName: toolCall2.function.name
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-input-delta",
+-                      id: toolCall2.id,
+-                      delta: toolCall2.function.arguments
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-input-end",
+-                      id: toolCall2.id
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-call",
+-                      toolCallId: toolCall2.id,
+-                      toolName: toolCall2.function.name,
+-                      input: toolCall2.function.arguments,
+-                      providerMetadata: !reasoningDetailsAttachedToToolCall ? {
+-                        openrouter: {
+-                          reasoning_details: accumulatedReasoningDetails
+-                        }
+-                      } : void 0
+-                    });
+-                    reasoningDetailsAttachedToToolCall = true;
+-                    toolCall2.sent = true;
++                  toolCalls.push(toolCall);
++                  if (pending != null) {
++                    for (const pIdx of pending.indexes) toolCallsByIndex.set(pIdx, toolCall);
++                    for (const pId of pending.ids) toolCallsById.set(pId, toolCall);
+                   }
+-                  continue;
+-                }
+-                const toolCall = toolCalls[index];
+-                if (toolCall == null) {
+-                  throw new InvalidResponseDataError({
+-                    data: {
+-                      index,
+-                      toolCallsLength: toolCalls.length,
+-                      toolCallDelta
+-                    },
+-                    message: `Tool call at index ${index} is missing during merge.`
+-                  });
+-                }
+-                if (!toolCall.inputStarted) {
+-                  toolCall.inputStarted = true;
++                  if (index != null) toolCallsByIndex.set(index, toolCall);
++                  if (wireId != null) toolCallsById.set(wireId, toolCall);
++                  toolCallsById.set(toolCallId, toolCall);
++                  latestToolCall = toolCall;
+                   controller.enqueue({
+                     type: "tool-input-start",
+                     id: toolCall.id,
+                     toolName: toolCall.function.name
+                   });
+-                  if (toolCall.function.arguments) {
++                  if (initialArgs.length > 0) {
+                     controller.enqueue({
+                       type: "tool-input-delta",
+                       id: toolCall.id,
+-                      delta: toolCall.function.arguments
++                      delta: initialArgs
+                     });
+                   }
++                  continue;
+                 }
+-                if (((_p = toolCallDelta.function) == null ? void 0 : _p.arguments) != null) {
+-                  toolCall.function.arguments += (_r = (_q = toolCallDelta.function) == null ? void 0 : _q.arguments) != null ? _r : "";
+-                }
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCall.id,
+-                  delta: (_s = toolCallDelta.function.arguments) != null ? _s : ""
+-                });
+-                if (!toolCall.sent && ((_t = toolCall.function) == null ? void 0 : _t.name) != null && ((_u = toolCall.function) == null ? void 0 : _u.arguments) != null && isParsableJson(toolCall.function.arguments)) {
+-                  controller.enqueue({
+-                    type: "tool-input-end",
+-                    id: toolCall.id
+-                  });
+-                  controller.enqueue({
+-                    type: "tool-call",
+-                    toolCallId: toolCall.id,
+-                    toolName: toolCall.function.name,
+-                    input: toolCall.function.arguments,
+-                    providerMetadata: !reasoningDetailsAttachedToToolCall ? {
+-                      openrouter: {
+-                        reasoning_details: accumulatedReasoningDetails
+-                      }
+-                    } : void 0
+-                  });
+-                  reasoningDetailsAttachedToToolCall = true;
+-                  toolCall.sent = true;
++                if (index != null) toolCallsByIndex.set(index, toolCall);
++                if (wireId != null) toolCallsById.set(wireId, toolCall);
++                latestToolCall = toolCall;
++                if (typeof rawArgs === "string") {
++                  const deltaText = sliceCumulative(toolCall.function.arguments, rawArgs, wireName === toolCall.function.name);
++                  if (deltaText.length > 0) {
++                    toolCall.function.arguments += deltaText;
++                    controller.enqueue({
++                      type: "tool-input-delta",
++                      id: toolCall.id,
++                      delta: deltaText
++                    });
++                  }
+                 }
+               }
+             }
+@@ -4215,40 +4202,43 @@ var OpenRouterChatLanguageModel = class {
+             if (hasToolCalls && finishReason.unified === "other") {
+               finishReason = createFinishReason("tool-calls", finishReason.raw);
+             }
+-            if (finishReason.unified === "tool-calls") {
+-              for (const toolCall of toolCalls) {
+-                if (toolCall && !toolCall.sent) {
+-                  const input = isParsableJson(toolCall.function.arguments) ? toolCall.function.arguments : "{}";
+-                  if (!toolCall.inputStarted) {
+-                    controller.enqueue({
+-                      type: "tool-input-start",
+-                      id: toolCall.id,
+-                      toolName: toolCall.function.name
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-input-delta",
+-                      id: toolCall.id,
+-                      delta: input
+-                    });
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-end",
+-                    id: toolCall.id
+-                  });
+-                  controller.enqueue({
+-                    type: "tool-call",
+-                    toolCallId: toolCall.id,
+-                    toolName: toolCall.function.name,
+-                    input,
+-                    providerMetadata: !reasoningDetailsAttachedToToolCall ? {
+-                      openrouter: {
+-                        reasoning_details: accumulatedReasoningDetails
+-                      }
+-                    } : void 0
+-                  });
+-                  reasoningDetailsAttachedToToolCall = true;
+-                  toolCall.sent = true;
+-                }
++            const orderedCalls = toolCalls.every((c) => c.index != null) ? [...toolCalls].sort((a, b) => a.index - b.index || a.sequence - b.sequence) : toolCalls;
++            for (const toolCall of orderedCalls) {
++              if (toolCall && !toolCall.sent) {
++                const input = toolCall.function.arguments;
++                controller.enqueue({
++                  type: "tool-input-end",
++                  id: toolCall.id
++                });
++                controller.enqueue({
++                  type: "tool-call",
++                  toolCallId: toolCall.id,
++                  toolName: toolCall.function.name,
++                  input,
++                  providerMetadata: !reasoningDetailsAttachedToToolCall ? {
++                    openrouter: {
++                      reasoning_details: accumulatedReasoningDetails
++                    }
++                  } : void 0
++                });
++                reasoningDetailsAttachedToToolCall = true;
++                toolCall.sent = true;
++              }
++            }
++            const unresolvedPending = pendingToolCalls.splice(0);
++            const isTruncated = !hasFinishReason || finishReason.unified === "length" || finishReason.unified === "content-filter" || finishReason.unified === "error";
++            if (!isTruncated) {
++              const nonEmptyPending = unresolvedPending.find((p) => p.arguments.trim().length > 0);
++              if (nonEmptyPending != null) {
++                throw new InvalidResponseDataError({
++                  data: {
++                    index: nonEmptyPending.indexes[0],
++                    id: nonEmptyPending.ids[0],
++                    finishReason: finishReason.unified,
++                    function: { arguments: nonEmptyPending.arguments }
++                  },
++                  message: `Expected 'function.name' to be a string.`
++                });
+               }
+             }
+             if (reasoningStarted) {
+@@ -4542,7 +4532,7 @@ var OpenRouterCompletionLanguageModel = class {
    async doGenerate(options) {
      var _a16, _b16, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q;
      const providerOptions = options.providerOptions || {};
@@ -155,7 +473,7 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
      const args = __spreadValues(__spreadValues({}, this.getArgs(options)), openrouterOptions);
      const { value: response, responseHeaders } = await postJsonToApi({
        url: this.config.url({
-@@ -4617,7 +4620,7 @@ var OpenRouterCompletionLanguageModel = class {
+@@ -4617,7 +4607,7 @@ var OpenRouterCompletionLanguageModel = class {
    }
    async doStream(options) {
      const providerOptions = options.providerOptions || {};
@@ -164,7 +482,7 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
      const args = __spreadValues(__spreadValues({}, this.getArgs(options)), openrouterOptions);
      const { value: response, responseHeaders } = await postJsonToApi({
        url: this.config.url({
-@@ -4895,7 +4898,8 @@ var OpenRouterImageResponseSchema = import_v49.z.object({
+@@ -4895,7 +4885,8 @@ var OpenRouterImageResponseSchema = import_v49.z.object({
    created: import_v49.z.number().optional(),
    data: import_v49.z.array(
      import_v49.z.object({
@@ -174,7 +492,7 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
      }).passthrough()
    ),
    usage: import_v49.z.object({
-@@ -4964,7 +4968,9 @@ var OpenRouterImageModel = class {
+@@ -4964,7 +4955,9 @@ var OpenRouterImageModel = class {
          message: "No images in response"
        });
      }
@@ -185,7 +503,7 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
      const usage = responseValue.usage ? {
        inputTokens: responseValue.usage.prompt_tokens,
        outputTokens: responseValue.usage.completion_tokens,
-@@ -5011,6 +5017,18 @@ var webSearch = createProviderToolFactory({
+@@ -5011,6 +5004,18 @@ var webSearch = createProviderToolFactory({
    id: "openrouter.web_search",
    inputSchema: webSearchInputSchema
  });
@@ -204,7 +522,7 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
  
  // src/utils/remove-undefined.ts
  function removeUndefinedEntries(record) {
-@@ -5324,7 +5342,8 @@ function createOpenRouter(options = {}) {
+@@ -5324,7 +5329,8 @@ function createOpenRouter(options = {}) {
    provider.imageModel = createImageModel;
    provider.videoModel = createVideoModel;
    provider.tools = {
@@ -215,7 +533,7 @@ index 3c6c1b100611983d32172288e9e40a1e6736320d..4f53a6074e3f54b7bf862712d8064b87
    return provider;
  }
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3f5fcc3e4 100644
+index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..a5a4204728cb769444c869745a9182656fa37a10 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -2552,7 +2552,8 @@ var OpenRouterProviderOptionsSchema = z3.object({
@@ -228,6 +546,20 @@ index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3
    }).optional()
  }).optional();
  
+@@ -3416,11 +3417,11 @@ var OpenRouterStreamChatCompletionChunkSchema = z7.union([
+             z7.object({
+               index: z7.number().nullish(),
+               id: z7.string().nullish(),
+-              type: z7.literal("function").optional(),
++              type: z7.string().nullish(),
+               function: z7.object({
+                 name: z7.string().nullish(),
+                 arguments: z7.string().nullish()
+-              }).passthrough()
++              }).passthrough().nullish()
+             }).passthrough()
+           ).nullish(),
+           annotations: z7.array(
 @@ -3515,7 +3516,8 @@ var OpenRouterChatLanguageModel = class {
      responseFormat,
      topK,
@@ -266,7 +598,311 @@ index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3
      const args = __spreadValues(__spreadValues(__spreadValues({}, this.getArgs(options)), restOpenrouterOptions), cacheControl != null && !("cache_control" in restOpenrouterOptions) ? { cache_control: cacheControl } : {});
      const { value: response, responseHeaders } = await postJsonToApi({
        url: this.config.url({
-@@ -4509,7 +4512,7 @@ var OpenRouterCompletionLanguageModel = class {
+@@ -3816,7 +3819,31 @@ var OpenRouterChatLanguageModel = class {
+       streamError = err;
+     });
+     const toolCalls = [];
++    const toolCallsByIndex = /* @__PURE__ */ new Map();
++    const toolCallsById = /* @__PURE__ */ new Map();
++    const pendingToolCalls = [];
+     const seenToolCallIds = /* @__PURE__ */ new Set();
++    let latestToolCall;
++    const getNonBlank = (v) => typeof v === "string" && v.trim().length > 0 ? v : void 0;
++    const nextToolCallId = (wireId) => {
++      if (wireId && !seenToolCallIds.has(wireId)) {
++        seenToolCallIds.add(wireId);
++        return wireId;
++      }
++      const id = generateId();
++      seenToolCallIds.add(id);
++      return id;
++    };
++    const sliceCumulative = (current, incoming, allowCumulative) => {
++      if (allowCumulative && current.length > 0 && incoming.length >= current.length && incoming.startsWith(current)) {
++        const trimmed = current.trimStart();
++        if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && !isParsableJson(current)) {
++          return incoming.slice(current.length);
++        }
++      }
++      return incoming;
++    };
++    let hasFinishReason = false;
+     let finishReason = createFinishReason("other");
+     const usage = {
+       inputTokens: {
+@@ -3910,6 +3937,7 @@ var OpenRouterChatLanguageModel = class {
+             }
+             const choice = value.choices[0];
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = mapOpenRouterFinishReason(choice.finish_reason);
+             }
+             if ((choice == null ? void 0 : choice.delta) == null) {
+@@ -4034,126 +4062,85 @@ var OpenRouterChatLanguageModel = class {
+             }
+             if (delta.tool_calls != null) {
+               for (const toolCallDelta of delta.tool_calls) {
+-                const index = (_j = toolCallDelta.index) != null ? _j : toolCalls.length - 1;
+-                if (toolCalls[index] == null) {
+-                  if (toolCallDelta.type !== "function") {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function' type.`
+-                    });
+-                  }
+-                  if (((_k = toolCallDelta.function) == null ? void 0 : _k.name) == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: toolCallDelta,
+-                      message: `Expected 'function.name' to be a string.`
+-                    });
++                const index = typeof toolCallDelta.index === "number" ? toolCallDelta.index : void 0;
++                const wireId = getNonBlank(toolCallDelta.id);
++                const wireName = getNonBlank(toolCallDelta.function?.name);
++                const rawArgs = toolCallDelta.function?.arguments;
++                let toolCall = (wireId != null ? toolCallsById.get(wireId) : void 0) ?? (index != null ? toolCallsByIndex.get(index) : void 0);
++                if (toolCall != null && wireId != null && !toolCallsById.has(wireId) && wireName != null && (toolCall.function.name !== wireName || isParsableJson(toolCall.function.arguments))) {
++                  toolCall = void 0;
++                }
++                if (toolCall == null && index == null && wireId == null && wireName == null && pendingToolCalls.length === 0) {
++                  toolCall = latestToolCall;
++                }
++                if (toolCall == null) {
++                  let pending = (index != null ? pendingToolCalls.find((item) => item.indexes.includes(index)) : void 0) ?? (wireId != null ? pendingToolCalls.find((item) => item.ids.includes(wireId)) : void 0) ?? (index == null && wireId == null ? (wireName == null ? pendingToolCalls[pendingToolCalls.length - 1] : pendingToolCalls.find((item) => item.indexes.length === 0 && item.ids.length === 0)) : void 0);
++                  if (wireName == null) {
++                    if (pending == null) {
++                      pending = { indexes: [], ids: [], arguments: "" };
++                      pendingToolCalls.push(pending);
++                    }
++                    if (index != null && !pending.indexes.includes(index)) pending.indexes.push(index);
++                    if (wireId != null && !pending.ids.includes(wireId)) pending.ids.push(wireId);
++                    if (typeof rawArgs === "string" && rawArgs.length > 0) pending.arguments += rawArgs;
++                    continue;
+                   }
+-                  let toolCallId = (_l = toolCallDelta.id) != null ? _l : "";
+-                  if (!toolCallId || seenToolCallIds.has(toolCallId)) {
+-                    toolCallId = generateId();
++                  if (pending != null) {
++                    const pos = pendingToolCalls.indexOf(pending);
++                    if (pos !== -1) pendingToolCalls.splice(pos, 1);
+                   }
+-                  seenToolCallIds.add(toolCallId);
+-                  toolCalls[index] = {
++                  const preferredId = (pending == null ? void 0 : pending.ids[0]) ?? wireId;
++                  const toolCallId = nextToolCallId(preferredId);
++                  const buffered = pending ? pending.arguments : "";
++                  const initialArgs = typeof rawArgs === "string" ? buffered + sliceCumulative(buffered, rawArgs, true) : buffered;
++                  toolCall = {
+                     id: toolCallId,
++                    index,
++                    sequence: toolCalls.length,
+                     type: "function",
+                     function: {
+-                      name: toolCallDelta.function.name,
+-                      arguments: (_m = toolCallDelta.function.arguments) != null ? _m : ""
++                      name: wireName,
++                      arguments: initialArgs
+                     },
+-                    inputStarted: false,
++                    inputStarted: true,
+                     sent: false
+                   };
+-                  const toolCall2 = toolCalls[index];
+-                  if (toolCall2 == null) {
+-                    throw new InvalidResponseDataError({
+-                      data: { index, toolCallsLength: toolCalls.length },
+-                      message: `Tool call at index ${index} is missing after creation.`
+-                    });
+-                  }
+-                  if (((_n = toolCall2.function) == null ? void 0 : _n.name) != null && ((_o = toolCall2.function) == null ? void 0 : _o.arguments) != null && isParsableJson(toolCall2.function.arguments)) {
+-                    toolCall2.inputStarted = true;
+-                    controller.enqueue({
+-                      type: "tool-input-start",
+-                      id: toolCall2.id,
+-                      toolName: toolCall2.function.name
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-input-delta",
+-                      id: toolCall2.id,
+-                      delta: toolCall2.function.arguments
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-input-end",
+-                      id: toolCall2.id
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-call",
+-                      toolCallId: toolCall2.id,
+-                      toolName: toolCall2.function.name,
+-                      input: toolCall2.function.arguments,
+-                      providerMetadata: !reasoningDetailsAttachedToToolCall ? {
+-                        openrouter: {
+-                          reasoning_details: accumulatedReasoningDetails
+-                        }
+-                      } : void 0
+-                    });
+-                    reasoningDetailsAttachedToToolCall = true;
+-                    toolCall2.sent = true;
++                  toolCalls.push(toolCall);
++                  if (pending != null) {
++                    for (const pIdx of pending.indexes) toolCallsByIndex.set(pIdx, toolCall);
++                    for (const pId of pending.ids) toolCallsById.set(pId, toolCall);
+                   }
+-                  continue;
+-                }
+-                const toolCall = toolCalls[index];
+-                if (toolCall == null) {
+-                  throw new InvalidResponseDataError({
+-                    data: {
+-                      index,
+-                      toolCallsLength: toolCalls.length,
+-                      toolCallDelta
+-                    },
+-                    message: `Tool call at index ${index} is missing during merge.`
+-                  });
+-                }
+-                if (!toolCall.inputStarted) {
+-                  toolCall.inputStarted = true;
++                  if (index != null) toolCallsByIndex.set(index, toolCall);
++                  if (wireId != null) toolCallsById.set(wireId, toolCall);
++                  toolCallsById.set(toolCallId, toolCall);
++                  latestToolCall = toolCall;
+                   controller.enqueue({
+                     type: "tool-input-start",
+                     id: toolCall.id,
+                     toolName: toolCall.function.name
+                   });
+-                  if (toolCall.function.arguments) {
++                  if (initialArgs.length > 0) {
+                     controller.enqueue({
+                       type: "tool-input-delta",
+                       id: toolCall.id,
+-                      delta: toolCall.function.arguments
++                      delta: initialArgs
+                     });
+                   }
++                  continue;
+                 }
+-                if (((_p = toolCallDelta.function) == null ? void 0 : _p.arguments) != null) {
+-                  toolCall.function.arguments += (_r = (_q = toolCallDelta.function) == null ? void 0 : _q.arguments) != null ? _r : "";
+-                }
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCall.id,
+-                  delta: (_s = toolCallDelta.function.arguments) != null ? _s : ""
+-                });
+-                if (!toolCall.sent && ((_t = toolCall.function) == null ? void 0 : _t.name) != null && ((_u = toolCall.function) == null ? void 0 : _u.arguments) != null && isParsableJson(toolCall.function.arguments)) {
+-                  controller.enqueue({
+-                    type: "tool-input-end",
+-                    id: toolCall.id
+-                  });
+-                  controller.enqueue({
+-                    type: "tool-call",
+-                    toolCallId: toolCall.id,
+-                    toolName: toolCall.function.name,
+-                    input: toolCall.function.arguments,
+-                    providerMetadata: !reasoningDetailsAttachedToToolCall ? {
+-                      openrouter: {
+-                        reasoning_details: accumulatedReasoningDetails
+-                      }
+-                    } : void 0
+-                  });
+-                  reasoningDetailsAttachedToToolCall = true;
+-                  toolCall.sent = true;
++                if (index != null) toolCallsByIndex.set(index, toolCall);
++                if (wireId != null) toolCallsById.set(wireId, toolCall);
++                latestToolCall = toolCall;
++                if (typeof rawArgs === "string") {
++                  const deltaText = sliceCumulative(toolCall.function.arguments, rawArgs, wireName === toolCall.function.name);
++                  if (deltaText.length > 0) {
++                    toolCall.function.arguments += deltaText;
++                    controller.enqueue({
++                      type: "tool-input-delta",
++                      id: toolCall.id,
++                      delta: deltaText
++                    });
++                  }
+                 }
+               }
+             }
+@@ -4182,40 +4169,43 @@ var OpenRouterChatLanguageModel = class {
+             if (hasToolCalls && finishReason.unified === "other") {
+               finishReason = createFinishReason("tool-calls", finishReason.raw);
+             }
+-            if (finishReason.unified === "tool-calls") {
+-              for (const toolCall of toolCalls) {
+-                if (toolCall && !toolCall.sent) {
+-                  const input = isParsableJson(toolCall.function.arguments) ? toolCall.function.arguments : "{}";
+-                  if (!toolCall.inputStarted) {
+-                    controller.enqueue({
+-                      type: "tool-input-start",
+-                      id: toolCall.id,
+-                      toolName: toolCall.function.name
+-                    });
+-                    controller.enqueue({
+-                      type: "tool-input-delta",
+-                      id: toolCall.id,
+-                      delta: input
+-                    });
+-                  }
+-                  controller.enqueue({
+-                    type: "tool-input-end",
+-                    id: toolCall.id
+-                  });
+-                  controller.enqueue({
+-                    type: "tool-call",
+-                    toolCallId: toolCall.id,
+-                    toolName: toolCall.function.name,
+-                    input,
+-                    providerMetadata: !reasoningDetailsAttachedToToolCall ? {
+-                      openrouter: {
+-                        reasoning_details: accumulatedReasoningDetails
+-                      }
+-                    } : void 0
+-                  });
+-                  reasoningDetailsAttachedToToolCall = true;
+-                  toolCall.sent = true;
+-                }
++            const orderedCalls = toolCalls.every((c) => c.index != null) ? [...toolCalls].sort((a, b) => a.index - b.index || a.sequence - b.sequence) : toolCalls;
++            for (const toolCall of orderedCalls) {
++              if (toolCall && !toolCall.sent) {
++                const input = toolCall.function.arguments;
++                controller.enqueue({
++                  type: "tool-input-end",
++                  id: toolCall.id
++                });
++                controller.enqueue({
++                  type: "tool-call",
++                  toolCallId: toolCall.id,
++                  toolName: toolCall.function.name,
++                  input,
++                  providerMetadata: !reasoningDetailsAttachedToToolCall ? {
++                    openrouter: {
++                      reasoning_details: accumulatedReasoningDetails
++                    }
++                  } : void 0
++                });
++                reasoningDetailsAttachedToToolCall = true;
++                toolCall.sent = true;
++              }
++            }
++            const unresolvedPending = pendingToolCalls.splice(0);
++            const isTruncated = !hasFinishReason || finishReason.unified === "length" || finishReason.unified === "content-filter" || finishReason.unified === "error";
++            if (!isTruncated) {
++              const nonEmptyPending = unresolvedPending.find((p) => p.arguments.trim().length > 0);
++              if (nonEmptyPending != null) {
++                throw new InvalidResponseDataError({
++                  data: {
++                    index: nonEmptyPending.indexes[0],
++                    id: nonEmptyPending.ids[0],
++                    finishReason: finishReason.unified,
++                    function: { arguments: nonEmptyPending.arguments }
++                  },
++                  message: `Expected 'function.name' to be a string.`
++                });
+               }
+             }
+             if (reasoningStarted) {
+@@ -4509,7 +4499,7 @@ var OpenRouterCompletionLanguageModel = class {
    async doGenerate(options) {
      var _a16, _b16, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q;
      const providerOptions = options.providerOptions || {};
@@ -275,7 +911,7 @@ index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3
      const args = __spreadValues(__spreadValues({}, this.getArgs(options)), openrouterOptions);
      const { value: response, responseHeaders } = await postJsonToApi({
        url: this.config.url({
-@@ -4584,7 +4587,7 @@ var OpenRouterCompletionLanguageModel = class {
+@@ -4584,7 +4574,7 @@ var OpenRouterCompletionLanguageModel = class {
    }
    async doStream(options) {
      const providerOptions = options.providerOptions || {};
@@ -284,7 +920,7 @@ index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3
      const args = __spreadValues(__spreadValues({}, this.getArgs(options)), openrouterOptions);
      const { value: response, responseHeaders } = await postJsonToApi({
        url: this.config.url({
-@@ -4862,7 +4865,8 @@ var OpenRouterImageResponseSchema = z10.object({
+@@ -4862,7 +4852,8 @@ var OpenRouterImageResponseSchema = z10.object({
    created: z10.number().optional(),
    data: z10.array(
      z10.object({
@@ -294,7 +930,7 @@ index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3
      }).passthrough()
    ),
    usage: z10.object({
-@@ -4931,7 +4935,9 @@ var OpenRouterImageModel = class {
+@@ -4931,7 +4922,9 @@ var OpenRouterImageModel = class {
          message: "No images in response"
        });
      }
@@ -305,7 +941,7 @@ index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3
      const usage = responseValue.usage ? {
        inputTokens: responseValue.usage.prompt_tokens,
        outputTokens: responseValue.usage.completion_tokens,
-@@ -4978,6 +4984,18 @@ var webSearch = createProviderToolFactory({
+@@ -4978,6 +4971,18 @@ var webSearch = createProviderToolFactory({
    id: "openrouter.web_search",
    inputSchema: webSearchInputSchema
  });
@@ -324,7 +960,7 @@ index 6320306870c5f3ce5439f068b32b2848f6cb0c7e..6dd871944a3ccaaa36a7bd68c652cbd3
  
  // src/utils/remove-undefined.ts
  function removeUndefinedEntries(record) {
-@@ -5291,7 +5309,8 @@ function createOpenRouter(options = {}) {
+@@ -5291,7 +5296,8 @@ function createOpenRouter(options = {}) {
    provider.imageModel = createImageModel;
    provider.videoModel = createVideoModel;
    provider.tools = {

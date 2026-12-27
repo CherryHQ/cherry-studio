@@ -8,11 +8,34 @@ import {
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 
 const mocks = vi.hoisted(() => ({
+  scope: vi.fn(),
   getProvider: vi.fn(),
   getAuthConfig: vi.fn(),
   listProviders: vi.fn(),
-  listModels: vi.fn()
+  listModels: vi.fn(),
+  syncEntitledModelsIfStale: vi.fn()
 }))
+
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const { application, ...rest } = mockApplicationFactory()
+  return {
+    ...rest,
+    application: {
+      ...application,
+      get: (name: Parameters<typeof application.get>[0]) =>
+        name === 'CherryCloudService'
+          ? { syncEntitledModelsIfStale: mocks.syncEntitledModelsIfStale }
+          : name === 'ApiGatewayService'
+            ? {
+                isInternalRequest: (headers: Headers) => headers.has('x-api-key'),
+                getAgentSessionId: () => undefined,
+                getCredentialScope: mocks.scope
+              }
+            : application.get(name)
+    }
+  }
+})
 
 vi.mock('@data/services/ProviderService', () => ({
   providerService: {
@@ -34,7 +57,8 @@ vi.mock('@logger', () => ({
   }
 }))
 
-import { getModels, resolveGatewayModelAddress } from '../models'
+import { readGatewayRequest, resolveGatewayRequest } from '../../gatewayRequest'
+import { getGatewayModelCatalog, getModels, resolveGatewayModelAddress } from '../models'
 
 describe('api gateway model listing', () => {
   beforeEach(() => {
@@ -63,6 +87,7 @@ describe('api gateway model listing', () => {
           id: 'openai::gpt-4o',
           providerId: 'openai',
           apiModelId: 'gpt-4o',
+          name: 'Work Chat',
           ownedBy: 'OpenAI',
           capabilities: []
         }
@@ -74,6 +99,13 @@ describe('api gateway model listing', () => {
     const response = await getModels()
 
     expect(response.data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+  })
+
+  it('provides the configured display name for the gateway UI without adding it to the HTTP catalog', async () => {
+    const [{ name, apiModel }] = await getGatewayModelCatalog()
+    expect(name).toBe('Work Chat')
+    expect(apiModel.id).toBe('openai:gpt-4o')
+    expect((await getModels()).data[0]).not.toHaveProperty('name')
   })
 
   it.each([true, false])('reports missing OAuth credentials even when provider enabled=%s', async (isEnabled) => {
@@ -289,6 +321,10 @@ describe('api gateway model listing', () => {
     }
 
     beforeEach(() => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({
+        entitledModelIds: [cloudModel.id],
+        gatewayAvailableModelIds: [cloudModel.id]
+      })
       mocks.listProviders.mockReturnValue([
         { id: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI', isEnabled: true },
         { id: 'openai', name: 'OpenAI', isEnabled: true }
@@ -317,6 +353,112 @@ describe('api gateway model listing', () => {
       await expect(
         resolveGatewayModelAddress(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`, true)
       ).resolves.toMatchObject({ model: cloudModel })
+    })
+
+    const address = `${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`
+    const request = (internal: boolean) => ({
+      params: { model: address, messages: [] },
+      requestHeaders: new Headers(internal ? { 'x-api-key': 'internal' } : {})
+    })
+
+    it('checks the final Cloud model for public and scoped requests, including PDF and continuations', async () => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({
+        entitledModelIds: [cloudModel.id],
+        gatewayAvailableModelIds: []
+      })
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+      const external = request(false)
+      await expect(resolveGatewayRequest(external, readGatewayRequest(external))).rejects.toMatchObject({ status: 400 })
+
+      const internal = request(true)
+      mocks.scope.mockReturnValue({ paths: ['/v1/chat/completions'], model: address })
+      const incoming = readGatewayRequest(internal)
+      const target = await resolveGatewayModelAddress(address, true)
+      await expect(resolveGatewayRequest(internal, incoming, undefined, target)).rejects.toMatchObject({ status: 400 })
+      await expect(
+        resolveGatewayRequest(
+          internal,
+          { ...incoming, modelString: 'openai:gpt-4o' },
+          {
+            source: { modelAddress: address },
+            routeId: 'replay'
+          }
+        )
+      ).rejects.toMatchObject({ status: 400 })
+
+      mocks.scope.mockReturnValue({ paths: ['/v1/messages'], model: address, agentSessionId: 'code' })
+      await expect(resolveGatewayRequest(internal, readGatewayRequest(internal))).rejects.toMatchObject({ status: 400 })
+      mocks.scope.mockReturnValue(undefined)
+      await expect(resolveGatewayRequest(internal, readGatewayRequest(internal))).resolves.toMatchObject({
+        uniqueModelId: cloudModel.id
+      })
+    })
+
+    it('allows public and scoped generation for an opened model', async () => {
+      const external = request(false)
+      await expect(resolveGatewayRequest(external, readGatewayRequest(external))).resolves.toMatchObject({
+        uniqueModelId: cloudModel.id
+      })
+      const internal = request(true)
+      mocks.scope.mockReturnValueOnce({ paths: ['/v1/chat/completions'], model: address })
+      await expect(resolveGatewayRequest(internal, readGatewayRequest(internal))).resolves.toMatchObject({
+        uniqueModelId: cloudModel.id
+      })
+    })
+
+    it('resolves a Cloud model for token estimates without waiting on the Cloud sync', async () => {
+      mocks.syncEntitledModelsIfStale.mockReturnValue(new Promise(() => undefined))
+
+      await expect(
+        resolveGatewayModelAddress(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`, false)
+      ).resolves.toMatchObject({ model: cloudModel })
+      expect(mocks.syncEntitledModelsIfStale).not.toHaveBeenCalled()
+    })
+
+    it('opens no Cloud model to gateway clients while the gateway catalog is unreadable', async () => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({
+        entitledModelIds: [cloudModel.id],
+        gatewayAvailableModelIds: null
+      })
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+      await expect(resolveGatewayRequest(request(false), readGatewayRequest(request(false)))).rejects.toMatchObject({
+        status: 400
+      })
+
+      mocks.syncEntitledModelsIfStale.mockRejectedValue(new Error('Cloud unavailable'))
+      await expect(resolveGatewayRequest(request(false), readGatewayRequest(request(false)))).rejects.toMatchObject({
+        status: 400
+      })
+    })
+
+    it('omits locally stored Cloud models after the account loses access', async () => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [], gatewayAvailableModelIds: [] })
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+    })
+
+    it('keeps other providers available when the Cloud sync fails', async () => {
+      mocks.syncEntitledModelsIfStale.mockRejectedValue(new Error('Cloud unavailable'))
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+    })
+
+    it('returns other providers within one second even while the Cloud sync is pending', async () => {
+      vi.useFakeTimers()
+      try {
+        const sync = Promise.withResolvers<{ entitledModelIds: string[]; gatewayAvailableModelIds: string[] }>()
+        mocks.syncEntitledModelsIfStale.mockReturnValue(sync.promise)
+        const response = getModels()
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        await expect(Promise.race([response, Promise.resolve(null)])).resolves.toEqual({
+          object: 'list',
+          data: [expect.objectContaining({ id: 'openai:gpt-4o' })]
+        })
+
+        sync.resolve({ entitledModelIds: [cloudModel.id], gatewayAvailableModelIds: [cloudModel.id] })
+        expect((await getModels()).data.map((model) => model.id)).toContain(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`)
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 })
