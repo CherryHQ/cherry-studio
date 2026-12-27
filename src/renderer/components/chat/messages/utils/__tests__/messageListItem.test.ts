@@ -6,6 +6,7 @@ import type { MessageListItem } from '../../types'
 import {
   getDirectAssistantModelsByUserId,
   getRecordedModelId,
+  hasPartialAssistantOutput,
   isInPlaceRetryableAssistantMessage,
   toMessageListItem
 } from '../messageListItem'
@@ -87,10 +88,30 @@ describe('toMessageListItem', () => {
     expect(item.modelId).toBe('openai::gpt-4o')
     expect(item.recordedModelId).toBeUndefined()
     expect(getRecordedModelId(item)).toBeUndefined()
-    expect(isInPlaceRetryableAssistantMessage(item)).toBe(false)
+    expect(isInPlaceRetryableAssistantMessage(item, message.parts)).toBe(false)
   })
 
-  it('qualifies only error replies with a persisted row model for in-place retry', () => {
+  it('projects the persisted row model from metadata so a production error reply can retry in place', () => {
+    const message = {
+      id: 'm-projected',
+      role: 'assistant',
+      parts: [{ type: 'data-error', data: { message: 'failed' } }],
+      metadata: {
+        status: 'error',
+        parentId: 'user-1',
+        modelId: 'openai::gpt-4o',
+        createdAt: '2026-01-01T00:00:00.000Z'
+      }
+    } as unknown as CherryUIMessage
+
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+
+    expect(item.recordedModelId).toBe('openai::gpt-4o')
+    expect(getRecordedModelId(item)).toBe('openai::gpt-4o')
+    expect(isInPlaceRetryableAssistantMessage(item, message.parts)).toBe(true)
+  })
+
+  it('qualifies only error replies with a persisted row model and no partial output for in-place retry', () => {
     const base = {
       id: 'm1',
       role: 'assistant',
@@ -98,25 +119,60 @@ describe('toMessageListItem', () => {
       parentId: 'user-1',
       createdAt: '2026-01-01T00:00:00.000Z'
     } as MessageListItem
+    const errorOnly = [{ type: 'data-error', data: { message: 'failed' } }] as any
 
+    expect(
+      isInPlaceRetryableAssistantMessage({ ...base, status: 'error', recordedModelId: 'openai::gpt-4o' }, errorOnly)
+    ).toBe(true)
+    expect(
+      isInPlaceRetryableAssistantMessage({ ...base, status: 'error', recordedModelId: 'openai::gpt-4o' }, [])
+    ).toBe(true)
+    // Partial output before the failure: in-place retry would reset and discard it.
+    expect(
+      isInPlaceRetryableAssistantMessage({ ...base, status: 'error', recordedModelId: 'openai::gpt-4o' }, [
+        { type: 'text', text: 'Partial answer' },
+        { type: 'data-error', data: { message: 'failed' } }
+      ] as any)
+    ).toBe(false)
+    expect(
+      isInPlaceRetryableAssistantMessage({ ...base, status: 'paused', recordedModelId: 'openai::gpt-4o' }, errorOnly)
+    ).toBe(false)
+    expect(
+      isInPlaceRetryableAssistantMessage({ ...base, status: 'success', recordedModelId: 'openai::gpt-4o' }, errorOnly)
+    ).toBe(false)
+    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'error' }, errorOnly)).toBe(false)
+    // Unknown parts are unsafe: no evidence the reset would not discard output.
     expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'error', recordedModelId: 'openai::gpt-4o' })).toBe(
+      false
+    )
+    expect(
+      isInPlaceRetryableAssistantMessage(
+        {
+          ...base,
+          role: 'user',
+          status: 'error',
+          recordedModelId: 'openai::gpt-4o'
+        },
+        errorOnly
+      )
+    ).toBe(false)
+  })
+
+  it('detects partial output beyond the error and empty scaffolding', () => {
+    expect(hasPartialAssistantOutput([])).toBe(false)
+    expect(hasPartialAssistantOutput([{ type: 'data-error', data: {} }] as any)).toBe(false)
+    expect(hasPartialAssistantOutput([{ type: 'step-start' }] as any)).toBe(false)
+    expect(hasPartialAssistantOutput([{ type: 'text', text: '   ' }] as any)).toBe(false)
+    expect(hasPartialAssistantOutput([{ type: 'text', text: 'Partial' }] as any)).toBe(true)
+    expect(hasPartialAssistantOutput([{ type: 'reasoning', text: 'thinking' }] as any)).toBe(true)
+    expect(
+      hasPartialAssistantOutput([
+        { type: 'dynamic-tool', toolCallId: 'tool-1', toolName: 'read', state: 'output-available', output: {} }
+      ] as any)
+    ).toBe(true)
+    expect(hasPartialAssistantOutput([{ type: 'file', mediaType: 'image/png', url: 'file:///x.png' }] as any)).toBe(
       true
     )
-    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'paused', recordedModelId: 'openai::gpt-4o' })).toBe(
-      false
-    )
-    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'success', recordedModelId: 'openai::gpt-4o' })).toBe(
-      false
-    )
-    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'error' })).toBe(false)
-    expect(
-      isInPlaceRetryableAssistantMessage({
-        ...base,
-        role: 'user',
-        status: 'error',
-        recordedModelId: 'openai::gpt-4o'
-      })
-    ).toBe(false)
   })
 
   it('leaves the model undefined when the row has neither snapshot nor modelId (no live fallback)', () => {

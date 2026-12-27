@@ -99,9 +99,8 @@ const MessageMenuBar: FC<Props> = (props) => {
   const isBubbleStyle = renderConfig.messageStyle === 'bubble'
 
   const isUserMessage = message.role === 'user'
-  const isRetryableAssistant = isInPlaceRetryableAssistantMessage(message) && !!actions.retryFailedMessage
-
   const messageParts = useMessageParts(message.id)
+  const isRetryableAssistant = isInPlaceRetryableAssistantMessage(message, messageParts) && !!actions.retryFailedMessage
   const priorCitationParts = useMessagePriorCitationParts(message.id)
 
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false

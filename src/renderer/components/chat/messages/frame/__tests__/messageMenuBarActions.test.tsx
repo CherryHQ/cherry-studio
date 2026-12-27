@@ -528,6 +528,46 @@ describe('messageMenuBarActions', () => {
     expect(retryFailedMessage).not.toHaveBeenCalled()
   })
 
+  it('keeps ordinary Regenerate for an error reply with partial output so a model switch preserves it', async () => {
+    const regenerateMessage = vi.fn()
+    const retryFailedMessage = vi.fn()
+    const partialParts = [
+      [
+        { type: 'text', text: 'Partial answer' },
+        { type: 'data-error', data: { message: 'failed' } }
+      ],
+      [
+        { type: 'dynamic-tool', toolCallId: 'tool-1', toolName: 'read', state: 'output-available', output: {} },
+        { type: 'data-error', data: { message: 'failed' } }
+      ]
+    ] as any[]
+
+    for (const parts of partialParts) {
+      const context = createActionContext({
+        message: {
+          id: 'message-1',
+          role: 'assistant',
+          topicId: 'topic-1',
+          parentId: 'parent-1',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          status: 'error',
+          recordedModelId: 'openai::model-a'
+        },
+        actions: { regenerateMessage, retryFailedMessage },
+        messageParts: parts
+      })
+      const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'assistant-regenerate')
+
+      expect(action?.label).toBe('common.regenerate')
+      expect((action?.icon as ReactElement)?.type).not.toBe(RotateCcw)
+
+      await executeMessageMenuBarAction('assistant-regenerate', context)
+    }
+
+    expect(regenerateMessage).toHaveBeenCalledTimes(2)
+    expect(retryFailedMessage).not.toHaveBeenCalled()
+  })
+
   it('exposes read aloud only for completed assistant messages with natural-language text', () => {
     const completed = createActionContext({ messageParts: [{ type: 'text', text: 'Answer' }] as any })
     const pending = createActionContext({

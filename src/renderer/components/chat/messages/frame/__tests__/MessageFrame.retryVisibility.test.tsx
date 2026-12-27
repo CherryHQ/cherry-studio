@@ -31,8 +31,11 @@ vi.mock('../MessageMenuBar', () => ({
   default: () => <div data-testid="mock-menu-bar" />
 }))
 
-function renderFrame(message: MessageListItem, actions: MessageListActions) {
-  const messageParts: CherryMessagePart[] = [{ type: 'text', text: 'Answer' }]
+function renderFrame(
+  message: MessageListItem,
+  actions: MessageListActions,
+  messageParts: CherryMessagePart[] = [{ type: 'data-error', data: { message: 'failed' } } as any]
+) {
   const value: MessageListProviderValue = {
     state: {
       topic: {
@@ -116,5 +119,16 @@ describe('MessageFrame failed-reply footer visibility', () => {
       actions
     )
     expect(snapshotOnly.container.querySelector('.MessageFooter')?.classList.contains('opacity-0')).toBe(true)
+  })
+
+  it('keeps the footer hover-only for an error reply with partial output', () => {
+    const partial = renderFrame(
+      assistantMessage({ id: 'assistant-partial' }),
+      { regenerateMessage: vi.fn(), retryFailedMessage: vi.fn() },
+      [{ type: 'text', text: 'Partial answer' }, { type: 'data-error', data: { message: 'failed' } } as any]
+    )
+
+    expect(partial.container.querySelector('.MessageFooter')?.classList.contains('opacity-0')).toBe(true)
+    expect(partial.container.querySelector('.MessageFooter')?.classList.contains('opacity-100')).toBe(false)
   })
 })

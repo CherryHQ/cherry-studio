@@ -33,11 +33,13 @@ afterEach(cleanup)
 function renderMenuBar({
   status,
   recordedModelId,
-  actions
+  actions,
+  parts = [] as any[]
 }: {
   status: MessageListItem['status']
   recordedModelId?: string
   actions: MessageListActions
+  parts?: any[]
 }) {
   const message: MessageListItem = {
     id: 'assistant-1',
@@ -52,7 +54,7 @@ function renderMenuBar({
     state: {
       topic: { id: 'topic-1', name: 'Retry visibility', messages: [] } as unknown as Topic,
       messages: [message],
-      partsByMessageId: { [message.id]: [] },
+      partsByMessageId: { [message.id]: parts },
       hasOlder: false,
       messageNavigation: 'none',
       estimateSize: 0,
@@ -125,6 +127,20 @@ describe('MessageMenuBar failed-reply visibility', () => {
       status: 'error',
       recordedModelId: undefined,
       actions: { regenerateMessage: vi.fn(), retryFailedMessage: vi.fn() }
+    })
+
+    expect(menuBar?.classList.contains('show')).toBe(false)
+  })
+
+  it('keeps the action bar hover-only for an error reply with partial output', () => {
+    const menuBar = renderMenuBar({
+      status: 'error',
+      recordedModelId: 'openai::gpt-test',
+      actions: { regenerateMessage: vi.fn(), retryFailedMessage: vi.fn() },
+      parts: [
+        { type: 'text', text: 'Partial answer' },
+        { type: 'data-error', data: { message: 'failed' } }
+      ]
     })
 
     expect(menuBar?.classList.contains('show')).toBe(false)

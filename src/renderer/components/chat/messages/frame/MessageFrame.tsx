@@ -165,7 +165,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const keepAssistantFooterVisible =
     isLatestAssistantMessage ||
     isMessageMenuOpen ||
-    (isInPlaceRetryableAssistantMessage(message) && !!actions.retryFailedMessage)
+    (isInPlaceRetryableAssistantMessage(message, messageParts) && !!actions.retryFailedMessage)
   const assistantFooterVisibilityClass = keepAssistantFooterVisible
     ? 'opacity-100'
     : 'opacity-0 transition-opacity duration-150 focus-within:opacity-100 has-[[data-slot=dropdown-menu-trigger][data-state=open]]:opacity-100 group-hover/message:opacity-100 no-hover:opacity-100'

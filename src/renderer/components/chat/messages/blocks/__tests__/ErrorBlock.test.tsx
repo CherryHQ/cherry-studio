@@ -28,6 +28,7 @@ import { serializeError } from '../../../../../../main/ai/utils/serializeError'
 import { OAuthAuthenticationRequiredError } from '../../../../../../main/services/oauth/errors'
 import { useMessageErrorActions } from '../../hooks/useMessageErrorActions'
 import type { MessageListActions, MessageListItem } from '../../types'
+import { MessagePartsScopeProvider } from '../MessagePartsContext'
 
 const mocks = vi.hoisted(() => ({
   actions: {} as MessageListActions,
@@ -244,6 +245,46 @@ describe('ErrorBlock', () => {
     )
 
     expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+  })
+
+  it('hides Retry and offers Regenerate for a failed reply with partial output', async () => {
+    const retryFailedMessage = vi.fn(async () => undefined)
+    const regenerateMessage = vi.fn(async () => undefined)
+    const openErrorDetail = vi.fn()
+    mocks.actions = { retryFailedMessage, regenerateMessage, openErrorDetail }
+    const partialParts = [
+      { type: 'text', text: 'Partial answer' },
+      { type: 'data-error', data: { message: 'failed' } }
+    ] as any
+    render(
+      <MessagePartsScopeProvider messageId="message-1" parts={partialParts}>
+        <ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />
+      </MessagePartsScopeProvider>
+    )
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+    const regenerateButton = screen.getByRole('button', { name: 'common.regenerate' })
+    fireEvent.click(regenerateButton)
+
+    expect(regenerateMessage).toHaveBeenCalledWith('message-1')
+    expect(retryFailedMessage).not.toHaveBeenCalled()
+    expect(openErrorDetail).not.toHaveBeenCalled()
+    await waitFor(() => expect(regenerateButton).not.toBeDisabled())
+  })
+
+  it('shows Retry (not Regenerate) for a failed reply whose only part is the error', () => {
+    const retryFailedMessage = vi.fn(async () => undefined)
+    const regenerateMessage = vi.fn(async () => undefined)
+    mocks.actions = { retryFailedMessage, regenerateMessage }
+    const errorOnlyParts = [{ type: 'data-error', data: { message: 'failed' } }] as any
+    render(
+      <MessagePartsScopeProvider messageId="message-1" parts={errorOnlyParts}>
+        <ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />
+      </MessagePartsScopeProvider>
+    )
+
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.regenerate' })).not.toBeInTheDocument()
   })
 
   it.each([undefined, 524, 404])('shows the upstream error diagnosis with status %s', (statusCode) => {

@@ -198,18 +198,52 @@ export function getRecordedModelId(message: Pick<MessageListItem, 'recordedModel
 }
 
 /**
+ * Whether the parts hold output an in-place retry reset would discard.
+ *
+ * The reset-on-retry path clears every part before re-streaming, so any text, reasoning, file,
+ * tool, or other data part beyond the error itself (and empty step/text scaffolding) counts as
+ * partial output that ordinary regenerate preserves as a sibling instead.
+ */
+export function hasPartialAssistantOutput(parts: readonly CherryMessagePart[]): boolean {
+  return parts.some((part) => {
+    switch (part.type) {
+      case 'data-error':
+      case 'step-start':
+        return false
+      case 'text':
+      case 'reasoning':
+        return typeof part.text === 'string' && part.text.trim().length > 0
+      default:
+        return true
+    }
+  })
+}
+
+/**
  * Whether the reply may be retried in place (same row, recorded model) instead of regenerated.
  *
  * Error replies only: a paused reply is a user-stopped partial answer, so after a model switch
  * ordinary regenerate must keep it as a sibling rather than silently discarding it via the
- * reset-on-retry path. Also requires the persisted row model — when a non-default model was
- * deleted the row loses its model foreign key while a snapshot may remain, and passing a
+ * reset-on-retry path. The same applies to an error reply that already produced partial output
+ * (text, reasoning, a tool call/result, …) before failing — retrying it in place with the
+ * recorded model after a model switch would silently erase that output, so callers must fall
+ * back to ordinary regenerate. Also requires the persisted row model — when a non-default model
+ * was deleted the row loses its model foreign key while a snapshot may remain, and passing a
  * snapshot-reconstructed id would fail Main's exact model check and silently branch instead.
+ * Unknown parts (not supplied by the caller) are treated as unsafe: without them there is no
+ * evidence the reset-on-retry path would not discard output.
  */
 export function isInPlaceRetryableAssistantMessage(
-  message: Pick<MessageListItem, 'role' | 'status' | 'recordedModelId'>
+  message: Pick<MessageListItem, 'role' | 'status' | 'recordedModelId'>,
+  parts?: readonly CherryMessagePart[]
 ): boolean {
-  return message.role === 'assistant' && message.status === 'error' && !!getRecordedModelId(message)
+  return (
+    message.role === 'assistant' &&
+    message.status === 'error' &&
+    !!getRecordedModelId(message) &&
+    parts !== undefined &&
+    !hasPartialAssistantOutput(parts)
+  )
 }
 
 export function createMessageExportView(

@@ -190,10 +190,21 @@ vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', () => (
   resolvePartFromParts: vi.fn(() => undefined)
 }))
 
-vi.mock('@renderer/components/chat/messages/utils/messageListItem', async (importOriginal) => ({
-  ...(await importOriginal<typeof MessageListItemUtils>()),
-  toMessageListItem: vi.fn((message) => message)
+const actualMessageListItemMock = vi.hoisted(() => ({
+  toMessageListItem: null as unknown as (
+    message: CherryUIMessage,
+    ctx: { topicId: string; assistantId?: string }
+  ) => MessageListItem
 }))
+
+vi.mock('@renderer/components/chat/messages/utils/messageListItem', async (importOriginal) => {
+  const actual = await importOriginal<typeof MessageListItemUtils>()
+  actualMessageListItemMock.toMessageListItem = actual.toMessageListItem
+  return {
+    ...actual,
+    toMessageListItem: vi.fn((message) => message)
+  }
+})
 
 vi.mock('@renderer/components/ModelSelector', () => ({
   ModelSelector: (props: { trigger: ReactNode }) => {
@@ -325,6 +336,7 @@ vi.mock('react-i18next', () => ({
 import { dataApiService } from '@data/DataApiService'
 import { resolvePartFromParts } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
+import { toMessageListItem as mockedToMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
 import { updateCodeBlock } from '@renderer/utils/markdown'
@@ -607,6 +619,12 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     ).toBeUndefined()
   })
 
+  const retryUserMessage = {
+    id: 'message-user',
+    role: 'user',
+    parts: [{ type: 'text', text: 'prompt' }]
+  } as unknown as CherryUIMessage
+
   it('retries a failed reply with its recorded model instead of the composer selection', async () => {
     let value: MessageListProviderValue | undefined
     const failedMessage = {
@@ -623,7 +641,8 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     render(
       <MessageListAdapterHarness
         topic={createTopic('topic-a')}
-        messages={[failedMessage]}
+        messages={[retryUserMessage, failedMessage]}
+        partsByMessageId={{ 'message-a': [{ type: 'data-error', data: { message: 'failed' } }] as any }}
         onValue={(nextValue) => (value = nextValue)}
       />
     )
@@ -647,7 +666,8 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     render(
       <MessageListAdapterHarness
         topic={createTopic('topic-a')}
-        messages={[failedMessage]}
+        messages={[retryUserMessage, failedMessage]}
+        partsByMessageId={{ 'message-b': [] }}
         onValue={(nextValue) => (value = nextValue)}
       />
     )
@@ -675,7 +695,8 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     render(
       <MessageListAdapterHarness
         topic={createTopic('topic-a')}
-        messages={[failedMessage]}
+        messages={[retryUserMessage, failedMessage]}
+        partsByMessageId={{ 'message-c': [] }}
         onValue={(nextValue) => (value = nextValue)}
       />
     )
@@ -708,7 +729,8 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     render(
       <MessageListAdapterHarness
         topic={createTopic('topic-a')}
-        messages={[failedMessage]}
+        messages={[retryUserMessage, failedMessage]}
+        partsByMessageId={{ 'message-d': [] }}
         onValue={(nextValue) => (value = nextValue)}
       />
     )
@@ -745,7 +767,8 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     render(
       <MessageListAdapterHarness
         topic={createTopic('topic-a')}
-        messages={[failedMessage]}
+        messages={[retryUserMessage, failedMessage]}
+        partsByMessageId={{ 'message-e': [] }}
         onValue={(nextValue) => (value = nextValue)}
       />
     )
@@ -772,7 +795,8 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     render(
       <MessageListAdapterHarness
         topic={createTopic('topic-a')}
-        messages={[pausedMessage]}
+        messages={[retryUserMessage, pausedMessage]}
+        partsByMessageId={{ 'message-f': [{ type: 'text', text: 'Partial answer' }] as any }}
         onValue={(nextValue) => (value = nextValue)}
       />
     )
@@ -781,6 +805,119 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
 
     expect(chatWriteMock.regenerate).toHaveBeenCalledWith('message-f')
     expect(chatWriteMock.regenerate).not.toHaveBeenCalledWith('message-f', expect.anything())
+  })
+
+  it('falls back to plain regenerate for an error reply with partial output so a model switch preserves it', async () => {
+    let value: MessageListProviderValue | undefined
+    const failedMessage = {
+      id: 'message-g',
+      role: 'assistant',
+      topicId: 'topic-a',
+      parentId: 'message-user',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error',
+      modelId: 'openai::model-a',
+      recordedModelId: 'openai::model-a',
+      parts: [{ type: 'text', text: 'Partial answer' }]
+    } as unknown as CherryUIMessage
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        messages={[retryUserMessage, failedMessage]}
+        partsByMessageId={{
+          'message-g': [
+            { type: 'text', text: 'Partial answer' },
+            { type: 'data-error', data: { message: 'failed' } }
+          ] as any
+        }}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => value?.actions.retryFailedMessage?.('message-g'))
+
+    expect(chatWriteMock.regenerate).toHaveBeenCalledWith('message-g')
+    expect(chatWriteMock.regenerate).not.toHaveBeenCalledWith('message-g', expect.anything())
+  })
+
+  it('falls back to plain regenerate when the original prompt is gone', async () => {
+    let value: MessageListProviderValue | undefined
+    // The user prompt was deleted and the reply reparented to the previous assistant reply:
+    // Main necessarily rejects an in-place retry whose anchor is not a user message.
+    const previousAssistant = {
+      id: 'message-prev',
+      role: 'assistant',
+      topicId: 'topic-a',
+      parentId: 'message-earlier-user',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success',
+      parts: [{ type: 'text', text: 'Earlier answer' }]
+    } as unknown as CherryUIMessage
+    const failedMessage = {
+      id: 'message-h',
+      role: 'assistant',
+      topicId: 'topic-a',
+      parentId: 'message-prev',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error',
+      modelId: 'openai::historical-model',
+      recordedModelId: 'openai::historical-model',
+      parts: []
+    } as unknown as CherryUIMessage
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        messages={[previousAssistant, failedMessage]}
+        partsByMessageId={{ 'message-h': [] }}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => value?.actions.retryFailedMessage?.('message-h'))
+
+    expect(chatWriteMock.regenerate).toHaveBeenCalledWith('message-h')
+    expect(chatWriteMock.regenerate).not.toHaveBeenCalledWith('message-h', expect.anything())
+  })
+
+  it('retries through the production message projection (metadata.modelId, not a cast fixture)', async () => {
+    let value: MessageListProviderValue | undefined
+    const projectedToMessageListItem = vi.mocked(mockedToMessageListItem)
+    projectedToMessageListItem.mockImplementation(actualMessageListItemMock.toMessageListItem)
+    try {
+      const userMessage = {
+        id: 'message-user',
+        role: 'user',
+        parts: [{ type: 'text', text: 'prompt' }],
+        metadata: { status: 'success', parentId: null, createdAt: '2026-01-01T00:00:00.000Z' }
+      } as unknown as CherryUIMessage
+      const failedMessage = {
+        id: 'message-projected',
+        role: 'assistant',
+        parts: [{ type: 'data-error', data: { message: 'failed' } }],
+        metadata: {
+          status: 'error',
+          parentId: 'message-user',
+          modelId: 'openai::historical-model',
+          createdAt: '2026-01-01T00:00:00.000Z'
+        }
+      } as unknown as CherryUIMessage
+      render(
+        <MessageListAdapterHarness
+          topic={createTopic('topic-a')}
+          messages={[userMessage, failedMessage]}
+          partsByMessageId={{ 'message-projected': [{ type: 'data-error', data: { message: 'failed' } }] as any }}
+          onValue={(nextValue) => (value = nextValue)}
+        />
+      )
+
+      await act(async () => value?.actions.retryFailedMessage?.('message-projected'))
+
+      expect(chatWriteMock.regenerate).toHaveBeenCalledWith('message-projected', {
+        modelId: 'openai::historical-model'
+      })
+    } finally {
+      projectedToMessageListItem.mockImplementation(((message: unknown) => message) as any)
+    }
   })
 
   it('rejects pending requests for its topic when unmounted before runtime binding', async () => {

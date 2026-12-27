@@ -157,7 +157,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isTranslating,
     copied: context.copied,
     isAssistantMessage: context.isAssistantMessage,
-    isRetryableAssistant: isInPlaceRetryableAssistantMessage(message),
+    isRetryableAssistant: isInPlaceRetryableAssistantMessage(message, readLiveParts(context.messageParts)),
     isGrouped: context.isGrouped,
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
@@ -321,10 +321,11 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
   'message.edit': ({ message, startEditingMessage }) => {
     startEditingMessage?.(message.id)
   },
-  'message.regenerate': async ({ actions, message }) => {
-    // An error reply retries in place with its recorded model; regenerate branches with the composer model.
-    // Paused partial replies and replies without a persisted model stay on ordinary regenerate.
-    if (isInPlaceRetryableAssistantMessage(message) && actions.retryFailedMessage) {
+  'message.regenerate': async ({ actions, message, messageParts }) => {
+    // An error reply without partial output retries in place with its recorded model; regenerate
+    // branches with the composer model. Paused replies, partial-output errors, and replies
+    // without a persisted model stay on ordinary regenerate so a model switch preserves them.
+    if (isInPlaceRetryableAssistantMessage(message, messageParts) && actions.retryFailedMessage) {
       await actions.retryFailedMessage(message.id)
       return
     }

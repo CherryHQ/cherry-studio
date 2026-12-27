@@ -35,6 +35,7 @@ import {
 import {
   getMessageListItemModel,
   getRecordedModelId,
+  isInPlaceRetryableAssistantMessage,
   toMessageListItem
 } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
@@ -778,17 +779,26 @@ export function useHomeMessageListProviderValue({
   // In-place retry must reuse the failed reply's persisted row model, not the composer selection
   // or a snapshot-reconstructed display id: Main rejects any other model verbatim, so passing a
   // reconstructed id (e.g. after the model row was deleted and re-added) would silently branch.
-  // Only error replies qualify — a paused reply is a user-stopped partial answer that ordinary
-  // regenerate preserves as a sibling after a model switch. Everything else falls back to plain
-  // regenerate (composer model). Concurrent calls for one reply coalesce to a single dispatch.
+  // Only error replies without partial output qualify — a paused reply is a user-stopped partial
+  // answer, and a failed stream can retain useful text/tool output before the error; the
+  // reset-on-retry path would discard either, so ordinary regenerate preserves them as siblings
+  // after a model switch. The parent prompt must also still be a live user message in this list:
+  // deleting it reparents the reply, and Main necessarily rejects an in-place retry whose anchor
+  // is not a user message. Everything else falls back to plain regenerate (composer model).
+  // Concurrent calls for one reply coalesce to a single dispatch.
   const retryFailedMessage = useCallback<NonNullable<MessageListActions['retryFailedMessage']>>(
     (messageId) => {
       if (retryInFlightRef.current.has(messageId)) return Promise.resolve()
       retryInFlightRef.current.add(messageId)
       const operation = (async () => {
         const message = messagesRef.current.find((item) => item.id === messageId)
-        const recordedModelId = message ? getRecordedModelId(message) : undefined
-        if (!message || message.status !== 'error' || !recordedModelId) return regenerateMessage(messageId)
+        if (!message) return regenerateMessage(messageId)
+        const parts = messagePartsAt(partsByMessageIdRef.current, messageId)
+        const parent = message.parentId ? messagesRef.current.find((item) => item.id === message.parentId) : undefined
+        if (!parent || parent.role !== 'user') return regenerateMessage(messageId)
+        if (!isInPlaceRetryableAssistantMessage(message, parts)) return regenerateMessage(messageId)
+        const recordedModelId = getRecordedModelId(message)
+        if (!recordedModelId) return regenerateMessage(messageId)
         return regenerateMessageUsingModel(messageId, recordedModelId)
       })()
       return operation.finally(() => {
