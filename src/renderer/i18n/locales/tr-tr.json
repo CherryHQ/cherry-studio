@@ -510,7 +510,6 @@
   "agent.session.workdir.delete.channels_count_other": "{{count}} kanal",
   "agent.session.workdir.delete.channels_empty": "Hiçbir kanal değiştirilmeyecek.",
   "agent.session.workdir.delete.channels_title": "Projesi olmayan duruma getirilecek kanallar",
-  "agent.session.workdir.delete.content": "Bu proje silindiğinde, altındaki tüm görevler de silinir. Yalnızca veritabanı kayıtları kaldırılır; diskteki gerçek klasör silinmez.",
   "agent.session.workdir.delete.disk_preserved": "Diskteki klasör ve içindeki dosyalar silinmeyecek.",
   "agent.session.workdir.delete.error.failed": "Proje silinemedi",
   "agent.session.workdir.delete.more_count_one": "…ve {{count}} öğe daha",

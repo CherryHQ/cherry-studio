@@ -510,7 +510,6 @@
   "agent.session.workdir.delete.channels_count_other": "채널 {{count}}개",
   "agent.session.workdir.delete.channels_empty": "변경되는 채널이 없습니다.",
   "agent.session.workdir.delete.channels_title": "프로젝트 없음으로 변경되는 채널",
-  "agent.session.workdir.delete.content": "이 프로젝트를 삭제하면 그 아래의 모든 작업도 삭제됩니다. 데이터베이스 기록만 제거되며 디스크의 실제 폴더는 삭제되지 않습니다.",
   "agent.session.workdir.delete.disk_preserved": "디스크의 폴더와 파일은 삭제되지 않습니다.",
   "agent.session.workdir.delete.error.failed": "프로젝트를 삭제하지 못했습니다",
   "agent.session.workdir.delete.more_count_one": "…외 항목 {{count}}개",

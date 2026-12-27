@@ -510,7 +510,6 @@
   "agent.session.workdir.delete.channels_count_other": "{{count}} chaînes",
   "agent.session.workdir.delete.channels_empty": "Aucune chaîne ne sera changée.",
   "agent.session.workdir.delete.channels_title": "Canaux changés en aucun projet",
-  "agent.session.workdir.delete.content": "La suppression de ce projet supprimera également toutes les tâches qu’il contient. Seuls les enregistrements de la base de données seront supprimés ; le dossier réel sur le disque ne sera pas supprimé.",
   "agent.session.workdir.delete.disk_preserved": "Le dossier sur le disque et ses fichiers ne seront pas supprimés.",
   "agent.session.workdir.delete.error.failed": "Échec de la suppression du projet",
   "agent.session.workdir.delete.more_count_one": "…et {{count}} élément supplémentaire",

@@ -510,7 +510,6 @@
   "agent.session.workdir.delete.channels_count_other": "{{count}} Kanäle",
   "agent.session.workdir.delete.channels_empty": "Keine Kanäle werden geändert.",
   "agent.session.workdir.delete.channels_title": "Kanäle auf kein Projekt geändert",
-  "agent.session.workdir.delete.content": "Das Löschen dieses Projekts löscht auch alle darin befindlichen Aufgaben. Es werden nur Datenbankeinträge entfernt; der tatsächliche Ordner auf der Festplatte wird nicht gelöscht.",
   "agent.session.workdir.delete.disk_preserved": "Der Ordner auf der Festplatte und seine Dateien werden nicht gelöscht.",
   "agent.session.workdir.delete.error.failed": "Fehler beim Löschen des Projekts",
   "agent.session.workdir.delete.more_count_one": "…und {{count}} weiterer Artikel",

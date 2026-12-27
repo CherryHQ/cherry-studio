@@ -528,7 +528,6 @@
   "agent.session.workdir.delete.channels_count_other": "{{count}} каналов",
   "agent.session.workdir.delete.channels_empty": "Каналы не будут изменены.",
   "agent.session.workdir.delete.channels_title": "Каналы, переведенные в состояние без проекта",
-  "agent.session.workdir.delete.content": "Удаление этого проекта также приведёт к удалению всех задач в нём. Удаляются только записи в базе данных; фактическая папка на диске не будет удалена.",
   "agent.session.workdir.delete.disk_preserved": "Папка на диске и ее файлы не будут удалены.",
   "agent.session.workdir.delete.error.failed": "Не удалось удалить проект",
   "agent.session.workdir.delete.more_count_few": "…и еще {{count}} элемента",
