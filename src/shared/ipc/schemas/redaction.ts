@@ -63,10 +63,6 @@ export const redactionRequestSchemas = {
   'redaction.clear_logs': defineRoute({
     input: z.void(),
     output: z.object({ deletedCount: z.number().int().nonnegative() })
-  }),
-  'redaction.cleanup_expired': defineRoute({
-    input: z.object({ retentionDays: RedactionRetentionDaysSchema.optional() }),
-    output: z.object({ deletedCount: z.number().int().nonnegative() })
   })
 }
 

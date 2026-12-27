@@ -10,8 +10,6 @@ import {
   redactionValueHitTable
 } from '@data/db/schemas/redactionAudit'
 import { loggerService } from '@logger'
-import { maskValuePreview } from '@main/utils/redactionPreview'
-import { decryptRedactionOriginal, encryptRedactionOriginal } from '@main/utils/redactionValueCrypto'
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 import type {
   RedactionAuditRecord,
@@ -28,6 +26,8 @@ import type {
   RedactionValueHitRecord
 } from '@shared/data/types/redaction'
 
+import { maskValuePreview } from './redactionPreview'
+import { decryptRedactionOriginal, encryptRedactionOriginal } from './redactionValueCrypto'
 import { keysetOrdering } from './utils/keysetCursor'
 
 const logger = loggerService.withContext('RedactionAuditService')
@@ -37,7 +37,6 @@ let auditGeneration = 0
 export interface RecordRedactionHitInput {
   valueHash: string
   original: string
-  maskedPreview: string
   placeholder: string
   layer: RedactionLayer
   category: RedactionCategory

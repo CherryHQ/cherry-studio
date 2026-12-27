@@ -1,8 +1,8 @@
 import {
   REDACTION_MAX_PLACEHOLDER_LENGTH,
   REDACTION_PLACEHOLDER_PREFIX,
-  REDACTION_PLACEHOLDER_RE
-} from '@shared/data/types/redaction'
+  redactionPlaceholderPattern
+} from './placeholders'
 
 /** Only the placeholders sent on the current provider call may be resolved. */
 type PlaceholderLookup = ReadonlyMap<string, string>
@@ -73,8 +73,7 @@ export class StreamRestorer {
     let end = combined.length - findTrailingPrefixLength(combined)
     if (waitForSignature && this.mapper.size) {
       // Anthropic can send the signature only after the last reasoning text delta.
-      REDACTION_PLACEHOLDER_RE.lastIndex = 0
-      for (const match of combined.matchAll(REDACTION_PLACEHOLDER_RE)) {
+      for (const match of combined.matchAll(redactionPlaceholderPattern())) {
         if (!this.mapper.has(match[0])) continue
         if (combined.length - match.index > MAX_PENDING_REASONING_LENGTH) {
           this.preservePlaceholders()
@@ -105,8 +104,7 @@ export class StreamRestorer {
 
   private replaceKnownTokens(text: string): string {
     if (!text.includes(REDACTION_PLACEHOLDER_PREFIX)) return text
-    REDACTION_PLACEHOLDER_RE.lastIndex = 0
-    return text.replace(REDACTION_PLACEHOLDER_RE, (token) => {
+    return text.replace(redactionPlaceholderPattern(), (token) => {
       if (!COMPLETE_PLACEHOLDER_RE.test(token)) return token
       const original = this.mapper.get(token)
       if (original === undefined) {
@@ -146,8 +144,7 @@ export function restoreUnknownValue<T>(input: T, mapper: PlaceholderLookup): Res
   const visit = (val: unknown): unknown => {
     if (typeof val === 'string') {
       if (!val.includes(REDACTION_PLACEHOLDER_PREFIX)) return val
-      REDACTION_PLACEHOLDER_RE.lastIndex = 0
-      return val.replace(REDACTION_PLACEHOLDER_RE, (token) => {
+      return val.replace(redactionPlaceholderPattern(), (token) => {
         const original = mapper.get(token)
         if (original === undefined) {
           if (COMPLETE_PLACEHOLDER_RE.test(token)) unrestoredCount += 1
@@ -207,8 +204,7 @@ export function restoreJsonArguments(rawArgs: string, mapper: PlaceholderLookup)
     const restoredByPlaceholder: Record<string, number> = {}
     let restoredCount = 0
     let unrestoredCount = 0
-    REDACTION_PLACEHOLDER_RE.lastIndex = 0
-    const escaped = rawArgs.replace(REDACTION_PLACEHOLDER_RE, (token) => {
+    const escaped = rawArgs.replace(redactionPlaceholderPattern(), (token) => {
       const original = mapper.get(token)
       if (original === undefined) {
         if (COMPLETE_PLACEHOLDER_RE.test(token)) unrestoredCount += 1

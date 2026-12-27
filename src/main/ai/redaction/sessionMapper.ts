@@ -1,19 +1,12 @@
-import { maskValuePreview } from '@main/utils/redactionPreview'
-import {
-  formatRedactionPlaceholder,
-  REDACTION_PLACEHOLDER_RE,
-  type RedactionCategory,
-  type RedactionLayer,
-  type RedactionSettings
-} from '@shared/data/types/redaction'
+import type { RedactionCategory, RedactionLayer, RedactionSettings } from '@shared/data/types/redaction'
 
 import { detectSensitiveSpans, hashRedactionValue } from './engine'
+import { formatRedactionPlaceholder, redactionPlaceholderPattern } from './placeholders'
 import type { RedactionDetector } from './types'
 
 export interface RedactionHitSummary {
   valueHash: string
   original: string
-  maskedPreview: string
   placeholder: string
   layer: RedactionLayer
   category: RedactionCategory
@@ -134,7 +127,7 @@ export function redactTextWithSession(
   )
   if (spans.length === 0) return { redactedText: text, hits: [] }
 
-  const reserved = options.reserved ?? new Set(text.match(REDACTION_PLACEHOLDER_RE))
+  const reserved = options.reserved ?? new Set(text.match(redactionPlaceholderPattern()))
   const hitMap = new Map<string, RedactionHitSummary>()
   let cursor = 0
   let output = ''
@@ -153,7 +146,6 @@ export function redactTextWithSession(
       hitMap.set(placeholder, {
         valueHash,
         original: span.value,
-        maskedPreview: maskValuePreview(span.value, span.category),
         placeholder,
         layer: span.layer,
         category: span.category,
