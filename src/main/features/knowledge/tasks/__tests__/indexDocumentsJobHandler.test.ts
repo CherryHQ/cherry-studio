@@ -21,6 +21,7 @@ import {
   fakeEmbedVector,
   fetchKnowledgeWebPageMock,
   FILE_ITEM_ID,
+  getByProviderIdMock,
   knowledgeBaseGetByIdMock,
   knowledgeItemGetByIdMock,
   knowledgeItemGetItemsByBaseIdMock,
@@ -340,6 +341,50 @@ describe('index-documents job handler', () => {
     expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(NOTE_ITEM_ID, 'completed')
     // With nothing to embed there is no progress either — publishing 0% here
     // would show a "vectorizing 0%" row for work that never happens.
+    expect(
+      MockMainCacheServiceExport.cacheService.setShared.mock.calls.filter(
+        ([key]) => key === `knowledge.item.embedding_progress.${NOTE_ITEM_ID}`
+      )
+    ).toHaveLength(0)
+  })
+
+  it('completes with full stored-hash reuse even when the embedding provider is disabled', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    getByProviderIdMock.mockReturnValue({ id: 'provider', name: 'Provider', isEnabled: false })
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    knowledgeItemUpdateStatusMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    loadKnowledgeItemDocumentsMock.mockResolvedValueOnce(distinctDocuments())
+    listExistingEmbeddingHashesMock.mockReturnValueOnce(new Set(DISTINCT_DOCS.map(hashEmbeddingText)))
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+
+    expect(embedKnowledgeTextsMock).not.toHaveBeenCalled()
+    expect(lastRebuildInput().embeddings).toEqual([])
+    expect(lastRebuildInput().units).toHaveLength(DISTINCT_DOCS.length)
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(NOTE_ITEM_ID, 'completed')
+    expect(
+      MockMainCacheServiceExport.cacheService.setShared.mock.calls.filter(
+        ([key]) => key === `knowledge.item.embedding_progress.${NOTE_ITEM_ID}`
+      )
+    ).toHaveLength(0)
+  })
+
+  it('fails before publishing 0% progress or calling embedKnowledgeTexts when missing hashes require a disabled provider', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    getByProviderIdMock.mockReturnValue({ id: 'provider', name: 'Provider', isEnabled: false })
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    knowledgeItemUpdateStatusMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    loadKnowledgeItemDocumentsMock.mockResolvedValueOnce(distinctDocuments())
+    listExistingEmbeddingHashesMock.mockReturnValueOnce(new Set([hashEmbeddingText('bravo')]))
+
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))).rejects.toMatchObject({
+      code: 'INVALID_OPERATION',
+      message: expect.stringContaining('disabled')
+    })
+
+    expect(embedKnowledgeTextsMock).not.toHaveBeenCalled()
+    expect(rebuildMaterialMock).not.toHaveBeenCalled()
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalledWith(NOTE_ITEM_ID, 'completed')
     expect(
       MockMainCacheServiceExport.cacheService.setShared.mock.calls.filter(
         ([key]) => key === `knowledge.item.embedding_progress.${NOTE_ITEM_ID}`

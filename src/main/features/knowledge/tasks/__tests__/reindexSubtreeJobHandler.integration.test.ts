@@ -191,11 +191,11 @@ describe('reindex vector reuse on a real index store', () => {
     await drainJobs()
   }
 
-  async function drainJobs() {
+  async function drainJobs(predicate: (job: QueuedJob) => boolean = () => true) {
     for (
-      let job = queue.find((entry) => entry.status === 'pending');
+      let job = queue.find((entry) => entry.status === 'pending' && predicate(entry));
       job;
-      job = queue.find((entry) => entry.status === 'pending')
+      job = queue.find((entry) => entry.status === 'pending' && predicate(entry))
     ) {
       job.status = 'running'
       const handler = handlers[job.type]
@@ -238,10 +238,80 @@ describe('reindex vector reuse on a real index store', () => {
     return store.listMaterialUnits(id).map((unit) => unit.text)
   }
 
+  function setProviderEnabled(isEnabled: boolean) {
+    dbh.db.update(userProviderTable).set({ isEnabled }).where(eq(userProviderTable.providerId, 'openai')).run()
+  }
+
   it('fails a queued indexing job without embedding when its provider was disabled after enqueueing', async () => {
     await queueFile(ITEM_ID, 'guide.txt', PARAGRAPHS)
     expect(queue).toMatchObject([{ type: 'knowledge.index-documents', status: 'pending' }])
-    dbh.db.update(userProviderTable).set({ isEnabled: false }).where(eq(userProviderTable.providerId, 'openai')).run()
+    setProviderEnabled(false)
+    using embedTexts = vi.spyOn(embedding, 'embedKnowledgeTexts')
+
+    await drainJobs()
+
+    expect(knowledgeItemService.getById(ITEM_ID)).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('disabled')
+    })
+    expect(embedTexts).not.toHaveBeenCalled()
+    expect(embedManyMock).not.toHaveBeenCalled()
+  })
+
+  it('completes an ordinary reindex of an unchanged file when its provider is disabled before indexing starts', async () => {
+    await addIndexedFile(ITEM_ID, 'guide.txt', PARAGRAPHS)
+    const before = indexedTexts()
+    expect(before.length).toBeGreaterThan(1)
+    embedManyMock.mockClear()
+
+    // Queue an ordinary reindex while enabled and let reindex-subtree activate the item
+    // while preserving its existing index, then disable the provider before indexing runs.
+    await ingestion.reindexItems(BASE_ID, [ITEM_ID])
+    await drainJobs((job) => job.type === 'knowledge.reindex-subtree')
+    expect(knowledgeItemService.getById(ITEM_ID).status).toBe('processing')
+    expect(queue.filter((job) => job.status === 'pending')).toMatchObject([{ type: 'knowledge.index-documents' }])
+
+    setProviderEnabled(false)
+    using embedTexts = vi.spyOn(embedding, 'embedKnowledgeTexts')
+
+    await drainJobs()
+
+    expect(knowledgeItemService.getById(ITEM_ID)).toMatchObject({ status: 'completed', error: null })
+    expect(embedTexts).not.toHaveBeenCalled()
+    expect(embedManyMock).not.toHaveBeenCalled()
+    expect(indexedTexts()).toEqual(before)
+    const hits = store.search({ queryText: '', queryEmbedding: [1, 0, 0], mode: 'vector', topK: 50 })
+    expect(hits.map((hit) => hit.text).sort()).toEqual([...before].sort())
+  })
+
+  it('fails a changed-file ordinary reindex without embedding when its provider is disabled before indexing starts', async () => {
+    await addIndexedFile(ITEM_ID, 'guide.txt', PARAGRAPHS)
+    embedManyMock.mockClear()
+
+    writeSource('guide.txt', [...PARAGRAPHS.slice(0, 3), paragraph('volcano')])
+    await ingestion.reindexItems(BASE_ID, [ITEM_ID])
+    await drainJobs((job) => job.type === 'knowledge.reindex-subtree')
+    expect(queue.filter((job) => job.status === 'pending')).toMatchObject([{ type: 'knowledge.index-documents' }])
+
+    setProviderEnabled(false)
+    using embedTexts = vi.spyOn(embedding, 'embedKnowledgeTexts')
+
+    await drainJobs()
+
+    expect(knowledgeItemService.getById(ITEM_ID)).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('disabled')
+    })
+    expect(embedTexts).not.toHaveBeenCalled()
+    expect(embedManyMock).not.toHaveBeenCalled()
+  })
+
+  it('fails a forced reindex without embedding when its provider is disabled before indexing starts', async () => {
+    await addIndexedFile(ITEM_ID, 'guide.txt', PARAGRAPHS)
+    embedManyMock.mockClear()
+
+    await ingestion.reindexItems(BASE_ID, [ITEM_ID], { force: true })
+    setProviderEnabled(false)
     using embedTexts = vi.spyOn(embedding, 'embedKnowledgeTexts')
 
     await drainJobs()

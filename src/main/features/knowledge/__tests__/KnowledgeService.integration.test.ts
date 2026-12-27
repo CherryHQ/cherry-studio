@@ -13,6 +13,7 @@ import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowled
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
+import type { JobContext, JobHandler } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle'
 import {
   DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP,
@@ -25,6 +26,7 @@ import type { AbsoluteFilePath } from '@shared/types/file'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import type * as KnowledgeItemsModule from '../items'
+import * as pathStorage from '../pathStorage'
 
 const {
   getIndexStoreMock,
@@ -76,6 +78,9 @@ vi.mock('@application', async () => {
     AiService: {
       embedMany: aiEmbedManyMock,
       rerank: aiRerankMock
+    },
+    FileProcessingService: {
+      onDidChangeTask: vi.fn(() => ({ dispose: vi.fn() }))
     }
   } as Parameters<typeof mockApplicationFactory>[0])
 })
@@ -1155,6 +1160,52 @@ describe('KnowledgeService integration', () => {
     const setProviderEnabled = (providerId: string, isEnabled: boolean) =>
       dbh.db.update(userProviderTable).set({ isEnabled }).where(eq(userProviderTable.providerId, providerId)).run()
 
+    async function startUnrelatedDeletionHoldingLock(
+      service: InstanceType<typeof KnowledgeService>,
+      baseId: string,
+      deletingItemId: string
+    ) {
+      ;(service as unknown as { onInit: () => void }).onInit()
+      const deleteHandler = registerHandlerMock.mock.calls.find(
+        ([type]) => type === 'knowledge.delete-subtree'
+      )?.[1] as JobHandler<{ baseId: string; rootItemIds: string[] }> | undefined
+      expect(deleteHandler).toBeDefined()
+
+      const lockEntered = Promise.withResolvers<void>()
+      const releaseLock = Promise.withResolvers<void>()
+      const deleteMaterialsMock = vi.fn(async (ids: string[]) => {
+        if (ids.includes(deletingItemId)) {
+          lockEntered.resolve()
+          await releaseLock.promise
+        }
+      })
+      getIndexStoreIfExistsMock.mockReturnValue({
+        deleteMaterials: deleteMaterialsMock,
+        reclaimSpace: vi.fn().mockReturnValue({ vacuumed: false, reclaimedBytes: 0 })
+      })
+
+      const deleteRun = deleteHandler!.execute({
+        jobId: 'delete-lock-holder',
+        input: { baseId, rootItemIds: [deletingItemId] },
+        attempt: 1,
+        parentId: null,
+        signal: new AbortController().signal,
+        metadata: {},
+        patchMetadata: async () => {},
+        reportProgress: () => {},
+        logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+      } as unknown as JobContext<{ baseId: string; rootItemIds: string[] }>)
+
+      await lockEntered.promise
+      return {
+        deleteMaterialsMock,
+        release: async () => {
+          releaseLock.resolve()
+          await deleteRun
+        }
+      }
+    }
+
     function createSearchBase() {
       const rerankModelId = createUniqueModelId('cohere', 'rerank-v3.5')
       dbh.db
@@ -1260,6 +1311,182 @@ describe('KnowledgeService integration', () => {
         service.addItems(base.id, [{ type: 'note', data: { source: 'Allowed note', content: 'Now allowed' } }])
       ).resolves.toEqual({ status: 'added' })
       expect(aiEmbedManyMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('rejects enableEmbeddingModel without committing or activating leaves when the provider is disabled while awaiting the base lock', async () => {
+      const bm25Base = knowledgeBaseService.create({
+        name: 'BM25 Lock Race KB',
+        embeddingModelId: null,
+        dimensions: null
+      })
+      const completedLeaf = knowledgeItemService.createActive(bm25Base.id, {
+        type: 'note',
+        data: { source: 'Completed leaf', content: 'Completed leaf\nbody' }
+      })
+      knowledgeItemService.updateStatus(completedLeaf.id, 'completed')
+      const unrelatedDeleting = knowledgeItemService.createActive(bm25Base.id, {
+        type: 'note',
+        data: { source: 'Deleting leaf', content: 'Deleting leaf\nbody' }
+      })
+      knowledgeItemService.updateStatus(unrelatedDeleting.id, 'deleting')
+
+      const service = new KnowledgeService()
+      const lockHolder = await startUnrelatedDeletionHoldingLock(service, bm25Base.id, unrelatedDeleting.id)
+
+      const enabling = service.enableEmbeddingModel(bm25Base.id, { embeddingModelId, dimensions: 1536 })
+      setProviderEnabled('openai', false)
+      await lockHolder.release()
+
+      await expect(enabling).rejects.toMatchObject({
+        code: 'INVALID_OPERATION',
+        message: expect.stringContaining('disabled')
+      })
+      expect(knowledgeBaseService.getById(bm25Base.id)).toMatchObject({
+        embeddingModelId: null,
+        dimensions: null
+      })
+      expect(knowledgeItemService.getById(completedLeaf.id).status).toBe('completed')
+      expect(enqueueMock).not.toHaveBeenCalled()
+    })
+
+    it('rejects enableEmbeddingModel without committing or activating leaves when the provider is disabled during the pending-reindex check', async () => {
+      const bm25Base = knowledgeBaseService.create({
+        name: 'BM25 Reindex Check Race KB',
+        embeddingModelId: null,
+        dimensions: null
+      })
+      const completedLeaf = knowledgeItemService.createActive(bm25Base.id, {
+        type: 'note',
+        data: { source: 'Completed leaf', content: 'Completed leaf\nbody' }
+      })
+      knowledgeItemService.updateStatus(completedLeaf.id, 'completed')
+
+      const pendingCheck = Promise.withResolvers<unknown[]>()
+      listMock.mockReturnValueOnce(pendingCheck.promise)
+
+      const service = new KnowledgeService()
+      const enabling = service.enableEmbeddingModel(bm25Base.id, { embeddingModelId, dimensions: 1536 })
+      await vi.waitFor(() => expect(listMock).toHaveBeenCalledTimes(1))
+
+      setProviderEnabled('openai', false)
+      pendingCheck.resolve([])
+
+      await expect(enabling).rejects.toMatchObject({
+        code: 'INVALID_OPERATION',
+        message: expect.stringContaining('disabled')
+      })
+      expect(knowledgeBaseService.getById(bm25Base.id)).toMatchObject({
+        embeddingModelId: null,
+        dimensions: null
+      })
+      expect(knowledgeItemService.getById(completedLeaf.id).status).toBe('completed')
+      expect(enqueueMock).not.toHaveBeenCalled()
+    })
+
+    it('rejects addItems replace without purging the existing document when the provider is disabled while awaiting job cancellation', async () => {
+      const base = knowledgeBaseService.create({
+        name: 'Replace Cancel Race KB',
+        embeddingModelId,
+        dimensions: 3
+      })
+      const existingDoc = knowledgeItemService.createActive(base.id, {
+        type: 'note',
+        data: {
+          source: 'Doc A',
+          content: 'Doc A\noriginal body',
+          relativePath: 'Doc A.md' as PosixRelativeFilePath
+        }
+      })
+      knowledgeItemService.updateStatus(existingDoc.id, 'completed')
+
+      const deleteMaterialsMock = vi.fn().mockResolvedValue(undefined)
+      getIndexStoreIfExistsMock.mockReturnValue({ deleteMaterials: deleteMaterialsMock })
+      using deleteFilesSpy = vi.spyOn(pathStorage, 'deleteKnowledgeItemFilesBestEffort')
+
+      const cancelList = Promise.withResolvers<unknown[]>()
+      listMock.mockReturnValueOnce(cancelList.promise)
+
+      const service = new KnowledgeService()
+      const replacing = service.addItems(
+        base.id,
+        [{ type: 'note', data: { source: 'Doc A', content: 'Doc A\nreplacement body' } }],
+        'replace'
+      )
+      await vi.waitFor(() => expect(listMock).toHaveBeenCalledTimes(1))
+
+      setProviderEnabled('openai', false)
+      cancelList.resolve([])
+
+      await expect(replacing).rejects.toMatchObject({
+        code: 'INVALID_OPERATION',
+        message: expect.stringContaining('disabled')
+      })
+      expect(deleteMaterialsMock).not.toHaveBeenCalled()
+      expect(deleteFilesSpy).not.toHaveBeenCalled()
+      expect(enqueueMock).not.toHaveBeenCalled()
+      expect(knowledgeItemService.getRootItemsByBaseId(base.id)).toMatchObject([
+        {
+          id: existingDoc.id,
+          status: 'completed',
+          data: { source: 'Doc A', content: 'Doc A\noriginal body', relativePath: 'Doc A.md' }
+        }
+      ])
+    })
+
+    it('rejects addItems replace without purging the existing document when the provider is disabled while awaiting the base lock', async () => {
+      const base = knowledgeBaseService.create({
+        name: 'Replace Lock Race KB',
+        embeddingModelId,
+        dimensions: 3
+      })
+      const existingDoc = knowledgeItemService.createActive(base.id, {
+        type: 'note',
+        data: {
+          source: 'Doc A',
+          content: 'Doc A\noriginal body',
+          relativePath: 'Doc A.md' as PosixRelativeFilePath
+        }
+      })
+      knowledgeItemService.updateStatus(existingDoc.id, 'completed')
+      const unrelatedDeleting = knowledgeItemService.createActive(base.id, {
+        type: 'note',
+        data: { source: 'Deleting doc', content: 'Deleting doc\nbody' }
+      })
+      knowledgeItemService.updateStatus(unrelatedDeleting.id, 'deleting')
+
+      using deleteFilesSpy = vi.spyOn(pathStorage, 'deleteKnowledgeItemFilesBestEffort')
+      const service = new KnowledgeService()
+      const lockHolder = await startUnrelatedDeletionHoldingLock(service, base.id, unrelatedDeleting.id)
+
+      const replacing = service.addItems(
+        base.id,
+        [{ type: 'note', data: { source: 'Doc A', content: 'Doc A\nreplacement body' } }],
+        'replace'
+      )
+      // Wait for addItems's cancelActiveKnowledgeJobs list call so it is blocked specifically on the base lock.
+      await vi.waitFor(() => expect(listMock).toHaveBeenCalledTimes(2))
+
+      setProviderEnabled('openai', false)
+      await lockHolder.release()
+
+      await expect(replacing).rejects.toMatchObject({
+        code: 'INVALID_OPERATION',
+        message: expect.stringContaining('disabled')
+      })
+      // Only the unrelated deletion purged its item; the conflicting existing document was never touched.
+      expect(lockHolder.deleteMaterialsMock).toHaveBeenCalledTimes(1)
+      expect(lockHolder.deleteMaterialsMock).toHaveBeenCalledWith([unrelatedDeleting.id])
+      expect(
+        deleteFilesSpy.mock.calls.some(([, items]) => items.some((item) => 'id' in item && item.id === existingDoc.id))
+      ).toBe(false)
+      expect(enqueueMock).not.toHaveBeenCalled()
+      expect(knowledgeItemService.getRootItemsByBaseId(base.id)).toMatchObject([
+        {
+          id: existingDoc.id,
+          status: 'completed',
+          data: { source: 'Doc A', content: 'Doc A\noriginal body', relativePath: 'Doc A.md' }
+        }
+      ])
     })
   })
 })

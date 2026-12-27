@@ -738,8 +738,7 @@ describe('KnowledgeService', () => {
     const restoredBase = createBase({ id: 'restored-kb', embeddingModelId: 'provider::new', dimensions: 6 })
     knowledgeBaseGetByIdMock
       .mockReturnValueOnce(createBase({ id: 'source-kb', status: 'failed' }))
-      .mockReturnValueOnce(restoredBase)
-      .mockReturnValueOnce(restoredBase)
+      .mockReturnValue(restoredBase)
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([createNoteItem('source-note', 'source-kb')])
 
@@ -762,10 +761,7 @@ describe('KnowledgeService', () => {
   it('restores a base without embeddings as BM25-only', async () => {
     const service = new KnowledgeService()
     const restoredBase = createBase({ id: 'restored-kb', embeddingModelId: null, dimensions: null })
-    knowledgeBaseGetByIdMock
-      .mockReturnValueOnce(createBase({ id: 'source-kb' }))
-      .mockReturnValueOnce(restoredBase)
-      .mockReturnValueOnce(restoredBase)
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(createBase({ id: 'source-kb' })).mockReturnValue(restoredBase)
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([createNoteItem('source-note', 'source-kb')])
 

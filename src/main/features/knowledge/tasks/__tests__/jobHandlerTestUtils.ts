@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   getIndexStoreIfExistsMock: vi.fn(),
   deleteItemsByIdsMock: vi.fn(),
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
+  getByProviderIdMock: vi.fn(),
   probeKnowledgeFileMock: vi.fn(),
   probeKnowledgeSourcePathMock: vi.fn(),
   knowledgeBaseGetByIdMock: vi.fn(),
@@ -64,6 +65,7 @@ export const {
   getIndexStoreIfExistsMock,
   deleteItemsByIdsMock,
   deleteKnowledgeItemFilesBestEffortMock,
+  getByProviderIdMock,
   probeKnowledgeFileMock,
   probeKnowledgeSourcePathMock,
   knowledgeBaseGetByIdMock,
@@ -140,7 +142,7 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('@data/services/ProviderService', () => ({
-  providerService: { getByProviderId: () => ({ isEnabled: true }) }
+  providerService: { getByProviderId: getByProviderIdMock }
 }))
 
 vi.mock('@data/services/KnowledgeBaseService', () => ({
@@ -421,6 +423,7 @@ beforeEach(() => {
     async (_key: string, task: () => Promise<unknown>) => await task()
   )
   knowledgeBaseGetByIdMock.mockReturnValue(createBase())
+  getByProviderIdMock.mockReturnValue({ id: 'provider', name: 'Provider', isEnabled: true })
   knowledgeItemGetByIdMock.mockReturnValue(createNoteItem())
   knowledgeItemGetSubtreeItemsMock.mockReturnValue([])
   knowledgeItemGetItemsByBaseIdMock.mockReturnValue([])
