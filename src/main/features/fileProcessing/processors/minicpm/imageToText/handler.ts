@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { t } from '@main/i18n'
 import { MINICPM_DEFAULT_MODEL } from '@shared/data/presets/fileProcessing'
 
+import { NoOcrTextError } from '../../../errors'
 import { loadOcrImage } from '../../../utils/ocr'
 import { getApiKey, getRequiredApiHost, getRequiredCapability } from '../../../utils/provider'
 import type { FileProcessingCapabilityHandler } from '../../types'
@@ -37,7 +38,9 @@ async function recognize(url: string, model: string, image: Buffer, apiKey: stri
     const error = await response.text()
     if (
       error.includes('mm_processor_kwargs') &&
-      /unknown|unrecognized|unsupported|not supported|not permitted|extra_forbidden|unexpected/i.test(error)
+      /unknown|unrecognized|unsupported|not supported|not permitted|disabled by default|extra_forbidden|unexpected/i.test(
+        error
+      )
     ) {
       signal.throwIfAborted()
       response = await post(request)
@@ -79,7 +82,7 @@ export const minicpmImageToTextHandler: FileProcessingCapabilityHandler<'image_t
           throw new Error(t('file_processing.errors.minicpm_invalid_response', { status }))
         }
         if (!text.trim()) {
-          throw new Error(t('file_processing.errors.minicpm_empty_text', { status }))
+          throw new NoOcrTextError(t('file_processing.errors.minicpm_empty_text', { status }))
         }
         ctx.reportProgress(95)
         return { kind: 'text', text }

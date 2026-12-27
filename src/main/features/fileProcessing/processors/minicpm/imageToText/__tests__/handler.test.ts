@@ -3,14 +3,22 @@ import { createServer, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import type { UIMessage } from 'ai'
 import { net } from 'electron'
 import sharp from 'sharp'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/attachmentRouting'
+import { ocrImageToText } from '@main/features/fileProcessing/ocrImageToText'
 import { FILE_PROCESSOR_PRESET_MAP, FileProcessorMergedSchema } from '@shared/data/presets/fileProcessing'
 import { FILE_TYPE, FileInfoSchema, type FileInfo } from '@shared/types/file'
 
 import { processorRegistry } from '../../../registry'
+
+vi.mock('@main/services/file', () => ({ toFileInfo: async () => file }))
+vi.mock('@main/ai/messages/attachmentWorkerClient', () => ({ runAttachmentWorker: vi.fn() }))
 
 vi.mock('@main/i18n', () => ({
   t: (key: string, params?: { status: number }) => `${key} ${params?.status ?? ''}`.trim()
@@ -116,9 +124,21 @@ describe('MiniCPM-OCR image processing', () => {
     expect(requests[0].body).toMatchObject({ model: 'my-model' })
   })
 
-  it('retries once without unsupported processor options', async () => {
+  it.each([
+    [
+      400,
+      JSON.stringify({
+        error: {
+          message:
+            'Per-request mm_processor_kwargs are disabled by default because they can change multimodal preprocessing resource usage.',
+          param: 'mm_processor_kwargs'
+        }
+      })
+    ],
+    [422, 'Unknown field mm_processor_kwargs']
+  ] as const)('retries once without unsupported processor options on HTTP %i', async (status, body) => {
     reply = (res) => {
-      if (requests.length === 1) res.writeHead(422).end('Unknown field mm_processor_kwargs')
+      if (requests.length === 1) res.writeHead(status).end(body)
       else res.end(completion('read'))
     }
     await expect(execute()).resolves.toEqual({ kind: 'text', text: 'read' })
@@ -130,6 +150,7 @@ describe('MiniCPM-OCR image processing', () => {
   it.each([
     [401, 'Unauthorized', 'request_failed'],
     [400, 'Unknown model', 'request_failed'],
+    [400, 'Invalid mm_processor_kwargs: max_slice_nums must be positive', 'request_failed'],
     [200, '<html>', 'invalid_response'],
     [200, '{}', 'invalid_response'],
     [200, '{"choices":[{"message":{}}]}', 'invalid_response'],
@@ -138,6 +159,48 @@ describe('MiniCPM-OCR image processing', () => {
     reply = (res) => res.writeHead(status).end(body)
     await expect(execute()).rejects.toThrow(`file_processing.errors.minicpm_${error} ${status}`)
     expect(requests).toHaveLength(1)
+  })
+
+  it('keeps a later text turn sendable when MiniCPM finds no text in an earlier image', async ({ onTestFinished }) => {
+    onTestFinished(() => {
+      MockApplicationUtils.resetServices()
+      MockMainPreferenceServiceUtils.resetMocks()
+    })
+    MockApplicationUtils.setService('FileProcessingService', { ocrImage: ocrImageToText })
+    MockApplicationUtils.setService('FileManager', {
+      getById: async () => file,
+      getMetadata: async () => ({ kind: 'file' }),
+      getVersion: async () => ({ mtime: 1, size: file.size })
+    })
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.file_processing.default_image_to_text', 'minicpm')
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.file_processing.overrides', {
+      minicpm: { capabilities: { image_to_text: { apiHost } } }
+    })
+    reply = (res) => res.end(completion('  \n'))
+    const messages: UIMessage[] = [
+      {
+        id: 'past',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            url: 'file:///image.jpg',
+            filename: 'image.jpg',
+            mediaType: file.mime,
+            providerMetadata: { cherry: { fileEntryId: 'old-image' } }
+          }
+        ]
+      },
+      { id: 'now', role: 'user', parts: [{ type: 'text', text: 'Keep going' }] }
+    ]
+    const result = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: { image: false, pdf: false, audio: false, video: false },
+      isToolCapable: true
+    })
+    expect(requests).toHaveLength(1)
+    expect(result[0].parts).toMatchObject([{ type: 'text', text: expect.stringContaining('omitted') }])
+    expect(result[1]).toEqual(messages[1])
   })
 
   it('rejects missing hosts before sending an image', async () => {

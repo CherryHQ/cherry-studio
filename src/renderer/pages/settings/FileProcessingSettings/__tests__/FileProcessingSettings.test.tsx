@@ -326,6 +326,9 @@ describe('processing settings pages', () => {
     const host = screen.getByLabelText('settings.tool.file_processing.fields.api_base_url')
     const model = screen.getByLabelText('models.detail.model_id')
     expect(model).toHaveValue('minicpm-ocr')
+    fireEvent.blur(screen.getByLabelText('settings.tool.file_processing.fields.api_key'))
+    fireEvent.blur(model)
+    fireEvent.blur(host)
     fireEvent.change(host, { target: { value: 'http://localhost:11434/v1' } })
     fireEvent.blur(host)
     await waitFor(() =>
@@ -333,6 +336,7 @@ describe('processing settings pages', () => {
         minicpm: { capabilities: { image_to_text: { apiHost: 'http://localhost:11434/v1' } } }
       })
     )
+    expect(setOverridesMock).toHaveBeenCalledTimes(1)
     fireEvent.change(model, { target: { value: '  my-ocr  ' } })
     fireEvent.blur(model)
     await waitFor(() =>
@@ -340,9 +344,23 @@ describe('processing settings pages', () => {
         minicpm: { capabilities: { image_to_text: { modelId: 'my-ocr' } } }
       })
     )
+  })
+
+  it('removes a cleared MiniCPM model override and keeps the server', async () => {
+    preferencesMock.defaultImageProcessor = 'minicpm'
+    const apiHost = 'http://localhost:11434/v1'
+    overridesMock.value = { minicpm: { capabilities: { image_to_text: { apiHost, modelId: 'custom' } } } }
+    render(<OcrSettings />)
+    const model = await screen.findByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('custom')
     fireEvent.change(model, { target: { value: ' ' } })
     fireEvent.blur(model)
     expect(model).toHaveValue('minicpm-ocr')
+    await waitFor(() =>
+      expect(setOverridesMock).toHaveBeenCalledWith({
+        minicpm: { capabilities: { image_to_text: { apiHost } } }
+      })
+    )
   })
 
   it('selects a document processor and makes it the document-to-markdown default', async () => {
