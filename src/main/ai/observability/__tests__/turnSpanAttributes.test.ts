@@ -23,12 +23,18 @@ async function retainedHeap(): Promise<number> {
   return process.memoryUsage().heapUsed
 }
 
-it.each(['inputs', 'outputs'] as const)('does not retain full turn text behind bounded %s previews', async (field) => {
+it.each([
+  ['inputs', 'truncated'],
+  ['outputs', 'truncated'],
+  ['inputs', 'short slice'],
+  ['outputs', 'short slice']
+] as const)('detaches %s previews from the original backing string (%s)', async (field, kind) => {
   const previews: unknown[] = []
   const before = await retainedHeap()
   for (let index = 0; index < 20; index++) {
     const { span, attributes } = fakeSpan()
-    const text = `${'漢'.repeat(2 * 1024 * 1024)}${index}`
+    const source = `${'漢'.repeat(2 * 1024 * 1024)}${index}`
+    const text = kind === 'short slice' ? source.slice(-64) : source
     if (field === 'inputs') {
       applyTurnInputAttributes(span, {
         modelId: 'openai::gpt-4',
@@ -172,12 +178,10 @@ it.each([
       modelId: 'openai::gpt-4',
       topicId: 't',
       operation: 'chat',
-      // biome-ignore lint/suspicious/noExplicitAny: minimal UIMessage fixture
-      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }] as any
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }]
     })
   } else {
-    // biome-ignore lint/suspicious/noExplicitAny: minimal CherryUIMessage fixture
-    applyTurnOutputAttributes(span, { id: 'a', role: 'assistant', parts: [{ type: 'text', text }] } as any)
+    applyTurnOutputAttributes(span, { id: 'a', role: 'assistant', parts: [{ type: 'text', text }] })
   }
 
   expect(attributes[field]).toBe(`${'a'.repeat(max - 1)}…[truncated ${'😀tail'.length} chars]`)

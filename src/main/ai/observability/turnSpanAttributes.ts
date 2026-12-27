@@ -104,9 +104,8 @@ function countToolParts(parts: ReadonlyArray<{ type?: string }> | undefined): nu
 }
 
 function truncate(str: string, max: number): string {
-  if (str.length <= max) return str
   const end = clampSurrogateBoundary(str, max)
-  const preview = `${str.slice(0, end)}…[truncated ${str.length - end} chars]`
+  const preview = end < str.length ? `${str.slice(0, end)}…[truncated ${str.length - end} chars]` : str
   // Copy UTF-16 code units so the bounded preview cannot retain the full turn's backing string.
   return Buffer.from(preview, 'utf16le').toString('utf16le')
 }
