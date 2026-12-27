@@ -189,6 +189,7 @@ export function WebviewBrowser({
       initialUrl={initialUrl}
       pageTitle={pageTitle}
       historyEnabled={securityProfile === WebviewSecurityProfile.AgentBrowser}
+      permissionsEnabled={securityProfile === WebviewSecurityProfile.AgentBrowser}
       onNavigate={handleNavigate}
       isWebviewReady={isReady}
       isHostActive={isHostActive}
