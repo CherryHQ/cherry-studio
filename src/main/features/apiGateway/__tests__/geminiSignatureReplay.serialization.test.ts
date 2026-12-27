@@ -90,7 +90,7 @@ it.each([
 
 const unsignedPreview = { inlineData: { mimeType: 'image/png', data: 'BwgJ' }, thought: true }
 const referencedImage = {
-  fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/preview.png' },
+  fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/actual/../img.png' },
   thought: true,
   thoughtSignature: 'c2ln'
 }
