@@ -3,9 +3,10 @@ import { dirname, resolve } from 'node:path'
 
 import { setupAiPipeline } from '@test-helpers/ai'
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { app } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { bundledCatalog } from '@cherrystudio/provider-registry/data'
@@ -14,8 +15,13 @@ import { messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { messageService } from '@data/services/MessageService'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { AiService } from '@main/ai/AiService'
+import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
+import { BaseService } from '@main/core/lifecycle'
+import { processMessage } from '@main/features/apiGateway/proxyStream'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
 
@@ -23,7 +29,12 @@ import { PersistentChatContextProvider } from '../PersistentChatContextProvider'
 
 describe('persistent compression with a cached catalog predating realtimeOnly', () => {
   const dbh = setupTestDatabase()
-  const ai = setupAiPipeline({ wireTap: true })
+  const ai = setupAiPipeline({
+    wireTap: (body) =>
+      body.model === 'qwen3-omni-flash' && body.stream !== true
+        ? Response.json({ error: { message: 'Streaming required' } }, { status: 400 })
+        : undefined
+  })
   const audio = createUniqueModelId('openrouter', 'openai/gpt-audio')
 
   beforeEach(() => {
@@ -34,7 +45,7 @@ describe('persistent compression with a cached catalog predating realtimeOnly', 
       key === 'feature.provider_registry.override' ? resolve(cache, file ?? '') : getPath(key, file)
     )
     const models = bundledCatalog.models.models
-      .filter(({ id }) => id === 'gpt-realtime-2' || id === 'gpt-audio')
+      .filter(({ id }) => ['gpt-realtime-2', 'gpt-audio', 'qwen3-omni-flash'].includes(id))
       .map((model) => ({ ...model, realtimeOnly: undefined }))
     writeFileSync(resolve(cache, 'models.json'), JSON.stringify({ version: 'legacy', models }))
     writeFileSync(resolve(cache, 'provider-models.json'), JSON.stringify(bundledCatalog.providerModels))
@@ -53,9 +64,10 @@ describe('persistent compression with a cached catalog predating realtimeOnly', 
 
     for (const [providerId, presetModelId] of [
       ['gateway', 'gpt-realtime-2'],
-      ['openrouter', 'gpt-audio']
+      ['openrouter', 'gpt-audio'],
+      ['qwencloud', 'qwen3-omni-flash']
     ]) {
-      const modelId = `openai/${presetModelId}`
+      const modelId = providerId === 'qwencloud' ? presetModelId : `openai/${presetModelId}`
       dbh.db
         .insert(userProviderTable)
         .values({
@@ -143,15 +155,93 @@ describe('persistent compression with a cached catalog predating realtimeOnly', 
     expect(ai.wireRequests).toHaveLength(0)
   })
 
-  it('summarizes history using an audio-capable chat model', async () => {
-    ai.on({ model: 'openai/gpt-audio' }, { content: 'Saved summary' })
-    const model = await dispatch(audio)
-    expect(ai.wireRequests[0]).toMatchObject({ body: { model: 'openai/gpt-audio' }, status: 200 })
+  it.each([
+    [audio, 'openai/gpt-audio'],
+    ['qwencloud::qwen3-omni-flash', 'qwen3-omni-flash']
+  ])('summarizes history using %s', async (id, modelId) => {
+    ai.on({ model: modelId }, { content: 'Saved summary' })
+    const model = await dispatch(id)
+    expect(ai.wireRequests[0]).toMatchObject({ body: { model: modelId, stream: true }, status: 200 })
     expect(model.compactionAnchors).toMatchObject([
       { data: { status: 'done', summary: expect.stringContaining('Saved summary') } }
     ])
     expect(model.request.messages?.[0].parts).toContainEqual(
       expect.objectContaining({ type: 'text', text: expect.stringContaining('Saved summary') })
     )
+  })
+
+  it.each([
+    [{ content: 'Truncated summary', finishReason: 'length' }, 'summary-failed'],
+    [{ error: { message: 'Model not found' }, status: 404 }, 'model-unavailable']
+  ] as const)('keeps the original history when a streaming compressor fails with %j', async (response, reason) => {
+    ai.on({ model: 'qwen3-omni-flash' }, response)
+    const model = await dispatch('qwencloud::qwen3-omni-flash')
+    expect(model.compactionAnchors).toMatchObject([{ data: { status: 'failed', reason } }])
+    expect(model.request.messages?.[0].id).toBe('first')
+    expect(messageService.getById('reply').compactionSummary).toBeNull()
+  })
+
+  async function startManager() {
+    BaseService.resetInstances()
+    const manager = new AiStreamManager()
+    MockApplicationUtils.setService('AiStreamManager', manager)
+    MockApplicationUtils.setService('AiService', new AiService())
+    onTestFinished(async () => {
+      await manager._doDestroy()
+      MockApplicationUtils.resetServices()
+    })
+    await manager._doInit()
+    return manager
+  }
+
+  it('rejects realtime gateway requests locally and forwards audio chat to the provider', async () => {
+    await startManager()
+    const chat = (model: string) =>
+      processMessage({
+        params: { model, messages: [{ role: 'user', content: 'Hi' }], stream: false },
+        inputFormat: 'openai',
+        outputFormat: 'openai'
+      })
+    await expect(chat('gateway:openai/gpt-realtime-2')).rejects.toMatchObject({ status: 400 })
+    expect(ai.wireRequests).toHaveLength(0)
+    ai.on({ model: 'openai/gpt-audio' }, { content: 'Gateway reply' })
+    const response = await chat('openrouter:openai/gpt-audio')
+    expect(await response.json()).toMatchObject({ choices: [{ message: { content: 'Gateway reply' } }] })
+    expect(ai.wireRequests).toMatchObject([{ body: { model: 'openai/gpt-audio' } }])
+  })
+
+  it('continues with full history and persists one unavailable-compressor warning with the reply', async () => {
+    const manager = await startManager()
+    MockMainPreferenceServiceUtils.setPreferenceValue(
+      'chat.context_settings.compress.model_id',
+      'gateway::openai/gpt-realtime-2'
+    )
+    ai.on({ model: 'openai/gpt-audio' }, { content: 'Continued reply' })
+    await manager.dispatchCommand({
+      trigger: 'submit-message',
+      topicId: 'topic-1',
+      parentAnchorId: 'reply',
+      mentionedModelIds: [audio],
+      userMessageParts: [{ type: 'text', text: 'Continue' }]
+    })
+    const [user] = messageService.getChildrenByParentId('reply')
+    await vi.waitFor(() => {
+      const [reply] = messageService.getChildrenByParentId(user.id)
+      expect(reply.status).toBe('success')
+      expect(
+        reply.data.parts?.filter((part) => part.type === 'data-compaction-anchor' || part.type === 'text')
+      ).toMatchObject([
+        { type: 'data-compaction-anchor', data: { status: 'failed', reason: 'model-unavailable' } },
+        { type: 'text', text: 'Continued reply' }
+      ])
+    })
+    expect(ai.wireRequests).toMatchObject([
+      {
+        body: {
+          model: 'openai/gpt-audio',
+          messages: expect.arrayContaining([expect.objectContaining({ role: 'assistant', content: 'prior reply' })])
+        }
+      }
+    ])
   })
 })

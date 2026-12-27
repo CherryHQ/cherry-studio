@@ -760,6 +760,7 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     ])
     expect(messages.map((message) => message.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3'])
     expect(prepared.models).toHaveLength(2)
+    expect(capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')).toEqual([])
     for (const model of prepared.models) {
       expect(model.compactionAnchors).toEqual([
         {

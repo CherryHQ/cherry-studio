@@ -18,7 +18,7 @@ import { resolveSdkConfig } from '@main/ai/provider/sdkConfig'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
-import { isNonChatModel } from '@shared/utils/model'
+import { isGenerateAudioModel, isNonChatModel } from '@shared/utils/model'
 
 import type { ConversationRef } from '../types'
 import { resolveContextWindow } from './resolveContextWindow'
@@ -39,6 +39,7 @@ const logger = loggerService.withContext('resolveCompressionModel')
  */
 export interface CompressionModelDescriptor {
   readonly languageModel: LanguageModelV3
+  readonly stream?: boolean
   readonly contextWindow: number | null
 }
 
@@ -89,6 +90,8 @@ export async function resolveCompressionModel(
             })
           })
         : languageModel,
+      // Omni chat endpoints can require streaming even for text-only summaries.
+      stream: model.supportsStreaming && isGenerateAudioModel(model),
       contextWindow: resolveContextWindow(model.contextWindow)
     }
   } catch (error) {

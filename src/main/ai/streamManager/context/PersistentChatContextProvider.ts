@@ -1018,11 +1018,12 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     }
     if (!on) return serve(effective)
     if (!compressionModel) {
-      compactionSink(`compression-model:${topicId}`, {
-        status: 'failed',
-        reason: 'model-unavailable',
-        phase: 'turn-start'
-      })
+      compactionAnchors = [
+        {
+          id: `compression-model:${topicId}`,
+          data: { status: 'failed', reason: 'model-unavailable', phase: 'turn-start' }
+        }
+      ]
       return serve(effective)
     }
 
@@ -1089,6 +1090,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
       compactionSink(anchorId, { status: 'compacting', phase: 'turn-start', startedAt })
       const summary = await summarizeModelMessages(modelMessages, compressionModel.languageModel, {
+        stream: compressionModel.stream,
         maxOutputTokens,
         maxInputTokens: Math.max(
           COMPACTION_MIN_INPUT_BUDGET,

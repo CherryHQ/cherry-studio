@@ -175,7 +175,12 @@ export const inLoopCompactionFeature: RequestFeature = {
       try {
         const compacted = await compactHistory(
           history,
-          createCompressionAdapter(compressor.languageModel, maxOutputTokens, signal ?? scope.signal),
+          createCompressionAdapter(
+            compressor.languageModel,
+            maxOutputTokens,
+            signal ?? scope.signal,
+            compressor.stream
+          ),
           {
             keepRecentTurns,
             maxInputTokens: Math.max(
@@ -328,6 +333,7 @@ export const inLoopCompactionFeature: RequestFeature = {
         let compacted: ModelMessage[]
         try {
           compacted = await compactModelMessages(candidate, model, {
+            stream: compressor.stream,
             keepRecentTurns,
             maxOutputTokens,
             maxInputTokens: Math.max(
