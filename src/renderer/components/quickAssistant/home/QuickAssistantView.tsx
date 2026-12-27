@@ -159,6 +159,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   useEffect(() => {
     if (voiceScopeTopicRef.current === temporaryTopicId) return
     setInputs(undefined)
+    setIsPreparing(false)
     voiceScopeTopicRef.current = temporaryTopicId
     voiceScopeGenerationRef.current += 1
     voiceExecutionContextsRef.current.clear()
@@ -401,7 +402,6 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     async (text: string) => {
       if (!isTopicReady || !temporaryTopicId) return false
       setFlowError(null)
-      setIsFirstMessage(false)
       setIsPreparing(true)
       const input: CherryUIMessage = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text }] }
       setInputs((previous) => ({
@@ -409,25 +409,38 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         messages: previous?.topicId === temporaryTopicId ? [...previous.messages, input] : [input]
       }))
       const options = !isAssistantMode && currentModel ? { body: { mentionedModels: [currentModel.id] } } : undefined
-      await sendMessage({ text }, options)
+      if (!(await sendMessage({ text }, options))) {
+        // Rejected turns never get a reply. Keeping one would shift every later answer by one question.
+        setInputs((previous) =>
+          previous?.topicId === temporaryTopicId
+            ? { ...previous, messages: previous.messages.filter((message) => message.id !== input.id) }
+            : previous
+        )
+        return false
+      }
+      setIsFirstMessage(false)
       return true
     },
     [currentModel, isAssistantMode, isTopicReady, sendMessage, temporaryTopicId]
   )
 
   const handleSendMessage = useCallback(
-    (prompt?: string) => {
+    async (prompt?: string) => {
       if (isEmpty(requestText)) return
       if (!isTopicReady || !temporaryTopicId) return
 
-      setUserInputText('')
-      submitText([prompt, requestText].filter(Boolean).join('\n\n')).catch((streamError: unknown) => {
+      try {
+        if (await submitText([prompt, requestText].filter(Boolean).join('\n\n'))) {
+          setUserInputText((current) => (current === userInputText ? '' : current))
+        }
+      } catch (streamError) {
         const resolvedError = streamError instanceof Error ? streamError : new Error('An error occurred')
+        setIsPreparing(false)
         setFlowError(resolvedError.message)
         logger.error('Error fetching result:', resolvedError)
-      })
+      }
     },
-    [isTopicReady, requestText, submitText, temporaryTopicId]
+    [isTopicReady, requestText, submitText, temporaryTopicId, userInputText]
   )
 
   const handlePause = useCallback(() => {
@@ -492,7 +505,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
             featureMenusRef.current?.useFeature()
           } else {
             setRoute('chat')
-            handleSendMessage()
+            void handleSendMessage()
             focusInput()
           }
         }
@@ -590,7 +603,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
               draggable={draggable}
               route={route}
               assistant={currentAssistant ?? null}
-              isOutputted={isOutputted}
+              isOutputted={isOutputted || Boolean(flowError)}
               messages={messageItems}
               partsByMessageId={partsByMessageId}
               sendMessage={submitText}

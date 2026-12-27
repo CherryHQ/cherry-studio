@@ -325,7 +325,7 @@ describe('QuickAssistantView', () => {
       group: 'Anthropic'
     }
     state.translate.mockClear()
-    state.sendMessage.mockClear()
+    state.sendMessage.mockClear().mockResolvedValue(true)
     state.stopChat.mockClear()
     state.resetTemporaryTopic.mockClear()
     state.temporaryTopicId = 'temp-topic'
@@ -416,6 +416,21 @@ describe('QuickAssistantView', () => {
       { body: { mentionedModels: [state.quickModel!.id] } }
     )
     expect(screen.getByText('Book the 9:00 train')).toBeVisible()
+  })
+
+  it('keeps a rejected question in the input and out of the conversation', async () => {
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView />)
+    fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+    const chat = await screen.findByTestId('chat-window')
+    const input = screen.getByTestId('quick-input')
+    fireEvent.change(input, { target: { value: 'First question' } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+
+    expect(input).toHaveValue('First question')
+    expect(chat).not.toHaveTextContent('First question')
   })
 
   it('shows sent inputs only in their own temporary conversation', async () => {
