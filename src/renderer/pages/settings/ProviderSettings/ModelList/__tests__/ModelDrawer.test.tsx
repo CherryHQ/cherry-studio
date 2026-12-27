@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import AddModelDrawer from '../ModelDrawer/AddModelDrawer'
 import EditModelDrawer from '../ModelDrawer/EditModelDrawer'
@@ -566,6 +566,48 @@ describe('Model drawers', () => {
         outputModalities: [MODALITY.IMAGE]
       })
     )
+  })
+
+  it.each([
+    ['image_edit', true],
+    ['image_edit', false],
+    ['image_generation_and_edit', true],
+    ['image_generation_and_edit', false]
+  ] as const)('restores the chat Vision setting after reopening %s (Vision: %s)', async (purpose, vision) => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'custom-provider',
+        name: 'Custom Provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+      }
+    })
+    const chat: Model = {
+      id: 'custom-provider::chat-model',
+      providerId: 'custom-provider',
+      name: 'Chat Model',
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      inputModalities: vision ? [MODALITY.IMAGE] : [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    const props = { providerId: 'custom-provider', open: true, onClose: vi.fn() }
+    const view = render(<EditModelDrawer {...props} model={chat} />)
+    await user.click(screen.getByRole('radio', { name: new RegExp(`purpose\\.${purpose}\\.label`) }))
+    await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+    const edited = { ...chat, ...updateModelMock.mock.lastCall?.[2] }
+    expect(edited.inputModalities).toContain(MODALITY.IMAGE)
+    view.unmount()
+    updateModelMock.mockClear()
+
+    render(<EditModelDrawer {...props} model={edited} />)
+    await user.click(screen.getByRole('radio', { name: /purpose\.chat\.label/ }))
+    await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).toEqual(chat.inputModalities)
+    expect(screen.getByRole('button', { name: 'models.type.vision' })).toHaveAttribute('aria-pressed', String(vision))
   })
 
   it.each([false, true])('drops edit-only image input on autosave (recognition enabled: %s)', async (recognition) => {

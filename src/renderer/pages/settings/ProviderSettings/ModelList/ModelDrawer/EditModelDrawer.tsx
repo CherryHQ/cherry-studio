@@ -8,7 +8,7 @@ import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { getDefaultGroupName } from '@renderer/utils/naming'
 import type { UpdateModelDto } from '@shared/data/api/schemas/models'
-import { type EndpointType, MODALITY, type Model } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
 import { ModelStreamingField } from '../../primitives/ModelStreamingField'
@@ -189,6 +189,17 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         shouldApplyPurpose || nextClassification
           ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification, !shouldApplyInputModalities)
           : undefined
+      // An edit endpoint requires image input even with Vision off. Retain the independent
+      // recognition capability while that distinction would otherwise be lost on save.
+      if (
+        shouldApplyPurpose &&
+        shouldApplyInputModalities &&
+        nextPurposeFields.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) &&
+        nextPurposeFields.capabilities?.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION) &&
+        effectiveClassification.inputModalities.has(MODALITY.IMAGE)
+      ) {
+        classifiedCapabilities?.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+      }
       const classifiedInputModalities =
         shouldApplyPurpose || nextClassification
           ? shouldApplyInputModalities
@@ -426,6 +437,18 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                     chatEndpointType
                   })
                   const inputModalities = new Set(classification.inputModalities)
+                  if (
+                    nextPurposeFields.endpointTypes.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) &&
+                    !purposeFields.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
+                  ) {
+                    const capabilities = new Set(nextPurposeFields.capabilities)
+                    if (inputModalities.has(MODALITY.IMAGE)) {
+                      capabilities.add(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+                    } else {
+                      capabilities.delete(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+                    }
+                    nextPurposeFields.capabilities = [...capabilities]
+                  }
                   if (nextPurposeFields.inputModalities?.includes(MODALITY.IMAGE)) {
                     inputModalities.add(MODALITY.IMAGE)
                   } else if (purposeFields.inputModalities?.includes(MODALITY.IMAGE)) {

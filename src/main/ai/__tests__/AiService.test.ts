@@ -1662,8 +1662,10 @@ describe('AiService', () => {
         mockNetFetch.mockImplementation(async () => Response.json({ data: [{ b64_json: base64 }] }))
         const service = createService()
         const request = { uniqueModelId, prompt: 'draw a cat', paramValues: {}, cleanupPolicy: 'manual' } as const
-        await service.generateImage(request)
-        await service.generateImage({ ...request, inputImages: [`data:image/png;base64,${base64}`] })
+        await expect(service.generateImage(request)).resolves.toEqual({ files: [fileEntry] })
+        await expect(
+          service.generateImage({ ...request, inputImages: [`data:image/png;base64,${base64}`] })
+        ).resolves.toEqual({ files: [fileEntry] })
 
         expect(mockNetFetch.mock.calls.map(([url]) => String(url))).toEqual([
           `https://${generationHost}.example.com/v1/images/generations`,
