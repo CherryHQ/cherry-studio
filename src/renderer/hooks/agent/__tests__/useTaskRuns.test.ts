@@ -132,15 +132,24 @@ describe('useTaskRuns', () => {
     expect(result.current.runs.at(-1)?.id).toBe(1)
   })
 
-  it('keeps a focused old run last until loading its natural page', async () => {
+  it('defers a new focus until the expanded history is restored', async () => {
+    let release: (() => void) | undefined
     vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, { query }: { query: RunsQuery }) => {
+      if (query.includeRunId === '124' && query.page === 2) {
+        await new Promise<void>((resolve) => (release = resolve))
+      }
       const items = Array.from({ length: 50 }, (_, i) => ({ id: String((query.page! - 1) * 50 + i) }))
       if (query.page === 1 && query.includeRunId) items.push({ id: query.includeRunId })
       return { items, total: 150, page: query.page }
     }) as never)
     const { Wrapper } = createSWRTestWrapper()
-    const { result } = renderHook(() => useTaskRuns({ includeRunId: '125' }), { wrapper: Wrapper })
+    const { result, rerender } = renderHook(({ includeRunId }) => useTaskRuns({ taskId: 'a', includeRunId }), {
+      wrapper: Wrapper,
+      initialProps: { includeRunId: '124' }
+    })
     await waitFor(() => expect(result.current.runs).toHaveLength(51))
+    rerender({ includeRunId: '125' })
+    await waitFor(() => expect(result.current.runs.at(-1)?.id).toBe('125'))
     act(() => result.current.loadMore())
     await waitFor(() => expect(result.current.runs).toHaveLength(101))
     expect(result.current.runs.map((run) => run.id)).toEqual([
@@ -148,6 +157,13 @@ describe('useTaskRuns', () => {
       '125'
     ])
     act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(150))
+    expect(result.current.runs[125]?.id).toBe('125')
+    rerender({ includeRunId: '124' })
+    await waitFor(() => expect(release).toBeDefined())
+    // The row scrolls into view on mount. Inserting more pages above it would push it out of view.
+    expect(result.current.runs.some((run) => run.id === '124')).toBe(false)
+    act(() => release?.())
     await waitFor(() => expect(result.current.runs).toHaveLength(150))
     expect(result.current.runs.map((run) => run.id)).toEqual(Array.from({ length: 150 }, (_, i) => String(i)))
     expect(result.current.hasMore).toBe(false)

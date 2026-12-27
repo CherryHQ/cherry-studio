@@ -34,7 +34,7 @@ export function useTaskRuns(options: {
   enabled?: boolean
 }) {
   const scope = `${options.filter ?? 'all'}:${options.taskId ?? ''}`
-  const [window, setWindow] = useState({ scope, pages: 1 })
+  const [window, setWindow] = useState({ scope, pages: 1, includeRunId: options.includeRunId })
   const pageCount = window.scope === scope ? window.pages : 1
   type RunsPage = ResponseForPath<'/agent-task-runs', 'GET'>
   const { mutate: mutatePage } = useSWRConfig()
@@ -77,17 +77,20 @@ export function useTaskRuns(options: {
   // Reading a run's notification, or opening its report conversation, clears its unread flag.
   useDataChange('/agent-task-runs', () => void mutate())
   useDataChange('/notifications', () => void mutate())
+  const restoringFocus = window.includeRunId !== options.includeRunId && !error
   const runs = useMemo(() => {
     const pages = data?.slice(0, pageCount) ?? []
     const ordered = new Map(
       pages.flatMap((page) => page.items.slice(0, RUNS_PAGE_SIZE).map((run) => [run.id, run] as const))
     )
-    // The endpoint appends a focused older run beyond the first page's limit.
+    // A newly focused row scrolls into view on mount. Wait to append it until restored pages
+    // can no longer insert rows above it, but keep the current row visible during Show more.
+    if (restoringFocus && pages.length < pageCount) return [...ordered.values()]
     for (const run of pages[0]?.items.slice(RUNS_PAGE_SIZE) ?? []) {
       if (!ordered.has(run.id)) ordered.set(run.id, run)
     }
     return [...ordered.values()]
-  }, [data, pageCount])
+  }, [data, pageCount, restoringFocus])
   const total = data?.[0]?.total ?? 0
   return {
     runs,
@@ -101,7 +104,7 @@ export function useTaskRuns(options: {
       else if (!isValidating) {
         // Hidden pages miss data-change refreshes. Discard only the page about to be shown.
         void mutatePage(pageKey(pageCount), undefined, { revalidate: false })
-        setWindow({ scope, pages: pageCount + 1 })
+        setWindow({ scope, pages: pageCount + 1, includeRunId: options.includeRunId })
       }
     }
   }
