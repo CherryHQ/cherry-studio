@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
-import { redactTextWithSession, restoreTextWithSession, SessionMapperRegistry } from '../sessionMapper'
+import { redactTextWithSession, SessionMapperRegistry } from '../sessionMapper'
 
 describe('sessionMapper', () => {
   it('reuses placeholders within one session and isolates separate sessions', () => {
@@ -19,22 +19,34 @@ describe('sessionMapper', () => {
     expect(second.redactedText).toBe('[CS_EMAIL_2] and [CS_EMAIL_1]')
     expect(otherSession.redactedText).toBe('[CS_EMAIL_1]')
 
-    const restoredA = restoreTextWithSession('Reply to [CS_EMAIL_1] and [CS_EMAIL_2]', sessionA)
-    const restoredB = restoreTextWithSession('Reply to [CS_EMAIL_1]', sessionB)
-    expect(restoredA.restoredText).toBe('Reply to alice@example.com and bob@example.com')
-    expect(restoredA.restoredCount).toBe(2)
-    expect(restoredB.restoredText).toBe('Reply to bob@example.com')
+    expect(second.hits.map((hit) => hit.original)).toEqual(['bob@example.com', 'alice@example.com'])
+    expect(otherSession.hits.map((hit) => hit.original)).toEqual(['bob@example.com'])
+  })
+
+  it('evicts cold values from an active session without reassigning their tokens', () => {
+    const mapper = new SessionMapperRegistry().getOrCreate('busy')
+    const redact = (email: string) => redactTextWithSession(email, DEFAULT_REDACTION_SETTINGS, mapper).redactedText
+    expect(redact('old@example.test')).toBe('[CS_EMAIL_1]')
+    expect(redact('active@example.test')).toBe('[CS_EMAIL_2]')
+    for (let i = 0; i < 5000; i++) {
+      redact(`user${i}@example.test`)
+      if (i === 2500) redact('active@example.test')
+    }
+    expect(redact('active@example.test')).toBe('[CS_EMAIL_2]')
+    expect(redact('old@example.test')).toBe('[CS_EMAIL_5003]')
+    expect(redact('active@example.test and [CS_EMAIL_2]')).toBe('[CS_EMAIL_5004] and [CS_EMAIL_2]')
   })
 
   it('evicts oldest sessions once maxSessions is exceeded', () => {
     const registry = new SessionMapperRegistry(2, 60_000)
     const first = registry.getOrCreate('s1', 100)
-    first.getOrCreatePlaceholder('alice@example.com', 'email')
+    redactTextWithSession('alice@example.com', DEFAULT_REDACTION_SETTINGS, first)
     registry.getOrCreate('s2', 110)
     registry.getOrCreate('s3', 120)
 
     const recreated = registry.getOrCreate('s1', 130)
-    expect(recreated).not.toBe(first)
-    expect(recreated.size).toBe(0)
+    expect(redactTextWithSession('bob@example.com', DEFAULT_REDACTION_SETTINGS, recreated).redactedText).toBe(
+      '[CS_EMAIL_1]'
+    )
   })
 })

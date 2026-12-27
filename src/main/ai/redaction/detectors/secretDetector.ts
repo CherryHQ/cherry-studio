@@ -1,12 +1,16 @@
 import type { RedactionCategory } from '@shared/data/types/redaction'
 
-import type { DetectedSpan, DetectionContext } from '../types'
+import type { DetectedSpan, DetectionContext, RedactionDetector } from '../types'
 
 interface PatternSpec {
   category: RedactionCategory
   regex: RegExp
   confidence?: number
 }
+
+const ASSIGNMENT_KEY =
+  /(?:API_?KEY|ACCESS_?KEY|SECRET(?:_?KEY)?|CLIENT_?SECRET|PRIVATE_?SECRET|AUTH_?TOKEN|ACCESS_?TOKEN|REFRESH_?TOKEN|PASSWORD|PASSWD|DB_?PASS)/
+const SECRET_FIELD_RE = new RegExp(`^${ASSIGNMENT_KEY.source}$`, 'i')
 
 const SECRET_PATTERNS: readonly PatternSpec[] = [
   // PEM private key blocks (RSA, EC, OPENSSH, PKCS8, etc.)
@@ -43,14 +47,25 @@ const SECRET_PATTERNS: readonly PatternSpec[] = [
   // Env / config key-value secret assignments (capture value only so key names stay intact)
   {
     category: 'password',
-    regex:
-      /\b(?:API_KEY|APIKEY|ACCESS_KEY|SECRET_KEY|CLIENT_SECRET|PRIVATE_SECRET|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|PASSWORD|PASSWD|DB_PASS)\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n])+)"|'((?:\\[^\r\n]|[^'\\\r\n])+)'|([^\s"',;}{]{8,}))/dgi,
+    regex: new RegExp(
+      String.raw`\b${ASSIGNMENT_KEY.source}\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n])+)"|'((?:\\[^\r\n]|[^'\\\r\n])+)'|([^\s"',;}{]{8,}))`,
+      'dgi'
+    ),
     confidence: 0.9
   }
 ]
 
 const PLACEHOLDER_VALUE_RE =
   /^(?:true|false|null|undefined|none|example|changeme|placeholder|your[_-]?key|\*{3,}|\$\{[^}]+\}|<[^>]+>)$/i
+
+// JSON values are already decoded. Use their real offsets, including quotes and newlines.
+export function secretFieldDetector(field: string): RedactionDetector | undefined {
+  if (!SECRET_FIELD_RE.test(field)) return undefined
+  return (value, { settings }) => {
+    if (!settings.layers.secrets || !value || PLACEHOLDER_VALUE_RE.test(value)) return []
+    return [{ start: 0, end: value.length, value, layer: 'secret', category: 'password', confidence: 0.9 }]
+  }
+}
 
 function pushMatch(spans: DetectedSpan[], match: RegExpExecArray, spec: PatternSpec): void {
   // The value may also occur in the key. Use the matched group's actual offsets.
