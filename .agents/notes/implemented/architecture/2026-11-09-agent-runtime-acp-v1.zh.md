@@ -8,7 +8,7 @@ Status: implemented
 
 Cherry 已有公共[运行时契约](../../../../packages/agent-runtime/README.md)和原生 Pi、Pi Durable、Claude Code 适配器，但 `main` 的 `27a61a606566` 尚无可移植的 ACP 适配器。ACP 是 harness 的客户端协议，不是执行引擎。连接智能体并不意味着 Cherry 接管其模型循环、存储、工具或子智能体。
 
-本次目标是通用的 `@cherrystudio/agent-runtime-acp/v1` 适配器，首批兼容性样本为 Claude ACP 和 Gemini CLI。本文细化 [harness 边界](../../proposed/architecture/2026-10-17-agent-harness-boundaries.md)，不修改公共契约。此前的[五样本证据](../../proposed/testing/2026-10-17-agent-harness-evidence.md)仍是各自固定版本上的历史证据。
+本次目标是通用的 `@cherrystudio/agent-runtime-acp/v1` 适配器，首批兼容性样本为 Claude ACP 和 Gemini CLI。本文细化 [harness 边界](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md)，不修改公共契约。此前的[五样本证据](../../implemented/testing/2026-10-17-agent-harness-evidence.md)仍是各自固定版本上的历史证据。
 
 相关的 [PR #21221](https://github.com/CherryHQ/cherry-studio/pull/21221) 在本次检查的 `909ce14a6882` 已包含桌面端 `localAgent/AcpConnection.ts`，同时负责启动、认证、文件系统／终端回调和产品用量。该实现尚未合并，是接入参考，不是当前分支的代码。可移植包不能与它并列成为第二个生产连接所有者；桌面采用新包时，需要单独限定范围，迁移当前连接所有者。
 

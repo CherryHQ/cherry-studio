@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Harness-neutral agent runtime contracts and observation utilities.",
   "license": "MIT",
   "repository": {

@@ -8,6 +8,7 @@
 import type { Citation } from '@renderer/types/message'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { convertReferencesToCitations } from '@renderer/utils/partsToBlocks'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart, ContentReference } from '@shared/data/types/message'
 import type { CodePartData, ErrorPartData, TranslationPartData } from '@shared/data/types/uiParts'
 import { readCherryMeta } from '@shared/data/types/uiParts'
@@ -62,9 +63,13 @@ export function getRenderableTextContent(part: CherryMessagePart): string {
 // pollute the generated title.
 const NAMING_EXCLUDED_PART_TYPES = new Set<CherryMessagePart['type']>(['data-error', 'data-translation'])
 
-function collectText(message: ExportableMessage, excludedTypes?: ReadonlySet<CherryMessagePart['type']>): string {
+function collectText(
+  message: ExportableMessage,
+  excludedTypes?: ReadonlySet<CherryMessagePart['type']>,
+  excludeCommentary = false
+): string {
   return getParts(message)
-    .filter((part) => !excludedTypes?.has(part.type))
+    .filter((part) => !excludedTypes?.has(part.type) && (!excludeCommentary || !isCommentaryTextPart(part)))
     .map(getRenderableTextContent)
     .filter((t) => t.trim().length > 0)
     .join('\n\n')
@@ -77,12 +82,12 @@ export const getMainTextContent = (message: ExportableMessage): string => collec
 /**
  * Clean plain text for paths that want the answer only — topic-naming / summary
  * prompts and copy-to-clipboard. Same as `getMainTextContent` but drops
- * `data-error` / `data-translation` parts, so error dumps and translations don't
- * reach the naming model or the clipboard. Full-fidelity **export** keeps
- * `getMainTextContent` (both kinds included).
+ * `data-error` / `data-translation` parts and mid-turn commentary when a final
+ * answer exists, so working notes don't pollute titles or the clipboard.
+ * Full-fidelity **export** keeps `getMainTextContent`.
  */
 export const getNamingTextContent = (message: ExportableMessage): string =>
-  collectText(message, NAMING_EXCLUDED_PART_TYPES)
+  collectText(message, NAMING_EXCLUDED_PART_TYPES, true) || collectText(message, NAMING_EXCLUDED_PART_TYPES)
 
 export const getThinkingContent = (message: ExportableMessage): string => {
   return getParts(message)

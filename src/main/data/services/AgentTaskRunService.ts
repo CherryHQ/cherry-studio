@@ -53,6 +53,7 @@ import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
   AGENT_TASK_RUN_PROBLEM_STATUSES,
+  AGENT_TASK_RUN_TIMEOUT_REASON,
   type AgentTaskRunFilter,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
@@ -232,7 +233,10 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
       return {
         ...base,
         status: paused === 'interrupted' || paused === 'cancelled' ? paused : 'failed',
-        reasonCode: metadata?.taskFailureReason === 'timeout' ? 'timeout' : (job.error?.code ?? null),
+        reasonCode:
+          metadata?.taskFailureReason === AGENT_TASK_RUN_TIMEOUT_REASON
+            ? AGENT_TASK_RUN_TIMEOUT_REASON
+            : (job.error?.code ?? null),
         reason: job.error?.message ?? null
       }
     }

@@ -309,6 +309,11 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
         const name = functionResponse.name ?? 'unknown'
         const responseIndex = (responseSequenceByName.get(name) ?? 0) + 1
         responseSequenceByName.set(name, responseIndex)
+        /**
+         * @quirk gemini-orphan-function-response-id: pre-May-2026 gemini-cli ids responses only
+         * @why Client-generated functionResponse.id misses id-less functionCall; fall back to name FIFO
+         * @revisit All supported Gemini CLI clients echo consistent ids on both call and response
+         */
         const matchedCall =
           (functionResponse.id !== undefined ? pendingCallsById.get(functionResponse.id)?.shift() : undefined) ??
           (functionResponse.name !== undefined

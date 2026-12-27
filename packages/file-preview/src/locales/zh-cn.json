@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "用默认应用打开",
   "file_preview.unsupported.description": "此文件类型暂不支持预览。",
   "file_preview.unsupported.title": "暂不支持预览",
+  "preview.dialog": "打开预览窗口",
   "preview.flip_horizontal": "水平翻转",
   "preview.flip_vertical": "垂直翻转",
   "preview.label": "预览",

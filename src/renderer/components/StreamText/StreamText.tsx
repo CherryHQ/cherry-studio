@@ -71,7 +71,7 @@ export function StreamText({
     }
     const el = root.current
     if (!el || !waiting) return
-    // A Markdown marker can commit as an empty element before Streamdown renders its text.
+    // A Markdown marker can commit as an empty element before the renderer renders its text.
     const hasContent = () =>
       el.textContent.trimStart() ||
       el.querySelector('img, video, canvas, hr, [role="img"], svg > :not(defs, title, desc, style)')

@@ -255,6 +255,7 @@ interface MockBrowserWindow extends EventEmitter {
     removeListener: ReturnType<typeof vi.fn>
     reload: ReturnType<typeof vi.fn>
     setZoomFactor: ReturnType<typeof vi.fn>
+    setBackgroundThrottling: ReturnType<typeof vi.fn>
     on: ReturnType<typeof vi.fn>
     once: ReturnType<typeof vi.fn>
     setWindowOpenHandler: ReturnType<typeof vi.fn>
@@ -291,6 +292,7 @@ function createMockWindow(): MockBrowserWindow {
     removeListener: vi.fn(),
     reload: vi.fn(),
     setZoomFactor: vi.fn(),
+    setBackgroundThrottling: vi.fn(),
     // capture render-process-gone listener for crash-recovery tests
     on: vi.fn(),
     once: vi.fn(),
@@ -1758,8 +1760,60 @@ describe('MainWindowService', () => {
       const rebuilt = rebuildAndShow(svc, created)
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
+      expect(rebuilt.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
       // WindowManager owns the Dock; showing it here would override a Dock hold.
       expect(dockShowMock).not.toHaveBeenCalled()
+    })
+
+    it.each(['content-first', 'paint-first'] as const)(
+      'enables background throttling once both ready-to-show and painted settle (%s)',
+      async (order) => {
+        const { created } = await bootWith(false)
+        const main = createMockWindow()
+        windowManagerMock.getWindow.mockReturnValue(main)
+        created({ window: main })
+
+        if (order === 'content-first') svc.reportStartupState('main', 'painted')
+        else main.emit('ready-to-show')
+        await Promise.resolve()
+        expect(main.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+
+        if (order === 'content-first') main.emit('ready-to-show')
+        else svc.reportStartupState('main', 'painted')
+        await Promise.resolve()
+        expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+      }
+    )
+
+    it('enables background throttling for a hidden launch-to-tray window once initial paint finishes and does not repeat on show', async () => {
+      const { created } = await bootWith(true)
+      const main = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(main)
+      created({ window: main })
+
+      main.emit('ready-to-show')
+      expect(main.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      svc.reportStartupState('main', 'painted')
+      await Promise.resolve()
+      expect(main.show).not.toHaveBeenCalled()
+      expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+
+      svc.showMainWindow()
+      await Promise.resolve()
+      expect(main.show).toHaveBeenCalledOnce()
+      expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledOnce()
+    })
+
+    it('skips enabling background throttling if the window or webContents is destroyed before ready-to-show', async () => {
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(main)
+      created({ window: main })
+
+      svc.reportStartupState('main', 'painted')
+      markDestroyed({ window: false, webContents: true })
+      expect(() => main.emit('ready-to-show')).not.toThrow()
+      expect(contents.setBackgroundThrottling).not.toHaveBeenCalled()
     })
 
     it('dismisses the upgrade panel immediately when launching hidden to tray', async ({ onTestFinished }) => {
@@ -1934,6 +1988,119 @@ describe('MainWindowService', () => {
       const rebuilt = rebuildAndShow(svc, created)
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
+    })
+
+    // Mirrors Electron's BrowserWindow/WebContents destruction semantics: accessing
+    // win.webContents after win.isDestroyed() or removing listeners on a destroyed
+    // webContents throws TypeError('Object has been destroyed').
+    function createDestroyableMockWindow() {
+      const win = createMockWindow()
+      const contents = win.webContents
+      let windowDestroyed = false
+      let contentsDestroyed = false
+      win.isDestroyed.mockImplementation(() => windowDestroyed)
+      contents.isDestroyed.mockImplementation(() => contentsDestroyed)
+      contents.removeListener.mockImplementation(() => {
+        if (contentsDestroyed) {
+          throw new TypeError('Object has been destroyed')
+        }
+      })
+      Object.defineProperty(win, 'webContents', {
+        configurable: true,
+        get() {
+          if (windowDestroyed) {
+            throw new TypeError('Object has been destroyed')
+          }
+          return contents
+        }
+      })
+      return {
+        win,
+        contents,
+        markDestroyed({ window = true, webContents = true } = {}) {
+          windowDestroyed = window
+          contentsDestroyed = webContents
+        }
+      }
+    }
+
+    it('cleans up safely when a launch-to-tray window is destroyed before ever showing', async () => {
+      platformState.isMac = true
+      const { created } = await bootWith(true)
+      const { win: initial, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: initial })
+      initial.emit('ready-to-show')
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      svc.reportStartupState('main', 'painted')
+      await Promise.resolve()
+      expect(initial.show).not.toHaveBeenCalled()
+
+      windowManagerMock.open.mockClear()
+      markDestroyed()
+      expect(() => initial.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.reportStartupState('main', 'failed')
+      expect(dialog.showMessageBox).not.toHaveBeenCalled()
+      svc.showMainWindow()
+      expect(windowManagerMock.open).toHaveBeenCalledOnce()
+    })
+
+    it('cancels the logo timer and cleans up when a foreground window is destroyed before paint', async ({
+      onTestFinished
+    }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: main })
+      main.emit('ready-to-show')
+
+      markDestroyed()
+      expect(() => main.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      await vi.advanceTimersByTimeAsync(300)
+      expect(main.show).not.toHaveBeenCalled()
+    })
+
+    it('skips listener removal when closed with a live window but destroyed webContents', async () => {
+      const { created } = await bootWith(true)
+      const { win: initial, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: initial })
+
+      markDestroyed({ window: false, webContents: true })
+      expect(() => initial.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.showMainWindow()
+      expect(initial.show).toHaveBeenCalledOnce()
+    })
+
+    it('cleans up safely when closed after a main-frame load failure', async () => {
+      vi.mocked(dialog.showMessageBox).mockReturnValueOnce(new Promise(() => {}))
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: main })
+      const loadError = contents.on.mock.calls.find(([event]) => event === 'did-fail-load')![1]
+      loadError({}, -6, 'ERR_FILE_NOT_FOUND', 'file:///index.html', true)
+      expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      applicationMock.dismissStartupPanel.mockClear()
+      windowManagerMock.open.mockClear()
+      markDestroyed()
+      expect(() => main.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.showMainWindow()
+      expect(windowManagerMock.open).toHaveBeenCalledOnce()
     })
   })
 

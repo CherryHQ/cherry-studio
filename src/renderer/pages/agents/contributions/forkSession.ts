@@ -21,16 +21,10 @@ interface ForkChoice {
   readonly provisioner?: ProvisionerInfo
 }
 
-export function forkChoices(t: TFunction, source: ForkSource, data: Catalog): ForkChoice[] {
+export function forkChoices(t: TFunction, _source: ForkSource, data: Catalog): ForkChoice[] {
   const choices: ForkChoice[] = [
     { id: 'inherit', label: t('agent.session.derived_workspace.current_copy'), target: { kind: 'inherit' } }
   ]
-  if (source.environmentId && data.workspacePath)
-    choices.push({ id: 'workspace-root', label: data.workspacePath, target: { kind: 'workspace-root' } })
-  for (const env of data.environments) {
-    if (env.id !== source.environmentId)
-      choices.push({ id: 'existing:' + env.id, label: env.name, target: { kind: 'existing', environmentId: env.id } })
-  }
   for (const provisioner of data.provisioners) {
     const { pluginId, provisionerId, labelKey } = provisioner
     choices.push({

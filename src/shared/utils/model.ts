@@ -339,6 +339,12 @@ export const isClaude4SeriesModel = (model: Model): boolean => {
   return /claude-(sonnet|opus|haiku)-4(?:[.-]\d+)?(?:[@\-:][\w\-:]+)?$/i.test(id)
 }
 
+/** Check if model is Claude 5 series (including Fable/Mythos lines) */
+export const isClaude5SeriesModel = (model: Model): boolean => {
+  const id = getLowerBaseModelName(stripClaudeContextMarker(getRawModelId(model)), '/')
+  return /claude-(?:sonnet|opus|haiku|fable|mythos)-5(?:[.-]\d+)?(?:[@\-:][\w\-:]+)?$/i.test(id)
+}
+
 /** Check if model is Claude 4.6 series */
 export const isClaude46SeriesModel = (model: Model): boolean => {
   const id = getLowerBaseModelName(stripClaudeContextMarker(getRawModelId(model)), '/')
@@ -460,9 +466,9 @@ export const getLowerBaseModelName = (id: string, delimiter: string = '/'): stri
     : id
 
   let baseModelName = getBaseModelName(normalizedId, delimiter).toLowerCase()
-  if (baseModelName.endsWith(':free')) baseModelName = baseModelName.replace(':free', '')
-  if (baseModelName.endsWith('(free)')) baseModelName = baseModelName.replace('(free)', '')
-  if (baseModelName.endsWith(':cloud')) baseModelName = baseModelName.replace(':cloud', '')
+  if (baseModelName.endsWith(':free')) baseModelName = baseModelName.slice(0, -':free'.length)
+  if (baseModelName.endsWith('(free)')) baseModelName = baseModelName.slice(0, -'(free)'.length)
+  if (baseModelName.endsWith(':cloud')) baseModelName = baseModelName.slice(0, -':cloud'.length)
   return baseModelName
 }
 

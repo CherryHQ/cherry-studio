@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useRef, useState } from 'react'
+import React, { memo, useRef, useState } from 'react'
 
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
 import { OgCard } from '@renderer/components/OgCard'
@@ -19,14 +19,6 @@ const MarkdownHyperlink: React.FC<MarkdownHyperlinkProps> = ({ children, href, o
     contextMenuRequested.current = true
     setOpen(false)
   }
-
-  const link = useMemo(() => {
-    try {
-      return decodeURIComponent(href)
-    } catch {
-      return href
-    }
-  }, [href])
 
   if (!href) return children
 
@@ -70,7 +62,7 @@ const MarkdownHyperlink: React.FC<MarkdownHyperlinkProps> = ({ children, href, o
           event.stopPropagation()
           void onOpenLink(href)
         }}>
-        <OgCard link={link} show={open} />
+        <OgCard link={href} show={open} />
       </HoverCardContent>
     </HoverCard>
   )

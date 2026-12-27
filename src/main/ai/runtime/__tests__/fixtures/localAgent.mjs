@@ -755,6 +755,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       ...(scenario === 'minimax-native-permissions'
         ? { modes: { currentModeId: 'default', availableModes: ['default', 'plan'].map((id) => ({ id, name: id })) } }
         : {}),
+      ...(scenario === 'maki-native-permissions'
+        ? { modes: { currentModeId: 'build', availableModes: ['build', 'plan'].map((id) => ({ id, name: id })) } }
+        : {}),
       ...(scenario.startsWith('thought-legacy')
         ? {
             modes: {
@@ -2134,6 +2137,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           emit({ method: 'elicitation/complete', params: { elicitationId } })
         }, 30)
       }
+      return
+    }
+    if (scenario === 'elicitation-paired-other') {
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          message: 'The agent has 2 questions.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q0: { type: 'string', title: 'Link style?', enum: ['Relative', 'Absolute'] },
+              q0_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Link style?' },
+              q1: { type: 'string', title: 'Confirm?', enum: ['Yes', 'No'] }
+            }
+          }
+        }
+      })
       return
     }
     if (scenario.startsWith('elicitation')) {

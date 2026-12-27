@@ -8,6 +8,7 @@ export interface ConversationComposerSlotProps {
   topicId?: string
   composerContext?: ComposerContextValue
   fallback?: ReactNode
+  narrowMode?: boolean
 }
 
 const emptyComposerContext: ComposerContextValue = {}
@@ -15,7 +16,8 @@ const emptyComposerContext: ComposerContextValue = {}
 export default function ConversationComposerSlot({
   topicId,
   composerContext = emptyComposerContext,
-  fallback
+  fallback,
+  narrowMode
 }: ConversationComposerSlotProps) {
   const mcp = use(McpComposerContext)
   const pending = topicId && mcp?.forTopic(topicId)
@@ -26,7 +28,7 @@ export default function ConversationComposerSlot({
       value={
         pending ? { ...composerContext, overrides: [...(composerContext.overrides ?? []), pending] } : composerContext
       }>
-      <ComposerCore fallback={fallback} />
+      <ComposerCore fallback={fallback} narrowMode={narrowMode} />
     </ComposerContextProvider>
   )
 }

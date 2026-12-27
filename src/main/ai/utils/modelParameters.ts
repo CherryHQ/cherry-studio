@@ -101,7 +101,7 @@ export function stripUnsupportedModelParams(
       const clamped = Math.min(range?.max ?? Infinity, Math.max(range?.min ?? -Infinity, value))
       cleaned[key] = key === 'temperature' && clampGlm51Temperature ? Math.min(1, Math.max(0, clamped)) : clamped
     }
-    if (gemini4 || isClaudeFixedSamplingModel(model)) {
+    if (gemini4 || isGemini3Model(model) || isClaudeFixedSamplingModel(model)) {
       delete cleaned.topK
       delete cleaned.top_k
     }
