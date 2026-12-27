@@ -2399,7 +2399,10 @@ export class AiService extends BaseService {
     const direct = provider.presetProviderId ?? provider.id
     const wireModelId = model.apiModelId ?? model.id
     if (hasImageTransport(direct, wireModelId)) return direct
-    if (provider.presetProviderId == null) {
+    // A provider that configured its own image-generation endpoint keeps that host (same guard as the
+    // qwencloud preset builder in provider/config.ts).
+    const explicitImageEndpoint = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl
+    if (provider.presetProviderId == null && !explicitImageEndpoint) {
       const endpoint = providerRegistryService.getImageGenerationSupport(provider.id, wireModelId)?.modes?.[mode]
         ?.vendorTransport?.endpoint
       if (typeof endpoint === 'string' && endpoint.startsWith('/api/v1/services/aigc/')) {

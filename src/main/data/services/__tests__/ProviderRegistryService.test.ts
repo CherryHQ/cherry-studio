@@ -1081,12 +1081,25 @@ describe('ProviderRegistryService', () => {
       })
       mockReadProviders.mockReturnValue({
         version: '1.0',
-        providers: [{ id: 'dashscope', name: 'DashScope', defaultChatEndpoint: null, metadata: {} }]
+        providers: [
+          {
+            id: 'dashscope',
+            name: 'DashScope',
+            defaultChatEndpoint: null,
+            endpointConfigs: {
+              'openai-chat-completions': { baseUrl: 'https://maas.qianwenaiapi.com/compatible-mode/v1/' }
+            },
+            metadata: {}
+          }
+        ]
       } as ReturnType<typeof readProviderRegistry>)
       await dbh.db.insert(userProviderTable).values({
         providerId: 'custom-dashscope-image',
         presetProviderId: null,
         name: 'Custom DashScope Image',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://maas.qianwenaiapi.com/compatible-mode/v1/' }
+        },
         orderKey: generateOrderKeyBetween(null, null)
       })
 
@@ -1210,6 +1223,61 @@ describe('ProviderRegistryService', () => {
       expect(providerRegistryService.getImageGenerationSupport('custom-ideogram', 'ideogram-test')).toEqual(
         creatorBlock
       )
+    })
+
+    it('does not borrow a DashScope transport when no registry host matches the custom provider', async () => {
+      mockReadModels.mockReturnValue({
+        version: '1.0',
+        models: [
+          {
+            id: 'qwen-image-test',
+            name: 'Qwen Image Test',
+            capabilities: ['image-generation'],
+            imageGeneration: { modes: { generate: { supports: {} } } }
+          }
+        ]
+      })
+      mockReadProviderModels.mockReturnValue({
+        version: '1.0',
+        overrides: [
+          {
+            providerId: 'dashscope',
+            modelId: 'qwen-image-test',
+            imageGeneration: {
+              modes: {
+                generate: {
+                  supports: {},
+                  vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
+                }
+              }
+            }
+          }
+        ]
+      })
+      mockReadProviders.mockReturnValue({
+        version: '1.0',
+        providers: [
+          {
+            id: 'dashscope',
+            name: 'DashScope',
+            defaultChatEndpoint: null,
+            endpointConfigs: {
+              'openai-chat-completions': { baseUrl: 'https://maas.qianwenaiapi.com/compatible-mode/v1/' }
+            },
+            metadata: {}
+          }
+        ]
+      } as ReturnType<typeof readProviderRegistry>)
+      await dbh.db.insert(userProviderTable).values({
+        providerId: 'custom-gateway',
+        presetProviderId: null,
+        name: 'Custom Gateway',
+        endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://gateway.example/v1' } },
+        orderKey: generateOrderKeyBetween(null, null)
+      })
+
+      const support = providerRegistryService.getImageGenerationSupport('custom-gateway', 'qwen-image-test')
+      expect(support?.modes.generate?.vendorTransport).toBeUndefined()
     })
 
     it('projects official animation capabilities through the Desktop endpoint adapter', () => {
@@ -1612,9 +1680,17 @@ describe('ProviderRegistryService', () => {
 
     it('borrows the DashScope vendor transport when a manually added qwen-image-plus provider has no catalog override', async () => {
       loadRealCatalog()
-      await dbh.db
-        .insert(userProviderTable)
-        .values([{ providerId: 'custom-dashscope', presetProviderId: null, name: 'Custom DashScope', orderKey: 'a1' }])
+      await dbh.db.insert(userProviderTable).values([
+        {
+          providerId: 'custom-dashscope',
+          presetProviderId: null,
+          name: 'Custom DashScope',
+          endpointConfigs: {
+            'openai-chat-completions': { baseUrl: 'https://maas.qianwenaiapi.com/compatible-mode/v1/' }
+          },
+          orderKey: 'a1'
+        }
+      ])
 
       const customSupport = providerRegistryService.getImageGenerationSupport('custom-dashscope', 'qwen-image-plus')
 

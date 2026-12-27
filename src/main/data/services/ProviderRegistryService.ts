@@ -1527,20 +1527,19 @@ class ProviderRegistryService {
    * Other vendors' overrides are ignored: they often carry a generation-only block (AiHubMix's
    * `/v1/models/ideogram/V3/predictions`, …) that would replace the model's own creator block.
    * When several DashScope-family overrides declare the model (dashscope, qwencloud and token plan
-   * differ in their sync/async endpoint), the one whose registry host matches the provider's
-   * configured endpoint wins; catalog order alone is not a vendor hint.
+   * differ in their sync/async endpoint), the one whose registry host matches the host of the
+   * provider's chat endpoint wins; catalog order alone is not a vendor hint. Without a host match
+   * (a generic OpenAI-compatible gateway, say) nothing is borrowed — the transport would be built
+   * against the wrong origin.
    */
   private findRegistryImageGeneration(
     modelId: string,
     context: ReasoningProviderContext
   ): ImageGenerationSupport | null {
     const loader = this.getModelLoader()
-    const hosts = new Set<string>()
-    for (const endpoint of Object.values(context.endpointConfigs ?? {})) {
-      const host = endpointHost(endpoint?.baseUrl)
-      if (host) hosts.add(host)
-    }
-    let fallback: ImageGenerationSupport | null = null
+    const chatEndpoint = context.defaultChatEndpoint ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const host = endpointHost(context.endpointConfigs?.[chatEndpoint]?.baseUrl)
+    if (host === undefined) return null
     for (const provider of loader.loadProviders()) {
       const imageGeneration = loader.findOverride(provider.id, modelId)?.imageGeneration
       const modes = imageGeneration?.modes
@@ -1549,15 +1548,12 @@ class ProviderRegistryService {
         mode?.vendorTransport?.endpoint?.startsWith(DASHSCOPE_IMAGE_TRANSPORT_PREFIX)
       )
       if (!dashscopeFamily) continue
-      if (hosts.size > 0) {
-        const providerHosts = Object.values(provider.endpointConfigs ?? {})
-          .map((endpoint) => endpointHost(endpoint?.baseUrl))
-          .filter((host): host is string => host !== undefined)
-        if (providerHosts.some((host) => hosts.has(host))) return imageGeneration
-      }
-      fallback ??= imageGeneration
+      const providerHosts = Object.values(provider.endpointConfigs ?? {})
+        .map((endpoint) => endpointHost(endpoint?.baseUrl))
+        .filter((h): h is string => h !== undefined)
+      if (providerHosts.includes(host)) return imageGeneration
     }
-    return fallback
+    return null
   }
 }
 
