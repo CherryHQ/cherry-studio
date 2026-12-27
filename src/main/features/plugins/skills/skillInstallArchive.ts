@@ -97,7 +97,8 @@ async function assertNoSymlinkComponents(repoDir: string, relativePath: string):
 export async function resolveSkillDirectory(
   repoDir: string,
   skillName: string | null,
-  directoryPath: string | null
+  directoryPath: string | null,
+  additionalRootDirs?: ReadonlySet<string>
 ): Promise<string> {
   if (directoryPath) {
     const resolved = path.resolve(repoDir, directoryPath)
@@ -112,36 +113,17 @@ export async function resolveSkillDirectory(
     throw new Error(`No SKILL.md found at the specified skill directory: ${directoryPath}`)
   }
 
-  const candidates = await findAllSkillDirectories(repoDir, repoDir, 8)
-
   if (skillName) {
-    const matches: typeof candidates = []
-    for (const candidate of candidates) {
-      try {
-        const metadata = await parseSkillMetadata(
-          candidate.folderPath,
-          candidate.sourcePath || path.basename(candidate.folderPath),
-          'skills',
-          { calculateSize: false }
-        )
-        if (metadata.name === skillName) matches.push(candidate)
-      } catch (error) {
-        logger.warn('Failed to parse repository skill candidate', {
-          folderPath: candidate.folderPath,
-          error: error instanceof Error ? error.message : String(error)
-        })
-      }
-    }
-
-    if (matches.length === 1) {
-      return validateRepositorySkillDirectory(repoDir, matches[0].folderPath)
-    }
-    if (matches.length > 1) {
+    const descriptors = await listNamedSkillDirectories(repoDir, additionalRootDirs)
+    const match = indexSkillsByName(repoDir, descriptors).get(skillName)
+    if (match) return validateRepositorySkillDirectory(repoDir, match.folderPath)
+    if (match === null) {
       throw new Error(`Multiple SKILL.md files declare the specified skill: ${skillName}`)
     }
     throw new Error(`No SKILL.md found for the specified skill: ${skillName}`)
   }
 
+  const candidates = await findAllSkillDirectories(repoDir, repoDir, { maxDepth: 8 })
   if (candidates.length === 1) {
     return validateRepositorySkillDirectory(repoDir, candidates[0].folderPath)
   }
@@ -184,4 +166,46 @@ export async function validateRepositorySkillDirectory(
     throw new Error(`Skill descriptor resolves outside the repository: ${skillMdPath}`)
   }
   return skillRealPath
+}
+
+type SkillDescriptor = { name: string; folderPath: string; description?: string }
+
+// Name-based installs prefer visible skills. Duplicates within the winning group remain ambiguous.
+export function indexSkillsByName(repoDir: string, descriptors: SkillDescriptor[]) {
+  const visible = new Map<string, SkillDescriptor | null>()
+  const hidden = new Map<string, SkillDescriptor | null>()
+  for (const descriptor of descriptors) {
+    const { name, folderPath } = descriptor
+    const index = path.relative(repoDir, folderPath).startsWith('.') ? hidden : visible
+    index.set(name, index.has(name) ? null : descriptor)
+  }
+  return new Map([...hidden, ...visible])
+}
+
+export async function listNamedSkillDirectories(repoDir: string, additionalRootDirs?: ReadonlySet<string>) {
+  const candidates = await findAllSkillDirectories(repoDir, repoDir, {
+    maxDepth: 8,
+    includeNested: true,
+    additionalRootDirs
+  })
+
+  const matches: SkillDescriptor[] = []
+  for (const candidate of candidates) {
+    try {
+      const metadata = await parseSkillMetadata(
+        candidate.folderPath,
+        candidate.sourcePath || path.basename(candidate.folderPath),
+        'skills',
+        { calculateSize: false }
+      )
+      matches.push({ folderPath: candidate.folderPath, name: metadata.name, description: metadata.description })
+    } catch (error) {
+      logger.warn('Failed to parse repository skill candidate', {
+        folderPath: candidate.folderPath,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+
+  return matches
 }

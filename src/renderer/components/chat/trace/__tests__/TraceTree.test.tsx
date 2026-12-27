@@ -239,4 +239,20 @@ describe('TraceTree', () => {
     expect(isTraceScrollAtBottom({ clientHeight: 300, scrollHeight: 1_000, scrollTop: 600 })).toBe(false)
     expect(getAnchoredTraceScrollTop({ id: 'span-1', offset: 7 }, 12)).toBe(12 * TRACE_ROW_HEIGHT + 7)
   })
+
+  it('scopes transparent card inheritance and distinct hover/selected row styles to workbench groups', () => {
+    const model = new TraceTreeModel()
+    model.reset([span('root'), span('child', 'root', 2)])
+    renderTree(model)
+
+    const table = screen.getByTestId('trace-table')
+    expect(table.className).toContain('dark:[[data-workbench-group]_&]:bg-transparent')
+    const headerRow = table.firstElementChild as HTMLElement
+    expect(headerRow.className).toContain('dark:[[data-workbench-group]_&]:bg-transparent')
+
+    const rows = screen.getAllByRole('treeitem')
+    expect(rows[0]?.className).toContain('dark:[[data-workbench-group]_&]:bg-resource-list-row-selected')
+    expect(rows[1]?.className).toContain('dark:[[data-workbench-group]_&]:hover:bg-resource-list-row-hover')
+    expect(rows[1]?.className).not.toContain('dark:[[data-workbench-group]_&]:bg-resource-list-row-selected')
+  })
 })

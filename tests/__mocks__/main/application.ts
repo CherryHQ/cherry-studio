@@ -140,28 +140,107 @@ export const defaultServiceInstances = {
       targets.map((target) => ({ target, path: resolve('/mock', 'cli-config', target), content: null }))
     )
   },
-  LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
+  LocalAgentInstallService: {
+    isUninstalling: vi.fn(() => false),
+    acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })),
+    onLocalAgentEnabled: vi.fn()
+  },
+  LocalAgentWebUiService: { isRunning: vi.fn(() => false), stop: vi.fn(async () => {}) },
+  OpenClawService: {
+    isRunning: vi.fn(() => false),
+    stopGateway: vi.fn(async () => ({ success: true }))
+  },
+  DeepSeekHarnessService: {
+    isRunning: vi.fn(() => false),
+    getStatus: vi.fn(() => ({ status: 'stopped' as const })),
+    stop: vi.fn(async () => {})
+  },
+  CodeBuddyWebUiService: {
+    isRunning: vi.fn(() => false),
+    getStatus: vi.fn(async () => ({ status: 'stopped' as const, owned: false })),
+    stop: vi.fn(async () => {})
+  },
+  HermesDashboardService: {
+    isRunning: vi.fn(() => false),
+    getStatus: vi.fn(() => ({ status: 'stopped' as const })),
+    stop: vi.fn(async () => {})
+  },
+  SchedulerService: {
+    registerSchedule: vi.fn(() => ({ dispose: vi.fn() })),
+    unregister: vi.fn()
+  },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
   AgentSessionRuntimeService: {
     closeIdleSessions: vi.fn(async () => true),
+    getConnectedLocalRuntime: vi.fn(() => undefined),
+    getSessionBusyState: vi.fn(() => ({ busy: false })),
+    listTrackedSessionIds: vi.fn(() => []),
     listClaimedResumeTokens: vi.fn(() => new Set<string>()),
     assertSessionEditable: vi.fn(),
-    closeSessionForArchive: vi.fn(async () => {})
+    closeSessionForArchive: vi.fn(async () => {}),
+    resolveOriginatingReplyId: vi.fn(() => undefined),
+    getInteractionState: vi.fn(() => ({ currentTurn: 'none', userResponse: 'unavailable' }))
   },
-  ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
+  ComposerFollowupQueueService: {
+    hasQueuedItemsForSession: vi.fn(() => false),
+    hasRunnableItemsForSession: vi.fn(() => false),
+    listQueuedAgentSessionIds: vi.fn(() => []),
+    onSessionChanged: vi.fn(() => ({ dispose: vi.fn() }))
+  },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
     pause: vi.fn(() => ({ dispose: vi.fn() })),
     drainInFlight: vi.fn(async () => ({ stragglerIds: [] })),
     listActiveWork: vi.fn(() => [])
   },
+  AgentWorkspaceStorageService: {
+    createOrphanSweep: vi.fn(() => async () => []),
+    restoreWorkspaces: vi.fn(async (_workspaces: unknown[], activate: () => unknown) => activate()),
+    isRelocationBlocked: vi.fn(() => false),
+    acquireUsage: vi.fn(async () => crypto.randomUUID()),
+    releaseUsage: vi.fn(),
+    observeUsageCwd: vi.fn(),
+    markUsageUnconfirmed: vi.fn()
+  },
+  AgentTaskNotificationService: {
+    trackShellTask: vi.fn(),
+    onShellCompletionReady: vi.fn(() => ({ dispose: vi.fn() })),
+    publishShellReceipt: vi.fn(),
+    claimActiveShellCompletions: vi.fn(() => undefined),
+    peekNextShellWakeupOwner: vi.fn(() => undefined),
+    listPendingShellWakeupSessions: vi.fn(() => []),
+    nextShellWakeupRetryDelayMs: vi.fn(() => undefined),
+    listInFlightIdleShellClaims: vi.fn(() => []),
+    findIdleShellClaimBySubmission: vi.fn(() => undefined),
+    claimIdleShellWakeups: vi.fn(() => undefined),
+    confirmIdleShellClaimAdmitted: vi.fn(() => false),
+    markIdleShellClaimAmbiguous: vi.fn(() => false),
+    acknowledgeShellClaim: vi.fn(() => false),
+    releaseActiveShellClaim: vi.fn(() => false),
+    releaseIdleShellClaimUnadmitted: vi.fn(() => false),
+    failIdleShellClaim: vi.fn(() => ({ status: 'ignored' as const })),
+    cancelShellWakeups: vi.fn(() => 0),
+    invalidateShellWakeups: vi.fn(() => 0),
+    getShellWakeupState: vi.fn(() => undefined),
+    pendingShellCompletions: vi.fn(() => []),
+    acknowledgeShellCompletions: vi.fn()
+  },
+  TerminalService: {
+    prepareReopenConversation: vi.fn(async () => {}),
+    reopenConversation: vi.fn(async () => {}),
+    closeConversation: vi.fn(async () => []),
+    hasActiveResources: vi.fn(() => false)
+  },
   PowerService: {
     preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
     onResume: vi.fn(() => ({ dispose: vi.fn() }))
   },
   PluginRegistryService: {
+    onDidActivate: vi.fn(() => ({ dispose: vi.fn() })),
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
-    getProtectedDataPaths: vi.fn(() => [])
+    getProtectedDataPaths: vi.fn(() => []),
+    observe: vi.fn(async () => {}),
+    collect: vi.fn(async () => [])
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
@@ -202,10 +281,11 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     // Mirror real ServiceContainer semantics: resolve without creating, and
     // return undefined (never throw) for an unregistered service.
     getInstance(name: string) {
+      if (serviceOverrides.has(name)) return serviceOverrides.get(name)
       return name in serviceInstances ? serviceInstances[name as keyof typeof serviceInstances] : undefined
     }
     has(name: string) {
-      return name in serviceInstances
+      return serviceOverrides.has(name) || name in serviceInstances
     }
     register() {}
     setInstance() {}

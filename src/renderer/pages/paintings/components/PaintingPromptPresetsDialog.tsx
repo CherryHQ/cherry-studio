@@ -93,22 +93,23 @@ export function PaintingPromptPresetsDialog({ open, onOpenChange, onApply }: Pai
         data-ui="paintings.prompt-presets"
         closeLabel={t('common.close')}
         aria-describedby={undefined}
-        size="lg">
-        <DialogHeader>
+        size="lg"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col [--dialog-close-top:1.1875rem]">
+        <DialogHeader className="flex-row flex-wrap items-center justify-between gap-2">
           <DialogTitle>{t('settings.prompts.manageGlobal')}</DialogTitle>
+          <Button
+            data-ui="part:prompt-preset-add"
+            size="sm"
+            disabled={busy}
+            variant="outline"
+            onClick={() => setEditor({ prompt: null })}>
+            <Plus className="size-4" />
+            {t('settings.prompts.add')}
+          </Button>
         </DialogHeader>
-        <Button
-          data-ui="part:prompt-preset-add"
-          size="sm"
-          disabled={busy}
-          className="justify-self-start"
-          onClick={() => setEditor({ prompt: null })}>
-          <Plus className="size-4" />
-          {t('settings.prompts.add')}
-        </Button>
         <ScrollArea
           viewportProps={{ className: 'overflow-y-auto', 'data-ui': 'part:prompt-preset-list' }}
-          className="max-h-[60vh]">
+          className="min-h-0 max-h-[65dvh]">
           {error ? (
             <div role="alert" className="flex flex-col items-center gap-3 py-8">
               <span>{t('settings.prompts.errors.loadFailed')}</span>
@@ -133,18 +134,18 @@ export function PaintingPromptPresetsDialog({ open, onOpenChange, onApply }: Pai
               }}
               disabled={busy || editor !== null || deleteTarget !== null}
               dragHandle
-              gap={8}
+              gap={4}
               restrictions={{ scrollableAncestor: true }}
               renderItem={(prompt, _index, state) => (
                 <div
                   data-ui="part:prompt-preset-row"
                   data-prompt-id={prompt.id}
-                  className="flex items-center gap-2 rounded-lg border border-border p-2">
+                  className="flex min-w-0 items-center gap-1 rounded-lg bg-background-subtle p-1">
                   <Button
                     ref={state.dragHandleProps?.ref}
                     data-ui="part:prompt-preset-drag"
                     variant="ghost"
-                    size="icon"
+                    size="icon-navbar"
                     disabled={busy}
                     aria-label={t('settings.prompts.reorder', { title: prompt.title })}
                     title={t('settings.prompts.reorder', { title: prompt.title })}
@@ -155,7 +156,7 @@ export function PaintingPromptPresetsDialog({ open, onOpenChange, onApply }: Pai
                     data-ui="part:prompt-preset-apply"
                     variant="ghost"
                     disabled={busy}
-                    className="min-w-0 flex-1 justify-start"
+                    className="min-w-0 flex-1 justify-start px-1 text-[13px]"
                     aria-label={prompt.title}
                     onClick={() => {
                       onApply(prompt.content)
@@ -166,7 +167,7 @@ export function PaintingPromptPresetsDialog({ open, onOpenChange, onApply }: Pai
                   <Button
                     data-ui="part:prompt-preset-edit"
                     variant="ghost"
-                    size="icon"
+                    size="icon-navbar"
                     disabled={busy}
                     aria-label={t('settings.prompts.edit')}
                     onClick={() => setEditor({ prompt })}
@@ -176,11 +177,11 @@ export function PaintingPromptPresetsDialog({ open, onOpenChange, onApply }: Pai
                   <Button
                     data-ui="part:prompt-preset-delete"
                     variant="ghost"
-                    size="icon"
+                    size="icon-navbar"
                     disabled={busy}
                     aria-label={t('settings.prompts.delete')}
                     onClick={() => setDeleteTarget(prompt)}
-                    className="text-muted-foreground">
+                    className="text-muted-foreground hover:text-destructive focus-visible:text-destructive">
                     <Trash2 className="size-4" />
                   </Button>
                 </div>

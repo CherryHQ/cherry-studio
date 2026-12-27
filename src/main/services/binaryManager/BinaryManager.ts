@@ -268,7 +268,11 @@ type IsolatedEnvSnapshot = {
 
 // The Windows ARM64 Claude install uses mise's HTTP backend, which lists it as
 // `http:claude` while the recipe identity is `claude`.
-const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([['http:claude', 'claude']])
+const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([
+  ['http:claude', 'claude'],
+  // The retired RTK preset used the short name that mise still lists for existing installs.
+  ['rtk', 'aqua:rtk-ai/rtk']
+])
 
 // Code-owned catalog of the fixed tools Cherry ships: every Dependencies preset
 // executable and every Code CLI executable mapped to its canonical mise recipe.
@@ -1703,8 +1707,9 @@ export class BinaryManager extends BaseService {
   }
 
   /**
-   * mise reads win32/win64 as OS tokens only, so a release shipping both scores
-   * them equally and the tie-break installs the 32-bit build (#24608).
+   * @quirk mise-windows-64bit-asset-regex: Inspect PE bitness after Windows github: installs and reinstall once with 64-bit matching_regex if i386 was picked
+   * @why Bundled mise 2026.7.14 treats win32/win64 as OS tokens rather than architecture tokens, installing 32-bit binaries that fail with STATUS_DLL_NOT_FOUND
+   * @revisit Remove once bundled mise distinguishes win32 vs win64 architectures in asset_matcher.rs
    */
   private async prefer64BitWindowsAsset(
     definition: InstallableToolDefinition,

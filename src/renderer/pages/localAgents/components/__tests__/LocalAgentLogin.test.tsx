@@ -407,8 +407,9 @@ describe('external authentication', () => {
       })
     })
     expect(screen.getByText('GZNF-ZXWC')).toBeVisible()
-    expect(screen.getByRole('link', { name: '打开浏览器登录' })).toHaveAttribute(
-      'href',
+    await userEvent.click(screen.getByText('打开浏览器登录'))
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'system.shell.open_external_website',
       'https://opencode.ai/console/device?user_code=GZNF-ZXWC'
     )
 
@@ -941,5 +942,21 @@ describe('external authentication', () => {
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByRole('button', { name: 'Google' })).toBeVisible()
     expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Sign in instead of Signed in when a probed agent reports an authentication error', async () => {
+    statusRequest.mockResolvedValue({ status: 'signed-in', account: { displayName: 'Yinsen' } })
+
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'codebuddy-code' }}
+        authMethods={[{ id: 'internal', name: 'Login with WeChat', type: 'agent' }]}
+        authenticationError="401 Authentication required"
+      />
+    )
+
+    expect(await screen.findByRole('button', { name: '登录' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '已登录' })).not.toBeInTheDocument()
   })
 })

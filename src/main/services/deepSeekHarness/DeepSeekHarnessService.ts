@@ -5,20 +5,15 @@ import path from 'node:path'
 import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
+import { dshCli } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
-import {
-  createOutputTail,
-  crossPlatformSpawn,
-  executeCommand,
-  terminateProcessTree,
-  waitForProcessExit
-} from '@main/utils/processRunner'
+import { createOutputTail, executeCommand } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -36,7 +31,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { ManagedToolStatus, ManagedToolStatusState } from '@shared/types/managedTool'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { isNonChatModel } from '@shared/utils/model'
-import { isLoginBasedProvider } from '@shared/utils/provider'
+import { isLoginBasedProvider, resolveEndpointDialect } from '@shared/utils/provider'
 import { redactLiteral, redactSecretText } from '@shared/utils/redaction'
 
 import {
@@ -55,8 +50,6 @@ import {
 const logger = loggerService.withContext('DeepSeekHarnessService')
 
 const START_TIMEOUT_MS = 30_000
-const GRACEFUL_STOP_TIMEOUT_MS = 3000
-const FORCE_STOP_TIMEOUT_MS = 1000
 const OUTPUT_CAPTURE_LIMIT = 32 * 1024
 const DIAGNOSTIC_LIMIT = 2000
 const NO_KEY_PLACEHOLDER = 'no-key-required'
@@ -105,7 +98,7 @@ export type DeepSeekHarnessModelOverride =
 
 @Injectable('DeepSeekHarnessService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['ApiGatewayService'])
+@DependsOn(['ApiGatewayService', 'ProcessManager'])
 export class DeepSeekHarnessService extends BaseService {
   private readonly operationMutex = new Mutex()
   private status: ManagedToolStatus = 'stopped'
@@ -129,6 +122,16 @@ export class DeepSeekHarnessService extends BaseService {
 
   getStatus(): ManagedToolStatusState {
     return { status: this.status, ...(this.url ? { url: this.url } : {}) }
+  }
+
+  isRunning(): boolean {
+    return Boolean(
+      this.child ||
+      this.stoppingChild ||
+      this.startupAbortControllers.size > 0 ||
+      this.status === 'starting' ||
+      this.status === 'running'
+    )
   }
 
   async writeConfigFiles<T>(write: () => Promise<T>): Promise<T> {
@@ -378,7 +381,9 @@ export class DeepSeekHarnessService extends BaseService {
         let receipt: DeepSeekHarnessConfigReceipt | undefined
         let runtime: DeepSeekHarnessRuntime | undefined
         let gateway: GatewayLaunch | undefined
+        let launchLease: Disposable | undefined
         try {
+          launchLease = application.get('LocalAgentInstallService').acquirePresetLaunchLease(dshCli.id)
           this.url = undefined
           this.setStatus('starting')
           runtime = await this.resolveRuntime()
@@ -430,6 +435,8 @@ export class DeepSeekHarnessService extends BaseService {
           await gateway?.dispose()
           const message = error instanceof Error ? error.message : 'Failed to start DeepSeek Harness'
           return { success: false, message: sanitizeDiagnostic(message) }
+        } finally {
+          launchLease?.dispose()
         }
       })
     } finally {
@@ -511,10 +518,14 @@ export class DeepSeekHarnessService extends BaseService {
     if (isLoginBasedProvider(provider)) {
       throw new Error('This provider must be used through the Unified Gateway')
     }
-    const { protocol, baseUrl } = resolveDeepSeekHarnessEndpoint(provider, model)
+    const { endpoint, protocol, baseUrl } = resolveDeepSeekHarnessEndpoint(provider, model)
     const { route, credentialRef } = createDeepSeekHarnessDirectIdentity(provider.id, protocol)
     const apiKey = providerService.getApiKeys(provider.id, { enabled: true })[0]?.key
     if (!apiKey && !provider.authOptional) throw new Error(`Provider ${provider.id} has no enabled API key`)
+    const supportsDeveloperRole =
+      protocol === 'openai-completions' || protocol === 'openai-responses'
+        ? resolveEndpointDialect(provider, endpoint).developerRole
+        : undefined
 
     return {
       route,
@@ -525,7 +536,8 @@ export class DeepSeekHarnessService extends BaseService {
       baseUrl,
       model,
       modelId: model.apiModelId ?? modelId,
-      agentPreset: input.agentPreset
+      agentPreset: input.agentPreset,
+      ...(supportsDeveloperRole !== undefined && { supportsDeveloperRole })
     }
   }
 
@@ -544,16 +556,14 @@ export class DeepSeekHarnessService extends BaseService {
     })
     const patch = gateway ? ['--patch', gateway.patchPath] : []
 
-    const child = crossPlatformSpawn(
-      runtime.path,
-      ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'],
-      {
+    const child = application
+      .get('ProcessManager')
+      .spawn('deepseek-harness', runtime.path, ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
         cwd: application.getPath('feature.deepseek_harness.workspace'),
         env,
         detached: !isWin,
         stdio: ['ignore', 'pipe', 'pipe']
-      }
-    )
+      })
     this.child = child
     const handleTermination = (code: number | null, signal: NodeJS.Signals | null) =>
       this.handleChildTermination(child, code, signal)
@@ -595,21 +605,7 @@ export class DeepSeekHarnessService extends BaseService {
     const child = this.child
     if (!child) return
     this.stoppingChild = child
-    if (process.platform === 'win32') {
-      // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on stop.
-      await terminateProcessTree(child, true, 'DeepSeek Harness')
-      if (!(await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS))) {
-        throw new Error('DeepSeek Harness did not exit after forced termination')
-      }
-      return
-    }
-    await terminateProcessTree(child, false, 'DeepSeek Harness')
-    if (await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS)) return
-
-    await terminateProcessTree(child, true, 'DeepSeek Harness')
-    if (!(await waitForProcessExit(child, FORCE_STOP_TIMEOUT_MS))) {
-      throw new Error('DeepSeek Harness did not exit after forced termination')
-    }
+    await application.get('ProcessManager').get('deepseek-harness')?.stop()
   }
 }
 

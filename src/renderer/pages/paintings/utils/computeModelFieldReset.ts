@@ -15,12 +15,8 @@ const logger = loggerService.withContext('paintings/modelFieldReset')
  *   1. Nulls fields the old model wrote but the new model doesn't accept
  *      (otherwise stale `aspectRatio` / `styleType` / etc. would leak to the
  *      wire on a model that rejects them).
- *   2. Populates the new model's registry-declared defaults (`spec.default`)
- *      for any field the user hasn't set yet — without this, widgets display
- *      a default visually via `item.initialValue` but never commit it to
- *      state, so `canonicalGenerate` reads `undefined` and downstream code
- *      falls back to its own default (e.g. the transport omits `size` and the
- *      vendor applies its own).
+ *   2. Populates defaults for unset fields except size. A missing size
+ *      remains implicit until submit so each model can supply its own default.
  *   3. Resets carry-over values the new model can't accept: enum/select
  *      values absent from the new `options` list, and range/slider values
  *      outside the new `[min, max]` window. Transports forward these
@@ -133,10 +129,9 @@ function reconcileFieldValues(
     const currentValue = currentValues[item.key]
     const isMissing = currentValue === undefined || currentValue === null || currentValue === ''
 
-    // Field the user never set: seed the new model's registry default so the
-    // widget's visible default matches the wire. Default-less field stays unset.
+    // Keep size implicit so switching models cannot turn its default into a user choice.
     if (isMissing) {
-      if (item.initialValue !== undefined) patch[item.key] = item.initialValue
+      if (item.key !== 'size' && item.initialValue !== undefined) patch[item.key] = item.initialValue
       continue
     }
 
@@ -150,7 +145,8 @@ function reconcileFieldValues(
       : []
     if (options.length > 0) {
       const allowedValues = new Set(options.map((option) => controlValue(option.value)))
-      if (!allowedValues.has(controlValue(currentValue))) patch[item.key] = item.initialValue
+      if (!allowedValues.has(controlValue(currentValue)))
+        patch[item.key] = item.key === 'size' ? undefined : item.initialValue
       continue
     }
 

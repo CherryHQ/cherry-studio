@@ -11,9 +11,12 @@ import { application } from '@application'
 import { resolveAcpLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getEnvironmentValue } from '@main/utils/env'
-import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { LOCAL_AGENT_WEB_UI_IDS, type LocalAgentWebUiId, type ManagedToolStatusState } from '@shared/types/managedTool'
+
+function processId(id: LocalAgentWebUiId) {
+  return `local-agent-web-ui:${id}`
+}
 
 interface WebUiProcess {
   mutex: Mutex
@@ -26,7 +29,7 @@ interface WebUiProcess {
 
 @Injectable('LocalAgentWebUiService')
 @ServicePhase(Phase.Background)
-@DependsOn(['BinaryManager', 'LocalAgentInstallService'])
+@DependsOn(['BinaryManager', 'LocalAgentInstallService', 'ProcessManager'])
 export class LocalAgentWebUiService extends BaseService {
   private readonly processes = new Map<LocalAgentWebUiId, WebUiProcess>()
   private closing = false
@@ -58,6 +61,13 @@ export class LocalAgentWebUiService extends BaseService {
     await Promise.all([...this.processes.keys()].map((id) => this.stop(id)))
   }
 
+  isRunning(id: LocalAgentWebUiId): boolean {
+    const entry = this.processes.get(id)
+    return Boolean(
+      entry?.child || entry?.startup || entry?.status.status === 'starting' || entry?.status.status === 'running'
+    )
+  }
+
   private publish(entry: WebUiProcess, status: ManagedToolStatusState) {
     entry.status = status
     application
@@ -86,7 +96,7 @@ export class LocalAgentWebUiService extends BaseService {
       instance.startup = abort
       this.publish(instance, { status: 'starting' })
       try {
-        await this.stopChild(instance)
+        await this.stopChild(id, instance)
         const launch = await resolveAcpLaunch(config, abort.signal)
         const port = await availablePort()
         abort.signal.throwIfAborted()
@@ -118,7 +128,7 @@ export class LocalAgentWebUiService extends BaseService {
             url.searchParams.set('server', server.href)
           }
         }
-        const child = crossPlatformSpawn(launch.executable, args, {
+        const child = application.get('ProcessManager').spawn(processId(id), launch.executable, args, {
           env,
           cwd: application.getPath('sys.home'),
           detached: process.platform !== 'win32',
@@ -134,7 +144,8 @@ export class LocalAgentWebUiService extends BaseService {
           this.publish(instance, { status: 'stopped' })
         }
         child.once('exit', exited)
-        child.once('error', exited)
+        child.once('close', exited)
+        child.on('error', (error) => abort.abort(error))
         if (id === 'kimi' && child.stdout) {
           createInterface({ input: child.stdout }).on('line', (line) => {
             const address = line.match(/http:\/\/127\.0\.0\.1:\d+\/#token=[a-zA-Z0-9._~%+-]+/)?.[0]
@@ -166,7 +177,7 @@ export class LocalAgentWebUiService extends BaseService {
         }
         throw new Error('Web UI startup timed out')
       } catch (error) {
-        await this.stopChild(instance)
+        await this.stopChild(id, instance)
         this.publish(instance, { status: 'error' })
         throw error
       } finally {
@@ -203,25 +214,15 @@ export class LocalAgentWebUiService extends BaseService {
     entry.revision++
     entry.startup?.abort()
     await entry.mutex.runExclusive(async () => {
-      await this.stopChild(entry)
+      await this.stopChild(id, entry)
       this.publish(entry, { status: 'stopped' })
     })
   }
 
-  private async stopChild(entry: WebUiProcess) {
+  private async stopChild(id: LocalAgentWebUiId, entry: WebUiProcess) {
     const child = entry.child
     if (!child) return
-    if (process.platform === 'win32') {
-      // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on every stop.
-      await terminateProcessTree(child, true, 'Agent Web UI')
-      if (!(await waitForProcessExit(child, 3000))) throw new Error('Web UI did not stop')
-    } else {
-      await terminateProcessTree(child, false, 'Agent Web UI')
-      if (!(await waitForProcessExit(child, 3000))) {
-        await terminateProcessTree(child, true, 'Agent Web UI')
-        if (!(await waitForProcessExit(child, 1000))) throw new Error('Web UI did not stop')
-      }
-    }
+    await application.get('ProcessManager').get(processId(id))?.stop()
     if (entry.child === child) entry.child = undefined
     entry.authentication = undefined
   }

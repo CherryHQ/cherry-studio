@@ -3,6 +3,7 @@ import {
   WEBVIEW_SHADOW_SELECTOR_SEPARATOR,
   type WebviewAnnotation
 } from '@shared/types/webviewAnnotation'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { GuestSession } from '../session/GuestSession'
 import type {
@@ -51,10 +52,15 @@ export const createAccessibilityContext = (
   truncated: options.truncated ?? false
 })
 
-const normalizeAccessibilityText = (value: unknown): string | null => {
+const truncateText = (text: string, limit: number): string => text.slice(0, clampSurrogateBoundary(text, limit))
+
+const normalizeAccessibilityText = (
+  value: unknown,
+  limit: number = ANNOTATION_EXPORT_LIMITS.accessibilityText
+): string | null => {
   if (typeof value !== 'string') return null
   const normalized = value.replace(/\s+/g, ' ').trim()
-  return normalized ? normalized.slice(0, ANNOTATION_EXPORT_LIMITS.accessibilityText) : null
+  return normalized ? truncateText(normalized, limit) : null
 }
 
 const normalizeAccessibilityState = (property: CdpAccessibilityProperty): AccessibilityState | null => {
@@ -63,13 +69,13 @@ const normalizeAccessibilityState = (property: CdpAccessibilityProperty): Access
   if (typeof value !== 'boolean' && typeof value !== 'string') return null
   return {
     name: property.name as AccessibilityState['name'],
-    value: typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 64) : value
+    value: typeof value === 'string' ? truncateText(value.replace(/\s+/g, ' ').trim(), 64) : value
   }
 }
 
 const normalizeAccessibilityNode = (node: CdpAccessibilityNode): AccessibleNodeSummary => ({
   role:
-    normalizeAccessibilityText(node.role?.value)?.slice(0, WEBVIEW_ANNOTATION_LIMITS.role) ??
+    normalizeAccessibilityText(node.role?.value, WEBVIEW_ANNOTATION_LIMITS.role) ??
     (node.ignored ? 'ignored' : 'unknown'),
   name: normalizeAccessibilityText(node.name?.value),
   description: normalizeAccessibilityText(node.description?.value),

@@ -8,6 +8,7 @@
  * all components migrate to read parts. find.ts will then be removed.
  */
 
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslationPartData } from '@shared/data/types/uiParts'
 
@@ -21,9 +22,9 @@ import type { TranslationPartData } from '@shared/data/types/uiParts'
  * translation would silently drop from export/copy.
  */
 export function getTextFromParts(parts: CherryMessagePart[]): string {
-  return joinMessageText(
-    parts.filter((p): p is Extract<CherryMessagePart, { type: 'text' }> => p.type === 'text').map((p) => p.text)
-  )
+  const textParts = parts.filter((p): p is Extract<CherryMessagePart, { type: 'text' }> => p.type === 'text')
+  const answer = joinMessageText(textParts.filter((p) => !isCommentaryTextPart(p)).map((p) => p.text))
+  return answer || joinMessageText(textParts.map((p) => p.text))
 }
 
 export function joinMessageText(fragments: Iterable<string>): string {
@@ -58,6 +59,8 @@ export function hasTranslationParts(parts: CherryMessagePart[]): boolean {
   return parts.some((p) => p.type === 'data-translation')
 }
 
+export type AssistantMessageEditUnavailableReason = 'no-text' | 'misplaced-file'
+
 /**
  * Assistant edits rebuild text parts as one Composer draft, with an anchor chip holding the place
  * of every `reasoning`/tool part between them, so saving moves text only. The edited text becomes
@@ -70,15 +73,22 @@ export function hasTranslationParts(parts: CherryMessagePart[]): boolean {
  * sit exactly there — a file anywhere else (`file → text`, `text → tool → file`) would be moved by
  * a save, and stays non-editable.
  */
-export function canEditAssistantMessageParts(parts: CherryMessagePart[]): boolean {
-  if (!hasTextParts(parts)) return false
+export function getAssistantMessageEditUnavailableReason(
+  parts: CherryMessagePart[]
+): AssistantMessageEditUnavailableReason | undefined {
+  if (!hasTextParts(parts)) return 'no-text'
 
   // Translations are derived and dropped by the same save, so they never displace a file.
   const kept = parts.filter((part) => part.type !== 'data-translation')
   const lastTextIndex = kept.findLastIndex((part) => part.type === 'text')
-  return kept
+  const filesInPlace = kept
     .flatMap((part, index) => (part.type === 'file' ? [index] : []))
     .every((fileIndex, offset) => fileIndex === lastTextIndex + 1 + offset)
+  return filesInPlace ? undefined : 'misplaced-file'
+}
+
+export function canEditAssistantMessageParts(parts: CherryMessagePart[]): boolean {
+  return getAssistantMessageEditUnavailableReason(parts) === undefined
 }
 
 /**

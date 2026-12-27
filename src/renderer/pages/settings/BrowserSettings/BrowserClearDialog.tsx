@@ -76,8 +76,8 @@ function BrowserClearContent({
   }
   return (
     <>
-      <DialogHeader className="text-start">
-        <DialogTitle className="pe-6 leading-snug">{t('settings.browser.clear')}</DialogTitle>
+      <DialogHeader>
+        <DialogTitle>{t('settings.browser.clear')}</DialogTitle>
         <DialogDescription>{t('settings.browser.clearConfirm')}</DialogDescription>
       </DialogHeader>
       <div className="space-y-5 py-2">

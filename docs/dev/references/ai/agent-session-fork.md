@@ -55,14 +55,29 @@ are batched below the SQLite parameter limit and reassembled in resolver order.
 Confirmed native placement recovered after a missed live event remains admission
 evidence even when the recovered Run ends in error or pauses.
 
-User workspaces remain shared. System workspaces copy their **current** files into
+For user workspaces, `ai.agent.session.fork` defaults to the source working directory
+(`targetEnvironment.kind = 'inherit'`). Select `workspace-root` to clear the environment
+binding, `existing` with an active environment ID from the same workspace, or
+`provision` with a plugin ID, provisioner ID and JSON options. The host resolves
+the directory. Callers cannot supply a path. A caller-supplied `operationId` correlates
+progress and cancellation through `ai.agent.session.fork.cancel`. Requests for
+different targets are independent even at the same message.
+
+System workspaces copy their **current** files into
 the child's workspace; selecting an earlier turn does not restore historical file
 versions. Copying detects file changes and can fail with `workspace_changed`.
-Shared-workspace editing remains the responsibility of the sessions using it.
+The selected message limits conversation history. The provisioner chooses the
+code baseline using the source working directory, its own environment state
+when available, and the requested options.
+
+A scheduled task run forks with a task-run target. Its child is a background
+session of the task, named after the task, that references the source's workspace
+and environment instead of copying a system workspace. Each task-run fork is its
+own operation; only user forks of one reply share one.
 
 Pi Durable forks keep the source backend ID and use the SDK's ownerless same-storage fork. One Harness owns that backend, with separate root model, approval, extension and environment routing. A connection release cannot close a peer's owner. Checkpoints include backend identity because native conversation and entry IDs are local to a store. Prefix grouping delegates binding validation to the adapter, so equal conversation IDs across `/clear` contexts are not ambiguous.
 
-The operation journal records the intended native context before preparation. The native fork and its context marker share one commit, so an uncertain receipt can be reconciled. Product publication remains a separate atomic transaction. A failed or cancelled publication leaves no visible product fork; its prepared native conversation remains inert and identifiable. The SDK has no public conversation deletion API, so rollback retains it and never deletes or truncates the shared store. Source deletion also retains the ancestry required by surviving forks.
+The operation journal records the intended native context before preparation. The native fork and its context marker share one commit, so an uncertain receipt can be reconciled. Product publication remains a separate atomic transaction. A failed or cancelled publication leaves no visible product fork; its prepared native conversation remains inert and identifiable. The SDK has no public conversation deletion API, so rollback retains it and never deletes or truncates the shared store. Source deletion also retains the ancestry required by surviving forks. A later rebuild may omit an inert preparation once no surviving context or native dependency needs it.
 
 ## Edit and resend within a session
 
@@ -88,7 +103,9 @@ known unplaced inputs cannot produce an edit plan. Withdrawn inputs cannot suppl
 the preceding checkpoint. Product replacement consumes the read phase's opaque,
 readonly edit plan with its captured history version; a changed version rejects
 publication before any parent links or messages change. Unchanged links are not written.
-Pi Durable noninitial edits publish the native fork's allocated product context identity and remapped checkpoints in the replacement input transaction. First-input edits reserve a fresh empty backend/context and create native storage only on dispatch. Native numeric IDs are local to a store, so publication and recovery check the exact context rather than matching an unrelated backend's token.
+Pi Durable noninitial edits publish the native fork's allocated product context identity and remapped checkpoints in the replacement input transaction. The pending assistant resumes that reservation even before native input admission. First-input edits reserve a fresh empty backend/context and create native storage only on dispatch. Native numeric IDs are local to a store, so publication and recovery check the exact context rather than matching an unrelated backend's token.
+
+After publication, Pi Durable can reclaim discarded native history without changing the committed edit. It limits an active root only when a same-session replacement descends from it, no selectable head needs it, and valid checkpoints and surviving inputs establish a safe boundary. Independent forks can extend that boundary. Trashed sessions, pending contexts, child archives and roots with insufficient evidence retain their history. A failed rebuild leaves the original binding available for retry.
 Neither edit/resend nor branch selection restores workspace files.
 
 Public message PATCH and DELETE reject in-flight deliveries (`accepted` or
@@ -181,6 +198,14 @@ coordinates runtime and filesystem operations in addition to SQLite writes.
    `message.contextId`, so a prefix can span several contexts after `/clear` or lazy
    runtime cutovers (see [Agent Session Architecture](./agent-session-architecture.md)).
 4. The coordinator prepares the workspace and a staging directory per context.
+   For a new environment, the host validates the options and holds a plugin
+   operation through provisioning, publication and compensation. A fork
+   provisioner calls `source.prepareDirectory(path, state)` before creating
+   resources. The host reserves the normalized path, journals the provider
+   and rollback state, creates the directory exclusively, and records its
+   filesystem identity before returning control. Providers checkpoint changes
+   to rollback state as they acquire resources. The reservation lasts through
+   publication or rollback.
    The existing adapter forks each context at its last retained checkpoint and returns
    that context's independent resume reference, remapped checkpoints, and artifacts.
    Every context is prepared before any native artifact is published.
@@ -188,7 +213,9 @@ coordinates runtime and filesystem operations in addition to SQLite writes.
    strips execution state and statistics, and publishes the native artifacts.
 6. `DbService.withWriteTx` rechecks the source prefix, captured context bindings,
    backend locators, Agent, workspace, and session model override, then creates the child,
-   messages and per-segment context bindings atomically. The child inherits the source
+   messages and per-segment context bindings atomically. For a provisioned target,
+   the same transaction inserts the environment and applies plugin entity writes.
+   The child inherits the source
    session model override, including `null` to follow the Agent default. Later source
    appends are allowed; changes to the selected prefix fail with `source_changed`. A read-model change
    notification follows the commit, and IPC returns the child session ID.
@@ -257,8 +284,18 @@ Cherry does not repair parent links or change the original transcript.
 The operation writes a resource manifest at
 `application.getPath('feature.agents.forks', '<operationId>.json')` before creating
 resources. It records staging paths, published artifacts, and filesystem identities
-needed to establish ownership. This manifest describes file ownership, not runtime
-context or a separate session recovery state machine.
+needed to establish ownership. If the operation provisioned an environment,
+cancellation or failure before commit also invokes the owning provisioner's
+idempotent `rollback`. Startup recovery retains the journal when that plugin
+is unavailable. Activation queues a retry after any running recovery pass
+finishes recording deferred rollbacks. Before rollback, the host validates
+persisted state with the current provider schema and checks the directory
+identity and database claims. A replacement at the same path is left intact.
+If a directory with a recorded identity has disappeared, the host still calls
+`rollback` with `directoryMissing: true`. The provisioner cleans up other
+resources recorded in its state, such as a branch it created, and must leave
+the path untouched even if it reappears. Published environments follow the
+normal [release lifecycle](./agent-lifecycle.md).
 
 Native files are published before the child database transaction. A failed or
 interrupted operation can therefore leave files without a child row. Recovery

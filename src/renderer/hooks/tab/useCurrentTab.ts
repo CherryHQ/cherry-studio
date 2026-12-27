@@ -20,6 +20,9 @@ export const TabIdContext = createContext<string | null>(null)
  */
 export const TabRouteActiveContext = createContext<boolean>(true)
 
+/** Whether the active route can receive focus while navigation settles. */
+export const TabRouteReadyContext = createContext<boolean>(true)
+
 /** The owning tab's id, or null when rendered outside a tab (e.g. tests). */
 export function useCurrentTabId(): string | null {
   return use(TabIdContext)

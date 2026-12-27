@@ -2,9 +2,12 @@ import type { Client } from '@notionhq/client'
 import type { markdownToBlocks } from '@tryfabric/martian'
 import dayjs from 'dayjs'
 import DOMPurify from 'dompurify'
-import type { Blockquote } from 'mdast'
+import type { Blockquote, Image, Link } from 'mdast'
 import type { appendBlocks } from 'notion-helper'
+import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
+import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
@@ -25,7 +28,7 @@ import type {
 import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
 import { getTitleFromString, messagesToPlainText, processCitations } from '@renderer/utils/export'
-import { readTextFile, removeSpecialCharactersForFileName } from '@renderer/utils/file'
+import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
   captureScrollableAsBlob as captureScrollableAsBlobUtil,
   captureScrollableAsDataUrl as captureScrollableAsDataUrlUtil
@@ -44,6 +47,7 @@ import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import { createFilePathHandle, FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
@@ -227,7 +231,7 @@ const getRoleText = async (
     return '🤖 System'
   } else {
     // Prefer the frozen producing author (survives rename/delete); fall back to the generic label.
-    const emoji = author?.emoji || '🤖'
+    const emoji = author?.emoji && !isCherryIpAvatar(author.emoji) ? author.emoji : '🤖'
     const authorLabel = author?.name || 'Assistant'
     let assistantText = `${emoji} `
     if (showModelNameInMarkdown && modelName) {
@@ -907,9 +911,264 @@ export const rewriteAlertQuotesToCallouts = (blocks: any[], markdown: string): a
   return blocks.map(rewriteBlock)
 }
 
+// Martian drops reference nodes and their definitions. Rewrite only those spans so
+// code examples, math and the original alert markers stay intact.
+function resolveNotionReferences(markdown: string): string {
+  if (!markdown.includes(']:')) return markdown
+
+  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify)
+  const tree = processor.parse(markdown)
+  const urls = new Map<string, string>()
+  visit(tree, 'definition', ({ identifier, url }) => {
+    if (!urls.has(identifier)) urls.set(identifier, url)
+  })
+
+  const tableNodes = new WeakSet<object>()
+  visit(tree, 'tableCell', (cell) => {
+    visit(cell, (node) => {
+      tableNodes.add(node)
+    })
+  })
+
+  let result = ''
+  let cursor = 0
+  visit(tree, (node) => {
+    if (node.type !== 'linkReference' && node.type !== 'imageReference' && node.type !== 'footnoteDefinition') return
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined || start < cursor) return
+    if (node.type === 'footnoteDefinition') {
+      // Keep the label as visible text and let Martian parse the source links after it.
+      result += markdown.slice(cursor, start) + '\\'
+      cursor = start
+      return
+    }
+    const url = urls.get(node.identifier)
+    if (url === undefined) return
+    const inline: Link | Image =
+      node.type === 'linkReference'
+        ? { type: 'link', url, children: node.children }
+        : { type: 'image', url, alt: node.alt }
+    // Serialize in the original table context so escaped pipes remain inside the cell.
+    const serialized = tableNodes.has(node)
+      ? processor
+          .stringify({
+            type: 'root',
+            children: [
+              { type: 'table', children: [{ type: 'tableRow', children: [{ type: 'tableCell', children: [inline] }] }] }
+            ]
+          })
+          .split('\n', 1)[0]
+          .slice(1, -1)
+          .trim()
+      : processor.stringify({ type: 'root', children: [inline] }).trimEnd()
+    result += markdown.slice(cursor, start) + serialized
+    cursor = end
+  })
+  return result + markdown.slice(cursor)
+}
+
+function isNotionImageUrl(url: string): boolean {
+  if (url.length > 2000 || !URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return /^https?:$/.test(parsed.protocol) && /[^/]\.(png|jpg|jpeg|gif|tif|tiff|bmp|svg|heic)$/.test(parsed.pathname)
+}
+
+function restoreInvalidNotionImages(blocks: any[]): any[] {
+  return blocks.flatMap((block) => {
+    if (block?.type === 'image' && block.image.type === 'external') {
+      const url = block.image.external.url
+      if (!isNotionImageUrl(url)) {
+        const paragraphs: any[] = []
+        let start = 0
+        // Notion accepts at most 2,000 characters per text object; its append helper batches blocks.
+        do {
+          const end = clampSurrogateBoundary(url, Math.min(url.length, start + 2000))
+          paragraphs.push({
+            object: 'block',
+            type: 'paragraph',
+            paragraph: { rich_text: [{ type: 'text', text: { content: url.slice(start, end) } }] }
+          })
+          start = end
+        } while (start < url.length)
+        return paragraphs
+      }
+    }
+    const payload = block?.[block.type]
+    return Array.isArray(payload?.children)
+      ? [{ ...block, [block.type]: { ...payload, children: restoreInvalidNotionImages(payload.children) } }]
+      : [block]
+  })
+}
+
+// Leave room for the block envelope below notion-helper's 450 KB batch limit.
+const NOTION_BLOCK_CONTENT_BYTES = 400_000
+const notionPayloadEncoder = new TextEncoder()
+const notionPayloadBytes = (item: unknown): number => notionPayloadEncoder.encode(JSON.stringify(item)).length + 1
+
+function partitionNotionItems(items: any[], maxItems = 100): any[][] {
+  const chunks: any[][] = [[]]
+  let bytes = 0
+  for (const item of items) {
+    const size = notionPayloadBytes(item)
+    const chunk = chunks[chunks.length - 1]
+    if (chunk.length >= maxItems || (chunk.length > 0 && bytes + size > NOTION_BLOCK_CONTENT_BYTES)) {
+      chunks.push([])
+      bytes = 0
+    }
+    chunks[chunks.length - 1].push(item)
+    bytes += size
+  }
+  return chunks
+}
+
+function partitionNotionRichText(parts: any[]): any[][] {
+  const normalized = parts.map((part) => {
+    const url = part.text?.link?.url
+    if (typeof url !== 'string' || (url.length <= 2000 && URL.canParse(url))) return part
+    const { link: _link, ...text } = part.text
+    return { ...part, text }
+  })
+
+  // Martian slices long labels by UTF-16 code units. Rejoin a pair split across matching runs.
+  for (let index = 1; index < normalized.length; index++) {
+    const previous = normalized[index - 1]
+    const current = normalized[index]
+    if (
+      previous.type !== 'text' ||
+      current.type !== 'text' ||
+      previous.text.link?.url !== current.text.link?.url ||
+      JSON.stringify(previous.annotations) !== JSON.stringify(current.annotations)
+    ) {
+      continue
+    }
+    const left = previous.text.content
+    const right = current.text.content
+    const boundary = clampSurrogateBoundary(left + right, left.length)
+    if (boundary !== left.length) {
+      normalized[index - 1] = { ...previous, text: { ...previous.text, content: left.slice(0, boundary) } }
+      normalized[index] = { ...current, text: { ...current.text, content: left.slice(boundary) + right } }
+    }
+  }
+
+  return partitionNotionItems(
+    normalized.flatMap((part) => {
+      if (part.type !== 'text' || part.text.content.length <= 2000) return [part]
+      const pieces: any[] = []
+      const content = part.text.content
+      let start = 0
+      while (start < content.length) {
+        const end = clampSurrogateBoundary(content, Math.min(content.length, start + 2000))
+        pieces.push({ ...part, text: { ...part.text, content: content.slice(start, end) } })
+        start = end
+      }
+      return pieces
+    })
+  )
+}
+
+function normalizeNotionTableRow(block: any): any[] {
+  const cells = block.table_row.cells as any[][]
+  const rows: any[][][] = [cells.map(() => [])]
+  let bytes = 0
+  cells.forEach((cell, column) => {
+    for (const part of partitionNotionRichText(cell)) {
+      if (part.length === 0) continue
+      let row = rows[rows.length - 1]
+      const size = notionPayloadBytes(part)
+      if (row[column].length > 0 || (bytes > 0 && bytes + size > NOTION_BLOCK_CONTENT_BYTES)) {
+        row = cells.map(() => [])
+        rows.push(row)
+        bytes = 0
+      }
+      row[column] = part
+      bytes += size
+    }
+  })
+  return rows.map((cells) => ({ ...block, table_row: { ...block.table_row, cells } }))
+}
+
+function normalizeNotionRichText(blocks: any[]): any[] {
+  return blocks.flatMap((block) => {
+    if (block?.type === 'table_row') return normalizeNotionTableRow(block)
+    const payload = block?.[block.type]
+    if (!payload) return [block]
+    const children = Array.isArray(payload.children) ? normalizeNotionRichText(payload.children) : payload.children
+    if (block.type === 'table') {
+      return partitionNotionItems(children, Infinity).map((rows, index) => ({
+        ...block,
+        table: { ...payload, children: rows, has_column_header: index === 0 && payload.has_column_header }
+      }))
+    }
+    const normalized = { ...payload, ...(children === undefined ? {} : { children }) }
+    if (!Array.isArray(payload.rich_text)) return [{ ...block, [block.type]: normalized }]
+
+    const [first, ...rest] = partitionNotionRichText(payload.rich_text)
+    const withText = { ...normalized, rich_text: first }
+    if (rest.length === 0) return [{ ...block, [block.type]: withText }]
+
+    const continuation = rest.map((rich_text) => ({ object: 'block', type: 'paragraph', paragraph: { rich_text } }))
+    // Keep one list item/callout/quote; continuation paragraphs precede its original children.
+    if (['bulleted_list_item', 'numbered_list_item', 'to_do', 'quote', 'callout'].includes(block.type)) {
+      return [{ ...block, [block.type]: { ...withText, children: [...continuation, ...(children ?? [])] } }]
+    }
+    if (block.type === 'code') {
+      return [first, ...rest].map((rich_text) => ({ ...block, code: { ...normalized, rich_text } }))
+    }
+    return [{ ...block, [block.type]: withText }, ...continuation]
+  })
+}
+
+async function appendNotionBlocks(
+  append: typeof appendBlocks,
+  client: Client,
+  blockId: string,
+  blocks: any[]
+): Promise<void> {
+  const appendBatch = async (children: any[]) => {
+    const result = await append({ block_id: blockId, children, client })
+    if ('error' in result || ('apiResponses' in result && result.apiResponses === null)) {
+      throw new Error(
+        'error' in result && typeof result.error === 'string' && result.error
+          ? result.error
+          : i18n.t('message.error.notion.export')
+      )
+    }
+    return result
+  }
+  let pending: any[] = []
+  for (const block of blocks) {
+    const payload = block?.[block.type]
+    if (!payload?.children?.length || notionPayloadBytes(block) <= NOTION_BLOCK_CONTENT_BYTES) {
+      pending.push(block)
+      continue
+    }
+
+    // notion-helper splits sibling batches, but a single oversized parent needs separate child requests.
+    if (pending.length > 0) {
+      await appendBatch(pending)
+      pending = []
+    }
+    const [initial, remaining] =
+      block.type === 'table' ? [payload.children.slice(0, 1), payload.children.slice(1)] : [[], payload.children]
+    const result = await appendBatch([{ ...block, [block.type]: { ...payload, children: initial } }])
+    const responses = 'apiResponses' in result ? result.apiResponses : undefined
+    const createdId = Array.isArray(responses) ? responses[0]?.results?.[0]?.id : undefined
+    if (typeof createdId !== 'string') throw new Error(i18n.t('message.error.notion.export'))
+    await appendNotionBlocks(append, client, createdId, remaining)
+  }
+  if (pending.length > 0) await appendBatch(pending)
+}
+
 const convertMarkdownToNotionBlocks = async (markdown: string): Promise<any[]> => {
   const { markdownToBlocks } = await loadNotionDependencies()
-  return rewriteAlertQuotesToCallouts(markdownToBlocks(markdown), markdown)
+  // Martian's strict validation calls Node URL/path APIs unavailable in the renderer.
+  // Append batching is handled by notion-helper; never truncate the converted document.
+  const blocks = markdownToBlocks(resolveNotionReferences(markdown), {
+    strictImageUrls: false,
+    notionLimits: { truncate: false }
+  })
+  return normalizeNotionRichText(rewriteAlertQuotesToCallouts(restoreInvalidNotionImages(blocks), markdown))
 }
 
 const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<any[]> => {
@@ -918,12 +1177,10 @@ const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<a
   }
 
   try {
-    const { markdownToBlocks } = await loadNotionDependencies()
     // 预处理思维链内容：将HTML的<br>标签转换为真正的换行符
     const processedContent = thinkingContent.replace(/<br\s*\/?>/g, '\n')
 
-    // 使用 markdownToBlocks 处理思维链内容
-    const childrenBlocks = rewriteAlertQuotesToCallouts(markdownToBlocks(processedContent), processedContent)
+    const childrenBlocks = await convertMarkdownToNotionBlocks(processedContent)
 
     return [
       {
@@ -1050,25 +1307,14 @@ const executeNotionExport = async (title: string, buildBlocks: () => Promise<any
     })
     const response = await responsePromise
 
-    const exportPromise = appendBlocks({
-      block_id: response.id,
-      children: allBlocks,
-      client: notion
-    })
+    const exportPromise = appendNotionBlocks(appendBlocks, notion, response.id, allBlocks)
     const exportingToastKey = 'notion-export:exporting'
     toast.loading({
       key: exportingToastKey,
       title: i18n.t('message.loading.notion.exporting_progress'),
       promise: exportPromise.finally(() => toast.closeToast(exportingToastKey)).catch(() => undefined)
     })
-    const result = await exportPromise
-    if ('error' in result || ('apiResponses' in result && result.apiResponses === null)) {
-      throw new Error(
-        'error' in result && typeof result.error === 'string' && result.error
-          ? result.error
-          : i18n.t('message.error.notion.export')
-      )
-    }
+    await exportPromise
 
     toast.success(i18n.t('message.success.notion.export'))
     return true
@@ -1629,15 +1875,15 @@ const exportNoteAsImageFile = async (noteName: string, noteId: string): Promise<
   }
 }
 
-interface NoteExportOptions {
+type NoteExportOptions = {
   node: { id: string; name: string; externalPath: string }
-  platform: 'markdown' | 'docx' | 'notion' | 'yuque' | 'joplin' | 'siyuan' | 'copyImage' | 'exportImage'
-}
+} & (
+  | { platform: 'markdown' | 'docx' | 'notion' | 'yuque' | 'joplin' | 'siyuan'; content: string }
+  | { platform: 'copyImage' | 'exportImage'; content?: never }
+)
 
-export const exportNote = async ({ node, platform }: NoteExportOptions): Promise<void> => {
+export const exportNote = async ({ node, platform, content }: NoteExportOptions): Promise<void> => {
   try {
-    const content = await readTextFile(node.externalPath)
-
     switch (platform) {
       case 'copyImage':
         return await exportNoteAsImageToClipboard(node.id)

@@ -7,6 +7,7 @@ import { getBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { getBinaryPath } from '@main/utils/binaryResolver'
 import { canonicalizePathForContainment, isOutsidePath } from '@main/utils/file'
 import { MB } from '@shared/utils/constants'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export const logger = loggerService.withContext('Mcp:FileSystemServer')
 
@@ -20,13 +21,6 @@ export const RIPGREP_TIMEOUT_MS = 30_000
 const RIPGREP_STDERR_LIMIT = 8 * 1024
 
 // Common types
-export interface FileInfo {
-  path: string
-  type: 'file' | 'directory'
-  size?: number
-  modified?: Date
-}
-
 export interface GrepMatch {
   file: string
   line: number
@@ -626,11 +620,13 @@ export async function streamRipgrep(
     child.kill('SIGKILL')
   }, options.timeoutMs)
 
+  let stderrRemaining = RIPGREP_STDERR_LIMIT
   child.stderr.setEncoding('utf-8')
   child.stderr.on('data', (chunk: string) => {
-    if (stderr.length < RIPGREP_STDERR_LIMIT) {
-      stderr += chunk.slice(0, RIPGREP_STDERR_LIMIT - stderr.length)
-    }
+    if (stderrRemaining <= 0) return
+    stderr += chunk.slice(0, clampSurrogateBoundary(chunk, stderrRemaining))
+    // Count discarded units too so a later chunk cannot fill the gap left by a split pair.
+    stderrRemaining -= chunk.length
   })
 
   const result = new Promise<RipgrepStreamResult>((resolve) => {

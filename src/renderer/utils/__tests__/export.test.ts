@@ -686,11 +686,11 @@ Final paragraph [8].`
 > Quote with citation
 
 - List item
- - Nested item
+  - Nested item
 
 Text with **bold** and *italic* formatting.
 
- Code block with should not be processed
+    Code block with should not be processed
 
 Final paragraph .`
 
@@ -699,16 +699,24 @@ Final paragraph .`
 > Quote with citation [^2]
 
 - List item [^3]
- - Nested item [^4]
+  - Nested item [^4]
 
 Text with **bold** [^5] and *italic* [^6] formatting.
 
- Code block with [^7] should not be processed
+    Code block with [^7] should not be processed
 
 Final paragraph [^8].`
 
     expect(processCitations(input, 'remove')).toBe(expectedRemove)
     expect(processCitations(input, 'normalize')).toBe(expectedNormalize)
+  })
+
+  test('leaves a fenced code block nested in a list item unchanged', () => {
+    const code = ['   ```python', '   def last(xs):', '       return xs[2]', '   ```'].join('\n')
+    const input = `1. Run this [1]:\n${code}\n2. Done [2].`
+
+    expect(processCitations(input, 'remove')).toBe(`1. Run this :\n${code}\n2. Done .`)
+    expect(processCitations(input, 'normalize')).toBe(`1. Run this [^1]:\n${code}\n2. Done [^2].`)
   })
 
   test('should handle complex nested HTML-like citation formats', () => {
@@ -743,5 +751,46 @@ const arr = [3, 4, 5];
     // Content inside code blocks should remain unchanged
     expect(processCitations(input, 'remove')).toBe(input)
     expect(processCitations(input, 'normalize')).toBe(input)
+  })
+
+  test('preserves nested fenced code blocks opened with longer backtick fences', () => {
+    const outer = ['````markdown', '```js', 'const a = items[1]', '```', 'const b = items[2]', '````'].join('\n')
+    const tail = ['```ts', 'const c = items[4]', '```'].join('\n')
+    const input = `${outer}\nSee reference [3].\n${tail}`
+
+    expect(processCitations(input, 'remove')).toBe(`${outer}\nSee reference .\n${tail}`)
+    expect(processCitations(input, 'normalize')).toBe(`${outer}\nSee reference [^3].\n${tail}`)
+  })
+
+  test('preserves nested backtick code blocks inside tilde fences', () => {
+    const outer = ['~~~markdown', '```js', 'const a = items[1]', '```', 'const b = items[2]', '~~~'].join('\n')
+    const input = `${outer}\nSee reference [3].`
+
+    expect(processCitations(input, 'remove')).toBe(`${outer}\nSee reference .`)
+    expect(processCitations(input, 'normalize')).toBe(`${outer}\nSee reference [^3].`)
+  })
+
+  test('processes prose citations after an empty fenced code block', () => {
+    const emptyFence = ['```', '```'].join('\n')
+    const secondFence = ['```js', 'const arr = [2]', '```'].join('\n')
+    const input = `${emptyFence}\nImportant fact [1].\n${secondFence}`
+
+    expect(processCitations(input, 'remove')).toBe(`${emptyFence}\nImportant fact .\n${secondFence}`)
+    expect(processCitations(input, 'normalize')).toBe(`${emptyFence}\nImportant fact [^1].\n${secondFence}`)
+  })
+
+  test('leaves an unclosed fenced code block at the end of the message unchanged', () => {
+    const code = ['```python', 'return xs[2]', '    indented = ys[3]'].join('\n')
+    const input = `Intro [1].\n${code}`
+
+    expect(processCitations(input, 'remove')).toBe(`Intro .\n${code}`)
+    expect(processCitations(input, 'normalize')).toBe(`Intro [^1].\n${code}`)
+  })
+
+  test('does not treat a line-leading inline triple-backtick span as a fenced code block', () => {
+    const input = '```values[1]``` [2].'
+
+    expect(processCitations(input, 'remove')).toBe('```values[1]``` .')
+    expect(processCitations(input, 'normalize')).toBe('```values[1]``` [^2].')
   })
 })

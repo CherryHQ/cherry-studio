@@ -37,12 +37,15 @@ import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/Ag
 import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import {
+  asHarnessContextId,
   asProductMessageId,
+  inspectTurnBranchTx,
+  planSessionTransitionTx,
   resolveBranchOwnership,
   resolveExecutionTransition
 } from '@main/ai/agentSession/threadOwnership'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -50,6 +53,17 @@ import {
   agentChatContextProvider,
   type ValidatedAgentDispatch
 } from '@main/ai/streamManager/context/AgentChatContextProvider'
+import {
+  AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY,
+  AGENT_SESSION_TASK_EVENTS_CACHE_KEY
+} from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { AGENT_SESSION_COST_CACHE_KEY } from '@shared/ai/agentSessionCost'
+import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 function releaseBaselineFolder(into: string, baselineTag: string): string {
@@ -415,10 +429,20 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
 
     const h2Active = contexts.context(h2.id)
-    const h1Reclaimable = contexts.context(h1.id)
+    const h1Retained = contexts.context(h1.id)
     expect(h2Active.status).toBe('active')
     expect(h2Active.handoffStatus).toBe('delivered')
-    expect(h1Reclaimable.status).toBe('reclaimable')
+    // Cross-backend switch retains H1 as active for A -> B -> A resume_with_delta.
+    expect(h1Retained.status).toBe('active')
+    expect(
+      planSessionTransitionTx(dbh.db, sessionId, { kind: 'pi-durable', agentId: 'ag-dur', agentUpdatedAt: '1' }, a2.id)
+        .plan
+    ).toMatchObject({
+      kind: 'resume_with_delta',
+      context: { id: asHarnessContextId(h1.id) },
+      lastSeenMessageId: asProductMessageId(a1.id),
+      deltaMessageCount: 2
+    })
 
     // Second turn must NOT re-inject handoff history
     const u3 = messages.saveMessage({
@@ -429,13 +453,30 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
     expect(await readSessionHistory(sessionId, u3.id, h2.id)).toBeUndefined()
 
-    // Prior H1 message stays readable but rejects fork as legacy_history
+    // Prior H1 message stays readable; while H1 is active on another runtime, Claude reports unsupported_checkpoint
+    // and u2 (first input after switch) remains editable (boundary a1 is from H1 while u2 belongs to H2).
     expect(messages.getSessionMessage(sessionId, a1.id).data.parts).toEqual([{ type: 'text', text: 'durable answer' }])
-    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(a1.id)?.fork).toBe('legacy_history')
-    // u2 (first input after switch) is editable (boundary a1 is from H1 while u2 belongs to H2)!
+    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(a1.id)?.fork).toBe('unsupported_checkpoint')
     expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(u2.id)?.edit).toBeNull()
 
-    // Orphan keep-set excludes H1's reclaimable nativeThreadId while keeping active native contexts!
+    // Both active contexts remain in the orphan keep-set until same-backend replacement or explicit reclaim.
+    expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(true)
+    expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
+
+    // Referenced same-backend activation keeps H1 active until H1 is explicitly retired.
+    const h1Replacement = contexts.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: contexts.createDurableStoreTx(dbh.db, 'dur-replacement.sqlite', 'bound').id
+    })
+    expect(
+      application
+        .get('DbService')
+        .withWriteTx((tx) => contexts.activateContextTx(tx, h1Replacement.id, 'dur-replacement-1')).superseded
+    ).toEqual([])
+    const h1Reclaimable = application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, h1.id))
+    expect(h1Reclaimable.status).toBe('reclaimable')
+    expect(readHistoryActions(sessionId, [a1.id]).get(a1.id)?.fork).toBe('legacy_history')
     expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(false)
     expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
 
@@ -662,8 +703,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       nativeThreadId: 'stale-handoff-thread',
       status: 'pending',
       handoffCutoffMessageId: nextUser.id,
-      handoffStatus: 'pending',
-      projectionState: { referenceHistory: true }
+      handoffStatus: 'pending'
     })
     const clampedHistory = await readSessionHistory('s-cold-dur', nextUser.id, staleHandoffCtx.id)
     expect(
@@ -754,7 +794,8 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
     const settled = application.get('DbService').withWriteTx((tx) => contexts.activateContextTx(tx, h2.id, '1'))
 
-    expect(settled.superseded.some((row) => row.id === h1.id)).toBe(true)
+    expect(settled.superseded).toEqual([])
+    expect(contexts.context(h1.id).status).toBe('active')
     expect(messageContextId(dispatched.userMessage.id)).toBe(h2.id)
     expect(messageContextId(dispatched.assistantMessageId)).toBe(h2.id)
     const checkpoints = dbh.db
@@ -989,7 +1030,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(codexHandoff?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('durable reply') })
 
     contexts.confirmNativeAdmission(hCodex.id)
-    expect(contexts.context(hDur.id).status).toBe('reclaimable')
+    expect(contexts.context(hDur.id).status).toBe('active')
     expect(contexts.context(hCodex.id)).toMatchObject({ status: 'active', handoffStatus: 'delivered' })
     const a2 = messages.saveMessage({
       sessionId,
@@ -1031,7 +1072,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(cursorHandoff?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('codex reply') })
 
     contexts.confirmNativeAdmission(hCursor.id)
-    expect(contexts.context(hCodex.id).status).toBe('reclaimable')
+    expect(contexts.context(hCodex.id).status).toBe('active')
     expect(contexts.context(hCursor.id)).toMatchObject({
       status: 'active',
       handoffStatus: 'delivered',
@@ -1101,6 +1142,24 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       facts: []
     })
 
+    // Cross-backend post-/clear admission keeps prior Claude transcript active until same-backend supersession,
+    // while /clear isolates pathRows so switching back to Claude creates a fresh context rather than reusing h1.
+    expect(contexts.context(h1.id).status).toBe('active')
+    expect(
+      planSessionTransitionTx(
+        dbh.db,
+        sessionId,
+        { kind: 'claude-code', agentId: 'ag-cc', agentUpdatedAt: '1', claudeConfigDir: tempRoot },
+        u2.id
+      ).plan
+    ).toMatchObject({ kind: 'create_fresh', supersedesPriorSessionContexts: false })
+
+    const h3 = prepareClaudeBranch(sessionId, tempRoot, 'cc-clear-2', u2.id)
+    expect(
+      application.get('DbService').withWriteTx((tx) => contexts.activateContextTx(tx, h3.id, 'cc-clear-2')).superseded
+    ).toEqual([])
+    expect(contexts.context(h1.id).status).toBe('active')
+    application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, h1.id))
     expect(contexts.context(h1.id).status).toBe('reclaimable')
     expect(contexts.isNativeThreadClaimed('claude-code', 'cc-clear-1')).toBe(false)
     await runScopedAutoGc([contexts.context(h1.id)])
@@ -1154,24 +1213,25 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
     })
 
-    const assertSessionEditable = vi.fn()
+    const getSessionBusyState = vi.fn<() => { busy: boolean; reason?: 'background_work' }>(() => ({ busy: false }))
     const closeSessionForArchive = vi.fn().mockResolvedValue(undefined)
+    const deleteShared = vi.fn()
     vi.spyOn(application, 'isReady').mockReturnValue(true)
     MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+    MockApplicationUtils.setService('CacheService', { deleteShared })
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
-      assertSessionEditable,
+      getSessionBusyState,
       closeSessionForArchive
     })
 
     const lifecycle = new AgentLifecycleService()
 
-    // 1. Rejects when runtime has an active turn or queued input.
-    assertSessionEditable.mockImplementationOnce(() => {
-      throw new Error('busy')
-    })
+    // 1. Rejects when runtime has an active turn, queued input, or secondary background work.
+    getSessionBusyState.mockReturnValueOnce({ busy: true, reason: 'background_work' })
     await expect(lifecycle.reassignSession(sessionId, { agentId: 'ag-dur' })).rejects.toMatchObject({
       code: 'RESOURCE_LOCKED'
     })
+    expect(getSessionBusyState).toHaveBeenCalledWith(sessionId, { scope: 'teardown' })
     expect(sessions.getById(sessionId).agentId).toBe('ag-cc')
     expect(contexts.context(hClaude.id).status).toBe('active')
     expect(closeSessionForArchive).not.toHaveBeenCalled()
@@ -1194,17 +1254,379 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       message: { id: pendingTurn.id, role: 'assistant', status: 'success', data: { parts: [] } }
     })
 
-    // 3. Cross-runtime switch closes live connection without touching DB context.
+    // 3. Cross-runtime switch keeps live connection warm without closing it and clears stale runtime caches.
     await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-codex' })
-    expect(closeSessionForArchive).toHaveBeenCalledTimes(1)
-    expect(closeSessionForArchive).toHaveBeenLastCalledWith(sessionId)
+    expect(closeSessionForArchive).not.toHaveBeenCalled()
+    for (const key of [
+      AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId),
+      AGENT_SESSION_GOAL_CACHE_KEY(sessionId),
+      AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId),
+      AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId),
+      AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(sessionId),
+      AGENT_SESSION_TASK_EVENTS_CACHE_KEY(sessionId),
+      AGENT_SESSION_COST_CACHE_KEY(sessionId),
+      AGENT_SESSION_FOLLOWUPS_CACHE_KEY(buildAgentSessionTopicId(sessionId))
+    ]) {
+      expect(deleteShared).toHaveBeenCalledWith(key)
+    }
     expect(sessions.getById(sessionId).agentId).toBe('ag-loc-codex')
     expect(contexts.context(hClaude.id).status).toBe('active')
 
-    // 4. Same-type agent switch (local Codex agent -> local Cursor agent) also closes live connection.
+    // 4. Same-type agent switch (local Codex agent -> local Cursor agent) also preserves warm connection and clears caches.
+    deleteShared.mockClear()
     await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-cursor' })
-    expect(closeSessionForArchive).toHaveBeenCalledTimes(2)
+    expect(closeSessionForArchive).not.toHaveBeenCalled()
+    expect(deleteShared).toHaveBeenCalledTimes(8)
     expect(sessions.getById(sessionId).agentId).toBe('ag-loc-cursor')
     expect(contexts.context(hClaude.id).status).toBe('active')
+  })
+
+  it('keeps the newly forked Pi Durable context when connecting a pending edit-and-resend turn (#28533)', () => {
+    const modelId: UniqueModelId = 'openai::gpt-4o'
+    const sessionId = 's-edit-resend-preturn'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Edit Resend Pre-turn', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const ctxA = contexts.activateContext(prepareDurableBranch(sessionId, rootId).id, '4', {
+      supersedeSession: false
+    }).activated
+
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: ctxA.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 1' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, ctxA.id))
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: ctxA.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: ctxA.durableStoreId!, conversationId: '4', entryId: '10' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
+    })
+    const u2 = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      contextId: ctxA.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 2 original' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u2.id, ctxA.id))
+    messages.saveMessage({
+      sessionId,
+      parentId: u2.id,
+      contextId: ctxA.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: ctxA.durableStoreId!, conversationId: '4', entryId: '20' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 2 original' }] } }
+    })
+
+    // Mirror AgentChatContextProvider + AgentSessionForkOperations edit-and-resend persistence:
+    // replaceEditBranchTx -> persistDispatchTx (user + pending assistant) -> reserveDurableBranchTx -> stamp -> activate.
+    const ctxBId = uuidv7()
+    const edited = application.get('DbService').withWriteTx((tx) => {
+      const snapshot = messages.readEditSnapshotTx(tx, sessionId, u2.id)
+      messages.replaceEditBranchTx(tx, sessionId, snapshot.plan)
+      const persisted = agentChatContextProvider.persistDispatchTx(
+        tx,
+        {
+          sessionId,
+          topicId: `agent-session:${sessionId}`,
+          agentId: 'ag-dur',
+          parentMessageId: a1.id,
+          agentUpdatedAt: '1',
+          agentType: 'pi-durable',
+          agentName: 'Durable Agent',
+          agentDefaultModel: modelId,
+          uniqueModelId: modelId,
+          reasoningEffort: 'default',
+          serviceTier: 'standard',
+          headless: false,
+          messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
+          userMessageId: uuidv7(),
+          userMessageParts: [{ type: 'text', text: 'turn 2 edited' }],
+          shouldAutoNameInitialTurn: false
+        },
+        undefined,
+        'edit'
+      )
+      const reserved = reserveDurableBranchTx(tx, sessionId, persisted.userMessage.id, '205', ctxBId)
+      messages.stampMessageContextTx(tx, sessionId, [persisted.userMessage.id], reserved.id)
+      contexts.saveCheckpointsTx(tx, reserved.id, [
+        {
+          messageId: a1.id,
+          checkpoint: {
+            checkpoint: {
+              runtime: 'pi-durable',
+              backendId: ctxA.durableStoreId!,
+              conversationId: '205',
+              entryId: '210'
+            }
+          }
+        }
+      ])
+      contexts.activateContextTx(tx, reserved.id, '205', { supersedeSession: false })
+      return { persisted, reserved }
+    })
+
+    const preTurnView = inspectTurnBranchTx(dbh.db, sessionId, edited.persisted.assistantMessageId, 'pi-durable')
+    expect(preTurnView.kind).toBe('reserved_pending')
+    expect(preTurnView.settledHead).toBe(asProductMessageId(a1.id))
+    expect(preTurnView.branchContext?.row.id).toBe(edited.reserved.id)
+
+    // Connecting the pending edit-and-resend turn must select the newly forked context (thread 205), not old thread 4.
+    const connected = prepareDurableBranch(sessionId, edited.persisted.assistantMessageId)
+    expect(connected.id).toBe(edited.reserved.id)
+    expect(connected.nativeThreadId).toBe('205')
+
+    // Complete the edited reply and send turn 3; turn 3 must stay on thread 205 and remain editable.
+    prepareNativeSubmission(sessionId, edited.persisted.userMessage.id, connected.id)
+    new AgentSessionMessageBackend({
+      sessionId,
+      assistantMessageId: edited.persisted.assistantMessageId,
+      modelId,
+      runtimeResumeToken: () => connected.nativeThreadId!,
+      contextId: () => connected.id,
+      forkAnchor: () => ({
+        checkpoint: {
+          runtime: 'pi-durable',
+          backendId: connected.durableStoreId!,
+          conversationId: connected.nativeThreadId!,
+          entryId: '215'
+        }
+      })
+    }).persistAssistant({
+      finalMessage: {
+        id: edited.persisted.assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'reply 2 edited' }]
+      },
+      status: 'success'
+    })
+
+    const turn3 = application.get('DbService').withWriteTx((tx) =>
+      agentChatContextProvider.persistDispatchTx(tx, {
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'ag-dur',
+        parentMessageId: edited.persisted.assistantMessageId,
+        agentUpdatedAt: '1',
+        agentType: 'pi-durable',
+        agentName: 'Durable Agent',
+        agentDefaultModel: modelId,
+        uniqueModelId: modelId,
+        reasoningEffort: 'default',
+        serviceTier: 'standard',
+        headless: false,
+        messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
+        userMessageId: uuidv7(),
+        userMessageParts: [{ type: 'text', text: 'turn 3' }],
+        shouldAutoNameInitialTurn: false
+      })
+    )
+    const turn3View = inspectTurnBranchTx(dbh.db, sessionId, turn3.assistantMessageId, 'pi-durable')
+    expect(turn3View.kind).toBe('unclaimed_pending')
+    expect(turn3View.settledHead).toBe(asProductMessageId(edited.persisted.assistantMessageId))
+    const connectedTurn3 = prepareDurableBranch(sessionId, turn3.assistantMessageId)
+    expect(connectedTurn3.id).toBe(edited.reserved.id)
+    expect(connectedTurn3.nativeThreadId).toBe('205')
+    expect(readHistoryActions(sessionId, [turn3.userMessage.id]).get(turn3.userMessage.id)?.edit).toBeNull()
+    const checkpointRow = dbh.db
+      .select()
+      .from(agentSessionContextCheckpointTable)
+      .where(eq(agentSessionContextCheckpointTable.messageId, edited.persisted.assistantMessageId))
+      .get()
+    expect(checkpointRow?.contextId).toBe(edited.reserved.id)
+    expect(
+      new PiDurableRuntimeDriver().isForkCheckpoint(
+        (checkpointRow?.checkpoint as { checkpoint?: unknown })?.checkpoint,
+        connected
+      )
+    ).toBe(true)
+  })
+
+  it('rebuilds missing Pi Durable storage on edited turns using pre-edit settled history without falling back to prior active threads', () => {
+    const modelId: UniqueModelId = 'openai::gpt-4o'
+    const sessionId = 's-edit-rebuild-dur'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Edit Rebuild Durable', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const ctxA = contexts.activateContext(prepareDurableBranch(sessionId, rootId).id, '4', {
+      supersedeSession: false
+    }).activated
+
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: ctxA.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 1' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, ctxA.id))
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: ctxA.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: ctxA.durableStoreId!, conversationId: '4', entryId: '10' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
+    })
+    const u2 = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      contextId: ctxA.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 2 original' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u2.id, ctxA.id))
+    messages.saveMessage({
+      sessionId,
+      parentId: u2.id,
+      contextId: ctxA.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: ctxA.durableStoreId!, conversationId: '4', entryId: '20' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 2 original' }] } }
+    })
+
+    const ctxBId = uuidv7()
+    const editedTurn2 = application.get('DbService').withWriteTx((tx) => {
+      const snapshot = messages.readEditSnapshotTx(tx, sessionId, u2.id)
+      messages.replaceEditBranchTx(tx, sessionId, snapshot.plan)
+      const persisted = agentChatContextProvider.persistDispatchTx(
+        tx,
+        {
+          sessionId,
+          topicId: `agent-session:${sessionId}`,
+          agentId: 'ag-dur',
+          parentMessageId: a1.id,
+          agentUpdatedAt: '1',
+          agentType: 'pi-durable',
+          agentName: 'Durable Agent',
+          agentDefaultModel: modelId,
+          uniqueModelId: modelId,
+          reasoningEffort: 'default',
+          serviceTier: 'standard',
+          headless: false,
+          messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
+          userMessageId: uuidv7(),
+          userMessageParts: [{ type: 'text', text: 'turn 2 edited' }],
+          shouldAutoNameInitialTurn: false
+        },
+        undefined,
+        'edit'
+      )
+      const reserved = reserveDurableBranchTx(tx, sessionId, persisted.userMessage.id, '205', ctxBId)
+      messages.stampMessageContextTx(tx, sessionId, [persisted.userMessage.id], reserved.id)
+      contexts.activateContextTx(tx, reserved.id, '205', { supersedeSession: false })
+      return { persisted, reserved }
+    })
+
+    // Missing-store rebuild on Turn 2+ edit detaches ctxB, anchors replacement at a1 (not pending assistant),
+    // and keeps subsequent retries on replacement instead of falling back to ctxA (thread 4).
+    const replacement = prepareDurableBranch(
+      sessionId,
+      editedTurn2.persisted.assistantMessageId,
+      editedTurn2.reserved.id
+    )
+    expect(contexts.context(editedTurn2.reserved.id).status).toBe('reclaimable')
+    expect(replacement.id).not.toBe(ctxA.id)
+    expect(replacement.id).not.toBe(editedTurn2.reserved.id)
+    expect(replacement.handoffCutoffMessageId).toBe(a1.id)
+    expect(replacement.handoffStatus).toBe('pending')
+
+    const retried = prepareDurableBranch(sessionId, editedTurn2.persisted.assistantMessageId)
+    expect(retried.id).toBe(replacement.id)
+
+    const boundReplacement = contexts.bindContext(replacement.id, '1')
+    prepareNativeSubmission(sessionId, editedTurn2.persisted.userMessage.id, boundReplacement.id)
+    new AgentSessionMessageBackend({
+      sessionId,
+      assistantMessageId: editedTurn2.persisted.assistantMessageId,
+      modelId,
+      runtimeResumeToken: () => '1',
+      contextId: () => boundReplacement.id,
+      forkAnchor: () => ({
+        checkpoint: {
+          runtime: 'pi-durable',
+          backendId: boundReplacement.durableStoreId!,
+          conversationId: '1',
+          entryId: '2'
+        }
+      })
+    }).persistAssistant({
+      finalMessage: {
+        id: editedTurn2.persisted.assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'rebuilt reply 2' }]
+      },
+      status: 'success'
+    })
+    contexts.confirmNativeAdmission(boundReplacement.id)
+
+    const reattributedUser = dbh.db
+      .select({ contextId: agentSessionMessageTable.contextId })
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, editedTurn2.persisted.userMessage.id))
+      .get()
+    const reattributedAssistant = dbh.db
+      .select({ contextId: agentSessionMessageTable.contextId })
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, editedTurn2.persisted.assistantMessageId))
+      .get()
+    const checkpointRow = dbh.db
+      .select()
+      .from(agentSessionContextCheckpointTable)
+      .where(eq(agentSessionContextCheckpointTable.messageId, editedTurn2.persisted.assistantMessageId))
+      .get()
+    expect(reattributedUser?.contextId).toBe(boundReplacement.id)
+    expect(reattributedAssistant?.contextId).toBe(boundReplacement.id)
+    expect(checkpointRow?.contextId).toBe(boundReplacement.id)
+
+    // Turn 1 edit + missing-store rebuild must have no visible prior history (handoffCutoffMessageId = null).
+    const sTurn1 = 's-edit-rebuild-turn1'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sTurn1, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Turn 1 Rebuild', orderKey: 'a1' })
+      .run()
+    const turn1Root = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sTurn1))
+    const turn1Edit = application.get('DbService').withWriteTx((tx) => {
+      const persisted = agentChatContextProvider.persistDispatchTx(
+        tx,
+        {
+          sessionId: sTurn1,
+          topicId: `agent-session:${sTurn1}`,
+          agentId: 'ag-dur',
+          parentMessageId: turn1Root,
+          agentUpdatedAt: '1',
+          agentType: 'pi-durable',
+          agentName: 'Durable Agent',
+          agentDefaultModel: modelId,
+          uniqueModelId: modelId,
+          reasoningEffort: 'default',
+          serviceTier: 'standard',
+          headless: false,
+          messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
+          userMessageId: uuidv7(),
+          userMessageParts: [{ type: 'text', text: 'turn 1 edited' }],
+          shouldAutoNameInitialTurn: false
+        },
+        undefined,
+        'edit'
+      )
+      const reserved = reserveDurableBranchTx(tx, sTurn1, persisted.userMessage.id, '1')
+      messages.stampMessageContextTx(tx, sTurn1, [persisted.userMessage.id], reserved.id)
+      return { persisted, reserved }
+    })
+    const turn1Replacement = prepareDurableBranch(sTurn1, turn1Edit.persisted.assistantMessageId, turn1Edit.reserved.id)
+    expect(turn1Replacement.handoffCutoffMessageId).toBeNull()
+    expect(turn1Replacement.handoffStatus).toBe('none')
+    expect(prepareDurableBranch(sTurn1, turn1Edit.persisted.assistantMessageId).id).toBe(turn1Replacement.id)
   })
 })

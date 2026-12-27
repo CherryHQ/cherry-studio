@@ -2,7 +2,7 @@ import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
@@ -30,6 +30,15 @@ const writeTool = (args: Record<string, unknown>, root: string) => callFsTool('w
 const deleteTool = (args: Record<string, unknown>, root: string) => callFsTool('delete', args, root)
 
 const tempDirs: string[] = []
+
+function loneSurrogateCount(text: string): number {
+  let count = 0
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) count++
+  }
+  return count
+}
 
 async function createTempDir(prefix: string) {
   const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
@@ -85,6 +94,39 @@ describe('filesystem MCP preset root', () => {
   })
 })
 
+describe('filesystem MCP glob results', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)('returns the newest matching files before applying the result limit', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createTempDir('glob-order-')
+    // Make the default traversal order deterministic across filesystems.
+    const config = path.join(root, 'ripgrep.conf')
+    await fs.writeFile(config, '--sort=path\n')
+    vi.stubEnv('RIPGREP_CONFIG_PATH', config)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const reports = path.join(root, 'reports')
+    await fs.mkdir(reports)
+    const paths: string[] = []
+    for (let i = 0; i < 105; i++) {
+      const file = path.join(reports, `report-${String(i).padStart(3, '0')}.${i < 100 ? 'md' : 'txt'}`)
+      await fs.writeFile(file, '')
+      const time = new Date(Date.UTC(2025, 0, 1, 0, i))
+      await fs.utimes(file, time, time)
+      paths.push(file)
+    }
+
+    const exactLimit = await globTool({ pattern: '*.md', path: reports }, root)
+    expect(toolText(exactLimit).split('\n')).toEqual(paths.slice(0, 100).reverse())
+
+    const [matches, notice] = toolText(await globTool({ pattern: 'report-*' }, root)).split('\n\n')
+    expect(matches.split('\n')).toEqual(paths.slice(-100).reverse())
+    expect(notice).toContain('truncated to 100')
+  })
+})
+
 describe('filesystem MCP read size limit', () => {
   it('rejects a file above the read limit even when only the first lines are requested', async () => {
     const workspace = await createTempDir('read-size-limit-')
@@ -93,6 +135,19 @@ describe('filesystem MCP read size limit', () => {
     await fs.truncate(hugeFile, types.MAX_READ_FILE_BYTES + 1)
 
     await expect(readTool({ file_path: 'huge.log', limit: 1 }, workspace)).rejects.toThrow(/read limit/)
+  })
+})
+
+describe('filesystem MCP long line truncation', () => {
+  it('does not split a surrogate pair when truncating a long read line', async () => {
+    const workspace = await createTempDir('read-surrogate-')
+    const prefix = 'a'.repeat(types.MAX_LINE_LENGTH - 1)
+    await fs.writeFile(path.join(workspace, 'long.txt'), `${prefix}😀tail`, 'utf-8')
+
+    const content = toolText(await readTool({ file_path: 'long.txt' }, workspace))
+
+    expect(content).toContain(`${prefix}...`)
+    expect(loneSurrogateCount(content)).toBe(0)
   })
 })
 
