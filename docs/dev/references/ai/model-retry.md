@@ -54,6 +54,11 @@ HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
 the existing attempt budget. The retry preserves the tools. Subsequent calls
 start with the configured effort, even for the same model and host.
 
+An explicit AWS Quick 50 KB single-frame rejection can trigger one repair
+of the current user turn. Only oversized inline images are re-encoded.
+The original attachments stay unchanged. If an image cannot fit, the
+error includes its filename when available and the provider limit.
+
 Chat and trusted desktop Agent/gateway requests can repair an explicit HTTP 400
 or 422 rejection of the `developer` role once on the same model and credential
 before output: Chat Completions retries with `role: 'system'` (`systemMessageMode:

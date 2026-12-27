@@ -12,6 +12,14 @@ import {
   parseInsufficientCreditMaxTokens
 } from '../errorCategory'
 
+it('classifies the AWS Quick single-frame limit as an attachment size failure', () => {
+  const text =
+    'Stream interrupted: Image exceeds AWS Quick 50KB single-frame limit and could not be compressed small enough.'
+  expect(classifyErrorCategory({ text })).toBe('payload')
+  expect(classifyErrorCategory({ text, status: 400 })).toBe('payload')
+  expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
+})
+
 describe('Work incomplete output limits', () => {
   const message = 'Incomplete response returned, reason: max_output_tokens'
 

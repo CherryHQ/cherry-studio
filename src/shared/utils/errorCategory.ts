@@ -609,6 +609,10 @@ export function getToolArgumentParseDiagnostic(text: string): string | undefined
   return /invalid input for tool [a-z0-9_.-]+: json parsing failed(?=:)/iu.exec(text)?.[0]
 }
 
+export function isQuickFrameLimitMessage(text: string): boolean {
+  return /\bimage exceeds AWS Quick 50\s*KB single-frame limit\b/i.test(text)
+}
+
 export function classifyErrorCategory({ text, codes, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
@@ -745,6 +749,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   // Payload too large (413)
   if (
     status === 413 ||
+    isQuickFrameLimitMessage(msg) ||
     /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
     msg.includes('request entity too large') ||
     /request decoded media exceeds vllm_max_media_request_decode_bytes[.=]/.test(msg) ||

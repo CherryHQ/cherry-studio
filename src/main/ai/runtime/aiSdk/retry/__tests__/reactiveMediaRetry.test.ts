@@ -41,6 +41,96 @@ function okResult(text = 'ok') {
 }
 
 describe('reactiveMediaRetry', () => {
+  describe('AWS Quick single-frame limit', () => {
+    const refusal = 'Image exceeds AWS Quick 50KB single-frame limit and could not be compressed small enough.'
+    const rejection = (statusCode?: number) =>
+      new APICallError({
+        message: refusal,
+        statusCode,
+        url: 'https://provider.invalid/chat/completions',
+        requestBodyValues: {}
+      })
+    const file = (data: Buffer | string, filename: string, mediaType = 'image/png') => ({
+      type: 'file' as const,
+      data,
+      mediaType,
+      filename
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+
+    it.each(['bytes', 'base64', 'data-url'] as const)(
+      'fits the oversized %s image without dropping its siblings',
+      async (format) => {
+        const image = await sharp({ create: { width: 132, height: 132, channels: 3, background: 'blue' } })
+          .png({ compressionLevel: 0 })
+          .toBuffer()
+        expect(image.byteLength).toBeGreaterThan(50 * 1024)
+        expect(image.byteLength).toBeLessThan(54 * 1024)
+        const base64 = image.toString('base64')
+        const attachment = file(
+          format === 'bytes' ? image : format === 'base64' ? base64 : `data:image/png;base64,${base64}`,
+          'large.png'
+        )
+        const doc = file(Buffer.alloc(60000), 'report.pdf', 'application/pdf')
+        const small = file(Buffer.alloc(18120), 'small.png')
+        const prompts: LanguageModelV3CallOptions['prompt'][] = []
+        const model = wrap(
+          makeFakeModel(async ({ prompt }) => {
+            prompts.push(prompt)
+            if (prompts.length === 1) throw rejection(format === 'bytes' ? 400 : undefined)
+            return okResult()
+          })
+        )
+
+        await model.doGenerate({ prompt: [{ role: 'user', content: [doc, attachment, small] }] })
+        expect(prompts).toHaveLength(2)
+        const retried = prompts[1][0]
+        if (retried.role !== 'user') throw new Error('expected the original user message')
+        expect(retried.content[0]).toEqual(doc)
+        expect(retried.content[2]).toEqual(small)
+        expect(prompts[0][0].content[1]).toEqual(attachment)
+        const fitted = retried.content[1]
+        if (fitted.type !== 'file' || !(fitted.data instanceof Uint8Array))
+          throw new Error('expected inline image bytes')
+        expect(fitted.filename).toBe('large.png')
+        expect(fitted.data.byteLength).toBeLessThanOrEqual(50000)
+        expect((await sharp(fitted.data).metadata()).format).toBe('jpeg')
+        expect(fitted.mediaType).toBe('image/jpeg')
+      }
+    )
+
+    it('names the attachment and limit if it cannot be recompressed', async () => {
+      const generate = vi.fn().mockRejectedValue(rejection(400))
+      const part = file(Buffer.alloc(52630), 'scan.png')
+      await expect(
+        wrap(makeFakeModel(generate)).doGenerate({ prompt: [{ role: 'user', content: [part] }] })
+      ).rejects.toThrow(/50KB single-frame limit.*scan\.png/)
+      expect(generate).toHaveBeenCalledOnce()
+    })
+
+    it('does not resize images that need their original coordinates', async () => {
+      const generate = vi.fn().mockRejectedValue(rejection(400))
+      const part = {
+        ...file(Buffer.alloc(52630), 'screen.png'),
+        providerOptions: { cherry: { preserveImageGeometry: true } }
+      }
+      await expect(
+        wrap(makeFakeModel(generate)).doGenerate({ prompt: [{ role: 'user', content: [part] }] })
+      ).rejects.toThrow(/50KB single-frame limit.*screen\.png/)
+      expect(generate).toHaveBeenCalledOnce()
+    })
+
+    it('does not retry or omit files when no inline image exceeds the cap', async () => {
+      const error = rejection(400)
+      const generate = vi.fn().mockRejectedValue(error)
+      const part = file(Buffer.alloc(18120), 'small.png')
+      await expect(
+        wrap(makeFakeModel(generate)).doGenerate({ prompt: [{ role: 'user', content: [part] }] })
+      ).rejects.toBe(error)
+      expect(generate).toHaveBeenCalledOnce()
+    })
+  })
+
   it('halves historical user and tool media on HTTP 413 while keeping current-turn images intact', async () => {
     const prompts: LanguageModelV3CallOptions['prompt'][] = []
     let attempt = 0
