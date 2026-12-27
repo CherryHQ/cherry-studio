@@ -2,8 +2,6 @@ import { ipcRenderer } from 'electron'
 
 import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
 
-import { installDarkCanvas } from './mcpAppCanvas'
-
 if (process.isMainFrame) {
   const frame = () => document.querySelector('iframe')?.contentWindow
 
@@ -20,6 +18,4 @@ if (process.isMainFrame) {
   ipcRenderer.on(mcpAppHostMessage, (_event, message: unknown) => {
     frame()?.postMessage(message, '*')
   })
-} else {
-  installDarkCanvas()
 }

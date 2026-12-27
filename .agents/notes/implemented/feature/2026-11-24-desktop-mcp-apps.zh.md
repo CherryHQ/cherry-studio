@@ -42,9 +42,9 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 
 ### 展示和扩展能力
 
-对 App 宣告支持 `inline` 展示模式。根据界面报告的尺寸调整高度，并限制最大高度。容器、主题或语言变化时更新宿主上下文。界面初始化失败，或需要宿主尚未提供的展示模式和能力时，工具结果仍可查看。
+对 App 宣告支持 `inline` 展示模式。根据界面报告的尺寸调整高度，并限制最大高度。容器、主题或语言变化时更新宿主上下文。使用 CSS `light-dark()` 将 Cherry Studio 的明暗设计令牌映射为标准 `hostContext.styles.variables` 下发，并遵守资源的 `_meta.ui.prefersBorder`（未声明时默认提供带边框的卡片容器）。界面初始化失败，或需要宿主尚未提供的展示模式和能力时，工具结果仍可查看。
 
-宿主为深色时，若内嵌页面未声明配色方案，Chromium 会在其后绘制不透明的白色画布，深色 App 周围因此出现白边。访客预加载脚本也在 App 自己的框架中运行（`src/preload/mcpAppCanvas.ts`）：当宿主为深色，且 App 在 `html` 或 `body` 元素上标记了 `data-color-mode="dark"`、`data-theme="dark"` 或 `dark` 类时，将其画布绘为深色。仅当画布上的文字、图标和图片都保持可读时才这样做；对于无法读取颜色的内容（例如图片），保留白色画布。App 若自带 body 背景、配色方案或 `color-scheme` meta 标签，则保留自己的画布。改变的只有画布颜色。该规则是用户样式表，因此 App 的文字颜色、配色方案、HTML 和 `document.styleSheets` 都保持不变。预加载脚本在该框架中仍受沙箱和上下文隔离约束，不向 App 暴露任何内容，也不转发消息。
+宿主为深色时，若承载 `<iframe>` 的元素计算配色方案为深色而内嵌页面未声明 `color-scheme`，Chromium 会在内嵌页面后绘制不透明的白色画布。宿主外壳对 `:root` 设置 `color-scheme: light dark` 及 Cherry Studio 对应的明暗卡片/对话底色，并对 `iframe` 设置 `background: transparent; color-scheme: normal`（借鉴 LobeHub 的外壳做法）。由于 `normal` 解析为浅色，未声明 `color-scheme` 的 App（如 GitHub MCP Server 的卡片）与 iframe 配色方案一致，画布保持透明并直接透出宿主深色表面；声明了 `color-scheme: dark` 或 `light dark` 的 App 保持深色画布并接收 Cherry Studio 的 `hostContext.styles.variables`。访客预加载脚本保持仅在宿主外壳主框架运行（`nodeIntegrationInSubFrames: false`），不修改 App 的 HTML、`document.styleSheets` 或文字颜色。已知权衡：既未声明 `color-scheme`、也无任何背景与文字颜色声明的纯裸 HTML 页面会在深色外壳上透明透底。
 
 全屏和画中画是可单独支持的标准展示能力。[Claude 侧栏](https://claude.com/docs/connectors/building/mcp-apps/display-modes)、[由运行中的界面注册的工具](https://claude.com/docs/connectors/building/mcp-apps/app-tools)、全局入口、嵌套网站、绑定到厂商域名的沙箱来源和文件下载，需要单独确定产品行为和权限。若要让模型调用界面注册的工具，还需跟踪运行中的工具目录及其生命周期。`ui/update-model-context`、自动开启对话轮次和持久化 App 状态留待后续支持。
 
@@ -60,10 +60,8 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 - 在对话文档中渲染 App HTML，或用通用 MCP 客户端转发桥接调用。独立宿主与显式转发可隔离第三方代码，并对每次请求执行对话和来源策略。
 - 直接使用移动端 WebView 外壳。其交互和权限设计可作参考。桌面端由 Electron 管理框架身份、请求策略和原生能力。
 - 模拟旧版 ChatGPT 组件运行时。[Pizzaz](https://github.com/openai/openai-apps-sdk-examples/tree/main/pizzaz_server_node)使用 `openai/outputTemplate` 别名和 `text/html+skybridge`。宿主接受标准声明和标准 HTML MIME 类型，不注入 `window.openai`，也不识别仅 OpenAI 使用的启动元数据。
-- 为所有未声明配色方案的 App 声明 `light dark`。这会消除全部白色画布，但在固定白色背景的卡片上，默认文字会变成白色；该标签还会覆盖脚本稍后添加的声明。
-- 将样式规则加入 App 的 HTML。多出的样式表会使 `document.styleSheets` 的索引后移；若 App 通过停用第一份样式表来显示内容，内容会一直隐藏。
-- 为标记了深色的 App 设置 `color-scheme: dark`。该标记并不涵盖 App 的每个部分：在固定白色背景的卡片上，默认文字会变成白色。
-- 由宿主外壳将内嵌框架设为透明。默认的黑色文字会直接落在深色外壳上。
+- 向 App 的 HTML 注入 `light dark` meta 标签或 `<style>` 规则。篡改第三方 HTML 会覆盖脚本动态设置的 `<meta name="color-scheme">`、使 `document.styleSheets` 索引后移，或在固定白色背景的卡片上将默认文字翻转为白色。
+- 开启 `nodeIntegrationInSubFrames: true` 并在子帧预加载脚本中扫描 App DOM 动态插拔用户样式表。在不可信第三方子帧中运行预加载逻辑会削弱仅主框架运行预加载脚本的隔离边界，引入全树样式与布局扫描开销，且无法在 JS 中完备建模 CSS/SVG 绘制规则（如 `display: contents`、CSSOM 样式表变更、SVG 渐变填充、层叠上下文）。
 
 ## 验证
 
@@ -78,8 +76,7 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 - AC9 — `src/main/ai/mcp/mcpAppNetwork.ts`、`src/main/ai/mcp/mcpAppResource.ts` 和 `src/main/ai/mcp/__tests__/mcpAppResource.test.ts` 实施 `resourceDomains` 静态资源白名单并在拦截时回退至普通结果。
 - AC10 — `src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx` 和 `src/renderer/components/chat/messages/tools/mcp/McpAppResultCards.tsx` 自动渲染无外部来源的 App、对声明外部来源的 App 等待确认，并在折叠/缩放/滚动期间保持已打开界面挂载。
 - AC11 — `src/main/ai/mcp/mcpAppTool.ts`、`src/main/ai/mcp/mcpAppResource.ts` 和 `src/preload/mcpAppGuest.ts` 仅接受标准 MCP Apps 声明与 HTML MIME 类型，且不注入 `window.openai`。
-- Regression — `src/preload/__tests__/mcpAppGuest.test.ts`：可发现深色或无法判断的内容后出现深色画布、没有深色标记或自带画布的 App 被套用深色画布、画布未跟随后续变化，以及 App 框架中出现消息转发。
-- Regression — `src/main/ai/mcp/__tests__/McpAppViewService.test.ts`：可发现应用主题与系统主题不一致时，已打开或新打开的 App 没有收到应用主题，以及隔离设置丢失、宿主接受来自 App 框架的消息。
+- Regression — `src/main/ai/mcp/__tests__/McpAppViewService.test.ts`、`src/main/ai/mcp/__tests__/mcpAppResource.test.ts` 和 `src/renderer/components/chat/messages/tools/mcp/__tests__/McpAppResultCards.test.tsx`：可发现应用主题与系统主题不一致时未实时同步、标准 `hostContext.styles.variables` 缺失、`prefersBorder` 传递或边框容器失效、外壳 `iframe` 配色方案回归，以及子帧隔离（`nodeIntegrationInSubFrames`）被放宽。
 
 ## 后果
 

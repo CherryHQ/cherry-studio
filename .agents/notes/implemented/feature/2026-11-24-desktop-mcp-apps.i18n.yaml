@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-24-desktop-mcp-apps.md
-2026-11-24-desktop-mcp-apps.md: cb2e32c91c366564db2f7dd02fb5fa62ca57e8d4
-2026-11-24-desktop-mcp-apps.zh.md: 19f3d2f9398755d6cee386d148202991a71b26b8
+2026-11-24-desktop-mcp-apps.md: dd8089eaba071cb7b97eeb49ffe8ef33b8912c19
+2026-11-24-desktop-mcp-apps.zh.md: 8027b8fabfb779b6d16b07975e0143ffaa5ea988

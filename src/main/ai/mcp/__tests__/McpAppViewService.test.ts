@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events'
 
+import { type McpUiHostContext, McpUiHostContextSchema } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { ipcMain, nativeTheme } from 'electron'
+import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
@@ -9,7 +11,10 @@ import { ThemeService } from '@main/services/ThemeService'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
 
-const mocks = vi.hoisted(() => ({ owner: undefined as unknown }))
+const mocks = vi.hoisted(() => ({
+  owner: undefined as unknown,
+  prefersBorder: undefined as boolean | undefined
+}))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -33,13 +38,14 @@ vi.mock('../mcpAppLaunch', () => ({
     topicId: 'topic',
     serverId: 'server',
     verifySource: () => {},
-    resource: { html: '<p>Board</p>', origins: [], csp: '' },
+    resource: { html: '<p>Board</p>', origins: [], csp: '', prefersBorder: mocks.prefersBorder },
     args: {},
     result: { content: [] }
   })
 }))
 
-import { MCP_APP_PARTITION_PREFIX, MCP_APP_SHELL_URL, MCP_APP_VIEW_URL } from '../mcpAppResource'
+import { MCP_APP_PARTITION_PREFIX, MCP_APP_SCHEME, MCP_APP_SHELL_URL, MCP_APP_VIEW_URL } from '../mcpAppResource'
+import { MCP_APP_HOST_STYLE_VARIABLES, MCP_APP_SHELL_BACKGROUND } from '../mcpAppStyles'
 import { McpAppViewService } from '../McpAppViewService'
 
 type Message = { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown> }
@@ -65,13 +71,18 @@ function setTheme(theme: 'light' | 'dark') {
   }
 }
 
-async function openApp(service: McpAppViewService, id: string) {
+async function openApp(service: McpAppViewService, id: string, prefersBorder?: boolean) {
   const { session } = await import('electron')
   const owner = new Contents()
   mocks.owner = owner
-  await service.open('window', { requestId: id } as Parameters<McpAppViewService['open']>[1])
+  mocks.prefersBorder = prefersBorder
+  const opened = await service.open('window', { requestId: id } as Parameters<McpAppViewService['open']>[1])
   const partition = `${MCP_APP_PARTITION_PREFIX}${id}`
-  const guest = new Contents(session.fromPartition(partition))
+  const guestSession = session.fromPartition(partition)
+  const protocolHandler = vi
+    .mocked(guestSession.protocol.handle)
+    .mock.calls.findLast(([scheme]) => scheme === MCP_APP_SCHEME)?.[1]
+  const guest = new Contents(guestSession)
   const preferences: Electron.WebPreferences = {}
   service['authorizeAttachment'](owner as unknown as Electron.WebContents, preferences, {
     partition,
@@ -86,8 +97,13 @@ async function openApp(service: McpAppViewService, id: string) {
       JSON.stringify({ jsonrpc: '2.0', ...message })
     )
   return {
+    opened,
     preferences,
     received: guest.received,
+    readShell: async () => {
+      const response = await protocolHandler!({ url: MCP_APP_SHELL_URL } as Request)
+      return { html: await response.text(), csp: response.headers.get('content-security-policy') }
+    },
     postFromAppFrame: (message: object) => post(message, { url: MCP_APP_VIEW_URL, parent: shellFrame }),
     async initialize() {
       post({
@@ -96,7 +112,7 @@ async function openApp(service: McpAppViewService, id: string) {
         params: { protocolVersion: '2026-01-26', appInfo: { name: 'app', version: '1' }, appCapabilities: {} }
       })
       await vi.waitFor(() => expect(guest.received.some((message) => message.id === 1)).toBe(true))
-      return guest.received.find((message) => message.id === 1)?.result?.hostContext as { theme: string }
+      return guest.received.find((message) => message.id === 1)?.result?.hostContext as McpUiHostContext
     },
     async finish() {
       post({ method: 'ui/notifications/initialized', params: {} })
@@ -108,6 +124,31 @@ async function openApp(service: McpAppViewService, id: string) {
       guest.received
         .filter((message) => message.method === 'ui/notifications/host-context-changed')
         .map((message) => message.params)
+  }
+}
+
+/** Extracts CSS declarations by selector from a shell `<style>` tag without pinning whitespace. */
+function parseShell(html: string) {
+  const { document } = new JSDOM(html).window
+  const css = document.querySelector('style')?.textContent ?? ''
+  const declarations = (selector: string) => {
+    const entries = new Map<string, string>()
+    for (const [, rawSelectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = rawSelectors.split(',').map((item) => item.trim())
+      if (!selectors.includes(selector)) continue
+      for (const declaration of body.split(';')) {
+        const colon = declaration.indexOf(':')
+        if (colon === -1) continue
+        entries.set(declaration.slice(0, colon).trim().toLowerCase(), declaration.slice(colon + 1).trim())
+      }
+    }
+    return entries
+  }
+  return {
+    iframe: document.querySelector('iframe'),
+    rootStyle: declarations(':root'),
+    bodyStyle: declarations('body'),
+    iframeStyle: declarations('iframe')
   }
 }
 
@@ -129,10 +170,10 @@ describe('McpAppViewService', () => {
     Object.assign(nativeTheme, { shouldUseDarkColors: false })
   })
 
-  it("runs the preload in the app's frame without giving that frame a way to the host", async () => {
+  it('keeps the preload isolated to the shell frame and rejects messages from the app frame', async () => {
     const app = await openApp(service, 'isolated')
     expect(app.preferences).toMatchObject({
-      nodeIntegrationInSubFrames: true,
+      nodeIntegrationInSubFrames: false,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
@@ -141,6 +182,42 @@ describe('McpAppViewService', () => {
     app.postFromAppFrame({ id: 7, method: 'ping' })
     await app.initialize()
     expect(app.received.map((message) => message.id)).toEqual([1])
+  })
+
+  it('serves a transparent normal-color-scheme iframe over the themed shell surface and propagates prefersBorder', async () => {
+    const bordered = await openApp(service, 'bordered')
+    expect(bordered.opened.prefersBorder).toBe(true)
+    const borderedShell = await bordered.readShell()
+    const borderedDoc = parseShell(borderedShell.html)
+    expect(borderedShell.csp).toBe("default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'")
+    expect(borderedDoc.rootStyle.get('color-scheme')).toBe('light dark')
+    expect(borderedDoc.rootStyle.get('background')).toBe(MCP_APP_SHELL_BACKGROUND.bordered)
+    expect(borderedDoc.bodyStyle.get('background')).toBe('transparent')
+    expect(borderedDoc.iframeStyle.get('background')).toBe('transparent')
+    expect(borderedDoc.iframeStyle.get('color-scheme')).toBe('normal')
+    expect(borderedDoc.iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+    expect(borderedDoc.iframe?.getAttribute('src')).toBe(MCP_APP_VIEW_URL)
+
+    const borderless = await openApp(service, 'borderless', false)
+    expect(borderless.opened.prefersBorder).toBe(false)
+    const borderlessDoc = parseShell((await borderless.readShell()).html)
+    expect(borderlessDoc.rootStyle.get('background')).toBe(MCP_APP_SHELL_BACKGROUND.borderless)
+    expect(borderlessDoc.iframeStyle.get('color-scheme')).toBe('normal')
+  })
+
+  it('provides standardized host style variables in hostContext', async () => {
+    const app = await openApp(service, 'styled')
+    const context = await app.initialize()
+    expect(() => McpUiHostContextSchema.parse(context)).not.toThrow()
+    expect(context).toMatchObject({
+      theme: 'light',
+      platform: 'desktop',
+      displayMode: 'inline',
+      availableDisplayModes: ['inline'],
+      styles: {
+        variables: MCP_APP_HOST_STYLE_VARIABLES
+      }
+    })
   })
 
   it('tells every open app when the theme changes', async () => {
