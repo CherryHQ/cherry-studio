@@ -8,7 +8,8 @@ export { doctorInstructions }
 export const appMcp = {
   key: 'mcp',
   name: CHERRY_MCP_SERVER.APP,
-  promptTools: ['apply_setting', 'diagnose', 'redaction_update'],
+  promptTools: ['apply_setting', 'diagnose'],
+  alwaysAskTools: ['redaction_update'],
   interactiveOnlyTools: REDACTION_TOOL_NAMES,
   readOnlyTools: ['redaction_status', 'redaction_overview'],
   tools: [

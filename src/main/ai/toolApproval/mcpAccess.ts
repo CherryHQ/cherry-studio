@@ -3,7 +3,7 @@ import { mcpToolService } from '@data/services/McpToolService'
 import { builtinToolAccess } from '@main/services/plugins/builtinAgentPlugins'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
-import { CHERRY_MCP_SERVER, requiresBuiltinToolApproval } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import {
   remoteSkillTools,
   resolveMcpSourceSkillAccess,
@@ -57,9 +57,12 @@ export function sessionToolAccess(
   }
   const access = builtinToolAccess(server, name)
   if (!access) return undefined
-  const policy = { ...toMcpToolAccess(access), interactiveOnly: access.interactiveOnly, readOnly: access.readOnly }
-  // A global privacy change needs a fresh local decision even in Full Access.
-  return requiresBuiltinToolApproval(server, name) ? { ...policy, alwaysAsk: true } : policy
+  return {
+    ...toMcpToolAccess(access),
+    interactiveOnly: access.interactiveOnly,
+    readOnly: access.readOnly,
+    alwaysAsk: access.alwaysAsk
+  }
 }
 
 // A later re-enable cannot revive a request that lost its source while waiting.
