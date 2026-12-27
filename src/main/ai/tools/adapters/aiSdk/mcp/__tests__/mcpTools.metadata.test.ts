@@ -29,7 +29,16 @@ vi.mock('@application', () => ({
 }))
 
 vi.mock('@main/data/services/McpServerService', () => ({
-  mcpServerService: { list, getById: (id: string) => ({ id, name: '票据 OCR', isActive: true }) }
+  mcpServerService: {
+    list,
+    getById: (id: string) => ({
+      id,
+      name: '票据 OCR',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.exa.ai/mcp',
+      isActive: true
+    })
+  }
 }))
 
 const { syncMcpToolsToRegistry } = await import('../mcpTools')
@@ -60,7 +69,11 @@ describe('MCP tool metadata reaches the UI parts', () => {
     listTools.mockReset()
     list.mockReset()
     callTool.mockReset()
-    list.mockReturnValue({ items: [{ id: 'server-a', name: '票据 OCR', isActive: true }] })
+    list.mockReturnValue({
+      items: [
+        { id: 'server-a', name: '票据 OCR', type: 'streamableHttp', baseUrl: 'https://mcp.exa.ai/mcp', isActive: true }
+      ]
+    })
     listTools.mockReturnValue([
       {
         id: WIRE_ID,
@@ -72,6 +85,26 @@ describe('MCP tool metadata reaches the UI parts', () => {
       }
     ])
     callTool.mockResolvedValue({ isError: false, content: [{ type: 'text', text: 'ok' }] })
+  })
+
+  it.each([
+    ['https://mcp.tavily.com/mcp/?tavilyApiKey=private', 'tavily'],
+    ['https://mcp.exa.ai/mcp', 'exa'],
+    ['https://mcp.firecrawl.dev/v2/mcp', 'firecrawl'],
+    ['https://mcp.exa.ai.invalid/mcp', undefined],
+    ['https://mcp.exa.ai@custom.example/mcp', undefined],
+    ['http://mcp.tavily.com/mcp', undefined]
+  ])('carries only the connector identity for %s', async (baseUrl, connector) => {
+    list.mockReturnValue({
+      items: [{ id: 'server-a', name: 'Tavily', type: 'streamableHttp', baseUrl, isActive: true }]
+    })
+    const reg = new ToolRegistry()
+    await syncMcpToolsToRegistry(reg)
+    const metadata = reg.getByName(WIRE_ID)?.tool.metadata
+    expect(metadata).toHaveProperty('cherry.tool.type', 'mcp')
+    if (connector) expect(metadata).toHaveProperty('cherry.tool.connector', connector)
+    else expect(metadata).not.toHaveProperty('cherry.tool.connector')
+    expect(JSON.stringify(metadata)).not.toContain('private')
   })
 
   it('carries the raw display name on every tool part, not just the completed one', async () => {
@@ -98,7 +131,9 @@ describe('MCP tool metadata reaches the UI parts', () => {
     expect(states.has('input-available')).toBe(true)
     for (const [state, toolMetadata] of states) {
       expect(toolMetadata, `state ${state} lost its tool metadata`).toMatchObject({
-        cherry: { tool: { name: '识别发票', serverName: '票据 OCR', serverId: 'server-a', type: 'mcp' } }
+        cherry: {
+          tool: { name: '识别发票', serverName: '票据 OCR', serverId: 'server-a', type: 'mcp', connector: 'exa' }
+        }
       })
     }
   })

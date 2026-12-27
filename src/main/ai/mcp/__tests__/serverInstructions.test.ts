@@ -40,4 +40,15 @@ describe('server instruction context', () => {
     })
     expect(projectServerInstructions({ id: 'docs', name: 'Documents' }, '  ')).toBeUndefined()
   })
+
+  it('does not split a surrogate pair when the character cap falls inside it', () => {
+    const marker = '\n[Server instructions truncated]'
+    const prefix = `${'a'.repeat(MCP_SERVER_INSTRUCTIONS_MAX_CHARS - marker.length - 1)}`
+    const result = projectServerInstructions({ id: 'docs', name: 'Documents' }, `${prefix}😀${'b'.repeat(40)}`)!
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+    expect(loneSurrogate.test(result.text)).toBe(false)
+    expect(result.text).toBe(prefix + marker)
+    expect(result.text.length).toBe(MCP_SERVER_INSTRUCTIONS_MAX_CHARS - 1)
+    expect(result.truncated).toBe(true)
+  })
 })

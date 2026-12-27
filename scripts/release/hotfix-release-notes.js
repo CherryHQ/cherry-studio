@@ -2,9 +2,33 @@ const fs = require('node:fs')
 
 const LANGUAGE_MARKERS = ['<!--LANG:en-->', '<!--LANG:zh-CN-->', '<!--LANG:END-->']
 
+function parseBilingualReleaseNotes(releaseNotes) {
+  const normalizedReleaseNotes = releaseNotes.trim()
+  const markers = LANGUAGE_MARKERS
+  const indexes = markers.map((marker) => normalizedReleaseNotes.indexOf(marker))
+  if (
+    indexes.some((index) => index < 0) ||
+    markers.some((marker, markerIndex) => normalizedReleaseNotes.indexOf(marker, indexes[markerIndex] + 1) >= 0) ||
+    indexes[0] >= indexes[1] ||
+    indexes[1] >= indexes[2]
+  ) {
+    throw new Error('Release notes must contain one ordered set of bilingual markers')
+  }
+
+  const english = normalizedReleaseNotes.slice(indexes[0] + markers[0].length, indexes[1]).trim()
+  const chinese = normalizedReleaseNotes.slice(indexes[1] + markers[1].length, indexes[2]).trim()
+  if (!english || !chinese) {
+    throw new Error('Release notes must contain non-empty English and Chinese sections')
+  }
+
+  return { english, chinese }
+}
+
+class InvalidHotfixNoteError extends Error {}
+
 function extractHotfixReleaseNote(prBody) {
-  const blocks = [...prBody.matchAll(/```release-note[ \t]*\r?\n([\s\S]*?)\r?\n```/g)]
-  if (blocks.length > 1) throw new Error('A hotfix PR may contain at most one release-note block')
+  const blocks = [...prBody.matchAll(/^ {0,3}```release-note[ \t]*\r?\n([\s\S]*?)^```/gm)]
+  if (blocks.length > 1) throw new InvalidHotfixNoteError('A hotfix PR may contain at most one release-note block')
   if (blocks.length === 0) return null
 
   const content = blocks[0][1].replace(/\r\n/g, '\n').trim()
@@ -19,17 +43,17 @@ function extractHotfixReleaseNote(prBody) {
     markerIndexes[1] >= markerIndexes[2] ||
     content.slice(markerIndexes[2] + LANGUAGE_MARKERS[2].length).trim()
   ) {
-    throw new Error('Hotfix release notes must use the exact English and Chinese language markers')
+    throw new InvalidHotfixNoteError('Hotfix release notes must use the exact English and Chinese language markers')
   }
 
   const english = content.slice(markerIndexes[0] + LANGUAGE_MARKERS[0].length, markerIndexes[1]).trim()
   const chinese = content.slice(markerIndexes[1] + LANGUAGE_MARKERS[1].length, markerIndexes[2]).trim()
   const linePattern = /^\[[^\]\r\n]+\] \S[^\r\n]*$/u
   if (!linePattern.test(english) || !linePattern.test(chinese)) {
-    throw new Error('Each hotfix language section must contain one [Component] release-note line')
+    throw new InvalidHotfixNoteError('Each hotfix language section must contain one [Component] release-note line')
   }
   if (!/\p{Script=Han}/u.test(chinese.slice(chinese.indexOf('] ') + 2))) {
-    throw new Error('The Chinese hotfix release-note description must contain Chinese content')
+    throw new InvalidHotfixNoteError('The Chinese hotfix release-note description must contain Chinese content')
   }
 
   return { english, chinese }
@@ -137,8 +161,7 @@ function main() {
   const prBody = process.env.PR_BODY
   if (prBody === undefined) throw new Error('PR_BODY is required')
 
-  extractHotfixReleaseNote(prBody)
-  if (process.argv.includes('--check')) return
+  if (process.argv.includes('--check')) return extractHotfixReleaseNote(prBody)
 
   const packageManifest = JSON.parse(fs.readFileSync('package.json', 'utf8'))
   updateHotfixReleaseMetadata({
@@ -153,12 +176,22 @@ if (require.main === module) {
   try {
     main()
   } catch (error) {
-    if (process.env.RUNNER_TEMP) {
-      fs.writeFileSync(`${process.env.RUNNER_TEMP}/backport-failure-message`, error.message)
+    if (error instanceof InvalidHotfixNoteError) {
+      console.warn(`::warning::Skipping hotfix release note. ${error.message}`)
+    } else {
+      if (process.env.RUNNER_TEMP) {
+        fs.writeFileSync(`${process.env.RUNNER_TEMP}/backport-failure-message`, error.message)
+      }
+      console.error(error.message)
+      process.exitCode = 1
     }
-    console.error(error.message)
-    process.exitCode = 1
   }
 }
 
-module.exports = { appendBugFix, extractHotfixReleaseNote, readBuilderReleaseNotes, updateHotfixReleaseMetadata }
+module.exports = {
+  appendBugFix,
+  extractHotfixReleaseNote,
+  parseBilingualReleaseNotes,
+  readBuilderReleaseNotes,
+  updateHotfixReleaseMetadata
+}

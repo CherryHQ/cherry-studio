@@ -1,7 +1,7 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
 import type { LanguageModelMiddleware } from 'ai'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
@@ -550,6 +550,37 @@ describe('AiUsageRecordService', () => {
     }
   })
 
+  it('requires a known rate before recording zero token usage as zero cost', () => {
+    for (const inputRate of [null, 0] as const) {
+      const capture = context({
+        pricingSnapshot: undefined,
+        pricing: {
+          input: { perMillionTokens: inputRate, currency: 'USD' },
+          output: { perMillionTokens: null, currency: 'USD' }
+        }
+      })
+      aiUsageRecordService.recordInvocation(
+        invocation({
+          requestId: `zero-usage-${inputRate}`,
+          context: capture,
+          usage: { inputTokens: 0, outputTokens: 0 }
+        })
+      )
+    }
+
+    const rows = dbh.db.select().from(aiUsageRecordTable).all()
+    expect(rows.find(({ requestId }) => requestId === 'zero-usage-null')).toMatchObject({
+      cost: null,
+      costCurrency: null,
+      costSource: null
+    })
+    expect(rows.find(({ requestId }) => requestId === 'zero-usage-0')).toMatchObject({
+      cost: 0,
+      costCurrency: 'USD',
+      costSource: 'computed'
+    })
+  })
+
   it('counts logical requests separately from stored rows in stats and timeline', () => {
     aiUsageRecordService.recordLegacyAggregatesTx(dbh.db, [
       {
@@ -994,5 +1025,171 @@ describe('AiUsageRecordService', () => {
     })
     expect(merged).not.toHaveProperty('timeFirstTokenMs')
     expect(merged).not.toHaveProperty('timeCompletionMs')
+  })
+
+  it('keeps unpriced and other-currency records when sorting by cost across keyset pages', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'usd-low',
+        context: context({ trustProviderReportedCost: true, messageRef: null }),
+        providerCost: { amount: 0.1, currency: 'USD' },
+        completedAt: 1_001
+      }),
+      invocation({
+        requestId: 'usd-high',
+        context: context({ trustProviderReportedCost: true, messageRef: null }),
+        providerCost: { amount: 1.5, currency: 'USD' },
+        completedAt: 1_002
+      }),
+      invocation({
+        requestId: 'cny-priced',
+        context: context({ trustProviderReportedCost: true, messageRef: null }),
+        providerCost: { amount: 10, currency: 'CNY' },
+        completedAt: 1_003
+      }),
+      invocation({
+        requestId: 'unpriced',
+        context: context({ pricingSnapshot: null, messageRef: null }),
+        usage: { inputTokens: 10, outputTokens: 5 },
+        completedAt: 1_004
+      })
+    ])
+
+    const seen: string[] = []
+    let total = 0
+    let cursor: string | undefined
+    do {
+      const page = aiUsageRecordService.list({
+        limit: 2,
+        sortBy: 'cost',
+        sortOrder: 'desc',
+        costCurrency: 'USD',
+        cursor
+      })
+      total = page.total
+      seen.push(...page.items.map((item) => item.requestId))
+      cursor = page.nextCursor
+    } while (cursor)
+
+    expect(total).toBe(4)
+    expect(seen).toEqual(['usd-high', 'usd-low', 'unpriced', 'cny-priced'])
+  })
+
+  it('filters listed usage records by group identity and time range', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'openai-gpt4-day1',
+        context: context({ providerId: 'openai', modelId: 'gpt-4', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'openai-gpt4-day2',
+        context: context({ providerId: 'openai', modelId: 'gpt-4', messageRef: null }),
+        completedAt: 2_000
+      }),
+      invocation({
+        requestId: 'openai-gpt35-day1',
+        context: context({ providerId: 'openai', modelId: 'gpt-3.5', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'anthropic-claude-day1',
+        context: context({ providerId: 'anthropic', modelId: 'claude-3', messageRef: null }),
+        completedAt: 1_000
+      })
+    ])
+
+    const filtered = aiUsageRecordService.list({
+      limit: 25,
+      from: 500,
+      to: 1_500,
+      providerId: 'openai',
+      modelId: 'gpt-4'
+    })
+
+    expect(filtered.total).toBe(1)
+    expect(filtered.items.map((item) => item.requestId)).toEqual(['openai-gpt4-day1'])
+  })
+
+  it('falls back to null when cost_breakdown or pricing_snapshot contains malformed JSON', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'local-healthy',
+        context: context({ providerId: 'local-agent:claude', modelId: 'claude-3', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'local-corrupt',
+        context: context({ providerId: 'local-agent:claude', modelId: 'claude-3', messageRef: null }),
+        completedAt: 2_000
+      })
+    ])
+
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '{malformed', pricing_snapshot = 'not-json' WHERE request_id = 'local-corrupt'`
+    )
+
+    const result = aiUsageRecordService.list({
+      scope: 'local-agent',
+      limit: 25
+    })
+
+    expect(result.total).toBe(2)
+    expect(result.items.map((item) => item.requestId)).toEqual(['local-corrupt', 'local-healthy'])
+
+    const corrupt = result.items.find((item) => item.requestId === 'local-corrupt')
+    const healthy = result.items.find((item) => item.requestId === 'local-healthy')
+    expect(corrupt?.costBreakdown).toBeNull()
+    expect(corrupt?.pricingSnapshot).toBeNull()
+    expect(healthy?.costBreakdown).not.toBeNull()
+    expect(healthy?.pricingSnapshot).not.toBeNull()
+  })
+
+  it('falls back to null for provider scope when cost_breakdown or pricing_snapshot is malformed or empty', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'provider-healthy',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'provider-corrupt',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 2_000
+      }),
+      invocation({
+        requestId: 'provider-empty',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 3_000
+      })
+    ])
+
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '{malformed', pricing_snapshot = 'not-json' WHERE request_id = 'provider-corrupt'`
+    )
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '', pricing_snapshot = '' WHERE request_id = 'provider-empty'`
+    )
+
+    const result = aiUsageRecordService.list({
+      limit: 25
+    })
+
+    expect(result.total).toBe(3)
+    expect(result.items.map((item) => item.requestId)).toEqual([
+      'provider-empty',
+      'provider-corrupt',
+      'provider-healthy'
+    ])
+
+    const corrupt = result.items.find((item) => item.requestId === 'provider-corrupt')
+    const empty = result.items.find((item) => item.requestId === 'provider-empty')
+    const healthy = result.items.find((item) => item.requestId === 'provider-healthy')
+    expect(corrupt?.costBreakdown).toBeNull()
+    expect(corrupt?.pricingSnapshot).toBeNull()
+    expect(empty?.costBreakdown).toBeNull()
+    expect(empty?.pricingSnapshot).toBeNull()
+    expect(healthy?.costBreakdown).not.toBeNull()
+    expect(healthy?.pricingSnapshot).not.toBeNull()
   })
 })

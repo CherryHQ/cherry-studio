@@ -91,11 +91,9 @@ export function VoicePlaybackBar({
                 </Button>
               </Tooltip>
             )}
-            <Tooltip content={t('common.close')}>
-              <Button variant="ghost" size="icon-sm" aria-label={t('common.close')} onClick={onStop}>
-                <X className="size-4" />
-              </Button>
-            </Tooltip>
+            <Button variant="ghost" size="icon-sm" aria-label={t('common.close')} onClick={onStop}>
+              <X className="size-4" />
+            </Button>
           </>
         ) : (
           <>

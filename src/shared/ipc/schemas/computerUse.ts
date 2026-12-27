@@ -26,6 +26,7 @@ const computerUseApprovalRequestSchema = z.object({
 export type ComputerUseApprovalRequest = z.infer<typeof computerUseApprovalRequestSchema>
 
 const permissionStatusSchema = z.object({
+  features: z.object({ pointerActivity: z.boolean(), lockedUse: z.boolean() }).optional(),
   permissions: z.array(
     z.object({
       id: z.string(),

@@ -1,7 +1,7 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import Anthropic from '@anthropic-ai/sdk'
 import type { MessageCreateParams, MessageParam } from '@anthropic-ai/sdk/resources/messages'
-import { generateText, type UIMessage } from 'ai'
+import { generateText, streamText, type UIMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { toModelMessages } from '@main/ai/messages/messageRules'
@@ -22,7 +22,7 @@ function history(content: MessageParam['content']): UIMessage[] {
   })
 }
 
-async function replay(messages: UIMessage[]) {
+async function replay(messages: UIMessage[], nativeMessages = false) {
   let body: MessageCreateParams | undefined
   const model = createAnthropic({
     apiKey: 'test',
@@ -31,7 +31,9 @@ async function replay(messages: UIMessage[]) {
       const invalid = body.messages.some(
         (message) =>
           Array.isArray(message.content) &&
-          message.content.some((block) => block.type === 'thinking' && !block.thinking.trim())
+          message.content.some(
+            (block) => block.type === 'thinking' && !block.thinking.trim() && !(nativeMessages && block.signature)
+          )
       )
       return new Response(
         JSON.stringify(
@@ -57,7 +59,13 @@ async function replay(messages: UIMessage[]) {
       )
     }
   })('claude-sonnet-4-5')
-  const result = await generateText({ model, messages: await toModelMessages(messages), maxRetries: 0 })
+  const result = await generateText({
+    model,
+    messages: await toModelMessages(messages, undefined, undefined, undefined, {
+      preserveEmptyAnthropicThinking: nativeMessages
+    }),
+    maxRetries: 0
+  })
   expect(result.text).toBe('Recovered')
   return body!.messages.flatMap((message) =>
     message.role === 'assistant' && Array.isArray(message.content) ? message.content : []
@@ -65,6 +73,12 @@ async function replay(messages: UIMessage[]) {
 }
 
 describe('empty Anthropic thinking history replay', () => {
+  it('serializes a native omitted-thinking signature without keeping unsigned placeholders', async () => {
+    const signed = { type: 'thinking', thinking: '', signature: 'native-signature' } as const
+    const text = { type: 'text', text: 'Previous answer' } as const
+    expect(await replay(history([signed, { ...signed, signature: '' }, text]), true)).toEqual([signed, text])
+  })
+
   it.each([
     { thinking: '', signature: '' },
     { thinking: ' \n\t', signature: '' },
@@ -129,5 +143,69 @@ describe('empty Anthropic thinking history replay', () => {
       { type: 'text', text: 'Previous answer' }
     ]
     expect(await replay(history(content))).toEqual(content)
+  })
+
+  it('replays DeepSeek Anthropic thinking when upstream omits signature in streaming and non-streaming modes', async () => {
+    const requests: MessageCreateParams[] = []
+    const sse = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"deepseek-flash","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":0}}}\n\n',
+      'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Step 1"}}\n\n',
+      'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+      'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Done"}}\n\n',
+      'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":4}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    ].join('')
+    const model = createAnthropic({
+      apiKey: 'test',
+      fetch: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as MessageCreateParams
+        requests.push(body)
+        if (body.stream) {
+          return new Response(sse, { headers: { 'content-type': 'text/event-stream' } })
+        }
+        return Response.json({
+          id: 'msg_2',
+          type: 'message',
+          role: 'assistant',
+          model: 'deepseek-flash',
+          content: [
+            { type: 'thinking', thinking: 'Non-stream step' },
+            { type: 'redacted_thinking', data: 'opaque-data' },
+            { type: 'text', text: 'Reply' }
+          ],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 5, output_tokens: 4 }
+        })
+      }
+    })('deepseek-flash')
+
+    // 1. Streaming without signature_delta must attach empty signature so turn 2 replays thinking.
+    const streamed = streamText({ model, messages: [{ role: 'user', content: 'Hi' }], maxRetries: 0 })
+    const streamResponse = await streamed.response
+    await generateText({
+      model,
+      messages: [{ role: 'user', content: 'Hi' }, ...streamResponse.messages, { role: 'user', content: 'Next' }],
+      maxRetries: 0
+    })
+    expect(requests[1].messages[1].content).toEqual([
+      { type: 'thinking', thinking: 'Step 1', signature: '' },
+      { type: 'text', text: 'Done' }
+    ])
+
+    // 2. Non-streaming with omitted signature must also replay thinking and keep redacted_thinking intact.
+    const nonStream = await generateText({ model, messages: [{ role: 'user', content: 'Hi' }], maxRetries: 0 })
+    await generateText({
+      model,
+      messages: [{ role: 'user', content: 'Hi' }, ...nonStream.response.messages, { role: 'user', content: 'Next' }],
+      maxRetries: 0
+    })
+    expect(requests[3].messages[1].content).toEqual([
+      { type: 'thinking', thinking: 'Non-stream step', signature: '' },
+      { type: 'redacted_thinking', data: 'opaque-data' },
+      { type: 'text', text: 'Reply' }
+    ])
   })
 })

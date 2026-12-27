@@ -5,11 +5,11 @@ import { useTranslation } from 'react-i18next'
 import { useCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { normalizeKnowledgeError } from '@renderer/pages/knowledge/utils/error'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { normalizeKnowledgeError } from '@renderer/utils/knowledgeError'
 
-import type { RecallQueryContextValue, RecallResultContextValue, RecallResultItem } from './types'
+import type { RecallQueryContextValue, RecallResultContextValue, RecallResultItem, RecallResultState } from './types'
 import { mapRecallResult, prependHistoryQuery } from './utils'
 
 const logger = loggerService.withContext('KnowledgeV2RecallTest')
@@ -48,7 +48,7 @@ const RecallTestProvider = ({ baseId, children }: RecallTestProviderProps) => {
   const [query, setQuery] = useState('')
   const [historyQueriesByBaseId, setHistoryQueriesByBaseId] = useCache('knowledge.recall.search_queries')
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
-  const [hasSearched, setHasSearched] = useState(false)
+  const [searchOutcome, setSearchOutcome] = useState<RecallResultState['searchOutcome']>(null)
   const [results, setResults] = useState<RecallResultItem[]>([])
   const [duration, setDuration] = useState(0)
   const [isSearching, setIsSearching] = useState(false)
@@ -57,7 +57,7 @@ const RecallTestProvider = ({ baseId, children }: RecallTestProviderProps) => {
     latestSearchIdRef.current += 1
     setQuery('')
     setIsHistoryOpen(false)
-    setHasSearched(false)
+    setSearchOutcome(null)
     setResults([])
     setDuration(0)
     setIsSearching(false)
@@ -104,6 +104,7 @@ const RecallTestProvider = ({ baseId, children }: RecallTestProviderProps) => {
         return
       }
       setResults(searchResults.map(mapRecallResult))
+      setSearchOutcome('success')
     } catch (error) {
       const normalizedError = normalizeKnowledgeError(error)
       logger.error('Knowledge recall search IPC failed', normalizedError, { baseId: searchBaseId, query: trimmedQuery })
@@ -111,7 +112,7 @@ const RecallTestProvider = ({ baseId, children }: RecallTestProviderProps) => {
         return
       }
       toast.error(formatErrorMessageWithPrefix(normalizedError, t('knowledge.recall.search_failed')))
-      setResults([])
+      setSearchOutcome('failure')
     }
 
     if (!isCurrentSearch()) {
@@ -120,7 +121,6 @@ const RecallTestProvider = ({ baseId, children }: RecallTestProviderProps) => {
 
     setDuration(Math.round(performance.now() - startTime))
     setIsSearching(false)
-    setHasSearched(true)
   }
 
   const queryValue: RecallQueryContextValue = {
@@ -154,14 +154,14 @@ const RecallTestProvider = ({ baseId, children }: RecallTestProviderProps) => {
     () => ({
       state: {
         isSearching,
-        hasSearched,
+        searchOutcome,
         results,
         duration,
         topScore,
         scoreKind
       }
     }),
-    [duration, hasSearched, isSearching, results, scoreKind, topScore]
+    [duration, isSearching, results, scoreKind, searchOutcome, topScore]
   )
 
   return (

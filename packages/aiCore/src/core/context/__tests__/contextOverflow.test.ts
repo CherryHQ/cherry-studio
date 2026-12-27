@@ -11,7 +11,8 @@ describe('context overflow classification', () => {
     { message: 'Input exceeds the context limit (1048568 tokens)' },
     { message: 'request (518 tokens) exceeds the available context size (512 tokens), try increasing it' },
     { message: "The input is longer than the model's context length" },
-    { message: 'input token count exceeds the maximum' }
+    { message: 'input token count exceeds the maximum' },
+    { message: 'Input length 17063468 exceeds the maximum length 1048566' }
   ])('recognizes context overflow from a provider error', ({ message, data }) => {
     expect(
       isContextOverflowError(new APICallError({ message, data, statusCode: 400, url: 'test', requestBodyValues: {} }))
@@ -28,5 +29,11 @@ describe('context overflow classification', () => {
     expect(isContextOverflowError(new APICallError({ message, statusCode, url: 'test', requestBodyValues: {} }))).toBe(
       false
     )
+  })
+
+  it('requires upstream evidence for a plain stream error', () => {
+    const payload = { message: 'The request cannot be processed', providerErrorCategory: 'context_length' }
+    expect(isContextOverflowError(payload)).toBe(false)
+    expect(isContextOverflowError({ ...payload, error: { code: 'context_length_exceeded' } })).toBe(true)
   })
 })

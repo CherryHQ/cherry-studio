@@ -1,4 +1,4 @@
-export { defaultFilterFn, defaultSortFn } from './defaultStrategies'
+export { calculateMatchScore, defaultFilterFn, defaultSortFn } from './defaultStrategies'
 export {
   firstQuickPanelSelectableIndex,
   initialQuickPanelFocusIndex,
@@ -28,4 +28,4 @@ export type {
   QuickPanelSortFn,
   QuickPanelTriggerInfo
 } from './types'
-export { useOptionalQuickPanel, useQuickPanel } from './useQuickPanel'
+export { useOptionalQuickPanelSession, useQuickPanel, useQuickPanelSession } from './useQuickPanel'

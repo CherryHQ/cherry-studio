@@ -13,21 +13,27 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ExportableMessage } from '@renderer/types/messageExport'
-import { getErrorMessage } from '@renderer/utils/error'
 import { purifyMarkdownImages } from '@renderer/utils/markdownLight'
 import { getNamingTextContent } from '@renderer/utils/message/find'
 import { readDefaultModel, readQuickModel } from '@renderer/utils/model'
 import { normalizeGeneratedNoteName, removeSpecialCharactersForTopicName } from '@renderer/utils/naming'
-import { containsSupportedVariables, replacePromptVariables } from '@renderer/utils/prompt'
+import { replacePromptVariables } from '@renderer/utils/prompt'
+import { containsSupportedVariables } from '@shared/ai/promptVariables'
 import type { Model } from '@shared/data/types/model'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('aiGeneration')
+const SUMMARY_MESSAGE_TEXT_LIMIT = 2000
 
+/**
+ * Names a conversation from its last messages. `error` is a localized message for an app-side
+ * failure, or the original thrown error so callers can classify and localize it.
+ */
 export async function fetchMessagesSummary({
   messages
 }: {
   messages: ExportableMessage[]
-}): Promise<{ text: string | null; error?: string }> {
+}): Promise<{ text: string | null; error?: unknown }> {
   let prompt = (await preferenceService.get('topic.naming_prompt')) || i18n.t('prompts.title')
   const model = await readQuickModel()
   if (!model) {
@@ -46,9 +52,10 @@ export async function fetchMessagesSummary({
       .filter((p) => !p.mediaType?.startsWith('image/'))
       .map((p) => p.filename)
       .filter((name): name is string => Boolean(name))
+    const text = purifyMarkdownImages(getNamingTextContent(message))
     return {
       role: message.role,
-      mainText: purifyMarkdownImages(getNamingTextContent(message)),
+      mainText: text.slice(0, clampSurrogateBoundary(text, SUMMARY_MESSAGE_TEXT_LIMIT)),
       files: fileList.length > 0 ? fileList : undefined
     }
   })
@@ -57,6 +64,7 @@ export async function fetchMessagesSummary({
   try {
     const { text } = await ipcApi.request('ai.text.generate', {
       uniqueModelId: model.id,
+      utilityTask: true,
       reasoningEffort: 'none',
       system: prompt,
       prompt: conversation
@@ -65,7 +73,7 @@ export async function fetchMessagesSummary({
     const result = removeSpecialCharactersForTopicName(text)
     return result ? { text: result } : { text: null, error: i18n.t('error.no_response') }
   } catch (error: unknown) {
-    return { text: null, error: getErrorMessage(error) }
+    return { text: null, error }
   }
 }
 
@@ -93,6 +101,7 @@ export async function fetchNoteSummary({
   try {
     const { text } = await ipcApi.request('ai.text.generate', {
       uniqueModelId: model.id,
+      utilityTask: true,
       reasoningEffort: 'none',
       system: prompt,
       prompt: purifiedContent
@@ -108,15 +117,22 @@ export async function fetchGenerate({
   content,
   model,
   throwOnError = false,
-  signal
+  signal,
+  onTextDelta,
+  utilityTask
 }: {
   prompt: string
   content: string
   model?: Model
   throwOnError?: boolean
   signal?: AbortSignal
+  /** Marks a utility task (prompt helpers), not a conversation turn. */
+  utilityTask?: boolean
+  /** Streams the reply: each text delta as it arrives; the returned text is still the whole reply. */
+  onTextDelta?: (delta: string) => void
 }): Promise<string> {
   let stopAbortRelay: (() => void) | undefined
+  let stopDeltas: (() => void) | undefined
 
   try {
     signal?.throwIfAborted()
@@ -130,7 +146,13 @@ export async function fetchGenerate({
 
     // Cancellation is main-side: relay the abort to `ai.text.abort` and let the
     // in-flight `ai.text.generate` reject on its own.
-    const requestId = signal ? crypto.randomUUID() : undefined
+    const requestId = signal || onTextDelta ? crypto.randomUUID() : undefined
+    if (onTextDelta && requestId) {
+      // Subscribed before the request, so the first delta cannot arrive unheard.
+      stopDeltas = ipcApi.on('ai.text.delta', (event) => {
+        if (event.requestId === requestId) onTextDelta(event.delta)
+      })
+    }
     if (signal && requestId) {
       const relayAbort = () => void ipcApi.request('ai.text.abort', { requestId }).catch(() => undefined)
       signal.addEventListener('abort', relayAbort, { once: true })
@@ -139,7 +161,9 @@ export async function fetchGenerate({
 
     const { text } = await ipcApi.request('ai.text.generate', {
       ...(requestId ? { requestId } : {}),
+      ...(onTextDelta ? { streamDeltas: true } : {}),
       uniqueModelId: resolvedModel.id,
+      ...(utilityTask ? { utilityTask: true } : {}),
       reasoningEffort: 'none',
       system: prompt,
       prompt: content
@@ -153,5 +177,6 @@ export async function fetchGenerate({
     return ''
   } finally {
     stopAbortRelay?.()
+    stopDeltas?.()
   }
 }

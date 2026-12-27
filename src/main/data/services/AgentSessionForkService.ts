@@ -1,24 +1,33 @@
-import { and, eq, inArray, sql } from 'drizzle-orm'
-import { alias, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
+import { and, eq, inArray, ne, or } from 'drizzle-orm'
 
 import { application } from '@application'
+import type { PluginEntityWriteIntent } from '@cherrystudio/plugin-sdk/server'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import {
-  agentSessionContextTable,
-  type AgentSessionCheckpoints,
-  type AgentSessionContextRow
-} from '@data/db/schemas/agentSessionContext'
-import { type AgentSessionMessageRow, agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentSessionContextTable, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import type { DbOrTx } from '@data/db/types'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import { agentSessionContextService } from './AgentSessionContextService'
 import { agentSessionMessageService } from './AgentSessionMessageService'
-import { agentSessionPathIds, ensureAgentSessionRootTx } from './agentSessionMessageTree'
+import { agentSessionPathIds } from './agentSessionMessageTree'
+import type { AgentSessionMessageRecord } from './agentSessionMessageTree'
+import type { RunHistoryBoundary } from './agentSessionRunHistory'
 import { agentSessionService } from './AgentSessionService'
+import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
+import { pluginStorageService } from './PluginStorageService'
+
+export interface ProvisionedForkEnvironment {
+  pluginId: string
+  provisionerId: string
+  path: string
+  name: string
+  provisionerStateJson: string
+  entityWrites?: readonly PluginEntityWriteIntent[]
+}
 
 export class AgentSessionForkSourceError extends Error {
   constructor(readonly reason: 'source_missing' | 'source_changed') {
@@ -27,27 +36,37 @@ export class AgentSessionForkSourceError extends Error {
   }
 }
 
+/** A task run's fork: a background session of the task that works in the source's workspace, not a copy. */
+export type AgentSessionTaskRunForkTarget = { taskId: string; name: string }
+
 export class AgentSessionForkService {
   readBindingsTx(tx: DbOrTx, sessionId: string, messageId: string) {
+    const pathIds = agentSessionPathIds(sessionId, messageId)
+    const msgContextIds = tx
+      .select({ id: agentSessionMessageTable.contextId })
+      .from(agentSessionMessageTable)
+      .where(and(eq(agentSessionMessageTable.sessionId, sessionId), inArray(agentSessionMessageTable.id, pathIds)))
+      .groupBy(agentSessionMessageTable.contextId)
+    const branchContextId = agentSessionContextService.resolveBranchContextTx(tx, sessionId, messageId).branchContext
+      ?.row.id
     return tx
       .select({
         id: agentSessionContextTable.id,
-        backendId: agentSessionContextTable.backendId,
-        locator: agentRuntimeBackendTable.locator,
+        runtimeKind: agentSessionContextTable.runtimeKind,
+        durableStoreId: agentSessionContextTable.durableStoreId,
+        localProviderId: agentSessionContextTable.localProviderId,
+        runtimeMeta: agentSessionContextTable.runtimeMeta,
         nativeThreadId: agentSessionContextTable.nativeThreadId,
-        anchorMessageId: agentSessionContextTable.anchorMessageId,
-        forkMapping: sql<
-          AgentSessionCheckpoints['fork'] | null
-        >`json_quote(json_extract(${agentSessionContextTable.checkpointMapping}, '$.fork'))`.mapWith(
-          (value: string): AgentSessionCheckpoints['fork'] | null => JSON.parse(value)
-        )
+        status: agentSessionContextTable.status
       })
       .from(agentSessionContextTable)
-      .innerJoin(agentRuntimeBackendTable, eq(agentRuntimeBackendTable.id, agentSessionContextTable.backendId))
       .where(
         and(
           eq(agentSessionContextTable.sessionId, sessionId),
-          inArray(agentSessionContextTable.anchorMessageId, agentSessionPathIds(sessionId, messageId))
+          ne(agentSessionContextTable.status, 'reclaimable'),
+          branchContextId
+            ? or(inArray(agentSessionContextTable.id, msgContextIds), eq(agentSessionContextTable.id, branchContextId))
+            : inArray(agentSessionContextTable.id, msgContextIds)
         )
       )
       .orderBy(agentSessionContextTable.id)
@@ -56,33 +75,27 @@ export class AgentSessionForkService {
 
   readHistoryBoundaries(sessionId: string, messageIds: readonly string[]) {
     if (!messageIds.length) return []
-    const parent = alias(agentSessionMessageTable, 'parent')
-    const anchor = (data: AnySQLiteColumn) =>
-      sql<unknown>`json_quote(json_extract(${data}, '$.runtimeAnchor'))`.mapWith((value: string): unknown =>
-        JSON.parse(value)
-      )
-    return application
-      .get('DbService')
-      .getDb()
-      .select({
-        id: agentSessionMessageTable.id,
-        role: agentSessionMessageTable.role,
-        status: agentSessionMessageTable.status,
-        delivery: agentSessionMessageTable.delivery,
-        anchor: anchor(agentSessionMessageTable.data),
-        parent: { id: parent.id, role: parent.role, status: parent.status, anchor: anchor(parent.data) }
-      })
-      .from(agentSessionMessageTable)
-      .leftJoin(parent, and(eq(parent.sessionId, sessionId), eq(parent.id, agentSessionMessageTable.parentId)))
-      .where(and(eq(agentSessionMessageTable.sessionId, sessionId), inArray(agentSessionMessageTable.id, messageIds)))
-      .all()
+    const db = application.get('DbService').getDb()
+    return agentSessionMessageService.readHistoryBoundariesTx(db, sessionId, messageIds)
+  }
+
+  /** The newest placed row on the session's active branch that `accept` takes. */
+  findLatestHistoryBoundary(sessionId: string, accept: (boundary: RunHistoryBoundary) => boolean) {
+    const db = application.get('DbService').getDb()
+    return agentSessionMessageService.readRunHistoryTx(db, sessionId).findLatest(accept)
   }
 
   private readTx(tx: DbOrTx, sourceSessionId: string, messageId: string, excludedIds: readonly string[]) {
     const source = tx
-      .select({ session: agentSessionTable, workspace: agentWorkspaceTable, agent: agentTable })
+      .select({
+        session: agentSessionTable,
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable,
+        agent: agentTable
+      })
       .from(agentSessionTable)
       .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, agentSessionTable.workspaceId))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(agentWorkspaceEnvironmentTable.id, agentSessionTable.environmentId))
       .innerJoin(agentTable, eq(agentTable.id, agentSessionTable.agentId))
       .where(eq(agentSessionTable.id, sourceSessionId))
       .get()
@@ -116,14 +129,20 @@ export class AgentSessionForkService {
     tx: DbOrTx,
     input: {
       targetSessionId: string
+      targetEnvironment?: ProvisionedForkEnvironment | { id: string; path: string } | null
       createdAt: number
       source: ReturnType<AgentSessionForkService['read']>
       excludedIds: readonly string[]
       messageId: string
-      messages: AgentSessionMessageRow[]
+      messages: AgentSessionMessageRecord[]
       contexts: Array<
-        Pick<AgentSessionContextRow, 'backendId' | 'anchorMessageId'> & { id?: string; nativeThreadId: string }
+        Pick<AgentSessionContextRow, 'runtimeKind' | 'durableStoreId' | 'localProviderId' | 'runtimeMeta'> & {
+          id?: string
+          nativeThreadId: string
+        }
       >
+      checkpoints?: ReadonlyArray<{ contextId: string; messageId: string; checkpoint: unknown }>
+      taskRun?: AgentSessionTaskRunForkTarget
     }
   ): void {
     const { source } = input
@@ -134,23 +153,107 @@ export class AgentSessionForkService {
       current.agent.id !== source.agent.id ||
       current.workspace.id !== source.workspace.id ||
       current.workspace.path !== source.workspace.path ||
+      current.environment?.id !== source.environment?.id ||
+      current.environment?.path !== source.environment?.path ||
+      current.environment?.releasedAt !== source.environment?.releasedAt ||
       current.session.model !== source.session.model ||
+      JSON.stringify(current.session.localModel ?? null) !== JSON.stringify(source.session.localModel ?? null) ||
       JSON.stringify(current.messages) !== JSON.stringify(source.messages) ||
       JSON.stringify(current.contexts) !== JSON.stringify(source.contexts)
     )
       throw new AgentSessionForkSourceError('source_changed')
-    // Allocate the suffix in the publishing transaction so concurrent forks cannot claim the same name.
+    const { taskRun } = input
+    const target = input.targetEnvironment === undefined ? source.environment : input.targetEnvironment
+    const environment = !target
+      ? null
+      : 'id' in target
+        ? agentWorkspaceEnvironmentService.assertBindableTx(tx, target.id, source.workspace.id, 'fork session')
+        : agentWorkspaceEnvironmentService.createTx(tx, { ...target, workspaceId: source.workspace.id })
+    if (target && environment?.path !== target.path) throw new AgentSessionForkSourceError('source_changed')
+    agentSessionService.createTx(
+      tx,
+      input.targetSessionId,
+      {
+        agentId: source.agent.id,
+        name: taskRun?.name ?? this.forkNameTx(tx, current.agent.id, current.session.name),
+        description: source.session.description,
+        model: (source.session.model ?? undefined) as UniqueModelId | undefined,
+        workspace: taskRun
+          ? { type: 'shared', workspaceId: source.workspace.id }
+          : source.workspace.type === 'system'
+            ? { type: 'system' }
+            : { type: 'user', workspaceId: source.workspace.id }
+      },
+      taskRun ? 'background' : 'conversation',
+      input.createdAt,
+      taskRun?.taskId ?? null,
+      source.session.localModel ?? null,
+      environment?.id ?? null
+    )
+    if (environment && target && 'entityWrites' in target && target.entityWrites?.length) {
+      pluginStorageService.applyEntityWriteIntentsTx(
+        tx,
+        {
+          'created-session': input.targetSessionId,
+          'created-workspace': source.workspace.id,
+          'created-environment': environment.id
+        },
+        target.entityWrites.map((intent) => ({ pluginId: target.pluginId, intent }))
+      )
+    }
+    agentSessionMessageService.insertForkMessagesTx(
+      tx,
+      input.targetSessionId,
+      input.messages.map((row) => ({ ...row, contextId: null }))
+    )
+    for (const binding of input.contexts) {
+      const context = agentSessionContextService.reserveBranchTx(tx, {
+        id: binding.id,
+        sessionId: input.targetSessionId,
+        runtimeKind: binding.runtimeKind,
+        durableStoreId: binding.durableStoreId,
+        localProviderId: binding.localProviderId,
+        runtimeMeta: binding.runtimeMeta,
+        nativeThreadId: binding.nativeThreadId,
+        status: 'active'
+      })
+      agentSessionContextService.activateContextTx(tx, context.id, binding.nativeThreadId, { supersedeSession: false })
+    }
+    const targetContextIds = new Set(input.contexts.map((binding) => binding.id))
+    const messageIdsByContext = new Map<string, string[]>()
+    for (const row of input.messages) {
+      if (row.contextId && targetContextIds.has(row.contextId)) {
+        const ids = messageIdsByContext.get(row.contextId)
+        if (ids) ids.push(row.id)
+        else messageIdsByContext.set(row.contextId, [row.id])
+      }
+    }
+    for (const [contextId, messageIds] of messageIdsByContext) {
+      for (let i = 0; i < messageIds.length; i += 500) {
+        tx.update(agentSessionMessageTable)
+          .set({ contextId })
+          .where(inArray(agentSessionMessageTable.id, messageIds.slice(i, i + 500)))
+          .run()
+      }
+    }
+    for (const entry of input.checkpoints ?? []) {
+      agentSessionContextService.saveCheckpointTx(tx, entry.contextId, entry.messageId, entry.checkpoint)
+    }
+  }
+
+  /** Allocate the suffix in the publishing transaction so concurrent forks cannot claim the same name. */
+  private forkNameTx(tx: DbOrTx, agentId: string, sessionName: string): string {
     const names = new Set(
       tx
         .select({ name: agentSessionTable.name })
         .from(agentSessionTable)
-        .where(eq(agentSessionTable.agentId, current.agent.id))
+        .where(eq(agentSessionTable.agentId, agentId))
         .all()
         .map((row) => row.name)
     )
     const suffixPattern = /^(.*?)(\s*)\((\d+)\)$/s
-    const suffix = current.session.name.match(suffixPattern)
-    const baseName = suffix ? suffix[1] : current.session.name
+    const suffix = sessionName.match(suffixPattern)
+    const baseName = suffix ? suffix[1] : sessionName
     const separator = suffix ? suffix[2] : ' '
     let number = 1n
     for (const name of names) {
@@ -160,32 +263,7 @@ export class AgentSessionForkService {
         if (next > number) number = next
       }
     }
-    agentSessionService.createTx(
-      tx,
-      input.targetSessionId,
-      {
-        agentId: source.agent.id,
-        name: `${baseName}${separator}(${number})`,
-        description: source.session.description,
-        model: (source.session.model ?? undefined) as UniqueModelId | undefined,
-        workspace:
-          source.workspace.type === 'system' ? { type: 'system' } : { type: 'user', workspaceId: source.workspace.id }
-      },
-      'conversation',
-      input.createdAt
-    )
-    agentSessionMessageService.insertForkMessagesTx(tx, input.targetSessionId, input.messages)
-    for (const binding of input.contexts) {
-      const anchor = binding.anchorMessageId ?? ensureAgentSessionRootTx(tx, input.targetSessionId)
-      const context = agentSessionContextService.reserveBranchTx(tx, {
-        id: binding.id,
-        sessionId: input.targetSessionId,
-        backendId: binding.backendId,
-        nativeThreadId: binding.nativeThreadId,
-        anchorMessageId: anchor
-      })
-      agentSessionContextService.confirmBranchTx(tx, context.id, input.targetSessionId, anchor, binding.nativeThreadId)
-    }
+    return `${baseName}${separator}(${number})`
   }
 }
 

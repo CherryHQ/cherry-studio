@@ -153,6 +153,25 @@ export class MockMainCacheService {
     return true
   })
 
+  public deleteSharedByPrefix = vi.fn((prefix: string, options?: { broadcast?: boolean }): number => {
+    let deleted = 0
+    for (const key of [...mockSharedCache.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      mockSharedCache.delete(key)
+      deleted += 1
+      if (options?.broadcast !== false) {
+        mockBroadcastCalls.push({
+          message: {
+            type: 'shared',
+            key,
+            value: undefined
+          }
+        })
+      }
+    }
+    return deleted
+  })
+
   // ============ Persist Cache Methods ============
   // Faithful to the real main persist tier: getPersist returns the stored
   // override else the schema default (never undefined), setPersist installs an

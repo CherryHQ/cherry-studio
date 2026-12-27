@@ -24,14 +24,6 @@ export function loadMermaidRuntime() {
   return runtime
 }
 
-const SCOPED_CSS = [
-  '[filter*="drop-shadow"] { filter: none; }',
-  // Merman 0.9.2 centres labels with `alignment-baseline`, which Chromium ignores on <text>; Mermaid.js
-  // also sets `dominant-baseline`, which is what centres them. Drop once Merman emits it.
-  'text[alignment-baseline="central"] { dominant-baseline: central; }',
-  'text[alignment-baseline="middle"] { dominant-baseline: middle; }'
-].join('\n')
-
 /**
  * Merman's `interactive` profile caps layout work low enough to reject a 200-node flowchart. Render off the
  * main thread and let the host stop a worker that overruns its deadline instead of refusing those diagrams.
@@ -48,23 +40,53 @@ export interface RenderMermaidOptions {
 export async function renderMermaidSvg(source: string, { theme, diagramId }: RenderMermaidOptions): Promise<string> {
   const fontSet = typeof document === 'undefined' ? (self as unknown as { fonts: FontFaceSet }).fonts : document.fonts
   const [{ merman, measure }] = await Promise.all([loadMermaidRuntime(), ensureFontFaces(theme.fontFaces, fontSet)])
+  const { roles, seriesPalette } = theme
+  const seriesColors = Object.fromEntries(
+    seriesPalette.flatMap((color, index) => [
+      [`cScale${index}`, color],
+      [`pie${index + 1}`, color]
+    ])
+  )
   try {
-    return merman.renderSvgWithTextMeasurer(source, measure, {
-      presentation: {
-        theme: {
-          appearance: theme.appearance,
-          font_family: theme.fontFamily,
-          font_size: theme.fontSize,
-          roles: theme.roles,
-          series_palette: theme.seriesPalette
+    const svg = merman.renderSvgWithTextMeasurer(source, measure, {
+      site_config: {
+        theme: 'base',
+        fontFamily: theme.fontFamily,
+        themeVariables: {
+          darkMode: theme.appearance === 'dark',
+          fontSize: theme.fontSize,
+          dropShadow: 'none',
+          background: roles.canvas,
+          primaryColor: roles.surface,
+          primaryTextColor: roles.text,
+          primaryBorderColor: roles.border,
+          mainBkg: roles.surface,
+          nodeTextColor: roles.text,
+          nodeBorder: roles.border,
+          secondaryColor: roles['surface-alt'],
+          secondaryTextColor: roles['subtle-text'],
+          textColor: roles.text,
+          lineColor: roles.line,
+          edgeLabelBackground: roles['edge-label-background'],
+          clusterBkg: roles['cluster-background'],
+          clusterBorder: roles['cluster-border'],
+          noteBkgColor: roles['note-background'],
+          noteBorderColor: roles['note-border'],
+          noteTextColor: roles.text,
+          actorBkg: roles['surface-alt'],
+          actorTextColor: roles.text,
+          actorBorder: roles.border,
+          signalColor: roles.line,
+          signalTextColor: roles.text,
+          ...seriesColors,
+          xyChart: { plotColorPalette: seriesPalette.join(',') }
         }
       },
-      // The design system keeps static content flat: drop shadows come from a theme variable for most
-      // families and from SVG filter references for sequence actors, so turn off both.
-      site_config: { themeVariables: { dropShadow: 'none' } },
-      svg: { diagram_id: diagramId, root_background_color: 'transparent', scoped_css: SCOPED_CSS },
+      svg: { diagram_id: diagramId, root_background_color: 'transparent' },
       resources: { profile: 'interactive', limits: { max_layout_work_units: LAYOUT_WORK_LIMIT } }
     })
+    // Sequence actors can still reference a named drop-shadow filter.
+    return svg.replace(/ filter="url\(#[^")]*drop-shadow[^")]*\)"/g, '')
   } catch (error) {
     throw toError(error)
   }
