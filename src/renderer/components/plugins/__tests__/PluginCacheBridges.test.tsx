@@ -103,12 +103,21 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
 
     expect(screen.getByTestId('selected').textContent).toBe('pr-1')
     expect(screen.getByTestId('filter').textContent).toBe('open')
-    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'selected'))).toEqual({ value: 'pr-1' })
-    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'filter'))).toEqual({ value: 'open' })
+    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'selected'))).toEqual({
+      value: 'pr-1',
+      cacheEpoch: 0
+    })
+    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'filter'))).toEqual({
+      value: 'open',
+      cacheEpoch: 0
+    })
 
     // Window-local unmount must NOT clear cross-window shared cache.
     view.unmount()
-    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'selected'))).toEqual({ value: 'pr-1' })
+    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'selected'))).toEqual({
+      value: 'pr-1',
+      cacheEpoch: 0
+    })
     clearPluginUiSharedCache(pluginId, { broadcast: false })
   })
 
@@ -162,7 +171,10 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
 
     act(() => registry.disablePlugin(pluginId))
     act(() => postClearSetter('after-disable'))
-    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'state'))).toEqual({ value: 'after-clear' })
+    expect(cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'state'))).toEqual({
+      value: 'after-clear',
+      cacheEpoch: 1
+    })
     clearPluginUiSharedCache(pluginId, { broadcast: false })
   })
 
@@ -811,6 +823,57 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
       expect(clearedScopes).toEqual(['cache', 'data'])
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it('removes legacy unsuffixed single-bucket storage before meta write under quota and rejects blocked storage without faking epoch advance', () => {
+    installHostApiMocks()
+    const pluginId = 'fixture.persist-single-bucket-and-blocked'
+    const singleBucketKey = pluginUiPersistCacheStorageKey(pluginId)
+    window.localStorage.setItem(singleBucketKey, JSON.stringify({ draft: 'stale-single-bucket' }))
+
+    // Simulate quota failure on every setItem (so meta cannot fit), while removeItem still works.
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError')
+    })
+    try {
+      clearPluginUiPersistCache(pluginId, {
+        broadcast: false,
+        clearToken: { bootId: 'boot-sb', cacheEpoch: 1 }
+      })
+      // Single-bucket entry was removed even though meta write failed -> cannot resurrect on restart.
+      expect(window.localStorage.getItem(singleBucketKey)).toBeNull()
+    } finally {
+      setItemSpy.mockRestore()
+    }
+
+    resetPluginUiPersistCacheForTests()
+    expect(readPluginUiPersistCacheValue(pluginId, 'draft')).toBeUndefined()
+
+    // Simulate blocked storage (SecurityError on accessing window.localStorage).
+    const blockedPlugin = 'fixture.persist-security-error'
+    setPluginUiPersistCacheValue(blockedPlugin, 'k', 'before-block')
+    expect(readPluginUiPersistCacheEpoch(blockedPlugin)).toBe(0)
+
+    const originalDesc = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Storage blocked', 'SecurityError')
+      }
+    })
+    try {
+      clearPluginUiPersistCache(blockedPlugin, {
+        broadcast: false,
+        clearToken: { bootId: 'boot-sec', cacheEpoch: 1 }
+      })
+      // In-memory entries are cleared best-effort, but epoch MUST NOT falsely advance when storage is blocked.
+      expect(readPluginUiPersistCacheValue(blockedPlugin, 'k')).toBeUndefined()
+      expect(readPluginUiPersistCacheEpoch(blockedPlugin)).toBe(0)
+    } finally {
+      if (originalDesc) {
+        Object.defineProperty(window, 'localStorage', originalDesc)
+      }
     }
   })
 })

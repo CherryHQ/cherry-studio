@@ -31,6 +31,7 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { PluginManagerService } from '@main/features/plugins'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import { pluginUiSharedCacheEntryKey } from '@shared/data/cache/pluginCacheKey'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginRegistryService } from '../PluginRegistryService'
@@ -1565,5 +1566,40 @@ describe('PluginRegistryService', () => {
       })
     )
     purgeSpy.mockRestore()
+  })
+
+  it('registers a Main CacheService write validator that rejects stale or unversioned plugin shared-cache commits', async () => {
+    const pluginId = 'fixture.shared-fence'
+    let registeredValidator: ((key: string, value: unknown) => boolean) | undefined
+    const priorImpl = vi.mocked(application.get).getMockImplementation()
+    vi.mocked(application.get).mockImplementation((name: any) => {
+      if (name === 'CacheService') {
+        return {
+          setSharedWriteValidator: (fn?: (key: string, value: unknown) => boolean) => {
+            registeredValidator = fn
+          }
+        } as any
+      }
+      return priorImpl?.(name)
+    })
+    try {
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup() {}
+        })
+      )
+      service.clearPluginCache(pluginId)
+      expect(registeredValidator).toBeTypeOf('function')
+      const key = pluginUiSharedCacheEntryKey(pluginId, 'tab')
+      // Unversioned write or pre-clear cacheEpoch (0 < 1) MUST be dropped at Main.
+      expect(registeredValidator!(key, { value: 'stale' })).toBe(false)
+      expect(registeredValidator!(key, { value: 'stale', cacheEpoch: 0 })).toBe(false)
+      // Current epoch (1 >= 1) and non-plugin keys MUST be accepted.
+      expect(registeredValidator!(key, { value: 'fresh', cacheEpoch: 1 })).toBe(true)
+      expect(registeredValidator!('ui.other_key', 'any')).toBe(true)
+    } finally {
+      if (priorImpl) vi.mocked(application.get).mockImplementation(priorImpl)
+    }
   })
 })

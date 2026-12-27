@@ -113,7 +113,8 @@ function createPluginSharedCacheBridge(registry: UiPluginRegistry): PluginUiHost
             )
           }
         }
-        cacheService.setShared(entryKey, { value: resolved })
+        // Carry authoritative cacheEpoch so Main's CacheService drops stale writes arriving during async clears.
+        cacheService.setShared(entryKey, { value: resolved, cacheEpoch: capturedBarrier.cacheEpoch })
       },
       [capturedBarrier, entryKey, initialValue, pluginId]
     )
@@ -219,7 +220,15 @@ export function CherryPluginUiHostProvider({
     }
   }, [queryManager])
 
-  const swrConfigValue = useMemo(() => ({ provider: () => queryManager.cache }), [queryManager])
+  // Disable SWR's native focus/reconnect scans over historical plugin keys; useHostPluginQuery owns those policies.
+  const swrConfigValue = useMemo(
+    () => ({
+      provider: () => queryManager.cache,
+      initFocus: () => () => {},
+      initReconnect: () => () => {}
+    }),
+    [queryManager]
+  )
 
   const bridge = useMemo<PluginUiHostBridge>(() => {
     const usePersistCache = createPluginPersistCacheBridge(registry)

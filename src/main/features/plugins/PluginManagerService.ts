@@ -511,7 +511,12 @@ export class PluginManagerService extends BaseService {
   listPlugins(): PluginDescriptorSummary[] {
     const builtins = availableBuiltins().map(builtinSummary)
     const installed = pluginInstallationService.listAll().map((row) => this.installedSummary(row))
-    return [...builtins, ...installed].map((summary) => ({ ...summary, revision: this.catalogRevision }))
+    const registry = application.get('PluginRegistryService')
+    return [...builtins, ...installed].map((summary) => ({
+      ...summary,
+      cacheEpoch: summary.cacheEpoch ?? registry.getPluginCacheEpoch(summary.id),
+      revision: this.catalogRevision
+    }))
   }
 
   /** External packages supply only static data in the Cherry extension of the canonical manifest. */
@@ -1956,7 +1961,8 @@ export class PluginManagerService extends BaseService {
   }
 
   private broadcastStateChanged(summary: PluginDescriptorSummary): PluginDescriptorSummary {
-    const update = { ...summary, revision: ++this.catalogRevision }
+    const cacheEpoch = summary.cacheEpoch ?? application.get('PluginRegistryService').getPluginCacheEpoch(summary.id)
+    const update = { ...summary, cacheEpoch, revision: ++this.catalogRevision }
     application.get('IpcApiService').broadcast('plugin.state_changed', update)
     return update
   }

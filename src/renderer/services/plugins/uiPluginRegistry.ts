@@ -191,6 +191,13 @@ export class UiPluginRegistry {
     return 'full'
   }
 
+  syncCacheEpoch(id: string, incomingEpoch: number): void {
+    const prev = this.cacheEpochs.get(id) ?? 0
+    if (incomingEpoch <= prev) return
+    this.cacheEpochs.set(id, incomingEpoch)
+    this.emitBarrier(id)
+  }
+
   advanceCacheEpoch(id: string, incomingEpoch?: number): number {
     const prev = this.cacheEpochs.get(id) ?? 0
     const next = Math.max(prev + 1, incomingEpoch ?? 0)
@@ -309,10 +316,21 @@ export class UiPluginRegistry {
       installState,
       revision,
       generation,
+      cacheEpoch,
       runtimeState
-    }: { id: string; installState: string; revision?: number; generation?: number; runtimeState?: string },
+    }: {
+      id: string
+      installState: string
+      revision?: number
+      generation?: number
+      cacheEpoch?: number
+      runtimeState?: string
+    },
     initial = false
   ) {
+    if (cacheEpoch !== undefined) {
+      this.syncCacheEpoch(id, cacheEpoch)
+    }
     const previous = this.revisions.get(id)
     if (previous && (revision === undefined ? initial : revision <= previous.revision)) return
     const current = { revision: revision ?? -1 }

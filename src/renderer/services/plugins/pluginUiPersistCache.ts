@@ -92,12 +92,17 @@ function parseEntrySuffix(suffix: string): { readonly epoch: number; readonly en
   return null
 }
 
-function getStorage(): Storage | null {
+function getStorageWithStatus(): { readonly storage: Storage | null; readonly blocked: boolean } {
+  if (typeof window === 'undefined') return { storage: null, blocked: false }
   try {
-    return window.localStorage
+    return { storage: window.localStorage ?? null, blocked: false }
   } catch {
-    return null
+    return { storage: null, blocked: true }
   }
+}
+
+function getStorage(): Storage | null {
+  return getStorageWithStatus().storage
 }
 
 function readPlainRecord(value: unknown): Record<string, unknown> {
@@ -162,9 +167,16 @@ function savePluginMeta(
   storageKey: string,
   metaKey: string,
   meta: PluginPersistMeta,
-  evictUpToEpoch?: number
+  evictUpToEpoch?: number,
+  storageBlocked = false
 ): boolean {
-  if (!storage) return true
+  if (!storage) {
+    if (storageBlocked) {
+      logger.warn('Failed to persist plugin UI persist cache metadata: storage access is blocked')
+      return false
+    }
+    return true
+  }
   const encoded = JSON.stringify(meta)
   try {
     storage.setItem(metaKey, encoded)
@@ -790,7 +802,7 @@ export function setPluginUiPersistCacheValue(
 }
 
 export function clearPluginUiPersistCache(pluginId: string, options?: ClearPluginUiPersistCacheOptions): void {
-  const storage = getStorage()
+  const { storage, blocked } = getStorageWithStatus()
   const storageKey = pluginUiPersistCacheStorageKey(pluginId)
   const metaKey = pluginUiPersistCacheMetaStorageKey(pluginId)
   const currentMeta = readPluginMeta(storage, metaKey)
@@ -823,11 +835,18 @@ export function clearPluginUiPersistCache(pluginId: string, options?: ClearPlugi
     ...(nextCacheEpoch !== undefined ? { c: nextCacheEpoch } : {})
   }
 
-  // Synchronously flush legacy bucket removal BEFORE writing meta so legacy-only plugins under full storage
-  // both shrink cs_cache_persist immediately (preventing resurrection on crash) and free bytes for meta.
+  // Directly shrink legacy cs_cache_persist and remove any legacy unsuffixed single-bucket entry
+  // BEFORE writing meta so neither legacy format can resurrect under quota exhaustion and bytes are freed for meta.
   retireLegacyPluginBucket(pluginId, { syncFlush: true })
+  if (storage) {
+    try {
+      storage.removeItem(storageKey)
+    } catch {
+      // Ignore blocked storage; savePluginMeta below will log and return false.
+    }
+  }
 
-  const metaSaved = savePluginMeta(storage, storageKey, metaKey, nextMeta, prevEpoch)
+  const metaSaved = savePluginMeta(storage, storageKey, metaKey, nextMeta, prevEpoch, blocked)
   const effectiveEpoch = metaSaved ? nextEpoch : prevEpoch
   const state = states.get(pluginId)
   if (state) {

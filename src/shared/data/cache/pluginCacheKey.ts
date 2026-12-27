@@ -13,8 +13,24 @@ export function encodePluginCacheSegment(value: string): string {
   return encoded
 }
 
+export function decodePluginCacheSegment(segment: string): string | null {
+  if (segment === '_') return ''
+  if (segment.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(segment)) return null
+  const bytes = new Uint8Array(segment.length / 2)
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(segment.slice(i * 2, i * 2 + 2), 16)
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+const PLUGIN_UI_SHARED_CACHE_ROOT_PREFIX = 'plugin.ui_shared_cache.'
+
 export function pluginUiSharedCachePrefix(pluginId: string): `plugin.ui_shared_cache.${string}.` {
-  return `plugin.ui_shared_cache.${encodePluginCacheSegment(pluginId)}.`
+  return `${PLUGIN_UI_SHARED_CACHE_ROOT_PREFIX}${encodePluginCacheSegment(pluginId)}.`
 }
 
 export function pluginUiSharedCacheEntryKey(
@@ -22,4 +38,12 @@ export function pluginUiSharedCacheEntryKey(
   key: string
 ): `plugin.ui_shared_cache.${string}.${string}` {
   return `${pluginUiSharedCachePrefix(pluginId)}${encodePluginCacheSegment(key)}`
+}
+
+export function parsePluginIdFromUiSharedCacheKey(key: string): string | null {
+  if (!key.startsWith(PLUGIN_UI_SHARED_CACHE_ROOT_PREFIX)) return null
+  const rest = key.slice(PLUGIN_UI_SHARED_CACHE_ROOT_PREFIX.length)
+  const dot = rest.indexOf('.')
+  if (dot <= 0) return null
+  return decodePluginCacheSegment(rest.slice(0, dot))
 }

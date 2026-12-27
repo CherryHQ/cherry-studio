@@ -13,6 +13,10 @@ import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsCo
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { ipcApi } from '@renderer/ipc'
+import {
+  readPluginUiPersistCacheValue,
+  setPluginUiPersistCacheValue
+} from '@renderer/services/plugins/pluginUiPersistCache'
 import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
   attachPluginI18nBridge,
@@ -418,6 +422,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       'fixture.other': { draft: 'keep' }
     })
 
+    const pendingClear = Promise.withResolvers<{ readonly bootId: string; readonly cacheEpoch: number }>()
     vi.mocked(ipcApi.request).mockImplementation(async (route: any) => {
       if (route === 'plugin.list' || route === 'plugin.catalog') {
         return [
@@ -436,7 +441,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         ]
       }
       if (route === 'plugin.clear_cache') {
-        return { bootId: 'boot-settings-e2e', cacheEpoch: 1 }
+        return pendingClear.promise
       }
       return undefined
     })
@@ -458,13 +463,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       await user.click(clearItem)
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_cache', { pluginId: 'fixture.meta' })
-      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
-      expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
-        'fixture.other': { draft: 'keep' }
-      })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(0)
 
-      // Duplicate broadcast of the SAME (bootId, cacheEpoch) arriving via CherryPluginUiHostProvider
-      // MUST NOT advance the renderer barrier a second time.
+      // 1. Deliver token-bearing broadcast FIRST while Settings request is still pending -> MUST apply clear.
       act(() => {
         for (const listener of listeners.get('plugin.storage_cleared') ?? []) {
           listener({
@@ -476,6 +477,21 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         }
       })
       expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
+      expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+        'fixture.other': { draft: 'keep' }
+      })
+
+      // 2. Write a fresh value between broadcast delivery and Settings IPC resolution.
+      setPluginUiPersistCacheValue('fixture.meta', 'postClearKey', 'keep-fresh')
+      expect(readPluginUiPersistCacheValue('fixture.meta', 'postClearKey')).toBe('keep-fresh')
+
+      // 3. Resolve Settings IPC with the SAME (bootId, cacheEpoch) -> MUST deduplicate (barrier stays 1, fresh write survives).
+      await act(async () => {
+        pendingClear.resolve({ bootId: 'boot-settings-e2e', cacheEpoch: 1 })
+        await Promise.resolve()
+      })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
+      expect(readPluginUiPersistCacheValue('fixture.meta', 'postClearKey')).toBe('keep-fresh')
 
       unmount()
 

@@ -42,7 +42,7 @@ import { loggerService } from '@logger'
 import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
-import { pluginUiSharedCachePrefix } from '@shared/data/cache/pluginCacheKey'
+import { parsePluginIdFromUiSharedCacheKey, pluginUiSharedCachePrefix } from '@shared/data/cache/pluginCacheKey'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
@@ -124,8 +124,39 @@ export class PluginRegistryService extends BaseService {
     path.join(application.getPath('feature.plugins.cache', pluginId), PLUGIN_PERSIST_CACHE_FILE)
   )
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
+  private readonly sharedCacheWriteValidator = (key: string, value: unknown): boolean => {
+    const pluginId = parsePluginIdFromUiSharedCacheKey(key)
+    if (!pluginId || value === undefined) return true
+    if (typeof value !== 'object' || value === null || !('cacheEpoch' in value)) return false
+    const incomingEpoch = (value as { readonly cacheEpoch?: unknown }).cacheEpoch
+    if (typeof incomingEpoch !== 'number' || !Number.isInteger(incomingEpoch)) return false
+    return incomingEpoch >= this.getPluginCacheEpoch(pluginId)
+  }
+
+  private ensureSharedCacheWriteFence(): void {
+    try {
+      const cacheService = application.get('CacheService') as
+        | { setSharedWriteValidator?: (validator?: (key: string, value: unknown) => boolean) => void }
+        | undefined
+      cacheService?.setSharedWriteValidator?.(this.sharedCacheWriteValidator)
+    } catch {
+      // CacheService may not be registered in minimal unit test containers.
+    }
+  }
+
+  protected override onInit(): void {
+    this.ensureSharedCacheWriteFence()
+  }
 
   protected async onDestroy(): Promise<void> {
+    try {
+      const cacheService = application.get('CacheService') as
+        | { setSharedWriteValidator?: (validator?: (key: string, value: unknown) => boolean) => void }
+        | undefined
+      cacheService?.setSharedWriteValidator?.(undefined)
+    } catch {
+      // Ignore missing CacheService in minimal test containers.
+    }
     this._onDidActivate.dispose()
     this.hostApiDispatcher.dispose()
     for (const call of this.activeCalls.values()) call.abort()
@@ -258,6 +289,7 @@ export class PluginRegistryService extends BaseService {
 
   /** Clears disposable memory/persisted/shared caches and advances the out-of-band cacheEpoch barrier. */
   clearPluginCacheStorage(pluginId: string): number {
+    this.ensureSharedCacheWriteFence()
     this.plugins.get(pluginId)?.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
     this.clearSharedPluginCache(pluginId)

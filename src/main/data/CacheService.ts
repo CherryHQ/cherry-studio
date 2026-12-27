@@ -814,6 +814,13 @@ export class CacheService extends BaseService {
     }
   }
 
+  private sharedWriteValidator?: (key: string, value: unknown) => boolean
+
+  /** Registers an optional Main-side guard that can reject stale renderer shared-cache sync writes. */
+  setSharedWriteValidator(validator?: (key: string, value: unknown) => boolean): void {
+    this.sharedWriteValidator = validator
+  }
+
   // ============ IPC Handlers for Cache Synchronization ============
 
   /**
@@ -841,6 +848,9 @@ export class CacheService extends BaseService {
 
       // Update Main's sharedCache when receiving shared type sync
       if (message.type === 'shared') {
+        if (this.sharedWriteValidator && !this.sharedWriteValidator(message.key, message.value)) {
+          return
+        }
         // Capture pre-change value (TTL-aware) so subscribers see a consistent oldValue.
         // This path bypasses setShared/deleteShared and must notify independently.
         const oldValue = this.peekShared(message.key)
