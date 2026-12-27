@@ -78,6 +78,11 @@ export const validRegistry = {
       }
     }
   },
+  minicpm: {
+    runtime: 'remote',
+    isSupported: () => true,
+    capabilities: {}
+  },
   mistral: {
     runtime: 'remote',
     isSupported: () => true,
