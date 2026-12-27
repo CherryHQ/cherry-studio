@@ -689,6 +689,66 @@ describe('skillRemoteSource', () => {
     expect(skillInstallArchive.safeRemoveDirectory).toHaveBeenCalledWith(workDir)
   })
 
+  async function useRealSkillParser() {
+    const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+    vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+    vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+    vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+  }
+
+  it.each([false, true])(
+    'installs a skills.sh skill by name under .agent-skills (root skill: %s)',
+    async (withRootSkill) => {
+      const { workDir } = await setupRealGitFetch((blob, mktree) => {
+        const doc = blob('---\nname: demo\ndescription: Example skill\n---\n# Example\n')
+        const skill = mktree([`100644 blob ${doc}\tSKILL.md`])
+        const hidden = mktree([`040000 tree ${skill}\tfolder-name`])
+        const entries = [`040000 tree ${hidden}\t.agent-skills`]
+        if (withRootSkill) entries.push(`100644 blob ${blob('---\nname: suite\n---\n')}\tSKILL.md`)
+        return mktree(entries)
+      })
+      await useRealSkillParser()
+
+      const fetched = await runFetch('skills.sh:owner/repo/demo')
+      expect(fetched.skillDir).toBe(
+        path.join(await fs.promises.realpath(path.join(workDir, 'content')), '.agent-skills', 'folder-name')
+      )
+      await expect(fs.promises.readFile(path.join(fetched.skillDir, 'SKILL.md'), 'utf8')).resolves.toContain(
+        'name: demo'
+      )
+    }
+  )
+
+  it('chooses the visible skills.sh descriptor without advertising .agent-skills to Claude plugins', async () => {
+    await setupRealGitFetch((blob, mktree) => {
+      function skill(folder: string, description: string) {
+        const doc = blob(`---\nname: demo\ndescription: ${description}\n---\n# Example\n`)
+        const dir = mktree([`100644 blob ${doc}\tSKILL.md`])
+        return mktree([`040000 tree ${dir}\t${folder}`])
+      }
+      return mktree([
+        `040000 tree ${skill('one', 'Hidden skill')}\t.agent-skills`,
+        `040000 tree ${skill('two', 'Visible skill')}\tskills`
+      ])
+    })
+    await useRealSkillParser()
+    const checkout = new SkillRepositoryCheckout()
+    const source = 'skills.sh:owner/repo/demo'
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([
+      { name: 'demo', description: 'Visible skill', installSource: source }
+    ])
+    await expect(checkout.scan('owner/repo', 'claude-plugins.dev')).resolves.toEqual([
+      { name: 'demo', description: 'Visible skill', installSource: 'claude-plugins:owner/repo/skills/two' }
+    ])
+    const installed: string[] = []
+    const failures = await checkout.install([source], async ({ skillDir }) => {
+      installed.push(await fs.promises.readFile(path.join(skillDir, 'SKILL.md'), 'utf8'))
+    })
+    expect(failures).toEqual([])
+    expect(installed).toEqual([expect.stringContaining('description: Visible skill')])
+    await checkout.clear()
+  })
+
   it('fetches a skills.sh skill found by name in a nested directory', async () => {
     const { workDir } = await setupGithubInstall({
       tree: ['plugins/pack/skills/demo/SKILL.md', 'plugins/pack/skills/demo/notes.md', 'skills/demo-extra/SKILL.md']
