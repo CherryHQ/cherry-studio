@@ -923,6 +923,13 @@ function resolveNotionReferences(markdown: string): string {
     if (!urls.has(identifier)) urls.set(identifier, url)
   })
 
+  const tableNodes = new WeakSet<object>()
+  visit(tree, 'tableCell', (cell) => {
+    visit(cell, (node) => {
+      tableNodes.add(node)
+    })
+  })
+
   let result = ''
   let cursor = 0
   visit(tree, (node) => {
@@ -942,15 +949,44 @@ function resolveNotionReferences(markdown: string): string {
       node.type === 'linkReference'
         ? { type: 'link', url, children: node.children }
         : { type: 'image', url, alt: node.alt }
-    result += markdown.slice(cursor, start) + processor.stringify({ type: 'root', children: [inline] }).trimEnd()
+    // Serialize in the original table context so escaped pipes remain inside the cell.
+    const container = tableNodes.has(node) ? { type: 'tableCell' as const } : { type: 'root' as const }
+    result += markdown.slice(cursor, start) + processor.stringify({ ...container, children: [inline] }).trimEnd()
     cursor = end
   })
   return result + markdown.slice(cursor)
 }
 
+function isNotionImageUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return /^https?:$/.test(parsed.protocol) && /[^/]\.(png|jpg|jpeg|gif|tif|tiff|bmp|svg|heic)$/.test(parsed.pathname)
+}
+
+function restoreInvalidNotionImages(blocks: any[]): any[] {
+  return blocks.map((block) => {
+    if (block?.type === 'image' && block.image.type === 'external') {
+      const url = block.image.external.url
+      if (!isNotionImageUrl(url)) {
+        return {
+          object: 'block',
+          type: 'paragraph',
+          paragraph: { rich_text: [{ type: 'text', text: { content: url } }] }
+        }
+      }
+    }
+    const payload = block?.[block.type]
+    return Array.isArray(payload?.children)
+      ? { ...block, [block.type]: { ...payload, children: restoreInvalidNotionImages(payload.children) } }
+      : block
+  })
+}
+
 const convertMarkdownToNotionBlocks = async (markdown: string): Promise<any[]> => {
   const { markdownToBlocks } = await loadNotionDependencies()
-  return rewriteAlertQuotesToCallouts(markdownToBlocks(resolveNotionReferences(markdown)), markdown)
+  // Martian's strict validation calls Node URL/path APIs unavailable in the renderer.
+  const blocks = markdownToBlocks(resolveNotionReferences(markdown), { strictImageUrls: false })
+  return rewriteAlertQuotesToCallouts(restoreInvalidNotionImages(blocks), markdown)
 }
 
 const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<any[]> => {

@@ -27,7 +27,10 @@ const notionMocks = vi.hoisted(() => ({
     helper: 0
   },
   createPage: vi.fn(),
-  markdownToBlocks: vi.fn((markdown: string): unknown[] => [{ markdown }, { markdown: `${markdown}\n` }]),
+  markdownToBlocks: vi.fn((markdown: string, _options?: Parameters<typeof Martian.markdownToBlocks>[1]): unknown[] => [
+    { markdown },
+    { markdown: `${markdown}\n` }
+  ]),
   appendBlocks: vi.fn()
 }))
 
@@ -570,6 +573,32 @@ describe('ExportService', () => {
       expect(image.image.external.url).toBe('https://example.org/chart.png')
     })
 
+    it('preserves GFM table columns and rich text when a reference label contains escaped pipes', async () => {
+      const markdown =
+        '| [A\\|B][docs] | Status |\n| --- | --- |\n| **[C\\|D][docs]** | Ready |\n\n[docs]: https://example.org/guide'
+      const [block] = await exportWithMartian(markdown)
+      expect(block.type).toBe('table')
+      expect(block.table.table_width).toBe(2)
+      const [header, body] = block.table.children.map((row) => row.table_row.cells)
+      expect(header[0][0].text).toMatchObject({ content: 'A|B', link: { url: 'https://example.org/guide' } })
+      expect(header[1][0].text.content).toBe('Status')
+      expect(body[0][0]).toMatchObject({
+        annotations: { bold: true },
+        text: { content: 'C|D', link: { url: 'https://example.org/guide' } }
+      })
+      expect(body[1][0].text.content).toBe('Ready')
+    })
+
+    it('keeps unsupported image destinations as text while exporting valid reference images', async () => {
+      const markdown =
+        '![Chart][chart]\n\n![Document][document]\n\n> ![Relative](chart.png)\n\n' +
+        '[chart]: https://example.org/chart.png?width=100\n[document]: https://example.org/document.pdf'
+      const [image, unsupported, quote] = await exportWithMartian(markdown)
+      expect(image.image.external.url).toBe('https://example.org/chart.png?width=100')
+      expect(unsupported.paragraph.rich_text[0].text.content).toBe('https://example.org/document.pdf')
+      expect(quote.quote.children[0].paragraph.rich_text[0].text.content).toBe('chart.png')
+    })
+
     it('retains both source links when Notion receives standardized citations', async () => {
       const markdown =
         'Regions [^1][^2].\n[^1]: [North](https://example.org/north)\n\n[^2]: [South](https://example.org/south)'
@@ -629,8 +658,8 @@ describe('ExportService', () => {
         // Reasoning conversion also runs per message without waiting for any body;
         // waitFor covers its async hop through loadNotionDependencies on a cold cache.
         await vi.waitFor(() => {
-          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-one')
-          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-two')
+          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-one', { strictImageUrls: false })
+          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-two', { strictImageUrls: false })
         })
 
         releaseGates.forEach((release) => release())
