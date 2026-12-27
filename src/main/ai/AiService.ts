@@ -2401,7 +2401,9 @@ export class AiService extends BaseService {
     if (hasImageTransport(direct, wireModelId)) return direct
     // A provider that configured its own image-generation endpoint keeps that host (same guard as the
     // qwencloud preset builder in provider/config.ts).
-    const explicitImageEndpoint = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl
+    const explicitImageEndpoint =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl ||
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.baseUrl
     if (provider.presetProviderId == null && !explicitImageEndpoint) {
       const endpoint = providerRegistryService.getImageGenerationSupport(provider.id, wireModelId)?.modes?.[mode]
         ?.vendorTransport?.endpoint
