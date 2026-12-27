@@ -497,6 +497,11 @@ before the next provider request. The later boundary transfers the captured attr
 unknown receipt retains the binding without resending. A successor with native lookup checks the
 original context and input ID. Connection generations fence stale callbacks.
 
+A paused user message records a withdrawn input. Delete can release its context binding
+in the same transaction if the message has no native receipt, placement, local handling,
+delivery or reply. A paused assistant reply alone never unlocks an input. An unknown
+submission outcome keeps its binding until the runtime resolves it.
+
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
 Agent compaction uses a `data-compaction-anchor` part. In-turn compaction owns a position in its reply;
