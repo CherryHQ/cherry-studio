@@ -9,12 +9,22 @@ import * as z from 'zod'
 
 // === OpenAI-compatible (also used by OpenRouter, PPIO, etc.) ===
 
+// /models catalogs disagree: some send string arrays, others { input, output }.
+const OpenAIModelModalitiesSchema = z.union([
+  z.array(z.string()),
+  z.looseObject({
+    input: z.array(z.string()).optional(),
+    output: z.array(z.string()).optional()
+  })
+])
+
 const OpenAIModelSchema = z.looseObject({
   id: z.string(),
   name: z.string().optional(),
   object: z.string().optional().default('model'),
   created: z.number().optional(),
-  owned_by: z.string().optional()
+  owned_by: z.string().optional(),
+  modalities: OpenAIModelModalitiesSchema.optional().catch(undefined)
 })
 
 const OpenAIModelItemSchema = z.unknown().transform((model) => {

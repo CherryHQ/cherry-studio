@@ -105,7 +105,12 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
+import {
+  resolveEffectiveEndpoint,
+  resolveEmbeddingEndpoint,
+  resolveImageEndpoint,
+  resolveWireModelId
+} from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -1724,7 +1729,10 @@ export class AiService extends BaseService {
       )
     }
 
-    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
+    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(
+      request,
+      request.inputImages?.length ? 'image-edit' : 'image-generate'
+    )
     const imageDownloadSettings =
       sdkConfig.providerId === 'openai-compatible'
         ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
@@ -2280,10 +2288,12 @@ export class AiService extends BaseService {
           // with the caller's key, no job row, no result download.
           const vendorTransport = imageSupport?.modes?.[probeMode]?.vendorTransport
           probe = (async () => {
+            const resolvedEndpoint = resolveImageEndpoint(provider, model, editOnly ? 'edit' : 'generate')
             const { config } = await resolveProviderAiSdkConfig(provider, model, {
-              apiKeyOverride: request.apiKeyOverride
+              apiKeyOverride: request.apiKeyOverride,
+              resolvedEndpoint
             })
-            const wireModelId = resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
+            const wireModelId = resolveWireModelId(model, resolvedEndpoint.endpointType)
             const transport = resolveImageTransport(config.providerId, wireModelId, config.providerSettings)
             if (!transport) {
               throw new Error(`Image health check: no transport for '${config.providerId}' (model '${wireModelId}')`)
@@ -2360,13 +2370,21 @@ export class AiService extends BaseService {
   // ── Shared agent parameter resolution ──
 
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
-  private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {
+  private async resolveTransportFor(
+    request: AsInProcess<AiRequest>,
+    modality?: 'embedding' | 'image-generate' | 'image-edit'
+  ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    const resolveEndpoint = modality === 'embedding' ? resolveEmbeddingEndpoint : resolveEffectiveEndpoint
+    const resolvedEndpoint =
+      modality === 'embedding'
+        ? resolveEmbeddingEndpoint(provider, model)
+        : modality === 'image-generate' || modality === 'image-edit'
+          ? resolveImageEndpoint(provider, model, modality === 'image-edit' ? 'edit' : 'generate')
+          : resolveEffectiveEndpoint(provider, model)
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
       model,
-      resolveEndpoint(provider, model),
+      resolvedEndpoint,
       request.apiKeyOverride
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })

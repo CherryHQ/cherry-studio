@@ -26,6 +26,7 @@ describe('getBaseUrl', () => {
     })
     expect(getBaseUrl(provider)).toBe('https://relay.example/anthropic')
     expect(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)).toBe('https://relay.example/openai')
+    expect(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)).toBe('https://relay.example/openai')
     const imageOverride = {
       ...provider,
       endpointConfigs: {

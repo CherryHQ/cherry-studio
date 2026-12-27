@@ -1069,6 +1069,106 @@ function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
   return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
 }
 
+const GENERATION_ONLY_MODALITIES = new Set(['image', 'video'])
+
+function normalizeModalityList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const modalities = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+  return modalities.length ? modalities : undefined
+}
+
+function declaredCatalogModalities(model: OpenAIModelResponseItem): string[] | undefined {
+  const { modalities } = model
+  // Array tags such as ["image"] / ["video"] mark generation-only catalog rows.
+  // AxonHub-style catalogs declare the same fact as { input, output }.
+  return Array.isArray(modalities)
+    ? normalizeModalityList(modalities)
+    : modalities && typeof modalities === 'object'
+      ? normalizeModalityList(modalities.output)
+      : undefined
+}
+
+function isGenerationOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  return declaredCatalogModalities(model)?.every((item) => GENERATION_ONLY_MODALITIES.has(item)) ?? false
+}
+
+function endpointBaseUrl(provider: Provider, endpoint: EndpointType): string {
+  return provider.endpointConfigs?.[endpoint]?.baseUrl?.trim() ?? ''
+}
+
+/**
+ * Chat-host fallback used when an image URL override is left blank.
+ * This matches `getBaseUrl` through the default chat endpoint and the shared
+ * chat fallback order, and stops before the last-resort scan that could pick an
+ * unrelated image-edit host.
+ */
+function defaultChatBaseUrl(provider: Provider): string {
+  const preferred = provider.defaultChatEndpoint
+  if (preferred) {
+    const host = endpointBaseUrl(provider, preferred)
+    if (host) return host
+  }
+  for (const candidate of [
+    ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    ENDPOINT_TYPE.OPENAI_RESPONSES,
+    ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+    ENDPOINT_TYPE.OLLAMA_CHAT
+  ] as const) {
+    const host = endpointBaseUrl(provider, candidate)
+    if (host) return host
+  }
+  return ''
+}
+
+/** Generation host: explicit image URL, otherwise the documented chat Base URL. */
+function imageGenerationHost(provider: Provider): string {
+  return endpointBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) || defaultChatBaseUrl(provider)
+}
+
+/** Endpoints this provider can actually call for a generation-only catalog row. */
+function routableGenerationEndpoints(provider: Provider, model: OpenAIModelResponseItem): EndpointType[] {
+  const declared = declaredCatalogModalities(model) ?? []
+  const endpoints: EndpointType[] = []
+  if (declared.includes('image') && imageGenerationHost(provider)) {
+    // Generation stays first so prompt-only painting requests keep the chat or
+    // generation host. An edit URL is a separate route and never stands in for it.
+    endpoints.push(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
+    if (endpointBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)) {
+      endpoints.push(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
+    }
+  }
+  if (declared.includes('video') && endpointBaseUrl(provider, ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)) {
+    endpoints.push(ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)
+  }
+  return endpoints
+}
+
+function generationModelFields(model: OpenAIModelResponseItem, endpointTypes: EndpointType[]): Partial<Model> {
+  const declared = declaredCatalogModalities(model) ?? []
+  const capabilities: Model['capabilities'] = []
+  const outputModalities: NonNullable<Model['outputModalities']> = []
+  if (declared.includes('image')) {
+    capabilities.push(MODEL_CAPABILITY.IMAGE_GENERATION)
+    outputModalities.push(MODALITY.IMAGE)
+  }
+  if (declared.includes('video')) {
+    capabilities.push(MODEL_CAPABILITY.VIDEO_GENERATION)
+    outputModalities.push(MODALITY.VIDEO)
+  }
+  return {
+    capabilities,
+    endpointTypes,
+    inputModalities: [MODALITY.TEXT],
+    outputModalities,
+    supportsChat: false,
+    supportsStreaming: false
+  }
+}
+
 function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseItem[]) {
   const supported: OpenAIModelResponseItem[] = []
   const excluded = new Set<string>()
@@ -1094,10 +1194,29 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  const { supported, excluded } = partitionOpenAIModels(
-    provider,
-    dedup(response.data, (m) => m.id)
-  )
+  const supported: OpenAIModelResponseItem[] = []
+  const excluded = new Set<string>()
+  const generationFields = new Map<string, Partial<Model>>()
+  for (const entry of dedup(response.data, (m) => m.id)) {
+    const id = entry.id.trim()
+    if (!isSupportedOpenRouterChatModel(provider, entry.id) || isDecisionOnlyOpenAIModel(entry)) {
+      excluded.add(id)
+      continue
+    }
+    // Image rows stay in discovery when generation can use an explicit image URL
+    // or the documented chat Base URL fallback. They are classified as non-chat
+    // so painting can use them without putting them in the chat picker. Video
+    // rows stay out unless a video endpoint is configured.
+    if (isGenerationOnlyOpenAIModel(entry)) {
+      const endpointTypes = routableGenerationEndpoints(provider, entry)
+      if (!endpointTypes.length) {
+        excluded.add(id)
+        continue
+      }
+      generationFields.set(id, generationModelFields(entry, endpointTypes))
+    }
+    supported.push(entry)
+  }
   const isOpenRouterPreset = matchesPreset(provider, SystemProviderIds.openrouter)
   return listing(
     supported.map((m) => {
@@ -1106,7 +1225,8 @@ async function listOpenAICompatibleModels(
         name: m.name || m.id,
         ownedBy: m.owned_by,
         ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
-        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {})
+        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {}),
+        ...generationFields.get(m.id.trim())
       })
     }),
     excluded
