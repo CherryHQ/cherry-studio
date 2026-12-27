@@ -40,11 +40,15 @@ export function isCherryInAllowedHost(host: string): boolean {
 /**
  * The host OAuth/balance/console calls must use for this provider: the stored
  * primary endpoint's hostname when it is an allowlisted CherryIN host,
- * otherwise the default. Matching is by hostname (not full origin) because
- * the settings dropdown replaces only the hostname of the stored endpoint —
- * a leftover port (e.g. `https://open.cherryin.ai:8443/v1` after switching
- * from a custom gateway) must still resolve to the selected official host
- * the dropdown displays, returned in its canonical (port-less) form.
+ * otherwise the default. Matching is by hostname (not full origin) and accepts
+ * either `http:` or `https:` because the settings dropdown replaces only the
+ * hostname of the stored endpoint — a leftover port
+ * (e.g. `https://open.cherryin.ai:8443/v1` after switching from a custom
+ * gateway) or an `http://` scheme carried over from a custom gateway
+ * (`http://open.cherryin.ai/v1`) must still resolve to the selected official
+ * host the dropdown displays. The matched host is returned in its canonical
+ * form (HTTPS, port-less), so a plain-HTTP stored endpoint is upgraded to the
+ * official HTTPS host rather than silently resolving to the default.
  * Custom (e.g. enterprise) endpoint hosts are not OAuth servers, so they
  * fall back instead of being rejected downstream.
  */
@@ -53,7 +57,7 @@ export function getCherryInApiHost(provider: Provider | undefined | null): strin
   if (primaryBaseUrl) {
     try {
       const url = new URL(primaryBaseUrl)
-      if (url.protocol === 'https:') {
+      if (url.protocol === 'https:' || url.protocol === 'http:') {
         const allowedIndex = CHERRYIN_ALLOWED_HOSTNAMES.indexOf(url.hostname)
         if (allowedIndex >= 0) return CHERRYIN_ALLOWED_HOSTS[allowedIndex]
       }

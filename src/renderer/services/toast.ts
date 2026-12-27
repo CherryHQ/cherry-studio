@@ -70,7 +70,13 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     : undefined
   // CherryIN's registry billing URL is pinned to .ai; follow the selected
   // host so quota recovery opens the same console as the OAuth card/top-up.
-  const billing = getCherryInTopupWebsite(provider) ?? provider?.websites?.billing
+  // Only a loaded provider record carries its selected endpoint: an
+  // identity-only stub (provider lookup failed, only id/name known) must not
+  // have a billing destination constructed from the default host — fall
+  // through to the configure action instead.
+  const billing =
+    (provider && 'endpointConfigs' in provider ? getCherryInTopupWebsite(provider) : undefined) ??
+    provider?.websites?.billing
   const actions = {
     configure,
     billing: billing ? () => openExternalWebsite(billing) : configure,

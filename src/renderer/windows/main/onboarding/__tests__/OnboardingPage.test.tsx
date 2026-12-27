@@ -43,7 +43,12 @@ const i18nMock = vi.hoisted(() => ({
   language: 'en-US',
   resolvedLanguage: 'en-US'
 }))
-const cherryInProviderMockState = vi.hoisted(() => ({ isLoading: false, provider: undefined as unknown }))
+const cherryInProviderRefetchMock = vi.hoisted(() => vi.fn())
+const cherryInProviderMockState = vi.hoisted(() => ({
+  isLoading: false,
+  provider: undefined as unknown,
+  error: undefined as unknown
+}))
 const enabledProvidersMock: Array<{ id: string; isEnabled: boolean }> = []
 const enabledModelsMock: Array<{ id: string; providerId: string; isEnabled: boolean; capabilities: string[] }> = []
 const selectedModelsMock: {
@@ -107,6 +112,8 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProvider: () => ({
     provider: cherryInProviderMockState.provider,
     isLoading: cherryInProviderMockState.isLoading,
+    error: cherryInProviderMockState.error,
+    refetch: cherryInProviderRefetchMock,
     addApiKey: addApiKeyMock,
     updateProvider: updateProviderMock
   }),
@@ -172,6 +179,8 @@ describe('OnboardingPage', () => {
     vi.clearAllMocks()
     cherryInProviderMockState.isLoading = false
     cherryInProviderMockState.provider = undefined
+    cherryInProviderMockState.error = undefined
+    cherryInProviderRefetchMock.mockReset()
     cloudMocks.appEdition = 'global'
     cloudMocks.statusListener = undefined
     cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
@@ -253,6 +262,35 @@ describe('OnboardingPage', () => {
     expect(oauthWithCherryInMock).toHaveBeenCalledWith(expect.any(Function), {
       oauthServer: 'https://open.cherryin.ai',
       apiHost: 'https://open.cherryin.ai'
+    })
+  })
+
+  it('keeps CherryIN login disabled and offers a retry when the initial provider read fails (#29888)', async () => {
+    // A failed initial GET (e.g. timeout) leaves isLoading false with no
+    // provider data; treating that as a successful empty configuration would
+    // silently authorize against the .net default for a user saved on .ai.
+    cherryInProviderMockState.error = new Error('provider read timed out')
+    render(<OnboardingPage />)
+
+    const loginButton = await screen.findByRole('button', { name: 'onboarding.welcome.login_cherryin' })
+    expect(loginButton).toBeDisabled()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(cherryInProviderRefetchMock).toHaveBeenCalledTimes(1)
+    expect(oauthWithCherryInMock).not.toHaveBeenCalled()
+  })
+
+  it('uses the CherryIN default host after a successful empty provider read (#29888)', async () => {
+    cherryInProviderMockState.provider = { id: 'cherryin', endpointConfigs: {} }
+    render(<OnboardingPage />)
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'onboarding.welcome.login_cherryin' }))
+
+    expect(oauthWithCherryInMock).toHaveBeenCalledWith(expect.any(Function), {
+      oauthServer: 'https://open.cherryin.net',
+      apiHost: 'https://open.cherryin.net'
     })
   })
 

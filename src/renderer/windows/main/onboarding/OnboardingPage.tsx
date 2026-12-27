@@ -72,11 +72,18 @@ export default function OnboardingPage() {
     provider: cherryInProvider,
     addApiKey,
     updateProvider,
-    isLoading: isCherryInProviderLoading
+    isLoading: isCherryInProviderLoading,
+    error: cherryInProviderError,
+    refetch: refetchCherryInProvider
   } = useProvider('cherryin')
   // Until the saved provider loads, getCherryInApiHost can only return the
   // default host; a login started in that window would capture it and ignore
-  // a previously saved selection (e.g. .ai).
+  // a previously saved selection (e.g. .ai). A failed initial read is just as
+  // unresolved as a pending one (SWR does not auto-retry), so it must block
+  // authorization too and offer a retry instead of silently using the
+  // default. A successful read with no stored endpoints still resolves to
+  // the default host legitimately.
+  const isCherryInProviderUnresolved = isCherryInProviderLoading || (!!cherryInProviderError && !cherryInProvider)
   const cherryInApiHost = getCherryInApiHost(cherryInProvider)
   const { syncProviderModels } = useProviderModelSync('cherryin')
   const { providers: enabledProviders, isLoading: isProvidersLoading } = useProviders({ enabled: true })
@@ -341,7 +348,7 @@ export default function OnboardingPage() {
 
   const startLogin = async () => {
     if (busy || waitingForCandidate) return
-    if (!shouldUseCherryAccountLogin && isCherryInProviderLoading) return
+    if (!shouldUseCherryAccountLogin && isCherryInProviderUnresolved) return
     setStartingLogin(true)
     try {
       if (!(await prepareLogin())) return
@@ -426,13 +433,24 @@ export default function OnboardingPage() {
                         disabled={
                           busy ||
                           (shouldUseCherryAccountLogin && cloudStatus?.phase === 'signed-in') ||
-                          (!shouldUseCherryAccountLogin && isCherryInProviderLoading)
+                          (!shouldUseCherryAccountLogin && isCherryInProviderUnresolved)
                         }
                         onClick={() => void startLogin()}>
                         {!advancing && !isPrimaryLoginPending && <LogIn size={16} />}
                         {primaryLoginLabel}
                       </Button>
                     )}
+                    {!shouldUseCherryAccountLogin && cherryInProviderError && !cherryInProvider ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        className="h-11 w-full rounded-xl"
+                        disabled={busy || isCherryInProviderLoading}
+                        onClick={() => void refetchCherryInProvider()}>
+                        {t('common.retry')}
+                      </Button>
+                    ) : null}
                     {!shouldUseCherryAccountLogin && showCherryInKeySetup ? (
                       <div className="flex flex-col items-center gap-2 text-center">
                         <p className="text-sm text-muted-foreground">

@@ -14,10 +14,12 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
 vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
+vi.mock('@renderer/services/website', () => ({ openExternalWebsite: vi.fn() }))
 
 vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18next')).createInstance() }))
 
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openExternalWebsite } from '@renderer/services/website'
 
 import { toast } from '../toast'
 
@@ -54,6 +56,40 @@ required service tier.`
       title: enUS['error.diagnosis.quota'],
       action: { label: enUS['toast.error.configure'], onClick: expect.any(Function) }
     })
+  })
+
+  // #29888: a quota toast for an identity-only CherryIN stub (provider lookup
+  // failed, only id/name known) must not invent a default-host billing URL —
+  // it keeps the configure fallback. A loaded record follows its selected host.
+  it('does not construct a CherryIN billing URL from provider identity alone', async () => {
+    vi.mocked(openSettingsTab).mockClear()
+    vi.mocked(openExternalWebsite).mockClear()
+
+    const stubKey = toast.errorFromException(
+      { name: 'Error', message: 'insufficient_quota', statusCode: 429 },
+      { provider: { id: 'cherryin', name: 'CherryIN' } }
+    )
+    const stub = toast.getToastQueue().toasts.find((item) => item.key === stubKey)!
+    expect(stub.action?.label).toBe(enUS['toast.error.configure'])
+    await stub.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=cherryin')
+    expect(openExternalWebsite).not.toHaveBeenCalled()
+
+    const loadedKey = toast.errorFromException(
+      { name: 'Error', message: 'insufficient_quota', statusCode: 429 },
+      {
+        provider: {
+          id: 'cherryin',
+          presetProviderId: 'cherryin',
+          name: 'CherryIN',
+          endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://open.cherryin.ai/v1' } }
+        }
+      }
+    )
+    const loaded = toast.getToastQueue().toasts.find((item) => item.key === loadedKey)!
+    expect(loaded.action?.label).toBe(enUS['toast.error.billing'])
+    await loaded.action!.onClick()
+    expect(openExternalWebsite).toHaveBeenCalledWith('https://open.cherryin.ai/console/topup')
   })
 
   it('shows a Cherry AI plan quota rejection in the plan wording without provider settings', () => {

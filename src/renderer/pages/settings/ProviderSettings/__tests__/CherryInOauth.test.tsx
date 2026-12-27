@@ -175,6 +175,54 @@ describe('CherryInOauth', () => {
     expect(screen.queryByText('$111.00')).not.toBeInTheDocument()
   })
 
+  it('hides the previous host balance and profile while the new host fetch is pending (#29888)', async () => {
+    const providerFor = (baseUrl?: string) => ({
+      provider: {
+        id: 'cherryin',
+        name: 'CherryIN',
+        apiKeys: [{ id: 'oauth-1', label: 'OAuth', isEnabled: true }],
+        isEnabled: true,
+        ...(baseUrl ? { endpointConfigs: { 'openai-chat-completions': { baseUrl } } } : {})
+      },
+      updateProvider: vi.fn(),
+      addApiKey: vi.fn(),
+      deleteApiKey: vi.fn()
+    })
+
+    let resolveNewHost!: (value: typeof DEFAULT_BALANCE) => void
+    let balanceCalls = 0
+    ipcApiRequestMock.mockImplementation((route: string) => {
+      if (route === 'cherryin.get_balance') {
+        balanceCalls += 1
+        if (balanceCalls === 1) return Promise.resolve(DEFAULT_BALANCE)
+        return new Promise<typeof DEFAULT_BALANCE>((resolve) => {
+          resolveNewHost = resolve
+        })
+      }
+      if (route === 'oauth.has_token') return Promise.resolve(true)
+      return Promise.resolve(undefined)
+    })
+
+    useProviderMock.mockReturnValue(providerFor())
+    const { rerender } = render(<CherryInOauth providerId="cherryin" />)
+    expect(await screen.findByText('$128.50')).toBeInTheDocument()
+    expect(screen.getByText('Siin')).toBeInTheDocument()
+
+    // Switch to a slow host B: A's balance/profile must disappear instead of
+    // lingering next to B's top-up/attribution while B loads.
+    useProviderMock.mockReturnValue(providerFor('https://open.cherryin.ai'))
+    rerender(<CherryInOauth providerId="cherryin" />)
+    await waitFor(() => expect(balanceCalls).toBe(2))
+    expect(screen.queryByText('$128.50')).not.toBeInTheDocument()
+    expect(screen.queryByText('Siin')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveNewHost({ ...DEFAULT_BALANCE, balance: 222 })
+    })
+    expect(await screen.findByText('$222.00')).toBeInTheDocument()
+    expect(screen.getByText('Siin')).toBeInTheDocument()
+  })
+
   it('does not let a reauthorization started on the previous host overwrite the new host balance (#29888)', async () => {
     const providerFor = (baseUrl?: string) => ({
       provider: {
@@ -196,11 +244,17 @@ describe('CherryInOauth', () => {
           resolveLogin = resolve
         })
     )
+    // B's pre-login fetch returns 222; a fetch issued after login completes
+    // returns 333, so the assertions below can tell a real post-login refresh
+    // apart from the balance that was already on screen before login finished.
+    let aiBalanceCalls = 0
     ipcApiRequestMock.mockImplementation((route: string, input?: { apiHost?: string }) => {
       if (route === 'cherryin.get_balance') {
-        return Promise.resolve(
-          input?.apiHost === 'https://open.cherryin.ai' ? { ...DEFAULT_BALANCE, balance: 222 } : DEFAULT_BALANCE
-        )
+        if (input?.apiHost === 'https://open.cherryin.ai') {
+          aiBalanceCalls += 1
+          return Promise.resolve({ ...DEFAULT_BALANCE, balance: aiBalanceCalls === 1 ? 222 : 333 })
+        }
+        return Promise.resolve(DEFAULT_BALANCE)
       }
       if (route === 'oauth.has_token') return Promise.resolve(true)
       return Promise.resolve(undefined)
@@ -217,6 +271,9 @@ describe('CherryInOauth', () => {
     useProviderMock.mockReturnValue(providerFor('https://open.cherryin.ai'))
     rerender(<CherryInOauth providerId="cherryin" />)
     expect(await screen.findByText('$222.00')).toBeInTheDocument()
+    const balanceCallsBeforeLoginCompleted = ipcApiRequestMock.mock.calls.filter(
+      ([route]) => route === 'cherryin.get_balance'
+    ).length
 
     // Completing the original authorization must refresh the NEW host, not
     // replay the captured fetch for the old one.
@@ -224,15 +281,17 @@ describe('CherryInOauth', () => {
       resolveLogin('')
     })
 
-    await waitFor(() => {
-      const hosts = ipcApiRequestMock.mock.calls
-        .filter(([route]) => route === 'cherryin.get_balance')
-        .map(([, input]) => input.apiHost)
-      expect(hosts[hosts.length - 1]).toBe('https://open.cherryin.ai')
-      expect(hosts.slice(hosts.indexOf('https://open.cherryin.ai'))).not.toContain('https://open.cherryin.net')
-    })
-    expect(screen.getByText('$222.00')).toBeInTheDocument()
+    // The post-login refresh actually happened (a new .ai call after login
+    // completed) and its distinct balance replaced the pre-login one.
+    expect(await screen.findByText('$333.00')).toBeInTheDocument()
+    const hostsAfterLogin = ipcApiRequestMock.mock.calls
+      .filter(([route]) => route === 'cherryin.get_balance')
+      .slice(balanceCallsBeforeLoginCompleted)
+      .map(([, input]) => input.apiHost)
+    expect(hostsAfterLogin.length).toBeGreaterThan(0)
+    expect(hostsAfterLogin).not.toContain('https://open.cherryin.net')
     expect(screen.queryByText('$128.50')).not.toBeInTheDocument()
+    expect(screen.queryByText('$222.00')).not.toBeInTheDocument()
   })
 
   it('keeps balance fetch failures quiet and shows the empty balance state', async () => {

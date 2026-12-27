@@ -302,10 +302,12 @@ describe('OAuthRuntimeService', () => {
     expect(b?.accessToken).toBe('new')
   })
 
-  // F1 (#29888): a host switch mid-refresh must not dedupe onto the previous
-  // host's in-flight refresh — the new host's caller runs its OWN refresh, so
-  // a transient failure on the old host cannot fail the new host's request.
-  it('runs a separate refresh for a different context host instead of inheriting its failure', async () => {
+  // F1 (#29888): refreshes from the same starting token are serialized
+  // against the single persisted session. When host A's refresh fails
+  // transiently, the queued host-B caller runs its OWN refresh afterwards
+  // instead of inheriting A's failure — but never in parallel, so the
+  // starting refresh token is never spent twice concurrently.
+  it('runs a queued different-host refresh after the previous host fails transiently', async () => {
     seedOAuth('cherryin', { accessToken: 'old', refreshToken: 'r', expiresAt: PAST() })
     let rejectFirst!: (error: unknown) => void
     let refreshCalls = 0
@@ -326,14 +328,51 @@ describe('OAuthRuntimeService', () => {
       .catch((error: unknown) => error)
     await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
 
-    const bToken = await service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.net' })
-    expect(bToken?.accessToken).toBe('b-token')
-    expect(h.refreshMock).toHaveBeenCalledTimes(2)
+    const bOutcome = service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.net' })
+    // B is queued behind A: it has not spent the starting token yet.
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
 
     rejectFirst(new Error('host A unavailable'))
     expect(await aOutcome).toBeInstanceOf(OAuthTransientError)
-    // A's late transient failure must not clear B's refreshed session.
+
+    const bToken = await bOutcome
+    expect(bToken?.accessToken).toBe('b-token')
+    expect(h.refreshMock).toHaveBeenCalledTimes(2)
+    // A's transient failure must not clear B's refreshed session.
     expect(h.providerStore.get('cherryin')?.authConfig).toMatchObject({ type: 'oauth', accessToken: 'b-token' })
+  })
+
+  // Blocking (#29888): when host A succeeds first and rotates r -> r2, the
+  // queued host-B caller must reuse the single persisted session instead of
+  // presenting the spent r again (its persist would be discarded and the
+  // caller would incorrectly report "authentication required").
+  it('reuses the rotated persisted session for a queued different-host refresh', async () => {
+    seedOAuth('cherryin', { accessToken: 'old', refreshToken: 'r', expiresAt: PAST() })
+    let resolveFirst!: (value: unknown) => void
+    h.refreshMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+
+    const aOutcome = service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.ai' })
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    const bOutcome = service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.net' })
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    resolveFirst({ access_token: 'a-token', refresh_token: 'r2', expires_in: 3600 })
+
+    await expect(aOutcome).resolves.toEqual({ accessToken: 'a-token', accountId: null })
+    await expect(bOutcome).resolves.toEqual({ accessToken: 'a-token', accountId: null })
+    // The starting token was spent exactly once; B reused A's persisted token.
+    expect(h.refreshMock).toHaveBeenCalledTimes(1)
+    expect(h.providerStore.get('cherryin')?.authConfig).toMatchObject({
+      type: 'oauth',
+      accessToken: 'a-token',
+      refreshToken: 'r2'
+    })
   })
 
   it.each([false, true])('blocks dispatch after shutdown during refresh (after 401: %s)', async (retry) => {

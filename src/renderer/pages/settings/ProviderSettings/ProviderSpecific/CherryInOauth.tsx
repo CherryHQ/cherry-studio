@@ -48,6 +48,12 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [balanceInfo, setBalanceInfo] = useState<CherryInBalance | null>(null)
+  // Host the displayed balance was fetched from. A balance loaded on host A
+  // must not stay on screen after the user switches to host B (top-up and
+  // attribution already point at B); it shows again only when B's own fetch
+  // lands, while a same-host refresh keeps showing the current data.
+  const [balanceHost, setBalanceHost] = useState<string | null>(null)
+  const visibleBalanceInfo = balanceHost === apiHost ? balanceInfo : null
   const [oauthTokenOverride, setOauthTokenOverride] = useState<boolean | null>(null)
   // `oauth.has_token` returns only a boolean — the access/refresh tokens stay in
   // the main process and never reach the renderer (null = status not loaded yet).
@@ -92,10 +98,12 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       const balance = await ipcApi.request('cherryin.get_balance', { apiHost: targetHost })
       if (fetchRequestIdRef.current !== requestId || apiHostRef.current !== targetHost) return
       setBalanceInfo(balance)
+      setBalanceHost(targetHost)
     } catch (error) {
       if (fetchRequestIdRef.current !== requestId || apiHostRef.current !== targetHost) return
       logger.warn('Failed to fetch balance:', error as Error)
       setBalanceInfo(null)
+      setBalanceHost(targetHost)
     } finally {
       if (fetchRequestIdRef.current === requestId) setIsLoadingData(false)
     }
@@ -106,6 +114,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       void fetchData()
     } else {
       setBalanceInfo(null)
+      setBalanceHost(null)
     }
     // fetchData is stable (reads the current host from a ref); list apiHost
     // so a host switch still refetches.
@@ -199,6 +208,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       await ipcApi.request('cherryin.logout', { apiHost })
       setOauthTokenOverride(false)
       setBalanceInfo(null)
+      setBalanceHost(null)
 
       void refreshHasToken()
 
@@ -282,10 +292,15 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   }
 
   const profileName =
-    balanceInfo?.profile?.displayName || balanceInfo?.profile?.username || balanceInfo?.profile?.email || provider.name
-  const profileEmail = balanceInfo?.profile?.email || t('settings.provider.oauth.cherryIn.logged_in')
+    visibleBalanceInfo?.profile?.displayName ||
+    visibleBalanceInfo?.profile?.username ||
+    visibleBalanceInfo?.profile?.email ||
+    provider.name
+  const profileEmail = visibleBalanceInfo?.profile?.email || t('settings.provider.oauth.cherryIn.logged_in')
   const profileGroup =
-    balanceInfo?.profile?.group && balanceInfo.profile.group !== 'default' ? balanceInfo.profile.group : null
+    visibleBalanceInfo?.profile?.group && visibleBalanceInfo.profile.group !== 'default'
+      ? visibleBalanceInfo.profile.group
+      : null
 
   return (
     <div className={oauthCardClasses.container}>
@@ -307,10 +322,10 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
                 {t('settings.provider.oauth.balance')}
               </p>
               <div className={cn(oauthCardClasses.inlineBalanceValue, 'text-foreground')}>
-                {isLoadingData && !balanceInfo ? (
+                {isLoadingData && !visibleBalanceInfo ? (
                   <Skeleton className={`${oauthCardClasses.balanceValueSkeleton} h-5`} />
                 ) : (
-                  formatCurrency(balanceInfo?.balance)
+                  formatCurrency(visibleBalanceInfo?.balance)
                 )}
               </div>
             </div>

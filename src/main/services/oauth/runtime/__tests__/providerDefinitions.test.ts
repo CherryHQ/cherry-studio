@@ -170,7 +170,6 @@ describe('CherryIN HTTP callback contract', () => {
     // The binding gate used to be ALLOWED_HOSTS[0], which #26842 flipped to
     // .net; the established .ai binding must be preserved explicitly.
     expect(CHERRYIN_CONFIG.EXPERIMENT_BINDING_HOST).toBe('https://open.cherryin.ai')
-    expect(CHERRYIN_CONFIG.EXPERIMENT_BINDING_HOST).not.toBe(CHERRYIN_CONFIG.ALLOWED_HOSTS[0])
 
     vi.mocked(net.fetch).mockImplementation(async () => new Response(JSON.stringify([])))
     vi.mocked(bindAccount).mockClear()

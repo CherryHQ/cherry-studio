@@ -51,12 +51,25 @@ describe('getCherryInApiHost', () => {
     expect(getCherryInApiHost(providerWithBaseUrl('https://open.cherryin.cc:8443'))).toBe('https://open.cherryin.cc')
   })
 
+  it('resolves an http stored endpoint on an official hostname to the canonical HTTPS host (#29888)', () => {
+    // Request Configuration accepts http:// gateway URLs; the dropdown then
+    // swaps only the hostname, leaving http://open.cherryin.ai/v1 stored
+    // while settings displays .ai. The resolver must follow the displayed
+    // host (upgraded to the canonical HTTPS host), not the .net default.
+    expect(getCherryInApiHost(providerWithBaseUrl('http://open.cherryin.ai/v1'))).toBe('https://open.cherryin.ai')
+    expect(getCherryInApiHost(providerWithBaseUrl('http://open.cherryin.net:8080/v1'))).toBe(
+      'https://open.cherryin.net'
+    )
+    expect(getCherryInApiHost(providerWithBaseUrl('http://open.cherryin.cc'))).toBe('https://open.cherryin.cc')
+  })
+
   it('falls back to the default for missing, invalid or custom hosts', () => {
     expect(getCherryInApiHost(undefined)).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(null)).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(providerWithBaseUrl('not a url'))).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(providerWithBaseUrl('https://express-ent-admin.cherryin.ai'))).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(providerWithBaseUrl('https://open.cherryin.dev'))).toBe(CHERRYIN_DEFAULT_HOST)
-    expect(getCherryInApiHost(providerWithBaseUrl('http://open.cherryin.ai'))).toBe(CHERRYIN_DEFAULT_HOST)
+    expect(getCherryInApiHost(providerWithBaseUrl('http://gateway.example/v1'))).toBe(CHERRYIN_DEFAULT_HOST)
+    expect(getCherryInApiHost(providerWithBaseUrl('ftp://open.cherryin.ai/v1'))).toBe(CHERRYIN_DEFAULT_HOST)
   })
 })
