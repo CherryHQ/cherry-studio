@@ -1,5 +1,6 @@
 import { ExecuteSchema } from '@main/ai/mcp/browserToolDefinitions'
 
+import { getWebContentsSecurityState } from '../../native/nativeSecurityAdapter'
 import { BrowserSessionError } from '../../session/BrowserSessionError'
 import type { BrowserController } from '../browserController'
 import { logger } from '../types'
@@ -11,7 +12,11 @@ export async function handleExecute(controller: BrowserController, args: unknown
   let targetTabId: string | undefined
   try {
     signal?.throwIfAborted()
-    targetTabId = (await controller.getSession(privateMode, tabId)).tabId
+    const { tabId: resolvedTabId, session } = await controller.getSession(privateMode, tabId)
+    targetTabId = resolvedTabId
+    if (getWebContentsSecurityState(session.guest).level === 'dangerous') {
+      throw new BrowserSessionError('unsafe_page')
+    }
     const value = await controller.execute(code, timeout, privateMode ?? false, targetTabId, signal)
     return successResponse(typeof value === 'string' ? value : JSON.stringify(value))
   } catch (error) {
