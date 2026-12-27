@@ -20,6 +20,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import zh from '@renderer/i18n/locales/zh-cn.json'
 import type * as RendererIpc from '@renderer/ipc'
 import { takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type * as ToastServiceModule from '@renderer/services/toast'
@@ -91,6 +92,7 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
   useAgentSessionParts: mocks.useAgentSessionParts
 }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
 vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   useChatWithHistory: mocks.useChatWithHistory
@@ -1188,6 +1190,29 @@ describe('useAgentChatRuntimeState', () => {
         )
       ).toBe(true)
     })
+  })
+
+  it.each([
+    ['AGENT_PROVIDER_DISABLED', 'error.provider_disabled'],
+    ['AGENT_MODEL_DISABLED', 'settings.doctor.error_category.model']
+  ])('keeps a rejected draft unsent and opens its provider settings for %s', async (reason, title) => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mocks.streamOpen.mockRejectedValueOnce(new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, reason, { reason }))
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        modelId: 'ollama::gemma3:27b',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+    await act(async () => expect(await result.current.sendMessage({ text: 'Hello' })).toBe(false))
+    expect(mocks.toastWarning).toHaveBeenCalledWith(expect.objectContaining({ title }))
+    mocks.toastWarning.mock.lastCall![0].action.onClick()
+    expect(openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=ollama')
   })
 
   it('reports a blocked stream open as not sent', async () => {

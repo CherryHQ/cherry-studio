@@ -464,6 +464,29 @@ describe('filesystem MCP security', () => {
 
   describe('edit replacement fidelity', () => {
     it.each([
+      ['repeated text at different depths', 'api:\n  retries: 3\nworker:\n  sync:\n    retries: 3\n', 'retries: 3'],
+      ['different spacing on one line', 'Team  meeting and Team   meeting', 'Team meeting'],
+      ['equally similar blocks', 'if (ok) {\n  send(1)\n}\nif (ok) {\n  send(2)\n}', 'if (ok) {\n  send(0)\n}']
+    ])('leaves the file intact for ambiguous single edits with %s', async (_case, content, oldString) => {
+      const root = await createTempDir('edit-ambiguous-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, content)
+
+      await expect(
+        editTool({ file_path: 'f.txt', old_string: oldString, new_string: 'updated' }, root)
+      ).rejects.toThrow('multiple matches')
+      expect(await fs.readFile(target, 'utf8')).toBe(content)
+    })
+
+    it('prefers a unique exact match over a similar line', async () => {
+      const root = await createTempDir('edit-exact-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, 'Team  meeting\nTeam meeting')
+      await editTool({ file_path: 'f.txt', old_string: 'Team meeting', new_string: 'Team sync' }, root)
+      expect(await fs.readFile(target, 'utf8')).toBe('Team  meeting\nTeam sync')
+    })
+
+    it.each([
       { name: 'notes.md', bytes: Buffer.from('status=A\ncafé\n', 'latin1'), replaceAll: false },
       { name: 'settings.txt', bytes: Buffer.from('A=A\n', 'utf16le'), replaceAll: true }
     ])(
@@ -498,8 +521,7 @@ describe('filesystem MCP security', () => {
     // String.prototype.replaceAll interprets `$`-patterns in its replacement
     // argument, so a literal `$&`, `$'`, `$`` or `$$` in new_string is rewritten
     // to the matched text / surrounding text instead of being written verbatim.
-    // The single-match path builds the result by hand and keeps them literal,
-    // so replace_all must agree with it.
+    // Single and replace_all edits must both write the replacement literally.
     const DOLLAR_CASES = [
       ['$& (matched text)', 'job $& done'],
       ["$' (text after the match)", "job $' done"],

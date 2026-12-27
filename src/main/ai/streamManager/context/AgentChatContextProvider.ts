@@ -20,6 +20,7 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -44,6 +45,7 @@ import {
 } from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
+import { AiStreamAdmissionError } from '../admission'
 import { hasRenderableTurnContent } from '../persistence/PersistenceBackend'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
@@ -259,6 +261,15 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (!driver) {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
+    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
+    // Pi's gateway rejects disabled selections. Check before accepting the draft or replacing history.
+    if (agent.type === 'pi-durable' && providerModel) {
+      const { providerId, modelId } = providerModel
+      if (!providerService.getByProviderId(providerId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_PROVIDER_DISABLED')
+      if (!modelService.getByKey(providerId, modelId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_MODEL_DISABLED')
+    }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
     await driver.validateSession(session, { useAgentDefaultModel })
 
@@ -322,7 +333,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     const uniqueModelId: ExecutionId = providerUniqueModelId ?? `runtime:${agent.id}`
     const localRuntime = agent.localRuntime
-    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
     const modelName =
       providerUniqueModelId && providerModel
         ? providerUniqueModelId === agent.model

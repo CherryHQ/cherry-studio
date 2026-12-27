@@ -639,6 +639,16 @@ export function getToolArgumentParseDiagnostic(text: string): string | undefined
   return /invalid input for tool [a-z0-9_.-]+: json parsing failed(?=:)/iu.exec(text)?.[0]
 }
 
+function isUnloadedModelMessage(text: string): boolean {
+  if (!text.includes('is not loaded')) return false
+
+  // Pi Durable can relay a status-prefixed JSON error with the model quotes escaped.
+  let message: unknown = tryParseJsonEnvelope(text)?.parsed ?? text
+  if (message && typeof message === 'object' && 'error' in message) message = message.error
+  if (message && typeof message === 'object' && 'message' in message) message = message.message
+  return typeof message === 'string' && /\bmodel (?:"[^"\r\n]+"|'[^'\r\n]+') is not loaded\b/.test(message)
+}
+
 export function classifyErrorCategory({ text, codes, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
@@ -727,6 +737,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     status === 404 ||
     msg.includes('model_not_found') ||
     /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    (status === undefined && isUnloadedModelMessage(rawText)) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
@@ -934,12 +945,15 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'network'
   }
 
-  // Server errors (5xx / overloaded)
+  // Server errors (5xx / overloaded / busy)
   if (
     msg.includes('overloaded') ||
     msg.includes('overload') ||
     msg.includes('service unavailable') ||
-    msg.includes('internal server error')
+    msg.includes('internal server error') ||
+    msg.includes('server is busy') ||
+    msg.includes('server_busy') ||
+    msg.includes('服务器繁忙')
   ) {
     return 'server'
   }

@@ -11,7 +11,7 @@ import {
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
-import { getSlashCommandName, isSlashCommand } from '../../constants'
+import { getSlashCommandName } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMarkdownMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
@@ -495,9 +495,10 @@ class SlackAdapter extends ChannelAdapter {
 
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
-    if (isSlashCommand(text)) {
-      const cmd = getSlashCommandName(text)
-      if (!cmd) return
+    // Slack also accepts /new@cherrybot and /whoami? in message text.
+    const token = text.split(/\s/, 1)[0]
+    const cmd = getSlashCommandName(token.replace(/(?:@\w+|\?)$/, ''))
+    if (cmd) {
       if (cmd === 'whoami') {
         await this.sendWhoami(chatId)
         return

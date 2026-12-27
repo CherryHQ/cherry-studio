@@ -529,7 +529,8 @@ export const githubRpcContract = {
           workspacePath: z.string().min(1),
           number: z.number().int().positive().optional(),
           sessionId: z.string().optional(),
-          expectedRepo: ExpectedGitHubRepoSchema.optional()
+          expectedRepo: ExpectedGitHubRepoSchema.optional(),
+          force: z.boolean().optional()
         })
       )
       .output(PullRequestDetailSchema.nullable()),

@@ -497,6 +497,11 @@ before the next provider request. The later boundary transfers the captured attr
 unknown receipt retains the binding without resending. A successor with native lookup checks the
 original context and input ID. Connection generations fence stale callbacks.
 
+A paused user message records a withdrawn input. Delete can release its context binding
+in the same transaction if the message has no native receipt, placement, local handling,
+delivery or reply. A paused assistant reply alone never unlocks an input. An unknown
+submission outcome keeps its binding until the runtime resolves it.
+
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
 Agent compaction uses a `data-compaction-anchor` part. In-turn compaction owns a position in its reply;
@@ -523,6 +528,9 @@ A canonical command name takes precedence over an alias that shares its spelling
 The Agent composer sends recognized slash commands through `ai.agent.session.run_slash_command`
 before ordinary conversation admission. The draft retains the command's identity when its
 catalog entry disappears. Main revalidates the current branch and catalog before accepting it.
+A recognized `/compact` that disappears from the live catalog returns an unavailable
+notice and keeps the draft. Manual compaction request and rejection logs identify the
+session and rejection category without copying command arguments.
 For slash-shaped text missing from the Composer cache, Main checks the current catalog.
 The Composer sends it as chat when Main reports that the invocation is unrecognized or
 that the active runtime's catalog marks the entry for ordinary message admission.

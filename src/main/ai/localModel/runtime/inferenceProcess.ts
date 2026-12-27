@@ -77,18 +77,20 @@ export function defineInferenceProcess<Contract extends UtilityProcessContract>(
   artifacts,
   id,
   entry,
+  idleTimeoutMs = INFERENCE_IDLE_TIMEOUT_MS,
   resolveRuntimeProfile = resolveConfiguredRuntimeProfile
 }: {
   artifacts: readonly SharedArtifactId[]
   id: string
   entry: string
+  idleTimeoutMs?: number
   resolveRuntimeProfile?: RuntimeProfileResolver
 }): InferenceProcessDefinition<Contract> {
   const definition = defineUtilityProcess<Contract, InferenceInitData>({
     id,
     entry,
     cancellation: 'terminate',
-    idleTimeoutMs: INFERENCE_IDLE_TIMEOUT_MS,
+    idleTimeoutMs,
     createInitData: () => createInferenceInitData(artifacts, resolveRuntimeProfile)
   })
   return Object.freeze({ ...definition, resolveRuntimeProfile })

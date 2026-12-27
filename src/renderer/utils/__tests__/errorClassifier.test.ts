@@ -188,6 +188,37 @@ describe('classifyError', () => {
     })
   })
 
+  // Gateways may give a schema path or omit both the tool name and keyword.
+  it('offers recovery only for explicit tool schema keyword rejections from a provider', () => {
+    const key = 'error.diagnosis.invalid_tool_schema'
+    const detail = 'Unsupported tool schema keyword'
+    const payload = JSON.stringify({ error: { message: detail, type: 'gateway_error', code: 'bad_request' } })
+    const wrapped = serializeError(new Error('400: ' + payload))
+    const path =
+      'tools[9].function.parameters.properties.elements.items.oneOf[11].properties.props.properties.rows.items contains unsupported field propertyNames'
+    for (const error of [
+      wrapped,
+      makeCopiedRetry('Bad Request', [wrapped]),
+      makeApiCallAttempt({ statusCode: 400, message: 'Bad Request', responseBody: payload }),
+      makeError({ statusCode: 400, message: path })
+    ]) {
+      expect(classifyError(error, 'custom')).toMatchObject({ category: 'bad_request', i18nKey: key })
+    }
+    for (const error of [
+      makeError({ statusCode: 401, message: detail }),
+      makeError({ statusCode: 400, message: detail, errorSource: 'local' }),
+      makeError({ statusCode: 400, message: 'response_format contains unsupported field propertyNames' }),
+      makeError({ statusCode: 400, message: 'Unsupported tool choice' }),
+      makeError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: JSON.stringify({ request: { message: detail } })
+      })
+    ]) {
+      expect(classifyError(error).i18nKey).not.toBe(key)
+    }
+  })
+
   describe('image-only file_data rejection (#27613)', () => {
     const detail =
       'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'

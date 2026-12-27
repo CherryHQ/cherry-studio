@@ -5,6 +5,7 @@ import type { Model } from '@shared/data/types/model'
 interface UseMentionedModelSelectorParams {
   /** Whether the mentioned-model selector UI is in use (chat home / placement). */
   enabled: boolean | undefined
+  hasDraftInput: boolean
   runtimeModel: Model | undefined
   runtimeModelPending: boolean
   /** Model last used in this topic; seeds the selector when the topic is opened. */
@@ -20,6 +21,7 @@ interface UseMentionedModelSelectorParams {
 }
 
 interface UseMentionedModelSelectorResult {
+  draftModels: Model[]
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
   handleMentionedModelsSelect: (models: Model[]) => void
@@ -36,6 +38,7 @@ interface UseMentionedModelSelectorResult {
  */
 export function useChatMentionedModels({
   enabled,
+  hasDraftInput,
   runtimeModel,
   runtimeModelPending,
   topicLastModel,
@@ -189,7 +192,18 @@ export function useChatMentionedModels({
     [restoreMentionedModelSelection, topicId, selectedAssistantId]
   )
 
+  // Syncing the assistant clears temporary mentions. A non-empty draft still
+  // needs the selected provider when reopening would restore a different reply model.
+  const keepDraftSelection =
+    hasDraftInput &&
+    !mentionedModelMultiSelectMode &&
+    mentionedModels.length === 0 &&
+    mentionedModelSelectorValue.length === 1 &&
+    topicLastModel &&
+    mentionedModelSelectorValue[0].id !== topicLastModel.id
+
   return {
+    draftModels: keepDraftSelection ? mentionedModelSelectorValue : mentionedModels,
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
     handleMentionedModelsSelect,

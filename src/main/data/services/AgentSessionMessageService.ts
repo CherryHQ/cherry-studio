@@ -1074,8 +1074,11 @@ export class AgentSessionMessageService {
    * The reply Main opened for an input. An input saved before replies were linked falls back to its
    * latest direct reply that no other input claims.
    */
-  replyTo(sessionId: string, inputId: string): { id: string; status: string } | undefined {
-    const db = application.get('DbService').getDb()
+  replyTo(
+    sessionId: string,
+    inputId: string,
+    db: DbOrTx = application.get('DbService').getDb()
+  ): { id: string; status: string } | undefined {
     const reply = { id: sessionMessagesTable.id, status: sessionMessagesTable.status }
     const input = db
       .select({ replyId: sessionMessagesTable.replyId })
@@ -3993,6 +3996,9 @@ export class AgentSessionMessageService {
         parentId: sessionMessagesTable.parentId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
+        status: sessionMessagesTable.status,
+        replyId: sessionMessagesTable.replyId,
+        nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
         localTurnUsageType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localTurnUsage')`,
         localSessionCostType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localSessionCost')`
       })
@@ -4015,8 +4021,24 @@ export class AgentSessionMessageService {
       )
       .limit(1)
       .get()
+    // A paused user row records withdrawal before receipt. Keep uncertain submissions
+    // and legacy parent-only replies locked even when there is no timeline position.
     if (existing?.inputContextId || ownsPendingReply) {
-      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      const withdrawn =
+        !ownsPendingReply &&
+        existing?.role === 'user' &&
+        existing.status === 'paused' &&
+        existing.deliveryStatus === null &&
+        existing.replyId === null &&
+        !existing.nativePlaced &&
+        !this.replyTo(sessionId, messageId, tx)
+      if (
+        !withdrawn ||
+        !existing.inputContextId ||
+        !this.releaseInputBindingTx(tx, sessionId, messageId, existing.inputContextId)
+      ) {
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
     }
     this.invalidateForkPrefixTx(tx, sessionId, messageId)
     if (existing) {
