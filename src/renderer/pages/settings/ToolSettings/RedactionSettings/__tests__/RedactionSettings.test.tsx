@@ -3,40 +3,48 @@ import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
+import en from '@renderer/i18n/locales/en-us.json'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 import { RedactionSettings as RedactionSettingsPage } from '../RedactionSettings'
 
 const { mockIpcRequest, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
-  mockIpcRequest: vi.fn(async () => ({ deletedCount: 4 })),
+  mockIpcRequest: vi.fn(),
   mockToastSuccess: vi.fn(),
   mockToastError: vi.fn()
 }))
 
-vi.mock('@cherrystudio/ui', async (importOriginal) => await importOriginal())
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.unmock('@cherrystudio/ui')
+vi.unmock('react-i18next')
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest } }))
 vi.mock('@renderer/services/toast', () => ({
   toast: { success: mockToastSuccess, error: mockToastError }
 }))
-vi.mock('@renderer/hooks/useProvider', () => ({
-  useProviders: () => ({
-    providers: [{ id: 'openai', name: 'OpenAI' }]
-  })
-}))
+
+const i18n = createInstance()
+const page = () => (
+  <I18nextProvider i18n={i18n}>
+    <RedactionSettingsPage />
+  </I18nextProvider>
+)
 
 describe('RedactionSettings', () => {
+  beforeAll(async () => {
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
+    mockIpcRequest.mockResolvedValue(undefined)
     MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
       ...DEFAULT_REDACTION_SETTINGS,
-      layers: { ...DEFAULT_REDACTION_SETTINGS.layers },
-      customRules: [],
-      whitelist: [],
-      exemptProviderIds: [],
-      exemptModelIds: []
+      enabled: false,
+      failureMode: 'fail-open',
+      retentionDays: 30
     })
     MockUseDataApiUtils.mockQueryData('/redaction/overview', {
       days: 30,
@@ -56,73 +64,110 @@ describe('RedactionSettings', () => {
     })
   })
 
-  it('toggles master switch and gates dependent layer switches until enabled', async () => {
+  it('sends independent edits before preferences refresh and enables layers on the committed update', async () => {
     const user = userEvent.setup()
-    const { rerender } = render(<RedactionSettingsPage />)
-
-    const masterSwitch = screen.getByRole('switch', { name: 'settings.redaction.master_toggle' })
-    const secretsSwitch = screen.getByRole('switch', { name: 'settings.redaction.layers.secrets.title' })
-    expect(masterSwitch).toHaveAttribute('aria-checked', 'false')
+    const pending = Promise.withResolvers<void>()
+    mockIpcRequest.mockReturnValue(pending.promise)
+    const { rerender } = render(page())
+    const secretsSwitch = screen.getByRole('switch', { name: en['settings.redaction.layers.secrets.title'] })
     expect(secretsSwitch).toBeDisabled()
 
-    await user.click(masterSwitch)
-    await waitFor(() =>
-      expect(
-        (MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings') as RedactionSettings).enabled
-      ).toBe(true)
-    )
-    rerender(<RedactionSettingsPage />)
-    expect(secretsSwitch).toBeEnabled()
+    await user.click(screen.getByRole('switch', { name: en['settings.redaction.master_toggle'] }))
+    await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_closed'] }))
+    await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.retention.days_7'] }))
 
-    // Local NER model remains disabled until Wave 3.
-    expect(screen.getByRole('switch', { name: 'settings.redaction.layers.local_model.title' })).toBeDisabled()
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', { action: 'enabled', value: true })
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
+      action: 'failureMode',
+      value: 'fail-closed'
+    })
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', { action: 'retentionDays', value: 7 })
+
+    pending.resolve()
+    MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      failureMode: 'fail-closed',
+      retentionDays: 7
+    })
+    rerender(page())
+    expect(secretsSwitch).toBeEnabled()
   })
 
-  it('validates regex custom rules, adds/removes rules and whitelist entries, and clears logs', async () => {
+  it('reports failed strict-mode changes and keeps the saved mode selected', async () => {
     const user = userEvent.setup()
-    const { rerender } = render(<RedactionSettingsPage />)
+    mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
+    render(page())
 
-    const nameInput = screen.getByPlaceholderText('settings.redaction.custom_rules.name_placeholder')
-    const patternInput = screen.getByPlaceholderText('settings.redaction.custom_rules.pattern_placeholder')
-    const regexToggle = screen.getByRole('switch', { name: 'settings.redaction.custom_rules.regex' })
-    const addRuleButton = screen.getByRole('button', { name: 'settings.redaction.custom_rules.add' })
+    await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_closed'] }))
 
-    await user.type(nameInput, 'InternalID')
-    await user.click(regexToggle)
-    await user.type(patternInput, '[[unclosed')
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(en['common.save_failed']))
+    expect(
+      screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_open'] })
+    ).toBeChecked()
+  })
 
-    expect(screen.getByRole('alert')).toHaveTextContent('settings.redaction.custom_rules.error.invalid_regex')
-    expect(addRuleButton).toBeDisabled()
+  it('validates regex syntax and keeps the rule draft until a save succeeds', async () => {
+    const user = userEvent.setup()
+    render(page())
+    const name = screen.getByPlaceholderText(en['settings.redaction.custom_rules.name_placeholder'])
+    const pattern = screen.getByPlaceholderText(en['settings.redaction.custom_rules.pattern_placeholder'])
+    const add = screen.getByRole('button', { name: en['settings.redaction.custom_rules.add'] })
+    await user.type(name, 'InternalID')
+    await user.click(screen.getByRole('switch', { name: en['settings.redaction.custom_rules.regex'] }))
+    await user.type(pattern, '[[unclosed')
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.redaction.custom_rules.error.invalid_regex'])
+    expect(add).toBeDisabled()
 
-    await user.clear(patternInput)
-    await user.type(patternInput, 'PROJ-\\d+')
-    expect(addRuleButton).toBeEnabled()
-    await user.click(addRuleButton)
+    await user.clear(pattern)
+    await user.type(pattern, 'PROJ-\\d+')
+    mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
+    await user.click(add)
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(en['common.save_failed']))
+    expect(name).toHaveValue('InternalID')
+    expect(pattern).toHaveValue('PROJ-\\d+')
+    expect(mockToastSuccess).not.toHaveBeenCalled()
 
-    await waitFor(() => {
-      const saved = MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings') as RedactionSettings
-      expect(saved.customRules).toHaveLength(1)
-      expect(saved.customRules[0].pattern).toBe('PROJ-\\d+')
+    await user.click(add)
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
+      action: 'addRule',
+      rule: expect.objectContaining({ name: 'InternalID', pattern: 'PROJ-\\d+', isRegex: true })
     })
-    rerender(<RedactionSettingsPage />)
-    expect(screen.getByText('InternalID')).toBeInTheDocument()
+    await waitFor(() => expect(pattern).toHaveValue(''))
+  })
 
-    // Whitelist entry
-    const whitelistInput = screen.getByPlaceholderText('settings.redaction.whitelist.value_placeholder')
-    await user.type(whitelistInput, 'safe-token')
-    await user.click(screen.getByRole('button', { name: 'settings.redaction.whitelist.add' }))
-    await waitFor(() => {
-      const saved = MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings') as RedactionSettings
-      expect(saved.whitelist.map((item) => item.value)).toEqual(['safe-token'])
+  it('retains both whitelist fields after a failed save and allows retry', async () => {
+    const user = userEvent.setup()
+    render(page())
+    const value = screen.getByPlaceholderText(en['settings.redaction.whitelist.value_placeholder'])
+    const note = screen.getByPlaceholderText(en['settings.redaction.whitelist.note_placeholder'])
+    const add = screen.getByRole('button', { name: en['settings.redaction.whitelist.add'] })
+    await user.type(value, 'safe-token')
+    await user.type(note, 'Test fixture')
+    mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
+    await user.click(add)
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(en['common.save_failed']))
+    expect(value).toHaveValue('safe-token')
+    expect(note).toHaveValue('Test fixture')
+    expect(mockToastSuccess).not.toHaveBeenCalled()
+
+    await user.click(add)
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
+      action: 'addWhitelistItem',
+      value: 'safe-token',
+      note: 'Test fixture'
     })
+    await waitFor(() => expect(value).toHaveValue(''))
+  })
 
-    // Clear logs IPC
-    await user.click(screen.getByRole('button', { name: 'settings.redaction.reliability.clear_logs.action' }))
-    await waitFor(() => expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs'))
-
-    // Overview tab stats
-    await user.click(screen.getByRole('tab', { name: 'settings.redaction.tabs.overview' }))
+  it('clears logs and shows the recorded overview while paused', async () => {
+    const user = userEvent.setup()
+    mockIpcRequest.mockResolvedValueOnce({ deletedCount: 4 })
+    render(page())
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.reliability.clear_logs.action'] }))
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs')
+    await user.click(screen.getByRole('tab', { name: en['settings.redaction.tabs.overview'] }))
     expect(screen.getByText('12')).toBeInTheDocument()
-    expect(screen.getByText('settings.redaction.overview.enable_cta')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: en['settings.redaction.overview.enable_cta'] })).toBeEnabled()
   })
 })
