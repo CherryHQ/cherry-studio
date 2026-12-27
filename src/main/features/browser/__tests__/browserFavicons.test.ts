@@ -66,6 +66,23 @@ describe('Browser favicon cache', () => {
     }
   )
 
+  it.each(['data:text/html;base64', 'DATA:TEXT/HTML;base64'])(
+    'rejects non-image data URL candidates (%s)',
+    async (prefix) => {
+      const { guest, mock } = createGuest()
+      const fetch = vi.fn().mockResolvedValue(new Response(png))
+      Object.assign(mock.session, { fetch })
+      await captureBrowserFavicon(
+        guest,
+        guest.getURL(),
+        [`${prefix},${png.toString('base64')}`],
+        new AbortController().signal
+      )
+      expect(fetch).not.toHaveBeenCalled()
+      expect(application.get('CacheService').getPersist('browser.favicons')).toEqual({})
+    }
+  )
+
   it('bounds downloads, skips undecodable candidates, and falls back to a valid icon', async () => {
     const { guest, mock } = createGuest()
     Object.assign(mock.session, {
