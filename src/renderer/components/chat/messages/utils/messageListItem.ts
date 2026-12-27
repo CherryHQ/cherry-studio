@@ -9,7 +9,7 @@ import {
   parseUniqueModelId,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { hasClearContextPart, isTimelineMarkerPart } from '@shared/data/types/uiParts'
+import { getContextHandoffPart, hasClearContextPart, isTimelineMarkerPart } from '@shared/data/types/uiParts'
 
 import type { MessageListItem } from '../types'
 import { scheduledRunFromParts } from './scheduledRunReport'
@@ -43,6 +43,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     metadata.modelId ??
     (message.role === 'assistant' && model ? createUniqueModelId(model.provider, model.id) : undefined)
 
+  const contextHandoff = getContextHandoffPart(message.parts)?.data
   const scheduledRunReport = scheduledRunFromParts(message.parts)
   const isTimelineMarker =
     (message.role !== 'assistant' && message.parts.length === 1 && isTimelineMarkerPart(message.parts[0])) ||
@@ -56,6 +57,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     topicId: ctx.topicId,
     parentId: metadata.parentId ?? null,
     isContextBoundary: hasClearContextPart(message.parts) || undefined,
+    ...(contextHandoff ? { contextHandoff } : {}),
     ...(isTimelineMarker ? { presentation: 'marker' as const } : {}),
     createdAt: metadata.createdAt ?? '',
     status:
@@ -65,6 +67,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
           ? 'paused'
           : 'success',
     modelId,
+    recordedModelId: metadata.modelId ?? undefined,
     model,
     messageSnapshot,
     ...(metadata.provenance ? { isImportedHistory: true } : {}),
@@ -189,9 +192,24 @@ export function isMessageListItemProcessing(message: Pick<MessageListItem, 'stat
   return message.status === 'pending'
 }
 
-/** Failed/paused assistant replies only; a successful reply carrying an old error part is not retryable in place. */
-export function isFailedAssistantMessage(message: Pick<MessageListItem, 'role' | 'status'>): boolean {
-  return message.role === 'assistant' && (message.status === 'error' || message.status === 'paused')
+/** Persisted row model for in-place retry; a snapshot-reconstructed display id never qualifies. */
+export function getRecordedModelId(message: Pick<MessageListItem, 'recordedModelId'>): UniqueModelId | undefined {
+  return isUniqueModelId(message.recordedModelId) ? message.recordedModelId : undefined
+}
+
+/**
+ * Whether the reply may be retried in place (same row, recorded model) instead of regenerated.
+ *
+ * Error replies only: a paused reply is a user-stopped partial answer, so after a model switch
+ * ordinary regenerate must keep it as a sibling rather than silently discarding it via the
+ * reset-on-retry path. Also requires the persisted row model — when a non-default model was
+ * deleted the row loses its model foreign key while a snapshot may remain, and passing a
+ * snapshot-reconstructed id would fail Main's exact model check and silently branch instead.
+ */
+export function isInPlaceRetryableAssistantMessage(
+  message: Pick<MessageListItem, 'role' | 'status' | 'recordedModelId'>
+): boolean {
+  return message.role === 'assistant' && message.status === 'error' && !!getRecordedModelId(message)
 }
 
 export function createMessageExportView(

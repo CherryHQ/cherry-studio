@@ -390,11 +390,14 @@ describe('error', () => {
       ).toBe(expected)
     })
 
-    it('extracts the final provider message from a retry error', () => {
+    it.each([
+      'Failed after retries. Last error:',
+      'Failed after retries. Last error: Invalid input for tool codemode: JSON parsing failed: Text: {"code":"unfinished'
+    ])('extracts the final provider message from a retry error (%s)', (message) => {
       expect(
         providerErrorText({
           name: 'AI_RetryError',
-          message: 'Failed after retries. Last error:',
+          message,
           stack: null,
           cause: null,
           reason: 'maxRetriesExceeded',
@@ -407,6 +410,48 @@ describe('error', () => {
         })
       ).toBe('concurrency limit reached')
     })
+
+    it('prefers a message-only HTTP rejection over unrelated tool diagnostics', () => {
+      expect(
+        providerErrorText({
+          name: 'Error',
+          stack: null,
+          message:
+            'API Error: 400 ' +
+            JSON.stringify({
+              error: { message: 'Tool use disabled by policy' },
+              debug: 'Invalid input for tool codemode: JSON parsing failed: Text: {"code":"private'
+            })
+        })
+      ).toBe('Tool use disabled by policy')
+    })
+
+    it('keeps HTTP-like argument text out of the displayed parser diagnostic', () => {
+      const message =
+        'Invalid input for tool codemode: JSON parsing failed: Text: {"text":"API Error: 400 private input"}'
+      expect(providerErrorText({ name: 'Error', stack: null, message })).toBe(
+        'Invalid input for tool codemode: JSON parsing failed'
+      )
+    })
+
+    it('does not extract validation values as a tool identifier', () => {
+      const message =
+        'Invalid input for tool edit: Type validation failed: Value: {"text":"customer notes: JSON parsing failed: trailing"}'
+      expect(providerErrorText({ name: 'Error', stack: null, message })).not.toContain('customer notes')
+    })
+
+    it.each(['session', 'mcp__doctor__session', 'mcp.browser-read_page'])(
+      'preserves the parser reason for tool %s',
+      (tool) => {
+        expect(
+          providerErrorText({
+            name: 'Error',
+            stack: null,
+            message: `Invalid input for tool ${tool}: JSON parsing failed: Text: {"private":"unfinished`
+          })
+        ).toBe(`Invalid input for tool ${tool}: JSON parsing failed`)
+      }
+    )
 
     it('preserves only safe provider details when serializing a retry error', () => {
       const providerError = new APICallError({

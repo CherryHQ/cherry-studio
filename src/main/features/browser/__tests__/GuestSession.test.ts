@@ -482,6 +482,38 @@ describe('GuestSession annotation context lifetime', () => {
     expect(methods.indexOf('Runtime.enable')).toBeLessThan(methods.indexOf('Page.createIsolatedWorld'))
   })
 
+  it('keeps surrogate pairs intact when accessibility text reaches its export caps', async () => {
+    const { session, mock } = setup()
+    const fallback = mock.debugger.sendCommand.getMockImplementation()!
+    mock.debugger.sendCommand.mockImplementation(async (method, params) => {
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 73 }
+      if (method === 'Runtime.evaluate') return { result: { objectId: 'submit' } }
+      if (method === 'DOM.describeNode') return { node: { backendNodeId: 1 } }
+      if (method === 'Accessibility.getAXNodeAndAncestors')
+        return {
+          nodes: [
+            {
+              nodeId: 'submit',
+              backendDOMNodeId: 1,
+              ignored: false,
+              role: { value: `${'r'.repeat(63)}😀tail` },
+              name: { value: `${'a'.repeat(239)}😀tail` },
+              description: { value: `${'b'.repeat(239)}😀tail` },
+              properties: [{ name: 'invalid', value: { value: `${'c'.repeat(63)}😀tail` } }]
+            }
+          ]
+        }
+      return fallback(method, params)
+    })
+    const result = await session.describeElement(annotation, { remaining: 100 })
+    expect(result.tree).toMatchObject({
+      role: 'r'.repeat(63),
+      name: 'a'.repeat(239),
+      description: 'b'.repeat(239),
+      states: [{ name: 'invalid', value: 'c'.repeat(63) }]
+    })
+  })
+
   it('ignores destruction of an unrelated context while creating the annotation world', async () => {
     const { session, mock } = setup()
     const fallback = mock.debugger.sendCommand.getMockImplementation()!

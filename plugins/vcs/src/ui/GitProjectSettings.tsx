@@ -9,15 +9,16 @@ import type { VcsRpcContract } from '../server/rpcContract'
 type ProjectMode = 'current' | 'worktree'
 
 /** Project settings option injected by the Git plugin for new-session workspace mode. */
-export function GitProjectSettings({ workspaceId, disabled }: AgentWorkspaceSettingsProps) {
+export function GitProjectSettings({ workspaceId, disabled, registerSave }: AgentWorkspaceSettingsProps) {
   const { t } = usePluginTranslation()
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const [mode, setMode] = useState<ProjectMode>()
-  const [saving, setSaving] = useState(false)
+  const [draft, setDraft] = useState<ProjectMode>()
   const [error, setError] = useState<string>()
 
   useEffect(() => {
     const controller = new AbortController()
+    setDraft(undefined)
     setMode(undefined)
     setError(undefined)
     rpc.project
@@ -31,31 +32,34 @@ export function GitProjectSettings({ workspaceId, disabled }: AgentWorkspaceSett
     return () => controller.abort()
   }, [rpc, workspaceId])
 
-  const selectMode = async (next: string) => {
-    if (next !== 'current' && next !== 'worktree') return
-    const previous = mode
-    setMode(next)
-    setSaving(true)
-    setError(undefined)
-    try {
-      const result = await rpc.project.setDefaultMode({ workspaceId, mode: next })
-      setMode(result.mode)
-    } catch (cause) {
-      setMode(previous)
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setSaving(false)
-    }
-  }
+  useEffect(() => {
+    if (!draft || draft === mode) return
+    return registerSave(async () => {
+      setError(undefined)
+      try {
+        const result = await rpc.project.setDefaultMode({ workspaceId, mode: draft })
+        setMode(result.mode)
+        setDraft(undefined)
+        return true
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+        return false
+      }
+    })
+  }, [draft, mode, registerSave, rpc, workspaceId])
 
   const label = t('project.default_mode.label')
   return (
     <div className="space-y-1.5">
       <Label className="text-[13px] leading-5">{label}</Label>
       <Select
-        value={mode ?? ''}
-        disabled={disabled || saving || mode === undefined}
-        onValueChange={(value) => void selectMode(value)}>
+        value={draft ?? mode ?? ''}
+        disabled={disabled || mode === undefined}
+        onValueChange={(value) => {
+          if (value !== 'current' && value !== 'worktree') return
+          setError(undefined)
+          setDraft(value)
+        }}>
         <SelectTrigger className="w-full" aria-label={label}>
           <SelectValue placeholder={t('common.loading')} />
         </SelectTrigger>

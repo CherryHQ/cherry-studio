@@ -38,7 +38,7 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import {
   type AssistantMessageEditUnavailableReason,
   getAssistantMessageEditUnavailableReason,
@@ -46,7 +46,6 @@ import {
   hasTextParts,
   hasTranslationParts
 } from '@renderer/utils/message/partsHelpers'
-import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -62,7 +61,7 @@ import { messageExportTargets } from '../messageExportTargets'
 import { isGenUiResultPart, projectGenUiPartForCopy } from '../tools/genUi/genUiToolParts'
 import type { MessageListActions, MessageListItem, MessageListSelectionState } from '../types'
 import type { MessageMenuConfig } from '../types'
-import { getMessageListItemModelName, isFailedAssistantMessage } from '../utils/messageListItem'
+import { getMessageListItemModelName, isInPlaceRetryableAssistantMessage } from '../utils/messageListItem'
 import {
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
@@ -158,7 +157,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isTranslating,
     copied: context.copied,
     isAssistantMessage: context.isAssistantMessage,
-    isFailedAssistant: isFailedAssistantMessage(message),
+    isRetryableAssistant: isInPlaceRetryableAssistantMessage(message),
     isGrouped: context.isGrouped,
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
@@ -283,16 +282,9 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
   }
 }
 
-function selectCopyParts(parts: CherryMessagePart[]): CherryMessagePart[] {
-  const projected = parts.map(projectGenUiPartForCopy)
-  if (!projected.some(isCommentaryTextPart)) return projected
-  const answerParts = projected.filter((part) => !isCommentaryTextPart(part))
-  return getComposerTextFromParts(answerParts).trim() ? answerParts : projected
-}
-
 const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
   'message.copy': async ({ actions, messageParts, setCopied, t }) => {
-    const copyParts = selectCopyParts(messageParts)
+    const copyParts = getAnswerPartsForCopy(messageParts.map(projectGenUiPartForCopy))
     const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(copyParts) : null
     if (richContent) {
       // Match the plain copy path's text/plain normalization; the private fragment
@@ -330,8 +322,9 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
     startEditingMessage?.(message.id)
   },
   'message.regenerate': async ({ actions, message }) => {
-    // A failed reply retries in place with its recorded model; regenerate branches with the composer model.
-    if (isFailedAssistantMessage(message) && actions.retryFailedMessage) {
+    // An error reply retries in place with its recorded model; regenerate branches with the composer model.
+    // Paused partial replies and replies without a persisted model stay on ordinary regenerate.
+    if (isInPlaceRetryableAssistantMessage(message) && actions.retryFailedMessage) {
       await actions.retryFailedMessage(message.id)
       return
     }
@@ -476,16 +469,16 @@ const items: ActionDescriptor<MessageMenuState>[] = [
   toolbarItem({
     id: 'assistant-regenerate',
     commandId: 'message.regenerate',
-    label: ({ t, has, isFailedAssistant }) =>
-      t(isFailedAssistant && has('retryFailedMessage') ? 'common.retry' : 'common.regenerate'),
+    label: ({ t, has, isRetryableAssistant }) =>
+      t(isRetryableAssistant && has('retryFailedMessage') ? 'common.retry' : 'common.regenerate'),
     // Retry keeps the group-retry glyph so it stays visually distinct from regenerate.
-    icon: ({ has, isFailedAssistant }) =>
-      isFailedAssistant && has('retryFailedMessage') ? <RotateCcw size={15} /> : <RefreshIcon size={15} />,
+    icon: ({ has, isRetryableAssistant }) =>
+      isRetryableAssistant && has('retryFailedMessage') ? <RotateCcw size={15} /> : <RefreshIcon size={15} />,
     availability: toolbarAvailability(
       'assistant-regenerate',
-      ({ has, isAssistantMessage, isUserMessage, isFailedAssistant }) =>
+      ({ has, isAssistantMessage, isUserMessage, isRetryableAssistant }) =>
         (isAssistantMessage || isUserMessage) &&
-        (has('regenerateMessage') || (isFailedAssistant && has('retryFailedMessage')))
+        (has('regenerateMessage') || (isRetryableAssistant && has('retryFailedMessage')))
     )
   }),
   toolbarItem({

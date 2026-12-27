@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-12-session-metrics-bar.md
+2026-11-12-session-metrics-bar.md: e71eeed446eedccd9aa0d22ef2e86533d2279586
+2026-11-12-session-metrics-bar.zh.md: 01112f052d3d8b77a0c468b88cd6a28b87d009c7

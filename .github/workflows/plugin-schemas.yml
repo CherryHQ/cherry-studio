@@ -35,8 +35,8 @@ jobs:
       - name: Check offline validation
         run: |
           pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust}.test.ts scripts/official-plugins/{schemas,package,release}.test.ts
-      - name: Check the optional Vite adapter
-        run: pnpm exec vitest run packages/plugin-cli/tests/vite.test.ts
+      - name: Check host exports and the optional Vite adapter
+        run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
       - name: Check plugin selection and reject changed outputs
         run: bash scripts/official-plugins/reproduce.test.sh
       - name: Reproduce each official plugin and test publication locally
@@ -58,7 +58,7 @@ jobs:
           build="$RUNNER_TEMP/fixture"
           mkdir -p "$build/com.cherryai.studio/ui"
           cp "$RUNNER_TEMP/schemas/examples/minimal.json" "$build/plugin.json"
-          echo 'throw new Error("package checks must never execute this module")' > "$build/com.cherryai.studio/ui/index.mjs"
+          echo 'throw new Error("package checks must never execute this module"); export default {}' > "$build/com.cherryai.studio/ui/index.mjs"
           (umask 022; TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first")
           (umask 077; TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second")
           archive=package.tgz

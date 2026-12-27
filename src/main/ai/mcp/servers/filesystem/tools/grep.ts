@@ -6,6 +6,7 @@ import * as z from 'zod'
 
 import { isTextByContent } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { GrepMatch } from '../types'
 import {
@@ -219,7 +220,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
     const truncatedLine =
       parsedMatch.content.length > MAX_LINE_LENGTH
-        ? parsedMatch.content.substring(0, MAX_LINE_LENGTH) + '...'
+        ? parsedMatch.content.substring(0, clampSurrogateBoundary(parsedMatch.content, MAX_LINE_LENGTH)) + '...'
         : parsedMatch.content
 
     matches.push({
@@ -234,7 +235,11 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     throw new Error('grep is unavailable: the bundled ripgrep binary could not be started')
   }
   if (!truncated && !result.timedOut) {
-    // A search that ran always prints a summary record, so exit 2 with no output means ripgrep rejected the pattern or arguments.
+    /**
+     * @quirk ripgrep-exit-2-partial-matches: Treat ripgrep exit code 2 with stdout as partial matches instead of a fatal error
+     * @why ripgrep exits 2 whenever any path fails (e.g. unreadable directory) even after emitting valid JSON matches and a summary record
+     * @revisit Never remove; ripgrep intentionally uses exit code 2 for partial path errors
+     */
     if (result.exitCode === 2 && !sawOutput) {
       throw new Error(`grep failed: ${result.stderr.trim() || 'ripgrep exited with code 2'}`)
     }

@@ -147,6 +147,7 @@ const actionKeys = {
     'previewFile',
     'previewInputFile',
     'resendUnsentMessage',
+    'retryFailedMessage',
     'selectMessage',
     'startEditing',
     'startNewContext',

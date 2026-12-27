@@ -30,14 +30,23 @@ beforeAll(async () => {
 })
 afterEach(cleanup)
 
-function renderMenuBar({ status, actions }: { status: MessageListItem['status']; actions: MessageListActions }) {
+function renderMenuBar({
+  status,
+  recordedModelId,
+  actions
+}: {
+  status: MessageListItem['status']
+  recordedModelId?: string
+  actions: MessageListActions
+}) {
   const message: MessageListItem = {
     id: 'assistant-1',
     role: 'assistant',
     topicId: 'topic-1',
     parentId: 'user-1',
     createdAt: '2026-01-01T00:00:00.000Z',
-    status
+    status,
+    recordedModelId
   }
   const value: MessageListProviderValue = {
     state: {
@@ -80,6 +89,7 @@ describe('MessageMenuBar failed-reply visibility', () => {
   it('keeps the action bar visible for a failed reply when the surface provides retry', () => {
     const menuBar = renderMenuBar({
       status: 'error',
+      recordedModelId: 'openai::gpt-test',
       actions: { regenerateMessage: vi.fn(), retryFailedMessage: vi.fn() }
     })
 
@@ -95,6 +105,25 @@ describe('MessageMenuBar failed-reply visibility', () => {
   it('keeps the action bar hover-only for a successful reply even when retry exists', () => {
     const menuBar = renderMenuBar({
       status: 'success',
+      actions: { regenerateMessage: vi.fn(), retryFailedMessage: vi.fn() }
+    })
+
+    expect(menuBar?.classList.contains('show')).toBe(false)
+  })
+
+  it('keeps the action bar hover-only for a paused reply even when retry exists', () => {
+    const menuBar = renderMenuBar({
+      status: 'paused',
+      actions: { regenerateMessage: vi.fn(), retryFailedMessage: vi.fn() }
+    })
+
+    expect(menuBar?.classList.contains('show')).toBe(false)
+  })
+
+  it('keeps the action bar hover-only for an error reply without a persisted model id', () => {
+    const menuBar = renderMenuBar({
+      status: 'error',
+      recordedModelId: undefined,
       actions: { regenerateMessage: vi.fn(), retryFailedMessage: vi.fn() }
     })
 

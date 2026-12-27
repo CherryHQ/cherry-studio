@@ -179,24 +179,27 @@ describe('utils/image', () => {
   })
 
   describe('prepareEntityImageBytes', () => {
+    beforeEach(() => {
+      vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 400, height: 200, close: vi.fn() }))
+    })
+
     afterEach(() => {
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
     })
 
     it('throws a localized retry error when the canvas cannot decode the input', async () => {
-      // No raw fallback: a decode failure (SVG / corrupt / odd format) surfaces so the
-      // user can retry — raw bytes are never sent to main, which could not decode them.
-      vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('cannot decode')))
-      const file = new File(['x'], 'logo.svg', { type: 'image/svg+xml' })
+      vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('cannot decode'))
+      const file = new File(['x'], 'logo.png', { type: 'image/png' })
 
       await expect(prepareEntityImageBytes(file)).rejects.toThrow('message.error.image_process_failed')
     })
 
     // A 400×200 image: the centered square starts at x 100; a framed square is used as given.
-    function drawnRegion(area?: Parameters<typeof prepareEntityImageBytes>[1]) {
-      const bitmap = { width: 400, height: 200, close: vi.fn() }
-      vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+    function drawnRegion(
+      area?: Parameters<typeof prepareEntityImageBytes>[1],
+      file = new File(['x'], 'a.png', { type: 'image/png' })
+    ) {
       const drawImage = vi.fn()
       const canvas = document.createElement('canvas')
       vi.spyOn(canvas, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
@@ -206,10 +209,26 @@ describe('utils/image', () => {
       const createElement = document.createElement.bind(document)
       vi.spyOn(document, 'createElement').mockImplementation(((tag: string) =>
         tag === 'canvas' ? canvas : createElement(tag)) as typeof document.createElement)
-      return prepareEntityImageBytes(new File(['x'], 'a.png', { type: 'image/png' }), area).then(() =>
-        drawImage.mock.calls[0].slice(1)
-      )
+      return prepareEntityImageBytes(file, area).then(() => drawImage.mock.calls[0].slice(1))
     }
+
+    it('crops a previewable SVG logo even when the bitmap decoder rejects SVG files', async () => {
+      vi.mocked(createImageBitmap).mockRejectedValueOnce(new DOMException('Cannot decode SVG', 'InvalidStateError'))
+      const image = new Image(400, 200)
+      image.decode = vi.fn().mockResolvedValue(undefined)
+      vi.stubGlobal('Image', function () {
+        return image
+      })
+      const revokeObjectURL = vi.fn()
+      vi.stubGlobal('URL', { createObjectURL: () => 'blob:logo', revokeObjectURL })
+      const file = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"/>'], 'logo.svg', {
+        type: 'image/svg+xml'
+      })
+
+      expect(await drawnRegion(undefined, file)).toEqual([100, 0, 200, 200, 0, 0, 128, 128])
+      expect(image.decode).toHaveBeenCalledOnce()
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:logo')
+    })
 
     it('keeps the largest centered square when nothing is framed', async () => {
       expect(await drawnRegion()).toEqual([100, 0, 200, 200, 0, 0, 128, 128])

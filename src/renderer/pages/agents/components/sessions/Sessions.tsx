@@ -670,7 +670,7 @@ const Sessions = ({
     [filteredGroupedSessions]
   )
 
-  const { sessionGroupSeeds, sessionSectionBy } = useSessionGroupStructure({
+  const { sessionGroupSeeds, sessionSectionBy, sessionSectionSeeds } = useSessionGroupStructure({
     pinnedGroupIds,
     sessionGroupBy,
     agentsForDisplay,
@@ -2114,6 +2114,7 @@ const Sessions = ({
       groupBy={sessionGroupByForDisplay}
       groupSeeds={sessionGroupSeeds}
       sectionBy={sessionSectionBy}
+      sectionSeeds={sessionSectionSeeds}
       collapsedState={collapsedSessionState}
       estimateItemSize={hasSessionMetaRow ? estimateSessionTwoLineRowSize : estimateResourceListDefaultRowSize}
       revealRequest={revealRequest}

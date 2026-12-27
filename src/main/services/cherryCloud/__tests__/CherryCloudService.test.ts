@@ -1170,6 +1170,22 @@ describe('CherryCloudService', () => {
       expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
     })
 
+    it('does not rebroadcast cherry_cloud.account_changed when a subsequent model sync is unchanged', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(disabledAutoPolicy))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+      const revisionAfterFirst = service.getAccountReceipt().status.revision
+      mocks.broadcast.mockClear()
+
+      mockModelSync()
+      await service['syncEntitledModels']()
+
+      expect(service.getAccountReceipt().status.revision).toBe(revisionAfterFirst)
+      expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
+    })
+
     it('publishes a withdrawal read during a refresh whose catalog read fails', async () => {
       const service = await createSignedInService()
       mockModelSync()
@@ -1769,16 +1785,18 @@ describe('CherryCloudService', () => {
     }
   )
 
-  it('returns to signed out when browser authorization expires without a callback', async () => {
+  it('returns to signed out when browser authorization expires and allows a fresh attempt', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
       mocks.appIsPackaged = true
       const service = await createService()
-      await startAuthorization(service)
+      const login = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
 
       await vi.advanceTimersByTimeAsync(10 * 60_000)
 
+      await expect(login).resolves.toMatchObject({ outcome: 'expired', status: { phase: 'signed-out' } })
       expect(mocks.broadcast).toHaveBeenCalledWith(
         'cherry_cloud.status_changed',
         expect.objectContaining({
@@ -1787,6 +1805,11 @@ describe('CherryCloudService', () => {
           displayName: null
         })
       )
+
+      const retry = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+      await service.cancelLogin()
+      await expect(retry).resolves.toMatchObject({ outcome: 'cancelled', status: { phase: 'signed-out' } })
     } finally {
       vi.useRealTimers()
     }

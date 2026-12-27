@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
-import { Component, memo, type ReactNode } from 'react'
-import { useCallback, useState } from 'react'
+import { Activity, Component, memo, type ReactNode, useCallback, useMemo, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -39,7 +38,12 @@ import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
 import type * as registerBuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
-import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  attachPluginI18nBridge,
+  UiPluginRegistry,
+  uiPluginRegistry,
+  usePluginI18nBundleVersion
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
 
@@ -794,6 +798,47 @@ describe('Renderer plugin host bridges', () => {
     expect(await screen.findByText('Translated Changes')).toBeInTheDocument()
     registry.disablePlugin(pluginId)
     bridgeDisposable.dispose()
+  })
+
+  it('refreshes a memoized plugin title after hidden language changes, bundle edits and removal', async () => {
+    const testI18n = createInstance()
+    const pluginId = 'fixture.title'
+    const ns = getPluginI18nNamespace(pluginId)
+    await testI18n.init({
+      lng: 'en-US',
+      fallbackLng: 'en-US',
+      resources: { 'en-US': { [ns]: { title: 'Changes' } }, 'zh-CN': { [ns]: { title: '更改' } } }
+    })
+    function Title() {
+      const version = usePluginI18nBundleVersion(pluginId, testI18n)
+      const title = useMemo(() => {
+        version
+        return testI18n.t('title', { ns })
+      }, [version])
+      return <h2>{title}</h2>
+    }
+    const panel = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Title />
+      </Activity>
+    )
+    const view = render(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('Changes')
+
+    view.rerender(panel('hidden'))
+    await act(() => testI18n.changeLanguage('zh-CN'))
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('更改')
+
+    view.rerender(panel('hidden'))
+    testI18n.addResourceBundle('zh-CN', ns, { title: '变更' }, true, true)
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('变更')
+
+    view.rerender(panel('hidden'))
+    testI18n.removeResourceBundle('zh-CN', ns)
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('Changes')
   })
 
   it('refreshes mounted plugin translations on lazy bundle arrival and falls back to host keys', async () => {

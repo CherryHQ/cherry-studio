@@ -417,7 +417,8 @@ describe('messageMenuBarActions', () => {
         topicId: 'topic-1',
         parentId: 'parent-1',
         createdAt: '2026-01-01T00:00:00.000Z',
-        status: 'error'
+        status: 'error',
+        recordedModelId: 'openai::gpt-test'
       },
       actions: { regenerateMessage, retryFailedMessage }
     })
@@ -461,7 +462,8 @@ describe('messageMenuBarActions', () => {
           topicId: 'topic-1',
           parentId: 'parent-1',
           createdAt: '2026-01-01T00:00:00.000Z',
-          status: 'paused'
+          status: 'error',
+          recordedModelId: 'openai::gpt-test'
         },
         actions
       })
@@ -483,6 +485,47 @@ describe('messageMenuBarActions', () => {
     expect(regenerateOnlyAction?.label).toBe('common.regenerate')
     await executeMessageMenuBarAction('assistant-regenerate', regenerateOnly)
     expect(regenerateMessage).toHaveBeenCalledWith('message-1')
+  })
+
+  it('keeps ordinary Regenerate for a paused partial reply and an error reply without a persisted model', async () => {
+    const regenerateMessage = vi.fn()
+    const retryFailedMessage = vi.fn()
+    const contextWith = (message: Record<string, unknown>) =>
+      createActionContext({
+        message: {
+          id: 'message-1',
+          role: 'assistant',
+          topicId: 'topic-1',
+          parentId: 'parent-1',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          ...message
+        } as any,
+        actions: { regenerateMessage, retryFailedMessage },
+        messageParts: [{ type: 'text', text: 'Partial answer' } as any]
+      })
+
+    // Paused: a user-stopped partial answer must not be discarded by an in-place retry
+    // after a model switch; ordinary regenerate preserves it as a sibling.
+    const paused = contextWith({ status: 'paused', recordedModelId: 'openai::model-a' })
+    expect(resolveMessageMenuBarToolbarActions(paused).find((item) => item.id === 'assistant-regenerate')?.label).toBe(
+      'common.regenerate'
+    )
+    await executeMessageMenuBarAction('assistant-regenerate', paused)
+    expect(regenerateMessage).toHaveBeenCalledWith('message-1')
+    expect(retryFailedMessage).not.toHaveBeenCalled()
+
+    // Error without a persisted row model (snapshot only, e.g. the model was deleted and
+    // re-added): a snapshot-reconstructed id cannot retry in place, so stay on Regenerate.
+    const snapshotOnly = contextWith({
+      status: 'error',
+      modelId: 'openai::model-a',
+      model: { id: 'model-a', name: 'Model A', provider: 'openai' }
+    })
+    expect(
+      resolveMessageMenuBarToolbarActions(snapshotOnly).find((item) => item.id === 'assistant-regenerate')?.label
+    ).toBe('common.regenerate')
+    await executeMessageMenuBarAction('assistant-regenerate', snapshotOnly)
+    expect(retryFailedMessage).not.toHaveBeenCalled()
   })
 
   it('exposes read aloud only for completed assistant messages with natural-language text', () => {

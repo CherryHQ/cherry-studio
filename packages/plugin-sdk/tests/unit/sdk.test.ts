@@ -29,6 +29,7 @@ import {
 import {
   appLaunchpadPageSlot,
   type AppLaunchpadPageSlotContribution,
+  normalizePluginLocale,
   PluginDiffView,
   type PluginDiffViewProps,
   resolvePluginSvgIconSrc,
@@ -485,5 +486,19 @@ describe('formatWorkspaceEnvironmentName', () => {
     expect(formatWorkspaceEnvironmentName('cherry-studio (cherry/worktree-f9a4e4)')).toBe('cherry/worktree-f9a4e4')
     expect(formatWorkspaceEnvironmentName('feat/sidebar-show')).toBe('feat/sidebar-show')
     expect(formatWorkspaceEnvironmentName('weird (name)')).toBe('name')
+  })
+})
+
+describe('normalizePluginLocale', () => {
+  it('normalizes base language and region casing', () => {
+    expect(normalizePluginLocale('en-us')).toBe('en-US')
+    expect(normalizePluginLocale('zh_CN')).toBe('zh-CN')
+    expect(normalizePluginLocale('zh')).toBe('zh-CN')
+    expect(normalizePluginLocale('ja-jp')).toBe('ja-JP')
+  })
+
+  it('does not resolve inherited object properties as locale defaults', () => {
+    expect(normalizePluginLocale('constructor')).toBe('constructor')
+    expect(normalizePluginLocale(' CONSTRUCTOR ')).toBe('constructor')
   })
 })

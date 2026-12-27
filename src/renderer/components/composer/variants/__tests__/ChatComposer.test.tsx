@@ -1061,6 +1061,19 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
   })
 
+  it('does not flash the quota notice banner while Cherry Cloud availability is unknown or stale', () => {
+    mocks.quotaExhaustion = { reason: 'unknown', state: 'loading', isFreeModel: false, isSubscribed: undefined }
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    act(() => {
+      mocks.surfaceProps?.onTextChange('hello')
+    })
+
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
   it('switches the conversation to the subscription model picked from the provider-failure notice', async () => {
     const cloudModel = { ...modelB, id: 'cherryai-subscription::cloud' as const, providerId: 'cherryai-subscription' }
     mocks.selectedModel = cloudModel
@@ -3634,6 +3647,78 @@ describe('ChatComposer', () => {
         tokens: liveDraft.tokens
       }),
       expect.any(Number)
+    )
+  })
+
+  it('does not let an unedited composer overwrite a newer draft from another tab on unmount', () => {
+    const store = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => store.get(key) as never)
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      store.set(key, value)
+    })
+
+    const tuesdayDraft = {
+      text: 'Tuesday draft',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    cacheService.set('chat.composer_draft.topic-1', tuesdayDraft, 60_000)
+    mocks.getDraft.mockReturnValue({ text: 'Tuesday draft', tokens: [] })
+
+    const originalTab = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const secondTab = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    // Second tab edits the draft to Friday and unmounts
+    cacheService.set('chat.composer_draft.topic-1', { ...tuesdayDraft, text: 'Friday draft' }, 60_000)
+    mocks.getDraft.mockReturnValue({ text: 'Friday draft', tokens: [] })
+    secondTab.unmount()
+
+    // Original tab was never edited; its unmount must not overwrite Friday with Tuesday
+    mocks.getDraft.mockReturnValue({ text: 'Tuesday draft', tokens: [] })
+    originalTab.unmount()
+
+    expect(cacheService.get('chat.composer_draft.topic-1')).toEqual(
+      expect.objectContaining({
+        text: 'Friday draft'
+      })
+    )
+  })
+
+  it('does not let an unedited empty composer clear a newer draft from another tab on topic switch', () => {
+    const store = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => store.get(key) as never)
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      store.set(key, value)
+    })
+
+    mocks.getDraft.mockReturnValue({ text: '', tokens: [] })
+
+    const originalTab = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    // Another tab writes a new question for the same topic
+    cacheService.set(
+      'chat.composer_draft.topic-1',
+      {
+        text: 'New tab question',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        mentionedModelIds: [],
+        modelMultiSelectMode: false
+      },
+      60_000
+    )
+
+    // Original tab switches to another topic without ever editing topic-1
+    originalTab.rerender(<ChatComposer topic={{ ...topic, id: 'topic-2' }} onSend={vi.fn()} />)
+
+    expect(cacheService.get('chat.composer_draft.topic-1')).toEqual(
+      expect.objectContaining({
+        text: 'New tab question'
+      })
     )
   })
 

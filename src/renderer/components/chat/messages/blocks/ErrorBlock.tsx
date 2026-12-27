@@ -7,6 +7,7 @@ import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { getHttpMessageLabelKey, getProviderLabelKey } from '@renderer/i18n/label'
 import type { SerializedError } from '@renderer/types/error'
@@ -27,7 +28,7 @@ import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } fr
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { getMessageListItemModel, isFailedAssistantMessage } from '../utils/messageListItem'
+import { getMessageListItemModel, isInPlaceRetryableAssistantMessage } from '../utils/messageListItem'
 
 const logger = loggerService.withContext('ErrorBlock')
 const HTTP_ERROR_CODES = [400, 401, 402, 403, 404, 413, 429, 500, 502, 503, 504]
@@ -71,6 +72,8 @@ const ErrorMessage: React.FC<{
 }> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
+  // Custom providers have no built-in label, so fall back to the id only when settings have no name.
+  const providerDisplayName = useProviderDisplayName(providerId)
 
   if (getProviderAuthenticationFailure(error) || isUnattributedClaudeCodeExit(error)) return null
   const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
@@ -100,10 +103,14 @@ const ErrorMessage: React.FC<{
     }
 
     if (providerId && (error?.providerId || t(i18nKey).includes('<provider>'))) {
+      const providerLabel = providerDisplayName || t(getProviderLabelKey(providerId))
+      // Trans parses interpolated text as markup, so a name like `Backup <strong>QA</strong>` would
+      // render as elements. An empty value plus element children keeps the configured name literal.
+      const providerLabelNode = <React.Fragment key="provider-name">{providerLabel}</React.Fragment>
       return (
         <Trans
           i18nKey={i18nKey}
-          values={{ provider: t(getProviderLabelKey(providerId)) }}
+          values={{ provider: '' }}
           components={{
             provider:
               navigateToRoute && !isManagedCherryProviderId(providerId) ? (
@@ -113,10 +120,11 @@ const ErrorMessage: React.FC<{
                   onClick={(event) => {
                     event.stopPropagation()
                     void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
-                  }}
-                />
+                  }}>
+                  {[providerLabelNode]}
+                </button>
               ) : (
-                <span />
+                <span>{[providerLabelNode]}</span>
               )
           }}
         />
@@ -171,6 +179,7 @@ const MessageErrorInfo: React.FC<{
     navigateErrorTarget,
     notifyError,
     renderLocalAgentUpgrade,
+    renderCompactionRecoveryActions,
     retryFailedMessage
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
@@ -191,14 +200,22 @@ const MessageErrorInfo: React.FC<{
     (!errorI18nKey &&
       (errorMessage === 'Durable response ended: length' ||
         (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
+  // A durable submission only lands here with `stop` when the message ended
+  // while a tool call was still open (#27765): the producer classifies it as
+  // `no-final-answer` precisely because the final answer never came. The raw
+  // string is an internal detail — show the actionable retry heading instead.
+  const isToolCallStreamEnded = !errorI18nKey && errorMessage === 'Durable response ended: stop'
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
-    : typeof errorI18nKey === 'string'
-      ? `error.${errorI18nKey}`
-      : ''
+    : isToolCallStreamEnded
+      ? 'error.stream_ended_before_tool_completed'
+      : typeof errorI18nKey === 'string'
+        ? `error.${errorI18nKey}`
+        : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
   const useAppOwnedHeading =
-    hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
+    hasAppOwnedI18nKey &&
+    (isOutputTruncation || isToolCallStreamEnded || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
   const authentication = getProviderAuthenticationFailure(error)
   const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
@@ -303,7 +320,7 @@ const MessageErrorInfo: React.FC<{
     }
   }
 
-  const canRetry = isFailedAssistantMessage(message) && !!retryFailedMessage
+  const canRetry = isInPlaceRetryableAssistantMessage(message) && !!retryFailedMessage
 
   const onRetry = async (event: React.MouseEvent) => {
     event.stopPropagation()
@@ -388,7 +405,7 @@ const MessageErrorInfo: React.FC<{
       </div>
 
       {/* Description */}
-      {!(isOutputTruncation && hasAppOwnedI18nKey) && (
+      {!(isOutputTruncation && hasAppOwnedI18nKey) && !(isToolCallStreamEnded && hasAppOwnedI18nKey) && (
         <div
           className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
           style={{ color: ERROR_DESCRIPTION_COLOR }}>
@@ -418,6 +435,8 @@ const MessageErrorInfo: React.FC<{
             {t('common.retry')}
           </Button>
         )}
+        {classification.i18nKey === 'error.diagnosis.compaction_content_filtered' &&
+          renderCompactionRecoveryActions?.(message)}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

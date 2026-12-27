@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import type { MessageListItem } from '../../types'
-import { getDirectAssistantModelsByUserId, toMessageListItem } from '../messageListItem'
+import {
+  getDirectAssistantModelsByUserId,
+  getRecordedModelId,
+  isInPlaceRetryableAssistantMessage,
+  toMessageListItem
+} from '../messageListItem'
 
 describe('toMessageListItem', () => {
   it('keeps an unsent user message paused so the transcript can offer resend', () => {
@@ -61,6 +66,59 @@ describe('toMessageListItem', () => {
     expect(item.modelId).toBe('openai::gpt-4o')
   })
 
+  it('keeps the persisted row model separate from a snapshot-reconstructed display id', () => {
+    const message = {
+      id: 'm-deleted-model',
+      role: 'assistant',
+      parts: [],
+      metadata: {
+        status: 'error',
+        messageSnapshot: {
+          id: 'assistant-1',
+          name: 'Assistant',
+          model: { id: 'gpt-4o', name: 'GPT-4o', provider: 'openai' }
+        }
+      }
+    } as unknown as CherryUIMessage
+
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+
+    // Display identity is reconstructed from the snapshot, but no persisted row model exists.
+    expect(item.modelId).toBe('openai::gpt-4o')
+    expect(item.recordedModelId).toBeUndefined()
+    expect(getRecordedModelId(item)).toBeUndefined()
+    expect(isInPlaceRetryableAssistantMessage(item)).toBe(false)
+  })
+
+  it('qualifies only error replies with a persisted row model for in-place retry', () => {
+    const base = {
+      id: 'm1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      parentId: 'user-1',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    } as MessageListItem
+
+    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'error', recordedModelId: 'openai::gpt-4o' })).toBe(
+      true
+    )
+    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'paused', recordedModelId: 'openai::gpt-4o' })).toBe(
+      false
+    )
+    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'success', recordedModelId: 'openai::gpt-4o' })).toBe(
+      false
+    )
+    expect(isInPlaceRetryableAssistantMessage({ ...base, status: 'error' })).toBe(false)
+    expect(
+      isInPlaceRetryableAssistantMessage({
+        ...base,
+        role: 'user',
+        status: 'error',
+        recordedModelId: 'openai::gpt-4o'
+      })
+    ).toBe(false)
+  })
+
   it('leaves the model undefined when the row has neither snapshot nor modelId (no live fallback)', () => {
     const message = { id: 'm2', role: 'assistant', parts: [], metadata: { status: 'success' } } as CherryUIMessage
 
@@ -79,6 +137,29 @@ describe('toMessageListItem', () => {
     } as CherryUIMessage
 
     expect(toMessageListItem(message, { topicId: 'topic-1' }).isContextBoundary).toBe(true)
+  })
+
+  it('extracts validated contextHandoff metadata without marking a context boundary', () => {
+    const handoff = {
+      mode: 'delta' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' },
+      deltaMessageCount: 4
+    }
+    const message = {
+      id: 'user-handoff',
+      role: 'user',
+      parts: [
+        { type: 'data-handoff', data: handoff },
+        { type: 'text', text: 'Continue' }
+      ],
+      metadata: { status: 'success' }
+    } as CherryUIMessage
+
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+
+    expect(item.contextHandoff).toEqual(handoff)
+    expect(item.isContextBoundary).toBeUndefined()
   })
 
   it('derives scheduledRunReport from a data-scheduled-run-report part', () => {

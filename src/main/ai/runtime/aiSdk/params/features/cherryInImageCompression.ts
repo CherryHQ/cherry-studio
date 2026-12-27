@@ -1,4 +1,11 @@
-import type { LanguageModelV3DataContent, LanguageModelV3FilePart, LanguageModelV3Prompt } from '@ai-sdk/provider'
+import { createHash } from 'node:crypto'
+
+import type {
+  LanguageModelV3DataContent,
+  LanguageModelV3FilePart,
+  LanguageModelV3Prompt,
+  LanguageModelV3StreamPart
+} from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
@@ -6,9 +13,24 @@ import { type AttachmentImageCompressionMode, compressImagePayload } from '@main
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
+import { getTerminalModelError } from '../../../../utils/retryError'
 import type { RequestFeature } from '../feature'
 
 const COMPRESSIBLE_IMAGE_MIME_RE = /^image\/(?:png|jpeg|webp|gif)$/i
+
+// The retry wrapper sees the original prompt, while the provider rejects the compressed bytes.
+const promptCompressedImageHashes = new WeakMap<LanguageModelV3Prompt, ReadonlyMap<string, string>>()
+const errorCompressedImageHashes = new WeakMap<object, ReadonlyMap<string, string>>()
+
+export function getCompressedUserImageHashAliases(error: unknown): ReadonlyMap<string, string> | undefined {
+  const terminal = getTerminalModelError(error)
+  return terminal && typeof terminal === 'object' ? errorCompressedImageHashes.get(terminal) : undefined
+}
+
+function recordCompressedUserImageHashAliases(error: unknown, aliases: ReadonlyMap<string, string>) {
+  const terminal = getTerminalModelError(error)
+  if (terminal && typeof terminal === 'object') errorCompressedImageHashes.set(terminal, aliases)
+}
 
 function parseDataUrlBytes(
   rawUrl: string,
@@ -55,7 +77,8 @@ function extractInlineImage(
 
 async function compressFilePart(
   part: LanguageModelV3FilePart,
-  mode: AttachmentImageCompressionMode
+  mode: AttachmentImageCompressionMode,
+  hashAliases: Map<string, string>
 ): Promise<LanguageModelV3FilePart> {
   const extracted = extractInlineImage(part.data, part.mediaType)
   if (!extracted) return part
@@ -64,6 +87,9 @@ async function compressFilePart(
     originalBase64Length: extracted.originalBase64Length
   })
   if (!compressed) return part
+  const originalHash = createHash('sha256').update(extracted.bytes).digest('hex')
+  const compressedHash = createHash('sha256').update(compressed.base64, 'base64').digest('hex')
+  if (originalHash !== compressedHash) hashAliases.set(originalHash, compressedHash)
   return { ...part, mediaType: compressed.mediaType, data: compressed.base64 }
 }
 
@@ -81,6 +107,7 @@ export function createCherryInImageCompressionMiddleware(
       if (!Array.isArray(params.prompt)) return params
       params.abortSignal?.throwIfAborted()
 
+      const hashAliases = new Map<string, string>()
       let promptChanged = false
       const nextPrompt: LanguageModelV3Prompt = await Promise.all(
         params.prompt.map(async (message) => {
@@ -89,7 +116,7 @@ export function createCherryInImageCompressionMiddleware(
           const nextContent = await Promise.all(
             message.content.map(async (part) => {
               if (part.type !== 'file') return part
-              const nextPart = await compressFilePart(part, mode)
+              const nextPart = await compressFilePart(part, mode, hashAliases)
               if (nextPart !== part) messageChanged = true
               return nextPart
             })
@@ -101,7 +128,40 @@ export function createCherryInImageCompressionMiddleware(
       )
 
       params.abortSignal?.throwIfAborted()
-      return promptChanged ? { ...params, prompt: nextPrompt } : params
+      if (!promptChanged) return params
+      if (hashAliases.size) promptCompressedImageHashes.set(nextPrompt, hashAliases)
+      return { ...params, prompt: nextPrompt }
+    },
+    async wrapGenerate({ params, doGenerate }) {
+      const aliases = promptCompressedImageHashes.get(params.prompt)
+      if (!aliases) return doGenerate()
+      try {
+        return await doGenerate()
+      } catch (error) {
+        recordCompressedUserImageHashAliases(error, aliases)
+        throw error
+      }
+    },
+    async wrapStream({ params, doStream }) {
+      const aliases = promptCompressedImageHashes.get(params.prompt)
+      if (!aliases) return doStream()
+      try {
+        const result = await doStream()
+        const boundary = new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
+          transform(part, controller) {
+            if (part.type === 'error') recordCompressedUserImageHashAliases(part.error, aliases)
+            controller.enqueue(part)
+          }
+        })
+        void result.stream.pipeTo(boundary.writable, { preventAbort: true }).catch((error: unknown) => {
+          recordCompressedUserImageHashAliases(error, aliases)
+          return boundary.writable.abort(error).catch(() => {})
+        })
+        return { ...result, stream: boundary.readable }
+      } catch (error) {
+        recordCompressedUserImageHashAliases(error, aliases)
+        throw error
+      }
     }
   }
 }

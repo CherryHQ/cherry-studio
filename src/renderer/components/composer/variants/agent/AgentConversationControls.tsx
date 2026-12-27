@@ -56,6 +56,8 @@ export interface AgentConversationControlsProps {
   selectModelLabel: string
   selectWorkspaceLabel: string
   agentChanging?: boolean
+  agentDisabled?: boolean
+  agentDisabledTooltip?: string
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
@@ -75,6 +77,8 @@ function AgentControl({
   agent,
   selectAgentLabel,
   agentChanging,
+  agentDisabled,
+  agentDisabledTooltip,
   shouldAutoSelectCreatedAgent,
   side,
   iconOnly = false,
@@ -87,6 +91,8 @@ function AgentControl({
   | 'agent'
   | 'selectAgentLabel'
   | 'agentChanging'
+  | 'agentDisabled'
+  | 'agentDisabledTooltip'
   | 'shouldAutoSelectCreatedAgent'
   | 'side'
   | 'iconOnly'
@@ -104,12 +110,14 @@ function AgentControl({
   const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
   const [agentEditDialogTarget, setAgentEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
 
+  const isDisabled = Boolean(agentChanging || agentDisabled || (agentTriggerMode === 'edit' && !agent))
+
   const agentTrigger = (
     <Button
       variant="ghost"
       size="sm"
       className={triggerClassName}
-      disabled={agentChanging || (agentTriggerMode === 'edit' && !agent)}
+      disabled={isDisabled}
       onClick={
         agentTriggerMode === 'edit' && agent
           ? () => setAgentEditDialogTarget({ kind: 'agent', id: agent.id })
@@ -139,9 +147,17 @@ function AgentControl({
   )
 
   if (agentTriggerMode !== 'selector') {
+    const editTriggerNode =
+      agentTriggerMode === 'edit' ? (
+        agentDisabled && agentDisabledTooltip ? (
+          <Tooltip content={agentDisabledTooltip}>{agentTrigger}</Tooltip>
+        ) : (
+          agentTrigger
+        )
+      ) : null
     return (
       <>
-        {agentTriggerMode === 'edit' && agentTrigger}
+        {editTriggerNode}
         {agentEditDialogTarget ? (
           <React.Suspense fallback={null}>
             <ResourceEditDialogHost
@@ -159,7 +175,7 @@ function AgentControl({
     )
   }
 
-  return (
+  const selectorNode = (
     <AgentSelector
       value={agent?.id ?? null}
       onChange={onAgentChange}
@@ -170,6 +186,16 @@ function AgentControl({
       onDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
       trigger={agentTrigger}
     />
+  )
+
+  return (
+    <>
+      {agentDisabled && agentDisabledTooltip ? (
+        <Tooltip content={agentDisabledTooltip}>{selectorNode}</Tooltip>
+      ) : (
+        selectorNode
+      )}
+    </>
   )
 }
 

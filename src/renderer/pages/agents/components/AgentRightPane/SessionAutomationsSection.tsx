@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { AlarmClock, Clock3, LoaderCircle, Pause, Radio } from 'lucide-react'
+import { AlarmClock, CircleDot, Clock3, Pause, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -63,8 +63,7 @@ function scheduledTaskSubtitle(
 }
 
 function renderScheduledTaskIcon({ task, run }: TaskConversation) {
-  if (isTaskRunRunning(run))
-    return <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 text-info motion-safe:animate-spin" />
+  if (isTaskRunRunning(run)) return <CircleDot aria-hidden="true" className="size-3.5 shrink-0 text-info" />
   if (isTaskRunQueued(run)) return <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
   if (task.status === 'missed') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
   if (task.status === 'paused') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
