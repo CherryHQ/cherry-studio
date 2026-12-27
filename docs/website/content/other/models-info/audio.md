@@ -4,12 +4,15 @@
 
 上下文长度与最大输出以 K / M 缩写并四舍五入（1K 约为 1,000～1,024 tokens，1M 约为 100 万 tokens），例如 131,072 与 128,000 均写作 128K。悬停可查看完整数值，精确限制请以模型服务商为准。
 
-> **数据更新时间**: 2026-12-16 18:47:19 UTC / 2026-12-17 02:47:19 CST (北京时间)
+> **数据更新时间**: 2026-12-24 15:34:04 UTC / 2026-12-24 23:34:04 CST (北京时间)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:函数调用,推理,识图,语音识别,语音生成,视频理解,结构化输出,文件输入;in:5:文本输入=文本,图片输入=图片,音频输入=音频,视频输入=视频;out:6:文本输出=文本,音频输出=音频">
 
 | 模型名称 | 服务商 | 上下文长度 | 最大输出 | 能力 | 输入模态 | 输出模态 |
 | --- | --- | --- | --- | --- | --- | --- |
+| Qwen Audio 3.0 ASR Flash<br><code>qwen-audio-3-0-asr-flash</code> | alibaba | - | - | 语音识别、audio-transcript | 音频 | 文本 |
+| Qwen Audio 3.0 Realtime Plus<br><code>qwen-audio-3-0-realtime-plus</code> | alibaba | - | - | 语音识别、语音生成 | 音频 | 音频 |
+| Qwen Audio 3.0 TTS Plus<br><code>qwen-audio-3-0-tts-plus</code> | alibaba | - | - | 语音生成 | 文本 | 音频 |
 | Qwen-Omni Turbo<br><code>qwen-omni-turbo</code> | alibaba | <span title="32,768">32K</span> | <span title="2,048">2K</span> | 函数调用、识图、语音识别、语音生成、视频理解 | 文本、图片、音频、视频 | 文本、音频 |
 | Qwen3-ASR Flash<br><code>qwen3-asr-flash</code> | alibaba | <span title="53,248">52K</span> | <span title="4,096">4K</span> | 语音识别、文件输入 | 音频 | 文本 |
 | Qwen3-Omni Flash<br><code>qwen3-omni-flash</code> | alibaba | <span title="65,536">64K</span> | <span title="16,384">16K</span> | 函数调用、推理、识图、语音识别、语音生成、视频理解、文件输入 | 文本、图片、音频、视频 | 文本、音频 |

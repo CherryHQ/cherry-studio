@@ -4,12 +4,14 @@
 
 上下文长度与最大输出以 K / M 缩写并四舍五入（1K 约为 1,000～1,024 tokens，1M 约为 100 万 tokens），例如 131,072 与 128,000 均写作 128K。悬停可查看完整数值，精确限制请以模型服务商为准。
 
-> **数据更新时间**: 2026-12-16 18:47:19 UTC / 2026-12-17 02:47:19 CST (北京时间)
+> **数据更新时间**: 2026-12-24 15:34:04 UTC / 2026-12-24 23:34:04 CST (北京时间)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:推理,识图,语音识别,视频理解,文件输入;in:5:图片输入=图片,音频输入=音频,视频输入=视频;out:6:文本输出=文本">
 
 | 模型名称 | 服务商 | 上下文长度 | 最大输出 | 能力 | 输入模态 | 输出模态 |
 | --- | --- | --- | --- | --- | --- | --- |
+| HappyWan<br><code>happywan</code> | alibaba | - | - | 视频生成 | 文本、图片、音频、视频 | 视频 |
+| Wan 3.0 Video<br><code>wan3-0-video</code> | alibaba | - | - | 视频生成 | 文本、图片、音频、视频 | 视频 |
 | Flux 3<br><code>flux-3-video</code> | black-forest-labs | - | - | 识图、视频理解、视频生成、文件输入 | 文本、图片、视频 | 视频 |
 | Doubao Seedance 1.0 Lite I2V<br><code>doubao-seedance-1-0-lite-i2v</code> | bytedance | - | - | 识图、视频生成、文件输入 | 文本、图片 | 视频 |
 | Doubao Seedance 1.0 Lite T2V<br><code>doubao-seedance-1-0-lite-t2v</code> | bytedance | - | - | 视频生成 | 文本 | 视频 |
