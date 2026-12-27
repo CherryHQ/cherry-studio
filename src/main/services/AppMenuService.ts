@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu } from 'electron'
+import { app, BrowserWindow, Menu, webContents } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -20,6 +20,25 @@ import {
 import { doctorSettingsPath } from '@shared/utils/doctor'
 
 const logger = loggerService.withContext('AppMenuService')
+
+// A pooled webview can still win getFocusedWebContents() after focus has
+// returned to a frame in its host. Preserve the guest while it owns input.
+const reloadFocusedContents = (ignoreCache: boolean) => {
+  const host = BrowserWindow.getFocusedWindow()?.webContents
+  const focused = webContents.getFocusedWebContents()
+  if (focused?.isDestroyed()) return
+
+  const hostHasFocus =
+    host?.focusedFrame &&
+    focused?.getType() === 'webview' &&
+    focused.hostWebContents === host &&
+    !focused.isDevToolsFocused()
+  const target = hostHasFocus ? host : (focused ?? host)
+  if (!target || target.isDestroyed()) return
+
+  if (ignoreCache) target.reloadIgnoringCache()
+  else target.reload()
+}
 
 const appMenuCommands = {
   'app.settings.open': () => t('settings.title'),
@@ -152,8 +171,18 @@ export class AppMenuService extends BaseService {
         type: 'submenu',
         label: t('appMenu.view'),
         children: [
-          { type: 'role', role: 'reload', label: t('appMenu.reload') },
-          { type: 'role', role: 'forceReload', label: t('appMenu.forceReload') },
+          {
+            type: 'custom',
+            label: t('appMenu.reload'),
+            accelerator: 'CmdOrCtrl+R',
+            click: () => reloadFocusedContents(false)
+          },
+          {
+            type: 'custom',
+            label: t('appMenu.forceReload'),
+            accelerator: 'Shift+CmdOrCtrl+R',
+            click: () => reloadFocusedContents(true)
+          },
           { type: 'role', role: 'toggleDevTools', label: t('appMenu.toggleDevTools') },
           { type: 'separator' },
           getCommandItem('app.zoom.reset'),

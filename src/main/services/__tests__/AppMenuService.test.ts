@@ -5,6 +5,7 @@ const {
   applicationMock,
   menuMock,
   browserWindowMock,
+  webContentsMock,
   shellMock,
   appMock,
   windowManagerMock,
@@ -45,7 +46,8 @@ const {
       buildFromTemplate: vi.fn((template: MenuItemConstructorOptions[]) => ({ template })),
       setApplicationMenu: vi.fn()
     },
-    browserWindowMock: { getFocusedWindow: vi.fn(() => null) },
+    browserWindowMock: { getFocusedWindow: vi.fn() },
+    webContentsMock: { getFocusedWebContents: vi.fn() },
     shellMock: {
       openExternal: vi.fn()
     },
@@ -85,6 +87,7 @@ vi.mock('@main/core/lifecycle', () => {
 vi.mock('electron', () => ({
   app: appMock,
   BrowserWindow: browserWindowMock,
+  webContents: webContentsMock,
   Menu: menuMock,
   shell: shellMock
 }))
@@ -115,6 +118,72 @@ describe('AppMenuService', () => {
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true })
+  })
+
+  describe.each([
+    ['Reload', 'CmdOrCtrl+R', 'reload'],
+    ['Force Reload', 'Shift+CmdOrCtrl+R', 'reloadIgnoringCache']
+  ] as const)('%s', (label, accelerator, method) => {
+    const contents = () => ({ isDestroyed: () => false, reload: vi.fn(), reloadIgnoringCache: vi.fn() })
+
+    const click = async (host: unknown, focused: unknown) => {
+      browserWindowMock.getFocusedWindow.mockReturnValue(host ? { webContents: host } : null)
+      webContentsMock.getFocusedWebContents.mockReturnValue(focused)
+      await (service as any).onInit()
+      const item = latestTemplate()
+        .flatMap((entry) => (entry.submenu as MenuItemConstructorOptions[] | undefined) ?? [])
+        .find((entry) => entry.label === label)
+      expect(item?.accelerator).toBe(accelerator)
+      item?.click?.(undefined as never, undefined, undefined as never)
+    }
+
+    const guestOf = (hostWebContents: unknown) => ({
+      ...contents(),
+      hostWebContents,
+      getType: () => 'webview',
+      isDevToolsFocused: () => false
+    })
+
+    afterEach(() => {
+      browserWindowMock.getFocusedWindow.mockReturnValue(null)
+    })
+
+    it('prefers a focused host frame over its keep-alive webview', async () => {
+      const host = { ...contents(), focusedFrame: {} }
+      const guest = guestOf(host)
+      await click(host, guest)
+      expect(host[method]).toHaveBeenCalledOnce()
+      expect(guest[method]).not.toHaveBeenCalled()
+    })
+
+    it('keeps focus inside the active mini app', async () => {
+      const host = { ...contents(), focusedFrame: null }
+      const guest = guestOf(host)
+      await click(host, guest)
+      expect(guest[method]).toHaveBeenCalledOnce()
+      expect(host[method]).not.toHaveBeenCalled()
+    })
+
+    it('keeps the focused browser view as the target', async () => {
+      const host = { ...contents(), focusedFrame: {} }
+      const view = { ...contents(), getType: () => 'browserView' }
+      await click(host, view)
+      expect(view[method]).toHaveBeenCalledOnce()
+      expect(host[method]).not.toHaveBeenCalled()
+    })
+
+    it('keeps the inspected guest when detached DevTools have focus', async () => {
+      const host = { ...contents(), focusedFrame: {} }
+      const guest = { ...guestOf(host), isDevToolsFocused: () => true }
+      await click(host, guest)
+      expect(guest[method]).toHaveBeenCalledOnce()
+    })
+
+    it('works without a focused window for a detached guest', async () => {
+      const guest = guestOf(contents())
+      await click(null, guest)
+      expect(guest[method]).toHaveBeenCalledOnce()
+    })
   })
 
   it('opens settings from the native app menu', async () => {
