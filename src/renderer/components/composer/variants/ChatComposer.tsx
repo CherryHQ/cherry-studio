@@ -631,6 +631,7 @@ const ChatComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
+  const textRef = useLatest(text)
   const filesRef = useLatest(files)
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases)
   const mentionedModelsRef = useLatest(mentionedModels)
@@ -1215,9 +1216,9 @@ const ChatComposerInner = ({
     const savedDraft = savedDraftBeforeEditingRef.current
     return (
       hasChatDraftContent({
-        text,
+        text: textRef.current,
         tokens: surfaceGetDraftRef.current().tokens,
-        files,
+        files: filesRef.current,
         knowledgeBaseIds: knowledgeBaseIdsRef.current,
         ...mentionedModelDraftRef.current
       }) ||
@@ -1869,11 +1870,17 @@ const ChatComposerInner = ({
     const submittedFileTokenIds = new Set(
       submittedDraft.tokens.filter((token) => token.kind === 'file').map((token) => token.id)
     )
+    const remainingFiles = cachedDraft.files.filter(
+      (file) => !submittedFileTokenIds.has(chatComposerTokenId.file(file))
+    )
+    const clearSingleModelDraft =
+      !cachedDraft.modelMultiSelectMode && tokens.length === 0 && remainingFiles.length === 0
     const clearedDraft: ChatComposerDraftCache = {
       ...cachedDraft,
       text: '',
       tokens,
-      files: cachedDraft.files.filter((file) => !submittedFileTokenIds.has(chatComposerTokenId.file(file)))
+      files: remainingFiles,
+      mentionedModelIds: clearSingleModelDraft ? [] : cachedDraft.mentionedModelIds
     }
     writeChatDraftCache(targetScopeKey, clearedDraft)
     if (activeDraftScopeKeyRef.current === targetScopeKey) {
@@ -1884,9 +1891,16 @@ const ChatComposerInner = ({
   const clearCurrentDraft = useCallback(() => {
     consumeFollowupEditRef.current()
     actionsRef.current.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false })
+    // Sync refs before clearPersistedDraftRevision notifies mounted draft-presence readers.
+    textRef.current = ''
+    filesRef.current = []
     setText('')
     setDraftTokens(undefined)
     setFiles([])
+    if (useMentionedModelSelector && !mentionedModelMultiSelectModeRef.current) {
+      setMentionedModels([])
+      mentionedModelDraftRef.current = { mentionedModelIds: [], modelMultiSelectMode: false }
+    }
     // Knowledge base selection belongs to the conversation scope, not the individual draft.
     // Clearing the composer must also drop the input-history nav state: a
     // recalled draft that gets sent/queued without further edits would otherwise
@@ -1895,7 +1909,17 @@ const ChatComposerInner = ({
     // from a stale index.
     resetHistoryIndex()
     inputHistoryToolsRef.current = null
-  }, [actionsRef, resetHistoryIndex, setFiles, setText])
+  }, [
+    actionsRef,
+    filesRef,
+    mentionedModelMultiSelectModeRef,
+    resetHistoryIndex,
+    setFiles,
+    setMentionedModels,
+    setText,
+    textRef,
+    useMentionedModelSelector
+  ])
 
   const isActiveQueueScope = useCallback(
     (targetScopeKey: string) => composerMountedRef.current && activeDraftScopeKeyRef.current === targetScopeKey,
