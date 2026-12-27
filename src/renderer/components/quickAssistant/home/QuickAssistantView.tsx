@@ -94,7 +94,6 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const [route, setRoute] = useState<MiniRoute>('home')
   const [isFirstMessage, setIsFirstMessage] = useState(true)
   const [userInputText, setUserInputText] = useState('')
-  const [translationText, setTranslationText] = useState('')
   const [clipboardText, setClipboardText] = useState('')
   const [isPinned, setIsPinnedState] = useState(false)
 
@@ -614,7 +613,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           className={containerClassName(draggable)}
           style={{ backgroundColor }}>
           <Suspense fallback={<LazyBranchFallback />}>
-            <TranslateWindow text={translationText} />
+            <TranslateWindow text={requestText} />
           </Suspense>
           <Separator className="my-2.5" />
           <Footer key="footer" {...baseFooterProps} />
@@ -646,8 +645,8 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           <main className="-m-[3px] flex flex-1 flex-col overflow-hidden p-[3px]">
             <FeatureMenus
               setRoute={(nextRoute) => {
-                // A pending clipboard refresh must not change an already submitted translation.
-                if (nextRoute === 'translate') setTranslationText(requestText)
+                // Ignore reads started before submission, but allow a later window show to refresh Translate.
+                if (nextRoute === 'translate') clipboardReadId.current++
                 setRoute(nextRoute)
               }}
               onSendMessage={handleSendMessage}

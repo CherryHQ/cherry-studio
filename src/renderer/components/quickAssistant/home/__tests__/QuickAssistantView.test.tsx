@@ -324,6 +324,7 @@ describe('QuickAssistantView', () => {
       providerId: 'anthropic',
       group: 'Anthropic'
     }
+    state.translate.mockClear()
     state.sendMessage.mockClear()
     state.stopChat.mockClear()
     state.resetTemporaryTopic.mockClear()
@@ -477,6 +478,30 @@ describe('QuickAssistantView', () => {
       await refresh.promise
     })
     expect(state.translate).toHaveBeenCalledTimes(1)
+  })
+
+  it('translates the new clipboard when the hidden window reopens on Translate', async () => {
+    state.readClipboard = true
+    const readText = vi.fn().mockResolvedValueOnce('first copy').mockResolvedValueOnce('second copy')
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+
+    const subscribeShown = vi.fn((_onShown: () => void) => () => {})
+    const controls = { subscribeShown, hide: vi.fn(), setPinned: vi.fn() }
+    render(<QuickAssistantView windowControls={controls} />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent('first copy')
+    fireEvent.click(screen.getByRole('button', { name: 'Translate route' }))
+    await waitFor(() => expect(state.translate).toHaveBeenCalledWith('first copy', 'en'))
+
+    // Hiding keeps the same view mounted and on the Translate route.
+    await act(async () => subscribeShown.mock.calls[0][0]())
+    expect(state.translate).toHaveBeenCalledTimes(2)
+    expect(state.translate).toHaveBeenLastCalledWith('second copy', 'en')
   })
 
   it.each(['empty', 'denied', 'disabled'])('drops previous clipboard text when the clipboard is %s', async (reason) => {
