@@ -4,6 +4,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test'
 
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity, LatestAgentSessionResponse } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -11,7 +12,8 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { createAgent, selectAgentWorkspace } from '../helpers/agents'
+import en from '../../../../src/renderer/i18n/locales/en-us.json'
+import { createAgent } from '../helpers/agents'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
@@ -20,6 +22,7 @@ const HASH_SUBJECT = '#420'
 const HASH_DESCRIPTION = 'Check source-order outcome'
 const HASH_COMPLETION = 'Completion details'
 const PLAIN_SUBJECT = 'Write handoff notes'
+const NO_PROJECT = en['agent.session.workspace_selector.no_project']
 
 /**
  * MP-211: plan history keeps an explicit hash-prefixed numeric task subject. A task created with
@@ -46,10 +49,12 @@ export async function agentTaskPlanHashSubject(app: RegressionApp, page: Page, t
       'The composer progress capsule is not asserted: it only mounts during an active turn, and a running row shows its spinner text instead of its title by design. The Overview Plan list is the surface that shows the preserved title.'
   })
   try {
-    await page.evaluate(({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }), {
-      path: app.paths.workspace,
-      name: app.workspaceName
-    })
+    const registered = (await page.evaluate(
+      ({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }),
+      { path: app.paths.workspace, name: app.workspaceName }
+    )) as IpcResult<AgentWorkspaceEntity>
+    if (!registered.ok)
+      throw new Error(`Project "${app.workspaceName}" was not registered: ${registered.error.message}`)
     const providerId = await ensureCustomChatProvider(app, page)
     await closeSettings(page)
     await createAgent(page, {
@@ -59,7 +64,11 @@ export async function agentTaskPlanHashSubject(app: RegressionApp, page: Page, t
       model: app.config.customProvider.chatModel,
       permission: 'Full Access'
     })
-    await selectAgentWorkspace(app, page)
+    // The shared selectAgentWorkspace helper still matches the retired "No work directory" label, so the
+    // registered project is selected here through the current trigger label and its option id.
+    await view.getByRole('button', { name: NO_PROJECT, exact: true }).last().click()
+    await page.locator(`[data-option-id="${registered.data.id}"]`).click()
+    await expect(view.getByRole('button', { name: app.workspaceName, exact: true }).last()).toBeVisible()
     await view
       .locator('[data-ui~="chat.composer"] [contenteditable="true"]')
       .first()

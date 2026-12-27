@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
@@ -10,7 +11,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import en from '../../../../src/renderer/i18n/locales/en-us.json'
 import { test } from '../fixture'
-import { createAgent, openAgentFiles, selectAgentWorkspace } from '../helpers/agents'
+import { createAgent, openAgentFiles } from '../helpers/agents'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
@@ -29,6 +30,7 @@ const CLOSE_SIDEBAR = en['common.close_sidebar']
 const BOTTOM_PANEL = en['settings.shortcuts.workbench_toggle_bottom']
 const OVERVIEW = en['agent.right_pane.tabs.details']
 const FILES = en['agent.right_pane.tabs.files']
+const NO_PROJECT = en['agent.session.workspace_selector.no_project']
 const MOVE_RIGHT = en['agent.workbench.move_tab_right']
 const MOVE_BOTTOM = en['agent.workbench.move_tab_bottom']
 
@@ -131,6 +133,24 @@ async function expectTogglePair(page: Page, host: ToggleHost, state: DockState):
     .toEqual({ bottomLeftOfRight: true, othersEndBeforeBottom: true })
 }
 
+/**
+ * The shared `selectAgentWorkspace` still waits for the pre-rename "No work directory" trigger, so this case opens
+ * the composer's project trigger itself and picks the registered project by id (as MP-205 does).
+ */
+async function selectRegisteredProject(
+  page: Page,
+  workspace: Pick<AgentWorkspaceEntity, 'id' | 'name'>
+): Promise<void> {
+  const view = page.locator('[data-ui~="agent.view"]:visible').first()
+  const trigger = view
+    .getByRole('button', { name: NO_PROJECT, exact: true })
+    .or(view.getByRole('button', { name: workspace.name, exact: true }))
+    .last()
+  await trigger.click()
+  await page.locator(`[data-option-id="${workspace.id}"]`).click()
+  await expect(view.getByRole('button', { name: workspace.name, exact: true }).last()).toBeVisible()
+}
+
 async function expectKeyboardReachable(toggle: Locator, label: string): Promise<void> {
   await toggle.focus()
   await expect(toggle, `${label}: a real focusable button`).toBeFocused()
@@ -164,13 +184,16 @@ export async function agentWorkbenchDockToggles(app: RegressionApp, page: Page, 
   let originalViewport: { width: number; height: number } | undefined
   try {
     await test.step('1) Create an Agent session on the mock provider and locate the right-panel toggle in the chat header', async () => {
-      await page.evaluate(
+      const registered = (await page.evaluate(
         ({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }),
         {
           path: app.paths.workspace,
           name: app.workspaceName
         }
-      )
+      )) as IpcResult<AgentWorkspaceEntity>
+      if (!registered.ok) {
+        throw new Error(`Project "${app.workspaceName}" was not registered: ${registered.error.message}`)
+      }
       const providerId = await ensureCustomChatProvider(app, page)
       await closeSettings(page)
       await createAgent(page, {
@@ -180,7 +203,7 @@ export async function agentWorkbenchDockToggles(app: RegressionApp, page: Page, 
         model: app.config.customProvider.chatModel,
         permission: 'Full Access'
       })
-      await selectAgentWorkspace(app, page)
+      await selectRegisteredProject(page, { id: registered.data.id, name: app.workspaceName })
       // createAgent reloads the page, so the layout is sized once the session is open.
       originalViewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
       if (originalViewport.height < DEFAULT_WINDOW_HEIGHT) {

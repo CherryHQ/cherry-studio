@@ -41,6 +41,28 @@ const OUT_OF_RANGE_STATUS = 999
 const OUT_OF_RANGE_MESSAGE = 'Saved status outside the HTTP range'
 const STATUS_LABEL = 'Status Code:'
 const MESSAGE_LABEL = 'Error Message:'
+const CHAT_ROUTE = '/v1/chat/completions'
+/** `GET /v1/models` with an optional trailing slash or query string. */
+const MODELS_ROUTE = /^\/v1\/models\/?(?:[?#].*)?$/
+
+interface ChatRequestBody {
+  model?: string
+  stream?: boolean
+  messages?: { role?: string; content?: unknown }[]
+}
+
+/** Parsed chat request body; `problem` describes an empty or unparsable body instead of throwing. */
+function readChatBody(raw: string): { body: ChatRequestBody; problem?: string } {
+  if (!raw.trim()) return { body: {}, problem: 'empty body' }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+      return { body: {}, problem: 'non-object body' }
+    return { body: parsed as ChatRequestBody }
+  } catch {
+    return { body: {}, problem: 'non-JSON body' }
+  }
+}
 
 /**
  * MP-207: the error detail dialog shows the HTTP status saved with a failed chat message exactly once,
@@ -58,6 +80,8 @@ export async function savedErrorStatusCode(app: RegressionApp, page: Page, testI
   const serverErrors: Error[] = []
   const served: string[] = []
   const unexpected: string[] = []
+  // Every gateway request with its classification; attached as evidence so non-chat traffic stays inspectable.
+  const requests: Record<string, unknown>[] = []
   const evidence: Record<string, unknown>[] = []
   testInfo.annotations.push({
     type: 'data-source',
@@ -71,26 +95,49 @@ export async function savedErrorStatusCode(app: RegressionApp, page: Page, testI
   })
   const gateway = createServer((req, res) => {
     void (async () => {
-      if (req.method === 'GET' && req.url === '/v1/models') {
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(
-          JSON.stringify({ object: 'list', data: [{ id: modelId, object: 'model', created: 0, owned_by: 'mp207' }] })
-        )
+      const { method, url = '/' } = req
+      const record: Record<string, unknown> = { method, url }
+      requests.push(record)
+      // Model-list and base-URL probes carry no body: route them before reading it so they never fail the case.
+      if (method === 'GET' || method === 'HEAD') {
+        record.kind = MODELS_ROUTE.test(url) ? 'model list' : 'probe'
+        if (record.kind === 'model list') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(
+            JSON.stringify({ object: 'list', data: [{ id: modelId, object: 'model', created: 0, owned_by: 'mp207' }] })
+          )
+        } else {
+          res.writeHead(404, { 'Content-Type': 'application/json' })
+          res.end(
+            JSON.stringify({
+              error: { message: `Unknown request URL: ${url}`, type: 'invalid_request_error', code: null }
+            })
+          )
+        }
         return
       }
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
-      const body = JSON.parse(Buffer.concat(chunks).toString()) as {
-        model?: string
-        stream?: boolean
-        messages?: unknown[]
+      const raw = Buffer.concat(chunks).toString()
+      record.bodyBytes = Buffer.byteLength(raw)
+      const { body, problem } = readChatBody(raw)
+      if (problem) {
+        // Answer like a real gateway instead of throwing inside the fixture; a step request always carries its marker.
+        record.kind = problem
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: `MP207 ${problem}`, type: 'invalid_request_error', code: null } }))
+        return
       }
-      const step = STEPS.find(({ marker }) => JSON.stringify(body.messages).includes(marker))
-      if (req.method !== 'POST' || req.url !== '/v1/chat/completions' || !step) {
-        unexpected.push(`${req.method} ${req.url} (${step?.marker ?? 'no step marker'})`)
+      // Route by the latest user turn only: earlier markers stay in the conversation history of later requests.
+      const lastUserTurn = body.messages?.findLast((message) => message?.role === 'user')
+      const step = STEPS.find(({ marker }) => JSON.stringify(lastUserTurn?.content ?? '').includes(marker))
+      if (method !== 'POST' || url !== CHAT_ROUTE || !step) {
+        record.kind = 'unexpected'
+        unexpected.push(`${method} ${url} (${step?.marker ?? 'no step marker'})`)
         failResponse(res, 'MP207 unexpected request')
         return
       }
+      record.kind = step.marker
       expect(body).toMatchObject({ model: modelId, stream: true })
       served.push(step.marker)
       const error = {
@@ -331,6 +378,10 @@ export async function savedErrorStatusCode(app: RegressionApp, page: Page, testI
   } finally {
     gateway.closeAllConnections()
     await new Promise<void>((resolve) => gateway.close(() => resolve()))
+    await testInfo.attach('MP-207 gateway requests', {
+      body: JSON.stringify({ served, unexpected, requests }, null, 2),
+      contentType: 'application/json'
+    })
     await page.evaluate(
       async ({ assistantId, providerId, namingEnabled }) => {
         await window.api.preference.set('topic.naming.enabled', namingEnabled)
