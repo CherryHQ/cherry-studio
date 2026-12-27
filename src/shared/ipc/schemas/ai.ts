@@ -57,6 +57,7 @@ import {
   AgentSessionWorkspaceSourceSchema,
   AgentWorkspaceCreateDefaultsSchema,
   AgentWorkspaceEntitySchema,
+  AgentWorkspaceIconSchema,
   CreateEmptyAgentWorkspaceSchema,
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
@@ -935,6 +936,10 @@ export const aiRequestSchemas = {
   'ai.agent.workspace.select_folder': defineRoute({
     input: z.void(),
     output: z.strictObject({ path: AbsoluteFilePathSchema, selectionId: z.uuid().optional() }).nullable()
+  }),
+  'ai.agent.workspace.icon.matches_pin': defineRoute({
+    input: z.strictObject({ workspaceId: WorkspaceIdForIconSchema, icon: AgentWorkspaceIconSchema }),
+    output: z.boolean()
   }),
   'ai.agent.workspace.icon.can_pin': defineRoute({
     input: z.union([

@@ -15,7 +15,7 @@ import * as discovery from '../resolveWorkspaceIcon'
 import { WorkspaceIconCoordinator } from '../WorkspaceIconCoordinator'
 import { workspaceIconDecoderService } from '../WorkspaceIconDecoderService'
 
-vi.mock('@data/services/AgentWorkspaceService', () => ({ agentWorkspaceService: { getById: vi.fn() } }))
+vi.mock('@data/services/AgentWorkspaceService', () => ({ agentWorkspaceService: { getRowById: vi.fn() } }))
 vi.mock('../workspaceIconAccess', () => ({
   watchWorkspaceIconDocument: () => () => {},
   workspaceIconAccess: () => 'editor'
@@ -36,15 +36,15 @@ async function openWorkspace({ onTestFinished }: Pick<TestContext, 'onTestFinish
       .png()
       .toFile(source(id))
   }
-  vi.mocked(agentWorkspaceService.getById).mockImplementation((id) => ({
+  vi.mocked(agentWorkspaceService.getRowById).mockImplementation((id) => ({
     id,
     path: AbsoluteFilePathSchema.parse(join(directory, id)),
     name: id,
     type: AGENT_WORKSPACE_TYPE.USER,
     icon: null,
     orderKey: id,
-    createdAt: '2026-01-01',
-    updatedAt: '2026-01-01'
+    createdAt: 11,
+    updatedAt: 11
   }))
   vi.spyOn(application, 'getPath').mockImplementation((key, filename = '') =>
     key === 'feature.agents.workspace_icon_cache' ? join(directory, 'Cache', 'icons', filename) : directory

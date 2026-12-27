@@ -365,6 +365,37 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(await readdir(profile)).toEqual([])
     })
 
+    it('returns the saved path only to an editor, even when the pinned image is missing', async () => {
+      const project = path.join(await realpath(root), 'pinned')
+      await mkdir(project)
+      const icon = 'project:art/missing.png'
+      const { id: workspaceId } = await registerWorkspace(project)
+      agentWorkspaceService.update(workspaceId, { icon })
+      expect((await registerWorkspace(project)).icon).toBe('project')
+
+      vi.mocked(access.workspaceIconAccess).mockImplementation((sender) =>
+        sender === ctx.senderId ? 'editor' : 'viewer'
+      )
+      const viewer = { senderId: 'tasks' }
+      const query = { items: [{ workspaceId, includeSource: true }] }
+      const [visible] = await aiHandlers['ai.agent.workspace.icon.query'](query, viewer)
+      expect(visible.source).toBeUndefined()
+      expect(visible.pinned).toBeUndefined()
+      await vi.waitFor(
+        async () =>
+          expect(await read(workspaceId)).toMatchObject({
+            source: 'art/missing.png',
+            pinned: true,
+            status: 'missing'
+          }),
+        { timeout: 3000 }
+      )
+      const match = 'ai.agent.workspace.icon.matches_pin'
+      expect(await router.dispatch(match, { workspaceId, icon }, viewer)).toBe(false)
+      expect(await router.dispatch(match, { workspaceId, icon }, ctx)).toBe(true)
+      expect(await router.dispatch(match, { workspaceId, icon: 'project:other.png' }, ctx)).toBe(false)
+    })
+
     it.each(['reset', 'reselect'])('applies a fresh automatic preview on %s', async (action) => {
       const project = path.join(await realpath(root), 'switch')
       await paint(project)

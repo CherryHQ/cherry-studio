@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import type { AgentWorkspaceRow } from '@data/db/schemas/agentWorkspace'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import type { IconDiscovery, resolveWorkspaceIcon } from '../resolveWorkspaceIcon'
@@ -19,12 +20,12 @@ const initial = {
   icon: null,
   type: AGENT_WORKSPACE_TYPE.USER,
   orderKey: 'a',
-  createdAt: '2026-01-01',
-  updatedAt: '2026-01-01'
-} satisfies AgentWorkspaceEntity
+  createdAt: 11,
+  updatedAt: 11
+} satisfies AgentWorkspaceRow
 const winner = { status: 'found', path: 'app/icon.webp', fingerprint: 'one', thumbnail: Buffer.from('local') } as const
 const host = vi.hoisted(() => ({
-  lookup: vi.fn<(id: string) => AgentWorkspaceEntity>(),
+  lookup: vi.fn<(id: string) => AgentWorkspaceRow>(),
   access: vi.fn((window: string | null) =>
     window === 'main' || window === 'route' ? 'editor' : window === 'selection' || window === 'tasks' ? 'viewer' : null
   ),
@@ -38,7 +39,7 @@ const host = vi.hoisted(() => ({
   put: vi.fn<WorkspaceIconCache['put']>(),
   remove: vi.fn()
 }))
-vi.mock('@data/services/AgentWorkspaceService', () => ({ agentWorkspaceService: { getById: host.lookup } }))
+vi.mock('@data/services/AgentWorkspaceService', () => ({ agentWorkspaceService: { getRowById: host.lookup } }))
 vi.mock('../workspaceIconAccess', () => ({
   watchWorkspaceIconDocument: () => () => {},
   workspaceIconAccess: host.access
@@ -60,7 +61,7 @@ vi.mock('../WorkspaceIconCache', () => ({
 describe('WorkspaceIconCoordinator', () => {
   const notify = vi.mocked(application.get('IpcApiService').send)
   let icons: WorkspaceIconCoordinator
-  let row: AgentWorkspaceEntity
+  let row: AgentWorkspaceRow
   let saved: CachedIcon | undefined
 
   beforeEach(() => {
@@ -129,7 +130,7 @@ describe('WorkspaceIconCoordinator', () => {
     if (change === 'forget') icons.forgetFolder('main', selectionId)
     if (change === 'disconnect') icons.disconnect('main')
     if (change === 'root') host.inspect.mockResolvedValueOnce({ path: home, identity: 'new' })
-    if (change === 'record') row = { ...row, updatedAt: '2026-01-02' }
+    if (change === 'record') row = { ...row, updatedAt: 12 }
     gate.resolve('ok')
     expect(await pending).toBe(false)
   })
@@ -287,10 +288,10 @@ describe('WorkspaceIconCoordinator', () => {
       await read()
       await vi.waitFor(() => expect(saved?.status).toBe(previous.status))
       icons.disconnect('main')
-      row = { ...row, icon: 'lucide:folder', updatedAt: '2026-01-02' }
+      row = { ...row, icon: 'lucide:folder', updatedAt: 12 }
       const replacement = { ...winner, path: 'new.webp', thumbnail: Buffer.from('new') }
       host.discover.mockResolvedValue(replacement)
-      row = { ...row, icon: null, updatedAt: '2026-01-03' }
+      row = { ...row, icon: null, updatedAt: 13 }
       await vi.waitFor(async () => expect((await read()).source).toBe(replacement.path))
     }
   )
@@ -403,7 +404,7 @@ describe('WorkspaceIconCoordinator', () => {
 
   it('keeps subscribers informed when a workspace is renamed during discovery', async () => {
     const gate = await startBlockedScan()
-    row = { ...row, name: 'New title', updatedAt: '2026-01-02' }
+    row = { ...row, name: 'New title', updatedAt: 12 }
     host.discover.mockResolvedValueOnce({ ...winner, path: 'new.png' })
     await read('route')
     gate.resolve(winner)
@@ -418,12 +419,12 @@ describe('WorkspaceIconCoordinator', () => {
       if (change === 'delete') icons.revoke(id)
       if (change === 'lock') row = { ...row, icon: 'project:new.webp' }
       if (change === 'manual') row = { ...row, icon: 'lucide:folder' }
-      if (change === 'recreate') row = { ...row, createdAt: '2026-01-02' }
+      if (change === 'recreate') row = { ...row, createdAt: 12 }
       if (change === 'directory replacement') host.inspect.mockResolvedValue({ path: home, identity: 'replaced' })
       if (change === 'unsubscribe') icons.forget('main', [id])
       if (change === 'reset') {
-        row = { ...row, icon: 'lucide:folder', updatedAt: '2026-02-02' }
-        row = { ...row, icon: null, updatedAt: '2026-02-03' }
+        row = { ...row, icon: 'lucide:folder', updatedAt: 22 }
+        row = { ...row, icon: null, updatedAt: 23 }
       }
       if (change === 'refresh') {
         host.discover.mockResolvedValueOnce({ status: 'missing' })

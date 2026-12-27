@@ -1,13 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import type { AgentWorkspaceRow } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { isSameOrInside } from '@main/utils/file'
-import {
-  AGENT_WORKSPACE_TYPE,
-  type AgentWorkspaceEntity,
-  parseWorkspaceIcon
-} from '@shared/data/api/schemas/agentWorkspaces'
+import { AGENT_WORKSPACE_TYPE, parseWorkspaceIcon } from '@shared/data/api/schemas/agentWorkspaces'
 import {
   workspaceBitmapPath,
   type WorkspaceIconPreview,
@@ -39,7 +36,7 @@ interface Connection {
   unwatch: () => void
 }
 
-type WorkspaceVersion = Pick<AgentWorkspaceEntity, 'path' | 'createdAt' | 'updatedAt' | 'icon'>
+type WorkspaceVersion = Pick<AgentWorkspaceRow, 'path' | 'createdAt' | 'updatedAt' | 'icon'>
 
 interface Project extends WorkspaceVersion {
   check?: Promise<IconRoot | null | undefined>
@@ -49,7 +46,7 @@ interface Project extends WorkspaceVersion {
   failure?: 'unavailable' | 'incomplete'
 }
 
-function matches(project: WorkspaceVersion, row: AgentWorkspaceEntity | undefined) {
+function matches(project: WorkspaceVersion, row: AgentWorkspaceRow | undefined) {
   return (
     row?.createdAt === project.createdAt &&
     row.updatedAt === project.updatedAt &&
@@ -79,7 +76,7 @@ async function projectRoot(path: string, signal: AbortSignal) {
 
 function workspace(id: string) {
   try {
-    const row = agentWorkspaceService.getById(id)
+    const row = agentWorkspaceService.getRowById(id)
     return row.type === AGENT_WORKSPACE_TYPE.USER ? row : undefined
   } catch {
     // A late request can race deletion. Do not include paths or database errors in this channel.
@@ -265,6 +262,14 @@ export class WorkspaceIconCoordinator {
     return { connection, workspaceId, path, authorized }
   }
 
+  matchesPin(senderId: WindowId | null, id: string, icon: string) {
+    return (
+      workspaceIconAccess(senderId, id) === 'editor' &&
+      parseWorkspaceIcon(icon)?.kind === 'project' &&
+      workspace(id)?.icon === icon
+    )
+  }
+
   async canPin(senderId: WindowId | null, target: InputFor<'ai.agent.workspace.icon.can_pin'>): Promise<boolean> {
     const relative = workspaceBitmapPath(target.icon)
     if (!relative) return false
@@ -362,13 +367,23 @@ export class WorkspaceIconCoordinator {
       this.projects.set(id, project)
     }
 
+    // A saved pin is still editable if the image is missing or the thumbnail isn't ready.
+    const state = (status: WorkspaceIconSnapshot['status']) => {
+      const snapshot = this.state(id, status)
+      if (project.lockedPath && item.includeSource && workspaceIconAccess(senderId, id) === 'editor') {
+        snapshot.source = project.lockedPath
+        snapshot.pinned = true
+      }
+      return snapshot
+    }
+
     // Even the first root check belongs to the bounded job. Registration and startup never scan.
     const priority = shouldRefresh ? 'refresh' : item.current ? 'current' : 'visible'
     const directory = project.directory
     if (shouldRefresh || !directory || !this.storage.hasLoaded(id, directory.cacheIdentity)) {
       if (!shouldRefresh && !this.jobs.status(id) && project.retryAt > Date.now())
-        return this.state(id, project.failure ?? 'incomplete')
-      return this.state(id, this.schedule(id, project, priority))
+        return state(project.failure ?? 'incomplete')
+      return state(this.schedule(id, project, priority))
     }
     const accessForCheck = () =>
       this.connections.get(senderId) === connection &&
@@ -379,7 +394,7 @@ export class WorkspaceIconCoordinator {
     const root = await this.inspect(id, project)
     const access = accessForCheck()
     if (!access || !matches(project, workspace(id))) return this.state(id, 'unavailable')
-    if (root === undefined) return this.state(id, 'incomplete')
+    if (root === undefined) return state('incomplete')
     if (root?.identity !== directory.root.identity || root.path !== directory.root.path) {
       this.revoke(id)
       return this.state(id, 'unavailable')
@@ -395,13 +410,10 @@ export class WorkspaceIconCoordinator {
         : retryPending
           ? 'incomplete'
           : (cached?.status ?? 'incomplete')
-    const snapshot = this.state(id, status)
+    const snapshot = state(status)
     if (cached?.status === 'found') {
       snapshot.thumbnail = 'data:image/webp;base64,' + cached.thumbnail.toString('base64')
-      if (access === 'editor' && item.includeSource) {
-        snapshot.source = cached.path
-        if (project.lockedPath) snapshot.pinned = true
-      }
+      if (!project.lockedPath && access === 'editor' && item.includeSource) snapshot.source = cached.path
     }
     return snapshot
   }

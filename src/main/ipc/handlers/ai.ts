@@ -520,6 +520,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application
       .get('AgentWorkspaceStorageService')
       .icons.selectFolder(senderId, () => selectFolder({ canCreateDirectory: true })),
+  'ai.agent.workspace.icon.matches_pin': async ({ workspaceId, icon }, { senderId }) =>
+    application.get('AgentWorkspaceStorageService').icons.matchesPin(senderId, workspaceId, icon),
   'ai.agent.workspace.icon.can_pin': (target, { senderId }) =>
     application.get('AgentWorkspaceStorageService').icons.canPin(senderId, target),
   'ai.agent.workspace.icon.preview': (target, { senderId }) =>
