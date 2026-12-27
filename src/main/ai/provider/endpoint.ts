@@ -3,15 +3,18 @@
  * `docs/dev/references/ai/adapter-family.md` for design rationale.
  */
 
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
+import { isAzureOpenAIProvider } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type AppProviderId, appProviderIds } from '../types'
 import { getBaseUrl } from '../utils/provider'
 import { resolveGatewayRoute } from './gatewayRouting'
+import { isVertexMaasModelId } from './vertex'
 
 export interface ResolvedEndpoint {
   /** `undefined` when neither model nor provider declares an endpoint. */
@@ -107,6 +110,51 @@ export function resolveAiSdkProviderId(provider: Provider, endpointType: Endpoin
     return appProviderIds['open-responses']
   }
   return appProviderIds['openai-compatible']
+}
+
+/** Shared Azure adapter selection between `buildAzureConfig` and capability checks. */
+export function resolveAzureRuntimeProviderId(
+  model: Model,
+  endpointType: EndpointType | undefined,
+  aiSdkProviderId: AppProviderId
+): 'azure' | 'azure-anthropic' | 'azure-responses' {
+  const modelId = model.apiModelId ?? model.id
+  if (modelId.startsWith('claude') || endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
+    return 'azure-anthropic'
+  }
+  return aiSdkProviderId === 'azure-responses' ? 'azure-responses' : 'azure'
+}
+
+/** Shared Vertex adapter selection between `buildVertexConfig` and capability checks. */
+export function resolveVertexRuntimeProviderId(
+  model: Model,
+  aiSdkProviderId: AppProviderId
+): 'google-vertex' | 'google-vertex-anthropic' | 'google-vertex-maas' {
+  const modelId = model.apiModelId ?? model.id
+  const isAnthropic = aiSdkProviderId === 'google-vertex-anthropic' || modelId.startsWith('claude')
+  if (!isAnthropic && isVertexMaasModelId(modelId)) {
+    return 'google-vertex-maas'
+  }
+  return isAnthropic ? 'google-vertex-anthropic' : 'google-vertex'
+}
+
+/** Pure synchronous derivation of the runtime AI SDK provider id without DB reads or throws. */
+export function resolveRuntimeProviderId(
+  provider: Provider,
+  model: Model,
+  endpointType: EndpointType | undefined
+): AppProviderId {
+  const aiSdkProviderId = resolveAiSdkProviderId(provider, endpointType)
+  if (isManagedCherryCloudModel(provider.id)) {
+    return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic' : 'openai-compatible'
+  }
+  if (isAzureOpenAIProvider(provider)) {
+    return resolveAzureRuntimeProviderId(model, endpointType, aiSdkProviderId)
+  }
+  if (aiSdkProviderId === 'google-vertex' || aiSdkProviderId === 'google-vertex-anthropic') {
+    return resolveVertexRuntimeProviderId(model, aiSdkProviderId)
+  }
+  return aiSdkProviderId
 }
 
 /**

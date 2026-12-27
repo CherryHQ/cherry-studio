@@ -34,6 +34,7 @@ import {
 } from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
+import { supportsGatewayPdfDocuments } from './utils/pdfSupport'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
@@ -125,12 +126,14 @@ export async function prepareGatewayMessage(
     resolveAnthropicCacheSettings(provider).enabled
       ? provider.settings?.cacheControl?.ttl
       : undefined
+  const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
+  const supportsPdfDocuments =
+    inputFormat === 'anthropic' ? supportsGatewayPdfDocuments(provider, model, endpoint.endpointType) : undefined
   const converter = MessageConverterFactory.create(inputFormat, {
     ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
-    ...(cacheControlTtl ? { cacheControlTtl } : {})
+    ...(cacheControlTtl ? { cacheControlTtl } : {}),
+    ...(supportsPdfDocuments !== undefined ? { supportsPdfDocuments } : {})
   })
-
-  const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
   // These adapters derive instructions from messages and ignore the provider option.
   const instructionsInMessages = adapter === 'open-responses' || adapter === 'xai-responses'
   const responsesInstructions =

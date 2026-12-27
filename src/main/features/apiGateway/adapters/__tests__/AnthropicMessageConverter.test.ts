@@ -682,3 +682,196 @@ describe('AnthropicMessageConverter cache control TTL', () => {
     }
   )
 })
+
+describe('AnthropicMessageConverter supportsPdfDocuments', () => {
+  it('replaces tool_result base64 and URL PDF documents with omission notices without relocating file parts', () => {
+    const noPdfConverter = new AnthropicMessageConverter({ supportsPdfDocuments: false })
+    const msgs = noPdfConverter.toUIMessages(
+      params({
+        messages: [
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_pdf', name: 'Read', input: {} }] },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'tu_pdf',
+                content: [
+                  { type: 'text', text: 'PDF pages: 2' },
+                  {
+                    type: 'document',
+                    title: 'report.pdf',
+                    source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' }
+                  },
+                  {
+                    type: 'document',
+                    source: { type: 'url', url: 'https://example.com/spec.pdf' }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    expect(msgs).toHaveLength(1)
+    const output = (msgs[0].parts[0] as { output?: string }).output ?? ''
+    expect(output).toContain('PDF pages: 2')
+    expect(output).toContain('[tool-result attachment call_id="tu_pdf" document=1] (application/pdf, report.pdf)')
+    expect(output).toContain('[tool-result attachment call_id="tu_pdf" document=2] (application/pdf)')
+    expect(output).toContain('omitted')
+    expect(output).not.toContain('JVBERg==')
+    expect(output).not.toContain('attached in the following user message')
+    expect(msgs.flatMap((m) => m.parts).filter((part) => part.type === 'file')).toEqual([])
+  })
+
+  it('inlines tool_result plain-text documents without creating file parts or relocated user messages', () => {
+    const noPdfConverter = new AnthropicMessageConverter({ supportsPdfDocuments: false })
+    const msgs = noPdfConverter.toUIMessages(
+      params({
+        messages: [
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_txt', name: 'Read', input: {} }] },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'tu_txt',
+                content: [
+                  {
+                    type: 'document',
+                    title: 'notes.txt',
+                    context: 'Q4 engineering summary',
+                    source: { type: 'text', media_type: 'text/plain', data: 'Plain document body' }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    expect(msgs).toHaveLength(1)
+    expect((msgs[0].parts[0] as { output?: string }).output).toBe(
+      '[Document: notes.txt]\n[Context: Q4 engineering summary]\nPlain document body'
+    )
+  })
+
+  it('converts top-level user PDF and plain-text documents to text parts while preserving cache metadata', () => {
+    const noPdfConverter = new AnthropicMessageConverter({ supportsPdfDocuments: false })
+    const cache = { type: 'ephemeral' } as const
+    const msgs = noPdfConverter.toUIMessages(
+      params({
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'document',
+                title: 'report.pdf',
+                cache_control: cache,
+                source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' }
+              },
+              {
+                type: 'document',
+                source: { type: 'url', url: 'https://example.com/spec.pdf' }
+              },
+              {
+                type: 'document',
+                title: 'notes.txt',
+                context: 'Reviewer note',
+                cache_control: cache,
+                source: { type: 'text', media_type: 'text/plain', data: 'Inline text' }
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    const parts = msgs[0].parts
+    expect(parts.every((part) => part.type === 'text')).toBe(true)
+    expect(parts[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('"report.pdf" (application/pdf)'),
+      providerMetadata: { anthropic: { cacheControl: cache } }
+    })
+    expect((parts[0] as { text: string }).text).not.toContain('JVBERg==')
+    expect(parts[1]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('application/pdf')
+    })
+    expect(parts[1]).not.toHaveProperty('providerMetadata')
+    expect(parts[2]).toEqual({
+      type: 'text',
+      text: '[Document: notes.txt]\n[Context: Reviewer note]\nInline text',
+      providerMetadata: { anthropic: { cacheControl: cache } }
+    })
+  })
+
+  it('keeps tool_result image relocation unchanged when supportsPdfDocuments is false', () => {
+    const noPdfConverter = new AnthropicMessageConverter({ supportsPdfDocuments: false })
+    const msgs = noPdfConverter.toUIMessages(
+      params({
+        messages: [
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_img', name: 'Read', input: {} }] },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'tu_img',
+                content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }]
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    expect((msgs[0].parts[0] as { output?: string }).output).toContain(
+      '[tool-result attachment call_id="tu_img" image=1] (image/png): attached in the following user message'
+    )
+    expect(msgs[1]?.parts).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="tu_img" image=1]' },
+      { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' }
+    ])
+  })
+
+  it('retains PDF file parts when supportsPdfDocuments is true', () => {
+    const pdfConverter = new AnthropicMessageConverter({ supportsPdfDocuments: true })
+    const msgs = pdfConverter.toUIMessages(
+      params({
+        messages: [
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_pdf', name: 'Read', input: {} }] },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'tu_pdf',
+                content: [
+                  {
+                    type: 'document',
+                    title: 'Report',
+                    context: 'Q4',
+                    source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    expect(msgs[1]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      url: 'data:application/pdf;base64,JVBERg==',
+      providerMetadata: { anthropic: { title: 'Report', context: 'Q4' } }
+    })
+  })
+})
