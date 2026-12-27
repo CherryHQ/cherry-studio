@@ -2098,6 +2098,7 @@
   "error.diagnosis.region": "お住まいの地域ではご利用いただけません。プロキシを設定するか、お住まいの地域で利用可能なプロバイダーに切り替えてください",
   "error.diagnosis.server": "サーバーエラーが発生しました。しばらくしてから再試行してください",
   "error.diagnosis.stream": "応答が中断されました。ネットワークの安定性を確認するか、再試行してください。",
+  "error.diagnosis.thinking_result_format": "思考モードが有効な場合、プロバイダーは result_format = \"message\" を要求します。思考モードをオフにするか、モデルを切り替えてください。",
   "error.diagnosis.tool_arguments": "ツールの引数を解析できませんでした",
   "error.diagnosis.unknown": "エラーが発生しました",
   "error.diagnosis.view_details": "詳細を表示",

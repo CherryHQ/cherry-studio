@@ -164,6 +164,9 @@ function providerPayloadFields(value: object) {
   const detailError =
     detail?.error && typeof detail.error === 'object' ? (detail.error as Record<string, unknown>) : null
 
+  const response = payload.type === 'response.failed' ? payload.response : undefined
+  const failed = response && typeof response === 'object' && 'error' in response ? response.error : undefined
+  const failureMessage = failed && typeof failed === 'object' && 'message' in failed ? failed.message : undefined
   return {
     error,
     payload,
@@ -172,6 +175,7 @@ function providerPayloadFields(value: object) {
     messages: [
       error?.message,
       payload.message,
+      failureMessage,
       detailError?.message,
       detail?.message,
       payload.msg,
@@ -233,7 +237,7 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
-  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API error \([45]\d{2}\):\s*|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {

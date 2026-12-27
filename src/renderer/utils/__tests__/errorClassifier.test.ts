@@ -113,6 +113,32 @@ describe('classifyError', () => {
     ).not.toBe(key)
   })
 
+  // A failed Responses event can arrive either as the gateway's HTTP body or in a session error.
+  it('explains the thinking and result_format conflict only on a provider 400', () => {
+    const key = 'error.diagnosis.thinking_result_format'
+    const detail =
+      '<400> InternalError.Algo.InvalidParameter: The result_format parameter must be "message" when enable_thinking is true'
+    const event = { type: 'response.failed', response: { error: { code: 'InvalidParameter', message: detail } } }
+    const message = 'API error (400): ' + JSON.stringify({ ...event, error: event })
+    const failure = serializeError(new Error(message))
+    for (const error of [
+      failure,
+      makeCopiedRetry('Bad Request', [failure]),
+      makeApiCallAttempt({ statusCode: 400, responseBody: JSON.stringify(event) }),
+      makeError({ message: detail, statusCode: 400 })
+    ]) {
+      expect(classifyError(error, 'relay')).toMatchObject({ category: 'bad_request', i18nKey: key })
+    }
+    for (const error of [
+      makeError({ message, statusCode: 401 }),
+      makeError({ message, errorSource: 'local' }),
+      makeError({ statusCode: 400, message: 'Invalid result_format parameter' }),
+      makeError({ statusCode: 400, message: detail.replace('true', 'false') })
+    ]) {
+      expect(classifyError(error).i18nKey).not.toBe(key)
+    }
+  })
+
   describe('unsupported thinking-off request (#22112)', () => {
     function rejection(code: string, statusCode = 422) {
       return serializeError(

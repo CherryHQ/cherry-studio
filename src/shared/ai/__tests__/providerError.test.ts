@@ -23,6 +23,18 @@ const PROVIDER_TEXT_FIELDS = [
 ] as const
 
 describe('getSafeProviderErrorMessage', () => {
+  // Use only the failed event's diagnostic. The response can also contain prompts and output.
+  it('reads a failed Responses diagnostic in a parenthesized status wrapper', () => {
+    const event = { type: 'response.failed', response: { error: { message: 'bad option' }, output: 'private output' } }
+    expect(getSafeProviderErrorMessage({ message: 'API error (400): ' + JSON.stringify(event) })).toBe('bad option')
+    expect(getSafeProviderErrorMessage({ data: { ...event, type: 'response.completed' } })).toBe('')
+    expect(
+      getSafeProviderErrorMessage({
+        data: { type: 'response.failed', response: { error: { message: '{"request":"private"}' } } }
+      })
+    ).toBe('')
+  })
+
   it.each(PROVIDER_TEXT_FIELDS)(
     'rejects closed unquoted and numeric-leading containers in %s',
     (_field, payloadFor) => {

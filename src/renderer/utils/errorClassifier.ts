@@ -349,6 +349,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (/\bthe result_format parameter must be ["']message["'] when enable_thinking is true\b/i.test(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.thinking_result_format',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
     if (isAutoToolChoiceUnsupported(detail)) {
       return {
         category: 'bad_request',
