@@ -19,6 +19,7 @@ import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
   clearDeletedCompressionModelsTx,
+  clearDeletedProviderExemptionsTx,
   clearSessionsUsingLocalModelsTx,
   type CompressionModelChanges,
   getUserDefaultModelIds,
@@ -1261,7 +1262,7 @@ class ProviderService {
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
     const compressionChanges: CompressionModelChanges = { assistantIds: [] }
-    const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
+    const { deletedModelCount, redactionSettings } = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
         .from(userProviderTable)
@@ -1324,9 +1325,15 @@ class ProviderService {
       }
 
       application.get('VaultService').deleteSecretScopeTx(tx, 'providers', [providerId])
-      return models.length
+      return { deletedModelCount: models.length, redactionSettings: clearDeletedProviderExemptionsTx(tx, providerId) }
     })
 
+    if (redactionSettings) {
+      void application
+        .get('PreferenceService')
+        .syncCommittedValue('feature.redaction.settings', redactionSettings)
+        .catch(() => logger.warn('Failed to sync redaction exemptions after provider deletion'))
+    }
     if (deletedModelCount > 0) pinService.notifyPurged()
     notifyModelsDeleted(providerModelIds, affectedSessionIds, compressionChanges)
 
