@@ -188,11 +188,22 @@ export class AgentBrowserRuntimeService {
     this.emit()
   }
 
-  update(sessionId: string, patch: Partial<Omit<AgentBrowserResource, 'sessionId' | 'pageId'>>, pageId?: string): void {
+  update(
+    sessionId: string,
+    patch: Partial<Omit<AgentBrowserResource, 'sessionId' | 'pageId'>>,
+    pageId?: string,
+    options?: { inPage?: boolean }
+  ): void {
     const existing = this.get(sessionId, pageId)
     const session = this.sessions.get(sessionId)
     if (!existing || !session) return
     const isPendingEntry = this.pendingEntryNavigations.get(sessionId)?.has(existing.pageId) ?? false
+    const inPage = options?.inPage ?? false
+    const committedPendingEntry =
+      isPendingEntry &&
+      (!existing.ready
+        ? patch.ready === true
+        : patch.url !== undefined && (!inPage || patch.url === existing.entryUrl))
     const uncommittedPendingEntry =
       existing.ready &&
       isPendingEntry &&
@@ -209,12 +220,7 @@ export class AgentBrowserRuntimeService {
           patch.url !== existing.entryUrl))
         ? { ...patch, entryUrl: undefined }
         : patch
-    if (
-      isPendingEntry &&
-      (!existing.ready
-        ? patch.ready === true
-        : patch.url !== undefined || patch.loading === false || patch.failed === true)
-    ) {
+    if (committedPendingEntry || uncommittedPendingEntry) {
       this.clearPendingEntry(sessionId, existing.pageId)
     }
     if (Object.entries(nextPatch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)) return

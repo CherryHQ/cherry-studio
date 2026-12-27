@@ -203,6 +203,28 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(2)
   })
 
+  it('does not let a same-document history update commit an unrelated pending navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // Enter a download URL while page A runs history.replaceState(state, '', location.href).
+    runtime.navigate('one', tab, 'https://example.com/download.zip')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { url: 'https://example.com/a' }, tab, { inPage: true })
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
+    const reopened = runtime.openPage('one', 'https://example.com/download.zip')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    // Explicit same-document navigation to the requested hash target still commits the pending entry.
+    runtime.navigate('one', tab, 'https://example.com/a#section')
+    runtime.update('one', { url: 'https://example.com/a#section' }, tab, { inPage: true })
+    runtime.update('one', { loading: false }, tab)
+    expect(runtime.openPage('one', 'https://example.com/a#section')).toBe(tab)
+  })
+
   it('updates an identified preview without replacing or selecting the document', () => {
     const document = runtime.openPage('one', 'https://example.com/docs')
     const preview = runtime.openPage('one', 'http://localhost:5173/', WebviewSecurityProfile.AgentDevPreview, {

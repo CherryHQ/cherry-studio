@@ -184,7 +184,8 @@ const AgentBrowserGuest = memo(function AgentBrowserGuest({
               runtime.update(sessionId, { title: '', favicon: undefined }, pageId)
           }}
           onDidNavigate={(event) => {
-            if (!('isMainFrame' in event) || event.isMainFrame) runtime.update(sessionId, { url: event.url }, pageId)
+            if (!('isMainFrame' in event) || event.isMainFrame)
+              runtime.update(sessionId, { url: event.url }, pageId, { inPage: 'isMainFrame' in event })
           }}
           onPageTitleUpdated={(event) => runtime.update(sessionId, { title: event.title }, pageId)}
           onPageFaviconUpdated={(event) =>
