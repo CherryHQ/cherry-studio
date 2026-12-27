@@ -6697,6 +6697,8 @@
   "settings.models.add.purpose.image_edit.label": "Editare de imagine",
   "settings.models.add.purpose.image_generation.description": "Generează imagini dintr-o descriere",
   "settings.models.add.purpose.image_generation.label": "Generare de imagini",
+  "settings.models.add.purpose.image_generation_and_edit.description": "Generează imagini pe baza unei descrieri sau editează o imagine existentă",
+  "settings.models.add.purpose.image_generation_and_edit.label": "Generare și editare de imagini",
   "settings.models.add.purpose.label": "Scopul modelului",
   "settings.models.add.quick_presets": "Presetări rapide",
   "settings.models.add.supported_text_delta.label": "Suportă ieșire text incrementală",

@@ -6692,6 +6692,8 @@
   "settings.models.add.purpose.image_edit.label": "图像编辑",
   "settings.models.add.purpose.image_generation.description": "根据提示词生成图片",
   "settings.models.add.purpose.image_generation.label": "图像生成",
+  "settings.models.add.purpose.image_generation_and_edit.description": "根据提示词生成图片，或编辑输入的图片",
+  "settings.models.add.purpose.image_generation_and_edit.label": "图像生成与编辑",
   "settings.models.add.purpose.label": "模型用途",
   "settings.models.add.quick_presets": "快捷输入",
   "settings.models.add.supported_text_delta.label": "支持增量文本输出",

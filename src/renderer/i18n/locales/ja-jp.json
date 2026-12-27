@@ -6692,6 +6692,8 @@
   "settings.models.add.purpose.image_edit.label": "画像編集",
   "settings.models.add.purpose.image_generation.description": "プロンプトから画像を生成する",
   "settings.models.add.purpose.image_generation.label": "画像生成",
+  "settings.models.add.purpose.image_generation_and_edit.description": "プロンプトから画像を生成したり、入力画像を編集したりします",
+  "settings.models.add.purpose.image_generation_and_edit.label": "画像の生成と編集",
   "settings.models.add.purpose.label": "モデルの目的",
   "settings.models.add.quick_presets": "クイックプリセット",
   "settings.models.add.supported_text_delta.label": "インクリメンタルテキスト出力のサポート",

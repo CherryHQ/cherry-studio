@@ -6692,6 +6692,8 @@
   "settings.models.add.purpose.image_edit.label": "Görüntü düzenleme",
   "settings.models.add.purpose.image_generation.description": "Bir istemden görüntüler oluşturur",
   "settings.models.add.purpose.image_generation.label": "Görüntü oluşturma",
+  "settings.models.add.purpose.image_generation_and_edit.description": "İstemden görsel oluşturun veya mevcut bir görseli düzenleyin",
+  "settings.models.add.purpose.image_generation_and_edit.label": "Görsel oluşturma ve düzenleme",
   "settings.models.add.purpose.label": "Model amacı",
   "settings.models.add.quick_presets": "Hızlı ön ayarlar",
   "settings.models.add.supported_text_delta.label": "Artımlı metin çıktısını destekle",

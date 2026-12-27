@@ -6794,6 +6794,8 @@
   "settings.models.add.purpose.image_edit.label": "Edycja obrazu",
   "settings.models.add.purpose.image_generation.description": "Generuj obrazy z promptu",
   "settings.models.add.purpose.image_generation.label": "Generowanie obrazu",
+  "settings.models.add.purpose.image_generation_and_edit.description": "Generuj obrazy na podstawie opisu lub edytuj istniejący obraz",
+  "settings.models.add.purpose.image_generation_and_edit.label": "Generowanie i edycja obrazów",
   "settings.models.add.purpose.label": "Przeznaczenie modelu",
   "settings.models.add.quick_presets": "Szybkie ustawienia wstępne",
   "settings.models.add.supported_text_delta.label": "Obsługa przyrostowego wyjścia tekstu",

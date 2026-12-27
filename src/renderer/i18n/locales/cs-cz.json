@@ -6697,6 +6697,8 @@
   "settings.models.add.purpose.image_edit.label": "Úprava obrázků",
   "settings.models.add.purpose.image_generation.description": "Generování obrázků podle promptu",
   "settings.models.add.purpose.image_generation.label": "Generování obrázků",
+  "settings.models.add.purpose.image_generation_and_edit.description": "Vygenerujte obrázek podle zadání nebo upravte existující obrázek",
+  "settings.models.add.purpose.image_generation_and_edit.label": "Generování a úpravy obrázků",
   "settings.models.add.purpose.label": "Účel modelu",
   "settings.models.add.quick_presets": "Rychlé předvolby",
   "settings.models.add.supported_text_delta.label": "Podpora přírůstkového výstupu textu",

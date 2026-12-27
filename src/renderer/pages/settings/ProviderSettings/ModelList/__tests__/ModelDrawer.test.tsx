@@ -289,7 +289,13 @@ describe('Model drawers', () => {
     )
   })
 
-  it('atomically maps a custom model to image editing from the purpose surface', async () => {
+  it.each([
+    [/settings\.models\.add\.purpose\.image_edit\.label/, [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]],
+    [
+      /settings\.models\.add\.purpose\.image_generation_and_edit\.label/,
+      [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+    ]
+  ] as const)('saves the selected image endpoints for a custom model (%s)', async (name, endpointTypes) => {
     useProviderMock.mockReturnValue({
       provider: {
         id: 'custom-provider',
@@ -303,7 +309,7 @@ describe('Model drawers', () => {
 
     render(<AddModelDrawer providerId="custom-provider" open prefill={null} onClose={vi.fn()} />)
 
-    fireEvent.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.image_edit\.label/ }))
+    fireEvent.click(screen.getByRole('radio', { name }))
     fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
       target: { value: 'image-editor' }
     })
@@ -316,7 +322,7 @@ describe('Model drawers', () => {
       expect.objectContaining({
         providerId: 'custom-provider',
         modelId: 'image-editor',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        endpointTypes,
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
         inputModalities: [MODALITY.IMAGE],
         outputModalities: [MODALITY.IMAGE]

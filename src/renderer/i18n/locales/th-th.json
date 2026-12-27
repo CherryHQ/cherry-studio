@@ -6692,6 +6692,8 @@
   "settings.models.add.purpose.image_edit.label": "แก้ไขรูปภาพ",
   "settings.models.add.purpose.image_generation.description": "สร้างรูปภาพจากพรอมต์",
   "settings.models.add.purpose.image_generation.label": "สร้างรูปภาพ",
+  "settings.models.add.purpose.image_generation_and_edit.description": "สร้างรูปภาพจากพรอมต์หรือแก้ไขรูปภาพที่ป้อน",
+  "settings.models.add.purpose.image_generation_and_edit.label": "สร้างและแก้ไขรูปภาพ",
   "settings.models.add.purpose.label": "วัตถุประสงค์โมเดล",
   "settings.models.add.quick_presets": "ค่าที่ตั้งด่วน",
   "settings.models.add.supported_text_delta.label": "รองรับเอาต์พุตข้อความแบบเพิ่มทีละส่วน",
