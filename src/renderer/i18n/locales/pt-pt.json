@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Assistente",
   "chat.topics.display.time": "Tempo",
   "chat.topics.display.title": "Agrupar por",
-  "chat.topics.draft": "Rascunho",
+  "chat.topics.draft": "Rascunho: ",
   "chat.topics.edit.placeholder": "Introduza novo nome",
   "chat.topics.edit.title": "Editar nome do tópico",
   "chat.topics.edit.title_tip": "Dicas: Clique duas vezes no nome do tópico para renomeá-lo diretamente no local",

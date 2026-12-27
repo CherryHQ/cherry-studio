@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Assistente",
   "chat.topics.display.time": "Ora",
   "chat.topics.display.title": "Raggruppa per",
-  "chat.topics.draft": "Bozza",
+  "chat.topics.draft": "Bozza: ",
   "chat.topics.edit.placeholder": "Inserisci un nuovo nome",
   "chat.topics.edit.title": "Modifica nome della conversazione",
   "chat.topics.edit.title_tip": "Suggerimento: fai doppio clic sul nome della conversazione per rinominarla direttamente",
