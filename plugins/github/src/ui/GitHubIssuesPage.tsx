@@ -63,6 +63,7 @@ import type {
   GitHubRpcContract
 } from '../server/rpcContract'
 import {
+  fetchIssueListFresh,
   getGitHubIdentityKey,
   getLastGitHubIdentityKey,
   invalidateIssueCaches,
@@ -260,18 +261,18 @@ export function GitHubIssuesPage() {
       }
       const fetchIssues = (params: ReturnType<typeof getQuery>, force: boolean) => {
         const { identityKey: _identityKey, repo, label, query, ...options } = params
-        return issueListCache.fetch(
-          issueListCacheKey(params),
-          () =>
-            client.issues.list({
-              ...options,
-              query: query || undefined,
-              repo: repo ?? undefined,
-              label: label ?? undefined,
-              force
-            }),
-          { force, shouldCache: () => listLoadSeqRef.current === seq }
-        )
+        const cacheKey = issueListCacheKey(params)
+        const fetcher = () =>
+          client.issues.list({
+            ...options,
+            query: query || undefined,
+            repo: repo ?? undefined,
+            label: label ?? undefined,
+            force
+          })
+        return force
+          ? fetchIssueListFresh(cacheKey, fetcher, () => true)
+          : issueListCache.fetch(cacheKey, fetcher, { shouldCache: () => listLoadSeqRef.current === seq })
       }
       const cachedIdentity = revalidate ? getLastGitHubIdentityKey() : null
       if (revalidate && activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
