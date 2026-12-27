@@ -1033,7 +1033,7 @@ describe('useAgentMessageListProviderValue', () => {
     }
   })
 
-  it('hides legacy answered parked approval cards without hiding live tools or completed results', () => {
+  it('hides legacy approved parked approval cards while preserving denied, pending, dynamic, and completed rows', () => {
     const topic = {
       id: 'agent-session:legacy-approval',
       assistantId: 'agent-1',
@@ -1062,6 +1062,18 @@ describe('useAgentMessageListProviderValue', () => {
         role: 'assistant',
         parts: [{ ...legacyPart, state: 'approval-requested', approval: { id: 'approval-pending' } }],
         metadata: { createdAt: '2026-01-01T00:00:01.000Z', status: 'success' }
+      },
+      {
+        id: 'denied-card',
+        role: 'assistant',
+        parts: [
+          {
+            ...legacyPart,
+            toolCallId: 'call-denied',
+            approval: { id: 'approval-denied', approved: false, reason: 'not allowed' }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:01.500Z', status: 'success' }
       },
       {
         id: 'dynamic-tool-card',
@@ -1097,6 +1109,7 @@ describe('useAgentMessageListProviderValue', () => {
     )
     expect(result.current.state.messages.map((message) => message.id)).toEqual([
       'pending-card',
+      'denied-card',
       'dynamic-tool-card',
       'completed-card'
     ])

@@ -145,14 +145,20 @@ function isVisibleFallbackPart(part: CherryMessagePart): boolean {
   return true
 }
 
-function isLegacyAnsweredApprovalCard(part: CherryMessagePart): boolean {
+function isLegacyApprovedApprovalCard(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
-  const candidate = part as { type?: string; state?: string; output?: unknown; approval?: { id?: unknown } }
+  const candidate = part as {
+    type?: string
+    state?: string
+    output?: unknown
+    approval?: { id?: unknown; approved?: unknown }
+  }
   return (
     candidate.type?.startsWith('tool-') === true &&
     candidate.state === 'approval-responded' &&
     typeof candidate.approval?.id === 'string' &&
     candidate.approval.id.length > 0 &&
+    candidate.approval.approved === true &&
     candidate.output === undefined
   )
 }
@@ -425,7 +431,7 @@ export function useAgentMessageListProviderValue({
           parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
         )
           return false
-        return parts.some((part) => !hasPartParentToolCallId(part) && !isLegacyAnsweredApprovalCard(part))
+        return parts.some((part) => !hasPartParentToolCallId(part) && !isLegacyApprovedApprovalCard(part))
       }),
     [timeline.rows]
   )
