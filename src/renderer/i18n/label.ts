@@ -151,6 +151,7 @@ const fileProcessorKeyMap = {
   'local-document': 'settings.tool.file_processing.processors.local_document.name',
   system: 'provider.system',
   tesseract: 'provider.tesseract',
+  minicpm: 'settings.tool.file_processing.processors.minicpm.name',
   mistral: 'provider.mistral',
   'open-mineru': 'provider.open-mineru'
 } as const
