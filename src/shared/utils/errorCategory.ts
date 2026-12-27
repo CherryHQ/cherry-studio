@@ -100,7 +100,13 @@ export function isGroqServiceTierPermissionErrorMessage(message: string): boolea
   )
 }
 
+// A rate-limit response can name quota while stating that frequency is the actual cause (#23906).
+// That statement outranks the Chinese phrases only; canonical English exhaustion still beats 429.
+const RATE_LIMIT_STATEMENT = /rate[_ -]?limit|too many requests|频率过高|频率限制|过于频繁/i
+
 function isQuotaExhaustionMessage(message: string): boolean {
+  const chineseExhaustion =
+    message.includes('余额不足') || message.includes('额度不足') || message.includes('预扣费额度失败')
   return (
     message.includes('quota') ||
     message.includes('insufficient_balance') ||
@@ -113,7 +119,7 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足')
+    (chineseExhaustion && !RATE_LIMIT_STATEMENT.test(message))
   )
 }
 
@@ -141,6 +147,15 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
   return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
+}
+
+// A provider that rejects the image data itself can still headline the error "too many requests".
+// Only a real 429 may carry rate-limit wording; anything else here is a request error. Shared so the
+// category and the diagnosis hints cannot drift apart again (#25923).
+const INVALID_INLINE_IMAGE = /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/
+
+export function isInvalidInlineImageMessage(message: string, status?: number): boolean {
+  return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
 }
 
 export function isMcpErrorMessage(message: string): boolean {
@@ -669,6 +684,14 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'auth'
   }
 
+  if (
+    status === undefined &&
+    !msg.includes('model_not_found') &&
+    /\bupstream (?:model )?provider is temporarily unavailable\b/.test(msg)
+  ) {
+    return 'server'
+  }
+
   // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
@@ -691,7 +714,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Invalid inline image payloads are request errors; only a real 429 may carry rate-limit wording.
-  if (status !== 429 && /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/.test(msg)) {
+  if (isInvalidInlineImageMessage(msg, status)) {
     return 'bad_request'
   }
 
@@ -759,6 +782,8 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     contentMsg.includes('"safety"') ||
     contentMsg.includes('recitation') ||
     contentMsg.includes('blocked by safety') ||
+    /\bblocked by (?:an? |the )?(?:upstream )?moderation (?:rules?|policy)\b/.test(contentMsg) ||
+    /(?:审核|審核)(?:规则|規則|策略)(?:拦截|攔截|阻止)/.test(contentMsg) ||
     contentMsg.includes('inappropriate input/output rejected for security reasons') ||
     /\bcontent exists risk\b/.test(contentMsg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(contentMsg)
@@ -911,6 +936,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('failed to process successful response') ||
     msg.includes('api returned an empty or malformed response') ||
     msg.includes('invalid response') ||
+    msg.includes('invalid json response') ||
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||

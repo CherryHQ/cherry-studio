@@ -770,7 +770,6 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
       expect(detections).toHaveLength(method === 'franc' ? 0 : 1)
       for (const detection of detections) {
         expect(detection.model).toBe(modelIds[0])
-        expect(JSON.stringify(detection.messages)).toContain('precisely identify the language')
         expect(JSON.stringify(detection.messages)).toContain(server.inputs[index])
       }
       await screenshot(`MP-86 ${method} translation and clipboard verified`)

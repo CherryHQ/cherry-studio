@@ -106,6 +106,28 @@ describe('PluginInstallReviewDialog', () => {
     expect(screen.getByText(endpoint)).toBeVisible()
   })
 
+  it('lets keyboard users reach the server address from the review actions and return to them', async () => {
+    const user = userEvent.setup()
+    const baseUrl = 'http://127.0.0.1:38475/engineering/reference/team-documents/2026/release-notes/mcp'
+    const mcpServers: PluginInstallPreview['mcpServers'] = [
+      { key: 'docs', name: 'Docs', type: 'streamableHttp', baseUrl, sourceFile: 'mcp.json' }
+    ]
+    render(
+      <PluginInstallReviewDialog open preview={{ ...preview, mcpServers }} onConfirm={vi.fn()} onCancel={vi.fn()} />
+    )
+
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    cancel.focus()
+    await user.tab({ shift: true })
+    const review = screen.getByRole('region', { name: preview.display.displayName })
+    expect(review).toHaveFocus()
+    expect(review).toContainElement(screen.getByText(baseUrl))
+    await user.tab()
+    expect(cancel).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Install' })).toHaveFocus()
+  })
+
   it('shows environment and headers before the user chooses whether to install', async () => {
     const user = userEvent.setup()
     const onConfirm = vi.fn()

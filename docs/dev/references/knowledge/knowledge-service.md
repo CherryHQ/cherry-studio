@@ -103,6 +103,10 @@ Current Data API knowledge endpoints are read/update-only for database state tha
 - `GET /knowledge-bases/:id/items`
 - `GET /knowledge-items/:id`
 
+Knowledge base lists, discovery and entity search exclude IDs that do not match
+the UUIDv4 contract before counting and pagination. The rows stay in the
+database. File ownership checks still include all stored IDs.
+
 Base lifecycle, item workflow, source preview, chunk inspection, and direct
 search operations go through `KnowledgeService` IPC. Agent read/list/manage
 operations call the same service from the AI tool layer rather than adding a

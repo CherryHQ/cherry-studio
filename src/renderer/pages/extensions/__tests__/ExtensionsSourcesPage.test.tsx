@@ -55,6 +55,36 @@ async function openDialog() {
 }
 
 describe('Add subscription source focus', () => {
+  it.each(['Add', 'Cancel', 'Escape', 'Close'])('opens a blank form after %s', async (action) => {
+    const { user, dialog, header } = await openDialog()
+    request.mockImplementation((method) => (method === 'skill.subscription.add' ? source : []))
+    await user.keyboard('anthropics/claude-plugins-official')
+    expect(dialog.getByRole('button', { name: 'Add' })).toBeEnabled()
+    if (action === 'Escape') await user.keyboard('{Escape}')
+    else await user.click(dialog.getByRole('button', { name: action }))
+
+    await waitFor(() => expect(header).toHaveFocus())
+    await user.keyboard('{Enter}')
+    const next = within(await screen.findByRole('dialog'))
+    expect(next.getByRole('textbox')).toHaveValue('')
+    expect(next.getByRole('button', { name: 'Add' })).toBeDisabled()
+  })
+
+  it('keeps a rejected address for correction only until the dialog closes', async () => {
+    const { user, dialog, header } = await openDialog()
+    request.mockRejectedValueOnce(new Error('source unavailable'))
+    await user.keyboard('owner/repo{Enter}')
+    expect(await dialog.findByRole('alert')).toBeVisible()
+    expect(dialog.getByRole('textbox')).toHaveValue('owner/repo')
+    expect(dialog.getByRole('button', { name: 'Add' })).toBeEnabled()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(header).toHaveFocus())
+    await user.keyboard('{Enter}')
+    const next = within(await screen.findByRole('dialog'))
+    expect(next.queryByRole('alert')).not.toBeInTheDocument()
+    expect(next.getByRole('textbox')).toHaveValue('')
+  })
+
   it.each(['Escape', 'Cancel', 'Close'])(
     'returns to the header on %s and continues to built-in registries',
     async (action) => {

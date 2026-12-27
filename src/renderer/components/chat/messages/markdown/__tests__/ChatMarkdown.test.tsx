@@ -55,7 +55,9 @@ describe('ChatMarkdown adapter', () => {
   })
 
   it('preserves code source while processing prose around HTML artifacts', () => {
-    const source = 'Outside\n\n```html\n<script>const text = "Outside"</script>\n```'
+    const script = '<script>const text = "Outside".replace(/Outside/g, "<mark>$&</mark>")</script>'
+    const formula = '<div>$$E=mc^2$$</div>'
+    const source = 'Outside\n\n```html\n' + script + '\n```\n\n' + formula
     render(
       <ChatMarkdown
         block={{ id: 'part', content: source, status: 'success' }}
@@ -66,7 +68,8 @@ describe('ChatMarkdown adapter', () => {
       { wrapper: CodeStyleProvider }
     )
     expect(screen.getByText('Processed')).toBeVisible()
-    expect(screen.getByText('<script>const text = "Outside"</script>')).toBeVisible()
+    expect(screen.getByText(script)).toBeVisible()
+    expect(screen.getByText(formula)).toBeVisible()
   })
 
   it('routes directory links through the workspace-aware opener', async () => {

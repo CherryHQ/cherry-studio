@@ -22,6 +22,7 @@ import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { agentDataDirectoryPath, assertAgentStorageDirectory } from './agentDataDirectory'
 
@@ -96,7 +97,8 @@ function taskName(agentName: string, taken: Set<string>): string {
         .replace(/^(?:_{2,}\s*)+/, '') || 'Heartbeat'
   for (let copy = 1; ; copy++) {
     const suffix = copy === 1 ? '' : ` (${copy})`
-    const name = base.slice(0, MAX_TASK_NAME_LENGTH - suffix.length).trimEnd() + suffix
+    const limit = MAX_TASK_NAME_LENGTH - suffix.length
+    const name = base.slice(0, clampSurrogateBoundary(base, limit)).trimEnd() + suffix
     if (taken.has(name)) continue
     taken.add(name)
     return name

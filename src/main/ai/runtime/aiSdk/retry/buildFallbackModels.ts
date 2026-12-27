@@ -39,10 +39,11 @@ import type { Provider } from '@shared/data/types/provider'
 import { isAudioModel, isFunctionCallingModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
-import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
+import { type NativeFileSupport, supportsOpenAIResponsesMedia } from '../params/nativeFileSupport'
 import { canRepairAutoToolChoice } from './chatAutoToolChoiceRetry'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
@@ -61,6 +62,7 @@ export interface BuildFallbackModelsArgs {
   primaryHasTools: boolean
   /** Native attachment shapes preserved for the primary and replayed to fallbacks. */
   requiredNativeFileSupport: NativeFileSupport
+  promptProgressSink?: PromptProgressSink
   extraFeatures: readonly RequestFeature[]
   retryPolicy: RetryPolicy
   createUsagePlugin: (input: {
@@ -204,6 +206,7 @@ async function resolveFallback(
       model,
       assistant: args.assistant,
       extraFeatures: args.extraFeatures,
+      promptProgressSink: args.promptProgressSink,
       getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
     })
   const unsupportedNativeType = (['image', 'pdf', 'audio', 'video'] as const).find(

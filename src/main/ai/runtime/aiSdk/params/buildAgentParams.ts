@@ -80,7 +80,7 @@ import { createAiRepair } from '../../../tools/adapters/aiSdk/repair'
 import type { ToolEntry } from '../../../tools/adapters/aiSdk/types'
 import { GEN_UI_TOOL_NAME } from '../../../tools/genUi'
 import { resolveConfiguredPaintingModel } from '../../../tools/painting'
-import type { AiChatRequest, CallOverrides } from '../../../types'
+import type { AiChatRequest, AppProviderId, CallOverrides } from '../../../types'
 import {
   adjustMaxOutputTokensForReasoning,
   filterStandardParams,
@@ -95,8 +95,13 @@ import {
   mergeCustomProviderParameters,
   resolveServiceTierWireValue
 } from '../../../utils/options'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import { getCustomParameters } from '../../../utils/reasoning'
-import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
+import {
+  normalizeRequestedSelection,
+  resolveReasoningInvocation,
+  type ResolvedReasoningKind
+} from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { observeChatBodyPlugin } from '../retry/chatBodyRetry'
@@ -119,6 +124,7 @@ const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
   providerExchangeAttempt?: ProviderExchangeAttempt
+  promptProgressSink?: PromptProgressSink
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -164,7 +170,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     model,
     resolvedEndpoint,
     request.apiKeyOverride,
-    request.utilityTask
+    request.utilityTask,
+    input.promptProgressSink
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
@@ -270,6 +277,21 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
+  const selectableEfforts = invocationModel.reasoning?.selectableEfforts
+  if (selectableEfforts?.length && !selectableEfforts.includes('none')) {
+    const { providerParams } = customParameters
+    if (providerParams.reasoning_effort === 'none') delete providerParams.reasoning_effort
+    const outputConfig = providerParams.output_config
+    if (
+      endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+      isPlainObject(outputConfig) &&
+      outputConfig.effort === 'none'
+    ) {
+      const remaining = omit(outputConfig, ['effort'])
+      if (Object.keys(remaining).length) providerParams.output_config = remaining
+      else delete providerParams.output_config
+    }
+  }
   const isDeepSeek = runtimeProviderId === 'deepseek' || matchesPreset(provider, 'deepseek')
   if (isDeepSeek) {
     // Raw body passthrough and Responses effort forwarding would otherwise ship blank or whitespace-padded values.
@@ -428,6 +450,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
           })
   const options = buildAgentOptions(
     scope,
+    invocationModel,
     contributions,
     customParameters,
     requestedMaxOutputTokens,
@@ -787,6 +810,7 @@ function resolveHasAnyKnowledgeBase(): boolean {
  */
 function buildAgentOptions(
   scope: RequestScope,
+  invocationModel: Model,
   contributions: FeatureContributions,
   customParameters: ReturnType<typeof extractAiSdkStandardParams>,
   requestedMaxOutputTokens: number | undefined,
@@ -809,11 +833,12 @@ function buildAgentOptions(
   // One path for both callers, so protocol/model defaults (store, safetySettings, num_ctx…)
   // can't diverge. Assistant-less callers (translate, prompt streams) carry no capabilities;
   // they opt into reasoning by setting `request.reasoningEffort` explicitly.
+  const enableReasoning = capabilities ? capabilities.enableReasoning : request.reasoningEffort !== undefined
   let providerOptions = buildCapabilityProviderOptions(
     model,
     provider,
     {
-      enableReasoning: capabilities ? capabilities.enableReasoning : request.reasoningEffort !== undefined,
+      enableReasoning,
       enableGenerateImage: capabilities?.enableGenerateImage ?? false,
       enableWebSearch: capabilities ? scope.webToolRoutes?.webSearch === 'server' : false
     },
@@ -825,16 +850,6 @@ function buildAgentOptions(
       reasoning
     }
   )
-  const {
-    temperature = assistant && getTemperature(assistant.settings, model, reasoning),
-    topP = assistant && getTopP(assistant.settings, model, reasoning),
-    ...customRest
-  } = customParameters.standardParams
-  let standardParams: Partial<Record<string, unknown>> = {
-    ...customRest,
-    ...(temperature !== undefined && { temperature }),
-    ...(topP !== undefined && { topP })
-  }
   let bodyParams: Record<string, unknown> = {}
   let { providerParams } = customParameters
   if (Object.keys(providerParams).length > 0) {
@@ -900,9 +915,35 @@ function buildAgentOptions(
 
   // Highest-precedence per-request overrides (assistant-less callers, e.g. the API gateway).
   const callOverrides = request.callOverrides
-  const overridden = applyCallOverrides({ standardParams, providerOptions }, callOverrides, model)
-  standardParams = overridden.standardParams
-  let effectiveProviderOptions = overridden.providerOptions
+  let effectiveProviderOptions = stripBlankReasoningEffortAliases(
+    mergeCallOverrideProviderOptions(providerOptions, callOverrides?.providerOptions),
+    sdkConfig.providerOptionsKey
+  )
+  const effectiveReasoning = {
+    kind: resolveEffectiveReasoningKind(
+      effectiveProviderOptions,
+      bodyParams,
+      sdkConfig.providerOptionsKey,
+      sdkConfig.providerId,
+      endpointType,
+      sdkConfig.modelId,
+      enableReasoning ? reasoning.kind : 'omit'
+    )
+  }
+  const {
+    temperature = assistant && getTemperature(assistant.settings, invocationModel, effectiveReasoning),
+    topP = assistant && getTopP(assistant.settings, invocationModel, effectiveReasoning),
+    ...customRest
+  } = customParameters.standardParams
+  let standardParams: Partial<Record<string, unknown>> = applyCallOverrideStandardParams(
+    {
+      ...customRest,
+      ...(temperature !== undefined && { temperature }),
+      ...(topP !== undefined && { topP })
+    },
+    callOverrides,
+    model
+  )
   if (
     request.fastMode === true &&
     isSupportFastMode(provider, model) &&
@@ -934,8 +975,9 @@ function buildAgentOptions(
 
   const sanitized = stripUnsupportedModelParams(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
-    model,
-    provider
+    invocationModel,
+    provider,
+    effectiveReasoning
   )
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
@@ -1012,6 +1054,224 @@ function buildAgentOptions(
   }
 }
 
+function parseReasoningEffortKind(value: unknown): ResolvedReasoningKind | undefined {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.trim().toLowerCase()
+  if (!normalized) return undefined
+  if (normalized === 'none' || normalized === 'off' || normalized === 'disabled') return 'off'
+  if (normalized === 'auto' || normalized === 'adaptive') return 'auto'
+  return 'effort'
+}
+
+function stripBlankReasoningEffortAliases(
+  providerOptions: ProviderOptions,
+  providerOptionsKey: string
+): ProviderOptions {
+  const namespace = providerOptions[providerOptionsKey]
+  if (!isPlainObject(namespace)) return providerOptions
+
+  const blankCamel = typeof namespace.reasoningEffort === 'string' && !namespace.reasoningEffort.trim()
+  const blankSnake = typeof namespace.reasoning_effort === 'string' && !namespace.reasoning_effort.trim()
+  if (!blankCamel && !blankSnake) return providerOptions
+
+  const cleaned = { ...namespace }
+  if (blankCamel) delete cleaned.reasoningEffort
+  if (blankSnake) delete cleaned.reasoning_effort
+  return { ...providerOptions, [providerOptionsKey]: cleaned }
+}
+
+function readThinkingObjectKind(thinking: unknown): ResolvedReasoningKind | undefined {
+  if (!isPlainObject(thinking) || Array.isArray(thinking)) return undefined
+  if (thinking.type === 'disabled') return 'off'
+  if (thinking.type === 'adaptive') return 'auto'
+  if (thinking.type === 'enabled') {
+    return typeof thinking.budgetTokens === 'number' || typeof thinking.budget_tokens === 'number' ? 'budget' : 'effort'
+  }
+  return undefined
+}
+
+function readNestedReasoningKind(record: Record<string, unknown>): ResolvedReasoningKind | undefined {
+  const reasoning = record.reasoning
+  if (!isPlainObject(reasoning)) return undefined
+
+  const nestedEffort = parseReasoningEffortKind(reasoning.effort)
+  if (nestedEffort !== undefined) return nestedEffort
+  if (typeof reasoning.max_tokens === 'number' && Number.isFinite(reasoning.max_tokens)) {
+    return reasoning.max_tokens > 0 ? 'budget' : 'off'
+  }
+  if (typeof reasoning.enabled === 'boolean') {
+    return reasoning.enabled ? 'auto' : 'off'
+  }
+  return undefined
+}
+
+function readReasoningKindFromRecord(
+  record: Record<string, unknown> | undefined,
+  preferNestedReasoning = false
+): ResolvedReasoningKind | undefined {
+  if (!record) return undefined
+
+  if (preferNestedReasoning) {
+    const nestedFirst = readNestedReasoningKind(record)
+    if (nestedFirst !== undefined) return nestedFirst
+  }
+
+  const directEffort =
+    parseReasoningEffortKind(record.reasoningEffort) ?? parseReasoningEffortKind(record.reasoning_effort)
+  if (directEffort !== undefined) return directEffort
+
+  if (!preferNestedReasoning) {
+    const nested = readNestedReasoningKind(record)
+    if (nested !== undefined) return nested
+  }
+
+  return readThinkingObjectKind(record.thinking)
+}
+
+const NATIVE_OPENAI_GPT_6_NONE_EFFORT_IDS: ReadonlySet<string> = new Set(['gpt-6-sol', 'gpt-6-luna', 'gpt-6.1-terra'])
+const NATIVE_OPENAI_GPT_6_EFFORTS: ReadonlySet<string> = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
+const NATIVE_OPENAI_GPT_6_WITH_NONE_EFFORTS: ReadonlySet<string> = new Set([
+  'none',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+])
+
+// Mirror @ai-sdk/openai getOpenAILanguageModelCapabilities so unserialized scoped efforts cannot shadow bodyParams.
+function getNativeOpenAIWireReasoningCapabilities(wireModelId: string): {
+  isReasoningModel: boolean
+  supportedReasoningEfforts?: ReadonlySet<string>
+} {
+  if (/^o\d+(?:-|$)/.test(wireModelId)) {
+    return { isReasoningModel: true }
+  }
+  const gpt = /^gpt-(\d+)(?:\.(\d+))?(?:-(.+))?$/.exec(wireModelId)
+  if (!gpt) return { isReasoningModel: false }
+
+  const major = Number(gpt[1])
+  const minor = gpt[2] === undefined ? undefined : Number(gpt[2])
+  const variant = gpt[3]
+  const isGptChatModel = minor === undefined && (variant?.startsWith('chat') ?? false)
+  const isGpt6OrLater = major >= 6
+  return {
+    isReasoningModel: major >= 5 && !isGptChatModel,
+    supportedReasoningEfforts: isGpt6OrLater
+      ? NATIVE_OPENAI_GPT_6_NONE_EFFORT_IDS.has(wireModelId)
+        ? NATIVE_OPENAI_GPT_6_WITH_NONE_EFFORTS
+        : NATIVE_OPENAI_GPT_6_EFFORTS
+      : undefined
+  }
+}
+
+function readProviderOptionsReasoningKind(
+  namespace: Record<string, unknown>,
+  providerOptionsKey: string,
+  runtimeProviderId: AppProviderId,
+  endpointType: EndpointType | undefined,
+  wireModelId: string
+): ResolvedReasoningKind | undefined {
+  if (providerOptionsKey === 'xai') {
+    return parseReasoningEffortKind(namespace.reasoningEffort)
+  }
+
+  if (providerOptionsKey === 'openai') {
+    const effort = typeof namespace.reasoningEffort === 'string' ? namespace.reasoningEffort : undefined
+    if (effort === undefined) return undefined
+    if (runtimeProviderId === 'open-responses') return parseReasoningEffortKind(effort)
+
+    const wireCapabilities = getNativeOpenAIWireReasoningCapabilities(wireModelId)
+    const isResponsesReasoningEligible =
+      typeof namespace.forceReasoning === 'boolean' ? namespace.forceReasoning : wireCapabilities.isReasoningModel
+    if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && !isResponsesReasoningEligible) return undefined
+    if (
+      wireCapabilities.supportedReasoningEfforts !== undefined &&
+      !wireCapabilities.supportedReasoningEfforts.has(effort)
+    ) {
+      return undefined
+    }
+    return parseReasoningEffortKind(effort)
+  }
+
+  if (providerOptionsKey === 'anthropic' || runtimeProviderId === 'google-vertex-anthropic') {
+    return readThinkingObjectKind(namespace.thinking) ?? parseReasoningEffortKind(namespace.effort)
+  }
+
+  if (providerOptionsKey === 'google' || (providerOptionsKey === 'vertex' && runtimeProviderId === 'google-vertex')) {
+    const thinkingConfig = namespace.thinkingConfig
+    if (isPlainObject(thinkingConfig) && !Array.isArray(thinkingConfig)) {
+      const level = parseReasoningEffortKind(thinkingConfig.thinkingLevel)
+      if (level !== undefined) return level
+      if (typeof thinkingConfig.thinkingBudget === 'number' && Number.isFinite(thinkingConfig.thinkingBudget)) {
+        return thinkingConfig.thinkingBudget > 0 ? 'budget' : 'off'
+      }
+    }
+    return parseReasoningEffortKind(namespace.thinkingLevel)
+  }
+
+  if (providerOptionsKey === 'bedrock') {
+    const reasoningConfig = namespace.reasoningConfig
+    if (!isPlainObject(reasoningConfig) || Array.isArray(reasoningConfig)) return undefined
+    return readThinkingObjectKind(reasoningConfig) ?? parseReasoningEffortKind(reasoningConfig.maxReasoningEffort)
+  }
+
+  if (providerOptionsKey === 'openrouter') {
+    const nested = readNestedReasoningKind(namespace)
+    if (nested !== undefined) return nested
+    const snakeEffort = parseReasoningEffortKind(namespace.reasoning_effort)
+    if (snakeEffort !== undefined) return snakeEffort
+    const extraBody = namespace.extra_body
+    if (isPlainObject(extraBody) && !Array.isArray(extraBody)) {
+      return readReasoningKindFromRecord(extraBody, true)
+    }
+    return undefined
+  }
+
+  const fromRecord = readReasoningKindFromRecord(namespace, false)
+  if (fromRecord !== undefined) return fromRecord
+  const extraBody = namespace.extra_body
+  if (isPlainObject(extraBody) && !Array.isArray(extraBody)) {
+    return readReasoningKindFromRecord(extraBody, false)
+  }
+  return undefined
+}
+
+function resolveEffectiveReasoningKind(
+  providerOptions: ProviderOptions,
+  bodyParams: Record<string, unknown>,
+  providerOptionsKey: string,
+  runtimeProviderId: AppProviderId,
+  endpointType: EndpointType | undefined,
+  wireModelId: string,
+  fallbackKind: ResolvedReasoningKind
+): ResolvedReasoningKind {
+  // SDK-serialized providerOptions override bodyParams in createCustomParamsFetch; inspect only fields the adapter serializes.
+  const primaryNamespace = providerOptions[providerOptionsKey]
+  const fromPrimary = isPlainObject(primaryNamespace)
+    ? readProviderOptionsReasoningKind(
+        primaryNamespace,
+        providerOptionsKey,
+        runtimeProviderId,
+        endpointType,
+        wireModelId
+      )
+    : undefined
+  if (fromPrimary !== undefined) return fromPrimary
+
+  const preferNestedReasoning = providerOptionsKey === 'openrouter'
+  const fromBody = readReasoningKindFromRecord(bodyParams, preferNestedReasoning)
+  if (fromBody !== undefined) return fromBody
+
+  const bodyExtraBody = bodyParams.extra_body
+  if (isPlainObject(bodyExtraBody) && !Array.isArray(bodyExtraBody)) {
+    const fromBodyExtraBody = readReasoningKindFromRecord(bodyExtraBody, preferNestedReasoning)
+    if (fromBodyExtraBody !== undefined) return fromBodyExtraBody
+  }
+
+  return fallbackKind
+}
+
 /**
  * `@ai-sdk/anthropic` defaults `budget_tokens` to 1024 when `thinking.type === 'enabled'`
  * omits `budgetTokens` and adds it onto `maxOutputTokens` (`max_tokens = maxOutputTokens + 1024`).
@@ -1036,6 +1296,37 @@ function resolveEffectiveThinkingBudget(
   return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS : undefined
 }
 
+function mergeCallOverrideProviderOptions(
+  base: ProviderOptions,
+  override: ProviderOptions | undefined
+): ProviderOptions {
+  if (!override) return base
+  const merged: ProviderOptions = { ...base }
+  for (const [pid, opts] of Object.entries(override)) {
+    merged[pid] = { ...merged[pid], ...opts }
+  }
+  return merged
+}
+
+function applyCallOverrideStandardParams(
+  baseStandardParams: Partial<Record<string, unknown>>,
+  callOverrides: CallOverrides | undefined,
+  model: Model
+): Partial<Record<string, unknown>> {
+  if (!callOverrides) return baseStandardParams
+
+  const sampling: Partial<Record<string, unknown>> = {}
+  if (callOverrides.temperature !== undefined) sampling.temperature = callOverrides.temperature
+  if (callOverrides.maxOutputTokens !== undefined) sampling.maxOutputTokens = callOverrides.maxOutputTokens
+  if (callOverrides.topP !== undefined) sampling.topP = callOverrides.topP
+  if (callOverrides.topK !== undefined) sampling.topK = callOverrides.topK
+  if (callOverrides.stopSequences !== undefined) sampling.stopSequences = callOverrides.stopSequences
+  if (callOverrides.presencePenalty !== undefined) sampling.presencePenalty = callOverrides.presencePenalty
+  if (callOverrides.frequencyPenalty !== undefined) sampling.frequencyPenalty = callOverrides.frequencyPenalty
+  if (callOverrides.seed !== undefined) sampling.seed = callOverrides.seed
+  return { ...baseStandardParams, ...filterStandardParams(sampling, model) }
+}
+
 /**
  * Merge per-request `callOverrides` (highest precedence) onto base sampling params +
  * providerOptions. Sampling passes through `filterStandardParams` for model-capability
@@ -1048,27 +1339,10 @@ export function applyCallOverrides(
   model: Model
 ): { standardParams: Partial<Record<string, unknown>>; providerOptions: ProviderOptions } {
   if (!callOverrides) return base
-
-  const sampling: Partial<Record<string, unknown>> = {}
-  if (callOverrides.temperature !== undefined) sampling.temperature = callOverrides.temperature
-  if (callOverrides.maxOutputTokens !== undefined) sampling.maxOutputTokens = callOverrides.maxOutputTokens
-  if (callOverrides.topP !== undefined) sampling.topP = callOverrides.topP
-  if (callOverrides.topK !== undefined) sampling.topK = callOverrides.topK
-  if (callOverrides.stopSequences !== undefined) sampling.stopSequences = callOverrides.stopSequences
-  if (callOverrides.presencePenalty !== undefined) sampling.presencePenalty = callOverrides.presencePenalty
-  if (callOverrides.frequencyPenalty !== undefined) sampling.frequencyPenalty = callOverrides.frequencyPenalty
-  if (callOverrides.seed !== undefined) sampling.seed = callOverrides.seed
-  const standardParams = { ...base.standardParams, ...filterStandardParams(sampling, model) }
-
-  let providerOptions = base.providerOptions
-  if (callOverrides.providerOptions) {
-    const merged: ProviderOptions = { ...providerOptions }
-    for (const [pid, opts] of Object.entries(callOverrides.providerOptions)) {
-      merged[pid] = { ...merged[pid], ...opts }
-    }
-    providerOptions = merged
+  return {
+    standardParams: applyCallOverrideStandardParams(base.standardParams, callOverrides, model),
+    providerOptions: mergeCallOverrideProviderOptions(base.providerOptions, callOverrides.providerOptions)
   }
-  return { standardParams, providerOptions }
 }
 
 /** Mirrors the AI SDK / `ToolLoopAgent` default step cap (`stepCountIs(20)`). Used as the fallback

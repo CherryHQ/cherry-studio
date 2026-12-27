@@ -393,7 +393,8 @@ export function MessageVirtualList<T>({
                 keepMounted={runtime.keepMounted}
                 startMargin={topPadding}
                 onScroll={runtime.scrollerProps.onScroll}
-                onScrollEnd={runtime.scrollerProps.onScrollEnd}>
+                onScrollEnd={runtime.scrollerProps.onScrollEnd}
+                onResize={runtime.scrollerProps.onResize}>
                 {runtime.wrappedRenderItem}
               </Virtualizer>
             )}
