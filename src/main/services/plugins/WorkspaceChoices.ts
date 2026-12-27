@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto'
 
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { SurfaceWorkspaceChoice, SurfaceWorkspaceSource, WorkspaceProgress } from '@cherrystudio/plugin-sdk/server'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { EventPayload, InputFor, OutputFor, WindowId } from '@shared/ipc/types'
 import { workspaceChoice, workspaceProgress } from '@shared/utils/pluginSurfaces'
 
 type Operation = InputFor<'plugin.workspace.resolve'>
-type Choice = { owner: WindowId; value: SurfaceWorkspaceChoice }
+type Choice = { token: string; value: SurfaceWorkspaceChoice }
 
 /** The wizard receives a handle. Only the issuing activation holds the provider callbacks. */
 export class WorkspaceChoices {
-  private readonly choices = new Map<string, Choice>()
+  private readonly choices = new Map<WindowId, Map<string, Choice>>()
   private readonly running = new Map<string, { owner: WindowId; controller: AbortController }>()
-  private epoch = 0
   constructor(
     private readonly source: SurfaceWorkspaceSource,
     private readonly identify: (signal: AbortSignal) => Promise<void>
@@ -23,19 +24,24 @@ export class WorkspaceChoices {
     signal: AbortSignal
   ): Promise<OutputFor<'plugin.workspace.list'>> {
     await this.identify(signal)
-    const epoch = this.epoch
+    signal.throwIfAborted()
+    const choices = this.choices.get(windowId) ?? new Map<string, Choice>()
+    this.choices.set(windowId, choices)
     const { items, next } = await this.source.list(cursor, signal)
     await this.identify(signal)
     signal.throwIfAborted()
-    if (epoch !== this.epoch || items.length > 100) throw new Error('Invalid workspace list')
+    if (choices !== this.choices.get(windowId) || items.length > 100) throw new Error('Invalid workspace list')
+    // A visible row or failed task may outlive many pages. Reuse its handle only within this window and login.
+    const pending = new Map<string, Choice>()
     const entries = items.map((value) => {
       const { label, description, name, path } = value
-      return workspaceChoice.parse({ token: randomUUID(), label, description, name, path })
+      const key = JSON.stringify([path, name, label])
+      if (pending.has(key)) throw new Error('Duplicate workspace choice')
+      const token = choices.get(key)?.token ?? randomUUID()
+      pending.set(key, { token, value })
+      return workspaceChoice.parse({ token, label, description, name, path })
     })
-    for (const [index, entry] of entries.entries()) {
-      while (this.choices.size >= 1000) this.choices.delete(this.choices.keys().next().value!)
-      this.choices.set(entry.token, { owner: windowId, value: items[index] })
-    }
+    for (const [key, choice] of pending) choices.set(key, choice)
     return { items: entries, next }
   }
 
@@ -46,8 +52,12 @@ export class WorkspaceChoices {
     send: (event: EventPayload<'plugin.workspace.progress'>) => void
   ): Promise<OutputFor<'plugin.workspace.resolve'>> {
     const key = JSON.stringify([windowId, operationId])
-    const choice = this.choices.get(token)
-    if (!choice || choice.owner !== windowId || this.running.has(key)) throw new Error('Invalid workspace operation')
+    const choice = this.choices
+      .get(windowId)
+      ?.values()
+      .find((entry) => entry.token === token)
+    if (!choice) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+    if (this.running.has(key)) throw new IpcError(PluginErrorCode.CONFLICT)
     const controller = new AbortController()
     this.running.set(key, { owner: windowId, controller })
     signal = AbortSignal.any([signal, controller.signal])
@@ -55,8 +65,9 @@ export class WorkspaceChoices {
       await this.identify(signal)
       signal.throwIfAborted()
       const reportProgress = (progress: WorkspaceProgress) => {
-        if (!signal.aborted && this.running.get(key)?.controller === controller)
-          send({ pluginId, generation, operationId, progress: workspaceProgress.parse(progress) })
+        if (signal.aborted || this.running.get(key)?.controller !== controller) return
+        const parsed = workspaceProgress.safeParse(progress)
+        if (parsed.success) send({ pluginId, generation, operationId, progress: parsed.data })
       }
       const result =
         phase === 'preflight'
@@ -64,6 +75,10 @@ export class WorkspaceChoices {
           : { status: 'ready' as const, path: await choice.value.prepare({ operationId, signal, reportProgress }) }
       signal.throwIfAborted()
       return result
+    } catch (error) {
+      if (signal.aborted || (error instanceof PluginError && error.code === PluginErrorCode.CANCELLED))
+        throw new IpcError(PluginErrorCode.CANCELLED)
+      throw error
     } finally {
       this.running.delete(key)
     }
@@ -74,9 +89,8 @@ export class WorkspaceChoices {
   }
 
   clear(windowId?: WindowId) {
-    if (windowId === undefined) this.epoch++
-    for (const [token, choice] of this.choices)
-      if (windowId === undefined || choice.owner === windowId) this.choices.delete(token)
+    if (windowId === undefined) this.choices.clear()
+    else this.choices.delete(windowId)
     for (const op of this.running.values()) if (windowId === undefined || op.owner === windowId) op.controller.abort()
   }
 }

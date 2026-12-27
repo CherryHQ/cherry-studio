@@ -105,8 +105,9 @@ export const workspaceChoice = z.strictObject({
   path: z.string().min(1).max(4096),
   description: z.string().max(1024).optional()
 })
+const progressLine = z.string().transform((line) => line.slice(0, 4096))
 export const workspaceProgress = z.strictObject({
-  statusLine: z.string().max(4096).optional(),
+  statusLine: progressLine.optional(),
   percent: z.number().min(0).max(100).optional(),
-  logLines: z.array(z.string().max(4096)).max(256).optional()
+  logLines: z.array(progressLine).max(256).optional()
 })

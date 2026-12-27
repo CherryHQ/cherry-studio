@@ -4,6 +4,7 @@ import { session, webContents } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type {
   SurfacePageAction,
   SurfaceProvider,
@@ -12,6 +13,7 @@ import type {
 } from '@cherrystudio/plugin-sdk/server'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { PageRoute } from '@shared/utils/pluginSurfaces'
 
 import { PluginPageService } from '../PluginPageService'
@@ -370,6 +372,118 @@ it.each(['account', 'new login', 'crash', 'owner reset', 'refresh', 'cancel', 'r
     expect(run).not.toHaveBeenCalled()
   }
 )
+
+it('distinguishes a retired workspace source from a forbidden sender', async () => {
+  await fixture()
+  const retired = { pluginId: input.pluginId, generation: input.generation - 1 }
+  const list = pluginHandlers['plugin.workspace.list']
+  await expect(list(retired, { senderId: null })).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
+  await expect(list(retired, caller)).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+  await expect(
+    pluginHandlers['plugin.workspace.resolve'](
+      { ...retired, operationId: 'old', token: 'retired', phase: 'preflight' },
+      caller
+    )
+  ).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+})
+
+it('keeps visible and retryable choices across pagination, but retires them with their owner and login', async () => {
+  const owner = { pluginId: input.pluginId, generation: 4 }
+  const { identity, publication } = await fixture({
+    list: async (cursor) => ({
+      items: Array.from({ length: 100 }, (_, index) => {
+        const name = (cursor ?? '0') + '-' + index
+        return {
+          name,
+          label: name,
+          path: '/' + name,
+          preflight: async () => ({ status: 'background' as const }),
+          prepare: async () => '/' + name
+        }
+      }),
+      next: String(Number(cursor ?? 0) + 1)
+    })
+  })
+  const list = pluginHandlers['plugin.workspace.list']
+  const first = async () => (await list(owner, caller)).items[0].token
+  const token = await first()
+  const operation = { ...owner, token, phase: 'prepare' as const, operationId: 'retry' }
+  const resolve = pluginHandlers['plugin.workspace.resolve']
+  await expect(resolve(operation, caller)).resolves.toMatchObject({ path: '/0-0' })
+  for (let page = 1; page <= 11; page++) await list({ ...owner, cursor: String(page) }, caller)
+  const other = { senderId: 'two' }
+  expect((await list(owner, other)).items[0].token).not.toBe(token)
+  await expect(resolve(operation, other)).rejects.toThrow()
+  await expect(resolve(operation, caller)).resolves.toMatchObject({ path: '/0-0' })
+  expect(await first()).toBe(token)
+  publication.releaseWindow(caller.senderId)
+  const afterReset = await first()
+  expect(afterReset).not.toBe(token)
+  identity.mockResolvedValue('new-login')
+  expect(await first()).not.toBe(afterReset)
+  await expect(resolve({ ...operation, token: afterReset }, caller)).rejects.toThrow()
+})
+
+async function startPreparation() {
+  const started = Promise.withResolvers<Parameters<SurfaceWorkspaceChoice['prepare']>[0]>()
+  const done = Promise.withResolvers<string>()
+  const { send, identity } = await fixture({
+    list: async () => ({
+      items: [
+        {
+          name: 'demo',
+          label: 'org/demo',
+          path: '/repo',
+          preflight: async () => ({ status: 'background' as const }),
+          prepare(operation) {
+            started.resolve(operation)
+            return done.promise
+          }
+        }
+      ]
+    })
+  })
+  const owner = { pluginId: input.pluginId, generation: 4 }
+  const list = pluginHandlers['plugin.workspace.list']
+  const { items } = await list(owner, caller)
+  const op = { ...owner, operationId: 'clone' }
+  const pending = pluginHandlers['plugin.workspace.resolve']({ ...op, token: items[0].token, phase: 'prepare' }, caller)
+  return { op, pending, done, identity, send, operation: await started.promise }
+}
+
+it.each(['provider', 'account reset'])('preserves %s cancellation across the IPC error envelope', async (reason) => {
+  const { op, pending, done, identity, operation } = await startPreparation()
+  const received = pending.catch((error) => IpcError.fromJSON(IpcError.from(error).toJSON()))
+  if (reason === 'account reset') {
+    identity.mockResolvedValue('another login')
+    await pluginHandlers['plugin.workspace.list']({ pluginId: op.pluginId, generation: op.generation }, caller)
+  }
+  expect(operation.signal.aborted).toBe(reason === 'account reset')
+  done.reject(new PluginError(PluginErrorCode.CANCELLED, 'stopped'))
+  await expect(received).resolves.toMatchObject({ code: PluginErrorCode.CANCELLED })
+})
+
+it('bounds streamed Git diagnostics and keeps delivering subsequent clone progress', async () => {
+  const { op, send, pending, operation, done } = await startPreparation()
+  try {
+    const line = 'diagnostic'.repeat(700)
+    operation.reportProgress({ statusLine: line, logLines: [line] })
+    operation.reportProgress({ percent: 999 })
+    operation.reportProgress({ percent: 75 })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledWith('one', 'plugin.workspace.progress', {
+      ...op,
+      progress: expect.objectContaining({ statusLine: line.slice(0, 4096), logLines: [line.slice(0, 4096)] })
+    })
+    expect(send).toHaveBeenLastCalledWith('one', 'plugin.workspace.progress', {
+      ...op,
+      progress: expect.objectContaining({ percent: 75 })
+    })
+  } finally {
+    done.resolve('/repo')
+    await expect(pending).resolves.toEqual({ status: 'ready', path: '/repo' })
+  }
+})
 
 it('scopes parallel work to a window, validates the selection and stops forwarding after cancellation', async () => {
   const pending = [Promise.withResolvers<string>(), Promise.withResolvers<string>()]

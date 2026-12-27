@@ -210,7 +210,8 @@ export function createReviewSurfaces(
         const account = getGitHubIdentityKey(await adapter.getAuthStatus(signal))
         if (!account) throw new Error('Sign in to GitHub')
         const result = await adapter.listAccountRepos({ cursor, limit: 100, force: true }, signal)
-        if (result.stale || !result.viewerLogin || account !== (result.host + '::' + result.viewerLogin).toLowerCase())
+        const { host } = result
+        if (result.stale || !result.viewerLogin || account !== gitHubViewerKey(host, result.viewerLogin))
           throw new Error('Stale repository list')
         return {
           next: result.hasMore ? (result.endCursor ?? undefined) : undefined,
@@ -220,11 +221,11 @@ export function createReviewSurfaces(
             path: localPath,
             description: description?.slice(0, 1024),
             async preflight(signal) {
-              const status = await adapter.preflightCloneRepo(owner, repo, signal)
+              const status = await adapter.preflightCloneRepo(owner, repo, signal, host)
               return status.status === 'ready' ? status : { status: 'background' as const }
             },
             async prepare({ signal, reportProgress }) {
-              return (await adapter.cloneRepo(owner, repo, signal, { onProgress: reportProgress })).path
+              return (await adapter.cloneRepo(owner, repo, signal, { host, onProgress: reportProgress })).path
             }
           }))
         }

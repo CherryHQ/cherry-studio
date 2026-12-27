@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
@@ -55,7 +55,7 @@ function draftFor(pluginId: string, generation: number, item?: List['items'][num
     targetPathPreview: item?.path,
     suggestedName: item?.name,
     executionMode: 'background',
-    formState: item?.label,
+    formState: item?.token,
     preflight: (signal) => resolve('preflight', signal),
     async prepare(signal, context) {
       const result = await resolve('prepare', signal, context)
@@ -68,10 +68,9 @@ function draftFor(pluginId: string, generation: number, item?: List['items'][num
 export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraftChange, initialState }: Props) {
   const { t } = useTranslation(getPluginI18nNamespace(pluginId))
   const { t: local } = useTranslation()
-  const restore = useRef(initialState)
   const [query, setQuery] = useState('')
   const [list, setList] = useState<List>({ items: [] })
-  const [choice, select] = useState<string | undefined>()
+  const [choice, select] = useState(typeof initialState === 'string' ? initialState : undefined)
   const [page, setPage] = useState<{ cursor?: string }>({})
   const [state, setState] = useState<'loading' | 'failed' | 'ready'>('loading')
   const selected = list.items.find((row) => row.token === choice)
@@ -84,7 +83,6 @@ export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraf
       ipcApi.on('plugin.surface.reset', (event) => {
         if (event.pluginId !== pluginId || event.generation !== generation) return
         setList({ items: [] })
-        restore.current = undefined
         select(undefined)
         setPage({})
       }),
@@ -96,11 +94,12 @@ export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraf
     void ipcApi.request('plugin.workspace.list', { pluginId, generation, cursor: page.cursor }).then(
       (result) => {
         if (retired) return
-        setList((prev) => (page.cursor ? { ...result, items: [...prev.items, ...result.items] } : result))
-        if (!page.cursor && restore.current) {
-          select(result.items.find((row) => row.label === restore.current)?.token)
-          restore.current = undefined
-        }
+        setList((prev) => {
+          if (!page.cursor) return result
+          const items = new Map(prev.items.map((row) => [row.token, row]))
+          for (const row of result.items) items.set(row.token, row)
+          return { ...result, items: [...items.values()] }
+        })
         setState('ready')
       },
       () => {

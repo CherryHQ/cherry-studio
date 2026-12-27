@@ -49,11 +49,19 @@ export function createSurfaceModule(pluginId: string, generation: number, source
   // Feed literal labels to the plugin namespace as values so punctuation cannot be interpreted as a key.
   if (!publication.declaration.i18n) {
     const labels: Record<string, string> = {}
-    for (const [index, entry] of [badge, summary, header, ...routes].entries()) {
-      if (!entry) continue
-      const key = 'surfaceLabel' + index
-      labels[key] = entry.label
-      entry.label = key
+    let index = 0
+    const literal = (text: string) => {
+      const key = 'surfaceLabel' + index++
+      labels[key] = text
+      return key
+    }
+    for (const entry of [badge, summary, header, workspace, ...routes]) {
+      if (entry) entry.label = literal(entry.label)
+    }
+    if (workspace) {
+      workspace.search = literal(workspace.search)
+      workspace.empty = literal(workspace.empty)
+      workspace.more = literal(workspace.more)
     }
     publication.declaration.i18n = { [defaultLanguage]: labels }
   }

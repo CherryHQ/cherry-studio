@@ -430,11 +430,14 @@ it('lists only current account repositories and pins preflight and clone to the 
   expect(listAccountRepos).toHaveBeenCalledWith({ limit: 100, cursor: 'before', force: true }, signal)
   expect(items[0]).toMatchObject({ label: 'CherryHQ/studio', path: '/studio' })
   await expect(items[0].preflight(signal)).resolves.toEqual({ status: 'background' })
-  expect(preflightCloneRepo).toHaveBeenCalledWith('CherryHQ', 'studio', signal)
+  expect(preflightCloneRepo).toHaveBeenCalledWith('CherryHQ', 'studio', signal, 'github.com')
   expect(cloneRepo).not.toHaveBeenCalled()
   const reportProgress = vi.fn()
   await expect(items[0].prepare({ operationId: 'op', signal, reportProgress })).resolves.toBe('/studio')
-  expect(cloneRepo).toHaveBeenCalledWith('CherryHQ', 'studio', signal, { onProgress: reportProgress })
+  expect(cloneRepo).toHaveBeenCalledWith('CherryHQ', 'studio', signal, {
+    host: 'github.com',
+    onProgress: reportProgress
+  })
   listing.stale = true
   await expect(surfaces.workspace!.list(undefined, signal)).rejects.toThrow()
   listing.stale = false
