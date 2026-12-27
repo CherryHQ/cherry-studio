@@ -40,6 +40,7 @@ const versions = {
   providerUtils: localRequire('@ai-sdk/provider-utils/package.json').version,
   parser: createRequire(localRequire.resolve('@ai-sdk/provider-utils'))('eventsource-parser/package.json').version
 }
+const timing = 'data: {"type":"sub2api.timing","delta":""}\n\n'
 const bare = ': keepalive\n\n'
 const wrapped = 'data: : keepalive\n\n'
 const wrappedCr = 'data: : keepalive\r\r'
@@ -146,6 +147,7 @@ async function run(
 }
 
 it.each([
+  ['sub2api timing', [delta('Hello'), timing, delta(' world')], ['Hello', ' world']],
   ['bare', [bare, first, bare, second], ['O', 'K']],
   ['wrapped', [wrapped, first, wrapped, second], ['O', 'K']],
   ['mixed', [bare, first, wrapped, second], ['O', 'K']],
@@ -219,6 +221,7 @@ it('reports malformed CR data after stop before a terminal heartbeat without DON
 })
 
 it.each([
+  ['timing only', timing, { status: 'complete', body: ': <omitted sub2api.timing>\n' }],
   ['empty', '', { status: 'complete' }],
   ['bare', bare, { status: 'complete', body: bare }],
   ['wrapped', wrapped, { status: 'complete', body: ': <omitted keepalive>\n' }]

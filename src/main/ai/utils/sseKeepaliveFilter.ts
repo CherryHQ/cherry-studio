@@ -1,9 +1,17 @@
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 
-const KEEPALIVE_SPACED = 'data: : keepalive'
-const KEEPALIVE_COMPACT = 'data:: keepalive'
 const MAX_HELD_CHARS = 256
 const OMITTED_KEEPALIVE_COMMENT = ': <omitted keepalive>\n'
+
+const TIMING_PAYLOAD = '{"type":"sub2api.timing","delta":""}'
+const OMITTED_TIMING_COMMENT = ': <omitted sub2api.timing>\n'
+const OMITTED_LINES = new Map([
+  ['data: : keepalive', OMITTED_KEEPALIVE_COMMENT],
+  ['data:: keepalive', OMITTED_KEEPALIVE_COMMENT],
+  ['data: ' + TIMING_PAYLOAD, OMITTED_TIMING_COMMENT],
+  ['data:' + TIMING_PAYLOAD, OMITTED_TIMING_COMMENT]
+])
+const CANDIDATE_LINES = [...OMITTED_LINES.keys()]
 
 const SSE_KEEPALIVE_RESPONSE_META = Symbol('sseKeepaliveResponseMeta')
 
@@ -44,7 +52,8 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
     }
   }
 
-  let state: 'event-start' | 'leading-comment' | 'matching-line' | 'after-keepalive' | 'passthrough' = 'event-start'
+  let state: 'event-start' | 'leading-comment' | 'matching-line' | 'after-candidate' | 'passthrough' = 'event-start'
+  let omission = ''
   let held = ''
   let atLineStart = true
   let previousCr: 'forward' | 'hold' | 'omit' | undefined
@@ -78,15 +87,17 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
       }
 
       if (state === 'matching-line') {
-        if (eol && (held === KEEPALIVE_SPACED || held === KEEPALIVE_COMPACT)) {
-          state = 'after-keepalive'
+        const comment = eol && OMITTED_LINES.get(held)
+        if (comment) {
+          omission = comment
+          state = 'after-candidate'
           atLineStart = true
           held += ch
           if (ch === '\r') previousCr = 'hold'
           continue
         }
         const candidate = held + ch
-        if (KEEPALIVE_SPACED.startsWith(candidate) || KEEPALIVE_COMPACT.startsWith(candidate)) {
+        if (CANDIDATE_LINES.some((line) => line.startsWith(candidate))) {
           held = candidate
           continue
         }
@@ -94,10 +105,10 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
         held = ''
         state = 'passthrough'
         atLineStart = false
-      } else if (state === 'after-keepalive') {
+      } else if (state === 'after-candidate') {
         if (atLineStart && eol) {
           // The colon dispatches a preceding CR-only event and identifies the omission in HTTP traces.
-          out += OMITTED_KEEPALIVE_COMMENT
+          out += omission
           if (progress) progress.rewritten = true
           held = ''
           state = 'event-start'
@@ -157,9 +168,9 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
 }
 
 /**
- * @quirk openai-compatible-wrapped-sse-keepalive: Strip standalone data: : keepalive frames before AI SDK JSON SSE parsing
- * @why Some OpenAI-compatible relays wrap SSE heartbeats as data: : keepalive; @ai-sdk/provider-utils skips only [DONE] and fails with AI_JSONParseError
- * @revisit When @ai-sdk/provider-utils or upstream relays stop wrapping SSE keepalive comments in data: lines
+ * @quirk openai-compatible-wrapped-sse-keepalive: Skip standalone wrapped keepalives and empty sub2api.timing frames before AI SDK parsing
+ * @why Wrapped heartbeats fail JSON parsing and timing metadata lacks choices or error, aborting otherwise valid replies
+ * @revisit When the SDK handles these relay events without interrupting chat completions
  */
 export function withSseKeepaliveFilter(baseFetch: FetchFunction): FetchFunction {
   return async (input, init) => {

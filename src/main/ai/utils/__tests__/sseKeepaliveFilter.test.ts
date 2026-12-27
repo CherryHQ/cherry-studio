@@ -43,6 +43,26 @@ describe('withSseKeepaliveFilter', () => {
     )
   })
 
+  it.each(['\n', '\r\n', '\r'])('filters only standalone empty sub2api timing events with %j endings', async (eol) => {
+    const timing = '{"type":"sub2api.timing","delta":""}'
+    const blank = eol + eol
+    const literal = 'data: {"choices":[{"delta":{"content":"sub2api.timing"}}]}' + blank
+    const input = 'data: ' + timing + blank + literal + 'data:' + timing + blank + wrapped + blank
+    const omitted = ': <omitted sub2api.timing>\n'
+    expect(await filter(byteSplit(input))).toBe(omitted + literal + omitted + marker)
+  })
+
+  it.each([
+    'data: {"type":"sub2api.timing","delta":"text"}\n\n',
+    'data: {"type":"sub2api.timing","delta":"","error":{"message":"failed"}}\n\n',
+    'data: {"type":"relay.unknown","delta":""}\n\n',
+    'data: {"type":"sub2api.timing","delta":""}\n',
+    'data: {"type":"sub2api.timing","delta":""}\ndata: [DONE]\n\n',
+    'event: error\ndata: {"type":"sub2api.timing","delta":""}\n\n'
+  ])('preserves non-matching or incomplete relay event %j', async (event) => {
+    expect(await filter(byteSplit(event))).toBe(event)
+  })
+
   it.each([
     'data: :keepalive',
     'data: : KEEPALIVE',
