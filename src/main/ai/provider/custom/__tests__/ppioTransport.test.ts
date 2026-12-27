@@ -412,4 +412,52 @@ describe('PpioTransport', () => {
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toBe('network glitch')
   })
+
+  it('keeps a surrogate pair intact when truncating a non-2xx error body', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + '😀' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 400 }))
+
+    const error = await transport
+      .submit({
+        modelId: 'jimeng-txt2img-v3.1',
+        prompt: 'a fox',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1' },
+        providerParams: { model: 'jimeng-txt2img-v3.1' }
+      })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(PpioApiError)
+    expect((error as Error).message).toBe(`PPIO API error: 400 - ${'a'.repeat(499)}`)
+    const last = (error as Error).message.charCodeAt((error as Error).message.length - 1)
+    expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+  })
+
+  it('still truncates a non-2xx error body to 500 code units when no surrogate pair is split', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + 'b' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 400 }))
+
+    const error = await transport
+      .submit({
+        modelId: 'jimeng-txt2img-v3.1',
+        prompt: 'a fox',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1' },
+        providerParams: { model: 'jimeng-txt2img-v3.1' }
+      })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(PpioApiError)
+    expect((error as Error).message).toBe(`PPIO API error: 400 - ${'a'.repeat(499)}b`)
+  })
 })
