@@ -20,6 +20,7 @@ import { getDataService, registerDataService } from '@data/services/dataServiceR
 import {
   clearDeletedCompressionModelPreferenceTx,
   clearSessionsUsingLocalModelsTx,
+  getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -956,11 +957,12 @@ class ProviderService {
 
   /**
    * Delete a provider. Canonical preset providers (where providerId === presetProviderId)
-   * cannot be deleted. User-created providers that inherit from a preset can be deleted.
+   * cannot be deleted. Switch any default models before deleting a user-created provider.
    */
   delete(providerId: string): void {
     assertManagedCherryProviderMutationAllowed(providerId, `delete provider ${providerId}`)
 
+    const defaultModelIds = getUserDefaultModelIds()
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
     let clearedCompressModelPreference = false
@@ -993,6 +995,14 @@ class ProviderService {
         .all()
 
       providerModelIds.push(...models.map((model) => model.id))
+      const defaultModel = providerModelIds.find((id) => defaultModelIds.has(id))
+      if (defaultModel) {
+        throw DataApiErrorFactory.invalidOperation(
+          `delete provider ${providerId}`,
+          `Select a different default model before removing ${defaultModel}`
+        )
+      }
+
       pinService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       pluginStorageService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       // Read affected session overrides before the provider-row delete: the FK
