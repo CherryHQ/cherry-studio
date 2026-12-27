@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 
 import { definition } from './index'
-import { createReviewSurfaces, reviewTarget } from './surfaces'
+import { createReviewSurfaces, reviewSelection, reviewTarget } from './surfaces'
 
 declare const __GITHUB_LABELS__: Record<string, Record<string, string>>
 
@@ -24,9 +24,9 @@ export default defineServerPlugin({
       )
       ctx.registerSurfaces({
         ...surfaces,
-        async rememberSelection(session, account, action, signal) {
+        async rememberSelection(session, action, signal) {
           if (action.route !== 'detail') return
-          const target = reviewTarget.parse(action.target)
+          const { account, ...target } = reviewSelection.parse(action.target)
           signal.throwIfAborted()
           await ctx.storage.entity.set('session', session, 'review', 'last', { account, target })
         }

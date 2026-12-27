@@ -114,31 +114,55 @@ it('preserves GitHub actions and Agent context preferences in the built server',
   expect(await context()).toBeNull()
 })
 
-it('writes only a validated review target for the issuing session to official plugin storage', async () => {
+it('restores a validated review only for the account that selected it in the session', async () => {
   const server = await load()
   const registerSurfaces = vi.fn()
+  const target = { host: 'tenant.ghe.com', owner: 'CherryHQ', repo: 'studio', number: 42 }
+  const account = 'tenant.ghe.com::alice'
+  let viewer = 'alice'
   const set = vi.fn()
+  const get = vi.fn(async () => ({ value: set.mock.calls[0][4] }))
+  const detail = vi.fn(() => ({ ...target, viewerLogin: viewer, title: 'Saved review', checks: [] }))
   await server.setup({
     system: {},
     paths: {},
-    storage: { entity: { set } },
+    storage: {
+      kv: { list: async () => [{ key: 'settings.github.host', record: { value: target.host } }] },
+      entity: { get, set }
+    },
+    memoryCache: {
+      get(key: string) {
+        if (key.startsWith('auth\0'))
+          return { value: { host: target.host, installed: true, authenticated: true, username: viewer } }
+        if (key.startsWith('prDetail\0')) return { value: detail() }
+      },
+      set: vi.fn()
+    },
     registerRpcRouter: vi.fn(),
     registerSurfaces,
     hooks: { tap: vi.fn() }
   })
-  const { rememberSelection } = registerSurfaces.mock.calls[0][0]
-  const target = { host: 'github.com', owner: 'CherryHQ', repo: 'studio', number: 42 }
+  const { rememberSelection, read } = registerSurfaces.mock.calls[0][0]
+  const action = { route: 'detail', target: { ...target, account } }
   const signal = new AbortController().signal
-  await rememberSelection('s', 'github.com::alice', { route: 'detail', target }, signal)
+  await rememberSelection('s', action, signal)
   expect(set).toHaveBeenCalledExactlyOnceWith('session', 's', 'review', 'last', {
-    account: 'github.com::alice',
+    account,
     target
   })
+  const scope = { sessionId: 's', workspaceId: 'w', workspacePath: null, environmentId: null, locale: 'en-us' }
+  expect((await read(scope, signal)).actions).toMatchObject([action])
+  expect(get).toHaveBeenCalledWith('session', 's', 'review', 'last')
+  viewer = 'bob'
+  expect((await read(scope, signal)).actions).toEqual([])
+  expect(detail).toHaveBeenCalledOnce()
   await expect(
-    rememberSelection('s', 'github.com::alice', { route: 'detail', target: { ...target, number: -1 } }, signal)
+    rememberSelection('s', { route: 'detail', target: { ...target, account, number: -1 } }, signal)
   ).rejects.toThrow()
+  await expect(rememberSelection('s', action, AbortSignal.abort())).rejects.toThrow()
+  await expect(rememberSelection('s', { route: 'detail', target }, signal)).rejects.toThrow()
   await expect(
-    rememberSelection('s', 'github.com::alice', { route: 'detail', target }, AbortSignal.abort())
+    rememberSelection('s', { route: 'detail', target: { ...target, account: 'github.com::alice' } }, signal)
   ).rejects.toThrow()
   expect(set).toHaveBeenCalledOnce()
 })

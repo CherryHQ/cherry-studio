@@ -143,7 +143,7 @@ export class SurfacePublication {
           this.accountLifetime.signal,
           view.controller.signal
         ])
-        await this.provider.rememberSelection(view.scope.sessionId, this.account!, action, guard)
+        await this.provider.rememberSelection(view.scope.sessionId, action, guard)
         guard.throwIfAborted()
         if (view.revision !== revision) throw new Error('Stale action')
       }
