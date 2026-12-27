@@ -123,7 +123,7 @@ export async function resolveSkillDirectory(
     throw new Error(`No SKILL.md found for the specified skill: ${skillName}`)
   }
 
-  const candidates = await findAllSkillDirectories(repoDir, repoDir, 8)
+  const candidates = await findAllSkillDirectories(repoDir, repoDir, { maxDepth: 8 })
   if (candidates.length === 1) {
     return validateRepositorySkillDirectory(repoDir, candidates[0].folderPath)
   }
@@ -169,7 +169,7 @@ export async function validateRepositorySkillDirectory(
 }
 
 export async function listNamedSkillDirectories(repoDir: string) {
-  const candidates = await findAllSkillDirectories(repoDir, repoDir, 8)
+  const candidates = await findAllSkillDirectories(repoDir, repoDir, { maxDepth: 8, includeNested: true })
 
   const matches: Array<{ name: string; folderPath: string; description?: string }> = []
   for (const candidate of candidates) {
