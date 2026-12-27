@@ -33,7 +33,9 @@ import { agentScheduledTaskConversation } from '../scenarios/agentScheduledTaskC
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
+import { agentTaskPlanHashSubject } from '../scenarios/agentTaskPlanHashSubject'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { agentWorkbenchDockToggles } from '../scenarios/agentWorkbenchDockToggles'
 import { agentWorkbenchLauncherFocus } from '../scenarios/agentWorkbenchLauncherFocus'
 import { agentWorkdirSessionLogos } from '../scenarios/agentWorkdirSessionLogos'
 import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
@@ -220,4 +222,14 @@ test(...caseDefinition('MP-204'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-205'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(5 * 60_000)
   await gitBranchReselectCurrentBranch(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-209'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await agentWorkbenchDockToggles(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-211'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await agentTaskPlanHashSubject(app, mainWindow, testInfo)
 })

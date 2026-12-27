@@ -1063,6 +1063,44 @@ export const REGRESSION_CASES = [
     tasks: ['mini-app', 'daily-1226', 'daily-20261226'],
     phase: 'basicFeatures',
     capabilities: []
+  },
+  {
+    id: 'MP-207',
+    title:
+      'Error details show the saved HTTP status code exactly once when a failed chat message carries it without the number in the message text, and omit the row for missing or out-of-range statuses',
+    tasks: ['chat-core', 'daily-1227', 'daily-20261227'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-208',
+    title: 'Labs tab style defaults to floating tabs, switches to connected tabs and keeps the choice',
+    tasks: ['settings', 'daily-1227', 'daily-20261227'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-209',
+    title:
+      'Agent workbench dock toggles move to the rightmost workbench header while it is open and return to the chat header when it closes, keeping the right and bottom docks independent',
+    tasks: ['agents', 'daily-1227', 'daily-20261227'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-210',
+    title:
+      'Reopening the profile avatar emoji picker with the mouse keeps it open until a selection, Escape or an outside click, which return focus to the avatar button or leave it on the clicked control',
+    tasks: ['settings', 'daily-1227', 'daily-20261227'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-211',
+    title: 'Agent plan history keeps the explicit hash-prefixed numeric task subject after a description-only update',
+    tasks: ['agents', 'daily-1227', 'daily-20261227'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 
