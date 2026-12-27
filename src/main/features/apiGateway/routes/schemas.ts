@@ -56,10 +56,10 @@ export const MessagesBodySchema = z.looseObject({
 })
 
 /**
- * `POST /v1/messages/count_tokens` body. Estimation is local, EXCEPT for anthropic-dialect
- * endpoints: to return the provider's authoritative count the request (system + messages +
- * tools) is forwarded to the provider's own `/v1/messages/count_tokens` through the same
- * proxy/auth transport as a real call. Other dialects never leave the app.
+ * `POST /v1/messages/count_tokens` stays local when privacy redaction is enabled
+ * and the target is not exempt. Otherwise, Anthropic endpoints can count the system
+ * prompt, messages and tools through the same proxy/auth transport as generation.
+ * Other dialects always use local estimation.
  */
 export const CountTokensBodySchema = z.looseObject({
   messages: z.array(AnthropicMessageEntry).min(1, 'messages parameter is required'),

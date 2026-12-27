@@ -3,6 +3,7 @@ import type { MessageCountTokensParams } from '@anthropic-ai/sdk/resources'
 
 import { loggerService } from '@logger'
 import { providerToAiSdkConfig } from '@main/ai/provider/config'
+import { redactionService } from '@main/ai/redaction/RedactionService'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -18,8 +19,8 @@ const REMOTE_COUNT_TIMEOUT_MS = 5_000
  * Authoritative token count from the provider's own `/v1/messages/count_tokens`.
  *
  * **Best-effort:** returns `undefined` (→ caller falls back to the local estimator) when
- * credentials can't be extracted, the endpoint is missing, or the call fails — the count
- * must never throw. `request` is the caller's wire-converted view of the body (historical
+ * privacy redaction applies, credentials are missing, or the endpoint is unavailable.
+ * The count must never throw. `request` is the caller's wire-converted view of the body (historical
  * `tool_use.name`s rewritten with the converter's mapping, `tools` replaced by the
  * normalized definitions) with the model id rewritten to the downstream `apiModelId` — the
  * remote must count what generation actually sends, not the raw request.
@@ -47,6 +48,23 @@ export async function tryRemoteAnthropicCount(
     // in other fields → undefined here → local fallback.
     const baseURL = settings.baseURL?.replace(/\/v1\/?$/, '')
     if (!apiKey || !baseURL) return undefined
+
+    // This SDK call bypasses generation middleware and would send the unredacted prompt.
+    const redaction = redactionService.getSettings()
+    if (
+      redaction.enabled &&
+      !redactionService.shouldExempt(
+        {
+          providerId: provider.id,
+          providerType: provider.presetProviderId,
+          modelId: model.id,
+          baseUrl: settings.baseURL
+        },
+        redaction
+      )
+    ) {
+      return undefined
+    }
 
     const client = new Anthropic({
       apiKey,

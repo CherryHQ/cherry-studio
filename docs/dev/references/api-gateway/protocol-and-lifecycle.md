@@ -238,7 +238,7 @@ guard, described below.
 | Method & path | Dialect | In → out format |
 |---|---|---|
 | `POST /v1/messages` | Anthropic | `anthropic` → `anthropic` |
-| `POST /v1/messages/count_tokens` | Anthropic | token estimate over the converted request; anthropic-dialect endpoints forward it to the provider's own `count_tokens` (via the app proxy/auth), other dialects stay local; no stream |
+| `POST /v1/messages/count_tokens` | Anthropic | Returns a non-streaming estimate for the converted request. If privacy redaction applies, counting stays local. Otherwise Anthropic endpoints use the provider's `count_tokens` with local fallback. Other dialects always count locally. |
 | `POST /v1/chat/completions` | OpenAI Chat | `openai` → `openai` |
 | `POST /v1/agents/grok-build/session-summary/chat/completions` | Grok Build session summary | OpenAI Chat with a route-specific reasoning default for the forced `session_title` tool |
 | `POST /v1/responses` | OpenAI Responses | `openai-responses` → `openai-responses` |
