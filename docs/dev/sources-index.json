@@ -539,7 +539,7 @@
     },
     {
       "path": "docs/dev/references/plugin/README.md",
-      "sources": ["packages/plugin-sdk/src/ui/scope.ts","packages/ui/src/components/primitives/portal-container.tsx","plugins/github/package.json","plugins/vcs/package.json","scripts/official-plugins/package.ts","scripts/official-plugins/registry.ts","src/main/features/plugins/PluginManagerService.ts","src/main/features/plugins/package/community.ts","src/main/services/plugins/registerBuiltinPlugins.ts","src/renderer/services/plugins/registerBuiltinUiPlugins.ts"]
+      "sources": ["packages/plugin-sdk/src/server/cache.ts","packages/plugin-sdk/src/ui/query.ts","packages/plugin-sdk/src/ui/scope.ts","packages/ui/src/components/primitives/portal-container.tsx","plugins/github/package.json","plugins/vcs/package.json","scripts/official-plugins/package.ts","scripts/official-plugins/registry.ts","src/main/features/plugins/PluginManagerService.ts","src/main/features/plugins/package/community.ts","src/main/services/plugins/pluginPersistCache.ts","src/main/services/plugins/registerBuiltinPlugins.ts","src/renderer/services/plugins/pluginUiQuery.ts","src/renderer/services/plugins/registerBuiltinUiPlugins.ts"]
     },
     {
       "path": "docs/dev/references/process-manager/README.md",
