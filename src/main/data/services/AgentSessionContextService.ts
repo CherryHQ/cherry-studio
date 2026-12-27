@@ -1244,7 +1244,7 @@ class AgentSessionContextService {
         )
       )
       .orderBy(
-        sql`json_type(${contexts.projectionState}, '$.claudeCodeReplay') IS NULL`,
+        sql`(CASE WHEN json_valid(${contexts.projectionState}) THEN json_type(${contexts.projectionState}, '$.claudeCodeReplay') END) IS NULL`,
         contexts.createdAt,
         contexts.id
       )
@@ -1281,7 +1281,9 @@ class AgentSessionContextService {
       .get('DbService')
       .getDb()
       .select({
-        removed: sql<string | null>`CASE WHEN json_valid(${contexts.projectionState}) THEN json_extract(${contexts.projectionState}, '$.root.removed') END`
+        removed: sql<
+          string | null
+        >`CASE WHEN json_valid(${contexts.projectionState}) THEN json_extract(${contexts.projectionState}, '$.root.removed') END`
       })
       .from(contexts)
       .where(eq(contexts.id, contextId))
