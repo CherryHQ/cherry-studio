@@ -8,20 +8,16 @@ import {
   type RedactionSettings
 } from '@shared/data/types/redaction'
 
+import { RedactionBlockedError } from './RedactionBlockedError'
 import { redactTextWithSession, type RedactionHitSummary, SessionMapperRegistry } from './sessionMapper'
 import type { RedactionDetector } from './types'
+
+export { RedactionBlockedError }
 
 const logger = loggerService.withContext('RedactionService')
 
 const LOCAL_PROVIDER_IDS = new Set(['ollama', 'lmstudio', 'local-llm', 'local_llm'])
 const LOOPBACK_HOST_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i
-
-export class RedactionBlockedError extends Error {
-  constructor(message = 'Request blocked by privacy redaction (fail-closed mode)') {
-    super(message)
-    this.name = 'RedactionBlockedError'
-  }
-}
 
 export interface RedactionExemptionTarget {
   providerId?: string
