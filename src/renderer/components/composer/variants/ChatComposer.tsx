@@ -226,6 +226,7 @@ interface SavedComposerDraft {
   draftTokens: ComposerSerializedToken[]
   files: ComposerAttachment[]
   mentionedModels: Model[]
+  mentionedModelDraftIds: UniqueModelId[]
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
   mentionedModelSelectionWasPending: boolean
@@ -808,6 +809,8 @@ const ChatComposerInner = ({
   const mentionedModelSelectorValueRef = useLatest(mentionedModelSelectorValue)
   const mentionedModelMultiSelectModeRef = useLatest(mentionedModelMultiSelectMode)
   const runtimeModelRef = useLatest(runtimeModel)
+  const draftSelectionRef = useLatest(draftSelection)
+  const isMentionedModelDraftHydratedRef = useLatest(isMentionedModelDraftHydrated)
 
   useEffect(() => {
     if (isMentionedModelDraftHydrated || !useMentionedModelSelector) return
@@ -1227,7 +1230,7 @@ const ChatComposerInner = ({
         hasChatDraftContent({
           ...savedDraft,
           tokens: savedDraft.draftTokens,
-          mentionedModelIds: savedDraft.mentionedModels.map((model) => model.id),
+          mentionedModelIds: savedDraft.mentionedModelDraftIds,
           modelMultiSelectMode: savedDraft.mentionedModelMultiSelectMode
         })
       )
@@ -1248,8 +1251,7 @@ const ChatComposerInner = ({
       tokens: draft.tokens,
       files: savedDraft?.files ?? filesRef.current,
       knowledgeBaseIds: savedDraft?.knowledgeBaseIds ?? knowledgeBaseIdsRef.current,
-      mentionedModelIds:
-        savedDraft?.mentionedModels.map((model) => model.id) ?? mentionedModelDraftRef.current.mentionedModelIds,
+      mentionedModelIds: savedDraft?.mentionedModelDraftIds ?? mentionedModelDraftRef.current.mentionedModelIds,
       modelMultiSelectMode:
         savedDraft?.mentionedModelMultiSelectMode ?? mentionedModelDraftRef.current.modelMultiSelectMode
     })
@@ -1386,11 +1388,23 @@ const ChatComposerInner = ({
       const historyPreview = exitInputHistoryPreview()
       const currentDraft = historyPreview.draft ?? actionsRef.current.getDraft()
       const currentTools = historyPreview.tools
+      const savedFiles = currentTools?.files ?? filesRef.current
+      const savedMentionedModels = currentTools?.mentionedModels ?? mentionedModelsRef.current
+      const savedHasDraftInput =
+        currentDraft.text.trim().length > 0 || currentDraft.tokens.length > 0 || savedFiles.length > 0
+      const savedMentionedModelDraftIds = !useMentionedModelSelector
+        ? savedMentionedModels.map((model) => model.id)
+        : !isMentionedModelDraftHydratedRef.current
+          ? [...mentionedModelDraftRef.current.mentionedModelIds]
+          : historyPreview.draft !== null && savedMentionedModels.length === 0 && !savedHasDraftInput
+            ? []
+            : draftSelectionRef.current.map((model) => model.id)
       savedDraftBeforeEditingRef.current = {
         text: currentDraft.text,
         draftTokens: currentDraft.tokens,
-        files: currentTools?.files ?? filesRef.current,
-        mentionedModels: currentTools?.mentionedModels ?? mentionedModelsRef.current,
+        files: savedFiles,
+        mentionedModels: savedMentionedModels,
+        mentionedModelDraftIds: savedMentionedModelDraftIds,
         mentionedModelSelectorValue: mentionedModelSelectorValueRef.current,
         mentionedModelMultiSelectMode: mentionedModelMultiSelectModeRef.current,
         mentionedModelSelectionWasPending: runtimeModelPending && mentionedModelSelectorValueRef.current.length === 0,
@@ -1405,12 +1419,15 @@ const ChatComposerInner = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `useEffectEvent` reads latest selectable knowledge bases; this effect is keyed by editingSessionId.
   }, [
     actionsRef,
+    draftSelectionRef,
     editingMessageForCurrentTopic,
     exitInputHistoryPreview,
     filesRef,
+    isMentionedModelDraftHydratedRef,
     knowledgeBaseIdsRef,
     mentionedModelsRef,
-    selectedKnowledgeBasesRef
+    selectedKnowledgeBasesRef,
+    useMentionedModelSelector
   ])
 
   useEffect(() => {

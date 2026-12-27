@@ -2086,6 +2086,199 @@ describe('ChatComposer', () => {
     })
   })
 
+  it('preserves a reopened single-model draft model when closing during an earlier message edit', async () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    vi.mocked(cacheService.subscribe).mockImplementation(cache.subscribe)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const selected = { ...modelB, providerId: 'other', id: 'other::model-b' as const }
+    mocks.selectedModel = selected
+    mocks.modelsRecords = [model, selected]
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const view = render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
+
+    fireEvent.click(screen.getByText('select model 2'))
+    mocks.assistant = { ...mocks.assistant, modelId: selected.id }
+    mocks.model = selected
+    view.rerender(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
+    act(() => mocks.surfaceProps?.onTextChange('send on reopen'))
+    await waitFor(() =>
+      expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+        text: 'send on reopen',
+        mentionedModelIds: [selected.id]
+      })
+    )
+    view.unmount()
+
+    mocks.mentionedModels = []
+    const earlierMessage = {
+      id: 'earlier-msg-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const reopened = render(
+      <MessageEditingProvider>
+        <StartEditingButton message={earlierMessage} parts={[{ type: 'text', text: 'earlier message' }]} />
+        <ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+    expect(mocks.surfaceProps?.text).toBe('send on reopen')
+
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('earlier-msg-1'))
+    expect(readChatDraftPresence(topic.id)).toBe(true)
+
+    reopened.unmount()
+    expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: 'send on reopen',
+      mentionedModelIds: [selected.id],
+      modelMultiSelectMode: false
+    })
+
+    mocks.mentionedModels = []
+    render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
+    expect(mocks.surfaceProps?.text).toBe('send on reopen')
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+    expect(readChatDraftPresence(topic.id)).toBe(true)
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'send on reopen', tokens: [] })
+    })
+    expect(onSend).toHaveBeenCalledWith('send on reopen', expect.objectContaining({ mentionedModels: [selected.id] }))
+    expect(readChatDraftPresence(topic.id)).toBe(false)
+    expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: '',
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    })
+  })
+
+  it('retains the visible model when enabling multi-select on a reopened single-model draft', async () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    vi.mocked(cacheService.subscribe).mockImplementation(cache.subscribe)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const selected = { ...modelB, providerId: 'other', id: 'other::model-b' as const }
+    mocks.selectedModel = selected
+    mocks.modelsRecords = [model, selected]
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const composer = <ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />
+    const view = render(composer)
+
+    fireEvent.click(screen.getByText('select model 2'))
+    mocks.assistant = { ...mocks.assistant, modelId: selected.id }
+    mocks.model = selected
+    view.rerender(composer)
+    act(() => mocks.surfaceProps?.onTextChange('send on reopen'))
+    await waitFor(() =>
+      expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+        text: 'send on reopen',
+        mentionedModelIds: [selected.id]
+      })
+    )
+    view.unmount()
+
+    mocks.mentionedModels = []
+    const reopened = render(composer)
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    await waitFor(() => {
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
+      expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+        text: 'send on reopen',
+        mentionedModelIds: [selected.id],
+        modelMultiSelectMode: true
+      })
+    })
+    reopened.unmount()
+
+    mocks.mentionedModels = []
+    render(composer)
+    await waitFor(() => {
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
+    })
+    expect(mocks.surfaceProps?.text).toBe('send on reopen')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'send on reopen', tokens: [] })
+    })
+    expect(onSend).toHaveBeenCalledWith('send on reopen', expect.objectContaining({ mentionedModels: [selected.id] }))
+  })
+
+  it('clears draft presence when sending a reopened single-model draft after canceling an earlier message edit', async () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    vi.mocked(cacheService.subscribe).mockImplementation(cache.subscribe)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const selected = { ...modelB, providerId: 'other', id: 'other::model-b' as const }
+    mocks.selectedModel = selected
+    mocks.modelsRecords = [model, selected]
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const view = render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
+
+    fireEvent.click(screen.getByText('select model 2'))
+    mocks.assistant = { ...mocks.assistant, modelId: selected.id }
+    mocks.model = selected
+    view.rerender(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
+    act(() => mocks.surfaceProps?.onTextChange('send on reopen'))
+    await waitFor(() =>
+      expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+        text: 'send on reopen',
+        mentionedModelIds: [selected.id]
+      })
+    )
+    view.unmount()
+
+    mocks.mentionedModels = []
+    const earlierMessage = {
+      id: 'earlier-msg-2',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    render(
+      <MessageEditingProvider>
+        <StartEditingButton message={earlierMessage} parts={[{ type: 'text', text: 'earlier message' }]} />
+        <ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('earlier-msg-2'))
+
+    act(() => {
+      mocks.surfaceProps?.editingState?.onCancel()
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+    expect(mocks.surfaceProps?.text).toBe('send on reopen')
+    expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'send on reopen', tokens: [] })
+    })
+    expect(onSend).toHaveBeenCalledWith('send on reopen', expect.objectContaining({ mentionedModels: [selected.id] }))
+    expect(readChatDraftPresence(topic.id)).toBe(false)
+    expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: '',
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    })
+  })
+
   it('still accepts a different model pushed by the assistant', async () => {
     const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
     fireEvent.click(screen.getByText('select model 2'))

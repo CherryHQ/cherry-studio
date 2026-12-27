@@ -155,10 +155,15 @@ export function useChatMentionedModels({
       setMentionedModelMultiSelectMode(nextEnabled)
 
       if (nextEnabled) {
+        const nextModels = mentionedModelSelectorValueRef.current
+        mentionedModelsRef.current = nextModels
+        setMentionedModels(nextModels)
         return
       }
 
       const collapsedModels = mentionedModelSelectorValueRef.current.slice(0, 1)
+      mentionedModelSelectorValueRef.current = collapsedModels
+      mentionedModelsRef.current = collapsedModels
       setMentionedModelSelectorValue(collapsedModels)
       setMentionedModels(collapsedModels)
     },
