@@ -126,7 +126,7 @@ Hiding successful rows needs only local state. Evaluate programmable execution w
 2. Add a primitive when reusable data semantics or native behavior are missing. A new chart kind needs coordinates, units, missing-value rules and a text alternative. Keep business nouns in the data instead of adding a PR node.
 3. Use a plugin WebView for author CSS, continuous selection, virtualization and editor lifetimes. Fixed-size slots accept only the property subset declared by the host.
 
-**Composition.** A `Table` accepts scalar `rows` or `TableRow` children, never both. A `List` accepts strings or subtrees. Validation rejects broken references, cycles, multiple parents and rows whose cell count differs from the column count. Grids and tables support content and flexible tracks. Narrow tables wrap controls and retain the full accessible label when text is truncated.
+**Composition.** A `Table` accepts scalar `rows` or `TableRow` children, never both. A `List` accepts strings or subtrees. Authors can hide markers, set a preview count and name the local expand and collapse controls. A `Button` can combine `Icon`, `Text` and `Badge` children while keeping its full `label` for assistive technology and older readers. Validation rejects broken references, cycles, multiple parents and rows whose cell count differs from the column count. Grids and tables support content and flexible tracks. Narrow tables wrap controls and retain the full accessible label when text is truncated.
 
 For example, row `pr-42` can reference `title-42`, `status-42` and `open-42` in column order. These resolve to text, a badge and a button. A button declares either a message or an `actionRef`. A missing binding disables the action. A copied reference in chat never sends a substitute message.
 
@@ -136,7 +136,7 @@ For example, row `pr-42` can reference `title-42`, `status-42` and `open-42` in 
 
 ## Compatibility and migration
 
-The tool validates completed input strictly. History uses the tolerant reader and retains original inputs. Scalar documents remain valid. Text export preserves the column order of rich cells and keeps recognizable siblings when it encounters an unknown node.
+Chat tools reject plugin-only action references and filters that can hide their own controls. History retains the original input. If a saved document exceeds the structural limits, the reader keeps up to 65,536 characters of display text with no actions. Unreadable cell references leave their column empty. Copy and Markdown export preserve rich-cell order. Nested tables flatten to text before the outer table escapes the cell once.
 
 ## Consequences
 
@@ -144,10 +144,10 @@ Portable documents can describe a row without knowing its business domain. A new
 
 ## Verification
 
-- AC1 — `packages/gen-ui-protocol/tests/composition.test.ts` checks rich cells and rejects dangling references, invalid roles and mixed representations.
-- AC2 — `packages/ui/src/components/composites/gen-ui/__tests__/composition.test.tsx` exercises input and tab identity across streaming and reordering. A 380 px Electron view kept the full title accessible and the action in reach.
-- AC3 — `packages/ui/src/components/composites/gen-ui/__tests__` covers local filtering and sorting, disabled unbound controls and one legacy submission with filled values.
-- AC4 — `packages/gen-ui-protocol/tests/fixtures.test.ts` and `composition.test.ts` check tolerant replay, original values, readable siblings and Markdown cell order.
+- AC1 — `packages/gen-ui-protocol/tests/composition.test.ts` checks rich cells and button content and rejects nested controls, dangling references, invalid roles and mixed representations.
+- AC2 — `packages/ui/src/components/composites/gen-ui/__tests__/composition.test.tsx` exercises input and tab identity across streaming and reordering, local list expansion and keyboard activation of composed buttons. A 380 px Electron view kept the full title accessible and the action in reach.
+- AC3 — `packages/ui/src/components/composites/gen-ui/__tests__` covers local filtering and sorting, disabled unbound controls and one legacy submission with filled values. `GenUiTool.test.ts` and `MessageGenUi.test.tsx` follow a corrected table from chat validation to a single explicit send.
+- AC4 — `packages/gen-ui-protocol/tests/fixtures.test.ts` and `composition.test.ts` check tolerant replay, original values, readable siblings and Markdown cell order. `messageMenuBarActions.test.tsx` and `find.test.ts` check that copy and export retain task statuses and omit action bindings.
 - AC5 — `packages/plugin-sdk/tests/genUi.test.tsx` matches TSX output to the shared `tasks.json` fixture. `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` exercises the live binding and its inert replay.
 - AC6 — `packages/plugin-cli/tests/vite.test.ts` builds and runs the plugin authoring path without a compiler service. The same task fixture remained filterable in offline Electron with no dispatch from unbound buttons.
 - AC7 — `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` models two windows with independent mounts. History retains three failures when the live count drops to one. A failed refresh keeps the last reading and disables its actions.

@@ -126,7 +126,7 @@ flowchart TD
 2. 若缺少跨场景的数据语义或原生交互，再添加原语。新增图表类型须定义坐标、单位、缺失值和文本替代。业务名词留在数据里，不增加 PR 专用节点。
 3. 若作者需要自有 CSS、持续拖选、虚拟滚动和编辑器生命周期，使用插件 WebView。固定尺寸的微型插槽只接受宿主声明的属性子集。
 
-**组合。** 一张 `Table` 可以传标量 `rows`，也可以引用 `TableRow` 子节点，两种表示互斥。`List` 支持字符串或子树。校验会拒绝悬空引用、环、重复归属和单元格数量与列数不一致的行。网格和表格支持按内容定宽和分配剩余宽度。窄表格让控件换行，文字截断时仍保留完整的无障碍标签。
+**组合。** 一张 `Table` 可以传标量 `rows`，也可以引用 `TableRow` 子节点，两种表示互斥。`List` 支持字符串或子树。插件可以隐藏列表标记，指定预览条数和展开、收起文案。`Button` 可以组合 `Icon`、`Text` 和 `Badge`，完整的 `label` 供屏幕阅读器和旧版读取器使用。校验会拒绝悬空引用、环、重复归属和单元格数量与列数不一致的行。网格和表格支持按内容定宽和分配剩余宽度。窄表格让控件换行，文字截断时仍保留完整的无障碍标签。
 
 例如，行 `pr-42` 可以按列序引用 `title-42`、`status-42` 和 `open-42`，对应文本、徽标和按钮。按钮只能声明消息或 `actionRef` 之一。绑定缺失时动作禁用。复制到聊天里的引用不会触发消息发送。
 
@@ -136,7 +136,7 @@ flowchart TD
 
 ## 兼容性与迁移
 
-工具严格校验完整输入。历史记录使用宽松读取器并保留原输入。标量文档继续有效。文本导出按列序保留富单元格内容，遇到未知节点时仍保留可识别的同级节点。
+聊天工具拒绝仅供插件使用的动作引用，也拒绝会隐藏自身控件的筛选器。历史记录保留原输入。遇到超出结构限制的已保存文档，读取器最多保留 65,536 个字符的展示文本，不启用动作。无法读取的单元格引用在原列留空。复制和 Markdown 导出保留富单元格的列序。嵌套表格先转为文本，再由外层表格对单元格转义一次。
 
 ## 后果
 
@@ -144,10 +144,10 @@ flowchart TD
 
 ## 验证
 
-- AC1 — `packages/gen-ui-protocol/tests/composition.test.ts` 验证富单元格，拒绝悬空引用、角色错误和混用表示。
-- AC2 — `packages/ui/src/components/composites/gen-ui/__tests__/composition.test.tsx` 验证流式分块与重排后保留输入和标签选择。380 像素宽的 Electron 视图中，完整标题仍可读，操作仍可触达。
-- AC3 — `packages/ui/src/components/composites/gen-ui/__tests__` 覆盖本地筛选与排序、无绑定控件禁用，以及旧按钮仅提交一次填值消息。
-- AC4 — `packages/gen-ui-protocol/tests/fixtures.test.ts` 与 `composition.test.ts` 验证宽松回放、原值、可读同级节点与 Markdown 单元格顺序。
+- AC1 — `packages/gen-ui-protocol/tests/composition.test.ts` 验证富单元格和按钮内容，拒绝嵌套交互控件、悬空引用、角色错误和混用表示。
+- AC2 — `packages/ui/src/components/composites/gen-ui/__tests__/composition.test.tsx` 验证流式分块与重排后保留输入和标签选择，也覆盖本地展开列表和用键盘触发组合按钮。380 像素宽的 Electron 视图中，完整标题仍可读，操作仍可触达。
+- AC3 — `packages/ui/src/components/composites/gen-ui/__tests__` 覆盖本地筛选与排序、无绑定控件禁用，以及旧按钮仅提交一次填值消息。`GenUiTool.test.ts` 和 `MessageGenUi.test.tsx` 验证从聊天校验、修正表格到用户明确点击后发送一次消息的流程。
+- AC4 — `packages/gen-ui-protocol/tests/fixtures.test.ts` 与 `composition.test.ts` 验证宽松回放、原值、可读同级节点与 Markdown 单元格顺序。`messageMenuBarActions.test.tsx` 和 `find.test.ts` 验证复制和导出保留任务状态，省略动作绑定。
 - AC5 — `packages/plugin-sdk/tests/genUi.test.tsx` 对比 TSX 产物和共用的 `tasks.json` 样例。`src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` 验证实时绑定可用，回放时失效。
 - AC6 — `packages/plugin-cli/tests/vite.test.ts` 构建并运行插件产物，无需编译服务。相同任务样例在离线 Electron 中仍可筛选，未绑定的按钮无法触发操作。
 - AC7 — `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` 用两次独立挂载模拟两个窗口。实时失败数降至一项后，历史仍有三项。刷新失败时保留上次读数并禁用动作。
