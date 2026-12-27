@@ -252,6 +252,49 @@ describe('GitHub Copilot preview', () => {
   })
 })
 
+describe('Model-routed gateway preview', () => {
+  // AiHubMix and Dmxapi choose an endpoint per model (`resolveGatewayChatRoute`);
+  // e.g. AiHubMix gpt-4o-mini posts to `/v1/responses` while the primary
+  // chat-completions host preview would claim `/v1/chat/completions`.
+  const gatewayEndpointConfigs = {
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://aihubmix.com', adapterFamily: 'aihubmix' },
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://aihubmix.com/v1', adapterFamily: 'aihubmix' },
+    [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://aihubmix.com/v1', adapterFamily: 'aihubmix' },
+    [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+      baseUrl: 'https://aihubmix.com/gemini/v1beta',
+      adapterFamily: 'aihubmix'
+    }
+  }
+
+  it.each([
+    ['canonical AiHubMix', { id: 'aihubmix' }],
+    ['cloned AiHubMix', { id: 'custom-aihubmix', presetProviderId: 'aihubmix' }],
+    ['canonical Dmxapi', { id: 'dmxapi' }],
+    ['cloned Dmxapi', { id: 'custom-dmxapi', presetProviderId: 'dmxapi' }]
+  ])('shows no primary-host preview for %s (request path is model-dependent)', (_label, identity) => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        ...identity,
+        name: 'Model-routed gateway',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: gatewayEndpointConfigs
+      },
+      authConfig: null,
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://aihubmix.com/v1',
+      anthropicApiHost: '',
+      providerAnthropicHost: 'https://aihubmix.com'
+    })
+
+    expect(hostPreview).toBe('')
+  })
+})
+
 describe('OAuth CLI raw-base providers (Codex / Grok CLI)', () => {
   // Production (`buildCodexConfig`/`buildGrokCliConfig`) matches these
   // providers by id and posts to the raw configured host with no version

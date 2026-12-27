@@ -3,6 +3,7 @@ import { trim } from 'es-toolkit/compat'
 import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { isModelRoutedGatewayProvider } from '@shared/data/presets/gatewayChatRouting'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
@@ -60,6 +61,10 @@ export function buildHostEndpointPreviews(params: {
   // the gateway adapter without carrying the canonical `gateway` id.
   const isGatewayAdapter =
     adapterFamily === 'gateway' || provider.id === 'gateway' || provider.presetProviderId === 'gateway'
+  // AiHubMix and Dmxapi route each model to a different wire endpoint
+  // (`resolveGatewayChatRoute`), so the host preview for the primary endpoint
+  // is not the request URL for every model on the provider either.
+  const isModelRoutedGateway = isModelRoutedGatewayProvider(provider)
   // Copilot's adapter picks the wire path per model id (`gpt-5*`/`gpt-6*` go
   // to `/responses`, everything else to `/chat/completions` — see
   // `copilotEndpointPatch.test.ts`), so no single static preview is exact.
@@ -164,6 +169,7 @@ export function buildHostEndpointPreviews(params: {
     if (isManagedCherryCloudModel(provider.id)) return ''
     if (
       isGatewayAdapter ||
+      isModelRoutedGateway ||
       isNonDerivableAdapterFamily ||
       isAzureOpenAIProvider(provider) ||
       isVertexProvider(provider)
