@@ -732,16 +732,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'model'
   }
 
-  // A structured 429 whose own text names rate limiting wins over quota mentions
-  // in the same body ("额度不足是另一种错误；本次仅为请求频率过高").
-  if (
-    status === 429 &&
-    (/rate[_ -]?limit/.test(msg) || msg.includes('too many requests') || msg.includes('请求频率过高'))
-  ) {
-    return 'rate_limit'
-  }
-
-  // Explicit billing signals win over the HTTP 429 rate-limit default.
+  // Explicit billing signals win over the HTTP 429 rate-limit default, including
+  // structured quota codes (`insufficient_quota`) whose envelope also names
+  // `rate_limit_error`. The Chinese exhaustion phrases are the exception handled
+  // inside `isQuotaExhaustionMessage`: a body that names frequency as the actual
+  // cause ("额度不足是另一种错误；本次仅为请求频率过高") stays `rate_limit` below.
   if (status === 402 || isQuotaExhaustionMessage(msg)) return 'quota'
   if (isGroqServiceTierPermissionErrorMessage(msg)) return 'permission'
   if (isQuotaErrorMessage(msg)) return 'quota'

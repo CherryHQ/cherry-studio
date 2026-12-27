@@ -240,7 +240,13 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
       }
       return result
     })()
-    loop.done = settled.then(() => undefined)
+    // `done` is a settle signal for drain mocks; the outcome stays on `settled`
+    // (returned to callers), so a listener failure cannot leak as an unhandled
+    // rejection when the turn has already left the reducer before close drains it.
+    loop.done = settled.then(
+      () => undefined,
+      () => undefined
+    )
     loops.set(input.request.messageId!, loop)
     return () => settled
   }
@@ -1022,9 +1028,14 @@ it('retains a failed terminal write for retry and reports it to backup without r
   const rejected = expect(finish()).rejects.toThrow('Terminal persistence failed')
   await f.emit({ type: 'turn-complete' })
   await rejected
+  // The production terminal-failure broadcast reaches markTurnTerminal: the
+  // session releases foreground-busy, but the retained unpersisted reply must
+  // stay visible to backup/restore gates until close retries its write.
+  f.service.markTurnTerminal('root', 'error', f.handle.turnId)
   const hold = f.service.pause('backup')
   await expect(f.service.drainInFlight({ timeoutMs: 100 })).resolves.toEqual({ stragglerIds: ['root'] })
-  expect(f.service.isSessionBusy('root')).toBe(true)
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  expect(f.service.hasBusySessions()).toBe(true)
   dbh.sqlite.exec('DROP TRIGGER fail_reply')
   await f.service.closeSession('root')
   await expect(f.service.drainInFlight({ timeoutMs: 100 })).resolves.toEqual({ stragglerIds: [] })

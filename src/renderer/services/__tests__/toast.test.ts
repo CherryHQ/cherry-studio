@@ -115,6 +115,24 @@ it('retains the retry action on a rebuilt toast whose new error has no retry pre
   expect(retry).toHaveBeenCalledOnce()
 })
 
+it('lets the rebuilt toast keep its own recovery action when a retry fails differently', async () => {
+  const trimContext = vi.fn().mockResolvedValue(undefined)
+  const retry = vi.fn().mockRejectedValue(new Error('prompt is too long: maximum context length exceeded'))
+  const key = toast.errorFromException(
+    { name: 'Error', message: 'fetch failed: connection reset by peer' },
+    { actions: { retry, trimContext } }
+  )
+  const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+  expect(shown.action?.label).toBe(enUS['toast.error.retry'])
+  await shown.action!.onClick()
+  expect(retry).toHaveBeenCalledOnce()
+  const rebuilt = toast.getToastQueue().toasts.find((item) => item.key === key)!
+  expect(rebuilt.title).toBe(enUS['error.diagnosis.context_length'])
+  expect(rebuilt.action?.label).toBe(enUS['toast.error.trimContext'])
+  await rebuilt.action!.onClick()
+  expect(trimContext).toHaveBeenCalledOnce()
+})
+
 // Observed in 2.2.10: "对话命名失败: Cherry Cloud model is unavailable" mixed languages in one toast.
 describe('operation-titled error toasts', () => {
   const providerFailure = (message: string) =>

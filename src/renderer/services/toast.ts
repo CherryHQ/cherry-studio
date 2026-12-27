@@ -45,7 +45,11 @@ export interface ErrorToastContext {
   mcpServer?: { id: string; name: string }
   retryAfterSeconds?: number
   actions?: Partial<Record<ErrorToastAction, () => void | boolean | Promise<void | boolean>>>
-  /** Force this action on the rebuilt toast (a blocked retry keeps its Retry button). */
+  /**
+   * Fill this action on the rebuilt toast only when the new error's own
+   * presentation has none (a blocked retry keeps its Retry button). A different
+   * presentation action (trimContext, configure, billing, switchModel) always wins.
+   */
   action?: ErrorToastAction
   isCurrent?: () => boolean
 }
@@ -58,10 +62,14 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const cloudPresentation = getCherryCloudErrorPresentation(serialized, provider?.id, category)
   const planQuota = cloudPresentation.quota
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
+  const basePresentation: ErrorToastPresentation =
+    planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
+  // A forced action only fills a presentation that defines none; it must never
+  // override the new failure's own recovery (e.g. trimContext for context-length).
   const presentation: ErrorToastPresentation =
-    planQuota || outputLimit
-      ? { type: 'warning' }
-      : { ...errorToastPresentations[category], ...(context.action ? { action: context.action } : {}) }
+    context.action && !planQuota && !outputLimit && !basePresentation.action
+      ? { ...basePresentation, action: context.action }
+      : basePresentation
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'

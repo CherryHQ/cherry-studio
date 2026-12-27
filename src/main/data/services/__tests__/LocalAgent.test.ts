@@ -567,6 +567,87 @@ describe('local agents on migrated SQLite', () => {
     })
   })
 
+  it('does not reuse a busy-rejected row while a sibling branch is selected (#26541)', async () => {
+    const agent = await createAgent(request())
+    const session = agentSessionService.create({
+      name: 'Busy sibling branch',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+    const context = new AgentChatContextProvider()
+    const expectedAgent = { id: agent.id, updatedAt: agent.updatedAt, model: null, type: 'local' as const }
+    const topicId = `agent-session:${session.id}`
+    const rootId = agentSessionMessageService.captureHead(session.id)
+    const firstValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }]
+    })
+    const first = application
+      .get('DbService')
+      .withWriteTx((tx) => context.persistDispatchTx(tx, firstValidated, expectedAgent))
+    const originalUserId = first.userMessage.id
+    new AgentSessionMessageBackend({
+      sessionId: session.id,
+      assistantMessageId: first.assistantMessageId
+    }).persistAssistant({
+      status: 'error',
+      finalMessage: {
+        id: first.assistantMessageId,
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-error',
+            data: {
+              name: 'RequestError',
+              message: 'RequestError -32600: another turn is already in progress',
+              code: '-32600',
+              data: { code: 'turn.agent_busy' },
+              providerErrorCategory: 'busy'
+            }
+          }
+        ]
+      }
+    })
+
+    // A sibling branch under the same root becomes the selected head.
+    const siblingUser = agentSessionMessageService.saveMessage({
+      sessionId: session.id,
+      parentId: rootId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'sibling' }] } }
+    })
+    const siblingReply = agentSessionMessageService.saveMessage({
+      sessionId: session.id,
+      parentId: siblingUser.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'sibling reply' }] } }
+    })
+    agentSessionMessageService.selectBranch(session.id, siblingReply.id)
+    expect(agentSessionMessageService.captureHead(session.id)).toBe(siblingReply.id)
+
+    const retryValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }],
+      resendUnsentMessageId: originalUserId
+    })
+    // Reusing the hidden branch's row in place would run the retry where the
+    // user cannot see it; Retry falls back to a fresh send on the selected branch.
+    expect(retryValidated.userMessageId).not.toBe(originalUserId)
+    expect(retryValidated.resendUnsent).toBeUndefined()
+    expect(retryValidated.parentMessageId).toBe(siblingReply.id)
+    const retried = application
+      .get('DbService')
+      .withWriteTx((tx) => context.persistDispatchTx(tx, retryValidated, expectedAgent))
+    expect(retried.userMessage.id).toBe(retryValidated.userMessageId)
+    expect(agentSessionMessageService.branchTip(session.id, siblingReply.id)).toBe(retried.assistantMessageId)
+    // The hidden branch's rejected reply is untouched.
+    expect(agentSessionMessageService.getSessionMessage(session.id, first.assistantMessageId)).toMatchObject({
+      role: 'assistant',
+      status: 'error'
+    })
+    expect(agentSessionMessageService.branchTip(session.id, originalUserId)).toBe(first.assistantMessageId)
+  })
+
   it('rejects silent native restoration when a resume token is passed without an active local context and no handoff', async () => {
     const agent = await createAgent(request())
     const session = agentSessionService.create({

@@ -2653,8 +2653,26 @@ export class AgentSessionRuntimeService extends BaseService {
     return this.getSessionBusyState(sessionId, { scope: 'archive' }).busy
   }
 
+  /**
+   * A failed terminal write retained for close-time retry has left the reducer
+   * (so the session no longer reports foreground-busy), but its reply is still
+   * unpersisted in memory. Backup/restore gates must keep seeing the entry
+   * until that write lands, or a snapshot can be accepted without the
+   * recoverable reply.
+   */
+  private hasRetainedUnpersistedTurn(entry: AgentSessionRuntimeEntry): boolean {
+    if (!entry.retainedFailedTurns?.size) return false
+    for (const { turn } of entry.retainedFailedTurns.values()) {
+      if (!entry.persistedMessageIds?.has(turn.runId)) return true
+    }
+    return false
+  }
+
   private entryCanWrite(entry: AgentSessionRuntimeEntry): boolean {
-    return this.getEntryBusyReason(entry, { includeBackground: true }) !== undefined
+    return (
+      this.hasRetainedUnpersistedTurn(entry) ||
+      this.getEntryBusyReason(entry, { includeBackground: true }) !== undefined
+    )
   }
 
   /** Turn-local notification authority. Undefined lets the resolver use the linked source channel. */
@@ -2876,6 +2894,7 @@ export class AgentSessionRuntimeService extends BaseService {
             .filter(
               ([, entry]) =>
                 entry.closing ||
+                this.hasRetainedUnpersistedTurn(entry) ||
                 getAgentSessionRuntimeTurns(entry.runtimeState).some(
                   (turn) => getAgentSessionRuntimeReply(entry.runtimeState, turn)?.delivery.kind === 'failed'
                 )

@@ -1790,7 +1790,8 @@ describe('useAgentChatRuntimeState', () => {
     expect(firstToast?.action).toBeDefined()
 
     // Turn X is admitted on the same topic while A's retry is queued as B:
-    // Main's ack for the queued retry carries only B's user row.
+    // Main's injected ack for the queued retry carries only B's user row, plus
+    // the still-running predecessor X in activeExecutions (never B's anchor).
     await act(async () => {
       await mocks.controllerOptions.mock.lastCall![0].onAccepted(
         { mode: 'started', activeExecutions: [executionX], reservedMessages: [userRowX, assistantX] },
@@ -1799,7 +1800,7 @@ describe('useAgentChatRuntimeState', () => {
     })
     mocks.sendTurn.mockImplementation(async (input) => {
       await mocks.controllerOptions.mock.lastCall![0].onAccepted(
-        { mode: 'started', activeExecutions: [], reservedMessages: [userRowB] },
+        { mode: 'injected', activeExecutions: [executionX], reservedMessages: [userRowB] },
         input
       )
       return true

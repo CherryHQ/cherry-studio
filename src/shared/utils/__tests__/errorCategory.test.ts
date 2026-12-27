@@ -867,6 +867,11 @@ describe('credit-balance rejection classification', () => {
     expect(classifyErrorCategory({ text: '额度不足，请充值', status: 429 })).toBe('quota')
   })
 
+  it('keeps a structured insufficient_quota code as quota even when the envelope names rate_limit_error', () => {
+    const text = JSON.stringify({ error: { code: 'insufficient_quota', type: 'rate_limit_error' } })
+    expect(classifyErrorCategory({ text, status: 429 })).toBe('quota')
+  })
+
   it('keeps an ordinary rate limit mentioning an account balance as rate limiting', () => {
     const text = 'Too many requests to the credit balance endpoint; retry later'
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')

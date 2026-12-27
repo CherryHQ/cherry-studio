@@ -286,7 +286,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
         reply.status === 'error' &&
         !reply.delivery &&
         isBusyRejectedReply(reply.data?.parts) &&
-        agentSessionMessageService.branchTip(sessionId, unsent.id) === reply.id
+        agentSessionMessageService.branchTip(sessionId, unsent.id) === reply.id &&
+        // The captured selected head must be this rejection itself. Reusing the
+        // row while a sibling branch is selected would run the retry on the
+        // hidden branch; the fresh-send fallback below anchors it on the
+        // selected branch instead.
+        (parentMessageId === reply.id || parentMessageId === unsent.id)
       ) {
         busyRejectedReplyId = reply.id
       }
@@ -494,6 +499,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
     const busyReplyId = validated.resendUnsent?.replyId
     if (busyReplyId) {
       if (agentSessionMessageService.branchTip(validated.sessionId, validated.parentMessageId, tx) !== busyReplyId)
+        throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a changed message branch')
+      // The selected head must still be the rejected reply (or its user row):
+      // switching to a sibling branch between validation and persistence must
+      // not let the in-place retry land on the now-hidden branch.
+      const head = getAgentSessionHead(tx ?? application.get('DbService').getDb(), validated.sessionId)
+      if (head !== busyReplyId && head !== validated.parentMessageId)
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a changed message branch')
       return
     }

@@ -188,12 +188,46 @@ function isBusyTerminalError(parts: CherryMessagePart[] | undefined): boolean {
   const terminalError = [...(parts ?? [])].reverse().find((part) => part.type === 'data-error')
   if (!terminalError || terminalError.type !== 'data-error') return false
   const data = terminalError.data as Record<string, unknown> | undefined
+  // A real HTTP status is provider evidence, never session-busy proof: a 503
+  // saying "server is still busy" must not be treated as a never-admitted turn.
+  if (
+    typeof data?.statusCode === 'number' ||
+    typeof data?.statusCode === 'string' ||
+    typeof data?.status === 'number' ||
+    typeof data?.status === 'string'
+  ) {
+    return false
+  }
   if (data?.providerErrorCategory === 'busy') return true
   try {
     return isBusyErrorMessage(JSON.stringify(data ?? {}))
   } catch {
     return false
   }
+}
+
+/**
+ * A pending retry matches a terminal finish only when a bound id positively
+ * matches and no other bound id conflicts. A queued retry's ack binds its own
+ * user row while the predecessor's assistant anchor may also be present in the
+ * ack; the predecessor's busy finish must never consume it by anchor alone.
+ */
+function pendingRetryMatches(
+  pending: { expectedUserMessageId?: string; expectedAssistantMessageId?: string },
+  userMessageId: string | undefined,
+  messageId: string | undefined
+): boolean {
+  const userConflict = Boolean(
+    pending.expectedUserMessageId && userMessageId && pending.expectedUserMessageId !== userMessageId
+  )
+  const assistantConflict = Boolean(
+    pending.expectedAssistantMessageId && messageId && pending.expectedAssistantMessageId !== messageId
+  )
+  if (userConflict || assistantConflict) return false
+  return Boolean(
+    (pending.expectedUserMessageId && userMessageId && pending.expectedUserMessageId === userMessageId) ||
+    (pending.expectedAssistantMessageId && messageId && pending.expectedAssistantMessageId === messageId)
+  )
 }
 
 // AGY rejects prompts while permission is pending. Codex cancel ends in 'aborted', which doesn't drain the queue.
@@ -478,8 +512,10 @@ export function useAgentChatRuntimeState({
       { sourceMessageId: string; expectedUserMessageId?: string; expectedAssistantMessageId?: string }
     >()
   )
-  // Busy finishes that arrive before their retry's ack binds it; matched by id at bind time.
-  const unmatchedBusyFinishesRef = useRef<Array<{ userMessageId: string; messageId: string }>>([])
+  // Terminal finishes that arrive before their retry's ack binds it; matched by
+  // id at bind time so a completed retry releases its pending entry instead of
+  // retaining the whole input for the view's lifetime.
+  const unmatchedFinishesRef = useRef<Array<{ userMessageId: string; messageId: string; isBusy: boolean }>>([])
   // Authoritative persisted skeletons delivered by admission acknowledgements,
   // keyed by message id. A busy terminal event carries the persisted user row id
   // (`parentId`), but that row may not have reached renderer history yet when the
@@ -513,21 +549,29 @@ export function useAgentChatRuntimeState({
       if (pendingRetry) {
         pendingRetry.expectedUserMessageId =
           ack.reservedMessages?.find((message) => message.role === 'user')?.id ?? pendingRetry.expectedUserMessageId
+        // Bind the assistant anchor only from this ack's own reserved rows. An
+        // `injected` (queued) ack carries the predecessor's executions, not this
+        // retry's — adopting that anchor would let the predecessor's busy finish
+        // consume this retry. In `started` mode the active execution is ours.
+        const reservedAssistant = ack.reservedMessages?.find((message) => message.role === 'assistant')
         pendingRetry.expectedAssistantMessageId =
-          ack.reservedMessages?.find((message) => message.role === 'assistant')?.id ??
-          ack.activeExecutions?.find((execution) => execution.anchorMessageId)?.anchorMessageId
-        const unmatched = unmatchedBusyFinishesRef.current
-        const matchedIndex = unmatched.findIndex(
-          (finish) =>
-            (pendingRetry.expectedUserMessageId && finish.userMessageId === pendingRetry.expectedUserMessageId) ||
-            (pendingRetry.expectedAssistantMessageId && finish.messageId === pendingRetry.expectedAssistantMessageId)
+          reservedAssistant?.id ??
+          (ack.mode === 'started'
+            ? (pendingRetry.expectedAssistantMessageId ??
+              ack.activeExecutions?.find((execution) => execution.anchorMessageId)?.anchorMessageId)
+            : pendingRetry.expectedAssistantMessageId)
+        const unmatched = unmatchedFinishesRef.current
+        const matchedIndex = unmatched.findIndex((finish) =>
+          pendingRetryMatches(pendingRetry, finish.userMessageId, finish.messageId)
         )
         if (matchedIndex >= 0) {
           const [finish] = unmatched.splice(matchedIndex, 1)
           pendingRetriesRef.current.delete(input)
-          const entry = { input, persistedUserMessageId: finish.userMessageId }
-          rememberFailedInput(failedInputsRef.current, pendingRetry.sourceMessageId, entry)
-          if (finish.messageId) rememberFailedInput(failedInputsRef.current, finish.messageId, entry)
+          if (finish.isBusy) {
+            const entry = { input, persistedUserMessageId: finish.userMessageId }
+            rememberFailedInput(failedInputsRef.current, pendingRetry.sourceMessageId, entry)
+            if (finish.messageId) rememberFailedInput(failedInputsRef.current, finish.messageId, entry)
+          }
         }
       }
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
@@ -630,27 +674,26 @@ export function useAgentChatRuntimeState({
       // Only the retry whose ack bound this turn's ids may consume this finish;
       // topic completion also delivers unrelated turns (e.g. a queued retry's
       // predecessor), which must keep their own payloads.
-      if (event.isError && event.userMessageId && isBusyTerminalError(event.message.parts)) {
-        let consumed = false
-        for (const [pendingInput, pendingRetry] of pendingRetriesRef.current) {
-          const matches =
-            (pendingRetry.expectedUserMessageId && pendingRetry.expectedUserMessageId === event.userMessageId) ||
-            (pendingRetry.expectedAssistantMessageId &&
-              event.message.id &&
-              pendingRetry.expectedAssistantMessageId === event.message.id)
-          if (!matches) continue
-          pendingRetriesRef.current.delete(pendingInput)
+      const isBusyFinish = Boolean(event.isError && event.userMessageId && isBusyTerminalError(event.message.parts))
+      let consumed = false
+      for (const [pendingInput, pendingRetry] of pendingRetriesRef.current) {
+        if (!pendingRetryMatches(pendingRetry, event.userMessageId, event.message.id)) continue
+        // Every terminal outcome releases the pending entry; only a confirmed
+        // busy rejection keeps a recovery payload for the rebuilt toast.
+        pendingRetriesRef.current.delete(pendingInput)
+        consumed = true
+        if (isBusyFinish && event.userMessageId) {
           const entry = { input: pendingInput, persistedUserMessageId: event.userMessageId }
           rememberFailedInput(failedInputsRef.current, pendingRetry.sourceMessageId, entry)
           if (event.message.id) rememberFailedInput(failedInputsRef.current, event.message.id, entry)
-          consumed = true
-          break
         }
-        if (!consumed) {
-          const unmatched = unmatchedBusyFinishesRef.current
-          unmatched.push({ userMessageId: event.userMessageId, messageId: event.message.id })
-          if (unmatched.length > 20) unmatched.shift()
-        }
+        break
+      }
+      if (!consumed && event.userMessageId && pendingRetriesRef.current.size > 0) {
+        // Arrived before its retry's ack binds the ids; matched at bind time.
+        const unmatched = unmatchedFinishesRef.current
+        unmatched.push({ userMessageId: event.userMessageId, messageId: event.message.id, isBusy: isBusyFinish })
+        if (unmatched.length > 20) unmatched.shift()
       }
       const projectedMessage = latestUiMessagesRef.current.find((message) => message.id === event.message.id)
       const turnOrigin =
