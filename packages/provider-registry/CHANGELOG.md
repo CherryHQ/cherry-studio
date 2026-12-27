@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.6
+
+### Patch Changes
+
+- [#30442](https://github.com/CherryHQ/cherry-studio/pull/30442) [`be2a2ec`](https://github.com/CherryHQ/cherry-studio/commit/be2a2ec871b598ef57fd5ad5c5d898a89e3b2b24) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native search for Claude 5 models on Anthropic, Vertex AI, AiHubMix and Claude Code, and send the Vertex web-search beta header for Claude 5 requests.
+
 ## 0.13.5
 
 ### Patch Changes
