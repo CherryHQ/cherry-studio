@@ -1,6 +1,7 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import type * as Martian from '@tryfabric/martian'
 import * as htmlToImage from 'html-to-image'
+import type * as NotionHelper from 'notion-helper'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
@@ -616,6 +617,174 @@ describe('ExportService', () => {
       expect(blocks).toHaveLength(1001)
       expect(blocks[0].image.external.url).toBe('https://example.org/chart.png')
       expect(blocks.slice(1).map((block) => block.paragraph.rich_text[0].text.content)).toEqual(paragraphs)
+    })
+
+    it('preserves the note and reference label when image and link URLs exceed Notion limits', async () => {
+      const longUrl = 'https://example.org/chart.png?token=' + 'a'.repeat(2100)
+      const validUrl =
+        'https://example.org/chart.png?token=' + 'b'.repeat(2000 - 'https://example.org/chart.png?token='.length)
+      const blocks = await exportWithMartian(
+        `Opening paragraph **[Guide][oversized]** [Valid][valid].\n\n![Chart][oversized]\n\n![Valid][valid]\n\n[oversized]: ${longUrl}\n[valid]: ${validUrl}`
+      )
+      expect(blocks[0].paragraph.rich_text[1]).toMatchObject({
+        annotations: { bold: true },
+        text: { content: 'Guide' }
+      })
+      expect(blocks[0].paragraph.rich_text[1].text.link).toBeUndefined()
+      expect(blocks[0].paragraph.rich_text[3].text.link.url).toBe(validUrl)
+      const pieces = blocks.slice(1, -1).flatMap((block) => block.paragraph.rich_text.map((part) => part.text.content))
+      expect(pieces.every((piece) => piece.length <= 2000)).toBe(true)
+      expect(pieces.join('')).toBe(longUrl)
+      expect(blocks.at(-1).image.external.url).toBe(validUrl)
+    })
+
+    it('preserves dense linked text in paragraphs, list items and table cells within Notion array limits', async () => {
+      const links = Array.from({ length: 51 }, (_, index) => `**[Guide ${index}][docs]**`).join(', ')
+      const expected = Array.from({ length: 51 }, (_, index) => `Guide ${index}`).join(', ')
+      const blocks = await exportWithMartian(
+        `${links}\n\n- ${links}\n\n| Links | Status |\n| --- | --- |\n| ${links} | Ready |\n\n[docs]: https://example.org/guide`
+      )
+      const textOf = (parts: any[]) => {
+        expect(parts.filter((part) => part.text.link)).toHaveLength(51)
+        expect(parts.filter((part) => part.text.link).every((part) => part.annotations.bold)).toBe(true)
+        return parts.map((part) => part.text.content).join('')
+      }
+      const paragraphs = blocks.filter((block) => block.type === 'paragraph')
+      expect(paragraphs.every((block) => block.paragraph.rich_text.length <= 100)).toBe(true)
+      expect(textOf(paragraphs.flatMap((block) => block.paragraph.rich_text))).toBe(expected)
+      const item = blocks.find((block) => block.type === 'bulleted_list_item').bulleted_list_item
+      expect(item.rich_text.length).toBeLessThanOrEqual(100)
+      expect(textOf([...item.rich_text, ...item.children.flatMap((child) => child.paragraph.rich_text)])).toBe(expected)
+      const table = blocks.find((block) => block.type === 'table').table
+      const rows = table.children.slice(1).map((block) => block.table_row.cells)
+      expect(rows.every((cells) => cells.length === 2 && cells.every((parts) => parts.length <= 100))).toBe(true)
+      expect(textOf(rows.flatMap((cells) => cells[0]))).toBe(expected)
+      expect(
+        rows
+          .flatMap((cells) => cells[1])
+          .map((part) => part.text.content)
+          .join('')
+      ).toBe('Ready')
+    })
+
+    it('sends valid Notion append payloads for the reference boundary cases', async () => {
+      const { appendBlocks } = await vi.importActual<typeof NotionHelper>('notion-helper')
+      const requests: any[][] = []
+      const validateText = (parts: any[]) => {
+        expect(parts.length).toBeLessThanOrEqual(100)
+        for (const part of parts) {
+          if (part.type !== 'text') continue
+          expect(part.text.content.length).toBeLessThanOrEqual(2000)
+          if (part.text.link) expect(part.text.link.url.length).toBeLessThanOrEqual(2000)
+        }
+      }
+      const validateBlocks = (blocks: any[]) => {
+        expect(blocks.length).toBeLessThanOrEqual(100)
+        for (const block of blocks) {
+          const content = block[block.type]
+          if (content.rich_text) validateText(content.rich_text)
+          if (content.cells) content.cells.forEach(validateText)
+          if (content.external) expect(content.external.url.length).toBeLessThanOrEqual(2000)
+          if (content.children) validateBlocks(content.children)
+        }
+      }
+
+      notionMocks.appendBlocks.mockImplementationOnce(({ children }) =>
+        appendBlocks({
+          block_id: 'page-id',
+          children,
+          apiCall: async ({ data }) => {
+            validateBlocks(data.children)
+            expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(500_000)
+            requests.push(data.children)
+            return {
+              results: data.children.map((block, index) => ({ id: `block-${requests.length}-${index}`, ...block }))
+            }
+          }
+        })
+      )
+      const dense = Array.from({ length: 51 }, () => '[Guide][docs]').join(', ')
+      const longUrl = 'https://example.org/chart.png?token=' + 'a'.repeat(2100)
+      const pages = Array.from({ length: 1000 }, (_, index) => `Page text ${index + 1}`)
+      await exportWithMartian(
+        [
+          dense,
+          `> [!NOTE]\n> ${dense}`,
+          `![Long][long]`,
+          `[Label][long]`,
+          ...pages,
+          '[docs]: https://example.org/guide',
+          `[long]: ${longUrl}`
+        ].join('\n\n')
+      )
+      expect(requests.length).toBeGreaterThan(1)
+      const exported = requests.flat()
+      expect(exported.at(-1).paragraph.rich_text[0].text.content).toBe('Page text 1000')
+      expect(
+        exported
+          .slice(0, 2)
+          .flatMap((block) => block.paragraph.rich_text)
+          .map((part) => part.text.content)
+          .join('')
+      ).toBe(Array.from({ length: 51 }, () => 'Guide').join(', '))
+    })
+
+    it('appends an oversized callout and its contents separately without flattening it', async () => {
+      const { appendBlocks } = await vi.importActual<typeof NotionHelper>('notion-helper')
+      const original = notionMocks.appendBlocks.getMockImplementation()!
+      const requests: any[] = []
+      const label = 'A'.repeat(1900)
+      const url = 'https://example.org/?token=' + 'b'.repeat(1900)
+      const links = Array.from({ length: 120 }, () => `[${label}][docs]`).join(', ')
+      notionMocks.appendBlocks.mockImplementation(({ block_id, children }) =>
+        appendBlocks({
+          block_id,
+          children,
+          apiCall: async ({ data }) => {
+            expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(500_000)
+            requests.push(data)
+            return {
+              results: data.children.map((block, index) => ({ id: `block-${requests.length}-${index}`, ...block }))
+            }
+          }
+        })
+      )
+      try {
+        await exportWithMartian(`> [!NOTE]\n> ${links}\n\n[docs]: ${url}`)
+        expect(requests.length).toBeGreaterThan(1)
+        const callout = requests[0].children[0]
+        expect(callout.type).toBe('callout')
+        expect(callout.callout.children).toEqual([])
+        expect(requests.slice(1).every((request) => request.block_id === 'block-1-0')).toBe(true)
+        const richText = [
+          ...callout.callout.rich_text,
+          ...requests
+            .slice(1)
+            .flatMap((request) => request.children)
+            .flatMap((block) => block.paragraph.rich_text)
+        ]
+        expect(richText.filter((part) => part.text.link?.url === url)).toHaveLength(120)
+        expect(richText.map((part) => part.text.content).join('')).toBe(
+          Array.from({ length: 120 }, () => label).join(', ')
+        )
+      } finally {
+        notionMocks.appendBlocks.mockImplementation(original)
+      }
+    }, 30000)
+
+    it('keeps long reference labels intact at the UTF-16 rich-text boundary', async () => {
+      const url = 'https://example.org/guide'
+      const ascii = 'x'.repeat(4001)
+      const unicode = 'x'.repeat(1999) + '🧪' + 'y'.repeat(2000)
+      const blocks = await exportWithMartian(`[${ascii}][docs]\n\n**[${unicode}][docs]**\n\n[docs]: ${url}`)
+      const labels = blocks.map((block) => block.paragraph.rich_text)
+      expect(labels[0].map((part) => part.text.content).join('')).toBe(ascii)
+      expect(labels[1].map((part) => part.text.content).join('')).toBe(unicode)
+      expect(labels.flat().every((part) => part.text.content.length <= 2000 && part.text.content.isWellFormed())).toBe(
+        true
+      )
+      expect(labels.flat().every((part) => part.text.link.url === url)).toBe(true)
+      expect(labels[1].every((part) => part.annotations.bold)).toBe(true)
     })
 
     it('retains both source links when Notion receives standardized citations', async () => {

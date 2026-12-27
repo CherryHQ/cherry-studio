@@ -969,7 +969,7 @@ function resolveNotionReferences(markdown: string): string {
 }
 
 function isNotionImageUrl(url: string): boolean {
-  if (!URL.canParse(url)) return false
+  if (url.length > 2000 || !URL.canParse(url)) return false
   const parsed = new URL(url)
   return /^https?:$/.test(parsed.protocol) && /[^/]\.(png|jpg|jpeg|gif|tif|tiff|bmp|svg|heic)$/.test(parsed.pathname)
 }
@@ -1001,6 +1001,165 @@ function restoreInvalidNotionImages(blocks: any[]): any[] {
   })
 }
 
+// Leave room for the block envelope below notion-helper's 450 KB batch limit.
+const NOTION_BLOCK_CONTENT_BYTES = 400_000
+const notionPayloadEncoder = new TextEncoder()
+const notionPayloadBytes = (item: unknown): number => notionPayloadEncoder.encode(JSON.stringify(item)).length + 1
+
+function partitionNotionItems(items: any[], maxItems = 100): any[][] {
+  const chunks: any[][] = [[]]
+  let bytes = 0
+  for (const item of items) {
+    const size = notionPayloadBytes(item)
+    const chunk = chunks[chunks.length - 1]
+    if (chunk.length >= maxItems || (chunk.length > 0 && bytes + size > NOTION_BLOCK_CONTENT_BYTES)) {
+      chunks.push([])
+      bytes = 0
+    }
+    chunks[chunks.length - 1].push(item)
+    bytes += size
+  }
+  return chunks
+}
+
+function partitionNotionRichText(parts: any[]): any[][] {
+  const normalized = parts.map((part) => {
+    const url = part.text?.link?.url
+    if (typeof url !== 'string' || (url.length <= 2000 && URL.canParse(url))) return part
+    const { link: _link, ...text } = part.text
+    return { ...part, text }
+  })
+
+  // Martian slices long labels by UTF-16 code units. Rejoin a pair split across matching runs.
+  for (let index = 1; index < normalized.length; index++) {
+    const previous = normalized[index - 1]
+    const current = normalized[index]
+    if (
+      previous.type !== 'text' ||
+      current.type !== 'text' ||
+      previous.text.link?.url !== current.text.link?.url ||
+      JSON.stringify(previous.annotations) !== JSON.stringify(current.annotations)
+    ) {
+      continue
+    }
+    const left = previous.text.content
+    const right = current.text.content
+    const boundary = clampSurrogateBoundary(left + right, left.length)
+    if (boundary !== left.length) {
+      normalized[index - 1] = { ...previous, text: { ...previous.text, content: left.slice(0, boundary) } }
+      normalized[index] = { ...current, text: { ...current.text, content: left.slice(boundary) + right } }
+    }
+  }
+
+  return partitionNotionItems(
+    normalized.flatMap((part) => {
+      if (part.type !== 'text' || part.text.content.length <= 2000) return [part]
+      const pieces: any[] = []
+      const content = part.text.content
+      let start = 0
+      while (start < content.length) {
+        const end = clampSurrogateBoundary(content, Math.min(content.length, start + 2000))
+        pieces.push({ ...part, text: { ...part.text, content: content.slice(start, end) } })
+        start = end
+      }
+      return pieces
+    })
+  )
+}
+
+function normalizeNotionTableRow(block: any): any[] {
+  const cells = block.table_row.cells as any[][]
+  const rows: any[][][] = [cells.map(() => [])]
+  let bytes = 0
+  cells.forEach((cell, column) => {
+    for (const part of partitionNotionRichText(cell)) {
+      if (part.length === 0) continue
+      let row = rows[rows.length - 1]
+      const size = notionPayloadBytes(part)
+      if (row[column].length > 0 || (bytes > 0 && bytes + size > NOTION_BLOCK_CONTENT_BYTES)) {
+        row = cells.map(() => [])
+        rows.push(row)
+        bytes = 0
+      }
+      row[column] = part
+      bytes += size
+    }
+  })
+  return rows.map((cells) => ({ ...block, table_row: { ...block.table_row, cells } }))
+}
+
+function normalizeNotionRichText(blocks: any[]): any[] {
+  return blocks.flatMap((block) => {
+    if (block?.type === 'table_row') return normalizeNotionTableRow(block)
+    const payload = block?.[block.type]
+    if (!payload) return [block]
+    const children = Array.isArray(payload.children) ? normalizeNotionRichText(payload.children) : payload.children
+    if (block.type === 'table') {
+      return partitionNotionItems(children, Infinity).map((rows, index) => ({
+        ...block,
+        table: { ...payload, children: rows, has_column_header: index === 0 && payload.has_column_header }
+      }))
+    }
+    const normalized = { ...payload, ...(children === undefined ? {} : { children }) }
+    if (!Array.isArray(payload.rich_text)) return [{ ...block, [block.type]: normalized }]
+
+    const [first, ...rest] = partitionNotionRichText(payload.rich_text)
+    const withText = { ...normalized, rich_text: first }
+    if (rest.length === 0) return [{ ...block, [block.type]: withText }]
+
+    const continuation = rest.map((rich_text) => ({ object: 'block', type: 'paragraph', paragraph: { rich_text } }))
+    // Keep one list item/callout/quote; continuation paragraphs precede its original children.
+    if (['bulleted_list_item', 'numbered_list_item', 'to_do', 'quote', 'callout'].includes(block.type)) {
+      return [{ ...block, [block.type]: { ...withText, children: [...continuation, ...(children ?? [])] } }]
+    }
+    if (block.type === 'code') {
+      return [first, ...rest].map((rich_text) => ({ ...block, code: { ...normalized, rich_text } }))
+    }
+    return [{ ...block, [block.type]: withText }, ...continuation]
+  })
+}
+
+async function appendNotionBlocks(
+  append: typeof appendBlocks,
+  client: Client,
+  blockId: string,
+  blocks: any[]
+): Promise<void> {
+  const appendBatch = async (children: any[]) => {
+    const result = await append({ block_id: blockId, children, client })
+    if ('error' in result || ('apiResponses' in result && result.apiResponses === null)) {
+      throw new Error(
+        'error' in result && typeof result.error === 'string' && result.error
+          ? result.error
+          : i18n.t('message.error.notion.export')
+      )
+    }
+    return result
+  }
+  let pending: any[] = []
+  for (const block of blocks) {
+    const payload = block?.[block.type]
+    if (!payload?.children?.length || notionPayloadBytes(block) <= NOTION_BLOCK_CONTENT_BYTES) {
+      pending.push(block)
+      continue
+    }
+
+    // notion-helper splits sibling batches, but a single oversized parent needs separate child requests.
+    if (pending.length > 0) {
+      await appendBatch(pending)
+      pending = []
+    }
+    const [initial, remaining] =
+      block.type === 'table' ? [payload.children.slice(0, 1), payload.children.slice(1)] : [[], payload.children]
+    const result = await appendBatch([{ ...block, [block.type]: { ...payload, children: initial } }])
+    const responses = 'apiResponses' in result ? result.apiResponses : undefined
+    const createdId = Array.isArray(responses) ? responses[0]?.results?.[0]?.id : undefined
+    if (typeof createdId !== 'string') throw new Error(i18n.t('message.error.notion.export'))
+    await appendNotionBlocks(append, client, createdId, remaining)
+  }
+  if (pending.length > 0) await appendBatch(pending)
+}
+
 const convertMarkdownToNotionBlocks = async (markdown: string): Promise<any[]> => {
   const { markdownToBlocks } = await loadNotionDependencies()
   // Martian's strict validation calls Node URL/path APIs unavailable in the renderer.
@@ -1009,7 +1168,7 @@ const convertMarkdownToNotionBlocks = async (markdown: string): Promise<any[]> =
     strictImageUrls: false,
     notionLimits: { truncate: false }
   })
-  return rewriteAlertQuotesToCallouts(restoreInvalidNotionImages(blocks), markdown)
+  return normalizeNotionRichText(rewriteAlertQuotesToCallouts(restoreInvalidNotionImages(blocks), markdown))
 }
 
 const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<any[]> => {
@@ -1148,25 +1307,14 @@ const executeNotionExport = async (title: string, buildBlocks: () => Promise<any
     })
     const response = await responsePromise
 
-    const exportPromise = appendBlocks({
-      block_id: response.id,
-      children: allBlocks,
-      client: notion
-    })
+    const exportPromise = appendNotionBlocks(appendBlocks, notion, response.id, allBlocks)
     const exportingToastKey = 'notion-export:exporting'
     toast.loading({
       key: exportingToastKey,
       title: i18n.t('message.loading.notion.exporting_progress'),
       promise: exportPromise.finally(() => toast.closeToast(exportingToastKey)).catch(() => undefined)
     })
-    const result = await exportPromise
-    if ('error' in result || ('apiResponses' in result && result.apiResponses === null)) {
-      throw new Error(
-        'error' in result && typeof result.error === 'string' && result.error
-          ? result.error
-          : i18n.t('message.error.notion.export')
-      )
-    }
+    await exportPromise
 
     toast.success(i18n.t('message.success.notion.export'))
     return true
