@@ -97,6 +97,13 @@ type CallToolArgs = {
 type RuntimeCallToolArgs = Omit<CallToolArgs, 'serverId'> & { server: McpServer }
 type McpRuntimeState = McpRuntimeStatus['state']
 
+type McpRestartOutcome = 'completed' | 'superseded'
+
+interface ServerCloseGeneration {
+  closing?: Promise<void>
+  restart?: Promise<McpRestartOutcome>
+}
+
 interface ActiveToolCall {
   serverId: string
   controller: AbortController
@@ -300,7 +307,7 @@ export class McpRuntimeService extends BaseService {
   private readonly _onToolListChanged = new Emitter<McpToolListChangedEvent>()
   readonly onToolListChanged: Event<McpToolListChangedEvent> = this._onToolListChanged.event
   private readonly connectionGenerations = new Map<string, symbol>()
-  private readonly serverCloseGenerations = new Map<string, symbol>()
+  private readonly serverCloseGenerations = new Map<string, ServerCloseGeneration>()
   private readonly _onCatalogChanged = new Emitter<{ serverId: string; kind: 'prompts' | 'resources' | 'events' }>()
   readonly onCatalogChanged = this._onCatalogChanged.event
   private readonly _onResourceUpdated = new Emitter<{ serverId: string; uri: string }>()
@@ -2016,8 +2023,13 @@ export class McpRuntimeService extends BaseService {
     return closing
   }
 
-  private async closeConnectionsForServer(serverId: string): Promise<void> {
-    this.serverCloseGenerations.set(serverId, Symbol(serverId))
+  private closeConnectionsForServer(serverId: string, generation: ServerCloseGeneration = {}): Promise<void> {
+    this.serverCloseGenerations.set(serverId, generation)
+    generation.closing = this.closeServerConnections(serverId)
+    return generation.closing
+  }
+
+  private async closeServerConnections(serverId: string): Promise<void> {
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.pendingProbes.delete(key)
@@ -2149,7 +2161,7 @@ export class McpRuntimeService extends BaseService {
   /** Settle status after a change-triggered close when no newer generation owns the server. */
   private settleInvalidatedServerStatus(
     serverId: string,
-    closeGeneration: symbol | undefined,
+    closeGeneration: ServerCloseGeneration | undefined,
     hadInFlight: boolean
   ): void {
     if (this.stopping || this.isStopped || this.isDestroyed || this.removedServerIds.has(serverId)) return
@@ -2179,32 +2191,56 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  public async restartServer(serverId: string, requestContext?: McpInteractionContext | null): Promise<void> {
+  public async restartServer(
+    serverId: string,
+    requestContext?: McpInteractionContext | null,
+    options?: { followSuperseding?: boolean; signal?: AbortSignal }
+  ): Promise<McpRestartOutcome> {
     const server = this.getServerById(serverId)
+    let generation: ServerCloseGeneration = {}
+    generation.restart = this.runRestart(server, requestContext ?? null, generation)
+    if (!options?.followSuperseding) return generation.restart
+
+    // Doctor re-probes immediately. Wait for the current owner even if it finished before cancellation surfaced.
+    while (true) {
+      const pending = generation.restart ?? generation.closing
+      if (!pending) return 'superseded'
+      const outcome = await waitForConnection<void | McpRestartOutcome>(pending, options.signal)
+      const latest = this.serverCloseGenerations.get(server.id)
+      if (!latest) return 'superseded'
+      if (latest === generation) return outcome ?? 'superseded'
+      generation = latest
+    }
+  }
+
+  private async runRestart(
+    server: McpServer,
+    requestContext: McpInteractionContext | null,
+    closeGeneration: ServerCloseGeneration
+  ): Promise<McpRestartOutcome> {
     const catalog = application.get('McpCatalogService')
     catalog.clearSharedToolsCache(server.id)
-    const closing = this.closeConnectionsForServer(server.id)
-    const closeGeneration = this.serverCloseGenerations.get(server.id)
+    const closing = this.closeConnectionsForServer(server.id, closeGeneration)
     const superseded = () =>
       this.stopping ||
       this.isStopped ||
       this.isDestroyed ||
       this.removedServerIds.has(server.id) ||
       this.serverCloseGenerations.get(server.id) !== closeGeneration
-    await closing
-    catalog.clearSharedToolsCache(server.id)
-    // A stop, disable or config change that closed the server while the old process exited supersedes this restart.
-    if (superseded()) return
     try {
-      await this.getOrCreateConnection(server, requestContext ?? null)
-      if (superseded()) return
+      if (server.isActive && !superseded()) this.setServerStatus(server.id, 'connecting')
+      await closing
+      if (superseded()) return 'superseded'
+      catalog.clearSharedToolsCache(server.id)
+      await this.getOrCreateConnection(server, requestContext)
+      if (superseded()) return 'superseded'
       await catalog.refreshTools(server.id)
-      if (!superseded()) {
-        this._onCatalogChanged.fire({ serverId: server.id, kind: 'prompts' })
-        this._onCatalogChanged.fire({ serverId: server.id, kind: 'resources' })
-      }
+      if (superseded()) return 'superseded'
+      this._onCatalogChanged.fire({ serverId: server.id, kind: 'prompts' })
+      this._onCatalogChanged.fire({ serverId: server.id, kind: 'resources' })
+      return 'completed'
     } catch (error) {
-      if (superseded()) return
+      if (superseded()) return 'superseded'
       this.recordScopeChallenge(server, error)
       this.logFailure(server, 'mcp.restart', error)
       this.setServerStatus(server.id, 'error', error)

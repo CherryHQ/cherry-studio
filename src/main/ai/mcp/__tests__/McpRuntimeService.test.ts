@@ -1361,7 +1361,7 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
       const failed = expect(service.listTools(server.id)).rejects.toBe(original)
       await started.promise
 
-      let closing: Promise<void> | undefined
+      let closing: Promise<unknown> | undefined
       if (operation === 'configuration change') {
         getByIdMock.mockReturnValue({ ...server, baseUrl: 'https://changed.example/mcp' })
         onServerChangedMock.mock.calls[0][0]({ serverId: server.id, kind: 'updated' })
@@ -1575,7 +1575,7 @@ describe('McpRuntimeService connect retry gate', () => {
 
     await expect(service.restartServer(server.id, null)).rejects.toBeInstanceOf(UnauthorizedError)
     await expect(service.restartServer(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
-    await expect(service.restartServer(server.id, { allowInteractiveAuthorization: true })).resolves.toBeUndefined()
+    await expect(service.restartServer(server.id, { allowInteractiveAuthorization: true })).resolves.toBe('completed')
     expect(
       connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.allowInteractiveAuthorization)
     ).toEqual([false, false, true])
@@ -2200,6 +2200,104 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     getByIdMock.mockReturnValue({ id: 'server-1', name: 'docs', isActive: true })
   })
 
+  it.each(['complete', 'abort', 'stop'])('follows the replacement through tool refresh until %s', async (action) => {
+    const service = new McpRuntimeService()
+    const controller = new AbortController()
+    const first = createDeferred<void>()
+    const second = createDeferred<void>()
+    const refresh = createDeferred<void>()
+    const replacementRefresh = createDeferred<void>()
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      era: 'modern',
+      close: async () => refresh.reject(new Error('Request cancelled'))
+    })
+    mcpCatalogMock.refreshTools
+      .mockImplementationOnce(() => {
+        first.resolve()
+        return refresh.promise
+      })
+      .mockImplementationOnce(() => {
+        second.resolve()
+        return replacementRefresh.promise
+      })
+
+    const settled = vi.fn()
+    const repair = service
+      .restartServer('server-1', null, { followSuperseding: true, signal: controller.signal })
+      .finally(settled)
+    await first.promise
+    const replacement = service.restartServer('server-1')
+    await second.promise
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(settled).not.toHaveBeenCalled()
+    if (action === 'abort') {
+      controller.abort()
+      await expect(repair).rejects.toMatchObject({ name: 'AbortError' })
+    }
+    if (action === 'stop') await service.stopServer('server-1')
+    replacementRefresh.resolve()
+    const expected = action === 'stop' ? 'superseded' : 'completed'
+    await expect(replacement).resolves.toBe(expected)
+    if (action !== 'abort') await expect(repair).resolves.toBe(expected)
+  })
+
+  it('keeps Doctor pending during delayed stdio exit and reports the replacement handshake failure', async () => {
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const { mcpServersConnected } = await import('@main/services/diagnostics/doctor/checks/mcp')
+    const { McpCatalogService } = await import('../McpCatalogService')
+    const service = new McpRuntimeService()
+    vi.spyOn(service, 'isReady', 'get').mockReturnValue(true)
+    MockApplicationUtils.setService('McpRuntimeService', service)
+    MockApplicationUtils.setService('McpCatalogService', new McpCatalogService())
+    const server = { id: 'server-1', name: 'docs', type: 'stdio' as const, command: 'node', isActive: true }
+    getByIdMock.mockReturnValue(server)
+    service.setServerStatus(server.id, 'error', new Error('initial failure'))
+    const listing = createDeferred<void>()
+    const tools = createDeferred<never>()
+    const exited = createDeferred<void>()
+    const failure = new Error('replacement handshake failed')
+    vi.spyOn(service as any, 'createConnection')
+      .mockResolvedValueOnce({
+        era: 'modern',
+        close: () => {
+          tools.reject(new Error('Request cancelled'))
+          return exited.promise
+        }
+      })
+      .mockRejectedValueOnce(failure)
+    vi.spyOn(service, 'listTools').mockImplementationOnce(() => {
+      listing.resolve()
+      return tools.promise
+    })
+    try {
+      const settled = vi.fn()
+      const repair = mcpServersConnected.fixes
+        .restart({
+          target: server.id,
+          signal: new AbortController().signal,
+          share: (_key, factory) => factory(new AbortController().signal)
+        })
+        .then(settled, settled)
+      await listing.promise
+      const replacement = service.restartServer(server.id)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect.soft(settled).not.toHaveBeenCalled()
+      expect
+        .soft(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1'))
+        .toMatchObject({ state: 'connecting' })
+      exited.resolve()
+      await expect(replacement).rejects.toBe(failure)
+      await repair
+      expect(settled).toHaveBeenCalledWith(failure)
+      expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({
+        state: 'error',
+        lastError: failure.message
+      })
+    } finally {
+      MockApplicationUtils.resetServices()
+    }
+  })
+
   // listTools is cache-only, so a failed restart must clear the shared tools cache —
   // otherwise the old config's tools would stay visible to agents/chat forever.
   it('clears the shared tools cache and does not refresh when restart fails', async () => {
@@ -2287,7 +2385,7 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     getByIdMock.mockReturnValue({ id: 'server-1', name: 'docs', isActive: false })
     const stopping = service.stopServer('server-1')
 
-    await expect(restarting).resolves.toBeUndefined()
+    await expect(restarting).resolves.toBe('superseded')
     await stopping
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
     expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
@@ -2314,12 +2412,12 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
 
     // A second restart clears the shared tools cache (advancing catalog revision) and reconnects.
     const secondRestart = service.restartServer('server-1', null)
-    await expect(secondRestart).resolves.toBeUndefined()
+    await expect(secondRestart).resolves.toBe('completed')
 
     // In production, McpCatalogService rethrows the stale refresh error when projectionRevision advanced.
     firstRefreshDone.reject(new Error('Connection closed'))
 
-    await expect(firstRestart).resolves.toBeUndefined()
+    await expect(firstRestart).resolves.toBe('superseded')
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledTimes(4)
     expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'connected' })
     expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
@@ -2349,7 +2447,7 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
 
     const secondRestart = service.restartServer('server-1', null)
 
-    await expect(Promise.all([firstRestart, secondRestart])).resolves.toEqual([undefined, undefined])
+    await expect(Promise.all([firstRestart, secondRestart])).resolves.toEqual(['superseded', 'completed'])
     expect(mcpCatalogMock.refreshTools).toHaveBeenCalledTimes(1)
     expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'connected' })
     expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
@@ -2363,7 +2461,7 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
       return {}
     })
 
-    await expect(service.restartServer('server-1', null)).resolves.toBeUndefined()
+    await expect(service.restartServer('server-1', null)).resolves.toBe('superseded')
 
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
     expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
@@ -2486,7 +2584,7 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     const restarting = service.restartServer('server-1', null)
     oldClosed.resolve()
 
-    await expect(restarting).resolves.toBeUndefined()
+    await expect(restarting).resolves.toBe('completed')
     expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'connected' })
   })
 
@@ -2500,7 +2598,7 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     const stoppingRuntime = (service as any).onStop()
     exited.resolve()
 
-    await expect(restarting).resolves.toBeUndefined()
+    await expect(restarting).resolves.toBe('superseded')
     await stoppingRuntime
     expect(connect).not.toHaveBeenCalled()
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
