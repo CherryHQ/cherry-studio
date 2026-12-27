@@ -1592,10 +1592,11 @@ describe('PluginRegistryService', () => {
       service.clearPluginCache(pluginId)
       expect(registeredValidator).toBeTypeOf('function')
       const key = pluginUiSharedCacheEntryKey(pluginId, 'tab')
-      // Unversioned write or pre-clear cacheEpoch (0 < 1) MUST be dropped at Main.
+      // Unversioned write, stale cacheEpoch (0 < 1), and drifted future cacheEpoch (2 > 1) MUST be dropped at Main.
       expect(registeredValidator!(key, { value: 'stale' })).toBe(false)
       expect(registeredValidator!(key, { value: 'stale', cacheEpoch: 0 })).toBe(false)
-      // Current epoch (1 >= 1) and non-plugin keys MUST be accepted.
+      expect(registeredValidator!(key, { value: 'drifted-future', cacheEpoch: 2 })).toBe(false)
+      // Exact current epoch (1 === 1) and non-plugin keys MUST be accepted.
       expect(registeredValidator!(key, { value: 'fresh', cacheEpoch: 1 })).toBe(true)
       expect(registeredValidator!('ui.other_key', 'any')).toBe(true)
     } finally {

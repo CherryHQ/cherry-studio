@@ -36,7 +36,10 @@ export interface PluginBarrierSnapshot {
   readonly registered: boolean
   readonly active: boolean
   readonly generation: number
+  /** Renderer-local monotonic invalidation barrier (advances on local disable/disposal and clears). */
   readonly cacheEpoch: number
+  /** Authoritative Main-process cache epoch mirrored strictly from Main messages (never bumped locally). */
+  readonly mainCacheEpoch: number
 }
 
 const logger = loggerService.withContext('UiPluginRegistry')
@@ -59,6 +62,7 @@ export class UiPluginRegistry {
   private readonly barrierListeners = new Map<string, Set<(barrier: PluginBarrierSnapshot) => void>>()
   private readonly barrierSnapshots = new Map<string, PluginBarrierSnapshot>()
   private readonly cacheEpochs = new Map<string, number>()
+  private readonly mainCacheEpochs = new Map<string, number>()
   private readonly appliedScopeClearTokens = new Map<string, { readonly bootId: string; readonly cacheEpoch: number }>()
   private readonly appliedBarrierClearTokens = new Map<
     string,
@@ -117,17 +121,25 @@ export class UiPluginRegistry {
     const active = !!registration?.active
     const generation = registration?.active?.generation ?? 0
     const cacheEpoch = this.cacheEpochs.get(id) ?? 0
+    const mainCacheEpoch = this.mainCacheEpochs.get(id) ?? 0
     const cached = this.barrierSnapshots.get(id)
     if (
       cached &&
       cached.registered === registered &&
       cached.active === active &&
       cached.generation === generation &&
-      cached.cacheEpoch === cacheEpoch
+      cached.cacheEpoch === cacheEpoch &&
+      cached.mainCacheEpoch === mainCacheEpoch
     ) {
       return cached
     }
-    const next: PluginBarrierSnapshot = Object.freeze({ registered, active, generation, cacheEpoch })
+    const next: PluginBarrierSnapshot = Object.freeze({
+      registered,
+      active,
+      generation,
+      cacheEpoch,
+      mainCacheEpoch
+    })
     this.barrierSnapshots.set(id, next)
     return next
   }
@@ -136,9 +148,14 @@ export class UiPluginRegistry {
     const current = this.getBarrier(id)
     if (current.registered !== expected.registered) return false
     if (current.registered) {
-      return current.active && current.generation === expected.generation && current.cacheEpoch === expected.cacheEpoch
+      return (
+        current.active &&
+        current.generation === expected.generation &&
+        current.cacheEpoch === expected.cacheEpoch &&
+        current.mainCacheEpoch === expected.mainCacheEpoch
+      )
     }
-    return current.cacheEpoch === expected.cacheEpoch
+    return current.cacheEpoch === expected.cacheEpoch && current.mainCacheEpoch === expected.mainCacheEpoch
   }
 
   onBarrierChange(id: string, listener: (barrier: PluginBarrierSnapshot) => void): () => void {
@@ -191,10 +208,11 @@ export class UiPluginRegistry {
     return 'full'
   }
 
-  syncCacheEpoch(id: string, incomingEpoch: number): void {
-    const prev = this.cacheEpochs.get(id) ?? 0
+  /** Mirrors Main's authoritative cacheEpoch without coupling it to renderer-local disposal bumps. */
+  syncMainCacheEpoch(id: string, incomingEpoch: number): void {
+    const prev = this.mainCacheEpochs.get(id) ?? 0
     if (incomingEpoch <= prev) return
-    this.cacheEpochs.set(id, incomingEpoch)
+    this.mainCacheEpochs.set(id, incomingEpoch)
     this.emitBarrier(id)
   }
 
@@ -219,6 +237,9 @@ export class UiPluginRegistry {
   }
 
   notifyStorageCleared(id: string, scope: 'cache' | 'data' = 'cache', cacheEpoch?: number): void {
+    if (cacheEpoch !== undefined) {
+      this.syncMainCacheEpoch(id, cacheEpoch)
+    }
     this.advanceCacheEpoch(id, cacheEpoch)
     this.notifyStorageClearedListeners(id, scope)
   }
@@ -329,7 +350,7 @@ export class UiPluginRegistry {
     initial = false
   ) {
     if (cacheEpoch !== undefined) {
-      this.syncCacheEpoch(id, cacheEpoch)
+      this.syncMainCacheEpoch(id, cacheEpoch)
     }
     const previous = this.revisions.get(id)
     if (previous && (revision === undefined ? initial : revision <= previous.revision)) return

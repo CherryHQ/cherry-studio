@@ -113,8 +113,8 @@ function createPluginSharedCacheBridge(registry: UiPluginRegistry): PluginUiHost
             )
           }
         }
-        // Carry authoritative cacheEpoch so Main's CacheService drops stale writes arriving during async clears.
-        cacheService.setShared(entryKey, { value: resolved, cacheEpoch: capturedBarrier.cacheEpoch })
+        // Carry authoritative Main cacheEpoch (isolated from renderer-local disposal bumps) so Main drops stale writes.
+        cacheService.setShared(entryKey, { value: resolved, cacheEpoch: capturedBarrier.mainCacheEpoch })
       },
       [capturedBarrier, entryKey, initialValue, pluginId]
     )

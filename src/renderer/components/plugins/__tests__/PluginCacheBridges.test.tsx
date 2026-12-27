@@ -157,7 +157,7 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     expect(screen.getByTestId('val').textContent).toBe('valid')
 
     const staleSetter = capturedSetter
-    act(() => clearPluginUiCaches(pluginId, 'cache', registry))
+    act(() => clearPluginUiCaches(pluginId, 'cache', registry, 1))
     expect(screen.getByTestId('val').textContent).toBe('init')
 
     // Old setter captured before Clear Cache cannot resurrect stale value.
@@ -875,5 +875,68 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
         Object.defineProperty(window, 'localStorage', originalDesc)
       }
     }
+  })
+
+  it('keeps authoritative mainCacheEpoch aligned across disable and re-enable so Main rejects delayed writes across Clear Cache', async () => {
+    installHostApiMocks()
+    const registry = new UiPluginRegistry()
+    const pluginId = 'fixture.shared-epoch-drift'
+    registry.registerPlugin(defineUiPlugin({ id: pluginId, setup() {} }), { enabled: false })
+
+    // 1. Initial sync from Main: enabled at generation 1, mainCacheEpoch 0.
+    await registry.sync(
+      { id: pluginId, installState: 'installed-enabled', generation: 1, cacheEpoch: 0, revision: 1 },
+      true
+    )
+
+    let capturedSetter!: (next: string) => void
+    function SharedDriftProbe() {
+      const [val, set] = useSharedCache<string>('tab', 'init')
+      capturedSetter = set
+      return <output data-testid="drift-val">{val}</output>
+    }
+
+    render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <SharedDriftProbe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    // 2. Main disables plugin (bumping Main epoch 0 -> 1) and broadcasts state_changed(cacheEpoch: 1).
+    await act(async () => {
+      await registry.sync({
+        id: pluginId,
+        installState: 'installed-disabled',
+        generation: 1,
+        cacheEpoch: 1,
+        revision: 2
+      })
+    })
+    // Local renderer barrier advanced on disposal, while mainCacheEpoch MUST stay pinned to Main's 1.
+    expect(registry.getBarrier(pluginId).mainCacheEpoch).toBe(1)
+
+    // 3. Main re-enables plugin (generation 2, Main epoch STILL 1).
+    await act(async () => {
+      await registry.sync({
+        id: pluginId,
+        installState: 'installed-enabled',
+        generation: 2,
+        cacheEpoch: 1,
+        revision: 3
+      })
+    })
+    expect(registry.getBarrier(pluginId).mainCacheEpoch).toBe(1)
+
+    // 4. Write captured before the next Clear Cache MUST carry cacheEpoch: 1 (NOT drifted 2),
+    //    so when Main clears cache and advances to 2, Main's exact-match guard (1 === 2 -> false) rejects it.
+    act(() => capturedSetter('before-clear-2'))
+    const written = cacheService.getShared(pluginUiSharedCacheEntryKey(pluginId, 'tab')) as {
+      readonly value: string
+      readonly cacheEpoch: number
+    }
+    expect(written).toEqual({ value: 'before-clear-2', cacheEpoch: 1 })
+    clearPluginUiSharedCache(pluginId, { broadcast: false })
   })
 })

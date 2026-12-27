@@ -130,7 +130,7 @@ export class PluginRegistryService extends BaseService {
     if (typeof value !== 'object' || value === null || !('cacheEpoch' in value)) return false
     const incomingEpoch = (value as { readonly cacheEpoch?: unknown }).cacheEpoch
     if (typeof incomingEpoch !== 'number' || !Number.isInteger(incomingEpoch)) return false
-    return incomingEpoch >= this.getPluginCacheEpoch(pluginId)
+    return incomingEpoch === this.getPluginCacheEpoch(pluginId)
   }
 
   private ensureSharedCacheWriteFence(): void {
