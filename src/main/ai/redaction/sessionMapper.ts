@@ -120,11 +120,18 @@ export function redactTextWithSession(
     extraDetectors?: readonly RedactionDetector[]
     reserved?: ReadonlySet<string>
     onIncomplete?: (reason: string) => void
+    regexDeadline?: number
   } = {}
 ): RedactTextResult {
   if (!text) return { redactedText: text, hits: [] }
 
-  const spans = detectSensitiveSpans(text, settings, options.extraDetectors, options.onIncomplete)
+  const spans = detectSensitiveSpans(
+    text,
+    settings,
+    options.extraDetectors,
+    options.onIncomplete,
+    options.regexDeadline
+  )
   if (spans.length === 0) return { redactedText: text, hits: [] }
 
   const reserved = options.reserved ?? new Set(text.match(REDACTION_PLACEHOLDER_RE))

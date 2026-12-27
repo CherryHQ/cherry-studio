@@ -1,3 +1,5 @@
+import { Script } from 'node:vm'
+
 import { validateCustomRulePattern } from '@shared/data/types/redaction'
 
 import type { DetectedSpan, DetectionContext } from '../types'
@@ -62,6 +64,21 @@ function isValidIpv4(value: string, fullText: string, start: number): boolean {
 
 const MATCH_LIMIT = 5000
 
+// Interrupt even a first match that never returns. Only the fixed callback invocation is script source.
+const scanScript = new Script('scan()')
+
+function scanBeforeDeadline(scan: () => void, deadline: number): boolean {
+  const timeout = Math.ceil(deadline - performance.now())
+  if (timeout <= 0) return false
+  try {
+    scanScript.runInNewContext({ scan }, { timeout })
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw error
+    return false
+  }
+}
+
 function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -69,13 +86,16 @@ function escapeRegExp(literal: string): string {
 export function detectRules(text: string, context: DetectionContext): DetectedSpan[] {
   if (!text) return []
   const spans: DetectedSpan[] = []
+  function incomplete(reason: string) {
+    if (!context.onIncomplete) throw new Error(reason)
+    context.onIncomplete(reason)
+  }
+
   function scanRegex(regex: RegExp, onMatch: (value: string, start: number) => void): void {
     let count = 0
     for (const match of text.matchAll(regex)) {
       if (++count > MATCH_LIMIT) {
-        const reason = 'Privacy redaction rule match limit exceeded'
-        if (!context.onIncomplete) throw new Error(reason)
-        context.onIncomplete(reason)
+        incomplete('Privacy redaction rule match limit exceeded')
         break
       }
       if (match[0]) onMatch(match[0], match.index)
@@ -109,22 +129,31 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'ip_address', confidence: 0.85 })
   })
 
-  // Apply user-defined literal terms and guarded custom regexes.
+  // Keep literal terms active even when the batch has exhausted its regex budget.
+  let deadline = context.regexDeadline
+  let timedOut = false
   for (const rule of context.settings.customRules) {
-    if (!rule.enabled) continue
+    if (!rule.enabled || (timedOut && rule.isRegex)) continue
     if (validateCustomRulePattern(rule.pattern, rule.isRegex) !== null) continue
     const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
     const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
-    scanRegex(regex, (value, start) => {
-      spans.push({
-        start,
-        end: start + value.length,
-        value,
-        layer: 'rule',
-        category: rule.category,
-        confidence: 0.95
+    const scan = () =>
+      scanRegex(regex, (value, start) => {
+        spans.push({
+          start,
+          end: start + value.length,
+          value,
+          layer: 'rule',
+          category: rule.category,
+          confidence: 0.95
+        })
       })
-    })
+    if (!rule.isRegex) {
+      scan()
+    } else if (!scanBeforeDeadline(scan, (deadline ??= performance.now() + 150))) {
+      timedOut = true
+      incomplete('Privacy redaction custom regex timed out')
+    }
   }
 
   return spans

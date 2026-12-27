@@ -207,6 +207,10 @@ export class RedactionService {
     })
     // A literal in a later message must not collide with a token allocated for an earlier one.
     const reserved = new Set(texts.flatMap((text) => text.match(REDACTION_PLACEHOLDER_RE) ?? []))
+    const regexDeadline =
+      settings.layers.rules && settings.customRules.some((rule) => rule.enabled && rule.isRegex)
+        ? performance.now() + (options.timeoutMs ?? 150)
+        : undefined
     const results = texts.map((text, index) => {
       const l3Spans = l3.spansByText[index] ?? []
       const extraDetectors = [...(options.extraDetectors ?? [])]
@@ -216,6 +220,7 @@ export class RedactionService {
       const res = this.redactTextSafe(text, sessionId, settings, {
         timeoutMs: options.timeoutMs,
         extraDetectors,
+        regexDeadline,
         reserved
       })
       return {
@@ -237,7 +242,12 @@ export class RedactionService {
     text: string,
     sessionId: string,
     settings: RedactionSettings,
-    options: { timeoutMs?: number; extraDetectors?: readonly RedactionDetector[]; reserved?: ReadonlySet<string> } = {}
+    options: {
+      timeoutMs?: number
+      extraDetectors?: readonly RedactionDetector[]
+      reserved?: ReadonlySet<string>
+      regexDeadline?: number
+    } = {}
   ): { redactedText: string; hits: RedactionHitSummary[]; degraded: boolean; degradedReason: string | null } {
     const budgetMs = options.timeoutMs ?? 150
     const mapper = this.sessions.getOrCreate(sessionId)
@@ -247,6 +257,7 @@ export class RedactionService {
       let degradedReason: string | null = null
       const result = redactTextWithSession(text, settings, mapper, {
         ...options,
+        regexDeadline: options.regexDeadline ?? startMs + budgetMs,
         onIncomplete: (reason) => {
           degradedReason = reason
         }

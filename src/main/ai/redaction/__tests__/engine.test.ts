@@ -4,6 +4,7 @@ import { maskValuePreview } from '@main/utils/redactionPreview'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
 import { detectSensitiveSpans, hashRedactionValue } from '../engine'
+import { RedactionBlockedError, RedactionService } from '../RedactionService'
 
 describe('redaction engine and false-positive filter', () => {
   it('suppresses whitelisted values, existing placeholders, and code line-number ranges', () => {
@@ -32,6 +33,30 @@ describe('redaction engine and false-positive filter', () => {
       'ACME-123456',
       'BETA-654321'
     ])
+  })
+
+  it('shares a slow custom regex timeout across messages while preserving built-in and literal protection', async () => {
+    const settings: RedactionSettings = {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      customRules: [
+        { id: '1', name: 'Slow', pattern: '^(a+)+$|SEC-123', isRegex: true, category: 'custom', enabled: true },
+        { id: '2', name: 'Ticket', pattern: 'SEC-\\d+', isRegex: true, category: 'custom', enabled: true },
+        { id: '3', name: 'Project', pattern: 'ProjectOrion', isRegex: false, category: 'custom', enabled: true }
+      ]
+    }
+    // A check after matchAll yields would still accept SEC-123. Keep the slow prefix bounded.
+    const texts = [`${'a'.repeat(23)}! alice@example.com SEC-123`, 'bob@example.com ProjectOrion SEC-456']
+    const service = new RedactionService()
+    const batch = await service.redactTextsSafe(texts, 'open', settings, { timeoutMs: 10 })
+
+    expect(batch.degraded).toBe(true)
+    expect(batch.results.map((result) => result.degraded)).toEqual([true, true])
+    expect(batch.results[0].redactedText).toContain('[CS_EMAIL_1] SEC-123')
+    expect(batch.results[1].redactedText).toBe('[CS_EMAIL_2] [CS_CUSTOM_1] SEC-456')
+    await expect(
+      service.redactTextsSafe(texts, 'closed', { ...settings, failureMode: 'fail-closed' }, { timeoutMs: 10 })
+    ).rejects.toThrow(RedactionBlockedError)
   })
 
   it('selects assignment values by offset, including quoted JSON with escapes', () => {

@@ -39,11 +39,12 @@ export function detectSensitiveSpans(
   text: string,
   settings: RedactionSettings,
   extraDetectors: readonly RedactionDetector[] = [],
-  onIncomplete?: (reason: string) => void
+  onIncomplete?: (reason: string) => void,
+  regexDeadline?: number
 ): DetectedSpan[] {
   if (!text) return []
 
-  const context = { settings, onIncomplete }
+  const context = { settings, onIncomplete, regexDeadline }
   const raw: DetectedSpan[] = []
 
   if (settings.layers.secrets) {
