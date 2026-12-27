@@ -21,7 +21,7 @@ vi.mock('@data/dataApiDataChange', () => ({
 }))
 
 describe('RedactionAuditService', () => {
-  setupTestDatabase()
+  const dbh = setupTestDatabase()
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -161,5 +161,59 @@ describe('RedactionAuditService', () => {
 
     redactionAuditService.clearAll()
     expect(redactionAuditService.listRequests({ days: 30 })).toHaveLength(0)
+  })
+
+  function enqueueEmail(requestId: string, createdAt = Date.now()) {
+    const original = `${requestId}@example.com`
+    const valueHash = hashRedactionValue(original)
+    redactionAuditService.enqueueRequestAudit({
+      requestId,
+      sessionId: 'topic',
+      sourceType: 'chat',
+      sourceName: 'Chat',
+      providerId: 'provider',
+      providerName: 'Provider',
+      modelId: 'model',
+      status: 'redacted',
+      createdAt,
+      hits: [
+        {
+          valueHash,
+          original,
+          maskedPreview: `${original[0]}***@example.com`,
+          placeholder: '[CS_EMAIL_1]',
+          layer: 'rule',
+          category: 'email',
+          occurrences: 1,
+          restoredOccurrences: 0
+        }
+      ]
+    })
+    return valueHash
+  }
+
+  it('discards only writes queued before a successful clear, even for requests with the same timestamp', async () => {
+    const now = Date.now()
+    const before = enqueueEmail('before', now)
+    redactionAuditService.clearAll()
+    const after = enqueueEmail('after', now)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(redactionAuditService.revealOriginalByHash(before)).toBeNull()
+    expect(redactionAuditService.revealOriginalByHash(after)).toBe('after@example.com')
+    expect(redactionAuditService.listRequests().map((row) => row.requestId)).toEqual(['after'])
+  })
+
+  it('preserves pending writes when clearing the audit log fails', async () => {
+    const pending = enqueueEmail('pending')
+    dbh.sqlite.pragma('query_only = ON')
+    try {
+      expect(() => redactionAuditService.clearAll()).toThrow()
+    } finally {
+      dbh.sqlite.pragma('query_only = OFF')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+
+    expect(redactionAuditService.revealOriginalByHash(pending)).toBe('pending@example.com')
   })
 })
