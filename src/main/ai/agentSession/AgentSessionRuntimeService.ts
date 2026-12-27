@@ -770,6 +770,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly shellWakeReplies = new Map<string, string>()
   /** Latest admitted shell wake submission per target reply, so the runtime-started event resolves its submission. */
   private readonly shellWakeSubmissions = new Map<string, string>()
+  /** Completed tasks per shell wake submission, recorded before admission so both start paths can show them. */
+  private readonly shellWakeTasks = new Map<string, BackgroundWorkTask[]>()
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -1456,6 +1458,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // Record before awaiting: the runtime may emit its `autonomous-turn-state started` event while the
     // submission is still in flight, and that path resolves the submission from this map.
     this.shellWakeSubmissions.set(shellWakeKey(owner.sessionId, owner.replyId), claim.submissionId)
+    this.shellWakeTasks.set(shellWakeKey(owner.sessionId, claim.submissionId), claim.tasks.map(backgroundWorkTask))
     const result = await connection.submitShellTaskContinuation({
       submissionId: claim.submissionId,
       batchId: claim.batchId,
@@ -1475,7 +1478,7 @@ export class AgentSessionRuntimeService extends BaseService {
         entry,
         connection,
         {
-          origin: { kind: 'background-work', tasks: claim.tasks.map(backgroundWorkTask) },
+          origin: { kind: 'background-work' },
           targetReplyId: owner.replyId,
           sourceToolCallIds: toolCallIds
         },
@@ -5461,6 +5464,12 @@ export class AgentSessionRuntimeService extends BaseService {
     const priorWakeReply = wakeSubmissionId
       ? this.shellWakeReplies.get(shellWakeKey(entry.sessionId, wakeSubmissionId))
       : undefined
+    // Both start paths (the runtime's autonomous-start event delivered during admission, and the direct one
+    // after it) look the completed tasks up by submission, so the divider keeps its details either way.
+    const wakeTasks = background
+      ? ((event.origin.kind === 'background-work' ? event.origin.tasks : undefined) ??
+        (wakeSubmissionId ? this.shellWakeTasks.get(shellWakeKey(entry.sessionId, wakeSubmissionId)) : undefined))
+      : undefined
     // A retried shell wake reuses the fresh reply its previous attempt opened (same submission)
     // instead of stacking another row. The binding is by submission id, so an unrelated failed
     // assistant reply is never adopted as a completion attempt.
@@ -5521,7 +5530,12 @@ export class AgentSessionRuntimeService extends BaseService {
         ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
         : entry.messageSnapshot,
       headless,
-      origin: resumedInputReply === undefined ? event.origin : undefined,
+      origin:
+        resumedInputReply === undefined
+          ? background && wakeTasks?.length
+            ? { kind: 'background-work' as const, tasks: wakeTasks }
+            : event.origin
+          : undefined,
       ...(resumedInputReply !== undefined
         ? { runId: resumedInputReply }
         : background && !freshReply

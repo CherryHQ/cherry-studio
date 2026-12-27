@@ -554,6 +554,50 @@ ${f.replyB.id}`,
   expect(f.service.isSessionBusy('root')).toBe(false)
 })
 
+it('carries the completed tasks into the wake reply origin resolved by submission', async () => {
+  const cacheStore = new Map<string, unknown>()
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => cacheStore.get(key),
+    setShared: (key: string, value: unknown) => cacheStore.set(key, value),
+    deleteShared: (key: string) => cacheStore.delete(key)
+  })
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'SHELL_STARTED', ['shell-call'])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  // The dispatcher recorded the completed tasks before awaiting native admission.
+  f.service['shellWakeSubmissions'].set(
+    `root
+${f.replyB.id}`,
+    'sub-1'
+  )
+  f.service['shellWakeTasks'].set(
+    `root
+sub-1`,
+    [{ executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' }]
+  )
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['shell-call'],
+    targetReplyId: f.replyB.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const wakeReplyId = f.starts[0].request.messageId!
+  const finishWake = f.open(f.starts[0])
+  await f.project('shell-summary', 'SHELL_FINISHED')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishWake()
+  expect(cacheStore.get(`agent.session.turn_origin.root.${wakeReplyId}`)).toEqual({
+    kind: 'background-work',
+    tasks: [{ executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' }]
+  })
+})
+
 it('does not adopt an unrelated failed assistant reply as a shell wake retry', async () => {
   const f = await fixture()
   const finish = f.openB()
