@@ -208,6 +208,8 @@ export interface StreamExecution {
   /** Tool-call ids still awaiting human approval, keyed so a sibling tool's output clears only its
    *  own. Non-empty ⇒ the topic surfaces `awaiting-approval`; drives the `topic.stream.statuses` cache. */
   pendingApprovalToolCallIds?: Set<string>
+  /** Rearms the finite stream idle timeout when the last pending approval clears. */
+  rearmIdle?: () => void
   resolvedToolApprovals?: Map<string, boolean>
   approvalTiming?: MessageRuntimeTiming
   /** Approval ids already published during this execution. */
@@ -289,10 +291,8 @@ export interface AiStreamManagerConfig {
    */
   readonly maxDeltaBytes: number
   /**
-   * Idle bound while a tool is awaiting human approval. The normal idle timeout is far too short for
-   * a human, so on `tool-approval-request` the watchdog re-arms to this generous value instead of the
-   * default — bounded so a renderer that never responds (window closed/crashed) can't leave the
-   * stream and its subprocess hanging until app quit.
+   * Fallback / test-override idle bound (ms) while a tool is awaiting human approval when
+   * `chat.stream.approval_idle_timeout_minutes` is unavailable or explicitly overridden via constructor.
    */
   readonly approvalIdleTimeoutMs: number
 }

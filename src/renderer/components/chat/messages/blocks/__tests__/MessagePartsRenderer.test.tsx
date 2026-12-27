@@ -4185,6 +4185,26 @@ describe('MessagePartsRenderer', () => {
       expect(removeMessageTranslation).toHaveBeenCalledWith('msg-translated')
     })
 
+    it('treats data-handoff as a hidden frame-level part without rendering an inline block', () => {
+      renderParts(
+        [
+          {
+            type: 'data-handoff',
+            data: {
+              mode: 'full',
+              fromAgent: { name: 'Agent A' },
+              toAgent: { id: 'agent-b', name: 'Agent B' }
+            }
+          },
+          { type: 'text', text: 'User prompt after switch' }
+        ] as unknown as CherryMessagePart[],
+        msg({ id: 'msg-user-handoff', role: 'user' })
+      )
+
+      expect(screen.getByText('User prompt after switch')).toBeInTheDocument()
+      expect(screen.queryByTestId('mock-error-block')).not.toBeInTheDocument()
+    })
+
     it('absorbs same-turn subagent_control into bottom subtasks while keeping failed and cross-turn fallbacks visible', () => {
       const openAgentToolFlow = vi.fn()
       const parts = [

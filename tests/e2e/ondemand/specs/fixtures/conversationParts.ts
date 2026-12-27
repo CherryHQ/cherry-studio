@@ -31,6 +31,14 @@ export function conversationParts(origin: string, attachment: string, forkSource
       data: { status: 'done', phase: 'in-loop', preTokens: 60_000, postTokens: 19_000, foldedCount: 18 }
     },
     'conversation-reset': { type: 'data-conversation-reset', data: {} },
+    handoff: {
+      type: 'data-handoff',
+      data: {
+        mode: 'full',
+        fromAgent: { id: 'fixture-planner', name: 'Planner' },
+        toAgent: { id: 'fixture-reviewer', name: 'Reviewer' }
+      }
+    },
     'agent-session-fork': { type: 'data-agent-session-fork', data: { sourceSessionId: forkSource } },
     'agent-task-event': {
       type: 'data-agent-task-event',

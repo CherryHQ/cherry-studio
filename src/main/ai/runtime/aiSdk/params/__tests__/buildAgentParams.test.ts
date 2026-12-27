@@ -10,7 +10,15 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
-import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
+import {
+  generateText,
+  InvalidToolInputError,
+  tool,
+  type ModelMessage,
+  type Tool,
+  type ToolSet,
+  type UIMessage
+} from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -36,6 +44,12 @@ import {
 } from '@shared/data/types/model'
 
 import { makeAssistant, makeModel, makeProvider } from '../../../../__tests__/fixtures'
+import { toModelMessages } from '../../../../messages/messageRules'
+import {
+  DEFAULT_UPSTREAM_BODY_LIMIT,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia
+} from '../../../../messages/outboundMediaBudget'
 import type * as ProviderConfigModule from '../../../../provider/config'
 import { createDashScopeProvider } from '../../../../provider/custom/dashscope/dashscopeProvider'
 
@@ -957,6 +971,160 @@ describe('buildAgentParams provider resolution', () => {
       expect(sent[0].tools).toContainEqual({ type: 'video_read', execution: 'server' })
     }
   )
+
+  it('drops dangling video_read history and unused video_read tool after outbound media budget pruning', async () => {
+    const sent: Array<{ input: Array<Record<string, unknown>>; tools?: Array<Record<string, unknown>> }> = []
+    let uploads = 0
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: {
+        providerId: 'openai',
+        providerSettings: {
+          apiKey: 'test-key',
+          baseURL: 'https://astra.test/v1',
+          fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+            if (String(url).endsWith('/files')) {
+              uploads++
+              return Response.json({ id: 'file-unexpected' })
+            }
+            sent.push(JSON.parse(String(init?.body)))
+            return Response.json({
+              id: 'resp_followup',
+              created_at: 0,
+              model: 'gpt-6.3-astra',
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  id: 'msg_followup',
+                  role: 'assistant',
+                  status: 'completed',
+                  content: [{ type: 'output_text', text: 'One-sentence summary.', annotations: [] }]
+                }
+              ],
+              usage: { input_tokens: 10, output_tokens: 5 }
+            })
+          }
+        }
+      },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+
+    const provider = makeProvider({ id: 'openai', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES })
+    const model = makeModel({
+      apiModelId: 'gpt-6.3-astra',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+      inputModalities: ['text', 'image', 'audio', 'video'],
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const messages = [
+      {
+        id: 'u1',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            mediaType: 'video/mp4',
+            filename: 'large.mp4',
+            url: `data:video/mp4;base64,${'A'.repeat(13 * 1024 * 1024)}`
+          },
+          { type: 'text', text: 'Summarize this video' }
+        ]
+      },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-video_read',
+            toolCallId: 'call_meta_1',
+            state: 'output-available',
+            providerExecuted: true,
+            input: { type: 'metadata', execution: 'server', fileId: 'file-old-video' },
+            output: {
+              type: 'metadata',
+              execution: 'server',
+              output: { durationSeconds: 5, width: 1280, height: 720, sourceFps: 30, hasAudio: true }
+            }
+          },
+          {
+            type: 'tool-video_read',
+            toolCallId: 'call_read_1',
+            state: 'output-available',
+            providerExecuted: true,
+            input: {
+              type: 'read',
+              execution: 'server',
+              fileId: 'file-old-video',
+              startSeconds: 0,
+              endSeconds: 5,
+              modalities: ['frames', 'audio'],
+              frames: { fps: 1 }
+            },
+            output: {
+              type: 'read',
+              execution: 'server',
+              output: { frames: [{ timestampSeconds: 1 }], audio: { startSeconds: 0 } }
+            }
+          },
+          { type: 'text', text: 'The video shows a test clip.' }
+        ]
+      },
+      {
+        id: 'u2',
+        role: 'user',
+        parts: [{ type: 'text', text: 'Summarize that video again in one sentence.' }]
+      }
+    ] as UIMessage[]
+
+    // Match AiService.ts:980 where buildAgentParams runs against the unpruned request messages.
+    const params = await buildAgentParams({
+      request: { conversation: CONVERSATION, messages },
+      signal: undefined,
+      provider,
+      model
+    })
+    const budgeted = pruneOutboundMedia(messages, outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT, model))
+    expect(budgeted.omittedCount).toBe(1)
+
+    const readFileTool = tool({
+      description: 'Read file',
+      inputSchema: z.object({ filename: z.string() })
+    })
+    const mergedTools: ToolSet = { ...params.tools, read_file: readFileTool }
+    const modelMessages = await toModelMessages(budgeted.messages, undefined, mergedTools)
+
+    const agent = await createAgent<AppProviderSettingsMap>({
+      providerId: params.sdkConfig.providerId,
+      providerSettings: params.sdkConfig.providerSettings,
+      modelId: params.sdkConfig.modelId,
+      plugins: params.plugins,
+      agentSettings: {
+        providerOptions: params.options.providerOptions,
+        tools: mergedTools,
+        maxRetries: 0
+      }
+    })
+    await agent.generate({ messages: modelMessages })
+
+    expect(uploads).toBe(0)
+    expect(sent).toHaveLength(1)
+    const forbiddenTypes = new Set([
+      'input_video_reference',
+      'video_read_call',
+      'video_read_call_output',
+      'video_metadata_call',
+      'video_metadata_call_output'
+    ])
+    for (const item of sent[0].input) {
+      expect(forbiddenTypes.has(String(item.type))).toBe(false)
+    }
+    const inputText = JSON.stringify(sent[0].input)
+    expect(inputText).toContain('media omitted from this request to fit budget')
+    expect(inputText).toContain('The video shows a test clip.')
+    expect(inputText).toContain('Summarize that video again in one sentence.')
+    expect(sent[0].tools?.some((t) => t.type === 'video_read')).toBe(false)
+    expect(sent[0].tools).toContainEqual(expect.objectContaining({ type: 'function', name: 'read_file' }))
+  })
 
   it('uses the resolved Vertex MaaS adapter, wire profile, and provider-options namespace', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({

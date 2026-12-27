@@ -92,7 +92,7 @@ import {
   shouldAbsorbSubagentControlInStream,
   type ToolRenderItem
 } from '../tools/toolResponse'
-import type { MessageListItem } from '../types'
+import type { MessageListItem, OpenAgentToolFlowInput } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
 import {
   EMPTY_LAYOUT,
@@ -432,7 +432,7 @@ interface RenderGroupedEntryOptions {
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
-  openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
 }
 
 const EMPTY_CITATION_PROJECTIONS: ReadonlyMap<CherryMessagePart, ResolvedCitationMarkers> = new Map()
@@ -1045,6 +1045,10 @@ function renderPart(
 
     case 'data-clear':
       // Context boundaries render at the message-frame level as a divider.
+      return null
+
+    case 'data-handoff':
+      // Context handoff dividers render at the message-frame level above the triggering user message.
       return null
 
     case 'data-scheduled-run-report':

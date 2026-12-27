@@ -558,20 +558,23 @@ describe('FeishuAdapter', () => {
     })
   })
 
-  it('emits normalized text, sender identity, and reply message id', async () => {
+  it.each(['Hello agent', '/compact:notes weekly', '/help.md'])('emits %s with sender and reply ID', async (text) => {
     const adapter = createAdapter()
     const onMessage = vi.fn()
+    const onCommand = vi.fn()
     adapter.on('message', onMessage)
+    adapter.on('command', onCommand)
     await adapter.connect()
 
-    await channelHandlers.message(incomingMessage())
+    await channelHandlers.message(incomingMessage({ content: text }))
 
+    expect(onCommand).not.toHaveBeenCalled()
     expect(onMessage).toHaveBeenCalledWith({
       chatId: 'oc_123',
       userId: 'ou_user1',
       userName: 'Alice',
       messageId: 'msg-in-1',
-      text: 'Hello agent'
+      text
     })
   })
 

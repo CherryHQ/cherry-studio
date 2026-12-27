@@ -69,15 +69,17 @@ import type {
 import {
   authStatusCache,
   getGitHubIdentityKey,
+  getGitHubPrResetGeneration,
   getLastGitHubIdentityKey,
   invalidatePrCaches,
   prDetailCache,
   prDetailCacheKey,
   prDiffCache,
-  prDiffCacheKey,
   prInboxCache,
   prInboxCacheKey,
+  prRevisionCacheKey,
   subscribeGitHubCacheCleared,
+  subscribeGitHubPrCacheReset,
   syncGitHubIdentity,
   useIntentPrefetch,
   useLoadGitHubListOnEntry
@@ -360,7 +362,9 @@ export function GitHubPrInboxPage() {
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
   const [copiedCheckout, setCopiedCheckout] = useState(false)
 
+  const accountGeneration = useRef(getGitHubPrResetGeneration())
   const resetPerAccountState = useCallback(() => {
+    accountGeneration.current = getGitHubPrResetGeneration()
     activeCacheKeyRef.current = ''
     latestBodyByKeyRef.current = {}
     pendingBodyByKeyRef.current = {}
@@ -377,6 +381,8 @@ export function GitHubPrInboxPage() {
     setReplyDrafts({})
   }, [])
 
+  useEffect(() => subscribeGitHubPrCacheReset(resetPerAccountState), [resetPerAccountState])
+
   useEffect(() => {
     return subscribeGitHubCacheCleared(() => {
       listLoadSeqRef.current += 1
@@ -389,9 +395,8 @@ export function GitHubPrInboxPage() {
       setLoadingMore(false)
       setLoadingDetailKey(null)
       setLoadingDiffKey(null)
-      resetPerAccountState()
     })
-  }, [resetPerAccountState])
+  }, [])
 
   useEffect(() => {
     setEditingTitle(false)
@@ -441,7 +446,9 @@ export function GitHubPrInboxPage() {
 
       const getCacheKey = (identityKey: string, query = getListQuery(identityKey)) =>
         prInboxCacheKey({ ...query, identityKey })
-      const cachedIdentity = revalidate ? getLastGitHubIdentityKey() : null
+      // Don't reuse a preview after a reset while the inbox was hidden.
+      const cachedIdentity =
+        revalidate && accountGeneration.current === getGitHubPrResetGeneration() ? getLastGitHubIdentityKey() : null
       if (revalidate && activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
         activeIdentityRef.current = null
         setAuth(null)
@@ -721,6 +728,7 @@ export function GitHubPrInboxPage() {
 
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
+      if (activeIdentityRef.current !== tab.identityKey) return
       const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
         const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
         const optimisticBody = latestBodyByKeyRef.current[tab.key]
@@ -732,7 +740,6 @@ export function GitHubPrInboxPage() {
       }
       const cached = force ? null : prDetailCache.get(tab.key)
       if (cached) {
-        if (activeIdentityRef.current !== tab.identityKey) return
         setDetailsByKey((prev) => (prev[tab.key] ? prev : mergePendingBody(prev, cached.value)))
         if (!cached.isStale) return
       }
@@ -786,7 +793,7 @@ export function GitHubPrInboxPage() {
           : pinnedHead
             ? `head:${pinnedHead}`
             : 'all'
-      const diffKey = prDiffCacheKey(tab.identityKey, tab.owner, tab.repo, tab.number, diffRevision)
+      const diffKey = prRevisionCacheKey(tab.identityKey, tab.owner, tab.repo, tab.number, diffRevision)
       const cached = force ? null : prDiffCache.get(diffKey)
       if (cached) {
         if (activeIdentityRef.current !== tab.identityKey) return
@@ -911,7 +918,7 @@ export function GitHubPrInboxPage() {
         ? `head:${activeHeadRefOid}`
         : 'all'
   const activeDiffKey = activeTab
-    ? prDiffCacheKey(activeTab.identityKey, activeTab.owner, activeTab.repo, activeTab.number, activeDiffRevision)
+    ? prRevisionCacheKey(activeTab.identityKey, activeTab.owner, activeTab.repo, activeTab.number, activeDiffRevision)
     : null
   const activeDiff = activeDiffKey ? (diffsByKey[activeDiffKey] ?? null) : null
 
@@ -1068,7 +1075,7 @@ export function GitHubPrInboxPage() {
     )
     if (ok && activeIdentityRef.current === targetTab.identityKey) {
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next
@@ -1094,7 +1101,7 @@ export function GitHubPrInboxPage() {
         .then(() => undefined)
     )
     if (ok && activeIdentityRef.current === targetTab.identityKey) {
-      setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
+      setReplyDrafts((prev) => (prev[threadId] === replyDrafts[threadId] ? { ...prev, [threadId]: '' } : prev))
     }
   }
 
@@ -1205,7 +1212,7 @@ export function GitHubPrInboxPage() {
     )
     if (ok && comment && activeIdentityRef.current === targetTab.identityKey) {
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next

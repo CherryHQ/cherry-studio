@@ -110,6 +110,7 @@ import {
   type DeliveryMessagePart,
   type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
+import type { AgentSessionEditReplacementScope } from '@shared/ai/agentSessionEdit'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
@@ -149,6 +150,9 @@ import {
   withAnsweredModel
 } from '@shared/data/types/message'
 import {
+  type ContextHandoffPartData,
+  ContextHandoffPartDataSchema,
+  createContextHandoffPart,
   createScheduledRunReportPart,
   readCherryMeta,
   SCHEDULED_RUN_REPORT_PART_TYPE,
@@ -1759,6 +1763,52 @@ export class AgentSessionMessageService {
     return row
   }
 
+  /** Persist a `data-handoff` part onto an existing user message without duplicating it. */
+  attachContextHandoffPartTx(
+    tx: DbOrTx,
+    sessionId: string,
+    messageId: string,
+    handoff: ContextHandoffPartData
+  ): boolean {
+    const parsed = ContextHandoffPartDataSchema.parse(handoff)
+    this.assertActiveSession(tx, sessionId)
+    const row = this.findExistingMessageRow(tx, sessionId, messageId, true)
+    if (!row) throw DataApiErrorFactory.notFound('Message', messageId)
+    if (row.role !== 'user') throw new Error('Context handoff attachment requires a user message')
+    if (row.data.parts.some((part) => part.type === 'data-handoff')) return false
+
+    const updatedAt = Date.now()
+    const body = MessagePartBody.fromParallel(row.data.parts, row.partIds, undefined, {
+      sessionId,
+      messageId
+    }).appendIfAbsent([[newMessagePartId(), { payload: createContextHandoffPart(parsed), pos: null }]])
+    tx.update(sessionMessagesTable)
+      .set({ updatedAt })
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .run()
+    replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, body, timestampMs: updatedAt })
+    agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+    return true
+  }
+
+  attachContextHandoffPart(sessionId: string, messageId: string, handoff: ContextHandoffPartData): boolean {
+    const attached = application
+      .get('DbService')
+      .withWriteTx((tx) => this.attachContextHandoffPartTx(tx, sessionId, messageId, handoff))
+    if (attached) {
+      agentSessionService.notifyReadModelChange([sessionId], 'projection')
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId },
+          entityIds: [messageId]
+        }
+      ])
+    }
+    return attached
+  }
+
   releaseInputBindingTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): boolean {
     const result = tx
       .update(sessionMessagesTable)
@@ -1876,12 +1926,56 @@ export class AgentSessionMessageService {
           anchor: prefixCheckpoints.checkpoints.get(previous.id) ?? snapshot.plan.resolution.boundary?.anchor
         }
       : snapshot.plan.resolution.boundary
+    // Compute the authoritative replacement scope inside the same tx as snapshot.version.
+    const excludedIds = new Set([messageId, ...snapshot.plan.prefixIds])
+    const replacedById = new Map<string, { id: string; role: string; status: string; parentId: string | null }>()
+    const descendants = tx
+      .select({
+        id: sessionMessagesTable.id,
+        role: sessionMessagesTable.role,
+        status: sessionMessagesTable.status,
+        parentId: sessionMessagesTable.parentId
+      })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, messageId))
+        )
+      )
+      .all()
+    for (const row of descendants) {
+      if (!excludedIds.has(row.id)) replacedById.set(row.id, row)
+    }
+    for (const row of snapshot.rows) {
+      if (!excludedIds.has(row.id) && !replacedById.has(row.id)) {
+        replacedById.set(row.id, {
+          id: row.id,
+          role: row.role,
+          status: row.status,
+          parentId: row.parentId
+        })
+      }
+    }
+    const replacedLater = [...replacedById.values()]
+    const only = replacedLater.length === 1 ? replacedLater[0] : undefined
+    const replacementScope: AgentSessionEditReplacementScope =
+      replacedLater.length === 0
+        ? { kind: 'none' }
+        : only &&
+            only.role === 'assistant' &&
+            only.status === 'error' &&
+            only.parentId === messageId &&
+            (!snapshot.user.replyId || only.id === snapshot.user.replyId)
+          ? { kind: 'failed_reply', messageId: only.id }
+          : { kind: 'other' }
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
       environment: snapshot.environment,
       user: snapshot.user,
       version: snapshot.version,
+      replacementScope,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
       prefix,
       checkpoints: prefixCheckpoints.checkpoints,
@@ -1937,7 +2031,20 @@ export class AgentSessionMessageService {
       eq(sessionMessagesTable.sessionId, sessionId),
       inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, plan.targetInputId))
     )
-    const rows = tx.select({ id: sessionMessagesTable.id }).from(sessionMessagesTable).where(replaced).all()
+    const rows = tx
+      .select({
+        id: sessionMessagesTable.id,
+        contextId: sessionMessagesTable.contextId,
+        inputContextId: sessionMessagesTable.inputContextId
+      })
+      .from(sessionMessagesTable)
+      .where(replaced)
+      .all()
+    const truncatedContextIds = new Set<string>()
+    for (const row of rows) {
+      if (row.contextId) truncatedContextIds.add(row.contextId)
+      if (row.inputContextId) truncatedContextIds.add(row.inputContextId)
+    }
     agentSessionContextService.removeRootMessagesTx(
       tx,
       sessionId,
@@ -1954,6 +2061,7 @@ export class AgentSessionMessageService {
       rows.map((row) => row.id)
     )
     if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
+    agentSessionContextService.markNativePrefixDivergedTx(tx, sessionId, [...truncatedContextIds])
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
 
@@ -4293,12 +4401,18 @@ export class AgentSessionMessageService {
     }
   }
 
-  getLastRuntimeResumeToken(sessionId: string, messageId?: string): string | null {
+  getLastRuntimeResumeToken(
+    sessionId: string,
+    messageId?: string,
+    runtimeKind?: AgentSessionContextRuntimeKind
+  ): string | null {
     const db = application.get('DbService').getDb()
     const head = messageId ?? getAgentSessionHead(db, sessionId)
     if (!head) return null
     const branchContext = agentSessionContextService.resolveBranchContextTx(db, sessionId, head).branchContext?.row
-    return branchContext && branchContext.status === 'active' ? branchContext.nativeThreadId : null
+    if (!branchContext || branchContext.status !== 'active') return null
+    if (runtimeKind && branchContext.runtimeKind !== runtimeKind) return null
+    return branchContext.nativeThreadId
   }
 
   /**

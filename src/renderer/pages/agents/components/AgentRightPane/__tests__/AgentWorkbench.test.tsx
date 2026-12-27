@@ -28,7 +28,7 @@ import type * as RendererIpc from '@renderer/ipc'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { isMac } from '@renderer/utils/platform'
-import { agentWorkbenchTabGroupsKey } from '@shared/data/cache/agentWorkbenchTabGroups'
+import { agentWorkbenchMaximizedKey, agentWorkbenchTabGroupsKey } from '@shared/data/cache/agentWorkbenchTabGroups'
 import type {
   AgentWorkbenchConfig,
   AgentWorkbenchHintsConfig,
@@ -405,6 +405,9 @@ function PanelStateProbe() {
       <output data-testid="probe-panel-id">{panel.activePanelId ?? ''}</output>
       <output data-testid="probe-maximized">{String(panel.presentationMaximized)}</output>
       <output data-testid="probe-maximized-group">{workbench?.dockState.maximizedGroup ?? 'none'}</output>
+      <output data-testid="probe-conversation-selected">
+        {String(Boolean(workbench?.dockState.conversationSelected))}
+      </output>
       <output data-testid="probe-right-keys">{workbench?.dockState.orderByGroup.right.join(',') ?? ''}</output>
       <output data-testid="probe-bottom-keys">{workbench?.dockState.orderByGroup.bottom.join(',') ?? ''}</output>
       <output data-testid="probe-right-active">{workbench?.dockState.activeKeyByGroup.right ?? ''}</output>
@@ -2442,5 +2445,151 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     })
     expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
     expect(screen.getByTestId('right-session-list')).toBeVisible()
+  })
+
+  it('remembers per-session maximized group and conversation selection in memory cache across session switches', async () => {
+    const user = userEvent.setup()
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="test-open-changes-right"
+            onClick={() => workbench?.openTool('changes', { group: 'right' })}
+          />
+          <button
+            type="button"
+            data-testid="test-open-changes-bottom"
+            onClick={() => workbench?.openTool('changes', { group: 'bottom' })}
+          />
+          <button
+            type="button"
+            data-testid="test-maximize-bottom"
+            onClick={() => workbench?.toggleGroupMaximized('bottom')}
+          />
+        </>
+      )
+    }
+
+    const { rerender } = render(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+
+    // Session A: open changes in right group, maximize it, and pin Conversation tab
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    await user.click(screen.getByRole('button', { name: enUs['common.maximize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+
+    await user.click(screen.getByRole('button', { name: enUs['agent.session.group.conversation'] }))
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('true')
+    expect(cacheService.get(agentWorkbenchMaximizedKey('session-mem-a'))).toEqual({
+      maximizedGroup: 'right',
+      conversationSelected: true
+    })
+
+    // Switch to Session B: starts unmaximized, then maximize its bottom group
+    rerender(<TestWorkbenchHarness sessionId="session-mem-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('false')
+
+    await user.click(screen.getByTestId('test-open-changes-bottom'))
+    await user.click(screen.getByTestId('test-maximize-bottom'))
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('bottom')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(cacheService.get(agentWorkbenchMaximizedKey('session-mem-b'))).toEqual({
+      maximizedGroup: 'bottom',
+      conversationSelected: false
+    })
+
+    // Switch back to Session A: restores right maximization and selected Conversation tab
+    rerender(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('true')
+
+    // Switch back to Session B: restores bottom maximization without disturbing right panel
+    rerender(<TestWorkbenchHarness sessionId="session-mem-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('bottom')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('false')
+
+    // Switch back to Session A and minimize: remembers minimized state on subsequent switches
+    rerender(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+    await user.click(screen.getByRole('button', { name: enUs['common.minimize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('false')
+    expect(cacheService.get(agentWorkbenchMaximizedKey('session-mem-a'))).toBeNull()
+
+    rerender(<TestWorkbenchHarness sessionId="session-mem-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('bottom')
+
+    rerender(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+  })
+
+  it('keeps right-pane maximization intact when switching directly between two maximized right sessions', async () => {
+    const user = userEvent.setup()
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <button
+          type="button"
+          data-testid="test-open-changes-right"
+          onClick={() => workbench?.openTool('changes', { group: 'right' })}
+        />
+      )
+    }
+
+    const { rerender } = render(<TestWorkbenchHarness sessionId="session-both-a" extraChildren={<Actions />} />)
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    await user.click(screen.getByRole('button', { name: enUs['common.maximize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    rerender(<TestWorkbenchHarness sessionId="session-both-b" extraChildren={<Actions />} />)
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    await user.click(screen.getByRole('button', { name: enUs['common.maximize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    // Switch directly between two right-maximized sessions with distinct session-scoped instanceKeys
+    rerender(<TestWorkbenchHarness sessionId="session-both-a" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+
+    rerender(<TestWorkbenchHarness sessionId="session-both-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+  })
+
+  it('restores cached maximized state once a deferred restored tab becomes available', async () => {
+    cacheService.setShared(agentWorkbenchTabGroupsKey('session-async-max'), {
+      rightKeys: ['files'],
+      bottomKeys: [],
+      rightActiveKey: 'files',
+      bottomActiveKey: null,
+      rightOpen: true,
+      bottomOpen: false
+    })
+    cacheService.set(agentWorkbenchMaximizedKey('session-async-max'), {
+      maximizedGroup: 'right',
+      conversationSelected: true
+    })
+
+    const { rerender } = render(<TestWorkbenchHarness sessionId="session-async-max" workspacePath={null} />)
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+
+    rerender(<TestWorkbenchHarness sessionId="session-async-max" workspacePath="/tmp/workbench-ws" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+      expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+      expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+      expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('true')
+    })
   })
 })
