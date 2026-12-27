@@ -14,6 +14,7 @@ export const WriteToolSchema = z.object({
 
 // Tool definition with detailed description
 export const writeToolDefinition = {
+  title: 'Write file',
   description: `Write a workspace file, overwriting it. Read the existing file first and prefer edit for small changes.`,
   inputSchema: WriteToolSchema
 }

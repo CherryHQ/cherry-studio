@@ -21,7 +21,7 @@ const FILE_PROCESSING_FEATURE_SECTIONS: readonly {
 }[] = [
   {
     feature: 'image_to_text',
-    processors: ['system', 'paddleocr', 'local-paddleocr', 'tesseract', 'mistral', 'ovocr']
+    processors: ['system', 'paddleocr', 'local-paddleocr', 'tesseract', 'mistral', 'minicpm', 'ovocr']
   },
   {
     feature: 'document_to_markdown',
@@ -75,6 +75,11 @@ const PROCESSOR_DISPLAY_META: Record<FileProcessorId, ProcessorDisplayMeta> = {
     nameKey: 'settings.tool.file_processing.processors.doc2x.name',
     descriptionKey: 'settings.tool.file_processing.processors.doc2x.description',
     apiKeyWebsite: 'https://open.noedgeai.com/apiKeys'
+  },
+  minicpm: {
+    nameKey: 'settings.tool.file_processing.processors.minicpm.name',
+    descriptionKey: 'settings.tool.file_processing.processors.minicpm.description',
+    apiKeyWebsite: null
   },
   mistral: {
     nameKey: 'settings.tool.file_processing.processors.mistral.name',

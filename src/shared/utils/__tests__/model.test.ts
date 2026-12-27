@@ -3,8 +3,15 @@ import { describe, expect, it } from 'vitest'
 import { CHERRYAI_DEFAULT_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import {
+  getLowerBaseModelName,
   getRawModelId,
   isAudioModel,
+  isClaude4SeriesModel,
+  isClaude45ReasoningModel,
+  isClaude46SeriesModel,
+  isClaude47SeriesModel,
+  isClaudeFixedSamplingModel,
+  isDeepSeekModel,
   isEmbeddingModel,
   isFunctionCallingModel,
   isGatewayRoutableModel,
@@ -13,11 +20,13 @@ import {
   isReasoningModel,
   isRerankModel,
   isSpeechToTextModel,
+  isTemperatureTopPMutuallyExclusiveModel,
   isTextToSpeechModel,
   isVideoModel,
   isVisionModel,
   supportsDynamicallyLoadedTools
 } from '@shared/utils/model'
+import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const createModel = (capabilities: Model['capabilities'] = []): Model => ({
   id: 'openai::gpt-4o',
@@ -37,6 +46,27 @@ describe('shared model capability helpers', () => {
     ['custom-wire-id', 'custom-wire-id']
   ])('resolves a usable wire model id for apiModelId %j', (apiModelId, expected) => {
     expect(getRawModelId({ ...createModel(), apiModelId })).toBe(expected)
+  })
+
+  it('limits Decisions exclusions to known IDs on OpenRouter and its instances', () => {
+    for (const provider of [
+      { id: 'openrouter', presetProviderId: null },
+      { id: 'renamed', presetProviderId: 'openrouter' }
+    ]) {
+      expect(isSupportedOpenRouterChatModel(provider, 'TypeSafe/JEV-1.13')).toBe(false)
+      expect(isSupportedOpenRouterChatModel(provider, '~typesafe/jev-latest')).toBe(false)
+      expect(isSupportedOpenRouterChatModel(provider, 'typesafe/jev-router')).toBe(true)
+    }
+    expect(isSupportedOpenRouterChatModel({ id: 'compatible' }, 'typesafe/jev-1.13')).toBe(true)
+  })
+
+  it('excludes an explicit chat veto from chat and gateway routing', () => {
+    const chat = createModel()
+    const legacy = { ...chat, supportsChat: false }
+    expect(isNonChatModel(chat)).toBe(false)
+    expect(isGatewayRoutableModel(chat)).toBe(true)
+    expect(isNonChatModel(legacy)).toBe(true)
+    expect(isGatewayRoutableModel(legacy)).toBe(false)
   })
 
   it('reads capability state from v2 Model.capabilities', () => {
@@ -180,5 +210,121 @@ describe('shared model capability helpers', () => {
     ])('classifies %s as %s', (modelId, expected) => {
       expect(supportsDynamicallyLoadedTools(modelId)).toBe(expected)
     })
+  })
+})
+
+describe('isClaudeFixedSamplingModel', () => {
+  const classify = (apiModelId: string) =>
+    isClaudeFixedSamplingModel({ ...createModel(), apiModelId, name: apiModelId })
+
+  it.each([
+    ['claude-opus-4-8', true],
+    ['claude-opus-4-8[1m]', true],
+    ['claude-sonnet-5', true],
+    ['claude-sonnet-5[1m]', true],
+    ['claude-haiku-5-1', true],
+    ['claude-haiku-5-1[1m]', true],
+    ['  CLAUDE-OPUS-4-8 [1M]  ', true],
+    ['claude-opus-4-7-20260101[1m]', true],
+    ['anthropic/claude-haiku-5-1 [1m]', true],
+    ['claude-fable-latest[1m]  ', true],
+    ['claude-sonnet-4-5[1m]', false],
+    ['claude-opus-4-1[1m]', false],
+    ['CLAUDE-SONNET-4-5 [1M]', false],
+    ['gpt-4o[1m]', false],
+    ['claude-sonnet-4-5', false],
+    ['claude-3-5-sonnet', false],
+    ['gpt-4o', false]
+  ])('classifies %s as %s', (apiModelId, expected) => {
+    expect(classify(apiModelId)).toBe(expected)
+  })
+})
+
+describe('Claude series predicates with [1m] context marker', () => {
+  const modelWithId = (apiModelId: string): Model => ({ ...createModel(), apiModelId, name: apiModelId })
+
+  it.each([
+    ['claude-sonnet-4[1m]', true],
+    ['claude-sonnet-4-5 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude4SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude4SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-sonnet-4-5[1m]', true],
+    ['anthropic/claude-opus-4-5 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])(
+    'isClaude45ReasoningModel and isTemperatureTopPMutuallyExclusiveModel classify %s as %s',
+    (apiModelId, expected) => {
+      const model = modelWithId(apiModelId)
+      expect(isClaude45ReasoningModel(model)).toBe(expected)
+      expect(isTemperatureTopPMutuallyExclusiveModel(model)).toBe(expected)
+    }
+  )
+
+  it.each([
+    ['global.anthropic.claude-sonnet-4-5-20250929-v1:0', true],
+    ['global.anthropic.claude-haiku-4-5-20251001-v1:0', true],
+    ['claude-opus-4-5@20251101', true],
+    ['claude-sonnet-4-6', false]
+  ])('isTemperatureTopPMutuallyExclusiveModel classifies Bedrock/Vertex id %s as %s', (apiModelId, expected) => {
+    expect(isTemperatureTopPMutuallyExclusiveModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-sonnet-4-6[1m]', true],
+    ['claude-opus-4-6 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude46SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude46SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-opus-4-7[1m]', true],
+    ['claude-opus-4-7 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude47SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude47SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+})
+
+describe('isDeepSeekModel', () => {
+  it('detects cloned DeepSeek providers via presetProviderId even with custom model ids', () => {
+    const customModel: Model = {
+      ...createModel(),
+      id: 'cloned-ds::my-custom-alias',
+      providerId: 'cloned-ds',
+      apiModelId: 'my-custom-alias',
+      name: 'My Alias'
+    }
+    expect(isDeepSeekModel(customModel)).toBe(false)
+    expect(isDeepSeekModel(customModel, { id: 'cloned-ds', presetProviderId: 'deepseek' })).toBe(true)
+  })
+
+  it.each([
+    ['deepseek-flash', true],
+    ['deepseek-v4-pro', true],
+    ['deepseek/deepseek-r1', true],
+    ['minimax-deepseek-flash', true],
+    ['aws.deepseek-r1', true],
+    ['free_deepseek_v4', true],
+    ['mydeepseekmodel', false],
+    ['claude-sonnet-4-6', false],
+    ['gpt-5.4', false]
+  ])('classifies wire id %s as %s', (apiModelId, expected) => {
+    const model: Model = { ...createModel(), id: `custom::${apiModelId}`, providerId: 'custom', apiModelId, name: 'M' }
+    expect(isDeepSeekModel(model)).toBe(expected)
+  })
+})
+
+describe('getLowerBaseModelName', () => {
+  it.each([
+    ['openrouter/deepseek:free:beta:free', 'deepseek:free:beta'],
+    ['agent/gpt-4(free):preview(free)', 'gpt-4(free):preview'],
+    ['local/kimi:cloud:archive:cloud', 'kimi:cloud:archive']
+  ])('removes only the trailing listing suffix from %s', (id, expected) => {
+    expect(getLowerBaseModelName(id)).toBe(expected)
   })
 })

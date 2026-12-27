@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-10-27-agent-runtime-claude-code.md
+2026-10-27-agent-runtime-claude-code.md: 485239f853075f8c80e8c7736993bfe5a0f5a834
+2026-10-27-agent-runtime-claude-code.zh.md: 5653274655d504aedbd5e9af54a7a0cf9e31841c

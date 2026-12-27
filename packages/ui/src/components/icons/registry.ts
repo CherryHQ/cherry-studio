@@ -14,12 +14,15 @@ import type { IconMeta } from './types'
  * Order matters: more specific patterns must come before general ones.
  */
 const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
-  [/gpt-6[.-]1-sol/i, 'gpt-6-1-sol'],
-  [/gpt-6[.-]1-terra/i, 'gpt-6-1-terra'],
-  [/gpt-6-astra/i, 'gpt-6-astra'],
-  [/gpt-6-sol/i, 'gpt-6-sol'],
-  [/gpt-6-luna/i, 'gpt-6-luna'],
-  [/gpt-6-cyber/i, 'gpt-6-cyber'],
+  [/(?:^|[-_/: .])gpt-6[.-]3-astra(?:[-_/: .]|$)/i, 'gpt-6-3-astra'],
+  [/(?:^|[-_/: .])gpt-6[.-]2-astra(?:[-_/: .]|$)/i, 'gpt-6-2-astra'],
+  [/(?:^|[-_/: .])gpt-6[.-]2-sol(?:[-_/: .]|$)/i, 'gpt-6-2-sol'],
+  [/(?:^|[-_/: .])gpt-6[.-]1-sol(?:[-_/: .]|$)/i, 'gpt-6-1-sol'],
+  [/(?:^|[-_/: .])gpt-6[.-]1-terra(?:[-_/: .]|$)/i, 'gpt-6-1-terra'],
+  [/(?:^|[-_/: .])gpt-6-astra(?:[-_/: .]|$)/i, 'gpt-6-astra'],
+  [/(?:^|[-_/: .])gpt-6-sol(?:[-_/: .]|$)/i, 'gpt-6-sol'],
+  [/(?:^|[-_/: .])gpt-6-luna(?:[-_/: .]|$)/i, 'gpt-6-luna'],
+  [/(?:^|[-_/: .])gpt-6-cyber(?:[-_/: .]|$)/i, 'gpt-6-cyber'],
   [/gpt-5[.-]6-cyber/i, 'gpt-5-6-cyber'],
   [/gpt-rosalind-research/i, 'gpt-rosalind-research'],
   [/gpt-daybreak-red/i, 'gpt-daybreak-red-latest'],
@@ -121,19 +124,27 @@ const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   // Widely used model families with dedicated model marks
   [/deepseek/i, 'deepseek'],
   [/nous-|hermes|deephermes/i, 'nousresearch'],
+  [/(?:^|[-_/ ])inkling(?:[-_ .:]|$)/i, 'inkling'],
+  [/(?:^|[-_/ ])muse(?:[- ]?spark|[- ]image)(?:[-_ .:]|$)/i, 'meta'],
   [/llama|meta-/i, 'meta'],
+  [/(?:^|[-_/ ])mai[- ][a-z]/i, 'mai'],
   [/mistral|pixtral|codestral|ministral|voxtral|devstral|mixtral|magistral/i, 'mistral'],
+  [/minicpm/i, 'minicpm'],
   [/minimax|abab/i, 'minimax'],
   [/jamba|j2-/i, 'ai21'],
   [/aya/i, 'aya'],
   [/command-r|command-a|c4ai-|cohere|north-/i, 'cohere'],
   [/nemotron|nvidia/i, 'nvidia'],
   [/voyage/i, 'voyage'],
-  [/solar/i, 'upstage'],
+  [/(?:^|\/)solar/i, 'upstage'],
   [/bge/i, 'baai'],
   [/cogito/i, 'deepcogito'],
   [/mercury/i, 'inception'],
   [/relace/i, 'relace'],
+  [/(?:^|\/)flint(?:[-_ .:]|$)/i, 'recursive'],
+  [/(?:^|\/)beam(?:[-_ .:]|$)/i, 'reflection'],
+  [/(?:^|\/)(?:fugu|(?:sakana[- ])?namazu)(?:[-_ .:]|$)/i, 'sakana'],
+  [/(?:^|\/)(?:scaledown[-/]|(?:extract|summarize)-1(?:[-_ .:]|$))/i, 'scaledown'],
   [/jina/i, 'jina'],
   [/(?:^|[-_/])(?:pplx|sonar)(?:[-_/]|$)/i, 'perplexity'],
   [/(?:^|[-_/])flux(?:[-_.\d]|$)/i, 'flux'],
@@ -228,7 +239,7 @@ const MODEL_TO_PROVIDER_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   // Hugging Face
   [/huggingface/i, 'huggingface'],
   // Liquid
-  [/lfm-/i, 'liquid'],
+  [/lfm[\d.]*-/i, 'liquid'],
   // AI21
   [/jamba|j2-/i, 'ai21'],
   // Upstage
@@ -325,7 +336,9 @@ const PROVIDER_ID_ALIASES: Record<string, string> = {
   zai: 'z-ai',
   'minimax-global': 'minimax',
   'moonshot-global': 'moonshot',
-  cherryai: 'cherryin'
+  cherryai: 'cherryin',
+  // Cherry Cloud subscription models without their own artwork show the official Cherry mark.
+  'cherryai-subscription': 'cherry'
 }
 
 /**

@@ -9,7 +9,9 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
+import { resolveAgentSessionStatusBucket } from '@renderer/utils/chat/sessionListHelpers'
+import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { TopicStatusSnapshotEntry, TopicStreamStatus } from '@shared/ai/transport'
 
 import { useAgentSessionStreamStatuses } from '../useAgentSessionStreamStatuses'
@@ -49,6 +51,35 @@ afterEach(() => {
 })
 
 describe('useAgentSessionStreamStatuses', () => {
+  it('tracks child activity after the reply ends and returns to idle with only a background shell', () => {
+    const key = AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(SESSION_ID)
+    const child = { id: 'child', type: 'subagent', description: 'Review' }
+    const shell = { id: 'server', type: 'local_bash', description: 'pnpm dev' }
+    const { result, unmount } = renderHook(() => useAgentSessionStreamStatuses([SESSION_ID]))
+    const bucket = () => resolveAgentSessionStatusBucket({ completedAt: null }, result.current.get(SESSION_ID))
+    try {
+      act(() => cacheService.setShared(key, [child]))
+      expect(bucket()).toBe('active')
+      act(() => cacheService.setShared(KEY, makeEntry('done', 1)))
+      expect(bucket()).toBe('active')
+      act(() => cacheService.setShared(key, [shell, { ...child, type: 'local_agent' }]))
+      expect(bucket()).toBe('active')
+      act(() => cacheService.setShared(key, [child, { ...child, id: 'other', requiresAction: true }]))
+      expect(bucket()).toBe('needs-you')
+      act(() => cacheService.setShared(key, [shell]))
+      expect(bucket()).toBe('idle')
+      act(() => cacheService.setShared(key, [{ ...child, type: 'local_workflow' }]))
+      expect(bucket()).toBe('active')
+      act(() => {
+        cacheService.deleteShared(key)
+      })
+      expect(bucket()).toBe('idle')
+    } finally {
+      unmount()
+      cacheService.deleteShared(key)
+    }
+  })
+
   it('classifies a published status into the session map', () => {
     const { result } = renderHook(() => useAgentSessionStreamStatuses([SESSION_ID]))
 
@@ -56,7 +87,26 @@ describe('useAgentSessionStreamStatuses', () => {
       cacheService.setShared(KEY, makeEntry('streaming', 1))
     })
 
-    expect(result.current.get(SESSION_ID)).toEqual({ isPending: true, status: 'streaming' })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
+      status: 'streaming'
+    })
+  })
+
+  it('follows a recovered run on its original topic and switches back for the next admission', () => {
+    const route = `agent.session.stream_topic.${SESSION_ID}` as const
+    const topic = `agent-session:${SESSION_ID}/context/recovered`
+    const { result } = renderHook(() => useAgentSessionStreamStatuses([SESSION_ID]))
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('done', 1))
+      cacheService.setShared(`topic.stream.statuses.${topic}`, makeEntry('streaming', 0))
+      cacheService.setShared(route, topic)
+    })
+    expect(result.current.get(SESSION_ID)?.isPending).toBe(true)
+    act(() => cacheService.setShared(route, null))
+    expect(result.current.get(SESSION_ID)?.status).toBe('done')
   })
 
   it('comparator unequal branch: derived state change re-renders with the new map', () => {
@@ -71,6 +121,61 @@ describe('useAgentSessionStreamStatuses', () => {
       cacheService.setShared(KEY, makeEntry('done', 3))
     })
 
-    expect(result.current.get(SESSION_ID)).toEqual({ isPending: false, status: 'done' })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: false,
+      isStreaming: false,
+      isAwaitingApproval: false,
+      status: 'done'
+    })
+  })
+
+  it('tracks isAwaitingApproval for both terminal awaiting-approval status and mid-stream anchors', () => {
+    const { result } = renderHook(() => useAgentSessionStreamStatuses([SESSION_ID]))
+
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('awaiting-approval', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: false,
+      isAwaitingApproval: true,
+      status: 'awaiting-approval'
+    })
+
+    // Keep raw status fixed at 'streaming' so only isAwaitingApproval changes trigger updates.
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('streaming', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
+      status: 'streaming'
+    })
+
+    act(() => {
+      cacheService.setShared(KEY, {
+        status: 'streaming',
+        activeExecutions: [],
+        awaitingApprovalAnchors: [{ anchorMessageId: 'msg-1' } as never],
+        lastCompletedAt: 1
+      })
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: true,
+      status: 'streaming'
+    })
+
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('streaming', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
+      status: 'streaming'
+    })
   })
 })

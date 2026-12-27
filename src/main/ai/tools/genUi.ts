@@ -1,0 +1,41 @@
+/**
+ * The `render_ui` tool shared by Assistant topics and the `cherry-tools` MCP server. The renderer
+ * draws the UI from the streamed tool input, so execution only reports structural issues.
+ */
+
+import { collectGenUiIssues, formatGenUiIssue, GEN_UI_TOOL_NAME, type GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import { GEN_UI_ISSUES_HEADER } from '@shared/ai/genUi'
+
+export { GEN_UI_TOOL_NAME }
+
+export const GEN_UI_TOOL_TITLE = 'Render interactive UI'
+export const GEN_UI_TOOL_DESCRIPTION =
+  "Render UI inline in your reply, built from Cherry Studio's design-system components. Use it whenever layout, " +
+  'visual hierarchy or something to click would make the content easier to take in, compare or act on than ' +
+  'Markdown would, even if Markdown could also show it: figures (metrics, charts, progress), status overviews, ' +
+  'comparisons and recommendations, plans and itineraries, items that each have a picture and details, and fields ' +
+  'with Buttons. A plain table or list on its own reads much the same in Markdown, so prefer Markdown for it unless ' +
+  'you judge that UI, such as a Card around it, presents it better. Styling is limited to the tokens the props ' +
+  'offer; there is no way to set colors or CSS. Fields and Buttons form a lightweight form: ' +
+  "clicking a Button sends its message as the user's next message, with each {name} replaced by that field's " +
+  "value. The click may come several turns later, so write the message in the user's voice and make it clear on " +
+  "its own. After the call, do not repeat the UI's contents in text, and if the UI has Buttons, end your turn."
+
+/** Why a subagent's call is denied: its parent agent reads only the subagent's final text, never a drawn UI. */
+export const GEN_UI_SUBAGENT_DENIAL =
+  'Subagents cannot draw inline UI: the agent you work for sees only your final text. Answer in text.'
+
+/** What the model reads after a call that rendered. */
+export const GEN_UI_RENDERED_NOTE =
+  'The UI is now visible to the user. Do not repeat its contents in text. If it has Buttons, end your turn: a ' +
+  'click arrives as a message from the user, now or later in the conversation.'
+
+/**
+ * The tool error for a structurally invalid UI, or undefined when it renders as written.
+ * @param options.localImages Whether the conversation can show image files, which only Agent sessions do.
+ */
+export function describeGenUiIssues(input: GenUiInput, options: { localImages: boolean }): string | undefined {
+  const issues = collectGenUiIssues(input, options)
+  if (issues.length === 0) return undefined
+  return [GEN_UI_ISSUES_HEADER, ...issues.map((issue) => `- ${formatGenUiIssue(issue)}`)].join('\n')
+}

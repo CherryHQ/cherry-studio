@@ -22,7 +22,8 @@ const logger = loggerService.withContext('DataReset')
 const MAX_WIPE_ATTEMPTS = 2
 
 /**
- * Exact profile entries removed by a reset. Unlisted entries survive.
+ * Exact profile entries removed by a reset. Unlisted entries survive, except the
+ * timestamped `restore-staging.corrupt-<epoch>` quarantines matched by `shouldWipe`.
  * The marker is removed separately after a durable completion record is written.
  */
 export const USER_DATA_WIPE = [
@@ -430,8 +431,10 @@ function showPrebootNotice(title: string, message: string): void {
   }
 }
 
-function shouldWipe(entry: string): boolean {
-  return USER_DATA_WIPE.includes(entry)
+export function shouldWipe(entry: string): boolean {
+  // Corrupt-journal quarantines of the restore staging root (restorePromotion). The anchored
+  // digits keep user-named lookalikes out, like the exact names of the list.
+  return USER_DATA_WIPE.includes(entry) || /^restore-staging\.corrupt-\d+$/.test(entry)
 }
 
 /**

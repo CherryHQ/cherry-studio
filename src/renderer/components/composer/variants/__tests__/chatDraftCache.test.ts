@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 
@@ -6,16 +7,12 @@ import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
+  isSameChatDraftCache,
   readChatDraftCache,
+  readChatDraftPresence,
+  registerChatDraftPresence,
   writeChatDraftCache
 } from '../chat/chatDraftCache'
-
-vi.mock('@data/CacheService', () => ({
-  cacheService: {
-    get: vi.fn(),
-    set: vi.fn()
-  }
-}))
 
 const fileToken: ComposerSerializedToken = {
   id: 'file:source-1',
@@ -47,12 +44,10 @@ const file = { fileTokenSourceId: 'source-1', name: 'doc.pdf', path: '/tmp/doc.p
 
 describe('chatDraftCache', () => {
   beforeEach(() => {
-    vi.mocked(cacheService.get).mockReset()
-    vi.mocked(cacheService.set).mockReset()
+    MockCacheUtils.resetMocks()
   })
 
   it('reads an empty draft from a missing topic cache entry', () => {
-    vi.mocked(cacheService.get).mockReturnValue(undefined)
     expect(readChatDraftCache('topic-a')).toEqual({
       text: '',
       tokens: [],
@@ -64,14 +59,14 @@ describe('chatDraftCache', () => {
   })
 
   it('degrades malformed fields independently', () => {
-    vi.mocked(cacheService.get).mockReturnValue({
+    cacheService.set('chat.composer_draft.topic-a', {
       text: 42,
       tokens: 'invalid',
       files: [file],
       knowledgeBaseIds: ['base-1', 42],
       mentionedModelIds: ['provider::model-a', 'invalid'],
       modelMultiSelectMode: 'invalid'
-    })
+    } as unknown as ChatComposerDraftCache)
 
     expect(readChatDraftCache('topic-a')).toEqual({
       text: '',
@@ -95,10 +90,41 @@ describe('chatDraftCache', () => {
 
     writeChatDraftCache('topic-a', draft)
 
-    expect(cacheService.set).toHaveBeenCalledWith('chat.composer_draft.topic-a', draft, expect.any(Number))
-    const written = vi.mocked(cacheService.set).mock.calls[0][1]
-    vi.mocked(cacheService.get).mockReturnValue(written)
     expect(readChatDraftCache('topic-a')).toEqual(draft)
+  })
+
+  it('keeps concurrent mounted composers independent and falls back to cache after unregistering', () => {
+    const releaseEmpty = registerChatDraftPresence('topic-a', () => false)
+    const releaseDraft = registerChatDraftPresence('topic-a', () => true)
+    const releaseOther = registerChatDraftPresence('topic-b', () => true)
+    try {
+      expect(readChatDraftPresence('topic-a')).toBe(true)
+      releaseDraft()
+      expect(readChatDraftPresence('topic-a')).toBe(false)
+      expect(readChatDraftPresence('topic-b')).toBe(true)
+      writeChatDraftCache('topic-a', { ...readChatDraftCache('topic-a'), text: 'Cached draft' })
+      expect(readChatDraftPresence('topic-a')).toBe(false)
+      releaseEmpty()
+      expect(readChatDraftPresence('topic-a')).toBe(true)
+    } finally {
+      releaseEmpty()
+      releaseDraft()
+      releaseOther()
+    }
+    expect(readChatDraftPresence('topic-b')).toBe(false)
+  })
+
+  it('keeps a remounted composer registered when an earlier cleanup runs again', () => {
+    const releasePrevious = registerChatDraftPresence('topic-a', () => false)
+    releasePrevious()
+    const releaseCurrent = registerChatDraftPresence('topic-a', () => true)
+    try {
+      releasePrevious()
+      expect(readChatDraftPresence('topic-a')).toBe(true)
+    } finally {
+      releaseCurrent()
+    }
+    expect(readChatDraftPresence('topic-a')).toBe(false)
   })
 
   it('detects editor tools and explicit model selection as draft content', () => {
@@ -117,5 +143,31 @@ describe('chatDraftCache', () => {
     expect(hasChatDraftContent({ ...emptyDraft, knowledgeBaseIds: ['base-1'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, mentionedModelIds: ['provider::model-a'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, modelMultiSelectMode: true })).toBe(false)
+  })
+
+  it('compares draft cache snapshots by value across all fields', () => {
+    const base: ChatComposerDraftCache = {
+      text: 'Tuesday draft',
+      tokens: [fileToken],
+      files: [file],
+      knowledgeBaseIds: ['base-1'],
+      mentionedModelIds: ['provider::model-a'],
+      modelMultiSelectMode: false
+    }
+
+    expect(
+      isSameChatDraftCache(base, {
+        ...base,
+        tokens: [{ ...fileToken }],
+        files: [{ ...file }],
+        knowledgeBaseIds: ['base-1'],
+        mentionedModelIds: ['provider::model-a']
+      })
+    ).toBe(true)
+    expect(isSameChatDraftCache(base, { ...base, text: 'Friday draft' })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, tokens: [{ ...fileToken, textOffset: 5 }] })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, files: [{ ...file, fileTokenSourceId: 'source-2' }] })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, modelMultiSelectMode: true })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, knowledgeBaseIds: [] })).toBe(false)
   })
 })

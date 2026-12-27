@@ -111,6 +111,7 @@ function renderSidebar(onLocateNoteLine = vi.fn()) {
       onUploadFiles={vi.fn()}
       onLocateNoteLine={onLocateNoteLine}
       notesTree={[]}
+      searchTree={[]}
       sortType="sort_a2z"
     />
   )

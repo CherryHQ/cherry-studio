@@ -21,9 +21,10 @@ import { jobService } from '@data/services/JobService'
 import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-import type { FileProcessingTask } from '@shared/data/types/fileProcessing'
+import { type FileProcessingTask, FileProcessingTaskSchema } from '@shared/data/types/fileProcessing'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
+import { LocalOcrModelNotDownloadedError } from '../errors'
 import type { FileProcessingExecutionContext } from '../processors/types'
 
 vi.mock('@application', async () => {
@@ -182,6 +183,21 @@ describe('FileProcessingService tasks', () => {
 
     expect(await done).toMatchObject({ id: task.id, status: 'failed', error: 'engine crashed' })
     expect(events.at(-1)).toMatchObject({ status: 'failed', error: 'engine crashed' })
+  })
+
+  it('preserves the OCR code in completion, task updates and the persisted snapshot', async () => {
+    const { task, done } = await startOcr()
+    const error = new LocalOcrModelNotDownloadedError('Missing OCR model')
+    ;(await conversionStarted(1)).fail(error)
+    const expected = { status: 'failed', error: error.message, errorCode: error.code }
+    expect(FileProcessingTaskSchema.parse(await done)).toMatchObject(expected)
+    expect(events.at(-1)).toMatchObject(expected)
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 10 * 60_000 })
+    try {
+      expect(await service.getTask(task.id)).toMatchObject(expected)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reads a settled task from its job once the cache entry expires', async () => {

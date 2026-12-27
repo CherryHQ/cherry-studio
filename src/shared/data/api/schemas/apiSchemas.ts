@@ -27,6 +27,7 @@ import type { AgentWorkspaceSchemas } from './agentWorkspaces'
 import type { AiUsageRecordSchemas } from './aiUsageRecords'
 import type { ApiGatewayPairedDeviceSchemas } from './apiGatewayPairedDevices'
 import type { ArchiveSchemas } from './archives'
+import type { ArtifactSchemas } from './artifacts'
 import type { AssistantSchemas } from './assistants'
 import type { BrowserVisitSchemas } from './browserVisits'
 import type { DiagnosticReportSchemas } from './diagnosticReports'
@@ -34,6 +35,7 @@ import type { FileSchemas } from './files'
 import type { GroupSchemas } from './groups'
 import type { JobSchemas } from './jobs'
 import type { KnowledgeSchemas } from './knowledges'
+import type { McpAutomationSchemas } from './mcpAutomations'
 import type { McpServerSchemas } from './mcpServers'
 import type { MessageSchemas } from './messages'
 import type { MiniAppSchemas } from './miniApps'
@@ -73,6 +75,7 @@ export type ApiSchemas = AssertValidSchemas<
     TranslateSchemas &
     FileSchemas &
     McpServerSchemas &
+    McpAutomationSchemas &
     KnowledgeSchemas &
     MiniAppSchemas &
     NoteSchemas &
@@ -84,6 +87,7 @@ export type ApiSchemas = AssertValidSchemas<
     GroupSchemas &
     PinSchemas &
     AgentSchemas &
+    ArtifactSchemas &
     SkillSchemas &
     AgentSessionMessageSchemas &
     AgentSessionSchemas &

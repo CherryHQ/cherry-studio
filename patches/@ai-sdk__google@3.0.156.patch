@@ -1,0 +1,352 @@
+diff --git a/dist/index.js b/dist/index.js
+index 1b052418bf5ff713a5eeb64088a5a6d69d4deba8..22de1513931d4945ad0db88fe6ba4fc5f2b707da 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1403,7 +1403,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                   // model response legitimately have no signature.
+                   !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
+                 );
+-                const effectiveThoughtSignature = thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
++                const omitThoughtSignature = part.providerOptions?.cherry?.omitGeminiThoughtSignature === true;
++                const effectiveThoughtSignature = omitThoughtSignature ? void 0 : thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
+                 if (!isServerToolCall && thoughtSignature != null) {
+                   modelResponseHasSignedFunctionCall = true;
+                 }
+@@ -1649,7 +1650,7 @@ async function downloadToolResultFiles(prompt, {
+ 
+ // src/get-model-path.ts
+ function getModelPath(modelId) {
+-  return modelId.includes("/") ? modelId : `models/${modelId}`;
++  return modelId.includes("models/") ? modelId : `models/${modelId}`;
+ }
+ 
+ // src/google-generative-ai-options.ts
+@@ -3995,7 +3996,7 @@ var GoogleGenerativeAIImageModel = class {
+       parameters
+     };
+     const { responseHeaders, value: response } = await (0, import_provider_utils17.postJsonToApi)({
+-      url: `${this.config.baseURL}/models/${this.modelId}:predict`,
++      url: `${this.config.baseURL}/${getModelPath(this.modelId)}:predict`,
+       headers: (0, import_provider_utils17.combineHeaders)(await (0, import_provider_utils17.resolve)(this.config.headers), headers),
+       body,
+       failedResponseHandler: googleFailedResponseHandler,
+@@ -4045,11 +4046,20 @@ var GoogleGenerativeAIImageModel = class {
+       mask
+     } = options;
+     const warnings = [];
+-    if (mask != null) {
++    const isNanoBanana3 = isNanoBanana3Model(this.modelId);
++    if (mask != null && !isNanoBanana3) {
+       throw new Error(
+         "Gemini image models do not support mask-based image editing."
+       );
+     }
++    if (mask != null && (files == null || files.length === 0)) {
++      throw new Error(
++        "Nano Banana 3 mask-based image editing requires a base image file."
++      );
++    }
++    const googleImageTask = providerOptions?.google?.imageConfig?.task;
++    const isUpscaleTask = googleImageTask === "UPSCALE";
++    const isSvgLayeringTask = googleImageTask === "SVG_LAYERING";
+     if (n != null && n > 1) {
+       throw new Error(
+         "Gemini image models do not support generating a set number of images per call. Use n=1 or omit the n parameter."
+@@ -4063,25 +4073,32 @@ var GoogleGenerativeAIImageModel = class {
+       });
+     }
+     const userContent = [];
+-    if (prompt != null) {
++    if (prompt != null && !isUpscaleTask) {
+       userContent.push({ type: "text", text: prompt });
+     }
++    const withImageReference = (referenceType) => ({
++      providerOptions: { google: { imageMetadata: { referenceType } } }
++    });
++    const toImageFilePart = (file, extra) => file.type === "url" ? {
++      type: "file",
++      data: new URL(file.url),
++      mediaType: "image/*",
++      ...extra
++    } : {
++      type: "file",
++      data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
++      mediaType: file.mediaType,
++      ...extra
++    };
+     if (files != null && files.length > 0) {
+-      for (const file of files) {
+-        if (file.type === "url") {
+-          userContent.push({
+-            type: "file",
+-            data: new URL(file.url),
+-            mediaType: "image/*"
+-          });
+-        } else {
+-          userContent.push({
+-            type: "file",
+-            data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
+-            mediaType: file.mediaType
+-          });
+-        }
+-      }
++      files.forEach((file, index) => {
++        userContent.push(
++          toImageFilePart(file, mask != null && index === 0 ? withImageReference("BASE_IMAGE") : {})
++        );
++      });
++    }
++    if (mask != null) {
++      userContent.push(toImageFilePart(mask, withImageReference("MASK")));
+     }
+     const languageModelPrompt = [
+       { role: "user", content: userContent }
+@@ -4092,6 +4109,10 @@ var GoogleGenerativeAIImageModel = class {
+       schema: googleImageModelOptionsSchema
+     });
+     const { googleSearch: _strippedGoogleSearch, ...passthroughGoogleOptions } = (_a2 = providerOptions == null ? void 0 : providerOptions.google) != null ? _a2 : {};
++    if (isUpscaleTask && passthroughGoogleOptions.imageConfig != null) {
++      const { aspectRatio: _strippedAspectRatio, ...upscaleImageConfig } = passthroughGoogleOptions.imageConfig;
++      passthroughGoogleOptions.imageConfig = upscaleImageConfig;
++    }
+     const languageModel = new GoogleGenerativeAILanguageModel(this.modelId, {
+       provider: this.config.provider,
+       baseURL: this.config.baseURL,
+@@ -4104,8 +4125,8 @@ var GoogleGenerativeAIImageModel = class {
+       seed,
+       providerOptions: {
+         google: {
+-          responseModalities: ["IMAGE"],
+-          imageConfig: aspectRatio ? {
++          responseModalities: isSvgLayeringTask ? ["TEXT", "IMAGE"] : ["IMAGE"],
++          imageConfig: aspectRatio && !isUpscaleTask ? {
+             aspectRatio
+           } : void 0,
+           ...passthroughGoogleOptions
+@@ -4129,6 +4150,15 @@ var GoogleGenerativeAIImageModel = class {
+         images.push((0, import_provider_utils17.convertToBase64)(part.data));
+       }
+     }
++    const parts = result.response?.body?.candidates?.[0]?.content?.parts;
++    if (Array.isArray(parts)) {
++      for (const part of parts) {
++        const file = part?.fileData;
++        if (typeof file?.mimeType === "string" && file.mimeType.startsWith("image/") && typeof file.fileUri === "string" && /^https?:\/\//i.test(file.fileUri)) {
++          images.push(file.fileUri);
++        }
++      }
++    }
+     const languageModelGoogleMetadata = (_h = (_g = result.providerMetadata) == null ? void 0 : _g.google) != null ? _h : {};
+     return {
+       images,
+@@ -4154,7 +4184,10 @@ var GoogleGenerativeAIImageModel = class {
+   }
+ };
+ function isGeminiModel(modelId) {
+-  return modelId.startsWith("gemini-");
++  return /^(?:google\/|models\/)?(?:gemini-|nano-banana-)/i.test(modelId);
++}
++function isNanoBanana3Model(modelId) {
++  return /^(?:google\/|models\/)?gemini-nano-banana-3(?:$|-)/i.test(modelId);
+ }
+ var googleImageResponseSchema = (0, import_provider_utils17.lazySchema)(
+   () => (0, import_provider_utils17.zodSchema)(
+diff --git a/dist/index.mjs b/dist/index.mjs
+index a864289aea3edfd771752c89abbe31b296f41447..98befe8e4ddee19ac1731988e278bf099181f60c 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -1433,7 +1433,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                   // model response legitimately have no signature.
+                   !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
+                 );
+-                const effectiveThoughtSignature = thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
++                const omitThoughtSignature = part.providerOptions?.cherry?.omitGeminiThoughtSignature === true;
++                const effectiveThoughtSignature = omitThoughtSignature ? void 0 : thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
+                 if (!isServerToolCall && thoughtSignature != null) {
+                   modelResponseHasSignedFunctionCall = true;
+                 }
+@@ -1686,7 +1687,7 @@ async function downloadToolResultFiles(prompt, {
+ 
+ // src/get-model-path.ts
+ function getModelPath(modelId) {
+-  return modelId.includes("/") ? modelId : `models/${modelId}`;
++  return modelId.includes("models/") ? modelId : `models/${modelId}`;
+ }
+ 
+ // src/google-generative-ai-options.ts
+@@ -4067,7 +4068,7 @@ var GoogleGenerativeAIImageModel = class {
+       parameters
+     };
+     const { responseHeaders, value: response } = await postJsonToApi4({
+-      url: `${this.config.baseURL}/models/${this.modelId}:predict`,
++      url: `${this.config.baseURL}/${getModelPath(this.modelId)}:predict`,
+       headers: combineHeaders4(await resolve4(this.config.headers), headers),
+       body,
+       failedResponseHandler: googleFailedResponseHandler,
+@@ -4117,11 +4118,20 @@ var GoogleGenerativeAIImageModel = class {
+       mask
+     } = options;
+     const warnings = [];
+-    if (mask != null) {
++    const isNanoBanana3 = isNanoBanana3Model(this.modelId);
++    if (mask != null && !isNanoBanana3) {
+       throw new Error(
+         "Gemini image models do not support mask-based image editing."
+       );
+     }
++    if (mask != null && (files == null || files.length === 0)) {
++      throw new Error(
++        "Nano Banana 3 mask-based image editing requires a base image file."
++      );
++    }
++    const googleImageTask = providerOptions?.google?.imageConfig?.task;
++    const isUpscaleTask = googleImageTask === "UPSCALE";
++    const isSvgLayeringTask = googleImageTask === "SVG_LAYERING";
+     if (n != null && n > 1) {
+       throw new Error(
+         "Gemini image models do not support generating a set number of images per call. Use n=1 or omit the n parameter."
+@@ -4135,25 +4145,32 @@ var GoogleGenerativeAIImageModel = class {
+       });
+     }
+     const userContent = [];
+-    if (prompt != null) {
++    if (prompt != null && !isUpscaleTask) {
+       userContent.push({ type: "text", text: prompt });
+     }
++    const withImageReference = (referenceType) => ({
++      providerOptions: { google: { imageMetadata: { referenceType } } }
++    });
++    const toImageFilePart = (file, extra) => file.type === "url" ? {
++      type: "file",
++      data: new URL(file.url),
++      mediaType: "image/*",
++      ...extra
++    } : {
++      type: "file",
++      data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
++      mediaType: file.mediaType,
++      ...extra
++    };
+     if (files != null && files.length > 0) {
+-      for (const file of files) {
+-        if (file.type === "url") {
+-          userContent.push({
+-            type: "file",
+-            data: new URL(file.url),
+-            mediaType: "image/*"
+-          });
+-        } else {
+-          userContent.push({
+-            type: "file",
+-            data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
+-            mediaType: file.mediaType
+-          });
+-        }
+-      }
++      files.forEach((file, index) => {
++        userContent.push(
++          toImageFilePart(file, mask != null && index === 0 ? withImageReference("BASE_IMAGE") : {})
++        );
++      });
++    }
++    if (mask != null) {
++      userContent.push(toImageFilePart(mask, withImageReference("MASK")));
+     }
+     const languageModelPrompt = [
+       { role: "user", content: userContent }
+@@ -4164,6 +4181,10 @@ var GoogleGenerativeAIImageModel = class {
+       schema: googleImageModelOptionsSchema
+     });
+     const { googleSearch: _strippedGoogleSearch, ...passthroughGoogleOptions } = (_a2 = providerOptions == null ? void 0 : providerOptions.google) != null ? _a2 : {};
++    if (isUpscaleTask && passthroughGoogleOptions.imageConfig != null) {
++      const { aspectRatio: _strippedAspectRatio, ...upscaleImageConfig } = passthroughGoogleOptions.imageConfig;
++      passthroughGoogleOptions.imageConfig = upscaleImageConfig;
++    }
+     const languageModel = new GoogleGenerativeAILanguageModel(this.modelId, {
+       provider: this.config.provider,
+       baseURL: this.config.baseURL,
+@@ -4176,8 +4197,8 @@ var GoogleGenerativeAIImageModel = class {
+       seed,
+       providerOptions: {
+         google: {
+-          responseModalities: ["IMAGE"],
+-          imageConfig: aspectRatio ? {
++          responseModalities: isSvgLayeringTask ? ["TEXT", "IMAGE"] : ["IMAGE"],
++          imageConfig: aspectRatio && !isUpscaleTask ? {
+             aspectRatio
+           } : void 0,
+           ...passthroughGoogleOptions
+@@ -4201,6 +4222,15 @@ var GoogleGenerativeAIImageModel = class {
+         images.push(convertToBase643(part.data));
+       }
+     }
++    const parts = result.response?.body?.candidates?.[0]?.content?.parts;
++    if (Array.isArray(parts)) {
++      for (const part of parts) {
++        const file = part?.fileData;
++        if (typeof file?.mimeType === "string" && file.mimeType.startsWith("image/") && typeof file.fileUri === "string" && /^https?:\/\//i.test(file.fileUri)) {
++          images.push(file.fileUri);
++        }
++      }
++    }
+     const languageModelGoogleMetadata = (_h = (_g = result.providerMetadata) == null ? void 0 : _g.google) != null ? _h : {};
+     return {
+       images,
+@@ -4226,7 +4256,10 @@ var GoogleGenerativeAIImageModel = class {
+   }
+ };
+ function isGeminiModel(modelId) {
+-  return modelId.startsWith("gemini-");
++  return /^(?:google\/|models\/)?(?:gemini-|nano-banana-)/i.test(modelId);
++}
++function isNanoBanana3Model(modelId) {
++  return /^(?:google\/|models\/)?gemini-nano-banana-3(?:$|-)/i.test(modelId);
+ }
+ var googleImageResponseSchema = lazySchema13(
+   () => zodSchema13(
+diff --git a/dist/internal/index.js b/dist/internal/index.js
+index 4f07537748c1963caa7deb09c3938359de518c11..24bf97bad89d5e54ff0ae3fcac3f86f258929edb 100644
+--- a/dist/internal/index.js
++++ b/dist/internal/index.js
+@@ -932,7 +932,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                   // model response legitimately have no signature.
+                   !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
+                 );
+-                const effectiveThoughtSignature = thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
++                const omitThoughtSignature = part.providerOptions?.cherry?.omitGeminiThoughtSignature === true;
++                const effectiveThoughtSignature = omitThoughtSignature ? void 0 : thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
+                 if (!isServerToolCall && thoughtSignature != null) {
+                   modelResponseHasSignedFunctionCall = true;
+                 }
+@@ -1178,7 +1179,7 @@ async function downloadToolResultFiles(prompt, {
+ 
+ // src/get-model-path.ts
+ function getModelPath(modelId) {
+-  return modelId.includes("/") ? modelId : `models/${modelId}`;
++  return modelId.includes("models/") ? modelId : `models/${modelId}`;
+ }
+ 
+ // src/google-error.ts
+diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
+index 449fa222274442ff5091dc8c1f44105b117c1082..0599400a1fe664badf661b64d634495f498b7a59 100644
+--- a/dist/internal/index.mjs
++++ b/dist/internal/index.mjs
+@@ -924,7 +924,8 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+                   // model response legitimately have no signature.
+                   !isServerToolCall && thoughtSignature == null && modelResponseHasSignedFunctionCall
+                 );
+-                const effectiveThoughtSignature = thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
++                const omitThoughtSignature = part.providerOptions?.cherry?.omitGeminiThoughtSignature === true;
++                const effectiveThoughtSignature = omitThoughtSignature ? void 0 : thoughtSignature != null ? thoughtSignature : isGemini3Model && !shouldSkipMissingSignatureMitigation ? injectSkipSignature(part.toolName) : void 0;
+                 if (!isServerToolCall && thoughtSignature != null) {
+                   modelResponseHasSignedFunctionCall = true;
+                 }
+@@ -1177,7 +1178,7 @@ async function downloadToolResultFiles(prompt, {
+ 
+ // src/get-model-path.ts
+ function getModelPath(modelId) {
+-  return modelId.includes("/") ? modelId : `models/${modelId}`;
++  return modelId.includes("models/") ? modelId : `models/${modelId}`;
+ }
+ 
+ // src/google-error.ts

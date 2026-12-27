@@ -8,7 +8,7 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import type * as LegacyFile from '@main/utils/legacyFile'
 
-import { AutoBackupService } from '../AutoBackupService'
+import { AutoBackupService, nextAnchoredRun } from '../AutoBackupService'
 import { runManualBackup } from '../backupNotifications'
 import type * as BackupModule from '../LegacyBackupManager'
 import { BackupActiveWritersError, BackupOperationBusyError, legacyBackupManager } from '../LegacyBackupManager'
@@ -114,6 +114,7 @@ describe('AutoBackupService', () => {
   let scheduler: SchedulerService
   let preferences: Record<string, unknown>
   let preferenceListener: ((key: string, newValue: unknown, oldValue: unknown) => void) | undefined
+  let powerResumeListener: (() => void) | undefined
 
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -121,12 +122,24 @@ describe('AutoBackupService', () => {
     MockMainCacheServiceUtils.resetMocks()
     BaseService.resetInstances()
     preferences = { ...enabledPreferences }
+    powerResumeListener = undefined
 
     const preferenceService = {
       get: vi.fn((key: string) => preferences[key]),
       subscribeMultipleChanges: vi.fn((_keys, listener) => {
         preferenceListener = listener
         return vi.fn()
+      })
+    }
+
+    const powerService = {
+      onResume: vi.fn((listener: () => void) => {
+        powerResumeListener = listener
+        return {
+          dispose: vi.fn(() => {
+            if (powerResumeListener === listener) powerResumeListener = undefined
+          })
+        }
       })
     }
 
@@ -138,6 +151,7 @@ describe('AutoBackupService', () => {
       if (name === 'CacheService') return MockMainCacheServiceExport.cacheService
       if (name === 'IpcApiService') return { broadcastToType: mocks.broadcastToType }
       if (name === 'NotificationService') return mockNotificationService
+      if (name === 'PowerService') return powerService
       throw new Error(`Unexpected service: ${name}`)
     })
 
@@ -519,5 +533,179 @@ describe('AutoBackupService', () => {
       .mock.calls.map(([, callConfig]) => callConfig as { webdavHost?: string; allowSelfSignedTls?: boolean })
       .find((callConfig) => callConfig.webdavHost === 'https://example.com/dav')
     expect(config?.allowSelfSignedTls).toBe(false)
+  })
+
+  describe('anchored start time (sync_start)', () => {
+    const originalTz = process.env.TZ
+
+    beforeEach(() => {
+      // Earlier tests in this suite install persistent mockRejectedValue implementations on backupToWebdav.
+      mocks.backupToWebdav.mockResolvedValue({ result: true, cleanupError: null })
+    })
+
+    afterEach(() => {
+      if (originalTz === undefined) {
+        delete process.env.TZ
+      } else {
+        process.env.TZ = originalTz
+      }
+    })
+
+    const disableOthers = () => {
+      setPreference('data.backup.s3.auto_sync', false)
+      setPreference('data.backup.local.auto_sync', false)
+      setPreference('data.backup.nutstore.auto_sync', false)
+    }
+
+    it('fires on the local anchor grid and advances to subsequent grid slots', async () => {
+      process.env.TZ = 'UTC'
+      vi.setSystemTime(new Date('2026-06-15T10:00:00Z'))
+      disableOthers()
+      setPreference('data.backup.webdav.sync_interval', 360)
+      setPreference('data.backup.webdav.sync_start', 18 * 60)
+
+      // 10:00 -> next 6h slot on the 18:00 grid is 12:00 (2 hours later).
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000 - 1)
+      expect(mocks.backupToWebdav).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
+
+      // Next slot is 18:00 (6 hours later).
+      await vi.advanceTimersByTimeAsync(6 * 60 * 60_000 - 1)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps startup grace on the anchor grid instead of firing off-grid', async () => {
+      process.env.TZ = 'UTC'
+      // 30 seconds before the 12:00 slot — inside the 60s startup grace period.
+      vi.setSystemTime(new Date('2026-06-15T11:59:30Z'))
+      preferences['data.backup.s3.auto_sync'] = false
+      preferences['data.backup.local.auto_sync'] = false
+      preferences['data.backup.nutstore.auto_sync'] = false
+      preferences['data.backup.webdav.sync_interval'] = 360
+      preferences['data.backup.webdav.sync_start'] = 12 * 60
+      await recreateService()
+
+      // Must not fire at 12:00:00 or at 12:00:30 (grace expiry); waits for 18:00:00.
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(mocks.backupToWebdav).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(5 * 60 * 60_000 + 30_000)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
+    })
+
+    it('advances multi-day intervals by stepDays and recovers cleanly when overdue', () => {
+      process.env.TZ = 'UTC'
+      const may1At18 = new Date('2026-05-01T18:00:00Z').getTime()
+      // Just finished at 18:00 with 48h interval -> May 3 18:00 (not May 2 18:00).
+      expect(nextAnchoredRun(may1At18 + 1_000, 18 * 60, 2880, may1At18)).toBe(
+        new Date('2026-05-03T18:00:00Z').getTime()
+      )
+      // Restarted on May 2 10:00 -> still waits for May 3 18:00.
+      expect(nextAnchoredRun(new Date('2026-05-02T10:00:00Z').getTime(), 18 * 60, 2880, may1At18)).toBe(
+        new Date('2026-05-03T18:00:00Z').getTime()
+      )
+      // App reopened 30 days later -> next occurrence of 18:00 today, still on the anchor clock.
+      expect(nextAnchoredRun(new Date('2026-05-31T10:00:00Z').getTime(), 18 * 60, 2880, may1At18)).toBe(
+        new Date('2026-05-31T18:00:00Z').getTime()
+      )
+    })
+
+    it('skips nonexistent DST spring-forward wall-clock slots', () => {
+      process.env.TZ = 'America/New_York'
+      // 2026-03-08 02:30 does not exist in America/New_York (clocks jump 02:00 -> 03:00).
+      const beforeDst = new Date('2026-03-08T06:00:00Z').getTime() // 01:00 EST
+      const next = nextAnchoredRun(beforeDst, 2 * 60 + 30, 1440)
+      const nextDate = new Date(next)
+      expect(nextDate.getDate()).toBe(9)
+      expect(nextDate.getHours()).toBe(2)
+      expect(nextDate.getMinutes()).toBe(30)
+    })
+
+    it('falls back to plain interval scheduling for invalid startMinute values', () => {
+      const from = new Date('2026-06-15T10:00:00Z').getTime()
+      expect(nextAnchoredRun(from, -1, 60)).toBe(from + 60 * 60_000)
+      expect(nextAnchoredRun(from, 1440, 60)).toBe(from + 60 * 60_000)
+      expect(nextAnchoredRun(from, 90.5, 60)).toBe(from + 60 * 60_000)
+    })
+
+    it('does not spuriously fire immediately on eastward timezone switch (NY -> Tokyo)', async () => {
+      process.env.TZ = 'America/New_York'
+      // 08:00 EDT = 12:00 UTC = 21:00 JST. Daily anchor 18:00.
+      vi.setSystemTime(new Date('2026-06-15T12:00:00Z'))
+      disableOthers()
+      setPreference('data.backup.webdav.sync_interval', 1440)
+      setPreference('data.backup.webdav.sync_start', 18 * 60)
+
+      // Travel to Tokyo before the 15-minute recheck fires.
+      // In Tokyo at armedAt (21:00 JST), 18:00 JST was already 3 hours ago, so (armedAt, now] crossed no slot.
+      process.env.TZ = 'Asia/Tokyo'
+      await vi.advanceTimersByTimeAsync(15 * 60_000)
+      expect(mocks.backupToWebdav).not.toHaveBeenCalled()
+
+      // Fires at the next Tokyo 18:00 JST (2026-06-16T09:00:00Z = 20h45m later).
+      await vi.advanceTimersByTimeAsync(20 * 60 * 60_000 + 45 * 60_000 - 1)
+      expect(mocks.backupToWebdav).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
+    })
+
+    it('runs overdue when a destination-zone slot falls strictly inside (armedAt, now]', async () => {
+      process.env.TZ = 'America/New_York'
+      // 17:50 EDT = 21:50 UTC = 14:50 PDT. Daily anchor 15:00.
+      vi.setSystemTime(new Date('2026-06-15T21:50:00Z'))
+      disableOthers()
+      setPreference('data.backup.webdav.sync_interval', 1440)
+      setPreference('data.backup.webdav.sync_start', 15 * 60)
+
+      // Switch to Los Angeles; 15:00 PDT = 22:00 UTC falls inside (21:50 UTC, 22:05 UTC].
+      process.env.TZ = 'America/Los_Angeles'
+      await vi.advanceTimersByTimeAsync(15 * 60_000)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
+    })
+
+    it('reconciles overdue anchored slots on system resume without double-running', async () => {
+      process.env.TZ = 'UTC'
+      vi.setSystemTime(new Date('2026-06-15T17:50:00Z'))
+      disableOthers()
+      setPreference('data.backup.webdav.sync_interval', 1440)
+      setPreference('data.backup.webdav.sync_start', 18 * 60)
+
+      expect(powerResumeListener).toBeTypeOf('function')
+
+      // Simulate sleep across the 18:00 slot without ticking fake timers.
+      vi.setSystemTime(new Date('2026-06-15T18:05:00Z'))
+      powerResumeListener?.()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
+
+      // Advancing past the original 10-minute wake timer must not trigger a duplicate backup.
+      await vi.advanceTimersByTimeAsync(15 * 60_000)
+      expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps local.dir changes immediate and returns to the anchor grid afterwards', async () => {
+      process.env.TZ = 'UTC'
+      vi.setSystemTime(new Date('2026-06-15T10:00:00Z'))
+      setPreference('data.backup.webdav.auto_sync', false)
+      setPreference('data.backup.s3.auto_sync', false)
+      setPreference('data.backup.nutstore.auto_sync', false)
+      setPreference('data.backup.local.sync_interval', 360)
+      setPreference('data.backup.local.sync_start', 18 * 60)
+
+      // Changing the local directory triggers an immediate backup (1s delay), not waiting until 12:00.
+      setPreference('data.backup.local.dir', `${tmpdir()}/subdir`)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(mocks.backupToLocalDir).toHaveBeenCalledTimes(1)
+
+      // Subsequent automatic backup resumes on the 12:00 grid slot (1h59m59s later).
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000 - 2_000)
+      expect(mocks.backupToLocalDir).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(mocks.backupToLocalDir).toHaveBeenCalledTimes(2)
+    })
   })
 })

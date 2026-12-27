@@ -15,6 +15,7 @@ import { loggerService } from '@logger'
 import type { FileHandle } from '@shared/data/types/file'
 
 import { resolveProcessorConfigByFeature } from './config/resolveProcessorConfig'
+import { NoOcrTextError } from './errors'
 import { assertFileTypeSupported, getCapabilityHandler, resolveFileProcessingFileInfo } from './tasks/jobExecution'
 
 const logger = loggerService.withContext('FileProcessing:ocrImageToText')
@@ -55,7 +56,12 @@ export async function ocrImageToText(file: FileHandle, signal?: AbortSignal): Pr
     if (cached !== undefined) return cached
   }
 
-  const text = await runOcr(file, signal)
+  // Inline consumers omit unreadable images. Standalone jobs keep the localized error.
+  const text = await runOcr(file, signal).catch((error: unknown) => {
+    signal?.throwIfAborted()
+    if (error instanceof NoOcrTextError) return ''
+    throw error
+  })
   if (cacheKey) cache.set(cacheKey, text, CACHE_TTL_MS)
   return text
 }

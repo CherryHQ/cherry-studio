@@ -1,52 +1,34 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { ipcApi } from '@renderer/ipc'
 import { getStreamBlockedMessage } from '@renderer/services/aiTransport'
 import { toast } from '@renderer/services/toast'
-import type { ActiveExecution, AiStreamOpenRequest, AiStreamOpenResponse } from '@shared/ai/transport'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import type { AiStreamOpenRequest, AiStreamOpenResponse } from '@shared/ai/transport'
 
 const logger = loggerService.withContext('useConversationTurnController')
 
 export type ConversationTurnPhase = 'draft' | 'persisting' | 'opening' | 'streaming' | 'ready'
 
-export interface ReservedMessageSeedOptions {
-  activeExecutions?: readonly ActiveExecution[]
-  preserveActiveNode?: boolean
-}
-
-export interface ConversationHistoryAdapter {
-  seedReservedMessages: (messages: CherryUIMessage[], options?: ReservedMessageSeedOptions) => Promise<void> | void
-  refresh: () => Promise<unknown> | unknown
-  rollback: () => Promise<unknown> | unknown
-}
-
 export interface UseConversationTurnControllerOptions<TInput, TConversation> {
   scopeKey: string
-  historyAdapter: ConversationHistoryAdapter
+  onRollback: () => Promise<unknown> | unknown
   ensureConversation: (input: TInput) => Promise<TConversation | null> | TConversation | null
   buildStreamRequest: (input: TInput, conversation: TConversation) => AiStreamOpenRequest
   openStream?: (request: AiStreamOpenRequest, input: TInput) => Promise<AiStreamOpenResponse>
   refreshMetadata?: (conversation: TConversation, ack: AiStreamOpenResponse) => Promise<unknown> | unknown
-  onAccepted?: (ack: Exclude<AiStreamOpenResponse, { mode: 'blocked' }>) => void
+  onAccepted?: (ack: Exclude<AiStreamOpenResponse, { mode: 'blocked' }>, input: TInput) => Promise<void> | void
   onError?: (error: unknown, input: TInput) => void
 }
 
-export function useConversationTurnController<TInput, TConversation>({
-  scopeKey,
-  historyAdapter,
-  ensureConversation,
-  buildStreamRequest,
-  openStream,
-  refreshMetadata,
-  onAccepted,
-  onError
-}: UseConversationTurnControllerOptions<TInput, TConversation>) {
+export function useConversationTurnController<TInput, TConversation>(
+  config: UseConversationTurnControllerOptions<TInput, TConversation>
+) {
+  const { scopeKey } = config
+  const latest = useLatest(config)
   const [phase, setPhase] = useState<ConversationTurnPhase>('draft')
   const scopeEpochRef = useRef(0)
-  const callbacksRef = useRef({ onAccepted, onError })
-  callbacksRef.current = { onAccepted, onError }
 
   useLayoutEffect(() => {
     scopeEpochRef.current += 1
@@ -58,7 +40,10 @@ export function useConversationTurnController<TInput, TConversation>({
 
   const send = useCallback(
     async (input: TInput, options: { throwOnError?: boolean } = {}): Promise<boolean> => {
-      const callbacks = callbacksRef.current
+      // Bind a turn to one committed configuration, even if the session changes while opening.
+      const callbacks = latest.current
+      if (callbacks.scopeKey !== scopeKey) return false
+      const { ensureConversation, buildStreamRequest, openStream, refreshMetadata, onRollback } = callbacks
       const scopeEpoch = scopeEpochRef.current
       const isCurrentScope = () => scopeEpochRef.current === scopeEpoch
       let conversation: TConversation | null = null
@@ -89,21 +74,13 @@ export function useConversationTurnController<TInput, TConversation>({
           return false
         }
 
-        callbacks.onAccepted?.(ack)
-        const reservedMessages = ack.reservedMessages ?? []
-        if (reservedMessages.length > 0) {
-          await historyAdapter.seedReservedMessages(reservedMessages, {
-            activeExecutions: ack.activeExecutions,
-            preserveActiveNode: ack.preserveActiveNode
-          })
-        }
-
+        await callbacks.onAccepted?.(ack, input)
         if (isCurrentScope()) setPhase('streaming')
         return true
       } catch (err) {
         if (!isCurrentScope()) return false
         try {
-          await historyAdapter.rollback()
+          await onRollback()
         } catch (rollbackErr) {
           logger.warn('Failed to rollback conversation history after stream open failure', rollbackErr as Error)
         }
@@ -117,7 +94,7 @@ export function useConversationTurnController<TInput, TConversation>({
         throw err
       }
     },
-    [buildStreamRequest, ensureConversation, historyAdapter, openStream, refreshMetadata]
+    [latest, scopeKey]
   )
 
   return {
