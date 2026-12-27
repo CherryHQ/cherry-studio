@@ -44,6 +44,7 @@ const providerKeyMap = {
   alayanew: 'provider.alayanew',
   'amd-tokenlab': 'provider.amd-tokenlab',
   anthropic: 'provider.anthropic',
+  api429: 'provider.api429',
   'aws-bedrock': 'provider.aws-bedrock',
   'azure-openai': 'provider.azure-openai',
   baichuan: 'provider.baichuan',

@@ -3146,7 +3146,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "API429 - Multi-model AI API gateway",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://gateway.api429.com/v1",
+          "modelsApiUrls": {
+            "default": "https://gateway.api429.com/v1/models"
+          }
+        }
+      },
+      "id": "api429",
+      "metadata": {
+        "website": {
+          "apiKey": "https://client.api429.com",
+          "docs": "https://api429.com/en/integrations/cherry-studio",
+          "models": "https://api429.com/en/models",
+          "official": "https://api429.com"
+        }
+      },
+      "name": "API429"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "4977a8e931b8004b"
 }
