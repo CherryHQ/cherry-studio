@@ -229,6 +229,7 @@ export function AgentEditDialog({
   resource,
   open,
   onOpenChange,
+  onCloseForNavigation,
   modelFilter,
   isModelDisabled,
   sessionId,
@@ -241,6 +242,7 @@ export function AgentEditDialog({
       resource={resource}
       open={open}
       onOpenChange={onOpenChange}
+      onCloseForNavigation={onCloseForNavigation}
       modelFilter={modelFilter}
       isModelDisabled={isModelDisabled}
       initialTab={initialTab}
@@ -253,6 +255,7 @@ function AgentEditDialogContent({
   resource,
   open,
   onOpenChange,
+  onCloseForNavigation,
   modelFilter,
   isModelDisabled,
   sessionId,
@@ -500,6 +503,12 @@ function AgentEditDialogContent({
     return true
   }
   const closeBeforeAction = useCloseBeforeAction((next) => handleOpenChange(next, false))
+  // Clear the owning target before navigating: navigation hides the host, which
+  // would cancel its delayed clear and reopen this editor on return.
+  const openGlobalPromptSettings = () => {
+    onCloseForNavigation?.()
+    openSettingsTab('/settings/prompts')
+  }
   const closeConversationTabs = useCloseConversationTabs()
   const invalidateCache = useInvalidateCache()
   // Opens an empty conversation with this Agent and leaves the request in its composer, unsent. Main hands the
@@ -664,7 +673,7 @@ function AgentEditDialogContent({
         <GlobalPromptsSection
           enabled
           className="mt-5"
-          onManageGlobal={() => closeBeforeAction(() => openSettingsTab('/settings/prompts'))}
+          onManageGlobal={() => closeBeforeAction(openGlobalPromptSettings)}
         />
       ) : null}
       {page === 'tools' ? (

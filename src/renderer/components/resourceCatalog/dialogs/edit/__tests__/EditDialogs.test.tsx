@@ -1995,10 +1995,19 @@ describe('edit dialogs', () => {
     expect(screen.getByText('Global prompt')).toBeInTheDocument()
     expect(screen.getByText('settings.prompts.visibility.global.badge')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /reorder Global prompt/i })).not.toBeInTheDocument()
+
+    // The editor wrapper carries a viewport-capped height floor so the global
+    // list below cannot squeeze the editor to nothing at short heights.
+    let editorWrapper: HTMLElement | null = screen.getByLabelText('Prompt editor').parentElement
+    while (editorWrapper && !editorWrapper.style.minHeight.includes('35vh')) {
+      editorWrapper = editorWrapper.parentElement
+    }
+    expect(editorWrapper).not.toBeNull()
   })
 
   it('closes the assistant edit dialog before opening global prompt management on the next frame', async () => {
     globalPromptsState.current = [GLOBAL_PROMPT]
+    const onCloseForNavigation = vi.fn()
     function Host() {
       const [open, setOpen] = useState(true)
       const [target, setTarget] = useState<Assistant | null>(ASSISTANT)
@@ -2008,7 +2017,15 @@ describe('edit dialogs', () => {
         if (!nextOpen) setTarget(null)
       }
 
-      return <AssistantEditDialog open={open} resource={target} onOpenChange={handleOpenChange} initialTab="prompt" />
+      return (
+        <AssistantEditDialog
+          open={open}
+          resource={target}
+          onOpenChange={handleOpenChange}
+          onCloseForNavigation={onCloseForNavigation}
+          initialTab="prompt"
+        />
+      )
     }
 
     render(<Host />)
@@ -2025,6 +2042,12 @@ describe('edit dialogs', () => {
     expect(frames.pendingCount()).toBeGreaterThan(0)
     frames.flushAllFrames()
 
+    // The owning target is cleared synchronously before the navigation that
+    // hides the host, so returning from Settings cannot reopen the editor.
+    expect(onCloseForNavigation).toHaveBeenCalledTimes(1)
+    expect(onCloseForNavigation.mock.invocationCallOrder[0]).toBeLessThan(
+      openSettingsTabMock.mock.invocationCallOrder[0]
+    )
     expect(openSettingsTabMock).toHaveBeenCalledTimes(1)
     expect(openSettingsTabMock).toHaveBeenCalledWith('/settings/prompts')
     frames.restore()
@@ -2032,6 +2055,7 @@ describe('edit dialogs', () => {
 
   it('closes the agent edit dialog before opening global prompt management on the next frame', async () => {
     globalPromptsState.current = [GLOBAL_PROMPT]
+    const onCloseForNavigation = vi.fn()
     function Host() {
       const [open, setOpen] = useState(true)
       const [target, setTarget] = useState<AgentDetail | null>(AGENT)
@@ -2041,7 +2065,15 @@ describe('edit dialogs', () => {
         if (!nextOpen) setTarget(null)
       }
 
-      return <AgentEditDialog open={open} resource={target} onOpenChange={handleOpenChange} initialTab="prompt" />
+      return (
+        <AgentEditDialog
+          open={open}
+          resource={target}
+          onOpenChange={handleOpenChange}
+          onCloseForNavigation={onCloseForNavigation}
+          initialTab="prompt"
+        />
+      )
     }
 
     render(<Host />)
@@ -2058,6 +2090,12 @@ describe('edit dialogs', () => {
     expect(frames.pendingCount()).toBeGreaterThan(0)
     frames.flushAllFrames()
 
+    // The owning target is cleared synchronously before the navigation that
+    // hides the host, so returning from Settings cannot reopen the editor.
+    expect(onCloseForNavigation).toHaveBeenCalledTimes(1)
+    expect(onCloseForNavigation.mock.invocationCallOrder[0]).toBeLessThan(
+      openSettingsTabMock.mock.invocationCallOrder[0]
+    )
     expect(openSettingsTabMock).toHaveBeenCalledTimes(1)
     expect(openSettingsTabMock).toHaveBeenCalledWith('/settings/prompts')
     frames.restore()

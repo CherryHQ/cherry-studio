@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, ScrollArea } from '@cherrystudio/ui'
+import { cn } from '@cherrystudio/ui/lib/utils'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 
 /**
@@ -34,7 +35,7 @@ export function GlobalPromptsSection({
 
   if (error) {
     return (
-      <section aria-label={t('settings.prompts.globalSection')} className={className}>
+      <section aria-label={t('settings.prompts.globalSection')} className={cn('flex min-h-0 flex-col', className)}>
         <SectionHeading onManageGlobal={onManageGlobal} />
         <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle px-3.5 py-2">
           <p className="text-muted-foreground text-xs">{t('settings.prompts.errors.loadFailed')}</p>
@@ -54,9 +55,9 @@ export function GlobalPromptsSection({
   if (prompts.length === 0) return null
 
   return (
-    <section aria-label={t('settings.prompts.globalSection')} className={className}>
+    <section aria-label={t('settings.prompts.globalSection')} className={cn('flex min-h-0 flex-col', className)}>
       <SectionHeading onManageGlobal={onManageGlobal} />
-      <ScrollArea className="max-h-64 rounded-xl border border-border-subtle">
+      <ScrollArea className="max-h-64 min-h-0 flex-1 rounded-xl border border-border-subtle">
         <div className="divide-y divide-border-subtle">
           {prompts.map((prompt) => {
             const summary = prompt.content.replace(/\s+/g, ' ').trim()
@@ -87,7 +88,7 @@ export function GlobalPromptsSection({
 function SectionHeading({ onManageGlobal }: { onManageGlobal?: () => void }) {
   const { t } = useTranslation()
   return (
-    <div className="mb-1.5 flex items-center justify-between gap-3">
+    <div className="mb-1.5 flex shrink-0 items-center justify-between gap-3">
       <div className="px-1 text-muted-foreground text-xs">{t('settings.prompts.globalSection')}</div>
       {onManageGlobal ? (
         <Button

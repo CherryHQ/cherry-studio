@@ -48,6 +48,8 @@ export type ModelLabels = Record<ModelLabelKey, string | null>
 export type EditDialogBaseProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Clears the owning edit target synchronously before settings navigation hides its host. */
+  onCloseForNavigation?: () => void
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   /** Deep-link ID (e.g. `tools.mcp`, `channels`) naming the page to open; unknown IDs open the main page. */

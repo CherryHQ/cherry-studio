@@ -45,7 +45,9 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
 
 vi.mock('@cherrystudio/ui', () => ({
   Badge: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
-  ScrollArea: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  ScrollArea: ({ children, className }: { children: React.ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
+  ),
   Button: ({ children, size, variant, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => (
     <button type="button" {...props}>
       {children}
@@ -84,6 +86,11 @@ describe('GlobalPromptsSection', () => {
       query: { visibility: 'global' }
     })
     expect(screen.getByText('settings.prompts.globalSection')).toBeInTheDocument()
+    // The section and its list must be able to shrink (scrolling internally)
+    // instead of taking height from the prompt editor beside them.
+    const section = screen.getByRole('region', { name: 'settings.prompts.globalSection' })
+    expect(section).toHaveClass('min-h-0')
+    expect(section.querySelector('.max-h-64')).toHaveClass('min-h-0')
     expect(screen.getByText('Global prompt')).toBeInTheDocument()
     expect(screen.getByText('First line second line')).toBeInTheDocument()
     expect(screen.getByText('Second global prompt')).toBeInTheDocument()

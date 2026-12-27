@@ -81,17 +81,33 @@ function scheduleRestoreAfterUnmount(opener: HTMLElement): void {
 export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDialogHostProps) {
   const [open, setOpen] = useState(target !== null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingCloseRef = useRef(false)
+  const onOpenChangeRef = useRef(onOpenChange)
   const openerRef = useRef<HTMLElement | null>(null)
   // Last focus outside transient surfaces (e.g. the More trigger before its
   // menu opened). Opener fallback when the dialog opens from a menu.
   const lastStableFocusRef = useRef<HTMLElement | null>(null)
 
   const clearCloseTimer = useCallback(() => {
+    pendingCloseRef.current = false
     if (closeTimerRef.current === null) return
 
     clearTimeout(closeTimerRef.current)
     closeTimerRef.current = null
   }, [])
+
+  const flushPendingClose = useCallback(() => {
+    if (!pendingCloseRef.current) return
+
+    pendingCloseRef.current = false
+    clearCloseTimer()
+    openerRef.current = null
+    onOpenChangeRef.current(false)
+  }, [clearCloseTimer])
+
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange
+  })
 
   // A fresh target object represents a distinct open request, even when its fields match.
   // Layout effect on purpose: Radix FocusScope moves focus into the dialog in
@@ -117,7 +133,9 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
     }
   }, [clearCloseTimer, target])
 
-  useEffect(() => clearCloseTimer, [clearCloseTimer])
+  // Hiding or unmounting this host cancels the delayed clear's timer, so flush
+  // it here; otherwise the retained target would reopen the dialog on reveal.
+  useEffect(() => () => flushPendingClose(), [flushPendingClose])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -170,7 +188,9 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
       }
 
       // Keep the target mounted until the shared close delay expires.
+      pendingCloseRef.current = true
       closeTimerRef.current = setTimeout(() => {
+        pendingCloseRef.current = false
         closeTimerRef.current = null
         onOpenChange(false)
       }, DIALOG_UNMOUNT_DELAY_MS)
@@ -178,20 +198,32 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
     [clearCloseTimer, onOpenChange]
   )
 
+  // Navigation hides this host and cancels its delayed dialog cleanup, so
+  // dialogs that navigate to Settings clear the owning target synchronously.
+  const handleCloseForNavigation = useCallback(() => {
+    clearCloseTimer()
+    openerRef.current = null
+    setOpen(false)
+    onOpenChange(false)
+  }, [clearCloseTimer, onOpenChange])
+
   const handleOpenSettings = useCallback(
     (id: string) => {
-      clearCloseTimer()
-      openerRef.current = null
-      setOpen(false)
-      // Navigation hides this host and cancels its delayed dialog cleanup.
-      onOpenChange(false)
+      handleCloseForNavigation()
       openRoute('/settings/local-agents', { id })
     },
-    [clearCloseTimer, onOpenChange]
+    [handleCloseForNavigation]
   )
 
   if (target?.kind === 'assistant') {
-    return <AssistantEditDialogHost target={target} open={open} onOpenChange={handleOpenChange} />
+    return (
+      <AssistantEditDialogHost
+        target={target}
+        open={open}
+        onOpenChange={handleOpenChange}
+        onCloseForNavigation={handleCloseForNavigation}
+      />
+    )
   }
 
   if (target?.kind === 'agent') {
@@ -200,6 +232,7 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
         target={target}
         open={open}
         onOpenChange={handleOpenChange}
+        onCloseForNavigation={handleCloseForNavigation}
         onOpenSettings={handleOpenSettings}
       />
     )
@@ -211,10 +244,12 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
 function AssistantEditDialogHost({
   target,
   open,
-  onOpenChange
+  onOpenChange,
+  onCloseForNavigation
 }: ResourceEditDialogHostProps & {
   target: Extract<ResourceEditDialogTarget, { kind: 'assistant' }>
   open: boolean
+  onCloseForNavigation: () => void
 }) {
   const { t } = useTranslation()
   const { assistant, error } = useAssistantApiById(target.id)
@@ -232,6 +267,7 @@ function AssistantEditDialogHost({
       open={open}
       resource={assistant ?? null}
       onOpenChange={onOpenChange}
+      onCloseForNavigation={onCloseForNavigation}
       modelFilter={assistantModelFilter}
       initialTab={target.initialTab}
     />
@@ -242,10 +278,12 @@ function AgentEditDialogHost({
   target,
   open,
   onOpenChange,
+  onCloseForNavigation,
   onOpenSettings
 }: ResourceEditDialogHostProps & {
   target: Extract<ResourceEditDialogTarget, { kind: 'agent' }>
   open: boolean
+  onCloseForNavigation: () => void
   onOpenSettings: (id: string) => void
 }) {
   const { t } = useTranslation()
@@ -270,6 +308,7 @@ function AgentEditDialogHost({
       open={open}
       resource={agent ?? null}
       onOpenChange={onOpenChange}
+      onCloseForNavigation={onCloseForNavigation}
       modelFilter={modelFilter}
       initialTab={target.initialTab}
       sessionId={target.sessionId}
