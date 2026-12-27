@@ -23,9 +23,12 @@ const {
   }
 }))
 
+const quitService = { onMainRendererReady: vi.fn() }
+
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
+      if (name === 'RuntimeQuitConfirmationService') return quitService
       if (name === 'ProtocolService') return protocolServiceMock
       if (name === 'ConversationNavigationService') return conversationNavigationServiceMock
       throw new Error(`unexpected service: ${name}`)
@@ -78,6 +81,7 @@ describe('navigationHandlers', () => {
     await navigationHandlers['navigation.protocol_dispatch_ready'](undefined, ctx)
 
     expect(protocolServiceMock.onMainRendererReady).toHaveBeenCalledWith('w1')
+    expect(quitService.onMainRendererReady).toHaveBeenCalledWith('w1')
     expect(markMainRendererReadyForTabAttachMock).toHaveBeenCalledWith('w1')
   })
 
@@ -85,6 +89,7 @@ describe('navigationHandlers', () => {
     await navigationHandlers['navigation.protocol_dispatch_ready'](undefined, { senderId: null })
 
     expect(protocolServiceMock.onMainRendererReady).not.toHaveBeenCalled()
+    expect(quitService.onMainRendererReady).not.toHaveBeenCalled()
     expect(markMainRendererReadyForTabAttachMock).not.toHaveBeenCalled()
   })
 

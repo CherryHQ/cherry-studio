@@ -34,6 +34,7 @@ import {
 } from '@renderer/components/chat/messages/utils/messageImageRuntimeActions'
 import { getMessageListItemModel, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
+import { useOptionalRightPanelActions } from '@renderer/components/chat/panes/Shell'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { useChatWrite } from '@renderer/hooks/chat/ChatWriteContext'
@@ -41,6 +42,7 @@ import { useCommandHandler } from '@renderer/hooks/command'
 import { SiblingsContext } from '@renderer/hooks/SiblingsContext'
 import { useLanguages } from '@renderer/hooks/translate'
 import { ipcApi } from '@renderer/ipc'
+import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
@@ -51,11 +53,13 @@ import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessageWithPrefix, isAbortError } from '@renderer/utils/error'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { translateText } from '@renderer/utils/translate'
 import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId, type Model as SharedModel, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
+import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 
 import {
@@ -77,7 +81,7 @@ interface HomeMessageListParams {
   topic: Topic
   assistant?: Assistant
   messages: CherryUIMessage[]
-  partsByMessageId: Record<string, CherryMessagePart[]>
+  partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   isInitialLoading?: boolean
   isMessagesStale?: boolean
@@ -86,9 +90,12 @@ interface HomeMessageListParams {
   selectAllPagination?: MessageListSelectAllPagination
   openCitationsPanel?: MessageListActions['openCitationsPanel']
   addGeneratedImageToComposer?: MessageListActions['addGeneratedImageToComposer']
+  sendMessage?: MessageListActions['sendMessage']
   imageActionConsumer?: 'capture'
   onBindRuntime?: MessageListActions['bindRuntime']
   onStartBranchDraft?: MessageListActions['startMessageBranch']
+  messageHead?: MessageListState['messageHead']
+  afterMessages?: MessageListState['afterMessages']
   onComponentUpdate?(): void
   onFirstUpdate?(): void
 }
@@ -106,9 +113,12 @@ export function useHomeMessageListProviderValue({
   selectAllPagination,
   openCitationsPanel,
   addGeneratedImageToComposer,
+  sendMessage,
   imageActionConsumer,
   onBindRuntime,
   onStartBranchDraft,
+  messageHead,
+  afterMessages,
   onComponentUpdate,
   onFirstUpdate
 }: HomeMessageListParams): MessageListProviderValue {
@@ -118,6 +128,8 @@ export function useHomeMessageListProviderValue({
     refresh: ['/topics']
   })
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
+  const [openChatLinksInRightPanel] = usePreference('app.browser.open_chat_links_in_right_panel')
+  const panelActions = useOptionalRightPanelActions()
   const { t } = useTranslation()
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
   const [translationLanguagesRequested, setTranslationLanguagesRequested] = useState(false)
@@ -277,7 +289,7 @@ export function useHomeMessageListProviderValue({
     () => {
       const lastMessage = messageItems.findLast((message) => !message.isContextBoundary)
       if (lastMessage) {
-        const parts = partsByMessageIdRef.current[lastMessage.id] ?? []
+        const parts = messagePartsAt(partsByMessageIdRef.current, lastMessage.id) ?? []
         const richContent = leafCapabilities.copyRichContent ? createComposerRichClipboardContentFromParts(parts) : null
         const text = getComposerTextFromParts(parts)
         const copyTask = richContent
@@ -461,7 +473,7 @@ export function useHomeMessageListProviderValue({
             toast.error(t('code_block.edit.save.failed.label'))
             return
           }
-          const allParts = [...(partsByMessageIdRef.current[resolved.messageId] || [])]
+          const allParts = [...(messagePartsAt(partsByMessageIdRef.current, resolved.messageId) || [])]
           allParts[resolved.index] = {
             ...resolved.part,
             text: updatedText
@@ -528,12 +540,13 @@ export function useHomeMessageListProviderValue({
     ): Promise<{
       onResponse: (accumulatedText: string) => void
       waitForPendingUpdates: () => Promise<void>
+      hasPersistedText: () => boolean
     } | null> => {
       if (!topic.id) return null
       const write = requireChatWrite('translateMessage')
       const isCurrentTranslation = () => translationAbortControllersRef.current.get(messageId) === controller
 
-      const currentParts = partsByMessageIdRef.current[messageId]
+      const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
       if (!currentParts) {
         logger.error(`[createTranslationUpdater] cannot find parts for message: ${messageId}`)
         return null
@@ -552,6 +565,7 @@ export function useHomeMessageListProviderValue({
       if (!isCurrentTranslation()) return null
 
       let pendingUpdate = Promise.resolve()
+      let persistedText = false
 
       const onResponse = (accumulatedText: string) => {
         if (!isCurrentTranslation()) return
@@ -566,9 +580,10 @@ export function useHomeMessageListProviderValue({
         }
 
         pendingUpdate = pendingUpdate
-          .then(() => {
+          .then(async () => {
             if (!isCurrentTranslation()) return
-            return write.editMessage(messageId, [...baseParts, translationPart])
+            await write.editMessage(messageId, [...baseParts, translationPart])
+            persistedText = accumulatedText.trim().length > 0
           })
           .catch((error) => {
             logger.error('Failed to update message translation:', error as Error, { messageId })
@@ -577,7 +592,8 @@ export function useHomeMessageListProviderValue({
 
       return {
         onResponse,
-        waitForPendingUpdates: () => pendingUpdate
+        waitForPendingUpdates: () => pendingUpdate,
+        hasPersistedText: () => persistedText
       }
     },
     [requireChatWrite, topic.id]
@@ -607,20 +623,24 @@ export function useHomeMessageListProviderValue({
       } catch (error) {
         await translationUpdater?.waitForPendingUpdates()
 
-        if (!isAbortError(error)) {
+        const wasAborted = isAbortError(error)
+        if (!wasAborted) {
           logger.error('Message translation failed', error as Error)
-          toast.error(formatErrorMessageWithPrefix(error, t('translate.error.failed')))
+          const message =
+            error instanceof Error && error.message === 'translate.error.not_configured'
+              ? `${t('translate.error.failed')}: ${t('translate.error.not_configured')}`
+              : formatErrorMessageWithPrefix(error, t('translate.error.failed'))
+          toast.error(message)
         }
-        // Clean up the empty data-translation part inserted by
-        // createTranslationUpdater so BeatLoader doesn't spin forever.
-        // Only clean up when this translation is still the current one —
-        // a superseding call will have set a new controller by now and
-        // owns the current data-translation part.
-        if (translationAbortControllersRef.current.get(messageId) === controller) {
-          const currentParts = partsByMessageIdRef.current[messageId]
+        // Keep already persisted text on Stop, even if the message query has not refreshed yet.
+        if (
+          translationAbortControllersRef.current.get(messageId) === controller &&
+          !(wasAborted && translationUpdater?.hasPersistedText())
+        ) {
+          const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
           if (currentParts) {
             const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-            if (baseParts.length !== currentParts.length) {
+            if (translationUpdater || baseParts.length !== currentParts.length) {
               try {
                 await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
               } catch (cleanupError) {
@@ -648,7 +668,7 @@ export function useHomeMessageListProviderValue({
 
   const removeMessageTranslation = useCallback<NonNullable<MessageListActions['removeMessageTranslation']>>(
     async (messageId) => {
-      const currentParts = partsByMessageIdRef.current[messageId]
+      const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
       if (!currentParts) return
       const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
       if (baseParts.length === currentParts.length) return
@@ -807,6 +827,8 @@ export function useHomeMessageListProviderValue({
       isMessagesStale,
       hasOlder,
       messageNavigation,
+      messageHead: normalInteractionsEnabled ? messageHead : undefined,
+      afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
       ...DEFAULT_MESSAGE_LIST_CONFIG,
       listKey: resolvedAssistantId,
       renderConfig,
@@ -837,7 +859,10 @@ export function useHomeMessageListProviderValue({
       messageUiStateCache.getMessageUiState,
       messageItems,
       messageActivityStore,
+      afterMessages,
+      messageHead,
       messageNavigation,
+      normalInteractionsEnabled,
       partsByMessageId,
       renderConfig,
       resolvedAssistantId,
@@ -849,6 +874,11 @@ export function useHomeMessageListProviderValue({
     ]
   )
 
+  const openMcpApp = useCallback<NonNullable<MessageListActions['openMcpApp']>>(
+    (messageId, toolCallId, requestId) => ipcApi.request('mcp.app.open', { topicId, messageId, toolCallId, requestId }),
+    [topicId]
+  )
+
   const actions = useMemo<MessageListActions>(
     () => ({
       loadOlder,
@@ -857,17 +887,48 @@ export function useHomeMessageListProviderValue({
       bindMessageGroupRuntime,
       locateMessage,
       addGeneratedImageToComposer: normalInteractionsEnabled ? addGeneratedImageToComposer : undefined,
+      sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       ...(canStartNewContext && { startNewContext }),
       saveCodeBlock,
       ...exportActions,
       ...errorActions,
       ...pickMessageLeafActions(leafCapabilities),
+      openExternalUrl: (url, options) => {
+        const safeUrl = resolveSafeExternalUrl(url)
+        let parsedUrl: URL | null = null
+        if (safeUrl?.protocol === 'http:' || safeUrl?.protocol === 'https:') {
+          try {
+            parsedUrl = new URL(safeUrl.url)
+          } catch {
+            parsedUrl = null
+          }
+        }
+        if (
+          openChatLinksInRightPanel &&
+          !options?.preserveDefaultRouting &&
+          normalInteractionsEnabled &&
+          topicId &&
+          panelActions?.isPresentationEnabled?.() &&
+          panelActions.canOpen('browser') &&
+          parsedUrl &&
+          !parsedUrl.username &&
+          !parsedUrl.password &&
+          !/^http:\/\/file\//i.test(url)
+        ) {
+          const pageId = topicBrowserRuntimeService.openPage(topicId, parsedUrl.href)
+          if (pageId && panelActions.tryOpen('browser', { userInitiated: true, dock: true })) {
+            return
+          }
+        }
+        return leafCapabilities.openExternalUrl?.(url)
+      },
       navigateToRoute,
       ...pickMessageHeaderActions({ ...headerCapabilities, toggleAuthorProfile }),
       removeMessageErrorPart,
       openPath,
       openCitationsPanel,
       abortTool,
+      openMcpApp: normalInteractionsEnabled ? openMcpApp : undefined,
       ...selectionController.actions,
       updateMessageUiState: messageUiStateCache.updateMessageUiState,
       updateRenderConfig,
@@ -881,6 +942,7 @@ export function useHomeMessageListProviderValue({
       deleteMessageGroup,
       deleteMessageGroupWithConfirm,
       regenerateMessage,
+      regenerateMessageUsingModel,
       requestTranslationLanguages: normalInteractionsEnabled ? requestTranslationLanguages : undefined,
       retryTranslationLanguages: normalInteractionsEnabled ? retryTranslationLanguages : undefined,
       translateMessage,
@@ -889,6 +951,7 @@ export function useHomeMessageListProviderValue({
       renderRegenerateModelPicker
     }),
     [
+      openMcpApp,
       abortTool,
       abortMessageTranslation,
       bindMessageGroupRuntime,
@@ -896,6 +959,7 @@ export function useHomeMessageListProviderValue({
       bindRuntime,
       canStartNewContext,
       addGeneratedImageToComposer,
+      sendMessage,
       copyBranchToNewTopic,
       getMessageDeleteAvailability,
       deleteMessage,
@@ -907,6 +971,9 @@ export function useHomeMessageListProviderValue({
       headerCapabilities,
       toggleAuthorProfile,
       leafCapabilities,
+      openChatLinksInRightPanel,
+      panelActions,
+      topicId,
       navigateToRoute,
       loadOlder,
       locateMessage,
@@ -915,6 +982,7 @@ export function useHomeMessageListProviderValue({
       openCitationsPanel,
       openPath,
       regenerateMessage,
+      regenerateMessageUsingModel,
       requestTranslationLanguages,
       retryTranslationLanguages,
       renderRegenerateModelPicker,
@@ -937,7 +1005,7 @@ export function useHomeMessageListProviderValue({
       selectionLayer: true,
       userProfile: headerCapabilities.userProfile,
       assistantProfile: assistant
-        ? { name: assistant.name, avatar: assistant.avatarSrc ?? assistant.emoji }
+        ? { id: assistant.id, name: assistant.name, avatar: assistant.avatarSrc ?? assistant.emoji }
         : undefined,
       assistantAvatarSources,
       imageExportFileName: topic.name

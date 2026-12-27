@@ -10,7 +10,7 @@ Think of it as the "My Computer" inside Cherry Studio.
 
 ## Open the Files Page
 
-Click `+` in the top tab bar → **Launchpad** → **Files**.
+Open [Launchpad](launchpad.md), then click **Files**.
 
 <figure><img src="../../../../assets/4de14e1474655585e5c65056.webp" alt="Files page with file types on the left and a sortable file list on the right"><figcaption><p>The Files page: file types on the left; a sortable list with checkboxes and <strong>Upload files</strong> on the right</p></figcaption></figure>
 

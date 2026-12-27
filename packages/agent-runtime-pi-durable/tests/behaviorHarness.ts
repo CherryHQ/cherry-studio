@@ -23,23 +23,31 @@ import {
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { onTestFinished } from 'vitest'
 
-import type { ContractHarness, HarnessPorts, ScriptedReply } from '@cherrystudio/agent-behavior'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableBehavior, type PiDurableBehavior, type PiDurableBehaviorOptions } from '../src/behavior/harness'
 import { conversationId, DurableFolds, pages, threadId } from '../src/behavior/history'
 import { meteredModels } from '../src/behavior/models'
+import { readDurableWork } from '../src/recovery'
+import { testHandlers, type OpenContractHarness, type ContractHarness, type ScriptedReply } from './contract/harness'
 
 export async function openDurableHarness(
-  install: (ports: HarnessPorts) => void,
+  install: Parameters<OpenContractHarness>[0],
   extensions: readonly Extension[] = [],
   options: {
     settings?: HarnessOptions['settings']
     configureChild?: PiDurableBehaviorOptions['configureChild']
     modelId?: string
     folds?: () => DurableFolds
+    env?: HarnessOptions['env']
   } = {}
-): Promise<{ harness: ContractHarness; errors: unknown[]; native(): Harness; behavior(): PiDurableBehavior }> {
+): Promise<{
+  storePath: string
+  harness: ContractHarness
+  errors: unknown[]
+  native(): Harness
+  behavior(): PiDurableBehavior
+}> {
   const directory = await mkdtemp(join(tmpdir(), 'durable-behavior-'))
   const path = join(directory, 'store.sqlite')
   const models = createModels()
@@ -109,16 +117,19 @@ export async function openDurableHarness(
     for (const extension of extensions) registry.install(extension)
     behavior = createPiDurableBehavior({
       folds: options.folds?.() ?? new DurableFolds(),
-      install,
+      handlers: testHandlers(install),
       configureChild: options.configureChild ?? ((child) => ({ model: modelOf(child) })),
       onError: (error) => errors.push(error)
     })
     registry.install(behavior.extension)
+    const storage = await openNodeSqliteStorage(path)
+    const work = await readDurableWork(storage)
     native = await Harness.open(
-      await openNodeSqliteStorage(path),
+      storage,
       {
         models: meteredModels(models, behavior),
         registry,
+        env: options.env,
         settings: options.settings ?? {
           retry: { enabled: false },
           compaction: { enabled: false, keepRecentTokens: 1 }
@@ -127,7 +138,7 @@ export async function openDurableHarness(
       },
       context
     )
-    await behavior.bind(native)
+    await behavior.bind(native, work)
   }
   await open()
   const harness: ContractHarness = {
@@ -178,7 +189,7 @@ export async function openDurableHarness(
     }
   }
   onTestFinished(() => harness.close())
-  return { harness, errors, native: () => native, behavior: () => behavior }
+  return { storePath: path, harness, errors, native: () => native, behavior: () => behavior }
 }
 
 export type ReadCounts = { entries: number; tasks: number; taskReads: number; submissions: number }

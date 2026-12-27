@@ -66,7 +66,7 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
-  useQuickPanel: () => ({
+  useQuickPanelSession: () => ({
     close: mocks.quickPanelClose,
     isVisible: false,
     open: mocks.quickPanelOpen,
@@ -110,6 +110,7 @@ const actionOptions: QuickPanelCallBackOptions = {
     updateList: vi.fn(),
     updateFooterActions: vi.fn(),
     isVisible: true,
+    isLoading: false,
     symbol: '/',
     list: [],
     defaultIndex: 0,

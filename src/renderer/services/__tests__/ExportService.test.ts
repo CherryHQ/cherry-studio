@@ -1,9 +1,14 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
+import type * as Martian from '@tryfabric/martian'
 import * as htmlToImage from 'html-to-image'
+import type * as NotionHelper from 'notion-helper'
+import remarkGfm from 'remark-gfm'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { visit } from 'unist-util-visit'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
@@ -12,6 +17,7 @@ import type { Message, MessageBlock } from '@renderer/types/newMessage'
 import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
 import { IMAGE_CAPTURE_ATTRIBUTE } from '@renderer/utils/image'
 import type * as MessageFind from '@renderer/utils/message/find'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 // --- Mocks Setup ---
 
@@ -22,7 +28,10 @@ const notionMocks = vi.hoisted(() => ({
     helper: 0
   },
   createPage: vi.fn(),
-  markdownToBlocks: vi.fn((markdown: string) => [{ markdown }, { markdown: `${markdown}\n` }]),
+  markdownToBlocks: vi.fn((markdown: string, _options?: Parameters<typeof Martian.markdownToBlocks>[1]): unknown[] => [
+    { markdown },
+    { markdown: `${markdown}\n` }
+  ]),
   appendBlocks: vi.fn()
 }))
 
@@ -59,7 +68,9 @@ beforeEach(() => {
     value: {
       file: {
         read: vi.fn().mockResolvedValue('[]'),
-        writeWithId: vi.fn()
+        writeWithId: vi.fn(),
+        save: vi.fn(),
+        write: vi.fn()
       }
     },
     configurable: true
@@ -134,14 +145,14 @@ vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
       .map(
         (ref, index) =>
           // Mirrors the real `getCitationContent`: `[N] [title](url)`, title first.
-          `[${index + 1}] [${ref.title || `Example Citation ${index + 1}`}](${ref.url || `https://example${index + 1}.com`})`
+          `[${ref.number ?? index + 1}] [${ref.title || `Example Citation ${index + 1}`}](${ref.url || `https://example${index + 1}.com`})`
       )
       .join('\n\n')
   })
 }))
 
 // Mock getTopicMessages for dynamic import
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
 }))
 
@@ -165,6 +176,7 @@ import { markdownToPlainText } from '@renderer/utils/markdown'
 import { withPriorCitationParts } from '@renderer/utils/message/exportView'
 
 import {
+  exportMarkdownContentAsFile,
   exportMarkdownToObsidian,
   exportMessagesToNotion,
   exportMessageToNotion,
@@ -180,6 +192,34 @@ import {
   topicToPlainText,
   topicToMarkdown
 } from '../ExportService'
+
+describe('Markdown export filenames', () => {
+  it('keeps the extension and a complete title prefix in the save dialog', async () => {
+    vi.mocked(preferenceService.get).mockResolvedValueOnce(null)
+    const prefix = 'a'.repeat(251)
+
+    await exportMarkdownContentAsFile(`${prefix}🎉 notes`, '# Notes')
+
+    expect(window.api.file.save).toHaveBeenCalledWith(`${prefix}.md`, '# Notes')
+  })
+
+  it('keeps the timestamp and extension inside the filename budget in a preset directory', async () => {
+    vi.mocked(preferenceService.get).mockResolvedValueOnce('/exports')
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 11, 4, 13, 14, 15))
+
+      await exportMarkdownContentAsFile('b'.repeat(300), '# Notes')
+
+      expect(window.api.file.write).toHaveBeenCalledWith(
+        `/exports/${'b'.repeat(232)} 2026-12-04-13-14-15.md`,
+        '# Notes'
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 // --- Helper Functions for Test Data ---
 
@@ -302,6 +342,47 @@ function toolSearchPart(results: unknown[]): any {
   }
 }
 
+function createRegionalAnswers() {
+  return ['North', 'South'].map((region, index) => {
+    const id = `3f2a1b9c-${index + 1}`
+    const marker = `[cite:${id}]`
+    const answer = region === 'North' ? `North ${marker} and again ${marker}.` : `South ${marker}.`
+    return createExportView([
+      toolSearchPart([{ id, title: region, url: `https://example.org/${region.toLowerCase()}`, content: 'snippet' }]),
+      { type: 'reasoning', text: `Checking ${region}` },
+      { type: 'text', text: answer }
+    ])
+  })
+}
+
+function expectFootnoteSources(markdown: string, expected: Record<string, string[]>) {
+  const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown)
+  const definitions = new Map<string, string | undefined>()
+  visit(tree, 'footnoteDefinition', (definition) => {
+    expect(definitions.has(definition.identifier)).toBe(false)
+    let url: string | undefined
+    visit(definition, 'link', (link) => {
+      url = link.url
+    })
+    definitions.set(definition.identifier, url)
+  })
+
+  for (const [start, urls] of Object.entries(expected)) {
+    const paragraph = tree.children.find(
+      (node) =>
+        node.type === 'paragraph' && node.children[0]?.type === 'text' && node.children[0].value.startsWith(start)
+    )
+    if (!paragraph) throw new Error(`Missing answer paragraph starting with ${start}`)
+
+    const identifiers: string[] = []
+    visit(paragraph, 'footnoteReference', (reference) => {
+      identifiers.push(reference.identifier)
+    })
+    expect(identifiers.map((identifier) => definitions.get(identifier))).toEqual(urls)
+    expect(new Set(identifiers).size).toBe(1)
+  }
+}
+
 // --- Global Test Setup ---
 
 // Store mocked messages generated in beforeEach blocks
@@ -358,6 +439,24 @@ describe('ExportService', () => {
     afterEach(async () => {
       await preferenceService.set('data.integration.notion.api_key', '')
       await preferenceService.set('data.integration.notion.database_id', '')
+    })
+
+    it('creates only one page when two Notion exports start together', async () => {
+      const results = await Promise.all([exportToNotion(), exportToNotion()])
+
+      expect(notionMocks.createPage).toHaveBeenCalledTimes(1)
+      expect(notionMocks.appendBlocks).toHaveBeenCalledTimes(1)
+      expect(results).toEqual([true, false])
+    })
+
+    it('allows a retry after block conversion fails', async () => {
+      notionMocks.markdownToBlocks.mockImplementationOnce(() => {
+        throw new Error('Conversion failed')
+      })
+
+      await expect(exportToNotion()).resolves.toBe(false)
+      expect(notionMocks.createPage).not.toHaveBeenCalled()
+      await expect(exportToNotion()).resolves.toBe(true)
     })
 
     it('keeps the export pending and blocks another export until the body is written', async () => {
@@ -453,6 +552,250 @@ describe('ExportService', () => {
         { type: 'text', text: body }
       ])
 
+    async function exportWithMartian(markdown: string) {
+      const { markdownToBlocks } = await vi.importActual<typeof Martian>('@tryfabric/martian')
+      notionMocks.markdownToBlocks.mockImplementationOnce(markdownToBlocks)
+      await expect(exportMessageToNotion('Note', markdown)).resolves.toBe(true)
+      return notionMocks.appendBlocks.mock.calls[0][0].children
+    }
+
+    it('keeps reference links and images in Notion without rewriting code', async () => {
+      const note =
+        'Read [Guide][docs] or `[Guide][docs]`.\n\n![Chart][]\n\n[Docs]: https://example.org/guide\n[Chart]: https://example.org/chart.png'
+      const [body, image] = await exportWithMartian(note)
+      expect(body.paragraph.rich_text[1].text).toMatchObject({
+        content: 'Guide',
+        link: { url: 'https://example.org/guide' }
+      })
+      expect(body.paragraph.rich_text[3]).toMatchObject({
+        annotations: { code: true },
+        text: { content: '[Guide][docs]' }
+      })
+      expect(image.image.external.url).toBe('https://example.org/chart.png')
+    })
+
+    it('preserves GFM table columns and rich text when a reference label contains escaped pipes', async () => {
+      const markdown =
+        '| [A\\|B][docs] | Status |\n| --- | --- |\n| **[C\\|D][docs]** | Ready |\n\n[docs]: https://example.org/guide'
+      const [block] = await exportWithMartian(markdown)
+      expect(block.type).toBe('table')
+      expect(block.table.table_width).toBe(2)
+      const [header, body] = block.table.children.map((row) => row.table_row.cells)
+      expect(header[0][0].text).toMatchObject({ content: 'A|B', link: { url: 'https://example.org/guide' } })
+      expect(header[1][0].text.content).toBe('Status')
+      expect(body[0][0]).toMatchObject({
+        annotations: { bold: true },
+        text: { content: 'C|D', link: { url: 'https://example.org/guide' } }
+      })
+      expect(body[1][0].text.content).toBe('Ready')
+    })
+
+    it('keeps unsupported image destinations as text while exporting valid reference images', async () => {
+      const markdown =
+        '![Chart][chart]\n\n![Document][document]\n\n> ![Relative](chart.png)\n\n' +
+        '[chart]: https://example.org/chart.png?width=100\n[document]: https://example.org/document.pdf'
+      const [image, unsupported, quote] = await exportWithMartian(markdown)
+      expect(image.image.external.url).toBe('https://example.org/chart.png?width=100')
+      expect(unsupported.paragraph.rich_text[0].text.content).toBe('https://example.org/document.pdf')
+      expect(quote.quote.children[0].paragraph.rich_text[0].text.content).toBe('chart.png')
+    })
+
+    it('exports an unsupported reference image as bounded text without losing the note', async () => {
+      const url = 'data:image/png;base64,' + 'a'.repeat(4200)
+      const blocks = await exportWithMartian(`Opening paragraph\n\n![Screenshot][shot]\n\n[shot]: ${url}`)
+      expect(blocks[0].paragraph.rich_text[0].text.content).toBe('Opening paragraph')
+      const pieces = blocks.slice(1).flatMap((block) => block.paragraph.rich_text.map((part) => part.text.content))
+      expect(pieces.every((piece) => piece.length <= 2000)).toBe(true)
+      expect(pieces.join('')).toBe(url)
+    })
+
+    it('does not lose the final paragraph when resolving an image adds a 1001st block', async () => {
+      const paragraphs = Array.from({ length: 1000 }, (_, index) => `Paragraph ${index + 1}`)
+      const blocks = await exportWithMartian(
+        ['![Chart][chart]', ...paragraphs, '[chart]: https://example.org/chart.png'].join('\n\n')
+      )
+      expect(blocks).toHaveLength(1001)
+      expect(blocks[0].image.external.url).toBe('https://example.org/chart.png')
+      expect(blocks.slice(1).map((block) => block.paragraph.rich_text[0].text.content)).toEqual(paragraphs)
+    })
+
+    it('preserves the note and reference label when image and link URLs exceed Notion limits', async () => {
+      const longUrl = 'https://example.org/chart.png?token=' + 'a'.repeat(2100)
+      const validUrl =
+        'https://example.org/chart.png?token=' + 'b'.repeat(2000 - 'https://example.org/chart.png?token='.length)
+      const blocks = await exportWithMartian(
+        `Opening paragraph **[Guide][oversized]** [Valid][valid].\n\n![Chart][oversized]\n\n![Valid][valid]\n\n[oversized]: ${longUrl}\n[valid]: ${validUrl}`
+      )
+      expect(blocks[0].paragraph.rich_text[1]).toMatchObject({
+        annotations: { bold: true },
+        text: { content: 'Guide' }
+      })
+      expect(blocks[0].paragraph.rich_text[1].text.link).toBeUndefined()
+      expect(blocks[0].paragraph.rich_text[3].text.link.url).toBe(validUrl)
+      const pieces = blocks.slice(1, -1).flatMap((block) => block.paragraph.rich_text.map((part) => part.text.content))
+      expect(pieces.every((piece) => piece.length <= 2000)).toBe(true)
+      expect(pieces.join('')).toBe(longUrl)
+      expect(blocks.at(-1).image.external.url).toBe(validUrl)
+    })
+
+    it('preserves dense linked text in paragraphs, list items and table cells within Notion array limits', async () => {
+      const links = Array.from({ length: 51 }, (_, index) => `**[Guide ${index}][docs]**`).join(', ')
+      const expected = Array.from({ length: 51 }, (_, index) => `Guide ${index}`).join(', ')
+      const blocks = await exportWithMartian(
+        `${links}\n\n- ${links}\n\n| Links | Status |\n| --- | --- |\n| ${links} | Ready |\n\n[docs]: https://example.org/guide`
+      )
+      const textOf = (parts: any[]) => {
+        expect(parts.filter((part) => part.text.link)).toHaveLength(51)
+        expect(parts.filter((part) => part.text.link).every((part) => part.annotations.bold)).toBe(true)
+        return parts.map((part) => part.text.content).join('')
+      }
+      const paragraphs = blocks.filter((block) => block.type === 'paragraph')
+      expect(paragraphs.every((block) => block.paragraph.rich_text.length <= 100)).toBe(true)
+      expect(textOf(paragraphs.flatMap((block) => block.paragraph.rich_text))).toBe(expected)
+      const item = blocks.find((block) => block.type === 'bulleted_list_item').bulleted_list_item
+      expect(item.rich_text.length).toBeLessThanOrEqual(100)
+      expect(textOf([...item.rich_text, ...item.children.flatMap((child) => child.paragraph.rich_text)])).toBe(expected)
+      const table = blocks.find((block) => block.type === 'table').table
+      const rows = table.children.slice(1).map((block) => block.table_row.cells)
+      expect(rows.every((cells) => cells.length === 2 && cells.every((parts) => parts.length <= 100))).toBe(true)
+      expect(textOf(rows.flatMap((cells) => cells[0]))).toBe(expected)
+      expect(
+        rows
+          .flatMap((cells) => cells[1])
+          .map((part) => part.text.content)
+          .join('')
+      ).toBe('Ready')
+    })
+
+    it('sends valid Notion append payloads for the reference boundary cases', async () => {
+      const { appendBlocks } = await vi.importActual<typeof NotionHelper>('notion-helper')
+      const requests: any[][] = []
+      const validateText = (parts: any[]) => {
+        expect(parts.length).toBeLessThanOrEqual(100)
+        for (const part of parts) {
+          if (part.type !== 'text') continue
+          expect(part.text.content.length).toBeLessThanOrEqual(2000)
+          if (part.text.link) expect(part.text.link.url.length).toBeLessThanOrEqual(2000)
+        }
+      }
+      const validateBlocks = (blocks: any[]) => {
+        expect(blocks.length).toBeLessThanOrEqual(100)
+        for (const block of blocks) {
+          const content = block[block.type]
+          if (content.rich_text) validateText(content.rich_text)
+          if (content.cells) content.cells.forEach(validateText)
+          if (content.external) expect(content.external.url.length).toBeLessThanOrEqual(2000)
+          if (content.children) validateBlocks(content.children)
+        }
+      }
+
+      notionMocks.appendBlocks.mockImplementationOnce(({ children }) =>
+        appendBlocks({
+          block_id: 'page-id',
+          children,
+          apiCall: async ({ data }) => {
+            validateBlocks(data.children)
+            expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(500_000)
+            requests.push(data.children)
+            return {
+              results: data.children.map((block, index) => ({ id: `block-${requests.length}-${index}`, ...block }))
+            }
+          }
+        })
+      )
+      const dense = Array.from({ length: 51 }, () => '[Guide][docs]').join(', ')
+      const longUrl = 'https://example.org/chart.png?token=' + 'a'.repeat(2100)
+      const pages = Array.from({ length: 1000 }, (_, index) => `Page text ${index + 1}`)
+      await exportWithMartian(
+        [
+          dense,
+          `> [!NOTE]\n> ${dense}`,
+          `![Long][long]`,
+          `[Label][long]`,
+          ...pages,
+          '[docs]: https://example.org/guide',
+          `[long]: ${longUrl}`
+        ].join('\n\n')
+      )
+      expect(requests.length).toBeGreaterThan(1)
+      const exported = requests.flat()
+      expect(exported.at(-1).paragraph.rich_text[0].text.content).toBe('Page text 1000')
+      expect(
+        exported
+          .slice(0, 2)
+          .flatMap((block) => block.paragraph.rich_text)
+          .map((part) => part.text.content)
+          .join('')
+      ).toBe(Array.from({ length: 51 }, () => 'Guide').join(', '))
+    })
+
+    it('appends an oversized callout and its contents separately without flattening it', async () => {
+      const { appendBlocks } = await vi.importActual<typeof NotionHelper>('notion-helper')
+      const original = notionMocks.appendBlocks.getMockImplementation()!
+      const requests: any[] = []
+      const label = 'A'.repeat(1900)
+      const url = 'https://example.org/?token=' + 'b'.repeat(1900)
+      const links = Array.from({ length: 120 }, () => `[${label}][docs]`).join(', ')
+      notionMocks.appendBlocks.mockImplementation(({ block_id, children }) =>
+        appendBlocks({
+          block_id,
+          children,
+          apiCall: async ({ data }) => {
+            expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(500_000)
+            requests.push(data)
+            return {
+              results: data.children.map((block, index) => ({ id: `block-${requests.length}-${index}`, ...block }))
+            }
+          }
+        })
+      )
+      try {
+        await exportWithMartian(`> [!NOTE]\n> ${links}\n\n[docs]: ${url}`)
+        expect(requests.length).toBeGreaterThan(1)
+        const callout = requests[0].children[0]
+        expect(callout.type).toBe('callout')
+        expect(callout.callout.children).toEqual([])
+        expect(requests.slice(1).every((request) => request.block_id === 'block-1-0')).toBe(true)
+        const richText = [
+          ...callout.callout.rich_text,
+          ...requests
+            .slice(1)
+            .flatMap((request) => request.children)
+            .flatMap((block) => block.paragraph.rich_text)
+        ]
+        expect(richText.filter((part) => part.text.link?.url === url)).toHaveLength(120)
+        expect(richText.map((part) => part.text.content).join('')).toBe(
+          Array.from({ length: 120 }, () => label).join(', ')
+        )
+      } finally {
+        notionMocks.appendBlocks.mockImplementation(original)
+      }
+    }, 30000)
+
+    it('keeps long reference labels intact at the UTF-16 rich-text boundary', async () => {
+      const url = 'https://example.org/guide'
+      const ascii = 'x'.repeat(4001)
+      const unicode = 'x'.repeat(1999) + '🧪' + 'y'.repeat(2000)
+      const blocks = await exportWithMartian(`[${ascii}][docs]\n\n**[${unicode}][docs]**\n\n[docs]: ${url}`)
+      const labels = blocks.map((block) => block.paragraph.rich_text)
+      expect(labels[0].map((part) => part.text.content).join('')).toBe(ascii)
+      expect(labels[1].map((part) => part.text.content).join('')).toBe(unicode)
+      expect(labels.flat().every((part) => part.text.content.length <= 2000 && part.text.content.isWellFormed())).toBe(
+        true
+      )
+      expect(labels.flat().every((part) => part.text.link.url === url)).toBe(true)
+      expect(labels[1].every((part) => part.annotations.bold)).toBe(true)
+    })
+
+    it('retains both source links when Notion receives standardized citations', async () => {
+      const markdown =
+        'Regions [^1][^2].\n[^1]: [North](https://example.org/north)\n\n[^2]: [South](https://example.org/south)'
+      const [answer, source] = await exportWithMartian(markdown)
+      expect(answer.paragraph.rich_text[0].text.content).toContain('Regions [^1][^2].')
+      expect(answer.paragraph.rich_text[1].text.link.url).toBe('https://example.org/north')
+      expect(source.paragraph.rich_text[1].text.link.url).toBe('https://example.org/south')
+    })
+
     it('appends blocks in input order with reasoning spliced after the first body block', async () => {
       await expect(
         exportMessagesToNotion('Ordered Topic', [
@@ -503,8 +846,14 @@ describe('ExportService', () => {
         // Reasoning conversion also runs per message without waiting for any body;
         // waitFor covers its async hop through loadNotionDependencies on a cold cache.
         await vi.waitFor(() => {
-          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-one')
-          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-two')
+          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-one', {
+            strictImageUrls: false,
+            notionLimits: { truncate: false }
+          })
+          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-two', {
+            strictImageUrls: false,
+            notionLimits: { truncate: false }
+          })
         })
 
         releaseGates.forEach((release) => release())
@@ -621,8 +970,10 @@ describe('ExportService', () => {
       const markdown = await messagesToMarkdown(withPriorCitationParts([earlier, followUp]))
 
       expect(markdown).not.toContain('[cite:')
-      expect(markdown).toContain('Still 3%. [^1]')
-      expect(markdown.match(/\[\^1\]: \[Example\]\(https:\/\/example\.com\)/g)).toHaveLength(2)
+      expectFootnoteSources(markdown, {
+        'Prices rose 3%.': ['https://example.com'],
+        'Still 3%.': ['https://example.com']
+      })
     })
 
     it('should resolve tool-part [cite:id] markers and list their sources', async () => {
@@ -897,6 +1248,60 @@ describe('ExportService', () => {
       const markdown = await messagesToMarkdown(msgs)
       expect(markdown).toContain('User query A')
       expect(markdown).toContain('Assistant response B')
+    })
+
+    it.each([false, true])(
+      'resolves each answer to its own source with exportReasoning=%s',
+      async (exportReasoning) => {
+        const messages = createRegionalAnswers()
+        vi.mocked(getTopicMessages).mockResolvedValueOnce(messages)
+
+        const exports = [
+          await messagesToMarkdown(messages, exportReasoning),
+          await topicToMarkdown(createTopic(), exportReasoning)
+        ]
+        for (const markdown of exports) {
+          expect(markdown.includes('Checking North')).toBe(exportReasoning)
+          expectFootnoteSources(markdown, {
+            North: ['https://example.org/north', 'https://example.org/north'],
+            South: ['https://example.org/south']
+          })
+        }
+      }
+    )
+
+    it('keeps bracketed numbers and source lines when standardization is disabled', async () => {
+      await preferenceService.set('data.export.markdown.standardize_citations', false)
+      try {
+        const markdown = await messagesToMarkdown(createRegionalAnswers())
+
+        expect(markdown).toContain('North [1] and again [1].')
+        expect(markdown).toContain('South [1].')
+        expect(markdown).toContain('\n[1] [North](https://example.org/north)')
+        expect(markdown).toContain('\n[1] [South](https://example.org/south)')
+        expect(markdown).not.toContain('[^')
+      } finally {
+        await preferenceService.set('data.export.markdown.standardize_citations', true)
+      }
+    })
+
+    it('preserves legacy citation numbering when exporting one message', async () => {
+      const message = createExportView([
+        {
+          type: 'text',
+          text: 'Legacy answer [3].',
+          providerMetadata: {
+            cherry: {
+              references: [{ category: 'citation', number: 3, title: 'Example', url: 'https://example.com' }]
+            }
+          }
+        }
+      ])
+
+      const markdown = await messagesToMarkdown([message])
+
+      expect(markdown).toContain('Legacy answer [^3].')
+      expect(markdown).toContain('\n[^3]: [Example](https://example.com)')
     })
 
     it('should handle an empty array of messages', async () => {
@@ -1566,12 +1971,11 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(originalNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
     const saveImage = vi.fn().mockResolvedValue(true)
     Object.defineProperty(window, 'api', {
       value: {
         ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
+        file: { ...window.api.file, saveImage }
       },
       configurable: true
     })
@@ -1633,12 +2037,11 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(requestedNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
     const saveImage = vi.fn().mockResolvedValue(true)
     Object.defineProperty(window, 'api', {
       value: {
         ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
+        file: { ...window.api.file, saveImage }
       },
       configurable: true
     })

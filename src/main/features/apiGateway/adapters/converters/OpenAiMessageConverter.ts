@@ -5,10 +5,12 @@
  * Handles messages, tools, and extended features like reasoning_content.
  */
 
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { JSONValue } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, tool } from 'ai'
+import mime from 'mime'
 
 import type {
   ChatCompletionAssistantMessageParam,
@@ -23,6 +25,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
+import { openAiOutput } from './openAiOutput'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
 import { isBlankToolName } from './toolName'
 
@@ -49,7 +52,12 @@ export interface ExtendedChatCompletionCreateParams extends ChatCompletionCreate
  */
 interface ExtendedAssistantMessage extends ChatCompletionAssistantMessageParam {
   reasoning_content?: string | null
+  encrypted_content?: string | null
   reasoning_details?: JSONValue[]
+}
+
+function hasBase64PdfHeader(data: string): boolean {
+  return Buffer.from(data.trimStart().slice(0, 16), 'base64').toString('latin1', 0, 5) === '%PDF-'
 }
 
 /**
@@ -148,6 +156,40 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
           const mediaType = parseDataUrl(url)?.mediaType ?? 'image/*'
           const p: FileUIPart = { type: 'file', mediaType, url }
           parts.push(p)
+        } else if (part.type === 'input_audio') {
+          const mediaType = part.input_audio.format === 'wav' ? 'audio/wav' : 'audio/mpeg'
+          parts.push({ type: 'file', mediaType, url: `data:${mediaType};base64,${part.input_audio.data}` })
+        } else if (part.type === 'file') {
+          if (part.file.file_id || !part.file.file_data) {
+            throw new UnsupportedFunctionalityError({ functionality: 'Provider-bound Chat file_id; supply file_data' })
+          }
+          const fileData = part.file.file_data
+          const parsed = parseDataUrl(fileData)
+          const declaredMediaType = parsed?.mediaType ?? mime.getType(part.file.filename ?? '')
+          // AI SDK's splitDataUrl overwrites part.mediaType with '' when a data URL omits it;
+          // only backfill PDF when the base64 payload itself carries a %PDF- header.
+          const isSniffedPdfDataUrl =
+            parsed !== null &&
+            !parsed.mediaType &&
+            parsed.isBase64 &&
+            (declaredMediaType === null || declaredMediaType === 'application/pdf') &&
+            hasBase64PdfHeader(parsed.data)
+          const mediaType = declaredMediaType ?? (isSniffedPdfDataUrl ? 'application/pdf' : 'application/octet-stream')
+          let url = fileData
+          if (parsed === null) {
+            url = `data:${mediaType};base64,${fileData}`
+          } else if (parsed.mediaType === 'application/pdf' || isSniffedPdfDataUrl) {
+            const mediaTypeEnd = fileData.search(/[;,]/)
+            if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
+              url = `data:application/pdf${fileData.slice(mediaTypeEnd)}`
+            }
+          }
+          parts.push({
+            type: 'file',
+            mediaType,
+            filename: part.file.filename,
+            url
+          })
         }
       }
       if (parts.length > 0) return { id: nextUIMessageId(), role: 'user', parts }
@@ -162,12 +204,17 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
   ): CherryUIMessage | null {
     const parts: CherryUIMessage['parts'] = []
 
-    // reasoning_content (DeepSeek-style thinking)
-    if (msg.reasoning_content || msg.reasoning_details?.length) {
+    const encryptedContent = typeof msg.encrypted_content === 'string' ? msg.encrypted_content : undefined
+    if (msg.reasoning_content || msg.reasoning_details?.length || encryptedContent) {
       const p: ReasoningUIPart = {
         type: 'reasoning',
         text: msg.reasoning_content ?? '',
-        ...(msg.reasoning_details && { providerMetadata: { openrouter: { reasoning_details: msg.reasoning_details } } })
+        ...((msg.reasoning_details || encryptedContent) && {
+          providerMetadata: {
+            ...(msg.reasoning_details && { openrouter: { reasoning_details: msg.reasoning_details } }),
+            ...(encryptedContent && { openaiCompatible: { reasoningEncryptedContent: encryptedContent } })
+          }
+        })
       }
       parts.push(p)
     }
@@ -183,7 +230,9 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     }
 
     for (const toolCall of msg.tool_calls ?? []) {
-      if (toolCall.type !== 'function') continue
+      // Tolerate OpenAI-compatible clients that omit `type: 'function'` on replayed tool calls.
+      if (toolCall.type != null && toolCall.type !== 'function') continue
+      if (!toolCall.function || isBlankToolName(toolCall.function.name)) continue
       let input: unknown
       try {
         input = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {}
@@ -191,7 +240,11 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
         input = { raw: toolCall.function.arguments }
       }
       const hasResult = toolResultOutputs.has(toolCall.id)
-      const base = { type: 'dynamic-tool' as const, toolName: toolCall.function.name, toolCallId: toolCall.id }
+      const base = {
+        type: 'dynamic-tool' as const,
+        toolName: toolCall.function.name.trim(),
+        toolCallId: toolCall.id
+      }
       const part: DynamicToolUIPart = hasResult
         ? { ...base, state: 'output-available', input, output: toolResultOutputs.get(toolCall.id) }
         : { ...base, state: 'input-available', input }
@@ -247,6 +300,37 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     return Object.keys(aiSdkTools).length > 0 ? aiSdkTools : undefined
   }
 
+  private extractToolChoice(
+    choice: ExtendedChatCompletionCreateParams['tool_choice']
+  ): Pick<StreamTextOptions, 'toolChoice' | 'activeTools'> {
+    if (choice === 'auto' || choice === 'none' || choice === 'required') return { toolChoice: choice }
+    if (!choice || typeof choice !== 'object') return {}
+    if (
+      choice.type === 'function' &&
+      typeof choice.function?.name === 'string' &&
+      !isBlankToolName(choice.function.name)
+    ) {
+      return { toolChoice: { type: 'tool', toolName: choice.function.name } }
+    }
+    if (choice.type !== 'allowed_tools') return {}
+
+    const { mode, tools } = choice.allowed_tools ?? {}
+    const names = new Set<string>()
+    if (Array.isArray(tools)) {
+      for (const entry of tools) {
+        const fn = entry?.function
+        if (entry?.type !== 'function' || !fn || typeof fn !== 'object' || !('name' in fn)) continue
+        if (typeof fn.name === 'string' && !isBlankToolName(fn.name)) names.add(fn.name)
+      }
+    }
+    if (names.size === 0 || (mode !== 'auto' && mode !== 'required')) {
+      throw new UnsupportedFunctionalityError({
+        functionality: 'Chat allowed_tools without a supported mode and named functions'
+      })
+    }
+    return { toolChoice: mode, activeTools: [...names] }
+  }
+
   /**
    * Extract stream/generation options from OpenAI params
    */
@@ -263,7 +347,15 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       maxOutputTokens: params.max_completion_tokens ?? params.max_tokens ?? undefined,
       temperature: params.temperature ?? undefined,
       topP: params.top_p ?? undefined,
-      stopSequences
+      stopSequences,
+      ...(params.response_format && {
+        output: openAiOutput(
+          params.response_format.type === 'json_schema'
+            ? { type: 'json_schema', ...params.response_format.json_schema }
+            : params.response_format
+        )
+      }),
+      ...this.extractToolChoice(params.tool_choice)
     }
   }
 

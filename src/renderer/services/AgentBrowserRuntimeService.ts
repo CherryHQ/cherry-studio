@@ -2,6 +2,7 @@ import type { WebviewTag } from 'electron'
 
 import { cacheService } from '@renderer/data/CacheService'
 import { getBrowserStartPageUrl, rememberBrowserPageUrl } from '@renderer/services/browserStartPage'
+import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import { normalizeBrowserEntryUrl } from '@shared/utils/browserUrl'
@@ -11,6 +12,7 @@ export interface AgentBrowserResource {
   sessionId: string
   pageId: string
   sourceUrl: string
+  entryUrl?: string
   securityProfile: WebviewSecurityProfile
   anchor: HTMLElement | null
   overlays: HTMLElement | null
@@ -33,6 +35,15 @@ interface BrowserPages {
 }
 const emptyPages: readonly AgentBrowserResource[] = []
 
+function normalizeComparableUrl(url: string): string {
+  if (url === 'about:blank') return url
+  try {
+    return normalizeBrowserEntryUrl(url)
+  } catch {
+    return url
+  }
+}
+
 /** Guests outlive presentation subscriptions and retain active Agent turns without an app tab. */
 export class AgentBrowserRuntimeService {
   private readonly owners = new Map<string, Set<string>>()
@@ -40,6 +51,7 @@ export class AgentBrowserRuntimeService {
   private readonly listeners = new Set<() => void>()
   private ids: readonly string[] = []
   private readonly turnSubscriptions = new Map<string, () => void>()
+  private readonly pendingEntryNavigations = new Map<string, Set<string>>()
 
   constructor(private readonly scope: 'agent' | 'topic' = 'agent') {}
 
@@ -96,7 +108,7 @@ export class AgentBrowserRuntimeService {
           ? page.previewKey === options.previewKey
           : options.reuse !== false &&
             url !== 'about:blank' &&
-            page.url === url &&
+            (page.url === url || page.entryUrl === url) &&
             page.securityProfile === securityProfile
     )
     const activate = options.activate ?? true
@@ -114,6 +126,7 @@ export class AgentBrowserRuntimeService {
           sessionId,
           pageId,
           sourceUrl: url,
+          entryUrl: url,
           securityProfile,
           url,
           title: '',
@@ -129,6 +142,7 @@ export class AgentBrowserRuntimeService {
       ],
       activePageId: activate || !previous?.activePageId ? pageId : previous.activePageId
     })
+    this.markPendingEntry(sessionId, pageId)
     this.ids = [...this.sessions.keys()]
     this.emit()
     return pageId
@@ -144,7 +158,13 @@ export class AgentBrowserRuntimeService {
         (existing.securityProfile === WebviewSecurityProfile.AgentHtmlArtifact
           ? WebviewSecurityProfile.AgentBrowser
           : existing.securityProfile))
-    this.update(sessionId, { sourceUrl: url, securityProfile }, pageId)
+    if (url === existing.sourceUrl && securityProfile === existing.securityProfile) return
+    if (url !== existing.url || !existing.ready) {
+      this.markPendingEntry(sessionId, pageId)
+    } else {
+      this.clearPendingEntry(sessionId, pageId)
+    }
+    this.update(sessionId, { sourceUrl: url, entryUrl: url, securityProfile }, pageId)
   }
 
   activate(sessionId: string, pageId: string): void {
@@ -167,6 +187,7 @@ export class AgentBrowserRuntimeService {
     const closed = new Set(pageIds)
     const pages = session.pages.filter((page) => !closed.has(page.pageId))
     if (pages.length === session.pages.length) return
+    for (const id of closed) this.clearPendingEntry(sessionId, id)
     const activeIndex = session.pages.findIndex((page) => page.pageId === session.activePageId)
     this.sessions.set(sessionId, {
       pages,
@@ -178,15 +199,47 @@ export class AgentBrowserRuntimeService {
     this.emit()
   }
 
-  update(sessionId: string, patch: Partial<Omit<AgentBrowserResource, 'sessionId' | 'pageId'>>, pageId?: string): void {
+  update(
+    sessionId: string,
+    patch: Partial<Omit<AgentBrowserResource, 'sessionId' | 'pageId'>>,
+    pageId?: string,
+    options?: { inPage?: boolean; startedNavigationUrl?: string }
+  ): void {
     const existing = this.get(sessionId, pageId)
     const session = this.sessions.get(sessionId)
-    if (
-      !existing ||
-      !session ||
-      Object.entries(patch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)
-    )
-      return
+    if (!existing || !session) return
+    const isPendingEntry = this.pendingEntryNavigations.get(sessionId)?.has(existing.pageId) ?? false
+    const inPage = options?.inPage ?? false
+    const normalizedStartedUrl =
+      options?.startedNavigationUrl !== undefined ? normalizeComparableUrl(options.startedNavigationUrl) : undefined
+    const supersededPendingEntry =
+      isPendingEntry && normalizedStartedUrl !== undefined && normalizedStartedUrl !== existing.entryUrl
+    const committedPendingEntry =
+      isPendingEntry &&
+      !supersededPendingEntry &&
+      (!existing.ready ? patch.ready === true : patch.url !== undefined && (!inPage || patch.url === existing.entryUrl))
+    const uncommittedPendingEntry =
+      existing.ready &&
+      isPendingEntry &&
+      !supersededPendingEntry &&
+      patch.url === undefined &&
+      patch.entryUrl === undefined &&
+      (patch.loading === false || patch.failed === true)
+    const nextPatch =
+      patch.entryUrl === undefined &&
+      (supersededPendingEntry ||
+        uncommittedPendingEntry ||
+        (existing.ready &&
+          !isPendingEntry &&
+          patch.url !== undefined &&
+          patch.url !== existing.url &&
+          patch.url !== existing.entryUrl))
+        ? { ...patch, entryUrl: undefined }
+        : patch
+    if (supersededPendingEntry || committedPendingEntry || uncommittedPendingEntry) {
+      this.clearPendingEntry(sessionId, existing.pageId)
+    }
+    if (Object.entries(nextPatch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)) return
     if (
       patch.url !== undefined &&
       existing.securityProfile === WebviewSecurityProfile.AgentBrowser &&
@@ -195,7 +248,7 @@ export class AgentBrowserRuntimeService {
       rememberBrowserPageUrl(`${this.scope}:${sessionId}`, patch.url)
     this.sessions.set(sessionId, {
       ...session,
-      pages: session.pages.map((page) => (page === existing ? { ...page, ...patch } : page))
+      pages: session.pages.map((page) => (page === existing ? { ...page, ...nextPatch } : page))
     })
     this.emit()
   }
@@ -210,13 +263,23 @@ export class AgentBrowserRuntimeService {
   private releaseUnowned(sessionId: string): void {
     if (this.owners.get(sessionId)?.size) return
     if (this.scope === 'agent') {
-      const key = `topic.stream.statuses.${buildAgentSessionTopicId(sessionId)}` as const
+      const routeKey = AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)
+      const topicId = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
+      const key = `topic.stream.statuses.${topicId}` as const
       if (classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
         if (!this.turnSubscriptions.has(sessionId)) {
-          this.turnSubscriptions.set(
-            sessionId,
-            cacheService.subscribe(key, () => this.releaseUnowned(sessionId))
-          )
+          const update = () => this.releaseUnowned(sessionId)
+          let offStatus = cacheService.subscribe(key, update)
+          const offTopic = cacheService.subscribe(routeKey, () => {
+            offStatus()
+            const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
+            offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
+            update()
+          })
+          this.turnSubscriptions.set(sessionId, () => {
+            offTopic()
+            offStatus()
+          })
         }
         return
       }
@@ -239,6 +302,7 @@ export class AgentBrowserRuntimeService {
   close(sessionId: string): void {
     this.turnSubscriptions.get(sessionId)?.()
     this.turnSubscriptions.delete(sessionId)
+    this.pendingEntryNavigations.delete(sessionId)
     this.owners.delete(sessionId)
     if (!this.sessions.delete(sessionId)) return
     this.ids = [...this.sessions.keys()]
@@ -248,10 +312,24 @@ export class AgentBrowserRuntimeService {
   dispose(): void {
     for (const unsubscribe of this.turnSubscriptions.values()) unsubscribe()
     this.turnSubscriptions.clear()
+    this.pendingEntryNavigations.clear()
     this.owners.clear()
     this.sessions.clear()
     this.ids = []
     this.emit()
+  }
+
+  private markPendingEntry(sessionId: string, pageId: string): void {
+    const pending = this.pendingEntryNavigations.get(sessionId) ?? new Set<string>()
+    pending.add(pageId)
+    this.pendingEntryNavigations.set(sessionId, pending)
+  }
+
+  private clearPendingEntry(sessionId: string, pageId: string): void {
+    const pending = this.pendingEntryNavigations.get(sessionId)
+    if (!pending) return
+    pending.delete(pageId)
+    if (!pending.size) this.pendingEntryNavigations.delete(sessionId)
   }
 
   private emit(): void {

@@ -100,6 +100,7 @@ function createComposerTokenNode(
     label: token.label,
     ...(token.icon && { icon: token.icon }),
     ...(token.description && { description: token.description }),
+    ...(token.sourceMessageId && { sourceMessageId: token.sourceMessageId }),
     ...(token.promptText && { promptText: token.promptText }),
     ...(payload && { payload })
   }
@@ -138,7 +139,9 @@ function createComposerContent(
     if (promptText && !promptTextMatches) return
 
     const restoredTextSuffix =
-      promptTextMatches && token.kind === 'quote' ? getRestorableQuoteTextSuffix(text, offset + promptText.length) : ''
+      promptTextMatches && (token.kind === 'quote' || token.kind === 'reply')
+        ? getRestorableQuoteTextSuffix(text, offset + promptText.length)
+        : ''
 
     nodes.push(createComposerTokenNode(token, restoredTextSuffix))
 
@@ -380,7 +383,7 @@ export function createComposerMessageSnapshot(draft: ComposerSerializedDraft): C
   return {
     version: COMPOSER_MESSAGE_SNAPSHOT_VERSION,
     tokens: visibleTokens.map((token) => {
-      const { id, kind, label, icon, description, index, textOffset, promptText } = token
+      const { id, kind, label, icon, description, index, textOffset, promptText, sourceMessageId } = token
       const payload = createDisplayFileTokenPayload(token)
 
       return {
@@ -389,6 +392,7 @@ export function createComposerMessageSnapshot(draft: ComposerSerializedDraft): C
         label,
         ...(icon && { icon }),
         ...(description && { description }),
+        ...(sourceMessageId && { sourceMessageId }),
         index,
         textOffset,
         ...(promptText && { promptText }),

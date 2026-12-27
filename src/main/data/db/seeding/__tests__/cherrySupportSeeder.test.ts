@@ -1,7 +1,7 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq, sql } from 'drizzle-orm'
 import { app } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -9,6 +9,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { CherryAiDefaultModelSeeder } from '@data/db/seeding/seeders/cherryaiDefaultModelSeeder'
 import { CherryAssistantSeeder } from '@data/db/seeding/seeders/cherryAssistantSeeder'
 import { CherrySupportSeeder } from '@data/db/seeding/seeders/cherrySupportSeeder'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
@@ -28,6 +29,10 @@ describe('CherrySupportSeeder', () => {
     vi.mocked(app.getPreferredSystemLanguages).mockReturnValue(['en-US'])
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('creates Cherry Support beside Cherry Assistant with a system session and copied model', () => {
     new CherryAiDefaultModelSeeder().run(dbh.db)
     new CherryAssistantSeeder().run(dbh.db)
@@ -43,10 +48,12 @@ describe('CherrySupportSeeder', () => {
     const [support] = builtinAgents(dbh.db, BUILTIN_AGENT_ROLE.SUPPORT)
     expect(support).toMatchObject({
       id: CHERRY_SUPPORT_AGENT_ID,
+      type: 'pi-durable',
       model: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID
     })
     expect(support.configuration).toMatchObject({
-      builtin_role: BUILTIN_AGENT_ROLE.SUPPORT
+      builtin_role: BUILTIN_AGENT_ROLE.SUPPORT,
+      permission_mode: 'auto'
     })
     expect(builtinAgents(dbh.db, BUILTIN_AGENT_ROLE.ASSISTANT)).toHaveLength(1)
     const [session] = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.agentId, support.id)).all()
@@ -57,6 +64,17 @@ describe('CherrySupportSeeder', () => {
       .all()
     expect(session.agentId).toBe(support.id)
     expect(workspace).toMatchObject({ type: AGENT_WORKSPACE_TYPE.SYSTEM })
+  })
+
+  it('keeps the Cherry Assistant session as the first-entry default on a fresh library', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.UTC(2026, 0, 1))
+    new CherryAssistantSeeder().run(dbh.db)
+    vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 0, 1))
+    new CherrySupportSeeder().run(dbh.db)
+
+    const [assistant] = builtinAgents(dbh.db, BUILTIN_AGENT_ROLE.ASSISTANT)
+    expect(agentSessionService.getLatestActive()?.agentId).toBe(assistant.id)
   })
 
   it('uses the Chinese name and remains idempotent', () => {

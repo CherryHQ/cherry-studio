@@ -62,6 +62,15 @@ describe('HtmlArtifactsCard', () => {
     })
   })
 
+  it('copies the untrimmed document without opening the popup', async () => {
+    const user = userEvent.setup()
+    const source = '  ' + html + '\n'
+    render(<HtmlArtifactsCard html={source} />)
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(await navigator.clipboard.readText()).toBe(source)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('opens the generated HTML file through the file API', async () => {
     const user = userEvent.setup()
     render(<HtmlArtifactsCard html={html} />)
