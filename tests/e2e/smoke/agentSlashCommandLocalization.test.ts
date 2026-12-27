@@ -74,7 +74,7 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   const created = await page.evaluate(
     ({ name, model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name,
         model,
         instructions: 'Do not send any model requests.'
@@ -137,8 +137,8 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await input.fill('/')
   const panel = page.getByTestId('quick-panel').filter({ visible: true })
   await expect(panel).toBeVisible()
-  const security = panel.getByRole('button').filter({ has: page.getByText('/security-review', { exact: true }) })
-  const usage = panel.getByRole('button').filter({ has: page.getByText('/usage', { exact: true }) })
+  const security = panel.getByRole('button').filter({ has: page.getByText('security-review', { exact: true }) })
+  const usage = panel.getByRole('button').filter({ has: page.getByText('usage', { exact: true }) })
   const securityKey = 'chat.input.slash_commands.commands.security_review'
   const usageKey = 'chat.input.slash_commands.commands.usage'
   await input.fill('/security-review')
@@ -148,10 +148,10 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await expect(usage.getByText(enUs[usageKey], { exact: true })).toBeVisible()
   await expect(usage).not.toContainText('fixture-usage-text')
   await input.fill('/deploy')
-  const deploy = panel.getByRole('button').filter({ has: page.getByText('/deploy', { exact: true }) })
+  const deploy = panel.getByRole('button').filter({ has: page.getByText('deploy', { exact: true }) })
   await expect(deploy.getByText('Deploy using the custom project workflow', { exact: true })).toBeVisible()
   await input.fill('/clear')
-  const customClear = panel.getByRole('button').filter({ has: page.getByText('/clear', { exact: true }) })
+  const customClear = panel.getByRole('button').filter({ has: page.getByText('clear', { exact: true }) })
   await expect(customClear).toHaveCount(1)
   await expect(customClear.getByText('Clear only the custom author workspace', { exact: true })).toBeVisible()
   await expect(customClear).not.toContainText(enUs['chat.input.slash_commands.commands.clear'])
@@ -161,7 +161,7 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await page.evaluate(() => window.api.preference.set('app.language', 'zh-CN'))
   await expect(panel).toBeVisible()
   await expect(usage.getByText(zhCn[usageKey], { exact: true })).toBeVisible()
-  await expect(usage.getByText('/usage', { exact: true })).toBeVisible()
+  await expect(usage.getByText('usage', { exact: true })).toBeVisible()
   const chineseScreenshot = testInfo.outputPath('slash-commands-zh-cn.png')
   await page.screenshot({ path: chineseScreenshot })
   await testInfo.attach('slash-commands-zh-cn', { path: chineseScreenshot, contentType: 'image/png' })
@@ -169,7 +169,7 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await page.evaluate(() => window.api.preference.set('app.language', 'en-US'))
   await expect(panel).toBeVisible()
   await expect(usage.getByText(enUs[usageKey], { exact: true })).toBeVisible()
-  await expect(usage.getByText('/usage', { exact: true })).toBeVisible()
+  await expect(usage.getByText('usage', { exact: true })).toBeVisible()
   const englishScreenshot = testInfo.outputPath('slash-commands-en-us.png')
   await page.screenshot({ path: englishScreenshot })
   await testInfo.attach('slash-commands-en-us', { path: englishScreenshot, contentType: 'image/png' })

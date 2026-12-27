@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -207,21 +207,24 @@ describe('runDbSweep (umbrella + observability)', () => {
 
 describe('runFileSweep (FS-level)', () => {
   const dbh = setupTestDatabase()
+  let tmp: string
   let filesDir: string
 
   beforeEach(async () => {
     MockMainDbServiceUtils.setDb(dbh.db)
-    filesDir = await mkdtemp(path.join(tmpdir(), 'cherry-fm-sweep-'))
+    tmp = await mkdtemp(path.join(tmpdir(), 'cherry-fm-sweep-'))
+    filesDir = path.join(tmp, 'Files')
+    await mkdir(filesDir)
     vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
       if (key === 'feature.files.data') {
         return filename ? path.join(filesDir, filename) : filesDir
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
   })
 
   afterEach(async () => {
-    await rm(filesDir, { recursive: true, force: true })
+    await rm(tmp, { recursive: true, force: true })
     vi.restoreAllMocks()
   })
 
@@ -561,9 +564,9 @@ describe('runFileSweep (FS-level)', () => {
     // Override application.getPath to point at a non-existent path.
     vi.mocked(application.getPath).mockImplementation((key: string) => {
       if (key === 'feature.files.data') {
-        return '/nonexistent-dir-for-orphan-sweep-test'
+        return path.join(tmp, 'missing')
       }
-      return `/mock/${key}`
+      return path.join(tmp, key)
     })
     const report = await runFileSweep({ fileEntryService })
     expect(report.outcome).toBe('completed')
@@ -578,7 +581,7 @@ describe('runFileSweep (FS-level)', () => {
     await writeFile(filePath, 'x')
     vi.mocked(application.getPath).mockImplementation((key: string) => {
       if (key === 'feature.files.data') return filePath
-      return `/mock/${key}`
+      return path.join(tmp, key)
     })
     const report = await runFileSweep({ fileEntryService })
     expect(report.outcome).toBe('failed')
@@ -614,6 +617,7 @@ describe('runFileSweep (FS-level)', () => {
     expect(report.actualDeleteCount).toBe(5)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX directory permissions to make unlink fail.
   it.skipIf(process.platform === 'win32')(
     'reports partial outcome with failedDeleteCount + failedSamples when an unlink fails',
     async () => {

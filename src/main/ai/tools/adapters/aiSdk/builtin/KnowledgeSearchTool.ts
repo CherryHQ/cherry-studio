@@ -16,6 +16,7 @@ import * as z from 'zod'
 import { KB_SEARCH_TOOL_NAME, kbSearchInputSchema, kbSearchOutputSchema } from '@shared/ai/builtinTools'
 
 import {
+  KNOWLEDGE_SEARCH_TITLE,
   KNOWLEDGE_SEARCH_DESCRIPTION,
   knowledgeLookupErrorSchema,
   knowledgeSearchModelOutput,
@@ -31,6 +32,7 @@ export { KB_SEARCH_TOOL_NAME }
 const knowledgeSearchResultSchema = z.union([kbSearchOutputSchema, knowledgeLookupErrorSchema])
 
 const kbSearchTool = tool({
+  title: KNOWLEDGE_SEARCH_TITLE,
   description: KNOWLEDGE_SEARCH_DESCRIPTION,
   inputSchema: kbSearchInputSchema,
   outputSchema: knowledgeSearchResultSchema,

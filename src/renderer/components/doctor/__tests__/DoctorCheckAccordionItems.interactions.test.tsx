@@ -103,13 +103,13 @@ function createController(overrides: ControllerOverrides = {}) {
             evidence: [{ key: 'request-body', value: 'private Doctor evidence', dataClass: 'consent_required' }],
             actions: [
               { kind: 'navigate', target: '/settings/provider?id=claude-code' },
-              { kind: 'navigate', target: '/settings/mcp' },
+              { kind: 'navigate', target: '/app/marketplace/mcp' },
               { kind: 'navigate', target: '/settings/general' }
             ]
           },
           actions: [
             { kind: 'navigate', target: '/settings/provider?id=claude-code' },
-            { kind: 'navigate', target: '/settings/mcp' },
+            { kind: 'navigate', target: '/app/marketplace/mcp' },
             { kind: 'navigate', target: '/settings/general' }
           ],
           actionsDisabled: false

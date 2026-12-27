@@ -2,6 +2,7 @@ import { loggerService } from '@logger'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import type { ProjectionPartReader, ProjectionLayoutReader, MessageTextChange } from '@renderer/types/message'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import {
   applyMessageProjectionUpdate,
   type ProjectionNotification,
@@ -31,6 +32,7 @@ interface LiveRow {
 }
 
 interface LivePart extends RowPart {
+  pos?: number | null
   awaitingText: boolean
   row: LiveRow
 }
@@ -122,11 +124,13 @@ export class MessageProjectionService {
     if (!row?.layout) return baseline
     const parts: CherryMessagePart[] = []
     const partIds: string[] = []
+    const partPositions: (number | null)[] = []
     row.layout.forEachPart((part) => {
       partIds.push(part.id)
+      partPositions.push(this.entries.get(key(target))?.parts.get(part.id)?.pos ?? null)
       parts.push(part.value)
     })
-    return { ...baseline, partIds, parts }
+    return { ...baseline, partIds, partPositions, parts }
   }
 
   private entry(target: ProjectionTarget): Entry {
@@ -220,10 +224,11 @@ export class MessageProjectionService {
     for (const [id, { messageId, value, placement }] of edits.inserted) {
       const slot: LivePart = {
         id,
+        pos: placement.pos,
         row: entry.rows.get(messageId)!,
         value,
         layout: { partId: id },
-        text: value.type === 'text',
+        text: value.type === 'text' && !isCommentaryTextPart(value),
         awaitingText: (value.type === 'text' || value.type === 'reasoning') && !value.text.trim()
       }
       if (placement.pos !== undefined) slot.row.layout!.append(slot)
@@ -238,6 +243,7 @@ export class MessageProjectionService {
       if (entry.layoutObservers.size && edits.layout.has(id))
         selected.set(id, { before: edits.inserted.has(id) ? undefined : slot.value, after: value, row: slot.row.id })
       slot.value = value
+      slot.text = value.type === 'text' && !isCommentaryTextPart(value)
       entry.pendingRows.add(slot.row.id)
       this.partReferences.set(value, { target, id: slot.id })
       const layout = edits.layout.has(id) && slot.row.layout
@@ -251,6 +257,7 @@ export class MessageProjectionService {
     if (selected.size) for (const observer of entry.layoutObservers) observer(selected)
     for (const id of edits.changes.keys()) for (const listener of entry.subscriptions.get(id) ?? []) listener()
     for (const change of edits.text) {
+      if (!entry.parts.get(change.partId)?.text) continue
       if (change.type === 'text-open') change.afterTextPartId = textAnchors.get(change.partId)
       for (const listener of entry.textListeners) listener(change)
     }
@@ -283,6 +290,7 @@ export class MessageProjectionService {
           }
           const slot: LivePart = {
             id,
+            pos: item.partPositions?.[index],
             value,
             row,
             layout: { partId: id },

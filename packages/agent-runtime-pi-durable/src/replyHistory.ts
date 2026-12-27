@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { UserEntry, type Cursor, type EntryId, type Storage } from '@earendil-works/pi-durable'
+import { UserEntry, type Cursor, type EntryId, type Storage, type SubmissionRecord } from '@earendil-works/pi-durable'
 
 import type { InputId, NativeInputId, Thread, ThreadId } from '@cherrystudio/agent-runtime'
 
@@ -15,7 +15,7 @@ export async function readDurableReply(
   inputs: readonly { inputId: InputId; nativeInputId?: NativeInputId }[]
 ) {
   const ctx = BACKGROUND_CONTEXT
-  const records = []
+  const records: Extract<SubmissionRecord, { type: 'input'; status: 'done' | 'unanswered' }>[] = []
   for (const input of inputs) {
     const result = await lookupSubmission(storage, thread, input.inputId, input.nativeInputId)
     const record = result?.record
@@ -60,7 +60,14 @@ export async function readDurableReply(
       cursor = page.next
     } while (cursor && !nextInput)
   }
-  return { outcome, messages: content.seal().filter((message) => message.role === 'assistant') }
+  return {
+    outcome,
+    placedInputIds: records.flatMap((record, index) =>
+      submissionState(thread, record, answer || undefined).facts.includes('placed') ? [inputs[index].inputId] : []
+    ),
+    ...(outcome.outcome === 'completed' && primary.answer !== undefined && { answerEntryId: String(primary.answer) }),
+    messages: content.seal().filter((message) => message.role === 'assistant')
+  }
 }
 
 /** A pre-submit crash is recoverable only when every input can be ruled out on its idle root. */

@@ -7,11 +7,11 @@ import type {
   UtilityProcessStreamMethod
 } from '@main/core/utilityProcess/types'
 
+import type { SharedArtifactId } from '../acquisition/runtimeArtifacts'
 import type { AsrSegment, AsrTranscribePayload } from '../capabilities/asr/protocol'
 import type { EmbeddingCountTokensPayload, EmbeddingEmbedPayload } from '../capabilities/embedding/protocol'
 import type { OcrLine, OcrRecognizePayload } from '../capabilities/ocr/protocol'
-import type { SharedArtifactId } from '../catalog/types'
-import { localModelStorageService } from '../installation/LocalModelStorageService'
+import { runtimeArtifactManager } from '../installation/RuntimeArtifactManager'
 import { resolveLocalInferenceProfile } from './inferenceAcceleration'
 import type { InferenceInitData, LocalInferenceRuntimeProfile } from './protocol'
 
@@ -68,7 +68,7 @@ function createInferenceInitData(
 ): InferenceInitData {
   return {
     appPath: application.getPath('app.root'),
-    artifactPaths: Object.fromEntries(artifacts.map((id) => [id, localModelStorageService.artifactPath(id)])),
+    artifactPaths: Object.fromEntries(artifacts.map((id) => [id, runtimeArtifactManager.entryPath(id)])),
     runtimeProfile: resolveRuntimeProfile()
   }
 }
@@ -77,18 +77,20 @@ export function defineInferenceProcess<Contract extends UtilityProcessContract>(
   artifacts,
   id,
   entry,
+  idleTimeoutMs = INFERENCE_IDLE_TIMEOUT_MS,
   resolveRuntimeProfile = resolveConfiguredRuntimeProfile
 }: {
   artifacts: readonly SharedArtifactId[]
   id: string
   entry: string
+  idleTimeoutMs?: number
   resolveRuntimeProfile?: RuntimeProfileResolver
 }): InferenceProcessDefinition<Contract> {
   const definition = defineUtilityProcess<Contract, InferenceInitData>({
     id,
     entry,
     cancellation: 'terminate',
-    idleTimeoutMs: INFERENCE_IDLE_TIMEOUT_MS,
+    idleTimeoutMs,
     createInitData: () => createInferenceInitData(artifacts, resolveRuntimeProfile)
   })
   return Object.freeze({ ...definition, resolveRuntimeProfile })

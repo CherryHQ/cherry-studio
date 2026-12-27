@@ -9,6 +9,7 @@ import type { ResolvedShortcut } from '@shared/types/shortcut'
 import {
   type CommandId,
   evaluateContextExpr,
+  extractReferencedKeys,
   findCommandDefinition,
   getCommandDefaultShortcutPreference,
   REGISTERED_KEYBINDINGS,
@@ -93,9 +94,14 @@ export const getAllShortcutDefaultPreferences = (): Record<CommandShortcutKey, P
   )
 }
 
+const shortcutKeys = REGISTERED_KEYBINDINGS.flatMap((rule) => [
+  ...extractReferencedKeys(findCommandDefinition(rule.command)?.enablement),
+  ...extractReferencedKeys(rule.when)
+])
+
 export const useCommandShortcuts = () => {
   const { t } = useTranslation()
-  const context = useCommandContextReader()
+  const context = useCommandContextReader(shortcutKeys)
   const [values, setValues] = useMultiplePreferences(shortcutPreferenceKeyMap)
 
   const updatePreference = useCallback(

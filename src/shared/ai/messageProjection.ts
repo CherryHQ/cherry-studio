@@ -1,9 +1,10 @@
 import { isEqual, omit } from 'es-toolkit'
 
+import { patchCanonicalTerminalDelta, type ToolTerminalDelta } from '@cherrystudio/agent-runtime/tools'
+import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
-import type { ErrorPartData } from '@shared/data/types/uiParts'
+import { type ErrorPartData, readCherryCallMeta, withCherryCallMeta } from '@shared/data/types/uiParts'
 
 export type ProjectionTarget =
   | { kind: 'topic'; topicId: string }
@@ -21,7 +22,7 @@ export interface ChildProjectionState {
 }
 
 export type ProjectedExecution = {
-  executionId: UniqueModelId
+  executionId: ExecutionId
   attemptId: number
   userMessageId?: string
   anchorMessageId?: string
@@ -65,6 +66,8 @@ export type NonTextPartWrite<P extends PartPlacement = PartPlacement> = {
   afterPartId?: never
 } & ({ type: 'part-add'; placement: P } | { type: 'part-put'; placement?: never })
 
+export type { ToolTerminalDelta }
+
 export type LivePartPatch<P extends PartPlacement = PartPlacement> = {
   partId: string
   entries?: never
@@ -83,6 +86,7 @@ export type LivePartPatch<P extends PartPlacement = PartPlacement> = {
     })
   | ({ messageId?: never; pos?: never; afterPartId?: never; placement?: never } & (
       | { type: 'part-append'; text: string; part?: never }
+      | { type: 'part-tool-terminal'; delta: ToolTerminalDelta; part?: never; text?: never }
       | {
           type: 'part-finish'
           providerMetadata?: Extract<CherryUIMessage['parts'][number], { type: 'text' }>['providerMetadata']
@@ -115,6 +119,14 @@ export function updatedPartValue(before: Part | undefined, patch: LivePartPatch)
         }
   if (patch.type === 'part-add') return before ? undefined : patch.part
   if (!before) return
+  if (patch.type === 'part-tool-terminal') {
+    if (before.type !== 'dynamic-tool' || before.toolCallId !== patch.delta.toolCallId) return undefined
+    const canonical = readCherryCallMeta(before)?.canonicalTool
+    if (!canonical) return undefined
+    const nextCanonical = patchCanonicalTerminalDelta(canonical, patch.delta)
+    if (!nextCanonical || nextCanonical === canonical) return undefined
+    return withCherryCallMeta(before, { canonicalTool: nextCanonical })
+  }
   if (patch.type === 'part-correct' || patch.type === 'part-put') {
     if (
       before.type !== patch.part.type ||

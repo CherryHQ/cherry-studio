@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { MessageListItem } from '../../types'
+import { toMessageListItem } from '../../utils/messageListItem'
 import MessageTokenDetailsCard from '../MessageTokenDetailsCard'
 
 vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
@@ -14,6 +15,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 const translations: Record<string, string> = {
+  'chat.message.token_details.assigned_by': 'Assigned by {{model}}',
   'chat.message.token_details.cost': 'Cost',
   'chat.message.token_details.cost_billed': 'Billed by provider',
   'chat.message.token_details.cost_estimated': 'Estimated',
@@ -100,5 +102,120 @@ describe('MessageTokenDetailsCard cost', () => {
     render(<MessageTokenDetailsCard message={createMessage({ ...usage, costs: cost('USD', 0.000012, 'computed') })} />)
 
     expect(screen.getByTestId('message-cost')).toHaveTextContent(`<${formatWith('USD', 0.0001)}`)
+  })
+})
+
+describe('native turn observations', () => {
+  it('shows the native summary separately without adding it to provider tokens or costs', () => {
+    const message = createMessage({ inputTokens: 10, outputTokens: 5, totalTokens: 15 })
+    message.localTurnUsage = {
+      nativeSessionId: 'native',
+      model: null,
+      reportedAt: 1,
+      correlation: 'gateway',
+      usage: { inputTokens: 700, outputTokens: 300, totalTokens: 1000 }
+    }
+    const { rerender } = render(<MessageTokenDetailsCard message={message} />)
+    expect(screen.getByTestId('native-turn-usage')).toHaveTextContent('1,000')
+    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('10 Tokens')
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('5 Tokens')
+    expect(screen.queryByTestId('message-cost')).toBeNull()
+    rerender(<MessageTokenDetailsCard message={{ ...message, stats: undefined }} />)
+    expect(screen.queryByTestId('native-turn-usage')).not.toBeInTheDocument()
+    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('700 Tokens')
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('300 Tokens')
+    expect(screen.getByTestId('message-metric-total')).toHaveTextContent('1,000 Tokens')
+  })
+})
+
+describe('native-only message details', () => {
+  it.each([22506, 0])(
+    'uses one primary grid for native usage (%i input tokens) and keeps runtime timing',
+    (inputTokens) => {
+      const message = createMessage({
+        requestCount: 0,
+        runtimeTiming: { startedAt: 1000, completedAt: 5300, spans: [] }
+      })
+      message.localTurnUsage = {
+        nativeSessionId: 'native',
+        model: 'gpt-6-astra',
+        reportedAt: 5300,
+        correlation: 'unknown',
+        usage: { inputTokens, outputTokens: 5, totalTokens: inputTokens + 5, cacheReadTokens: 0, reasoningTokens: 0 }
+      }
+      render(<MessageTokenDetailsCard message={message} />)
+      expect(screen.getByTestId('message-metric-input')).toHaveTextContent(
+        `${inputTokens.toLocaleString('en-US')} Tokens`
+      )
+      expect(screen.getByTestId('message-metric-output')).toHaveTextContent('5 Tokens')
+      expect(screen.getByTestId('message-metric-total')).toHaveTextContent(
+        `${(inputTokens + 5).toLocaleString('en-US')} Tokens`
+      )
+      expect(screen.getByText('gpt-6-astra')).toBeInTheDocument()
+      expect(screen.queryByTestId('message-metric-speed')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('native-turn-usage')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('message-cost')).not.toBeInTheDocument()
+      expect(screen.queryByText('Anthropic')).not.toBeInTheDocument()
+      expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent(
+        'chat.message.token_details.total_duration'
+      )
+      expect(screen.queryByText('chat.message.token_details.cache_read')).not.toBeInTheDocument()
+      expect(screen.queryByText('chat.message.token_details.reasoning')).not.toBeInTheDocument()
+    }
+  )
+
+  it('keeps provider-only tokens and throughput in their existing primary slots', () => {
+    render(<MessageTokenDetailsCard message={createMessage(usage)} />)
+    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('100 Tokens')
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('100 Tokens')
+    expect(screen.getByTestId('message-metric-speed')).toBeInTheDocument()
+    expect(screen.queryByTestId('message-metric-total')).not.toBeInTheDocument()
+  })
+})
+
+describe('Cherry Cloud Auto replies', () => {
+  const routed = (
+    model: NonNullable<MessageListItem['model']>,
+    answeredModel?: NonNullable<MessageListItem['model']>
+  ) =>
+    toMessageListItem(
+      {
+        id: 'assistant-message-1',
+        role: 'assistant',
+        parts: [],
+        metadata: {
+          modelId: 'cherryai-subscription::auto',
+          messageSnapshot: { id: 'agent', name: 'Cherry Assistant', model, answeredModel },
+          status: 'success',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          stats: usage
+        }
+      },
+      { topicId: 'topic-1' }
+    )
+
+  it('names the model that answered and the Auto name it was assigned by', () => {
+    render(
+      <MessageTokenDetailsCard
+        message={routed(
+          { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+          { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+        )}
+      />
+    )
+
+    expect(screen.getByTitle('GLM 4.6')).toHaveTextContent('GLM 4.6')
+    expect(screen.getByTestId('model-avatar')).toHaveAttribute('data-model-id', 'glm-4.6')
+    // The provider and the Auto assignment share one line.
+    expect(screen.getByText(/^.+ · Assigned by Default$/)).toBeInTheDocument()
+  })
+
+  it('keeps the Auto name alone when no model answered', () => {
+    render(
+      <MessageTokenDetailsCard message={routed({ id: 'auto', name: 'Default', provider: 'cherryai-subscription' })} />
+    )
+
+    expect(screen.getByTitle('Default')).toHaveTextContent('Default')
+    expect(screen.queryByText(/Assigned by/)).not.toBeInTheDocument()
   })
 })

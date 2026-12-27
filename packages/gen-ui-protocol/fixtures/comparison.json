@@ -1,0 +1,302 @@
+{
+  "elements": [
+    {
+      "id": "intro",
+      "type": "Text",
+      "props": {
+        "text": "Three thin-and-light laptops compared",
+        "variant": "heading",
+        "weight": "bold"
+      }
+    },
+    {
+      "id": "tags",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "align": "start",
+        "justify": "start",
+        "wrap": true
+      },
+      "children": ["budget", "battery", "weight", "stock"]
+    },
+    {
+      "id": "budget",
+      "type": "Badge",
+      "props": {
+        "label": "Under $1,200",
+        "tone": "info"
+      }
+    },
+    {
+      "id": "battery",
+      "type": "Badge",
+      "props": {
+        "label": "Battery first",
+        "tone": "success"
+      }
+    },
+    {
+      "id": "weight",
+      "type": "Badge",
+      "props": {
+        "label": "Model A is heavy",
+        "tone": "warning"
+      }
+    },
+    {
+      "id": "stock",
+      "type": "Badge",
+      "props": {
+        "label": "Model C sold out",
+        "tone": "error"
+      }
+    },
+    {
+      "id": "tabs",
+      "type": "Tabs",
+      "props": {},
+      "children": ["specTab", "prosTab", "verdictTab"]
+    },
+    {
+      "id": "specTab",
+      "type": "Tab",
+      "props": {
+        "label": "Specs"
+      },
+      "children": ["prices", "specs"]
+    },
+    {
+      "id": "prices",
+      "type": "Grid",
+      "props": {
+        "columns": 3,
+        "gap": "lg"
+      },
+      "children": ["priceA", "priceB", "priceC"]
+    },
+    {
+      "id": "priceA",
+      "type": "Metric",
+      "props": {
+        "label": "Model A",
+        "value": "$999"
+      }
+    },
+    {
+      "id": "priceB",
+      "type": "Metric",
+      "props": {
+        "label": "Model B",
+        "value": "$1,099"
+      }
+    },
+    {
+      "id": "priceC",
+      "type": "Metric",
+      "props": {
+        "label": "Model C",
+        "value": "$1,149"
+      }
+    },
+    {
+      "id": "specs",
+      "type": "Table",
+      "props": {
+        "columns": [
+          {
+            "key": "item",
+            "label": "Spec"
+          },
+          {
+            "key": "a",
+            "label": "Model A",
+            "align": "end"
+          },
+          {
+            "key": "b",
+            "label": "Model B",
+            "align": "end"
+          },
+          {
+            "key": "c",
+            "label": "Model C",
+            "align": "end"
+          }
+        ],
+        "rows": [
+          {
+            "item": "Weight (kg)",
+            "a": 1.42,
+            "b": 1.18,
+            "c": 1.05
+          },
+          {
+            "item": "Battery (h)",
+            "a": 14,
+            "b": 18,
+            "c": 12
+          }
+        ]
+      }
+    },
+    {
+      "id": "prosTab",
+      "type": "Tab",
+      "props": {
+        "label": "Pros and cons"
+      },
+      "children": ["prosRow"]
+    },
+    {
+      "id": "prosRow",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "md",
+        "align": "stretch",
+        "justify": "center"
+      },
+      "children": ["pros", "cons"]
+    },
+    {
+      "id": "pros",
+      "type": "List",
+      "props": {
+        "items": ["Model B lasts longest", "Model C is lightest"],
+        "ordered": true
+      }
+    },
+    {
+      "id": "cons",
+      "type": "List",
+      "props": {
+        "items": ["Model A is heavy", "Model C has few ports"],
+        "ordered": false
+      }
+    },
+    {
+      "id": "verdictTab",
+      "type": "Tab",
+      "props": {
+        "label": "Verdict"
+      },
+      "children": ["verdict", "model", "priceHint", "noise", "outOfStock"]
+    },
+    {
+      "id": "verdict",
+      "type": "Text",
+      "props": {
+        "text": "Model B balances battery and weight best.",
+        "variant": "body",
+        "tone": "success",
+        "weight": "semibold"
+      }
+    },
+    {
+      "id": "model",
+      "type": "Text",
+      "props": {
+        "text": "B14-2026 / 16GB / 1TB",
+        "variant": "code",
+        "tone": "default",
+        "weight": "regular",
+        "align": "start"
+      }
+    },
+    {
+      "id": "priceHint",
+      "type": "Text",
+      "props": {
+        "text": "Prices may drop again in the holiday sale",
+        "tone": "info",
+        "weight": "medium",
+        "align": "center"
+      }
+    },
+    {
+      "id": "noise",
+      "type": "Text",
+      "props": {
+        "text": "Model A's fans get loud under load",
+        "tone": "warning"
+      }
+    },
+    {
+      "id": "outOfStock",
+      "type": "Text",
+      "props": {
+        "text": "Model C is out of stock on the official store",
+        "tone": "error"
+      }
+    },
+    {
+      "id": "divider",
+      "type": "Divider",
+      "props": {}
+    },
+    {
+      "id": "notices",
+      "type": "Card",
+      "props": {
+        "padding": "sm"
+      },
+      "children": ["tip", "ok", "risk", "missing"]
+    },
+    {
+      "id": "tip",
+      "type": "Alert",
+      "props": {
+        "title": "Buying tip",
+        "text": "Education pricing saves another $100.",
+        "tone": "info"
+      }
+    },
+    {
+      "id": "ok",
+      "type": "Alert",
+      "props": {
+        "text": "All three support USB-C fast charging.",
+        "tone": "success"
+      }
+    },
+    {
+      "id": "risk",
+      "type": "Alert",
+      "props": {
+        "text": "Model A's display has a narrow color gamut; avoid it for photo editing.",
+        "tone": "warning"
+      }
+    },
+    {
+      "id": "missing",
+      "type": "Alert",
+      "props": {
+        "text": "No reviews of Model C are available yet.",
+        "tone": "error"
+      }
+    },
+    {
+      "id": "footer",
+      "type": "Stack",
+      "props": {
+        "direction": "vertical",
+        "gap": "sm",
+        "align": "end",
+        "justify": "end"
+      },
+      "children": ["source"]
+    },
+    {
+      "id": "source",
+      "type": "Text",
+      "props": {
+        "text": "Prices from the official stores on December 6",
+        "variant": "caption",
+        "tone": "muted",
+        "align": "end"
+      }
+    }
+  ]
+}

@@ -1,4 +1,3 @@
-import { defaultServiceInstances } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
@@ -61,12 +60,15 @@ vi.mock('@main/ai/utils/usageCapture', () => ({
 vi.mock('@main/services/TopicNamingService', () => ({
   topicNamingService: { maybeRenameAgentSession: mocks.maybeRenameAgentSession }
 }))
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) =>
-      name === 'RuntimeActivityService' ? defaultServiceInstances[name] : mocks.applicationGet(name)
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  const container = result.application.getContainer()
+  result.application.get.mockImplementation((name: string) =>
+    name === 'RuntimeActivityService' ? container.get(name) : mocks.applicationGet(name)
+  )
+  return result
+})
 
 const { AgentSessionRuntimeService } = await import('../AgentSessionRuntimeService')
 const { runtimeDriverRegistry } = await import('../../runtime/registry')
@@ -88,7 +90,7 @@ function getEntry(service: InstanceType<typeof AgentSessionRuntimeService>) {
 function currentTurn(entry: any) {
   const execution = entry.runtimeState.execution
   if (execution.kind === 'turn' || execution.kind === 'autonomous-turn') return execution.reply.turn
-  if (execution.kind === 'steer-transition') return execution.reply.turn
+  if (execution.kind === 'run-handoff') return execution.reply.turn
   return execution.lastTurn
 }
 
@@ -125,6 +127,9 @@ beforeEach(() => {
     }
     if (name === 'ClaudeCodeWarmQueryManager') {
       return { closeAll: mocks.closeWarmQueries }
+    }
+    if (name === 'ComposerFollowupQueueService') {
+      return { hasQueuedItemsForSession: () => false }
     }
     throw new Error(`Unexpected application.get(${name})`)
   })

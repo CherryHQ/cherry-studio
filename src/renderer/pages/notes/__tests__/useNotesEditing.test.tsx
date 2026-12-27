@@ -29,10 +29,22 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
+const readNote = vi.fn()
+
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(fetchNoteSummary).mockResolvedValue('Roadmap')
-  Object.assign(window, { api: { file: { readExternal: vi.fn().mockResolvedValue('note body') } } })
+  readNote.mockResolvedValue('note body')
+  Object.assign(window, {
+    api: {
+      ipcApi: {
+        request: async (route: string, input: { path: string }) => {
+          if (route !== 'file.read_text') throw new Error(`Unexpected request: ${route}`)
+          return { ok: true, data: await readNote(input.path) }
+        }
+      }
+    }
+  })
 })
 
 // Protect settled feedback, pending state, and the page's sole ownership of operation errors.
@@ -89,7 +101,7 @@ describe('useNotesEditing outcomes', () => {
   it.each(['null', 'rejection', 'empty source'])('leaves the name unchanged for %s', async (failure) => {
     if (failure === 'null') vi.mocked(fetchNoteSummary).mockResolvedValue(null)
     if (failure === 'rejection') vi.mocked(fetchNoteSummary).mockRejectedValue(new Error('offline'))
-    if (failure === 'empty source') vi.mocked(window.api.file.readExternal).mockResolvedValue('  ')
+    if (failure === 'empty source') readNote.mockResolvedValue('  ')
     const onRenameNode = vi.fn()
     const { result } = renderHook(() => useNotesEditing({ onRenameNode }))
     await act(async () => {

@@ -5,7 +5,10 @@ import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+import { FLOATING_MOTION_CLASS, FLOATING_SURFACE_CLASS } from './floating-surface'
 import { usePortalContainer } from './portal-container'
+
+type PopoverSurface = 'default' | 'bare'
 
 function Popover({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
@@ -21,9 +24,11 @@ function PopoverContent({
   sideOffset = 4,
   forceMount,
   portalContainer,
+  surface = 'default',
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
   portalContainer?: React.ComponentProps<typeof PopoverPrimitive.Portal>['container']
+  surface?: PopoverSurface
 }) {
   const defaultPortalContainer = usePortalContainer()
 
@@ -37,7 +42,9 @@ function PopoverContent({
         className={cn(
           // no-drag punches the popup's area out of any titlebar drag region it overlaps,
           // so hover/click reach the items instead of the window-drag hit test (Electron).
-          'z-[80] w-72 origin-(--radix-popover-content-transform-origin) rounded-lg border-[0.5px] bg-popover p-4 text-popover-foreground shadow-lg outline-hidden [-webkit-app-region:no-drag] data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
+          'z-[80] origin-(--radix-popover-content-transform-origin) outline-hidden [-webkit-app-region:no-drag]',
+          FLOATING_MOTION_CLASS,
+          surface === 'default' && ['w-72 p-4', FLOATING_SURFACE_CLASS],
           className
         )}
         {...props}
@@ -50,4 +57,4 @@ function PopoverAnchor({ ...props }: React.ComponentProps<typeof PopoverPrimitiv
   return <PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} />
 }
 
-export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger }
+export { Popover, PopoverAnchor, PopoverContent, type PopoverSurface, PopoverTrigger }

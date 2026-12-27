@@ -1,9 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 import {
   exportMessageAsMarkdown,
@@ -33,7 +33,7 @@ beforeAll(() => {
   }
 })
 
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
 }))
 
@@ -177,9 +177,12 @@ describe('collectExportableImages', () => {
     expect(refs).toEqual([])
   })
 
-  it('resolves generate_image output ids to file urls', async () => {
+  it.each([
+    { id: 'gen-1', name: 'painting.png' },
+    { id: 'gen-1', name: 'painting.png', metadata: { format: 'png', frameCount: 1 }, warning: 'GIF request not met' }
+  ])('exports historical and inspected generate_image outputs: %j', async (file) => {
     mockPhysicalPaths({ 'gen-1': '/data/Files/gen-1.png' })
-    const message = view([generateImagePart([{ id: 'gen-1', name: 'painting.png' }])], 'assistant')
+    const message = view([generateImagePart([file])], 'assistant')
 
     const { refs } = await collectExportableImages([message])
     expect(ipcApiRequest).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: ['gen-1'] })

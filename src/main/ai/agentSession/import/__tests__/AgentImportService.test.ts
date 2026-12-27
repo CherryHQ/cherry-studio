@@ -27,6 +27,7 @@ describe('Agent import publication', () => {
   const dbh = setupTestDatabase()
   let directory: string
   beforeEach(async () => {
+    vi.stubEnv('CHERRY_EDITION', 'global')
     BaseService.resetInstances()
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', null)
     directory = await mkdtemp(join(tmpdir(), 'deepseek-publication-'))
@@ -35,6 +36,7 @@ describe('Agent import publication', () => {
     )
   })
   afterEach(async () => {
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
     await rm(directory, { recursive: true, force: true })
   })
@@ -272,7 +274,7 @@ describe('Agent import publication', () => {
         .data.parts?.some((part) => part.type === 'text' && part.text.includes('banana'))
     )!
     agentSessionMessageService.selectBranch(session.id, sibling.id)
-    expect(sibling.runtimeResumeToken).toBeNull()
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(session.id)).toBeNull()
     expect(rows.every((row) => !row.data.runtimeAnchor)).toBe(true)
     BaseService.resetInstances()
     const reopened = new AgentImportService()

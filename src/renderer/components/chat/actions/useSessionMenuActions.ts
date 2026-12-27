@@ -1,75 +1,50 @@
 import { useCallback, useMemo } from 'react'
 
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
-import {
-  executeSessionMenuAction,
-  resolveSessionMenuActions,
-  type SessionActionContext
-} from '@renderer/components/chat/actions/sessionItemActions'
+import type { ResolvedAction } from './menuPresentation'
+import { resolveSessionCommand, resolveSessionMenuActions, type SessionActionContext } from './sessionItemActions'
 
-export function createSessionActionContext(context: SessionActionContext): SessionActionContext {
-  return context
-}
-
-export function getSessionMenuActions(actionContext: SessionActionContext) {
-  return resolveSessionMenuActions(actionContext)
-}
-
-export async function runSessionMenuAction(
-  action: ResolvedAction<SessionActionContext>,
-  actionContext: SessionActionContext
-) {
-  await executeSessionMenuAction(action, actionContext)
-}
-
-export type SessionMenuActionContextOverride = Partial<
-  Pick<SessionActionContext, 'isDeleting' | 'onDeletePermanently' | 'permanentDeleteShortcut' | 'startEdit'>
->
-
-export interface SessionMenuPreset<TItem> {
-  getActions: (item: TItem, contextOverride?: SessionMenuActionContextOverride) => readonly ResolvedAction[]
-  onAction: (
-    item: TItem,
-    action: ResolvedAction,
-    contextOverride?: SessionMenuActionContextOverride
-  ) => void | Promise<void>
+interface HistorySessionActions extends SessionActionContext {
+  onDelete: () => void | Promise<void>
+  onDeletePermanently?: () => void | Promise<void>
+  onTogglePin?: () => void
+  startEdit: () => void
 }
 
 export function useSessionMenuPreset<TItem>({
   getActionContext
 }: {
-  getActionContext: (item: TItem) => SessionActionContext
-}): SessionMenuPreset<TItem> {
-  const getActionContextWithOverride = useCallback(
-    (item: TItem, contextOverride?: SessionMenuActionContextOverride) => ({
-      ...getActionContext(item),
-      ...contextOverride
-    }),
+  getActionContext: (item: TItem) => HistorySessionActions
+}) {
+  const getActions = useCallback(
+    (item: TItem) => {
+      const { onTogglePin, onDeletePermanently, ...state } = getActionContext(item)
+      return resolveSessionMenuActions({
+        ...state,
+        canTogglePin: !!onTogglePin,
+        canDeletePermanently: !!onDeletePermanently
+      })
+    },
     [getActionContext]
   )
-  const getActions = useCallback(
-    (item: TItem, contextOverride?: SessionMenuActionContextOverride) =>
-      getSessionMenuActions(getActionContextWithOverride(item, contextOverride)) as ResolvedAction[],
-    [getActionContextWithOverride]
-  )
   const onAction = useCallback(
-    async (item: TItem, action: ResolvedAction, contextOverride?: SessionMenuActionContextOverride) => {
-      await runSessionMenuAction(action, getActionContextWithOverride(item, contextOverride))
+    async (item: TItem, action: ResolvedAction, override?: Pick<HistorySessionActions, 'startEdit'>) => {
+      const current = getActionContext(item)
+      const command = resolveSessionCommand(
+        { ...current, canTogglePin: !!current.onTogglePin, canDeletePermanently: !!current.onDeletePermanently },
+        action.id
+      )
+      switch (command?.command) {
+        case 'session.rename':
+          return (override ?? current).startEdit()
+        case 'session.toggle-pin':
+          return current.onTogglePin?.()
+        case 'session.delete':
+          return current.onDelete()
+        case 'session.delete-permanently':
+          return current.onDeletePermanently?.()
+      }
     },
-    [getActionContextWithOverride]
+    [getActionContext]
   )
-
   return useMemo(() => ({ getActions, onAction }), [getActions, onAction])
-}
-
-export function useSessionMenuActions(actionContext: SessionActionContext) {
-  const getActions = useCallback(() => getSessionMenuActions(actionContext), [actionContext])
-  const handleMenuAction = useCallback(
-    async (action: ResolvedAction<SessionActionContext>) => {
-      await runSessionMenuAction(action, actionContext)
-    },
-    [actionContext]
-  )
-
-  return { getActions, handleMenuAction }
 }

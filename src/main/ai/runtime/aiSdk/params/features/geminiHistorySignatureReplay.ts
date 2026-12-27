@@ -1,114 +1,54 @@
-import type { SharedV3ProviderOptions } from '@ai-sdk/provider'
-import { isToolUIPart, type LanguageModelMiddleware, type UIMessage } from 'ai'
+import type { LanguageModelMiddleware } from 'ai'
 
-import { definePlugin } from '@cherrystudio/ai-core'
-import { ENDPOINT_TYPE, UniqueModelIdSchema } from '@shared/data/types/model'
-import { isGemini3Model, isGemini4Model } from '@shared/utils/model'
+import { compatibleGeminiContent, geminiSignatures, omitGeminiSignature } from '@main/ai/messages/geminiTextSignature'
 
-import type { RequestFeature } from '../feature'
-
-function geminiSignatures(options: SharedV3ProviderOptions | undefined): Array<[string, string]> {
-  const signatures: Array<[string, string]> = []
-  for (const namespace of ['google', 'vertex', 'googleVertex']) {
-    const signature = options?.[namespace]?.thoughtSignature
-    if (typeof signature === 'string' && signature.trim()) signatures.push([namespace, signature])
-  }
-  return signatures
-}
-
-function indexForeignHistory(messages: UIMessage[], targetModelId: string): Map<string, boolean> {
-  const foreign = new Map<string, boolean>()
-  for (const message of messages) {
-    if (message.role !== 'assistant') continue
-    const metadata = message.metadata
-    const source = UniqueModelIdSchema.safeParse(
-      metadata && typeof metadata === 'object' && 'modelId' in metadata ? metadata.modelId : undefined
-    )
-    const isForeign = source.success && source.data !== targetModelId
-    for (const part of message.parts) {
-      if (isToolUIPart(part)) {
-        const key = `tool:${part.toolCallId}`
-        // Reused call IDs cannot identify a unique source.
-        foreign.set(key, isForeign && !foreign.has(key))
-      } else if (part.type === 'text') {
-        for (const [, signature] of geminiSignatures(part.providerMetadata)) {
-          const key = `text:${signature}`
-          foreign.set(key, isForeign && foreign.get(key) !== false)
-        }
-      }
-    }
-  }
-  return foreign
-}
-
-export const geminiHistorySignatureReplayFeature: RequestFeature = {
-  name: 'gemini-history-signature-replay',
-  applies: ({ request, endpointType, model }) =>
-    request.contextOwner !== 'caller' &&
-    endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT &&
-    (isGemini3Model(model) || isGemini4Model(model)),
-  contributeModelAdapters: ({ request, model }) => {
-    const foreign = indexForeignHistory(request.messages ?? [], model.id)
-    if (![...foreign.values()].includes(true)) return []
-
-    const middleware: LanguageModelMiddleware = {
-      specificationVersion: 'v3',
-      transformParams: async ({ params }) => {
-        const currentTurn = params.prompt.findLastIndex(
-          (message) =>
-            message.role === 'user' && message.content.some((part) => part.type === 'text' && part.text.trim())
-        )
-        if (currentTurn < 0) return params
-        return {
-          ...params,
-          prompt: params.prompt.map((message, index) => {
-            if (index >= currentTurn || message.role !== 'assistant') return message
-            return {
-              ...message,
-              content: message.content.map((part) => {
-                if (part.type === 'text') {
-                  const signatures = geminiSignatures(part.providerOptions).filter(([, signature]) =>
-                    foreign.get(`text:${signature}`)
-                  )
-                  if (signatures.length === 0) return part
-                  const providerOptions = { ...part.providerOptions }
-                  for (const [namespace] of signatures) {
-                    const options = { ...providerOptions[namespace] }
-                    delete options.thoughtSignature
-                    providerOptions[namespace] = options
-                  }
-                  return { ...part, providerOptions }
-                }
-                if (
-                  part.type !== 'tool-call' ||
-                  part.providerExecuted ||
-                  !foreign.get(`tool:${part.toolCallId}`) ||
-                  geminiSignatures(part.providerOptions).length === 0
-                )
-                  return part
-                return {
-                  ...part,
-                  providerOptions: {
-                    ...part.providerOptions,
-                    cherry: { ...part.providerOptions?.cherry, omitGeminiThoughtSignature: true }
-                  }
-                }
-              })
+export const geminiCompatibleToolSignatures: LanguageModelMiddleware = {
+  specificationVersion: 'v3',
+  transformParams: async ({ params }) => ({
+    ...params,
+    prompt: params.prompt.map((message) => {
+      if (message.role !== 'assistant') return message
+      let hasSignedCall = false
+      let batchEnd = 0
+      let omitBatch = false
+      return {
+        ...message,
+        content: message.content.map((part, index) => {
+          if (part.type !== 'tool-call' || part.providerExecuted) return part
+          if (index >= batchEnd) {
+            omitBatch = false
+            for (batchEnd = index; batchEnd < message.content.length; batchEnd++) {
+              const call = message.content[batchEnd]
+              if (call.type !== 'tool-call' || call.providerExecuted) break
+              omitBatch ||= call.providerOptions?.cherry?.omitGeminiThoughtSignature === true
             }
-          })
-        }
+          }
+          if (omitBatch) return omitGeminiSignature(part)
+          const options = part.providerOptions
+          const recorded = geminiSignatures(options)[0]?.[1]
+          const { extraContent, google } = compatibleGeminiContent(options)
+          const nested =
+            typeof google.thought_signature === 'string' && google.thought_signature.trim()
+              ? google.thought_signature
+              : undefined
+          if (!recorded && !nested && hasSignedCall) return part
+          hasSignedCall ||= Boolean(recorded || nested)
+          return {
+            ...part,
+            providerOptions: {
+              ...options,
+              ...(recorded && { google: { ...options?.google, thoughtSignature: recorded } }),
+              openaiCompatible: {
+                ...options?.openaiCompatible,
+                extra_content: {
+                  ...extraContent,
+                  google: { ...google, thought_signature: nested ?? recorded ?? 'skip_thought_signature_validator' }
+                }
+              }
+            }
+          }
+        })
       }
-    }
-
-    return [
-      definePlugin({
-        name: 'gemini-history-signature-replay',
-        enforce: 'pre',
-        configureContext: (context) => {
-          context.middlewares ??= []
-          context.middlewares.push(middleware)
-        }
-      })
-    ]
-  }
+    })
+  })
 }

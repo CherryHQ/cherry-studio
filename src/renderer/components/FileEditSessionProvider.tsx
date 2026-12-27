@@ -31,7 +31,9 @@ export function FileEditRecovery({
   const manager = use(FileEditSessionContext)
   if (!manager) throw new Error('File recovery requires a window session provider')
   const retained = useSyncExternalStore(manager.subscribe, manager.getSnapshot)
-  const failures = retained.filter((session) => session.conflict || session.saveError || session.readError)
+  const failures = retained.filter(
+    (session) => session.target === 'retired' || session.conflict || session.saveError || session.readError
+  )
   const [discardId, setDiscardId] = useState<string>()
   const discarding = retained.find((session) => session.sessionId === discardId)
   const { t } = useTranslation()
@@ -41,13 +43,17 @@ export function FileEditRecovery({
       {failures.length > 0 && (
         <div className="fixed right-4 bottom-4 z-50 max-w-md space-y-3 rounded-lg border border-warning-border bg-warning-subtle p-3 text-warning-subtle-foreground">
           {failures.map((session) => {
-            const reopen = getReopenAction?.(session)
+            const reopen = session.target !== 'retired' && !session.sealed ? getReopenAction?.(session) : undefined
             return (
               <div key={session.sessionId} role="alert" className="space-y-1">
                 <p className="break-all text-xs">{session.locator}</p>
                 <p className="text-sm">
                   {t(
-                    session.conflict ? 'agent.preview_pane.edit.conflict.title' : 'agent.preview_pane.edit.save_failed'
+                    session.target === 'retired'
+                      ? 'file_preview.unavailable.title'
+                      : session.conflict
+                        ? 'agent.preview_pane.edit.conflict.title'
+                        : 'agent.preview_pane.edit.save_failed'
                   )}
                 </p>
                 <div className="flex gap-2">
@@ -64,10 +70,10 @@ export function FileEditRecovery({
                     }>
                     {t('common.copy')}
                   </Button>
-                  {!session.conflict && !session.readError && (
+                  {session.target === 'ready' && !session.conflict && !session.readError && (
                     <Button
                       size="sm"
-                      disabled={session.isSaving}
+                      disabled={session.isSaving || session.sealed}
                       onClick={() =>
                         void manager
                           .recover(session.sessionId, 'retry')
@@ -79,7 +85,7 @@ export function FileEditRecovery({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={session.isSaving}
+                    disabled={session.isSaving || session.sealed}
                     onClick={() => setDiscardId(session.sessionId)}>
                     {t('agent.preview_pane.edit.discard')}
                   </Button>

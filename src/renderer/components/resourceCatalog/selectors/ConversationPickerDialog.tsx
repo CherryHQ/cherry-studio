@@ -24,6 +24,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@cherrystudio/ui'
+import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { matchesPinyinInitials } from '@renderer/utils/pinyin'
 
@@ -208,7 +209,7 @@ export function ConversationPickerDialog<T extends ConversationPickerItem>({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex h-[min(520px,calc(100vh-4rem))] w-[min(520px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[520px]"
+        className="flex h-[min(520px,calc(100vh-4rem))] w-[min(520px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 [--dialog-close-top:0.4375rem] sm:max-w-[520px]"
         showCloseButton={showCloseButton}>
         <DialogHeader className="sr-only">
           <DialogTitle>{labels.title}</DialogTitle>
@@ -220,8 +221,12 @@ export function ConversationPickerDialog<T extends ConversationPickerItem>({
           value={activeValue}
           onValueChange={handleActiveValueChange}
           onKeyDownCapture={handleNavigationKeyDown}
-          className="min-h-0 flex-1 bg-card [&_[data-slot=command-input-wrapper]]:h-[38px] [&_[data-slot=command-input-wrapper]]:flex-1 [&_[data-slot=command-input-wrapper]]:gap-2.5 [&_[data-slot=command-input-wrapper]]:border-b-0 [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]>svg]:size-8 [&_[data-slot=command-input-wrapper]>svg]:rounded-full [&_[data-slot=command-input-wrapper]>svg]:bg-secondary [&_[data-slot=command-input-wrapper]>svg]:p-2 [&_[data-slot=command-input-wrapper]>svg]:text-foreground-tertiary [&_[data-slot=command-input-wrapper]>svg]:opacity-100 [&_[data-slot=command-input]]:h-full [&_[data-slot=command-input]]:py-0 [&_[data-slot=command-input]]:text-sm [&_[data-slot=command-input]]:text-foreground">
-          <div className="flex items-center gap-2 border-b border-border py-1 pr-3">
+          className="min-h-0 flex-1 bg-transparent [&_[data-slot=command-input-wrapper]]:h-9 [&_[data-slot=command-input-wrapper]]:flex-1 [&_[data-slot=command-input-wrapper]]:gap-2.5 [&_[data-slot=command-input-wrapper]]:border-b-0 [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]>svg]:size-4.5 [&_[data-slot=command-input-wrapper]>svg]:text-muted-foreground [&_[data-slot=command-input-wrapper]>svg]:opacity-100 [&_[data-slot=command-input]]:h-full [&_[data-slot=command-input]]:py-0 [&_[data-slot=command-input]]:text-sm [&_[data-slot=command-input]]:text-foreground">
+          <div
+            className={cn(
+              'flex min-w-0 items-center gap-2 border-b-[0.5px] border-border-subtle py-1',
+              showCloseButton ? 'pr-12' : 'pr-3'
+            )}>
             <CommandInput
               autoFocus
               value={query}
@@ -266,7 +271,7 @@ export function ConversationPickerDialog<T extends ConversationPickerItem>({
                       // The neutral strong fill, not a semantic intent colour: `--{success,info,…}` are
                       // reserved for status feedback, and this tag marks an action, not a state. Neutral-first
                       // also keeps it loud without adding a hue.
-                      <Badge className="shrink-0 border-0 bg-neutral-900 font-normal text-white dark:bg-neutral-100 dark:text-neutral-900">
+                      <Badge className="shrink-0 border-0 bg-foreground font-normal text-background">
                         {createRow.tag}
                       </Badge>
                     ) : null}

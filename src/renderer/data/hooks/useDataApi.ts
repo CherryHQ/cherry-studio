@@ -37,7 +37,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Cache, KeyedMutator, ScopedMutator, SWRConfiguration } from 'swr'
-import useSWR, { preload, unstable_serialize, useSWRConfig } from 'swr'
+import useSWR, { mutate as defaultSwrMutate, preload, SWRConfig, unstable_serialize, useSWRConfig } from 'swr'
 import { createCacheHelper } from 'swr/_internal'
 import type { SWRInfiniteConfiguration, SWRInfiniteKeyedMutator } from 'swr/infinite'
 import useSWRInfinite, { unstable_serialize as unstable_serialize_infinite } from 'swr/infinite'
@@ -655,6 +655,27 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
   }
 }
 
+async function invalidateSwrCache(
+  cache: Cache,
+  mutateFn: ScopedMutator,
+  keys?: string | string[] | boolean
+): Promise<void> {
+  if (keys === true || keys === undefined) {
+    await mutateFn(() => true)
+    return
+  }
+  if (keys === false) return
+  const patterns = typeof keys === 'string' ? [keys] : keys
+  await invalidatePathPatterns(cache, mutateFn, patterns)
+}
+
+/**
+ * Invalidate SWR cache entries from non-React modules using the default global cache.
+ */
+export async function invalidateDataApiCache(keys?: string | string[] | boolean): Promise<void> {
+  await invalidateSwrCache(SWRConfig.defaultValue.cache, defaultSwrMutate, keys)
+}
+
 /**
  * Hook to invalidate SWR cache entries and trigger revalidation.
  *
@@ -689,13 +710,7 @@ export function useInvalidateCache() {
 
   const invalidate = useCallback(
     async (keys?: string | string[] | boolean): Promise<void> => {
-      if (keys === true || keys === undefined) {
-        await mutate(() => true)
-        return
-      }
-      if (keys === false) return
-      const patterns = typeof keys === 'string' ? [keys] : keys
-      await invalidatePathPatterns(cache, mutate, patterns)
+      await invalidateSwrCache(cache, mutate, keys)
     },
     [cache, mutate]
   )
@@ -1014,6 +1029,7 @@ export function useInfiniteQuery<TPath extends ApiPath>(
  * Unlike SWR's bound mutator, a captured writer keeps targeting the query that
  * created it after the mounted hook switches keys. It never revalidates; use
  * the query's regular `mutate` or `refresh` for SWR request lifecycle behavior.
+ * Pass the pages read before a server request as `expectedPages` to publish a replacement only if the cache is still idle and unchanged.
  */
 export function useWriteInfiniteCache<TPath extends ApiPath>(
   path: CursorPaginatedPath<TPath>,
@@ -1027,7 +1043,10 @@ export function useWriteInfiniteCache<TPath extends ApiPath>(
   )
 
   return useCallback(
-    async (value: InfiniteCacheValue<ResponseForPath<TPath, 'GET'>>) => {
+    async (
+      value: InfiniteCacheValue<ResponseForPath<TPath, 'GET'>>,
+      expectedPages?: ResponseForPath<TPath, 'GET'>[]
+    ) => {
       type Page = ResponseForPath<TPath, 'GET'>
 
       const collectPageEntries = (cachedPages: Page[] | undefined) => {
@@ -1043,6 +1062,19 @@ export function useWriteInfiniteCache<TPath extends ApiPath>(
           previousPage = page as CursorPaginationResponse<unknown>
         }
         return entries
+      }
+
+      if (expectedPages) {
+        const [get, publish] = createCacheHelper<Page[]>(cache, infiniteCacheKey)
+        const current = get()
+        if (current.isValidating || current.data !== expectedPages || !Array.isArray(value)) return
+        for (const { page, serializedKey } of collectPageEntries(value)) {
+          const [getPage, publishPage] = createCacheHelper<Page>(cache, serializedKey)
+          if (getPage().data !== page) publishPage({ data: page })
+        }
+        const next = { data: value, _l: value.length }
+        publish(next)
+        return value
       }
 
       let didCommit = false

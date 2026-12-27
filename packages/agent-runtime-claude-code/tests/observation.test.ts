@@ -14,7 +14,7 @@ import { expect, it, vi } from 'vitest'
 
 import { claudeThread, type ClaudeObservation } from '../src'
 import { ClaudeFeed } from '../src/observation'
-import { confirmed, observe, textOf } from './nativeFixture'
+import { confirmed, inputId, observe, textOf } from './nativeFixture'
 import { assistantMessage, wireFixture } from './wireFixture'
 
 setFlagsFromString('--expose_gc')
@@ -148,6 +148,10 @@ it('attaches current background occupancy without replaying an earlier completio
         {
           type: 'background-tasks',
           tasks: [{ task_id: 'child', task_type: 'local_agent', description: 'Still working' }]
+        },
+        {
+          type: 'background-results',
+          result: { status: 'unknown', error: expect.objectContaining({ code: 'missing-result-origin' }) }
         },
         { type: 'background-work-state', active: true }
       ])
@@ -892,4 +896,176 @@ it('shares retained native history across critical frames held for a stalled obs
     Array.from({ length: 90 }, () => [{ type: 'session', sessionId }])
   )
   await observation.stop()
+})
+
+it('keeps foreground turn and activity active when mismatched or unattributed zero-output results arrive on the wire', async () => {
+  const test = await wireFixture()
+  try {
+    const firstInput = test.view.snapshot.inputs[0].nativeInput!.id
+    test.send({
+      type: 'result',
+      subtype: 'success',
+      uuid: randomUUID(),
+      session_id: test.sessionId,
+      user_message_uuid: firstInput,
+      num_turns: 1,
+      result: 'First done',
+      is_error: false,
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 1, output_tokens: 1 },
+      modelUsage: {},
+      permission_denials: []
+    } as unknown as SDKMessage)
+    await expect.poll(() => test.view.snapshot.inputs[0].outcome).toBe('completed')
+
+    const secondId = inputId()
+    await test.root.input!.followUp!.submit({ inputId: secondId, text: 'Second turn' })
+    const secondInput = test.view.snapshot.inputs.find((entry) => entry.inputId === secondId)!.nativeInput!.id
+    expect(test.root.claude.state().active).toBe(true)
+
+    const staleResultUuid = randomUUID()
+    test.send({
+      type: 'result',
+      subtype: 'success',
+      uuid: staleResultUuid,
+      session_id: test.sessionId,
+      user_message_uuid: firstInput,
+      num_turns: 0,
+      duration_ms: 15,
+      result: '',
+      is_error: false,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: []
+    } as unknown as SDKMessage)
+    await test.view.event((message) => 'uuid' in message && message.uuid === staleResultUuid)
+    const staleBatch = test.view.batches.find((batch) =>
+      batch.native.some(({ message }) => 'uuid' in message && message.uuid === staleResultUuid)
+    )!
+    expect(test.root.claude.state().active).toBe(true)
+    expect(staleBatch.controls).toEqual([expect.objectContaining({ type: 'diagnostic' })])
+    expect(staleBatch.events).not.toContainEqual({ type: 'activity.changed', activity: { state: 'idle' } })
+
+    const emptyResultUuid = randomUUID()
+    test.send({
+      type: 'result',
+      subtype: 'success',
+      uuid: emptyResultUuid,
+      session_id: test.sessionId,
+      num_turns: 0,
+      duration_ms: 19,
+      result: '',
+      is_error: false,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: []
+    } as unknown as SDKMessage)
+    await test.view.event((message) => 'uuid' in message && message.uuid === emptyResultUuid)
+    const emptyBatch = test.view.batches.find((batch) =>
+      batch.native.some(({ message }) => 'uuid' in message && message.uuid === emptyResultUuid)
+    )!
+    expect(test.root.claude.state().active).toBe(true)
+    expect(emptyBatch.controls).toEqual([expect.objectContaining({ type: 'diagnostic' })])
+    expect(emptyBatch.events).not.toContainEqual({ type: 'activity.changed', activity: { state: 'idle' } })
+
+    const reply = test.assistant('Actual reply')
+    test.send(reply)
+    test.send({
+      type: 'result',
+      subtype: 'success',
+      uuid: randomUUID(),
+      session_id: test.sessionId,
+      user_message_uuid: secondInput,
+      num_turns: 1,
+      result: 'Actual reply',
+      is_error: false,
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 2, output_tokens: 3 },
+      modelUsage: {},
+      permission_denials: []
+    } as unknown as SDKMessage)
+    await expect
+      .poll(() => test.view.snapshot.inputs.find((entry) => entry.inputId === secondId)?.outcome)
+      .toBe('completed')
+    expect(test.root.claude.state().active).toBe(false)
+    expect(test.view.snapshot.activity.state).toBe('idle')
+    expect(textOf(test.view.snapshot)).toContain('Actual reply')
+  } finally {
+    await test.close()
+  }
+})
+
+it('preserves prior foreground input ownership across a mid-turn steer boundary', async () => {
+  const test = await wireFixture()
+  try {
+    const firstInput = test.view.snapshot.inputs[0].nativeInput!.id
+    test.send({
+      type: 'stream_event',
+      uuid: randomUUID(),
+      session_id: test.sessionId,
+      parent_tool_use_id: null,
+      user_message_uuid: firstInput,
+      event: { type: 'message_start', message: { ...test.assistant('').message, content: [] } }
+    } as unknown as SDKMessage)
+    await expect.poll(() => test.root.claude.state().active).toBe(true)
+
+    const steerId = inputId()
+    await test.root.input!.steer!.submit({ inputId: steerId, text: 'Folded steer' })
+    const steerInput = test.view.snapshot.inputs.find((entry) => entry.inputId === steerId)!.nativeInput!.id
+    test.send({
+      type: 'system',
+      subtype: 'status',
+      status: 'requesting',
+      uuid: randomUUID(),
+      session_id: test.sessionId,
+      user_message_uuids: [steerInput]
+    } as unknown as SDKMessage)
+    await expect
+      .poll(() =>
+        test.view.batches
+          .flatMap((batch) => batch.controls ?? [])
+          .some((control) => control.type === 'input-boundary' && control.inputIds.includes(steerId))
+      )
+      .toBe(true)
+
+    // Unrelated UUID must still be rejected.
+    const unrelatedUuid = randomUUID()
+    test.send({
+      type: 'result',
+      subtype: 'success',
+      uuid: unrelatedUuid,
+      session_id: test.sessionId,
+      user_message_uuid: randomUUID(),
+      num_turns: 0,
+      result: '',
+      is_error: false,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: []
+    } as unknown as SDKMessage)
+    await test.view.event((message) => 'uuid' in message && message.uuid === unrelatedUuid)
+    expect(test.root.claude.state().active).toBe(true)
+
+    // Original turn UUID still settles the merged turn when the reply keeps its opening UUID.
+    test.send({
+      type: 'result',
+      subtype: 'success',
+      uuid: randomUUID(),
+      session_id: test.sessionId,
+      user_message_uuid: firstInput,
+      num_turns: 1,
+      result: 'Merged reply',
+      is_error: false,
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 2, output_tokens: 2 },
+      modelUsage: {},
+      permission_denials: []
+    } as unknown as SDKMessage)
+    await expect
+      .poll(() => test.view.snapshot.inputs.find((entry) => entry.nativeInput?.id === firstInput)?.outcome)
+      .toBe('completed')
+    expect(test.root.claude.state().active).toBe(false)
+  } finally {
+    await test.close()
+  }
 })

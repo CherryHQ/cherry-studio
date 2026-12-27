@@ -1,7 +1,7 @@
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ComputerUse, type ComputerUseClient } from '@cherrystudio/computer-use'
+import { ComputerUse, type ComputerUseClient, ComputerUseError } from '@cherrystudio/computer-use'
 import type * as ComputerUseModule from '@cherrystudio/computer-use'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
@@ -31,6 +31,7 @@ beforeEach(() => {
   bypass = false
   client = {
     listApps: async () => (running ? [app] : []),
+    getCapabilities: async () => ({ platform: process.platform, capabilities: [] }),
     resolveAppIdentity: async () => ({ id: app.identity, name: app.name, query: app.identity }),
     resolveApp: async () => {
       effects.push('launch')
@@ -56,6 +57,8 @@ beforeEach(() => {
   service = new ComputerUseService()
 })
 afterEach(async () => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   toolApprovalRegistry.clear()
   await service._doStop()
 })
@@ -97,6 +100,93 @@ describe('native application authorization boundary', () => {
     await respond('reject')
     await rejected
     expect(effects).toEqual(before)
+  })
+
+  it.each(['act', 'perform', 'launch'] as const)(
+    'cancels a pending native %s when its Always grant is revoked',
+    async (kind) => {
+      running = kind !== 'launch'
+      const task = service.createTask('owner', 'Agent', undefined, authorization)
+      const waiting = Promise.withResolvers<AbortSignal>()
+      const release = Promise.withResolvers<void>()
+      const park = async (signal: AbortSignal) => {
+        waiting.resolve(signal)
+        await release.promise
+        signal.throwIfAborted()
+      }
+      const { act, resolveApp } = client
+      client.act = async (input, options) => {
+        await park(options!.signal!)
+        return act(input, options)
+      }
+      client.perform = async ({ appSessionId }, options) => {
+        await park(options!.signal!)
+        effects.push('input')
+        return { status: 'completed', appSessionId }
+      }
+      client.resolveApp = async (input, options) => {
+        await park(options!.signal!)
+        return resolveApp(input, options)
+      }
+      const work = service.resolveApp(task, 'Editor').then(async ({ id }) => {
+        if (kind !== 'launch')
+          await service[kind](task, { type: 'click', appSessionId: id, elementId: 'ok', snapshotId: 's' })
+      })
+      await respond('always')
+      const signal = await waiting.promise
+      await service.approvals.revoke('com.example.other')
+      expect(signal.aborted).toBe(false)
+      await service.approvals.revoke(app.identity)
+      // Granting access again must not revive the old request.
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.approved_apps', [app.identity])
+      release.resolve()
+      await expect(work).rejects.toMatchObject({ name: 'AbortError' })
+      expect(effects).toEqual(running ? ['open'] : [])
+    }
+  )
+
+  function useX11() {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }))
+    vi.stubEnv('WAYLAND_DISPLAY', undefined)
+    vi.stubEnv('XDG_SESSION_TYPE', 'x11')
+  }
+
+  it.each(['UNSUPPORTED_CAPABILITY', 'CLEANUP_FAILED'] as const)(
+    'does not restart X11 after unconfirmed cleanup (%s)',
+    async (code) => {
+      useX11()
+      const failure = new ComputerUseError(code, 'Shutdown failed', { cleanup: 'unconfirmed' })
+      vi.mocked(ComputerUse.start).mockRejectedValueOnce(failure)
+      const task = service.createTask('owner', 'Agent', undefined, authorization)
+      await expect(service.listApps(task)).rejects.toBe(failure)
+      await service.finishTask(task)
+      await expect(
+        service.listApps(service.createTask('owner', 'Agent', undefined, authorization))
+      ).rejects.toMatchObject({
+        code: 'CLEANUP_UNCONFIRMED'
+      })
+    }
+  )
+
+  it('keeps X11 observations available without an idle source but blocks input and launch', async () => {
+    useX11()
+    const unavailable = Object.assign(new ComputerUseError('UNSUPPORTED_CAPABILITY', 'No idle source'), {
+      code: 'INPUT_ACTIVITY_UNKNOWN'
+    })
+    vi.mocked(ComputerUse.start).mockImplementation(async (options) => {
+      if (options && 'taskOptions' in options) throw unavailable
+      return client
+    })
+    bypass = true
+    const task = service.createTask('owner', 'Agent', undefined, authorization)
+    const { id } = await service.resolveApp(task, 'Editor')
+    await service.getAppState(task, { appSessionId: id })
+    await expect(service.act(task, { type: 'click', appSessionId: id, elementId: 'ok', snapshotId: 's' })).rejects.toBe(
+      unavailable
+    )
+    running = false
+    await expect(service.resolveApp(task, 'Editor')).rejects.toBe(unavailable)
+    expect(effects).toEqual(['open', 'read'])
   })
 
   it('bypass skips consent but still enforces the user stop and disabled setting', async () => {
