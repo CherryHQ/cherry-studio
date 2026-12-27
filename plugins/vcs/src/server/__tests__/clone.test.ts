@@ -105,7 +105,7 @@ describe('parseGitRemoteUrl & isValidGitBranchName', () => {
     expect(isValidGitBranchName('feat/workspace-create')).toBe(true)
     expect(isValidGitBranchName('release-1.0')).toBe(true)
 
-    for (const bad of ['', '-v', 'a b', 'a..b', 'refs@{0}', 'foo.lock', 'foo/bar.lock/', '/lead', 'trail.']) {
+    for (const bad of ['', '-v', 'HEAD', 'a b', 'a..b', 'refs@{0}', 'foo.lock', 'foo/bar.lock/', '/lead', 'trail.']) {
       expect(isValidGitBranchName(bad)).toBe(false)
     }
   })

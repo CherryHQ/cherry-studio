@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-cursor",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Local Cursor SDK sessions for Cherry Studio.",
   "license": "MIT",
   "repository": {
@@ -32,7 +32,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-cursor/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/agent-runtime-cursor/tsconfig.json"
   },
   "dependencies": {
     "@cherrystudio/agent-runtime": "workspace:*",
@@ -42,6 +42,6 @@
   "devDependencies": {
     "@types/node": "^24.10.4",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc"
+    "typescript": "7.1.2"
   }
 }

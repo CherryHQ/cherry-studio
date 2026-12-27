@@ -232,3 +232,17 @@ it('completes native close, registry teardown, and commit observer end when beha
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it('refuses process placement before taking ownership of durable storage', async () => {
+  const openStorage = vi.fn(async () => {
+    throw new Error('unexpected storage access')
+  })
+  const result = await createPiDurableRuntime({
+    placement: 'shared',
+    backendId: runtimeId('placement'),
+    openStorage,
+    harness: { models: createModels(), registry: createRegistry() }
+  })
+  expect(result).toMatchObject({ status: 'unsupported', error: { code: 'unsupported-placement' } })
+  expect(openStorage).not.toHaveBeenCalled()
+})

@@ -14,7 +14,7 @@ export function usePluginDiffSources(
   const snapshot = useUiPluginRegistrySnapshot(registry)
 
   return useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return [...registry.getExtensions(agentDiffSourcePoint)].sort((a, b) => {
       const orderDiff = (a.contribution.order ?? 0) - (b.contribution.order ?? 0)
       return orderDiff !== 0 ? orderDiff : a.contribution.id.localeCompare(b.contribution.id)

@@ -150,6 +150,19 @@ function resultFailure(message: SDKResultMessage): ClaudeResultFailure | undefin
   }
 }
 
+function extractResultInputUuids(message: SDKResultMessage): readonly string[] {
+  const uuids = new Set<string>()
+  if ('user_message_uuids' in message && Array.isArray(message.user_message_uuids)) {
+    for (const uuid of message.user_message_uuids) {
+      if (typeof uuid === 'string' && uuid.length > 0) uuids.add(uuid)
+    }
+  }
+  if ('user_message_uuid' in message && typeof message.user_message_uuid === 'string' && message.user_message_uuid) {
+    uuids.add(message.user_message_uuid)
+  }
+  return [...uuids]
+}
+
 function mapTaskStatus(status: SdkTaskStatus): ClaudeTaskFact['status'] | undefined {
   switch (status) {
     case 'pending':
@@ -181,6 +194,8 @@ export class ClaudeControlState {
     { toolCallId?: string; notified: boolean; answered: boolean; awaitingWake: boolean; hasParent: boolean }
   >()
   private readonly notificationRuns = new Set<string>()
+  private readonly activeInputUuids = new Set<string>()
+  private sawTopLevelOutput = false
   private reasoningTokens?: number
   private readonly taskTools = new Map<string, string>()
   private messageUuid?: string
@@ -200,13 +215,25 @@ export class ClaudeControlState {
     }
   }
 
-  beginTurn(): void {
+  beginTurn(inputUuids?: readonly string[], options?: { preserveActiveInputs?: boolean }): void {
+    const keepActiveInputs = options?.preserveActiveInputs === true && this.isTurnActive && !this.autonomousTurn
     this.isTurnActive = true
     this.sawAbortedMessage = false
     this.autonomousTurn = false
     this.reasoningTokens = undefined
     this.messageUuid = undefined
     this.notificationRuns.clear()
+    this.sawTopLevelOutput = false
+    if (!keepActiveInputs) this.activeInputUuids.clear()
+    if (inputUuids) for (const uuid of inputUuids) this.activeInputUuids.add(uuid)
+  }
+
+  startForegroundInput(uuid: string): void {
+    if (this.isTurnActive && !this.autonomousTurn) {
+      this.activeInputUuids.add(uuid)
+      return
+    }
+    this.beginTurn([uuid])
   }
 
   private beginAutonomousTurn(runIds: readonly string[]): void {
@@ -224,6 +251,8 @@ export class ClaudeControlState {
   private finishTurn(failed: boolean): void {
     if (!this.isTurnActive) return
     this.isTurnActive = false
+    this.activeInputUuids.clear()
+    this.sawTopLevelOutput = false
     for (const [id, pending] of this.pendingResults) {
       if (this.notificationRuns.has(id)) {
         pending.answered = true
@@ -242,35 +271,102 @@ export class ClaudeControlState {
     this.publishBackgroundResults('if-unknown')
   }
 
-  accept(message: SDKMessage, compactionSummary?: string): void {
+  accept(message: SDKMessage, compactionSummary?: string): boolean {
     if (message.type === 'assistant' && isSyntheticClaudeModel(message.message.model)) {
       this.sawAbortedMessage ||= message.aborted === true
-      return
+      return true
     }
     if (
       message.type === 'stream_event' &&
       message.event.type === 'message_start' &&
       isSyntheticClaudeModel(message.event.message.model)
     )
-      return
+      return true
     if ('parent_tool_use_id' in message && message.parent_tool_use_id != null) {
       if (message.type === 'assistant')
         this.emit({ type: 'response-start', responseId: message.message.id, messageUuid: message.uuid })
-      return
+      return true
     }
     if (message.type === 'result') {
       const failure = resultFailure(message)
+      const isModelLessEmptySuccess =
+        !failure &&
+        message.subtype === 'success' &&
+        !message.is_error &&
+        message.num_turns === 0 &&
+        message.result === '' &&
+        message.structured_output === undefined
       if (message.origin?.kind === 'task-notification' && !this.autonomousTurn) {
-        if (this.isTurnActive || !failure || message.origin.subkind) return
+        if (this.isTurnActive || !failure || message.origin.subkind) return false
         const runId = message.origin.runId
         if (runId !== undefined) {
           const pending = this.pendingResults.get(runId)
-          if (!pending || pending.answered) return
+          if (!pending || pending.answered) return false
           this.beginAutonomousTurn([runId])
         } else {
           const notified = [...this.pendingResults].filter(([, pending]) => pending.notified && !pending.answered)
-          if (notified.length === 0) return
+          if (notified.length === 0) return false
           if (notified.length === 1) this.beginAutonomousTurn([notified[0][0]])
+        }
+      }
+      // Coalesced background completions emit empty num_turns: 0 results before the shared reply finishes.
+      if (
+        this.autonomousTurn &&
+        message.origin?.kind === 'task-notification' &&
+        isModelLessEmptySuccess &&
+        !this.sawTopLevelOutput
+      ) {
+        if (message.origin.runId) this.notificationRuns.add(message.origin.runId)
+        this.emit({
+          type: 'diagnostic',
+          message: 'Claude Code ignored coalesced empty task-notification result',
+          detail: {
+            resultUuid: message.uuid,
+            runId: message.origin.runId,
+            numTurns: message.num_turns,
+            durationMs: message.duration_ms
+          }
+        })
+        return false
+      }
+      // Reject stale or unattributed empty results so they cannot prematurely close an active foreground turn.
+      if (this.isTurnActive && !this.autonomousTurn && !failure?.startupReason) {
+        const resultUuids = extractResultInputUuids(message)
+        if (resultUuids.length > 0 && this.activeInputUuids.size > 0) {
+          if (!resultUuids.some((uuid) => this.activeInputUuids.has(uuid))) {
+            this.emit({
+              type: 'diagnostic',
+              message: 'Claude Code ignored result for a different turn input',
+              detail: {
+                resultUuid: message.uuid,
+                userMessageUuids: resultUuids,
+                activeInputUuids: [...this.activeInputUuids],
+                origin: message.origin?.kind,
+                numTurns: message.num_turns,
+                durationMs: message.duration_ms,
+                terminalReason: message.terminal_reason
+              }
+            })
+            return false
+          }
+        } else if (
+          resultUuids.length === 0 &&
+          isModelLessEmptySuccess &&
+          !this.sawTopLevelOutput &&
+          !('local_command' in message && message.local_command)
+        ) {
+          this.emit({
+            type: 'diagnostic',
+            message: 'Claude Code ignored unattributed zero-output result during active turn',
+            detail: {
+              resultUuid: message.uuid,
+              origin: message.origin?.kind,
+              numTurns: message.num_turns,
+              durationMs: message.duration_ms,
+              terminalReason: message.terminal_reason
+            }
+          })
+          return false
         }
       }
       this.publishBackgroundResults('if-unknown')
@@ -287,7 +383,7 @@ export class ClaudeControlState {
         failure
       })
       this.finishTurn(!!failure)
-      return
+      return true
     }
     if (
       !this.isTurnActive &&
@@ -304,9 +400,18 @@ export class ClaudeControlState {
     if (message.type === 'user' && message.origin?.kind === 'task-notification' && message.origin.runId)
       this.notificationRuns.add(message.origin.runId)
 
-    if (message.type === 'stream_event' && message.event.type === 'message_start')
-      this.emit({ type: 'response-start', responseId: message.event.message.id })
+    if (message.type === 'stream_event') {
+      if (
+        message.event.type === 'message_start' ||
+        message.event.type === 'content_block_start' ||
+        message.event.type === 'content_block_delta'
+      )
+        this.sawTopLevelOutput = true
+      if (message.event.type === 'message_start')
+        this.emit({ type: 'response-start', responseId: message.event.message.id })
+    }
     if (message.type === 'assistant') {
+      this.sawTopLevelOutput = true
       this.messageUuid = message.uuid
       this.emit({ type: 'response-start', responseId: message.message.id, messageUuid: message.uuid })
       this.sawAbortedMessage ||= message.aborted === true
@@ -338,7 +443,7 @@ export class ClaudeControlState {
       }
     }
     if (message.type === 'tool_progress') this.handleToolProgressMessage(message)
-    if (message.type !== 'system') return
+    if (message.type !== 'system') return true
     switch (message.subtype) {
       case 'plugin_install':
         if (message.status === 'failed')
@@ -347,7 +452,7 @@ export class ClaudeControlState {
             message: 'Claude Code plugin installation failed',
             detail: { tag: message.subtype }
           })
-        return
+        return true
       case 'informational':
         if (message.level === 'warning' || message.prevent_continuation)
           this.emit({
@@ -355,7 +460,7 @@ export class ClaudeControlState {
             message: 'Claude Code warning',
             detail: { tag: message.tag, level: message.level }
           })
-        return
+        return true
       case 'session_writes_lost':
         this.emit({
           type: 'diagnostic',
@@ -369,7 +474,7 @@ export class ClaudeControlState {
             sessionIds: message.transcript_session_ids
           }
         })
-        return
+        return true
       case 'init': {
         this.emit({ type: 'session', sessionId: message.session_id, permissionMode: message.permissionMode })
         if (message.plugin_errors?.length)
@@ -382,35 +487,35 @@ export class ClaudeControlState {
           (server) => server.status === 'failed' || server.status === 'needs-auth'
         )
         if (failed.length) this.emit({ type: 'diagnostic', message: 'MCP servers not connected', detail: failed })
-        return
+        return true
       }
       case 'task_started':
       case 'task_progress':
       case 'task_updated':
       case 'task_notification':
         this.handleTaskSystemMessage(message)
-        return
+        return true
       case 'status':
         this.handleStatusSystemMessage(message)
-        return
+        return true
       case 'compact_boundary':
         this.handleCompactBoundarySystemMessage(message, compactionSummary)
-        return
+        return true
       case 'session_state_changed':
         this.handleSessionStateChangedSystemMessage(message)
-        return
+        return true
       case 'api_retry':
         this.handleApiRetrySystemMessage(message)
-        return
+        return true
       case 'thinking_tokens':
         this.reasoningTokens = message.estimated_tokens
-        return
+        return true
       case 'commands_changed':
         this.emit({
           type: 'supported-commands',
           commands: normalizeClaudeCommands(message.commands, this.readSkills?.())
         })
-        return
+        return true
       case 'background_tasks_changed':
         this.backgroundTasks = message.tasks
         for (const task of message.tasks) {
@@ -430,7 +535,7 @@ export class ClaudeControlState {
         this.backgroundWorkReleasePending = message.tasks.length === 0
         if (message.tasks.length) this.emit({ type: 'background-work-state', active: true })
     }
-    return undefined
+    return true
   }
   private readBackgroundTasks() {
     return this.backgroundTasks.map((task) => {

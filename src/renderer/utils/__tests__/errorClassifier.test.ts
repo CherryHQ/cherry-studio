@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
 import { serializeError } from '../../../main/ai/utils/serializeError'
 import { OAuthAuthenticationRequiredError } from '../../../main/services/oauth/errors'
@@ -62,6 +63,20 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it('routes Chinese quota JSON without a precomputed category to provider quota recovery (#23588)', () => {
+    const error = makeApiCallAttempt({
+      message: 'Forbidden',
+      statusCode: 403,
+      responseBody: JSON.stringify({ error: { type: 'new_api_error', message: '用户额度不足, 剩余额度: ＄0.000000' } })
+    })
+
+    expect(classifyError(error, 'cherryin')).toEqual({
+      category: 'quota',
+      i18nKey: 'error.diagnosis.quota',
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
   describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
     it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
       expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
@@ -341,14 +356,15 @@ describe('classifyError', () => {
 
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
-    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
+    ['codemode', '{"code":"console.log(123']
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -367,7 +383,7 @@ describe('classifyError', () => {
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -626,6 +642,38 @@ describe('classifyError', () => {
       i18nKey: 'error.diagnosis.bad_request',
       navTarget: '/settings/provider?id=custom'
     })
+  })
+
+  it('explains an image aspect-ratio rejection and preserves its reported position', () => {
+    const detail =
+      "invalid params, messages[83]'s content[3] image's aspect ratio exceeds 200:1, please check your input (2013)"
+    const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+    const error = serializeError(
+      new APICallError({
+        message: 'Invalid parameters',
+        statusCode: 400,
+        url: 'https://provider.test/v1/chat/completions',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+
+    expect(classifyError(error, 'minimax')).toEqual(expected)
+    expect(error.message).toContain("messages[83]'s content[3]")
+    expect(classifyError(makeError({ message: `API Error: 400 (${detail})` }))).toEqual(expected)
+    expect(classifyError(makeError({ message: detail, statusCode: 429 })).category).toBe('rate_limit')
+  })
+
+  it('routes DeepSeek Harness route ownership errors to local configuration from a marked response stream', () => {
+    const message = 'DeepSeek Harness route cherry-studio-codemate-gateway is not owned by CodeMate'
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error, 'deepseek')).toEqual({
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
+    })
+    expect(classifyError({ ...error, statusCode: 503 }, 'deepseek').category).toBe('server')
   })
 
   it('leaves app-owned guidance in control of a marked unknown error', () => {
@@ -1431,6 +1479,48 @@ required service tier.`
     expect(result.category).toBe('content')
   })
 
+  it.each([
+    'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+    'Summarization failed: Provider finish_reason: content_filter'
+  ])('classifies compaction content filter rejection specifically: %s', (message) => {
+    expect(classifyError(makeError({ message, providerId: 'openai' }), 'openai')).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('classifies tagged compaction_content_filtered errors specifically', () => {
+    expect(
+      classifyError(
+        makeError({
+          message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+          i18nKey: 'compaction_content_filtered'
+        })
+      )
+    ).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('keeps ordinary content_filter rejections on the generic content diagnosis', () => {
+    expect(classifyError(makeError({ message: 'Provider finish_reason: content_filter' }))).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.content',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    'Compaction failed: Summarization failed: context_length_exceeded',
+    'Compaction failed: Summarization failed: 400 Bad Request',
+    'Compaction failed: Summarization failed: 429 rate_limit_exceeded'
+  ])('does not misclassify non-content compaction errors as content filtered: %s', (message) => {
+    expect(classifyError(makeError({ message })).i18nKey).not.toBe('error.diagnosis.compaction_content_filtered')
+  })
+
   // Server
   it('classifies 500 as server', () => {
     const result = classifyError(makeError({ statusCode: 500 }))
@@ -1673,4 +1763,34 @@ it('does not classify local agent session message part invariant errors as strea
   )
   expect(result.category).toBe('unknown')
   expect(result.i18nKey).toBe('error.diagnosis.unknown')
+})
+
+describe('classifyError local-llm provider errors', () => {
+  it('classifies local VRAM exhaustion as prefill_memory even during response-stream', () => {
+    const error = makeError({
+      message: 'A context size of 24 is too large for the available VRAM',
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(error, LOCAL_LLM_PROVIDER_ID)).toEqual({
+      category: 'prefill_memory',
+      i18nKey: 'error.diagnosis.prefill_memory',
+      navTarget: null
+    })
+  })
+
+  it('keeps unrecognized local-llm stream failures as unknown instead of network stream interruption', () => {
+    const message = 'Local multimodal runtime exited (1): segfault'
+    expect(classifyError(makeError({ message, streamStage: 'response-stream' }), LOCAL_LLM_PROVIDER_ID)).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+    expect(
+      classifyError(makeError({ message, streamStage: 'response-stream', providerId: LOCAL_LLM_PROVIDER_ID }))
+    ).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
 })

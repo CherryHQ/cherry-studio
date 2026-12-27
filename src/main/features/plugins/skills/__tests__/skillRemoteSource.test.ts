@@ -84,6 +84,10 @@ describe('skillRemoteSource', () => {
     await expect(runFetch('unknown:foo/bar')).rejects.toThrow('Unknown install source: unknown')
   })
 
+  it('throws on an install source inherited from Object.prototype', async () => {
+    await expect(runFetch('constructor:foo/bar')).rejects.toThrow('Unknown install source: constructor')
+  })
+
   it('rejects ambiguous claude-plugins identifiers without a directory path', async () => {
     const createTempDirSpy = vi.mocked(skillInstallArchive.createTempDir)
 

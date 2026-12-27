@@ -563,13 +563,29 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     maxOutputTokens?: number,
     overrideReasoning = false
   ): ProviderOptions | undefined {
-    if (overrideReasoning) return undefined
-    return mapReasoningEffortToProviderOptions(
-      provider,
-      model,
-      params.reasoning?.effort ?? params.reasoning_effort,
-      maxOutputTokens
-    )
+    const base = overrideReasoning
+      ? undefined
+      : mapReasoningEffortToProviderOptions(
+          provider,
+          model,
+          params.reasoning?.effort ?? params.reasoning_effort,
+          maxOutputTokens
+        )
+    const summary = params.reasoning?.summary
+    const parallelToolCalls = params.parallel_tool_calls
+    const extraOpenAi: Record<string, unknown> = {
+      ...(summary === 'auto' || summary === 'concise' || summary === 'detailed' ? { reasoningSummary: summary } : {}),
+      ...(typeof parallelToolCalls === 'boolean' ? { parallelToolCalls } : {})
+    }
+    if (Object.keys(extraOpenAi).length === 0) return base
+    const existingOpenAi =
+      base?.openai && typeof base.openai === 'object' && !Array.isArray(base.openai)
+        ? (base.openai as Record<string, unknown>)
+        : undefined
+    return {
+      ...base,
+      openai: { ...existingOpenAi, ...extraOpenAi }
+    } as ProviderOptions
   }
 }
 

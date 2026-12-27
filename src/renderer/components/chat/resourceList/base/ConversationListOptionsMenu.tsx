@@ -15,8 +15,7 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-  Tooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 import type { ConversationListSort, ConversationListSortBy } from '@shared/data/types/conversationList'
@@ -131,13 +130,11 @@ export function ConversationListOptionsMenu<TMode extends string>({
         if (nextOpen) setSkipExitAnimation(false)
         setOpen(nextOpen)
       }}>
-      <Tooltip title={t('chat.list.options')} delay={500}>
-        <DropdownMenuTrigger asChild>
-          <ResourceList.HeaderActionButton type="button" aria-label={t('chat.list.options')}>
-            <MoreHorizontal className="block" />
-          </ResourceList.HeaderActionButton>
-        </DropdownMenuTrigger>
-      </Tooltip>
+      <DropdownMenuTrigger asChild>
+        <ResourceList.HeaderActionButton type="button" aria-label={t('chat.list.options')}>
+          <MoreHorizontal className="block" />
+        </ResourceList.HeaderActionButton>
+      </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
         className={cn(

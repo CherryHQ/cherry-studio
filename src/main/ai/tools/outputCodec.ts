@@ -16,13 +16,14 @@
  */
 
 import { CITATION_SNIPPET_MAX_CHARS } from '@shared/ai/builtinTools'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { ToolOutputCodec } from './adapters/aiSdk/types'
 
 function snippet(text: string): string {
   const trimmed = text.trim()
   if (trimmed.length <= CITATION_SNIPPET_MAX_CHARS) return trimmed
-  return `${trimmed.slice(0, CITATION_SNIPPET_MAX_CHARS)}…`
+  return `${trimmed.slice(0, clampSurrogateBoundary(trimmed, CITATION_SNIPPET_MAX_CHARS))}…`
 }
 
 /** Codec for entity-array outputs: `[{…identity, [contentKey]: string}, …]`. */

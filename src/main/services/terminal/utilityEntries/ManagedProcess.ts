@@ -4,6 +4,8 @@ import { createServer, type Socket } from 'node:net'
 import { spawn as spawnPty, type IPty } from 'node-pty'
 import * as z from 'zod'
 
+import { sanitizeSpawnEnv } from '@main/utils/env'
+
 import type { TerminalCleanup, TerminalLaunch, TerminalResourceId } from '../contracts'
 
 // Both native helpers reserve this helper status for failures before any child can exist.
@@ -74,10 +76,11 @@ export class ManagedProcess {
       if (address === null || typeof address === 'string') throw new Error('Terminal scope listener is unavailable')
       const { launch, helperFile, id } = this.options
       const args = [String(address.port), id, launch.kind, '--', launch.file, ...launch.args]
+      const launchEnv = sanitizeSpawnEnv(launch.env)
       if (launch.kind === 'pipe') {
         const child = spawn(helperFile, args, {
           cwd: launch.cwd,
-          env: launch.env,
+          env: launchEnv,
           detached: process.platform !== 'win32',
           windowsHide: true,
           stdio: 'pipe'
@@ -100,7 +103,7 @@ export class ManagedProcess {
         this.launched = true
         this.pty = spawnPty(helperFile, args, {
           cwd: launch.cwd,
-          env: launch.env,
+          env: launchEnv,
           cols: launch.cols,
           rows: launch.rows,
           name: 'xterm-256color',
@@ -247,11 +250,14 @@ export class ManagedProcess {
       this.finish('confirmed')
       return this.ended.promise
     }
-    this.socket?.write(this.forceRequested ? this.forceCommand : 'T')
+    // Once the helper reports root exit, Win32 has already consumed or ignored T.
+    // Sending it during the helper's final half-close can reset the socket and lose `empty`.
+    if (!this.empty && (process.platform !== 'win32' || !this.rootExited || this.forceRequested))
+      this.socket?.write(this.forceRequested ? this.forceCommand : 'T')
     this.closing = new Promise<TerminalCleanup>((resolve) => {
       const force = setTimeout(() => {
         this.forceRequested = true
-        this.socket?.write(this.forceCommand)
+        if (!this.empty) this.socket?.write(this.forceCommand)
       }, 3000)
       const deadline = setTimeout(() => resolve('unconfirmed'), 5000)
       force.unref()

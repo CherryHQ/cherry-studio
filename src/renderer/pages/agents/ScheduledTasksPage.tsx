@@ -1,9 +1,11 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { History, Plus } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, ScrollArea } from '@cherrystudio/ui'
+import { MessageListInitialLoading } from '@renderer/components/chat/messages/layout/MessageListLoading'
+import { ScheduledRunNavigationContext } from '@renderer/components/chat/messages/ScheduledRunNavigationContext'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { ConversationBackButton } from '@renderer/components/chat/shell/ConversationBackButton'
 import { ConversationNavigationPane } from '@renderer/components/chat/shell/ConversationNavigationPane'
@@ -85,16 +87,6 @@ export default function ScheduledTasksPage() {
     enabled: ids.length > 0
   })
   const names = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent.name])), [owners])
-  const agentLabels = useMemo(
-    () =>
-      new Map<string, ReactNode>(
-        owners?.items.map((agent) => {
-          const avatar = agent.configuration?.avatar
-          return [agent.id, avatar && isEmoji(avatar) ? `${avatar} ${agent.name}` : agent.name]
-        })
-      ),
-    [owners]
-  )
   const unreadByTask = useMemo(
     () => new Map(attention?.unread.map((entry) => [entry.taskId, entry.count])),
     [attention]
@@ -169,6 +161,15 @@ export default function ScheduledTasksPage() {
     setConversation(null)
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   }
+  const [focusSequence, setFocusSequence] = useState(0)
+  const viewRun = useCallback(
+    (id: string, targetRunId: string) => {
+      if (taskId === id && runId === targetRunId) setFocusSequence((sequence) => sequence + 1)
+      setConversation(null)
+      void navigate({ to: '/app/scheduled-tasks', search: { taskId: id, runId: targetRunId }, replace: true })
+    },
+    [navigate, taskId, runId]
+  )
   const viewConversation = (run: AgentTaskRunListItem, conversationId: string) => {
     const isReport = conversationId === run.reportSessionId
     setConversation({
@@ -189,34 +190,36 @@ export default function ScheduledTasksPage() {
   }
   const listProps = {
     tasks: tasksById,
-    agentLabels,
+    agentLabels: names,
     onViewConversation: viewConversation,
     onViewProcess: setProcessRun
   }
 
-  // The pane content clips its children, so half of the pane padding sits inside it as room for focus halos.
   const pane = (
-    <ConversationNavigationPane className="border-r-[0.5px] border-border p-[3px] text-foreground">
-      <ResourceList.Header className="px-[3px] pt-[3px]">
+    <ConversationNavigationPane className="border-r-[0.5px] border-border text-foreground">
+      <ResourceList.Header className="pt-1.5">
         <ResourceList.HeaderItem
           ref={triggerRef}
-          icon={<Plus />}
+          type="button"
+          icon={<Plus aria-hidden />}
           label={t('scheduledTasks.add')}
           onClick={() => setCreateOpen(true)}
         />
       </ResourceList.Header>
-      <div className="min-h-0 flex-1 scroll-py-[3px] overflow-y-auto px-[3px] pt-px pb-3">
+      <ScrollArea className="flex-1" contentProps={{ className: 'px-1.5 pt-1 pb-3' }}>
         <Button
           variant="ghost"
           aria-pressed={mode === 'recent'}
           className={cn(
-            'mb-1 h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-[13px] font-normal shadow-none',
+            'h-8 w-full justify-start gap-1.5 rounded-lg pr-2.5 pl-1.5 text-[13px] leading-5 font-normal shadow-none',
             mode === 'recent'
               ? 'bg-resource-list-row-selected font-medium text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected'
-              : 'hover:bg-resource-list-row-hover'
+              : 'text-foreground hover:bg-resource-list-row-hover'
           )}
           onClick={showRecent}>
-          <History aria-hidden className="size-4 text-muted-foreground" />
+          <ResourceList.ItemLeadingSlot>
+            <History aria-hidden />
+          </ResourceList.ItemLeadingSlot>
           <span className="flex-1 text-left">{t('scheduledTasks.recent.title')}</span>
           {unreadTotal > 0 && (
             <span
@@ -246,7 +249,7 @@ export default function ScheduledTasksPage() {
             )}
           />
         ))}
-      </div>
+      </ScrollArea>
     </ConversationNavigationPane>
   )
 
@@ -254,16 +257,32 @@ export default function ScheduledTasksPage() {
     <ConversationSidebarToggleButton sidebarOpen={shell.shellPaneOpen} onSidebarToggle={shell.toggleShellPane} />
   )
   const toolbarClass = 'flex min-h-(--navbar-height) flex-wrap items-center gap-2 px-3 py-1.5'
-  let toolbar: ReactNode
+  const owner = selectedTask && owners?.items.find((agent) => agent.id === selectedTask.agentId)
+  const toolbar = (
+    <div className={cn(toolbarClass, 'pl-2')}>
+      <div className="flex min-w-0 flex-[1_1_9rem] items-center gap-2">
+        {toggle}
+        <h1 className="truncate text-[13px] leading-5 font-medium" title={selectedTask?.name}>
+          {mode === 'recent' ? t('scheduledTasks.recent.title') : selectedTask?.name}
+        </h1>
+      </div>
+      {mode === 'recent' ? (
+        <RecentRunsFilter value={filter} onChange={setFilter} />
+      ) : (
+        selectedTask && (
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+            <TaskDetailActions
+              task={selectedTask}
+              agentName={owner?.name ?? selectedTask.agentId}
+              onDeleted={() => handleTaskDeleted(selectedTask.id)}
+            />
+          </div>
+        )
+      )}
+    </div>
+  )
   let center: ReactNode
   if (mode === 'recent') {
-    toolbar = (
-      <div className={toolbarClass}>
-        {toggle}
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{t('scheduledTasks.recent.title')}</h1>
-        <RecentRunsFilter value={filter} onChange={setFilter} />
-      </div>
-    )
     center = (
       <RecentRunsView
         runs={recent.runs}
@@ -277,25 +296,16 @@ export default function ScheduledTasksPage() {
       />
     )
   } else {
-    toolbar = (
-      <div className={toolbarClass}>
-        {toggle}
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{selectedTask?.name}</h1>
-        {selectedTask && (
-          <TaskDetailActions
-            task={selectedTask}
-            agentName={names.get(selectedTask.agentId) ?? selectedTask.agentId}
-            onDeleted={() => handleTaskDeleted(selectedTask.id)}
-          />
-        )}
-      </div>
-    )
+    const avatar = owner?.configuration?.avatar
     center = selectedTask ? (
       <TaskDetailView
         task={selectedTask}
-        agentLabel={agentLabels.get(selectedTask.agentId) ?? selectedTask.agentId}
+        agentLabel={
+          owner && avatar && isEmoji(avatar) ? `${avatar} ${owner.name}` : (owner?.name ?? selectedTask.agentId)
+        }
         runs={taskRuns.runs}
         focusRunId={runId}
+        focusSequence={focusSequence}
         hasMore={taskRuns.hasMore}
         loading={taskRuns.isLoading}
         error={taskRuns.error}
@@ -355,18 +365,20 @@ export default function ScheduledTasksPage() {
               {center}
             </div>
             {conversation && (
-              <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-                <AgentConversation
-                  key={conversation.sessionId}
-                  sessionId={conversation.sessionId}
-                  initialMessageId={conversation.messageId}
-                  hideNavbar
-                  unavailable={
-                    <p className="m-auto text-sm text-muted-foreground" role="alert">
-                      {t('scheduledTasks.unavailable')}
-                    </p>
-                  }
-                />
+              <Suspense fallback={<MessageListInitialLoading />}>
+                <ScheduledRunNavigationContext value={viewRun}>
+                  <AgentConversation
+                    key={conversation.sessionId}
+                    sessionId={conversation.sessionId}
+                    initialMessageId={conversation.messageId}
+                    hideNavbar
+                    unavailable={
+                      <p className="m-auto text-sm text-muted-foreground" role="alert">
+                        {t('scheduledTasks.unavailable')}
+                      </p>
+                    }
+                  />
+                </ScheduledRunNavigationContext>
               </Suspense>
             )}
           </>

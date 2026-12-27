@@ -15,8 +15,10 @@ import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { resolveAihubmixChatFamily, resolveDmxapiChatFamily } from '@shared/data/presets/gatewayChatRouting'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -33,15 +35,19 @@ import {
   isAzureOpenAIProvider,
   isGeminiProvider,
   isOllamaProvider,
+  isSystemProvider,
   isVertexProvider,
   matchesPreset,
   resolveEndpointDialect
 } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
+import { declaredUpstreamBodyLimit, upstreamBodyLimit } from '../messages/outboundMediaBudget'
 import type { ProviderConfig } from '../types'
 import { type AppProviderId, appProviderIds, type AppProviderSettingsMap } from '../types'
 import { customFetch } from '../utils/customFetch'
+import { withGzipRequestBody } from '../utils/gzipRequestBody'
+import { createPromptProgressFetch, type PromptProgressSink } from '../utils/promptProgressFetch'
 import {
   getBaseUrl,
   getExtraHeaders,
@@ -50,6 +56,8 @@ import {
   routeToEndpoint
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
+import { withRequestBodyLimitGuard } from '../utils/requestBodyLimitGuard'
+import { withResponsesSseNormalizer } from '../utils/responsesSseNormalizer'
 import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
@@ -70,7 +78,7 @@ import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
-import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
+import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint, resolveWireModelId } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
@@ -103,6 +111,7 @@ interface ProviderToAiSdkConfigOptions {
   utilityTask?: boolean
   routeOnly?: boolean
   resolvedEndpoint?: ResolvedEndpoint
+  promptProgressSink?: PromptProgressSink
 }
 
 export interface ResolvedProviderAiSdkConfig {
@@ -296,6 +305,15 @@ export async function resolveProviderAiSdkConfig(
         providerSettings: {}
       }))
     },
+    // Local chat runs in the `inference.llm` utility process, so it has no endpoint either.
+    {
+      match: (p) => p.id === LOCAL_LLM_PROVIDER_ID,
+      build: withoutCredential((ctx) => ({
+        providerId: LOCAL_LLM_PROVIDER_ID,
+        endpoint: ctx.endpoint,
+        providerSettings: ctx.utilityTask ? { utilityTask: true } : {}
+      }))
+    },
     { match: (p) => isOllamaProvider(p), build: withSelectedApiKey(buildOllamaConfig) },
     // ComfyUI has no OpenAI fallback; its key is for partner nodes, not the server.
     { match: (p) => matchesPreset(p, SystemProviderIds.comfyui), build: withSelectedApiKey(buildComfyuiConfig) },
@@ -344,7 +362,8 @@ export async function resolveProviderAiSdkConfig(
             baseUrl: ctx.resolvedBaseUrl,
             apiKey: ctx.baseConfig.apiKey,
             extraHeaders: getExtraHeaders(ctx.actualProvider),
-            fallbackContextWindow: ctx.model.contextWindow
+            fallbackContextWindow: ctx.model.contextWindow,
+            fetch: withRequestBodyLimitGuard(customFetch, upstreamBodyLimit(provider))
           })
         }
         return config
@@ -478,17 +497,53 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
-  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
-  const baseFetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
   // Other adapters can silently finish empty streams after removing heartbeats.
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  const providerFetch = config.providerSettings.fetch ?? customFetch
+  // Keep prompt-progress inside reasoning fallback so dual rejections share one stripped retry.
+  const progressFetch =
+    isOpenAICompatibleChat && options?.promptProgressSink
+      ? createPromptProgressFetch(providerFetch, options.promptProgressSink, {
+          autoInject: !isSystemProvider(provider) || provider.authOptional === true
+        })
+      : providerFetch
+  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
+  const baseFetch = withReasoningParamFallback(progressFetch)
+  const isResponsesEndpoint = endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  const streamFetch = isOpenAICompatibleChat
+    ? withSseKeepaliveFilter(baseFetch)
+    : isResponsesEndpoint
+      ? withResponsesSseNormalizer(baseFetch)
+      : baseFetch
+  const bodyLimit = usesAnthropicMessages(config.providerId, model, endpointType)
+    ? upstreamBodyLimit(provider)
+    : declaredUpstreamBodyLimit(provider)
+  config.providerSettings.fetch =
+    bodyLimit !== undefined ? withRequestBodyLimitGuard(streamFetch, bodyLimit) : streamFetch
 
   return {
     config,
     credentialReceipt: resolved.credentialReceipt
+  }
+}
+
+function usesAnthropicMessages(providerId: AppProviderId, model: Model, endpointType?: EndpointType): boolean {
+  switch (providerId) {
+    case 'anthropic':
+    case 'azure-anthropic':
+    case 'google-vertex-anthropic':
+      return true
+    case 'aihubmix':
+      return resolveAihubmixChatFamily(resolveWireModelId(model, endpointType)) === 'anthropic'
+    case 'dmxapi':
+      return resolveDmxapiChatFamily(resolveWireModelId(model, endpointType)) === 'anthropic'
+    case 'cherryin':
+    case 'newapi':
+      return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    default:
+      return false
   }
 }
 
@@ -873,6 +928,15 @@ function mapCherryinEndpointType(epType: string | undefined): CherryInProviderSe
   }
 }
 
+// Matches official CherryIN gateway hosts in providerBillingDefaults.ts; custom relays stay uncompressed.
+const CHERRYIN_GZIP_HOSTS = new Set(['open.cherryin.net', 'open.cherryin.ai', 'open.cherryin.cc'])
+
+function isOfficialCherryinRequest(input: RequestInfo | URL): boolean {
+  const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  const parsed = URL.parse(target)
+  return parsed !== null && parsed.protocol === 'https:' && !parsed.port && CHERRYIN_GZIP_HOSTS.has(parsed.hostname)
+}
+
 function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
   const provider = ctx.actualProvider
   const anthropicBaseURL = formatApiHost(provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl)
@@ -888,7 +952,8 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
       endpointType: cherryinEndpointType,
       anthropicBaseURL,
       geminiBaseURL,
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
+      fetch: withGzipRequestBody(customFetch, { shouldCompress: isOfficialCherryinRequest })
     }
   }
 }
@@ -971,6 +1036,11 @@ function buildAzureConfig(
   }
 }
 
+/**
+ * @quirk groq-compatible-strip-reasoning-content: Strip reasoning_content from assistant history when origin is https://api.groq.com
+ * @why Patched @ai-sdk/openai-compatible emits reasoning_content on every assistant message, which Groq rejects with HTTP 400 on custom compatible providers
+ * @revisit When @ai-sdk/openai-compatible stops emitting empty reasoning_content or Groq accepts the field
+ */
 function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(body.messages)) return body
 

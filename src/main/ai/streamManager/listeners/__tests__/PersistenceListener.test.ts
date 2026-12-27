@@ -10,6 +10,7 @@
 import type { UIMessage } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { onReplyCompleted } from '@main/ai/messages/replyEvents'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -127,6 +128,33 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     expect(messageId).toBe('assistant-message-id')
   })
 
+  it('records the model a Cherry Cloud Auto turn answered on in the temporary snapshot', async () => {
+    const listener = new PersistenceListener({
+      topicId: 'abc',
+      backend: new TemporaryChatBackend({
+        topicId: 'abc',
+        messageId: 'assistant-message-id',
+        modelId: 'cherryai-subscription::auto',
+        messageSnapshot: {
+          id: 'a1',
+          name: 'A',
+          model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+        }
+      }),
+      onPersistFailed: vi.fn()
+    })
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({ finalMessage: { ...makeFinalMessage(), metadata: { answeredModel } }, status: 'success' })
+
+    expect(appendAssistantMessageMock.mock.calls[0][1].messageSnapshot).toEqual({
+      id: 'a1',
+      name: 'A',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+      answeredModel
+    })
+  })
+
   it.each(['success', 'paused', 'error'] as const)('never persists retry status parts after %s', async (status) => {
     const listener = makeListener()
     const finalMessage = {
@@ -156,6 +184,26 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
 
     const parts = appendAssistantMessageMock.mock.calls[0][1].data.parts as Array<{ type: string }>
     expect(parts.some((part) => part.type === 'data-retry')).toBe(false)
+  })
+
+  it.each(['success', 'paused', 'error'] as const)('never persists prompt progress parts after %s', async (status) => {
+    const listener = makeListener()
+    const finalMessage = {
+      id: 'progress-message',
+      role: 'assistant',
+      parts: [
+        { type: 'data-prompt-progress', id: 'prompt-progress', data: { percent: 62, etaMs: 9047 } },
+        { type: 'data-prompt-progress', id: 'prompt-progress', data: null },
+        { type: 'text', text: 'answer' }
+      ]
+    } as unknown as CherryUIMessage
+    if (status === 'success') await listener.onDone({ finalMessage, status })
+    else if (status === 'paused') await listener.onPaused({ finalMessage, status })
+    else await listener.onError({ finalMessage, status, error: { name: 'Error', message: 'boom', stack: null } })
+
+    const parts = appendAssistantMessageMock.mock.calls[0][1].data.parts as Array<{ type: string; text?: string }>
+    expect(parts.some((part) => part.type === 'data-prompt-progress')).toBe(false)
+    expect(parts).toContainEqual({ type: 'text', text: 'answer' })
   })
 
   it('strips empty text/reasoning parts before the backend write', async () => {
@@ -371,15 +419,27 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     expect(appendAssistantMessageMock).not.toHaveBeenCalled()
   })
 
-  it('surfaces append errors through the terminal persistence control signal', async () => {
-    appendAssistantMessageMock.mockImplementationOnce(() => {
-      throw new Error('write failed')
+  it('only publishes completion metadata after a successful write, even if a subscriber throws', async () => {
+    const received = vi.fn()
+    const failing = onReplyCompleted(() => {
+      throw new Error('subscriber failure')
     })
-    const listener = makeListener()
-
-    await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
-      TerminalPersistenceError
-    )
+    const subscription = onReplyCompleted(received)
+    try {
+      const listener = makeListener()
+      appendAssistantMessageMock.mockImplementationOnce(() => {
+        throw new Error('write failed')
+      })
+      await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
+        TerminalPersistenceError
+      )
+      expect(received).not.toHaveBeenCalled()
+      await listener.onDone({ finalMessage: makeFinalMessage('private reply'), status: 'success' })
+      expect(received.mock.calls).toEqual([[{ userInitiated: true, hasText: true }]])
+    } finally {
+      failing.dispose()
+      subscription.dispose()
+    }
   })
 })
 
@@ -476,6 +536,18 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
       runtimeStats: undefined
     })
     expect(markTerminalErrorMock).not.toHaveBeenCalled()
+  })
+
+  it('hands the model a Cherry Cloud Auto turn answered on to the finalize write', async () => {
+    const listener = makeMessageServiceListener()
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({
+      finalMessage: { ...makeFinalMessage(), metadata: { answeredModel } },
+      status: 'success'
+    })
+
+    expect(messageFinalizeMock).toHaveBeenCalledWith('assistant-1', expect.objectContaining({ answeredModel }))
   })
 
   it('still raises the control signal when the terminal-error recovery write also fails', async () => {

@@ -509,11 +509,8 @@ export class KnowledgeBaseService {
     // metadata-only updates (rename, move group) must not be blocked by them; that
     // gating lives inside `refineKnowledgeBaseInvariants` itself (only enforced
     // when `status === 'completed'`).
+    // Exclude identity, ordering and timestamps from the write candidate.
     const { orderKey: _orderKey, id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...existingConfig } = existing
-    void _id // Intentionally unused - excluding id/createdAt/updatedAt from the write candidate
-    void _orderKey
-    void _createdAt
-    void _updatedAt
     const updateCandidate = {
       ...existingConfig,
       embeddingModelId: nextEmbeddingModelId,

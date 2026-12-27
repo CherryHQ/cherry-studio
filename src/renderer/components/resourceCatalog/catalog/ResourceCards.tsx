@@ -7,6 +7,7 @@ import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvata
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
@@ -99,6 +100,7 @@ export function ResourceCard({
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
+  const [descriptionRef, descriptionOverflows] = useTextOverflow<HTMLParagraphElement>(r.description ?? '')
   const ownershipContext = extensionsCtx
     ? {
         truePluginIds: extensionsCtx.truePluginIds,
@@ -179,13 +181,19 @@ export function ResourceCard({
               ) : null}
             </div>
             {(!isSkillSettings || r.description) && (
-              <Tooltip title={r.description} delay={1000} isDisabled={!isSkillSettings} asChild>
+              <Tooltip
+                title={r.description}
+                delay={1000}
+                isDisabled={!isSkillSettings}
+                isOpen={descriptionOverflows ? undefined : false}
+                asChild>
                 <p
+                  ref={isSkillSettings ? descriptionRef : undefined}
                   className={cn(
                     'text-muted-foreground mt-0.5 text-xs leading-4',
                     isSettings && !isSkillSettings ? 'line-clamp-2 min-h-8' : 'truncate'
                   )}
-                  tabIndex={isSkillSettings ? 0 : undefined}>
+                  tabIndex={isSkillSettings && descriptionOverflows ? 0 : undefined}>
                   {r.description}
                 </p>
               </Tooltip>

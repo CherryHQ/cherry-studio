@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
+import type { ImageContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
@@ -38,7 +39,11 @@ import {
   immutable,
   runtimeId,
   type AgentRuntime,
+  type RuntimeCapabilities,
   type RuntimeMessage,
+  leaseResource,
+  resolvePlacement,
+  type PlacementRequest,
   type BackendId,
   type InputId,
   type LookupInput,
@@ -98,6 +103,7 @@ function isCompletedDynamicTool(part: RuntimeMessage['parts'][number] | undefine
 }
 
 export interface PiDurableRuntimeOptions {
+  readonly placement?: PlacementRequest
   readonly backendId: BackendId
   /** Returns exclusively owned storage; shutdown closes it together with its Harness. */
   readonly openStorage: () => Promise<Storage>
@@ -157,11 +163,14 @@ export type ShellTaskLookupResult =
   | { readonly status: 'failed'; readonly reason: string }
 
 export type PiDurableSessionOptions = ConversationCreateOptions
+export interface PiDurableInputDraft extends InputDraft {
+  readonly images?: readonly ImageContent[]
+}
 export interface PiDurableThreadHandle extends ThreadHandle {
-  readonly input: ThreadInput & Required<Pick<ThreadInput, 'steer'>>
+  readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
-    submitTurn(draft: InputDraft): Promise<SubmitResult>
-    submitStagedFollowup(draft: InputDraft): Promise<SubmitResult>
+    submitTurn(draft: PiDurableInputDraft): Promise<SubmitResult>
+    submitStagedFollowup(draft: PiDurableInputDraft): Promise<SubmitResult>
     submitShellTask(draft: ShellTaskContinuationDraft): Promise<ShellTaskSubmitResult>
     lookupShellTask(submissionId: string): Promise<ShellTaskLookupResult>
     followupsPaused(): boolean
@@ -188,8 +197,13 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
     configure(change: AgentChange): Promise<void>
-    /** Admit reference text once without starting a run or displaying a product message. */
-    initializeContext(text: string): Promise<void>
+    /**
+     * Seed product history once while the native conversation has no model history. Never starts a run or
+     * displays a product message; declines once native model input, compaction or reference context exists.
+     */
+    seedReference(seedId: string, text: string): Promise<SeedReferenceResult>
+    /** Admit model-only delta reference text at any point; idempotent per deltaId. */
+    syncDelta(deltaId: string, text: string): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
@@ -205,14 +219,17 @@ interface PiDurableArchive {
   /** Proven committed-to-live identities within this observation source. */
   readonly aliases: Readonly<Record<string, string>>
 }
-export interface PiDurableRuntime extends AgentRuntime {
+export const piDurableRuntimeCapabilities: RuntimeCapabilities = {}
+
+export interface PiDurableRuntime extends AgentRuntime<PiDurableSessionOptions, never, PiDurableThreadHandle> {
+  readonly capabilities: RuntimeCapabilities
   readonly lookupInput: LookupInput
   /** Native transactions and commit observations share this owner's mutation line and require retained backend access. */
   readonly durable: Pick<Harness, 'commit' | 'observeCommits'>
   create(options: PiDurableSessionOptions): Promise<OperationResult<PiDurableThreadHandle>>
   open(ref: Thread): Promise<OperationResult<PiDurableThreadHandle>>
   resume(): Promise<OperationResult<void>>
-  /** Join admitted native work without closing the owner. The writes mode leaves parked follow-ups queued. */
+  /** Join admitted native work without closing the owner. Writes mode joins tasks and tracked operations without waiting for future input. */
   settled(mode?: 'writes'): Promise<void>
 }
 interface Entry {
@@ -235,6 +252,37 @@ interface Entry {
     | { state: 'closed'; value: PiDurableArchive }
 }
 const context = BACKGROUND_CONTEXT
+export type SeedReferenceResult = 'written' | 'already-present' | 'history-exists'
+
+function seedIdOf(record: { readonly data?: unknown }): string | undefined {
+  const data = record.data
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined
+  const value = (data as { seedId?: unknown }).seedId
+  return typeof value === 'string' ? value : undefined
+}
+
+/** The newest model-visible signal decides whether a seed is already present or must be refused. */
+async function nativeSeedState(conversation: Conversation, seedId: string): Promise<SeedReferenceResult | 'empty'> {
+  let cursor: Cursor | undefined
+  do {
+    const page = await conversation.entries({ order: 'descending' }, 256, cursor, context)
+    for (const record of page.items) {
+      if (record.kind === 'cherry.reference-context') {
+        return seedIdOf(record) === seedId ? 'already-present' : 'history-exists'
+      }
+      if (
+        CompactionEntry.is(record) ||
+        record.kind === 'cherry.user-input' ||
+        record.model?.some((message) => message.role === 'assistant' || message.role === 'user')
+      ) {
+        return 'history-exists'
+      }
+    }
+    cursor = page.next
+  } while (cursor)
+  return 'empty'
+}
+
 async function readArchive(entry: Entry, entries: Conversation['entries']): Promise<PiDurableArchive> {
   const head = (await entries({ order: 'descending' }, 1, undefined, context)).items[0]
   if (!head) return { messages: [], aliases: {} }
@@ -294,6 +342,11 @@ const nativeId = (id: string): number | undefined =>
 export async function createPiDurableRuntime(
   options: PiDurableRuntimeOptions
 ): Promise<OperationResult<PiDurableRuntime>> {
+  try {
+    resolvePlacement(options.placement, 'in-process', ['in-process'])
+  } catch {
+    return { status: 'unsupported', error: error('initialize', 'unsupported-placement') }
+  }
   const report = (cause: unknown) => {
     try {
       options.onError?.(cause)
@@ -396,7 +449,12 @@ export async function createPiDurableRuntime(
     }
   }
   const committedStorage = storage
-  const native = harness
+  const lease = leaseResource('in-process', {
+    ownership: 'owned',
+    resource: harness,
+    close: () => harness.close(context)
+  })
+  const native = lease.resource
   const entries = new Map<number, Promise<OperationResult<Entry>>>()
   let closing = false
   const closingAccess = new AbortController()
@@ -883,7 +941,7 @@ export async function createPiDurableRuntime(
       }
     }
     function submit(
-      input: InputDraft,
+      input: PiDurableInputDraft,
       whenBusy: 'reject' | 'steer' | 'follow-up' | 'turn',
       project = false
     ): Promise<SubmitResult> {
@@ -927,7 +985,7 @@ export async function createPiDurableRuntime(
                 ...(state?.nativeInput && { nativeInput: state.nativeInput })
               }
             }
-            if (/^\/goal(?:\s|$)/.test(input.text)) {
+            if (!input.images?.length && /^\/goal(?:\s|$)/.test(input.text)) {
               await goalCommand(input.text.slice('/goal'.length).trim(), input.inputId)
               const state: InputState = { inputId: input.inputId, facts: ['locally-handled'], outcome: 'completed' }
               entry.projection.input(state)
@@ -936,7 +994,9 @@ export async function createPiDurableRuntime(
           }
           const draft: SubmissionDraft = {
             type: 'input',
-            content: input.text,
+            content: input.images?.length
+              ? [...(input.text ? [{ type: 'text' as const, text: input.text }] : []), ...input.images]
+              : input.text,
             requestId: input.inputId,
             whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
             ...(whenBusy === 'turn' && { whenIdle: 'start' }),
@@ -1246,15 +1306,34 @@ export async function createPiDurableRuntime(
           if (unavailable()) throw new Error('Durable access is closed')
           await native.commit((tx) => configure(tx, entry.conversation.id, withBehavior(change)), context)
         },
-        async initializeContext(text) {
+        async seedReference(seedId, text) {
+          if (unavailable()) throw new Error('Durable access is closed')
+          const state = await nativeSeedState(entry.conversation, seedId)
+          if (state !== 'empty') return state
+          await entry.conversation.submit(
+            {
+              type: 'write',
+              requestId: seedId,
+              entry: {
+                kind: 'cherry.reference-context',
+                model: [{ role: 'user', content: text, timestamp: Date.now() }],
+                data: { seedId }
+              }
+            },
+            context
+          )
+          return 'written'
+        },
+        async syncDelta(deltaId, text) {
           if (unavailable()) throw new Error('Durable access is closed')
           await entry.conversation.submit(
             {
               type: 'write',
-              requestId: 'cherry.reference-context',
+              requestId: deltaId,
               entry: {
                 kind: 'cherry.reference-context',
-                model: [{ role: 'user', content: text, timestamp: Date.now() }]
+                model: [{ role: 'user', content: text, timestamp: Date.now() }],
+                data: { deltaId }
               }
             },
             context
@@ -1333,6 +1412,7 @@ export async function createPiDurableRuntime(
     }
   }
   const runtime: PiDurableRuntime = {
+    capabilities: piDurableRuntimeCapabilities,
     durable: native,
     async lookupInput(thread, inputId, legacyId) {
       if (closing || thread.backendId !== options.backendId || nativeId(thread.id) === undefined) return undefined
@@ -1392,27 +1472,8 @@ export async function createPiDurableRuntime(
         while (!closing) {
           const work = await native.inspect(context)
           const tasks = work.tasks.map((task) => native.waitForTask(task.record.id, context))
-          let submissions = work.submissions
-          if (mode === 'writes') {
-            // A live task can defer queued follow-ups at its final boundary.
-            if (tasks.length || pending.size) {
-              await Promise.all([...tasks, ...pending])
-              continue
-            }
-            const parked = new Map<ConversationId, Set<SubmissionRecord['id']>>()
-            for (const { conversationId, status } of submissions) {
-              if (status !== 'queued' || parked.has(conversationId)) continue
-              const inbox = await native.snapshot(InboxDoc, conversationId, context)
-              const followups = inbox?.items.flatMap((item) => (item.mode === 'followUp' ? [item] : [])) ?? []
-              const blocked =
-                inbox?.followUpsPaused === true || (inbox?.followUpsDeferred === true && followups[0]?.editHold)
-              parked.set(conversationId, new Set(blocked ? followups.map(({ id }) => id) : []))
-            }
-            if (pending.size) continue
-            submissions = submissions.filter(
-              ({ conversationId, status, id }) => status !== 'queued' || !parked.get(conversationId)?.has(id)
-            )
-          }
+          // A failed run can leave submissions queued until the next user input.
+          const submissions = mode === 'writes' ? [] : work.submissions
           if (!tasks.length && !submissions.length) {
             if (!pending.size) return
             await Promise.all([...pending])
@@ -1444,7 +1505,7 @@ export async function createPiDurableRuntime(
         }
         await runStep(() => behavior?.close())
         await Promise.allSettled([...pending])
-        await runStep(() => native.close(context))
+        await runStep(lease.release)
         await runStep(() => stopRegistry?.())
         await Promise.allSettled([...pending])
         for (const entry of live.values()) await runStep(() => entry.projection.close())

@@ -3211,6 +3211,81 @@ describe('AgentSessionMessageService', () => {
       expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBeNull()
       expect(agentSessionMessageService.getLastRuntimeResumeToken(OTHER_SESSION_ID)).toBe('token-other')
     })
+
+    it('preserves an active migrated or forked context without input_context_id when a pre-start pending placeholder crashes', () => {
+      const SETTLED = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d030'
+      const NEXT_USER = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d031'
+      const PRE_START_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d032'
+      const migratedCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'claude-code',
+        nativeThreadId: '459f4526-1111-4111-8111-111111111111',
+        status: 'active'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        contextId: migratedCtx.id,
+        message: { id: SETTLED, role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'ok' }] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: SETTLED,
+        message: { id: NEXT_USER, role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'next' }] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: NEXT_USER,
+        message: { id: PRE_START_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+
+      agentSessionMessageService.resolveCrashOrphanedMessages(
+        [{ id: PRE_START_PENDING, data: { parts: [] } }],
+        [SESSION_ID]
+      )
+
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, PRE_START_PENDING).status).toBe('error')
+      expect(agentSessionContextService.context(migratedCtx.id).status).toBe('active')
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBe(
+        '459f4526-1111-4111-8111-111111111111'
+      )
+      expect(agentSessionContextService.listActiveNativeThreadIds('claude-code')).toContain(
+        '459f4526-1111-4111-8111-111111111111'
+      )
+    })
+
+    it('preserves an active migrated context when an unactivated pending edit reservation crashes', () => {
+      const SETTLED = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d040'
+      const PENDING_EDIT = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d041'
+      const activeCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'claude-code',
+        nativeThreadId: '459f4526-2222-4222-8222-222222222222',
+        status: 'active'
+      })
+      const pendingEditCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'claude-code',
+        nativeThreadId: '459f4526-3333-4333-8333-333333333333',
+        status: 'pending'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        contextId: activeCtx.id,
+        message: { id: SETTLED, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        contextId: pendingEditCtx.id,
+        message: { id: PENDING_EDIT, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+
+      agentSessionMessageService.resolveCrashOrphanedMessages([{ id: PENDING_EDIT, data: { parts: [] } }], [SESSION_ID])
+
+      expect(agentSessionContextService.context(activeCtx.id).status).toBe('active')
+      expect(agentSessionContextService.listActiveNativeThreadIds('claude-code')).toContain(
+        '459f4526-2222-4222-8222-222222222222'
+      )
+    })
   })
 
   it('atomically settles a persisted background tool approval with the user-updated input', () => {

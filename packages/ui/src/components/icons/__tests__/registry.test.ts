@@ -19,6 +19,11 @@ describe('resolveProviderIconRef', () => {
 })
 
 describe('resolveModelIconRef — pattern boundaries (#10, #11, #12)', () => {
+  it('resolves MiniCPM release IDs and display names to the same model mark', () => {
+    expect(resolveModelIconRef('minicpm5-15b-a2.5b-q4_k_m')?.key).toBe('minicpm')
+    expect(resolveModelIconRef('MiniCPM5 15B A2.5B')?.key).toBe('minicpm')
+  })
+
   it('sensenova is not preempted by the broader nova pattern (#10)', () => {
     expect(resolveModelIconRef('sensenova-v6')?.key).toBe('sensenova')
     expect(resolveModelIconRef('nova-pro')?.key).toBe('nova')
@@ -103,6 +108,14 @@ describe('vendor-pattern parity with VENDOR_PATTERNS (icon routing drift)', () =
     expect(resolveModelToProviderIconRef('o3-mini')?.key).toBe('openai')
     // guard: not matched inside another word
     expect(resolveModelToProviderIconRef('mano3')?.key).not.toBe('openai')
+  })
+
+  it('Liquid lfm-* and lfm2.5-* ids route to the Liquid provider icon', () => {
+    expect(resolveModelToProviderIconRef('lfm-40b')?.key).toBe('liquid')
+    expect(resolveModelToProviderIconRef('lfm2.5-1.2b-q4_k_m')?.key).toBe('liquid')
+    expect(resolveIconRef('LFM2.5-1.2B-Instruct', 'local-llm')).toEqual(
+      expect.objectContaining({ kind: 'provider', key: 'liquid' })
+    )
   })
 })
 

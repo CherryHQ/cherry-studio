@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -8,11 +8,12 @@ import type {
   ReactNode,
   TextareaHTMLAttributes
 } from 'react'
-import { cloneElement, isValidElement } from 'react'
+import { Activity, cloneElement, createContext, isValidElement, use } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh } from '../events'
+import { clearAllGitHubUiCaches, syncGitHubIdentity } from '../githubDataCache'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
 
 const mockWorkspaceStatus = vi.fn()
@@ -27,6 +28,8 @@ const mockRpcClient = {
     status: (...args: unknown[]) => mockWorkspaceStatus(...args)
   },
   pr: {
+    artifacts: vi.fn(),
+    artifactCredential: vi.fn(),
     detail: (...args: unknown[]) => mockPrDetail(...args),
     checkLog: (...args: unknown[]) => mockCheckLog(...args),
     review: vi.fn(),
@@ -131,9 +134,19 @@ vi.mock('@cherrystudio/ui', () => {
   const PopoverTrigger = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const PopoverContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const Separator = () => <hr />
-  const Tabs = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const TabChangeContext = createContext<(value: string) => void>(() => {})
+  const Tabs = ({ children, onValueChange }: { children?: ReactNode; onValueChange: (value: string) => void }) => (
+    <TabChangeContext value={onValueChange}>{children}</TabChangeContext>
+  )
   const TabsList = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const TabsTrigger = ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>
+  const TabsTrigger = ({ children, value }: { children?: ReactNode; value: string }) => {
+    const change = use(TabChangeContext)
+    return (
+      <button type="button" onClick={() => change(value)}>
+        {children}
+      </button>
+    )
+  }
   const TabsContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const Textarea = {
     Input: (props: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...props} />
@@ -248,6 +261,9 @@ function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
 
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
+    clearAllGitHubUiCaches()
+    mockRpcClient.pr.artifacts.mockReset()
+    mockRpcClient.pr.artifactCredential.mockReset().mockResolvedValue('alice-credential')
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -266,6 +282,8 @@ describe('GitHubPrRightPanel', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     cleanup()
+    vi.restoreAllMocks()
+    clearAllGitHubUiCaches()
   })
 
   it('surfaces prError instead of No open PR and initializes inline draft default from settings', async () => {
@@ -283,6 +301,170 @@ describe('GitHubPrRightPanel', () => {
     await waitFor(() => expect(screen.getByText('panel.no_pr.title')).toBeTruthy())
     const draftCheckbox = screen.getByTestId<HTMLInputElement>('mock-checkbox')
     expect(draftCheckbox.checked).toBe(true)
+  })
+
+  describe('PR artifacts', () => {
+    const target = {
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      number: 50,
+      headRefOid: 'a'.repeat(40)
+    }
+    const old = {
+      number: 1,
+      name: 'verification',
+      type: 'generic',
+      body: 'Old report',
+      author: null,
+      commitOid: 'b'.repeat(40)
+    }
+    const current = { ...old, number: 2, name: 'current', body: 'Current report', commitOid: target.headRefOid }
+    const artifacts = mockRpcClient.pr.artifacts
+
+    async function openArtifacts(detail: Partial<PullRequestDetail> = {}) {
+      mockWorkspaceStatus.mockResolvedValue(makeStatus())
+      mockPrDetail.mockResolvedValue(makeDetail({ ...target, viewerLogin: 'alice', ...detail }))
+      render(
+        <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+      )
+      fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
+    }
+
+    it('waits for the new viewer before requesting reports after an account switch', async () => {
+      const auth = { installed: true, authenticated: true, host: target.host, username: 'alice' }
+      syncGitHubIdentity(auth)
+      artifacts.mockResolvedValueOnce({ reports: [old] }).mockResolvedValue({ reports: [] })
+      await openArtifacts()
+      await screen.findByText(old.body)
+      const next = Promise.withResolvers<PullRequestDetail>()
+      mockPrDetail.mockReturnValueOnce(next.promise)
+      await act(async () => {
+        syncGitHubIdentity({ ...auth, username: 'bob' })
+      })
+      expect(screen.queryByText(old.body)).toBeNull()
+      expect(artifacts).toHaveBeenCalledTimes(1)
+      await act(async () => next.resolve(makeDetail({ ...target, viewerLogin: 'bob' })))
+      await screen.findByText('pr.artifacts.empty')
+      expect(artifacts).toHaveBeenCalledTimes(2)
+    })
+
+    it('cancels an unshared request on exit', async () => {
+      artifacts.mockReturnValue(new Promise(() => {}))
+      await openArtifacts({ headRefOid: undefined })
+      await waitFor(() => expect(artifacts).toHaveBeenCalledTimes(1))
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      expect(artifacts.mock.calls[0][1]?.signal.aborted).toBe(true)
+    })
+
+    it('reloads reports after a cache clear while the panel is hidden', async () => {
+      mockWorkspaceStatus.mockResolvedValue(makeStatus())
+      mockPrDetail.mockResolvedValue(makeDetail(target))
+      const next = Promise.withResolvers<{ reports: (typeof current)[] }>()
+      artifacts.mockResolvedValueOnce({ reports: [old] }).mockReturnValueOnce(next.promise)
+      const panel = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+        </Activity>
+      )
+      const { rerender } = render(panel('visible'))
+      fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
+      await screen.findByText(old.body)
+      rerender(panel('hidden'))
+      act(() => clearAllGitHubUiCaches())
+      rerender(panel('visible'))
+      await waitFor(() => expect(artifacts).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText(old.body)).toBeNull()
+      await act(async () => next.resolve({ reports: [current] }))
+      await screen.findByText(current.body)
+    })
+
+    it('keeps partial results readable without replacing the complete cache', async () => {
+      artifacts
+        .mockResolvedValueOnce({ reports: [old], failedQuery: 'revision' })
+        .mockResolvedValueOnce({ reports: [current, old] })
+        .mockResolvedValueOnce({
+          reports: [
+            { ...current, body: 'Updated' },
+            { ...old, commitOid: null, body: 'Obsolete fallback' }
+          ],
+          failedQuery: 'all'
+        })
+        .mockRejectedValueOnce(new Error('Offline'))
+      await openArtifacts()
+      await screen.findByText(old.body)
+      expect(screen.queryByText('pr.artifacts.no_current')).toBeNull()
+      expect(screen.getByText('pr.artifacts.partial')).toBeTruthy()
+      fireEvent.click(screen.getByText('common.retry'))
+      await screen.findByText(current.body)
+      expect(screen.getByRole('button', { name: /verification/, expanded: false })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'pr.artifacts.refresh' }))
+      await screen.findByText('Updated')
+      fireEvent.click(screen.getByRole('button', { name: /verification/, expanded: false }))
+      expect(screen.getByText(old.body)).toBeTruthy()
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      await screen.findByText('pr.artifacts.error')
+      expect(screen.getByText(current.body)).toBeTruthy()
+      expect(screen.getByText(old.name)).toBeTruthy()
+    })
+
+    it('reuses reports within the TTL and keeps the report and SHA if refresh fails', async () => {
+      artifacts.mockResolvedValueOnce({ reports: [old] }).mockRejectedValueOnce(new Error('Offline'))
+      await openArtifacts()
+      await screen.findByText(old.body)
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      await screen.findByText(old.body)
+      expect(artifacts).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 121_000)
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      await screen.findByText('pr.artifacts.error')
+      expect(screen.getByText(old.body)).toBeTruthy()
+      expect(screen.getByTitle(target.headRefOid)).toBeTruthy()
+      artifacts.mockResolvedValueOnce({ reports: [current] })
+      fireEvent.click(screen.getByText('common.retry'))
+      await screen.findByText(current.body)
+
+      // An external switch leaves the PR detail and its viewerLogin untouched.
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      mockRpcClient.pr.artifactCredential.mockResolvedValue('bob-credential')
+      artifacts.mockRejectedValueOnce(new Error('Repository access denied'))
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      expect(screen.queryByText(current.body)).toBeNull()
+      await screen.findByText('pr.artifacts.error')
+      expect(screen.queryByText(current.body)).toBeNull()
+      expect(artifacts.mock.lastCall?.[0]).toMatchObject({ credential: 'bob-credential' })
+    })
+
+    it('keeps source open for the same SHA and labels older reports after a push', async () => {
+      artifacts.mockResolvedValue({ reports: [current] })
+      await openArtifacts()
+      fireEvent.click(await screen.findByText('pr.artifacts.source'))
+      expect(artifacts.mock.calls[0][0]).toEqual({ ...target, credential: 'alice-credential' })
+      mockPrDetail.mockResolvedValue(makeDetail({ ...target, viewerLogin: 'alice', title: 'Updated title' }))
+      await act(async () => dispatchGitHubWorkspaceRefresh('/ws'))
+      expect(screen.getByText('Updated title')).toBeTruthy()
+      expect(screen.getByText('pr.artifacts.preview')).toBeTruthy()
+      expect(artifacts).toHaveBeenCalledTimes(1)
+
+      const next = { ...target, headRefOid: 'b'.repeat(40) }
+      mockPrDetail.mockResolvedValue(makeDetail({ ...next, viewerLogin: 'alice' }))
+      act(() => dispatchGitHubWorkspaceRefresh('/ws'))
+      const status = await screen.findByText('pr.artifacts.no_current')
+      expect(within(status).getByTitle(next.headRefOid).textContent).toBe('bbbbbbb')
+      expect(artifacts.mock.lastCall?.[0]).toEqual({ ...next, credential: 'alice-credential' })
+      const previous = screen.getByRole('button', { name: /current.*pr.artifacts.other_commit.*aaaaaaa/ })
+      fireEvent.click(previous)
+      expect(screen.queryByText(current.body)).toBeNull()
+      fireEvent.click(previous)
+      expect(screen.getByText(current.body)).toBeTruthy()
+
+      mockPrDetail.mockResolvedValue(makeDetail({ ...target, host: 'github.example.org' }))
+      act(() => dispatchGitHubWorkspaceRefresh('/ws'))
+      await waitFor(() => expect(screen.queryByText('pr.tabs.artifacts')).toBeNull())
+    })
   })
 
   it('orders default merge method first, disables unsupported methods, reports queued merge, sends expectedRepo, and reloads once per merge', async () => {
@@ -320,6 +502,94 @@ describe('GitHubPrRightPanel', () => {
     )
     // Initial load + 1 refresh triggered via dispatchGitHubWorkspaceRefresh (no duplicate direct loadData call)
     expect(mockWorkspaceStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets an admin choose an allowed merge method for a blocked force merge after confirmation', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ mergeStateStatus: 'BLOCKED', viewerIsAdmin: true, allowedMergeMethods: ['squash', 'rebase'] })
+    )
+    mockMerge.mockResolvedValueOnce({ ok: true, status: 'merged' })
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'pr.merge.button' }).disabled).toBe(false)
+    const rebaseItem = screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.rebase/ })
+    expect(rebaseItem.disabled).toBe(false)
+
+    fireEvent.click(rebaseItem)
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+    expect(screen.getByText(/pr\.merge\.force_confirm_description/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: 'pr.merge.force_button' }).at(-1)!)
+
+    await waitFor(() =>
+      expect(mockMerge).toHaveBeenCalledWith({
+        workspacePath: '/ws',
+        number: 50,
+        method: 'rebase',
+        deleteBranch: true,
+        expectedRepo: { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' },
+        bypassBranchProtection: true
+      })
+    )
+  })
+
+  it('disables merge methods the repository does not allow during admin force merge', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ mergeStateStatus: 'BLOCKED', viewerIsAdmin: true, allowedMergeMethods: ['merge'] })
+    )
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.squash/ }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.rebase/ }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.merge/ }).disabled).toBe(false)
+  })
+
+  it('keeps a blocked merge disabled for non-admins', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ mergeStateStatus: 'BLOCKED', viewerIsAdmin: false, allowedMergeMethods: ['squash', 'rebase'] })
+    )
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'pr.merge.button' }).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'pr.merge.force_button' })).toBeNull()
+  })
+
+  it('keeps a newer comment when the previous post succeeds', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(makeDetail())
+    const pending = Promise.withResolvers<{ ok: boolean }>()
+    mockRpcClient.pr.comment.mockReturnValueOnce(pending.promise)
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+
+    const box = await screen.findByPlaceholderText('pr.overview.add_comment_placeholder')
+    fireEvent.change(box, { target: { value: 'First comment' } })
+    fireEvent.click(screen.getByRole('button', { name: 'pr.overview.post_comment' }))
+    expect(mockRpcClient.pr.comment).toHaveBeenCalledWith(expect.objectContaining({ body: 'First comment' }))
+    fireEvent.change(box, { target: { value: 'Follow-up' } })
+    await act(async () => pending.resolve({ ok: true }))
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe(
+      'Follow-up'
+    )
+  })
+
+  it('does not offer admin bypass for a blocked draft PR', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(
+      makeDetail({ isDraft: true, mergeStateStatus: 'BLOCKED', viewerIsAdmin: true, allowedMergeMethods: ['squash'] })
+    )
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(screen.queryByRole('button', { name: 'pr.merge.force_button' })).toBeNull()
   })
 
   it('reports cleanupWarning when PR merge succeeds with local branch cleanup failure', async () => {

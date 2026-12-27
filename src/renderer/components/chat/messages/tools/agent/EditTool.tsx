@@ -1,9 +1,11 @@
+import { getFilePreviewFileName } from '@renderer/utils/filePreview'
+
 import type { EditToolInput, EditToolOutput, ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import ToolHeader from '../ToolHeader'
 import { AgentFileDiffView } from './AgentFileDiffView'
-
+import { getEditLocation } from './editLocation'
 function EditToolHeader({ input }: { input?: EditToolInput }) {
   return (
     <ToolHeader
@@ -32,13 +34,24 @@ function EditToolBody({ input }: { input?: EditToolInput; output?: EditToolOutpu
   )
 }
 
-export function EditTool({ input }: { input?: EditToolInput; output?: EditToolOutput }): ResolvedAgentToolPresentation {
+export function EditTool({
+  input,
+  hasError
+}: {
+  input?: EditToolInput
+  output?: EditToolOutput
+  hasError?: boolean
+}): ResolvedAgentToolPresentation {
+  const path = input?.file_path
+  const location = hasError ? undefined : getEditLocation(input)
   return {
     key: AgentToolsType.Edit,
     header: <EditToolHeader input={input} />,
-    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} /> : undefined,
+    headerLink: path ? (
+      <ClickableFilePath path={path} displayName={getFilePreviewFileName(path)} {...location} />
+    ) : undefined,
     headerTrailing:
-      input?.file_path && input.replace_all ? (
+      path && input.replace_all ? (
         <span className="shrink-0 font-mono text-[11px] text-muted-foreground">replace_all</span>
       ) : undefined,
     renderBody: () => <EditToolBody input={input} />

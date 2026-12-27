@@ -11,6 +11,8 @@ import { readPorcelainStatus } from './status'
 
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+// The review panel parses unified diffs even when the user's Git config forces terminal colors.
+const PATCH_ARGS = ['--patch', '--no-color'] as const
 const MAX_PATCH_BYTES = 512 * 1024
 const MAX_FULL_PATCH_BYTES = 8 * 1024 * 1024
 const MAX_UNTRACKED_STAT_BYTES = 5 * 1024 * 1024
@@ -72,7 +74,7 @@ function buildArgs(
   pathFilter?: string | readonly string[]
 ): string[] {
   const args = ['--literal-pathspecs', revision.subcommand, '--find-renames']
-  if (mode === 'patch') args.push('--patch')
+  if (mode === 'patch') args.push(...PATCH_ARGS)
   else args.push(`--${mode}`, '-z')
   args.push(...revision.args)
   if (pathFilter !== undefined) args.push('--', ...(typeof pathFilter === 'string' ? [pathFilter] : pathFilter))
@@ -104,7 +106,11 @@ async function resolveRevision(
     }
     case 'commit':
       assertHexOid(scope.sha, 'commit sha')
-      return { subcommand: 'show', args: ['--format=', scope.sha], includesUntracked: false }
+      return {
+        subcommand: 'show',
+        args: ['--format=', '--diff-merges=first-parent', scope.sha],
+        includesUntracked: false
+      }
     case 'turn':
       assertHexOid(scope.beforeTreeOid, 'beforeTreeOid')
       assertHexOid(scope.afterTreeOid, 'afterTreeOid')
@@ -206,7 +212,7 @@ async function readUntrackedPaths(git: Git, root: string, signal?: AbortSignal):
 /** `git diff --no-index` exits 1 whenever the two paths differ, which is the expected outcome here. */
 async function readNoIndexPatch(git: Git, root: string, filePath: string, signal?: AbortSignal): Promise<string> {
   try {
-    return await git.run(['--literal-pathspecs', 'diff', '--no-index', '--patch', '--', NULL_DEVICE, filePath], {
+    return await git.run(['--literal-pathspecs', 'diff', '--no-index', ...PATCH_ARGS, '--', NULL_DEVICE, filePath], {
       cwd: root,
       signal
     })
@@ -220,6 +226,14 @@ function isBinaryPatch(patch: string): boolean {
   return /^Binary files .* differ\r?$/m.test(patch) || /^GIT binary patch\r?$/m.test(patch)
 }
 
+function truncateToUtf8Bytes(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text, 'utf8')
+  let end = maxBytes
+  // Back off to the start of a multi-byte sequence cut by maxBytes.
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
+  return bytes.subarray(0, end).toString('utf8')
+}
+
 function formatPatchDiff(
   filePath: string,
   previousPath: string | null,
@@ -228,13 +242,13 @@ function formatPatchDiff(
   maxBytes: number = MAX_PATCH_BYTES
 ): VcsFileDiff {
   const binary = isBinaryPatch(patch)
-  const truncated = !binary && patch.length > maxBytes
+  const truncated = !binary && Buffer.byteLength(patch, 'utf8') > maxBytes
   return {
     path: filePath,
     previousPath,
     kind,
     binary,
-    patch: binary ? '' : truncated ? patch.slice(0, maxBytes) : patch,
+    patch: binary ? '' : truncated ? truncateToUtf8Bytes(patch, maxBytes) : patch,
     truncated
   }
 }
@@ -502,7 +516,7 @@ export async function readFileDiff(
             truncated: true
           }
         }
-        const patch = await git.run(['--literal-pathspecs', 'diff', '--patch', '--', filePath], {
+        const patch = await git.run(['--literal-pathspecs', 'diff', ...PATCH_ARGS, '--', filePath], {
           cwd: root,
           signal,
           env: indexEnv

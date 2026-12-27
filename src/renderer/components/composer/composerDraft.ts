@@ -139,7 +139,9 @@ function createComposerContent(
     if (promptText && !promptTextMatches) return
 
     const restoredTextSuffix =
-      promptTextMatches && token.kind === 'quote' ? getRestorableQuoteTextSuffix(text, offset + promptText.length) : ''
+      promptTextMatches && (token.kind === 'quote' || token.kind === 'reply')
+        ? getRestorableQuoteTextSuffix(text, offset + promptText.length)
+        : ''
 
     nodes.push(createComposerTokenNode(token, restoredTextSuffix))
 

@@ -102,7 +102,7 @@ it('preserves queued IDs across edit, reorder and restart, and only withdraws wa
   await harness.close(context)
 
   const storage = await openNodeSqliteStorage(file)
-  const work = await readDurableWork(storage)
+  const work = await readDurableWork(storage, undefined, 'resume')
   const resumed = await Harness.open(storage, options, context)
   expect([...work.executingRoots]).toEqual([String(conversation.id)])
   onTestFinished(() => resumed.close(context))
@@ -126,7 +126,7 @@ it('preserves queued IDs across edit, reorder and restart, and only withdraws wa
   expect(await changeFollowups(reopened, { type: 'withdraw', inputId: 'First' }, context)).toBe(false)
 })
 
-it('keeps an ordinary follow-up discoverable but idle on resume after quota exhaustion', async () => {
+it('keeps mixed queued inputs discoverable but idle on resume after quota exhaustion', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'durable-quota-'))
   onTestFinished(() => rm(directory, { recursive: true, force: true }))
   const file = join(directory, 'session.sqlite')
@@ -157,6 +157,7 @@ it('keeps an ordinary follow-up discoverable but idle on resume after quota exha
   ])
   await conversation.submit({ type: 'input', content: 'Active' }, context)
   const queued = await conversation.submit({ type: 'input', content: 'Next', whenBusy: 'followUp' }, context)
+  const steer = await conversation.submit({ type: 'input', content: 'Correction', whenBusy: 'steer' }, context)
   finish(fauxAssistantMessage('', { stopReason: 'error', errorMessage: '429 QUOTA_EXHAUSTED' }))
   await conversation.waitForIdle(context)
   expect(await queued.status(context)).toMatchObject({ status: 'queued' })
@@ -164,12 +165,14 @@ it('keeps an ordinary follow-up discoverable but idle on resume after quota exha
 
   const storage = await openNodeSqliteStorage(file)
   const work = await readDurableWork(storage)
+  expect((await readDurableWork(storage, undefined, 'resume')).roots.size).toBe(0)
   const reopened = await Harness.open(storage, options, context)
   onTestFinished(() => reopened.close(context))
   const recovered = (await reopened.conversation(conversation.id, context))!
   reopened.resume()
   await recovered.waitForIdle(context)
   expect(await reopened.commit((tx) => tx.submission(queued.id), context)).toMatchObject({ status: 'queued' })
+  expect(await reopened.commit((tx) => tx.submission(steer.id), context)).toMatchObject({ status: 'queued' })
   expect(calls).toBe(0)
   expect([...work.roots.values()]).toEqual([String(conversation.id)])
   expect(work.executingRoots.size).toBe(0)

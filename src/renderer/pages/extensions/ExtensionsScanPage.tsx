@@ -22,6 +22,7 @@ import { useOptionalExtensionsContext } from '@renderer/components/extensions/Ex
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
@@ -43,6 +44,12 @@ import type { SystemSkillCandidate } from '@shared/types/skill'
 const logger = loggerService.withContext('ExtensionsScanPage')
 
 type ScanCategoryTab = 'skills' | 'mcp' | 'plugins'
+
+const EMPTY_TITLE_BY_TAB = {
+  plugins: 'settings.plugins.emptyTitle',
+  skills: 'library.skill_marketplace.no_results_title',
+  mcp: 'settings.mcp.sync.noServersAvailable'
+} as const satisfies Record<ScanCategoryTab, string>
 
 const MAX_VISIBLE_SOURCE_LOGOS = 3
 
@@ -183,11 +190,11 @@ function ScanCandidateRow({
             <SourceToolBadges sources={sources} />
           </div>
           {description && (
-            <Tooltip title={description} delay={1000} asChild>
+            <OverflowTooltip content={description} delay={1000} asChild>
               <p tabIndex={0} className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">
                 {description}
               </p>
-            </Tooltip>
+            </OverflowTooltip>
           )}
           {warningNote && <p className="mt-0.5 text-xs text-warning">{warningNote}</p>}
         </div>
@@ -465,6 +472,7 @@ export function ExtensionsScanPage() {
 
   const isRefreshing = pluginsLoading || skillsLoading || mcpLoading
   const combinedErrors = [pluginsError, skillsError, mcpError].filter(Boolean)
+  const allCategoriesEmpty = !isRefreshing && combinedErrors.length === 0 && tabs.every((tab) => tab.count === 0)
 
   return (
     <SettingsContentBody
@@ -476,17 +484,15 @@ export function ExtensionsScanPage() {
         help={t('extensions.scan.description')}
         className="mb-3 shrink-0 items-center justify-start gap-x-1.5"
         action={
-          <Tooltip title={t('common.refresh')} asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.refresh')}
-              disabled={isRefreshing}
-              className="size-8 text-muted-foreground"
-              onClick={() => void handleRefresh()}>
-              <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
-            </Button>
-          </Tooltip>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('common.refresh')}
+            disabled={isRefreshing}
+            className="size-8 text-muted-foreground"
+            onClick={() => void handleRefresh()}>
+            <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
+          </Button>
         }
       />
 
@@ -524,8 +530,8 @@ export function ExtensionsScanPage() {
               </div>
             ) : active.count === 0 ? (
               <EmptyState
-                title={t('extensions.scan.empty_title')}
-                description={t('extensions.scan.empty_description')}
+                title={t(allCategoriesEmpty ? 'extensions.scan.empty_title' : EMPTY_TITLE_BY_TAB[activeTab])}
+                description={allCategoriesEmpty ? t('extensions.scan.empty_description') : undefined}
                 className="min-h-64"
               />
             ) : (

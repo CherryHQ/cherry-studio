@@ -10,7 +10,8 @@ import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
 import {
   AskUserQuestionAnswerSchema,
   type AskUserQuestionItem,
-  parseAskUserQuestionToolInput
+  parseAskUserQuestionToolInput,
+  parseAskUserQuestionToolOutput
 } from '../shared/agentToolTypes'
 import { SkeletonValue } from '../shared/GenericTools'
 import { useAskUserQuestionOptimisticInput } from './AskUserQuestionOptimisticContext'
@@ -79,12 +80,10 @@ export function AskUserQuestionCard({ view }: { view: ToolCallView }) {
   const rawOutput = getToolCallRawOutput(view)
   const optimisticInput = useAskUserQuestionOptimisticInput(toolCallId)
 
-  // Parse from available sources. Completed Claude Code AskUserQuestion
-  // parts can keep the original questions in `input` and put user answers
-  // in tool `output`, so read both sides.
+  // Completed runtimes can retain the original input and save answers only in output.
   const { questions, answers, interviewAction } = useMemo(() => {
     const parsedInput = parseAskUserQuestionToolInput(view.input)
-    const parsedOutput = parseAskUserQuestionToolInput(rawOutput)
+    const parsedOutput = parseAskUserQuestionToolOutput(rawOutput)
     const parsedOptimisticInput = parseAskUserQuestionToolInput(optimisticInput)
     const fallbackResponseAnswers =
       !parsedOutput && rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput) && 'answers' in rawOutput
@@ -150,7 +149,7 @@ export function AskUserQuestionCard({ view }: { view: ToolCallView }) {
             </span>
             <span className="text-muted-foreground">{t('agent.askUserQuestion.title')}</span>
           </div>
-          {trailing && <div className="shrink-0">{trailing}</div>}
+          {trailing && <div className="shrink-0 empty:hidden">{trailing}</div>}
         </div>
       }
       renderBody={() => (

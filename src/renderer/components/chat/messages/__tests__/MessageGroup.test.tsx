@@ -15,6 +15,7 @@ import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 import type MessageHeaderComponent from '../frame/MessageHeader'
 import type MessageMenuBarComponent from '../frame/MessageMenuBar'
 import type * as ScrollOwnershipContextModule from '../list/ScrollOwnershipContext'
+import { ScheduledRunNavigationContext } from '../ScheduledRunNavigationContext'
 import type { MessageGroupRuntime, MessageListItem } from '../types'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -65,17 +66,32 @@ const mocks = vi.hoisted(() => ({
     </div>
   )),
   MessageErrorBoundary: vi.fn(({ children }: { children: ReactNode }) => <>{children}</>),
-  MessageHeader: vi.fn(({ contentSlot, footerSlot }: ComponentProps<typeof MessageHeaderComponent>) => (
-    <div className="message-header">
-      <div className="message-body-column">
-        {contentSlot && <div className="message-body-content">{contentSlot}</div>}
-        {footerSlot && <div className="message-footer-slot">{footerSlot}</div>}
+  MessageHeader: vi.fn(
+    ({
+      message,
+      contentSlot,
+      footerSlot,
+      showHeader = true,
+      showAuthor = true,
+      showModelIdentity
+    }: ComponentProps<typeof MessageHeaderComponent>) => (
+      <div className="message-header">
+        {showHeader && showAuthor && <div data-testid="message-author" />}
+        {showHeader && showModelIdentity && <div data-testid="message-model" />}
+        {showHeader && message.delivery && (
+          <div data-testid="message-sender">{message.delivery.senderSnapshot?.agentName}</div>
+        )}
+        <div className="message-body-column">
+          {contentSlot && <div className="message-body-content">{contentSlot}</div>}
+          {footerSlot && <div className="message-footer-slot">{footerSlot}</div>}
+        </div>
       </div>
-    </div>
-  )),
+    )
+  ),
   MessageMenuBar: vi.fn((props: ComponentProps<typeof MessageMenuBarComponent>) => (
     <div className="message-menubar" data-message-id={props.message.id}>
       menubar
+      {props.showTime && <span data-testid="message-footer-time" />}
       {props.aiDisclaimer && <span>{props.aiDisclaimer}</span>}
     </div>
   )),
@@ -222,6 +238,7 @@ vi.mock('../list/ScrollOwnershipContext', async () => {
 
 vi.mock('../MessageListProvider', () => ({
   useMessageListActions: () => mocks.messageListActions(),
+  useMessageItemActions: () => mocks.messageListActions(),
   useMessageRenderConfig: () => {
     const settings = mocks.settings()
 
@@ -236,6 +253,7 @@ vi.mock('../MessageListProvider', () => ({
       thoughtAutoCollapse: true,
       mathEnableSingleDollar: false,
       showMessageOutline: settings.showMessageOutline,
+      showMessageHeader: settings.showMessageHeader ?? true,
       multiModelMessageStyle: settings.multiModelMessageStyle,
       multiModelGridColumns: settings.gridColumns,
       multiModelGridPopoverTrigger: settings.gridPopoverTrigger
@@ -316,6 +334,17 @@ const setElementSize = (
   }
 }
 
+interface HeaderCase {
+  messageStyle?: 'bubble' | 'plain'
+  replies: number
+  layout?: 'fold' | 'horizontal'
+  selecting?: boolean
+  authors: number
+  models: number
+  /** Times moved to the footer because no header carries them. */
+  times: number
+}
+
 describe('MessageGroup', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -383,10 +412,9 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-tool-outputs', '["call","result"]')
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-part-text', 'Final answer')
     expect(screen.getByText('AI-generated content')).toBeVisible()
-    expect(screen.queryByText('menubar')).not.toBeInTheDocument()
+    expect(screen.getByText('menubar')).toBeVisible()
     expect(elements.get('call')).toBeInstanceOf(HTMLElement)
     expect(elements.get('result')).toBe(elements.get('call'))
-    expect(screen.queryByText('menu')).toBeNull()
     mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
     rerender(
       <MessageGroup
@@ -400,6 +428,85 @@ describe('MessageGroup', () => {
     mocks.messageListSelection.mockReturnValue(undefined)
     rerender(<MessageGroup messages={messages} partsByMessageId={parts} captureMode />)
     expect(screen.getAllByTestId('message-parts-content')).toHaveLength(2)
+  })
+
+  it.each<[string, HeaderCase]>([
+    ['a single reply', { replies: 1, authors: 0, models: 0, times: 1 }],
+    ['a plain-style reply', { messageStyle: 'plain', replies: 1, authors: 1, models: 1, times: 0 }],
+    ['folded model replies', { replies: 2, layout: 'fold', authors: 0, models: 0, times: 2 }],
+    ['side-by-side model replies', { replies: 2, authors: 0, models: 2, times: 0 }],
+    ['a selectable reply', { replies: 1, selecting: true, authors: 0, models: 1, times: 0 }]
+  ])('with message headers off, identifies %s', (_name, headerCase) => {
+    const {
+      messageStyle = 'bubble',
+      replies,
+      layout = 'horizontal',
+      selecting = false,
+      authors,
+      models,
+      times
+    } = headerCase
+    mocks.settings.mockReturnValue({
+      ...mocks.settings(),
+      messageStyle,
+      multiModelMessageStyle: layout,
+      showMessageHeader: false
+    })
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: selecting, selectedMessageIds: [] })
+
+    render(
+      <MessageGroup
+        messages={Array.from({ length: replies }, (_, index) => createMessage(`reply-${index}`, index, layout))}
+      />
+    )
+
+    expect(screen.getAllByTestId('message-parts-content')).toHaveLength(replies)
+    expect(screen.queryAllByTestId('message-author')).toHaveLength(authors)
+    expect(screen.queryAllByTestId('message-model')).toHaveLength(models)
+    expect(screen.queryAllByTestId('message-footer-time')).toHaveLength(times)
+  })
+
+  it.each([1, 2])('while selecting, marks the context reply only among %s replies', (replies) => {
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+    const messages = Array.from({ length: replies }, (_, index) => ({
+      ...createMessage(`reply-${index}`, index, 'horizontal'),
+      isActiveBranch: index === replies - 1
+    }))
+
+    render(<MessageGroup messages={messages} />)
+
+    expect(screen.getAllByTestId('message-parts-content')).toHaveLength(replies)
+    const marked = mocks.MessageHeader.mock.calls.filter(([props]) => props.isGroupContextMessage)
+    expect([...new Set(marked.map(([props]) => props.message.id))]).toEqual(replies > 1 ? ['reply-1'] : [])
+  })
+
+  it('with message headers off, keeps the sender of a delivered message while selecting', () => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), messageStyle: 'bubble', showMessageHeader: false })
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+    const delivered = {
+      ...createMessage('delivered', 0, 'fold'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'success',
+        error: null,
+        statusAt: '2026-01-01T00:00:00.000Z',
+        status: 'consumed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(<MessageGroup messages={[delivered]} />)
+
+    expect(screen.getByTestId('message-sender')).toHaveTextContent('Agent A')
+    expect(screen.queryByTestId('message-author')).not.toBeInTheDocument()
   })
 
   it('renders a clear-context divider and routes clicks through the injected action', () => {
@@ -1394,10 +1501,11 @@ describe('MessageGroup', () => {
     const card = screen.getByTestId('delivered-agent-message')
     expect(screen.queryByTestId('agent-session-delivery-badge')).not.toBeInTheDocument()
     const trigger = within(card).getByRole('button', { expanded: false })
-    expect(trigger).toHaveTextContent('agent.session_delivery.from')
+    const titleButton = within(card).getByRole('button', { name: 'agent.session_delivery.from' })
+    expect(titleButton).toBeVisible()
     expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
 
-    fireEvent.click(within(card).getByRole('button', { name: 'message.tools.sessionCreate.open' }))
+    fireEvent.click(titleButton)
     expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/agents', query: { sessionId: 'sender' } })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
 
@@ -1511,13 +1619,18 @@ describe('MessageGroup', () => {
       scheduledRunReport: scheduledRun
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
 
+    const navigateToRoute = vi.fn()
+    const viewRun = vi.fn()
+    mocks.messageListActions.mockReturnValue({ navigateToRoute, updateMessageUiState: vi.fn() })
     render(
-      <MessageGroup
-        messages={[message]}
-        partsByMessageId={{
-          'report-copy': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
-        }}
-      />
+      <ScheduledRunNavigationContext value={viewRun}>
+        <MessageGroup
+          messages={[message]}
+          partsByMessageId={{
+            'report-copy': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+          }}
+        />
+      </ScheduledRunNavigationContext>
     )
 
     expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
@@ -1525,6 +1638,9 @@ describe('MessageGroup', () => {
     expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
     fireEvent.click(within(marker).getByRole('button', { expanded: false }))
     expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
+    fireEvent.click(within(marker).getByRole('button', { name: 'agent.session_delivery.scheduled_run.open' }))
+    expect(viewRun).toHaveBeenCalledWith('task-1', 'run-1')
+    expect(navigateToRoute).not.toHaveBeenCalled()
   })
 
   it.each([

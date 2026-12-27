@@ -291,9 +291,14 @@ export function projectClaudeBuiltinToolCall(call: ClaudeBuiltinToolCall): Canon
     }
     case 'Write': {
       const filePath = nonEmptyString(call.input.file_path)
-      const content = asString(call.input.content)
+      const result =
+        isPlainRecord(output) && (output.type === 'create' || output.type === 'update') ? output : undefined
+      const content = asString(result?.content) ?? asString(call.input.content)
+      const hunks = result?.type === 'update' ? parseClaudeStructuredPatch(result) : null
       return {
         kind: 'write',
+        ...(result?.type === 'create' && { created: true }),
+        ...(hunks && { hunks }),
         rawName: call.name,
         ...(filePath && { filePath }),
         ...(content !== undefined && { content }),

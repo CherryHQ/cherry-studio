@@ -21,16 +21,17 @@ const isOpenAIChatCompletionOnly = (modelId: string): boolean => {
 }
 
 export function resolveAihubmixChatFamily(modelId: string): AihubmixChatFamily {
-  if (modelId.startsWith('claude')) return 'anthropic'
+  const id = modelId.toLowerCase()
+  if (id.startsWith('claude')) return 'anthropic'
   if (
-    (modelId.startsWith('gemini') || modelId.startsWith('imagen')) &&
-    !modelId.endsWith('no-think') &&
-    !modelId.endsWith('-search') &&
-    !modelId.includes('embedding')
+    (id.startsWith('gemini') || id.startsWith('imagen')) &&
+    !id.endsWith('no-think') &&
+    !id.endsWith('-search') &&
+    !id.includes('embedding')
   ) {
     return 'gemini'
   }
-  if (isOpenAILLM(modelId)) return isOpenAIChatCompletionOnly(modelId) ? 'openai-chat' : 'openai-responses'
+  if (isOpenAILLM(id)) return isOpenAIChatCompletionOnly(id) ? 'openai-chat' : 'openai-responses'
   return 'compat'
 }
 
@@ -105,11 +106,13 @@ const GATEWAY_MODEL_ROUTERS: Partial<Record<string, (modelId: string) => Gateway
   [SystemProviderIds.dmxapi]: resolveDmxapiChatRoute
 }
 
+function resolveModelRouter(providerId: string | undefined): ((modelId: string) => GatewayModelRoute) | undefined {
+  return providerId && Object.hasOwn(GATEWAY_MODEL_ROUTERS, providerId) ? GATEWAY_MODEL_ROUTERS[providerId] : undefined
+}
+
 /** Resolve a gateway's per-model wire route from data available in both main and renderer. */
 export function resolveGatewayChatRoute(provider: Provider, model: Model): GatewayModelRoute | undefined {
-  const router =
-    GATEWAY_MODEL_ROUTERS[provider.id] ??
-    (provider.presetProviderId ? GATEWAY_MODEL_ROUTERS[provider.presetProviderId] : undefined)
+  const router = resolveModelRouter(provider.id) ?? resolveModelRouter(provider.presetProviderId)
   const route = router?.(model.apiModelId ?? model.id)
   return route && provider.endpointConfigs?.[route.endpointType] ? route : undefined
 }

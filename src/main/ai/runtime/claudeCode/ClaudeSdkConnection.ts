@@ -132,6 +132,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'opening'; pending: Promise<ClaudeChildResource | undefined> }
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
+  private readonly subagentParentToolCallIds = new Map<string, string>()
   private runActive = false
   private pendingSubmissions = 0
   private hasPendingBackgroundResults = false
@@ -623,6 +624,31 @@ export abstract class ClaudeSdkConnection<
             if (opensTurn(control)) continue
             if (control.type === 'result' && nativeResult && !command?.opened) continue
             const result = await this.handleControl(control, contextId)
+            if (
+              result?.type === 'turn-complete' &&
+              control.type === 'result' &&
+              control.terminal &&
+              !control.failure &&
+              this.currentSources.size === 0
+            ) {
+              const rawResult = batch.native
+                .map(({ message }) => message)
+                .find((message): message is Extract<typeof message, { type: 'result' }> => message.type === 'result')
+              if (rawResult && !('local_command' in rawResult && rawResult.local_command)) {
+                logger.warn('Claude Code completed turn with zero projected output', {
+                  sessionId: this.input.sessionId,
+                  resultUuid: rawResult.uuid,
+                  userMessageUuid: 'user_message_uuid' in rawResult ? rawResult.user_message_uuid : undefined,
+                  userMessageUuids: 'user_message_uuids' in rawResult ? rawResult.user_message_uuids : undefined,
+                  origin: rawResult.origin,
+                  numTurns: rawResult.num_turns,
+                  durationMs: rawResult.duration_ms,
+                  durationApiMs: rawResult.duration_api_ms,
+                  stopReason: rawResult.stop_reason,
+                  terminalReason: rawResult.terminal_reason
+                })
+              }
+            }
             if (result) terminal.push(result)
           }
           for (const event of terminal) this.eventQueue.push(event)
@@ -812,13 +838,21 @@ export abstract class ClaudeSdkConnection<
     return undefined
   }
 
+  private rememberSubagentRelation(relation: Subagent | undefined): void {
+    if (relation?.origin?.toolCallId) {
+      this.subagentParentToolCallIds.set(relation.id, relation.origin.toolCallId)
+    }
+  }
+
   private discoverChild(relation: Subagent): void {
+    this.rememberSubagentRelation(relation)
     if (relation.child) void this.observeChild(relation.child)
   }
 
   private restoreChildren(parent: ReturnType<typeof contexts.context>): void {
     for (const context of contexts.children(parent.id)) {
       if (context.status !== 'active' || !context.nativeThreadId || !context.spawnToolCallId) continue
+      this.subagentParentToolCallIds.set(context.nativeThreadId, context.spawnToolCallId)
       void this.observeChild(
         { backendId: runtimeId(contextRuntimeBackendKey(context)), id: runtimeId(context.nativeThreadId) },
         undefined,
@@ -869,6 +903,7 @@ export abstract class ClaudeSdkConnection<
           handle = opened.value
         }
         const relation = handle.claude.relation()
+        this.rememberSubagentRelation(relation)
         let context = saved
         if (!context) {
           if (!relation) throw new Error('Native child parent is unavailable')
@@ -978,6 +1013,7 @@ export abstract class ClaudeSdkConnection<
 
   private bindApprovalEmitter(): void {
     if (!this.approvalEmitter) return
+    this.approvalEmitter.resolveParentToolCallId = (agentId) => this.subagentParentToolCallIds.get(agentId)
     this.approvalEmitter.emit = (request) => this.eventQueue.push({ type: 'tool-approval-request', request })
     this.approvalEmitter.emitInput = (request) =>
       this.eventQueue.push({
@@ -1000,6 +1036,7 @@ export abstract class ClaudeSdkConnection<
   private async teardownSession(): Promise<void> {
     if (this.sessionTornDown) return
     this.sessionTornDown = true
+    this.subagentParentToolCallIds.clear()
     this.approvalEmitter?.dispose?.()
     await this.disposeSettings()
   }

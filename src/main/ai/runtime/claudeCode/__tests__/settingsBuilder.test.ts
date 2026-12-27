@@ -16,7 +16,12 @@ import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
-import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
+import {
+  FILE_WRITE_PLAN_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL,
+  SHELL_PLAN_DENIAL
+} from '../guardRules'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SandboxSettings from '../sandboxSettings'
 
@@ -1495,6 +1500,65 @@ describe('buildClaudeCodeSessionSettings', () => {
     ).toBe(true)
   })
 
+  it('denies PDF Read through generated hooks when documents are unsupported', async () => {
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never,
+      { supportsDocuments: false }
+    )
+    const outputs = await Promise.all(
+      (settings.hooks?.PreToolUse?.[0]?.hooks ?? []).map((hook) =>
+        hook(
+          {
+            hook_event_name: 'PreToolUse',
+            tool_name: 'Read',
+            tool_input: { file_path: '/workspace/project/report.PDF' }
+          } as never,
+          'tool-use-1',
+          {} as never
+        )
+      )
+    )
+    expect(outputs).toContainEqual(
+      expect.objectContaining({
+        hookSpecificOutput: expect.objectContaining({
+          permissionDecision: 'deny',
+          permissionDecisionReason:
+            'The selected connection does not support native PDF document input, so Read cannot open /workspace/project/report.PDF. Use mcp__files__to_markdown to convert the PDF to Markdown, then Read the returned Markdown path.'
+        })
+      })
+    )
+  })
+
+  it('permits supported PDFs and Markdown through generated hooks', async () => {
+    for (const [supportsDocuments, filePath] of [
+      [true, '/workspace/project/report.PDF'],
+      [false, '/workspace/project/report.md']
+    ] as const) {
+      const settings = await buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never,
+        { supportsDocuments }
+      )
+      const outputs = await Promise.all(
+        (settings.hooks?.PreToolUse?.[0]?.hooks ?? []).map((hook) =>
+          hook(
+            { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: filePath } } as never,
+            'tool-use-1',
+            {} as never
+          )
+        )
+      )
+      expect(
+        outputs.every(
+          (out) =>
+            (out as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision !==
+            'deny'
+        )
+      ).toBe(true)
+    }
+  })
+
   it('denies image Read calls before text-only model sessions can persist image tool results', async () => {
     const settings = await buildClaudeCodeSessionSettings(
       {
@@ -2755,6 +2819,165 @@ describe('buildClaudeCodeSessionSettings', () => {
     })
   })
 
+  describe('subagent permissions and approval attribution', () => {
+    const filePath = '/workspace/project/example.txt'
+    const edits = [
+      ['Edit', { file_path: filePath, old_string: 'before', new_string: 'after' }],
+      ['Write', { file_path: filePath, content: 'after' }]
+    ] as const
+    const denied = { behavior: 'deny', message: 'User denied permission for this tool' }
+    const subagent = 'subagent-1'
+    let sessionCount = 0
+
+    async function setup(
+      mode: string = 'default',
+      interaction: { currentTurn: string; userResponse: string } = {
+        currentTurn: 'interactive',
+        userResponse: 'stream'
+      }
+    ) {
+      const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+      mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+      mocks.getAgent.mockReturnValue({
+        ...mocks.getAgent(),
+        configuration: { permission_mode: mode }
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => interaction, recordToolExecutionTiming: mocks.recordToolExecutionTiming }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: `session-subagent-${++sessionCount}`,
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      const holder = settings.approvalEmitter!
+      const emit = vi.fn()
+      holder.emit = emit
+      function call(toolName: string, input: Record<string, unknown>, agentID?: string, toolUseID = 'tool-use') {
+        return settings.canUseTool!(toolName, input, {
+          signal: new AbortController().signal,
+          toolUseID,
+          requestId: toolUseID,
+          agentID
+        })
+      }
+      async function approve(
+        request: () => ReturnType<typeof call>,
+        approved: boolean,
+        presentation: 'message' | 'stream' = 'message',
+        toolCallId = 'tool-use'
+      ) {
+        const previousCalls = emit.mock.calls.length
+        const pending = request()
+        const [registration] = await vi.waitFor(() => {
+          expect(emit).toHaveBeenCalledTimes(previousCalls + 1)
+          return mocks.approvalRegister.mock.lastCall!
+        })
+        expect(registration).toMatchObject({ toolCallId, presentation })
+        expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ toolCallId, presentation }))
+        registration.resolve({ approved })
+        return pending
+      }
+      return { call, approve, emit, holder, settings }
+    }
+
+    it('asks for subagent edits in default mode while the root main-agent ask streams', async () => {
+      const { call, approve } = await setup()
+      const input = edits[1][1]
+      await expect(approve(() => call('Write', input, subagent), false)).resolves.toEqual(denied)
+      await expect(approve(() => call('Write', input), false, 'stream')).resolves.toEqual(denied)
+    })
+
+    it('asks for subagent edits after the parent turn ended and denies a main-agent out-of-turn ask', async () => {
+      const { call, approve, emit } = await setup('default', {
+        currentTurn: 'interactive',
+        userResponse: 'message'
+      })
+      await expect(approve(() => call('Write', edits[1][1], subagent), true)).resolves.toEqual({
+        behavior: 'allow',
+        updatedInput: edits[1][1]
+      })
+      emit.mockClear()
+      await expect(call('Write', edits[1][1])).resolves.toMatchObject({ behavior: 'deny' })
+      expect(emit).not.toHaveBeenCalled()
+    })
+
+    it('denies subagent edits without a responder', async () => {
+      const { call, emit } = await setup('default', { currentTurn: 'none', userResponse: 'unavailable' })
+      for (const [tool, input] of edits) {
+        await expect(call(tool, input, subagent)).resolves.toEqual({
+          behavior: 'deny',
+          message:
+            'This tool call arrived after its turn had already ended, so no one can approve it. Request it again in your next turn if you still need it.'
+        })
+      }
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+      expect(emit).not.toHaveBeenCalled()
+    })
+
+    it('denies edits in plan mode', async () => {
+      const { call } = await setup('plan')
+      for (const [tool, input] of edits) {
+        await expect(call(tool, input, subagent)).resolves.toEqual({
+          behavior: 'deny',
+          message: FILE_WRITE_PLAN_DENIAL
+        })
+      }
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+    })
+
+    it('allows ordinary headless edits and denies headless Bash without a responder', async () => {
+      const { call } = await setup('default', { currentTurn: 'headless', userResponse: 'unavailable' })
+      await expect(call('Edit', edits[0][1])).resolves.toEqual({ behavior: 'allow', updatedInput: edits[0][1] })
+      await expect(call('Bash', { command: 'pwd' })).resolves.toMatchObject({ behavior: 'deny' })
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+    })
+
+    it('presents a responder-required headless call as a message even with a stream', async () => {
+      const { call, approve } = await setup('default', { currentTurn: 'headless', userResponse: 'stream' })
+      await expect(approve(() => call('AskUserQuestion', { questions: [] }), false)).resolves.toEqual(denied)
+    })
+
+    it('attributes sibling requests to their own spawning calls without replacing their write IDs', async () => {
+      const { call, approve, emit, holder } = await setup()
+      const parents = new Map([
+        ['subagent-a', 'call-agent-a'],
+        ['subagent-b', 'call-agent-b']
+      ])
+      holder.resolveParentToolCallId = (agentId) => parents.get(agentId)
+      for (const [agentId, parentToolCallId] of parents) {
+        const toolCallId = `write-${agentId}`
+        await expect(
+          approve(() => call('Write', edits[1][1], agentId, toolCallId), false, 'message', toolCallId)
+        ).resolves.toEqual(denied)
+        expect(emit.mock.lastCall?.[0].providerMetadata.cherry.parentToolCallId).toBe(parentToolCallId)
+      }
+    })
+
+    it('keeps approvals working when attribution is missing and clears the resolver on disposal', async () => {
+      const { call, approve, emit, holder } = await setup()
+      await expect(approve(() => call('Write', edits[1][1], subagent), true)).resolves.toEqual({
+        behavior: 'allow',
+        updatedInput: edits[1][1]
+      })
+      expect(emit.mock.lastCall?.[0].providerMetadata.cherry).not.toHaveProperty('parentToolCallId')
+
+      holder.resolveParentToolCallId = () => undefined
+      await expect(approve(() => call('Write', edits[1][1], subagent), false)).resolves.toEqual(denied)
+      expect(emit.mock.lastCall?.[0].providerMetadata.cherry).not.toHaveProperty('parentToolCallId')
+
+      holder.resolveParentToolCallId = () => 'call-agent'
+      holder.dispose!()
+      expect(holder.resolveParentToolCallId).toBeUndefined()
+    })
+  })
+
   it('hides file mutation tools from Claude in Plan Only and keeps read-only tools available', async () => {
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
@@ -3995,6 +4218,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         const settings = await buildClaudeCodeSessionSettings(sessionWith('warm-bg-delegation'), {} as never)
         const emit = vi.fn()
         settings.approvalEmitter!.emit = emit
+        settings.approvalEmitter!.resolveParentToolCallId = (id) => (id === 'subagent-1' ? 'spawn-call' : undefined)
 
         void settings.canUseTool!(`mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${toolName}`, { target_session_id: 'target' }, {
           signal: { aborted: false },
@@ -4011,7 +4235,12 @@ describe('buildClaudeCodeSessionSettings', () => {
           })
         )
         expect(emit).toHaveBeenCalledWith(
-          expect.objectContaining({ toolName: `mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${toolName}` })
+          expect.objectContaining({
+            toolName: `mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${toolName}`,
+            providerMetadata: {
+              cherry: expect.objectContaining({ parentToolCallId: 'spawn-call' })
+            }
+          })
         )
       }
     )
