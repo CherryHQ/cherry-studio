@@ -2098,6 +2098,7 @@
   "error.diagnosis.region": "Serviço indisponível na sua região. Configure um proxy ou mude para um fornecedor disponível na sua área",
   "error.diagnosis.server": "Erro no servidor, tente novamente mais tarde",
   "error.diagnosis.stream": "Resposta interrompida, verifique a estabilidade da rede ou tente novamente",
+  "error.diagnosis.thinking_result_format": "Com o raciocínio ativo, o fornecedor exige result_format = \"message\". Desative o raciocínio ou mude de modelo.",
   "error.diagnosis.tool_arguments": "Não foi possível analisar os argumentos da ferramenta",
   "error.diagnosis.unknown": "Ocorreu um erro",
   "error.diagnosis.view_details": "Ver detalhes",

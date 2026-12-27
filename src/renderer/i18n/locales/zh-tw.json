@@ -2098,6 +2098,7 @@
   "error.diagnosis.region": "服務在你所在的地區不可用，請設定代理或更換為可用的供應商",
   "error.diagnosis.server": "伺服器異常，建議稍後重試",
   "error.diagnosis.stream": "回應中斷，請檢查網路穩定性或重試",
+  "error.diagnosis.thinking_result_format": "開啟思考時，服務供應商要求 result_format = \"message\"。請關閉思考或切換模型。",
   "error.diagnosis.tool_arguments": "無法解析工具參數",
   "error.diagnosis.unknown": "發生了一個錯誤",
   "error.diagnosis.view_details": "檢視詳細資訊",

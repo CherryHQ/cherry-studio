@@ -2136,6 +2136,7 @@
   "error.diagnosis.region": "Сервис недоступен в вашем регионе. Настройте прокси или переключитесь на провайдера, доступного в вашей области",
   "error.diagnosis.server": "Ошибка сервера, повторите позже",
   "error.diagnosis.stream": "Ответ прерван, проверьте стабильность сети или повторите попытку",
+  "error.diagnosis.thinking_result_format": "При включённом режиме рассуждений провайдер требует result_format = \"message\". Отключите рассуждения или выберите другую модель.",
   "error.diagnosis.tool_arguments": "Не удалось разобрать аргументы инструмента",
   "error.diagnosis.unknown": "Произошла ошибка",
   "error.diagnosis.view_details": "Подробнее",

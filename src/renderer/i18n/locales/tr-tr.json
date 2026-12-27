@@ -2098,6 +2098,7 @@
   "error.diagnosis.region": "Hizmet bu bölgede kullanılamıyor. Bir proxy yapılandırın veya bölgede kullanılabilen bir sağlayıcıya geçin",
   "error.diagnosis.server": "Sunucu hatası; daha sonra yeniden deneyin",
   "error.diagnosis.stream": "Yanıt kesintiye uğradı; ağ kararlılığını kontrol edin veya yeniden deneyin",
+  "error.diagnosis.thinking_result_format": "Düşünme etkinken sağlayıcı result_format = \"message\" ayarını gerektirir. Düşünmeyi kapatın veya modeli değiştirin.",
   "error.diagnosis.tool_arguments": "Araç bağımsız değişkenleri ayrıştırılamadı",
   "error.diagnosis.unknown": "Bir hata oluştu",
   "error.diagnosis.view_details": "Ayrıntıları Görüntüle",
