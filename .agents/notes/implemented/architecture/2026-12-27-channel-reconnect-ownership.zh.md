@@ -1,16 +1,16 @@
 # Agent Note: 频道重连的职责归属
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-27-channel-reconnect-ownership.md) | 中文
 
 ## Problem
 
-长时间断网可能导致频道在网络恢复后仍然离线，直到用户手动重连。
+长时间断网曾导致频道在网络恢复后仍然离线，直到用户手动重连。
 
 ## Current behavior and evidence
 
-[启动重试决策](../../archived/bug-fix/2026-11-02-channel-startup-retries.md)覆盖了 `ChannelAdapter.connect()` 抛错的情况。调用成功返回时，频道仍可能在等待握手、轮询启动或扫码登录。Discord、Slack、Telegram 和飞书重试 50 次后停止，QQ 重试 100 次后停止。模拟断网 110 分钟时，飞书连同首次连接共尝试握手 51 次，此后一直离线。
+[启动重试决策](../../archived/bug-fix/2026-11-02-channel-startup-retries.md)覆盖了 `ChannelAdapter.connect()` 抛错的情况。调用成功返回时，频道仍可能在等待握手、轮询启动或扫码登录。过去 Discord、Slack、Telegram 和飞书重试 50 次后停止，QQ 重试 100 次后停止。模拟断网 110 分钟时，飞书连同首次连接共尝试握手 51 次，此后一直离线。
 
 ## Bounded context and domain model
 
@@ -50,21 +50,21 @@ Status: proposed
 
 如果连续失败 10 次或超过固定时长就停止重试，DNS 或平台恢复时可能没有网络事件，频道会一直离线。每次握手成功就清零会让频繁断开的连接反复使用最短的重试间隔。
 
-## Proposal
+## Decision
 
-将 11 月 2 日的自动恢复策略扩展到传输中断，并限制长期重试的频率。`ChannelRuntime` 用一个重试定时器和已有协调器处理连接抛错和适配器明确上报的恢复方式。`resume` 保留适配器及会话，`restart` 立即隔离旧适配器并在退避后替换，`manual` 取消自动恢复。Discord、Slack 和 QQ 从查询网关到协议就绪总共最多等待 30 秒。飞书 SDK 初次握手同样限时 30 秒。超时后适配器关闭连接并忽略迟到的回调。
+本决策将 11 月 2 日的自动恢复策略扩展到传输中断，并限制长期重试的频率。`ChannelRuntime` 用一个重试定时器和已有协调器处理连接抛错和适配器明确上报的恢复方式。`resume` 保留适配器及会话，`restart` 立即隔离旧适配器并在退避后替换，`manual` 取消自动恢复。Discord、Slack 和 QQ 从查询网关到协议就绪总共最多等待 30 秒。飞书 SDK 初次握手同样限时 30 秒。超时后适配器关闭连接并忽略迟到的回调。
 
 ## Compatibility and migration
 
 不新增 IPC、设置、持久化状态或依赖。回退后恢复原有重试次数上限。
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — 长时间断网后，已启用的频道无需用户操作即可恢复。前 9 次快速等待后，每 10 到 12 分钟重试一次。恢复信号提前一次尝试，稳定连接 30 秒后重置失败记录，满两小时后的首次可重试错误附带提醒。(verification: ChannelRuntime、ChannelManager 和飞书适配器测试)
-- AC2 — 重复上报不能产生并行连接或推迟已排队的重试。重试前重新检查连接意图，清理、加载或读取意图失败后仍能恢复。配置变更、停用或销毁后，旧回调失效且连接不重叠。(verification: ChannelRuntime 和 ChannelManager 测试)
-- AC3 — 停滞的握手会超时。Discord 和 QQ 保留有效会话，QQ 恢复会话被拒后只立即重新登录一次，Slack 过滤重复投递。明确的凭据拒绝停止重试，限频和原因不明的飞书错误仍可重试。(verification: Discord、QQ、Slack 和飞书 SDK 测试)
-- AC4 — Telegram 在唤醒时等待旧轮询结束。扫码登录和 SDK 自行恢复期间不会发起竞争连接。钉钉和企微把可恢复的故障交还运行时，企微连接被顶替时停止自动恢复。(verification: ChannelManager、Telegram、微信、飞书、钉钉和企微测试)
+长时间断网时，已启用的频道仍会低频尝试连接。如果平台恢复时没有网络事件，下一次尝试最多需要等 12 分钟。
 
-## Risks
+## Verification
 
-平台恢复时可能没有事件通知，下一次尝试最多需要等 12 分钟。误判临时错误可能让频道一直离线。SDK 自行恢复时若启动另一条连接，可能造成重复消息或中断回复。
+- AC1 — `ChannelRuntime.test.ts` 验证随机退避、低频重试和稳定连接时长。`ChannelManager.test.ts` 验证退避和连接期间的联网恢复、系统唤醒，以及满两小时后的首次失败才触发提醒。`FeishuAdapter.test.ts` 验证长时间断网后即使没有网络事件也能恢复。
+- AC2 — `ChannelRuntime.test.ts` 验证合并请求、旧连接清理失败、适配器加载失败和连接意图读取失败后的恢复，以及重试期间的状态、停用和销毁。`ChannelManager.test.ts` 验证重试前检查 Agent 归档状态。`FeishuAdapter.test.ts` 验证配置变更能替换卡住的重试。
+- AC3 — Discord、QQ 和 Slack 适配器测试验证网关请求和握手超时、会话延续及消息重投。QQ 测试覆盖会话恢复被拒后只立即重新登录一次。`FeishuSdkLifecycle.test.ts` 验证限频、原因不明的 HTTP 错误和应用凭据被拒的处理差异。明确的凭据错误会停止重试，包括 Discord 网关的 HTTP 401。
+- AC4 — `TelegramAdapter.test.ts` 覆盖轮询冲突、唤醒和取消。`ChannelManager.test.ts` 验证 grammY 启动时收到唤醒信号会等旧轮询结束。飞书和微信的适配器测试覆盖 SDK 自恢复和二维码过期。钉钉和企微的适配器测试验证中途断开时会保留恢复信号，直到 SDK 交还重试权。企微测试还覆盖终止性错误。

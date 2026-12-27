@@ -1,5 +1,6 @@
 import { createCipheriv } from 'node:crypto'
 
+import { WSAuthFailureError, WSReconnectExhaustedError } from '@wecom/aibot-node-sdk'
 import type * as WeComSdk from '@wecom/aibot-node-sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -32,15 +33,20 @@ vi.mock('@wecom/aibot-node-sdk', async (importOriginal) => {
 vi.mock('@main/utils/remoteFetch', () => ({ fetchRemoteBytes: vi.fn() }))
 
 import { WeComAdapter } from '../wecom/WeComAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 const instances: WeComAdapter[] = []
-async function adapter(config = {}) {
-  const instance = new WeComAdapter({
+function createAdapter(config = {}) {
+  return new WeComAdapter({
     channelId: 'channel',
     channelType: 'wecom',
     agentId: 'agent',
     channelConfig: { bot_id: 'bot', secret: 'secret-do-not-log', allowed_chat_ids: [], allowed_user_ids: [], ...config }
   })
+}
+
+async function adapter(config = {}) {
+  const instance = createAdapter(config)
   instances.push(instance)
   await instance.connect()
   return { instance, client: sdk.clients.at(-1) }
@@ -265,11 +271,95 @@ describe('WeCom channel contract', () => {
   })
 
   it('retires a replaced connection without starting another reconnect loop', async () => {
-    const { instance, client } = await adapter()
+    vi.useFakeTimers()
+    const instance = createAdapter()
+    await connectWithRuntime(instance, createAdapter)
+    const client = sdk.clients[0]
     client.emit('event.disconnected_event', {})
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sdk.clients).toHaveLength(1)
     expect(instance.isStreamListenerAlive()).toBe(false)
     expect(instance.connected).toBe(false)
     expect(client.connect).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a transient disconnect to the SDK and replaces it after retry exhaustion', async () => {
+    vi.useFakeTimers()
+    const first = createAdapter()
+    const runtime = await connectWithRuntime(first, createAdapter)
+    const client = sdk.clients[0]
+    client.emit('disconnected')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(first.connected).toBe(false)
+    expect(first.isStreamListenerAlive()).toBe(true)
+    expect(sdk.clients).toHaveLength(1)
+
+    client.emit('error', new WSReconnectExhaustedError(10))
+    expect(first.isStreamListenerAlive()).toBe(false)
+    expect(client.disconnect).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(899)
+    expect(sdk.clients).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(101)
+    expect(sdk.clients).toHaveLength(2)
+    expect(runtime.adapter).not.toBe(first)
+    expect(runtime.adapter?.connected).toBe(true)
+  })
+
+  it('advances one slow retry after a signal during authentication, then resumes slow backoff', async () => {
+    vi.useFakeTimers()
+    const runtime = await connectWithRuntime(createAdapter(), createAdapter)
+    sdk.authenticate = false
+    sdk.clients[0].emit('error', new WSReconnectExhaustedError(10))
+    for (let i = 0; i < 9; i++) {
+      await vi.advanceTimersToNextTimerAsync()
+      await vi.advanceTimersByTimeAsync(30_000)
+    }
+    await vi.advanceTimersToNextTimerAsync()
+    expect(sdk.clients).toHaveLength(11)
+    const connecting = sdk.clients[10]
+    connecting.emit('disconnected', 'offline')
+    runtime.retryNow()
+    runtime.retryNow()
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(sdk.clients).toHaveLength(11)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(connecting.disconnect).toHaveBeenCalledOnce()
+    expect(sdk.clients).toHaveLength(12)
+    await vi.advanceTimersByTimeAsync(30_000 + 10 * 60_000 - 2)
+    expect(sdk.clients).toHaveLength(12)
+    sdk.authenticate = true
+    await vi.advanceTimersToNextTimerAsync()
+    expect(sdk.clients).toHaveLength(13)
+    expect(runtime.adapter?.connected).toBe(true)
+  })
+
+  it('backs off once when SDK recovery is exhausted during startup', async () => {
+    sdk.authenticate = false
+    vi.useFakeTimers()
+    const connecting = connectWithRuntime(createAdapter(), createAdapter)
+    await vi.advanceTimersByTimeAsync(0)
+    sdk.authenticate = true
+    sdk.clients[0].emit('error', new WSReconnectExhaustedError(10))
+    const runtime = await connecting
+    await vi.advanceTimersByTimeAsync(899)
+    expect(sdk.clients).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(101)
+    expect(sdk.clients).toHaveLength(2)
+    expect(runtime.adapter?.connected).toBe(true)
+  })
+
+  it('does not turn a terminal authentication failure during startup into a retry', async () => {
+    sdk.authenticate = false
+    vi.useFakeTimers()
+    const first = createAdapter()
+    const connecting = connectWithRuntime(first, createAdapter)
+    await vi.advanceTimersByTimeAsync(0)
+    sdk.clients[0].emit('error', new WSAuthFailureError(3))
+    await connecting
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(first.connected).toBe(false)
+    expect(first.isStreamListenerAlive()).toBe(false)
+    expect(sdk.clients).toHaveLength(1)
   })
 
   it('waits for authentication rather than accepting the socket-open event', async () => {

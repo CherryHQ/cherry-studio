@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-27-channel-reconnect-ownership.md
-2026-12-27-channel-reconnect-ownership.md: 5cd2e9035036e330077eb48c6597f24fc1fc0a74
-2026-12-27-channel-reconnect-ownership.zh.md: 9cafbe6562236b3e93b670487eb20f21ffa97b5d

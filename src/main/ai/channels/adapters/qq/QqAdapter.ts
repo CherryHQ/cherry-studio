@@ -11,9 +11,15 @@ import {
 } from '@main/utils/downloadAsBase64'
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 
-import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
+import {
+  ChannelAdapter,
+  type ChannelAdapterConfig,
+  ChannelAuthError,
+  channelFailureRecovery,
+  type SendMessageOptions
+} from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
-import { splitMessage } from '../../utils'
+import { formatChannelError, splitMessage } from '../../utils'
 
 const QQ_MAX_LENGTH = 2000
 const QQ_API_BASE = 'https://api.sgroup.qq.com'
@@ -58,6 +64,12 @@ const INTENTS = {
 type QqTokenCache = {
   accessToken: string
   expiresAt: number
+}
+
+type GatewayHandshake = {
+  url: string
+  signal: AbortSignal
+  resuming: boolean
 }
 
 type QqAttachment = {
@@ -106,18 +118,13 @@ class QqAdapter extends ChannelAdapter {
   private sessionId: string | null = null
   private lastSeq: number | null = null
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null
-  private reconnectAttempts = 0
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private reconnectAbort: AbortController | null = null
-  // Bumped on disconnect and each startGateway attempt so unsettled fetches cannot hijack a newer session.
+  // Bumped on disconnect and each connection attempt so unsettled fetches cannot hijack a newer session.
   private connectAttemptId = 0
   private rapidDisconnects = 0
   private connectedAt = 0
   private isConnecting = false
   private shouldStop = false
 
-  private readonly reconnectDelays = [1000, 2000, 5000, 10000, 30000, 60000]
-  private readonly maxReconnectAttempts = 100
   /** Minimum connection duration (ms) to consider stable */
   private readonly stableConnectionThreshold = 30_000
   /** Number of rapid disconnects before invalidating session */
@@ -151,11 +158,9 @@ class QqAdapter extends ChannelAdapter {
     }
 
     this.shouldStop = false
-    this.reconnectAttempts = 0
     this.rapidDisconnects = 0
     this.connectedAt = 0
-    this.abortReconnect()
-    await this.startGateway(signal)
+    await this.performReconnect(signal)
 
     this.log.info('QQ bot started')
   }
@@ -165,14 +170,8 @@ class QqAdapter extends ChannelAdapter {
     this.connectAttemptId++
     this.isConnecting = false
     this.connectedAt = 0
-    this.abortReconnect()
     this.cleanup()
     this.log.info('QQ bot stopped')
-  }
-
-  override abortConnect(): void {
-    super.abortConnect()
-    this.abortReconnect()
   }
 
   private async getAccessToken(signal?: AbortSignal): Promise<string> {
@@ -192,7 +191,9 @@ class QqAdapter extends ChannelAdapter {
     })
 
     if (!response.ok) {
-      throw new Error(`Failed to get access token: HTTP ${response.status}`)
+      const message = `Failed to get access token: HTTP ${response.status}`
+      if (response.status === 401) throw new ChannelAuthError(message)
+      throw new Error(message)
     }
 
     const data = (await response.json()) as { access_token?: string; expires_in?: number }
@@ -240,71 +241,76 @@ class QqAdapter extends ChannelAdapter {
     return data.url
   }
 
-  private async startGateway(signal?: AbortSignal): Promise<void> {
-    if (this.isConnecting || this.shouldStop || signal?.aborted) return
+  protected override async performReconnect(signal: AbortSignal): Promise<void> {
+    if (this.isConnecting || this.shouldStop || signal.aborted) return
     this.isConnecting = true
     const attemptId = ++this.connectAttemptId
+    const handshake = this.watchHandshake(signal, () => {
+      if (this.connectAttemptId !== attemptId) return
+      this.closeActiveSocket()
+      this.handleConnectionLoss(t('common.channel_handshake_timeout'))
+    })
 
     try {
       this.cleanup()
 
-      const gatewayUrl = await this.getGatewayUrl(signal)
-      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      const gatewayUrl = await this.getGatewayUrl(handshake)
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       this.log.info('Connecting to QQ gateway', { url: gatewayUrl })
 
-      const ws = new WebSocket(gatewayUrl)
-      this.ws = ws
-
-      ws.on('open', () => {
-        if (this.ws !== ws) return
-        this.log.info('QQ WebSocket connected')
-      })
-
-      ws.on('message', (data: Buffer) => {
-        if (this.ws !== ws) return
-        this.handleWsMessage(data).catch((err) => {
-          this.log.error('Error handling WS message', {
-            error: err instanceof Error ? err.message : String(err)
-          })
-        })
-      })
-
-      ws.on('close', (code, reason) => {
-        if (this.ws !== ws) return
-        this.ws = null
-        this.clearHeartbeat()
-        this.markDisconnected(`WebSocket closed: ${code}`)
-        this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
-        this.log.info('QQ WebSocket closed', {
-          code,
-          reason: reason.toString()
-        })
-        this.scheduleReconnect()
-      })
-
-      ws.on('error', (err) => {
-        if (this.ws !== ws) return
-        this.log.error('QQ WebSocket error', {
-          error: err.message
-        })
-      })
+      this.openGateway(gatewayUrl, handshake)
     } catch (error) {
-      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
-      this.log.error('Failed to start QQ gateway', {
-        error: error instanceof Error ? error.message : String(error)
-      })
-      this.scheduleReconnect()
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      const details = formatChannelError(error)
+      this.log.error('Failed to start QQ gateway', { ...details })
+      this.markDisconnected(details.error, channelFailureRecovery(error, 'resume'))
     } finally {
       if (this.connectAttemptId === attemptId) {
         this.isConnecting = false
-        if (this.reconnectAbort?.signal === signal) {
-          this.reconnectAbort = null
-        }
       }
     }
   }
 
-  private async handleWsMessage(data: Buffer): Promise<void> {
+  private openGateway(url: string, signal: AbortSignal): void {
+    const ws = new WebSocket(url)
+    const handshake = { url, signal, resuming: false }
+    this.ws = ws
+
+    ws.on('open', () => {
+      if (this.ws !== ws) return
+      this.log.info('QQ WebSocket connected')
+    })
+
+    ws.on('message', (data: Buffer) => {
+      if (this.ws !== ws || signal.aborted) return
+      this.handleWsMessage(data, handshake).catch((err) => {
+        this.log.error('Error handling WS message', {
+          error: err instanceof Error ? err.message : String(err)
+        })
+      })
+    })
+
+    ws.on('close', (code, reason) => {
+      if (this.ws !== ws) return
+      this.ws = null
+      this.clearHeartbeat()
+      this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
+      this.log.info('QQ WebSocket closed', {
+        code,
+        reason: reason.toString()
+      })
+      this.handleConnectionLoss(`WebSocket closed: ${code}`)
+    })
+
+    ws.on('error', (err) => {
+      if (this.ws !== ws) return
+      this.log.error('QQ WebSocket error', {
+        error: err.message
+      })
+    })
+  }
+
+  private async handleWsMessage(data: Buffer, handshake: GatewayHandshake): Promise<void> {
     let payload: { op: number; d?: unknown; s?: number; t?: string }
     try {
       payload = JSON.parse(data.toString())
@@ -319,7 +325,7 @@ class QqAdapter extends ChannelAdapter {
 
     switch (payload.op) {
       case OP_HELLO:
-        await this.handleHello(payload.d as { heartbeat_interval: number })
+        await this.handleHello(payload.d as { heartbeat_interval: number }, handshake)
         break
       case OP_DISPATCH:
         if (payload.t) {
@@ -332,37 +338,39 @@ class QqAdapter extends ChannelAdapter {
       case OP_RECONNECT:
         this.log.info('QQ gateway requested reconnect')
         this.closeActiveSocket()
-        this.markDisconnected('Gateway requested reconnect')
-        this.scheduleReconnect()
+        this.handleConnectionLoss('Gateway requested reconnect')
         break
       case OP_INVALID_SESSION:
         this.log.warn('QQ invalid session')
         this.sessionId = null
         this.lastSeq = null
         this.closeActiveSocket()
-        this.markDisconnected('Invalid session')
-        this.scheduleReconnect()
+        // Only a rejected RESUME gets a fresh IDENTIFY within the original handshake deadline.
+        if (handshake.resuming && !this.connected) this.openGateway(handshake.url, handshake.signal)
+        else this.handleConnectionLoss('Invalid session')
         break
     }
   }
 
-  private async handleHello(data: { heartbeat_interval: number }): Promise<void> {
+  private async handleHello(data: { heartbeat_interval: number }, handshake: GatewayHandshake): Promise<void> {
     // Start heartbeat
     this.clearHeartbeat()
     this.heartbeatInterval = setInterval(() => {
       this.sendHeartbeat()
     }, data.heartbeat_interval)
 
-    // Identify or resume
+    const ws = this.ws
+    const token = await this.getAccessToken(handshake.signal)
+    if (handshake.signal.aborted || this.ws !== ws || ws?.readyState !== WebSocket.OPEN) return
     if (this.sessionId && this.lastSeq !== null) {
-      await this.sendResume()
+      handshake.resuming = true
+      this.sendResume(token)
     } else {
-      await this.sendIdentify()
+      this.sendIdentify(token)
     }
   }
 
-  private async sendIdentify(): Promise<void> {
-    const token = await this.getAccessToken()
+  private sendIdentify(token: string): void {
     const intents = INTENTS.PUBLIC_GUILD_MESSAGES | INTENTS.DIRECT_MESSAGE | INTENTS.GROUP_AND_C2C
 
     this.send({
@@ -375,9 +383,7 @@ class QqAdapter extends ChannelAdapter {
     })
   }
 
-  private async sendResume(): Promise<void> {
-    const token = await this.getAccessToken()
-
+  private sendResume(token: string): void {
     this.send({
       op: OP_RESUME,
       d: {
@@ -406,7 +412,6 @@ class QqAdapter extends ChannelAdapter {
       case 'READY': {
         const readyData = data as { session_id: string; user: { id: string; username: string } }
         this.sessionId = readyData.session_id
-        this.reconnectAttempts = 0
         this.rapidDisconnects = 0
         this.connectedAt = Date.now()
         this.markConnected()
@@ -799,23 +804,12 @@ class QqAdapter extends ChannelAdapter {
     }
   }
 
-  private abortReconnect(): void {
-    this.reconnectAbort?.abort()
-    this.reconnectAbort = null
-  }
-
   private cleanup(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
-    }
     this.closeActiveSocket()
     this.tokenCache = null
   }
 
-  private scheduleReconnect(): void {
-    if (this.shouldStop || this.reconnectTimer) return
-
+  private handleConnectionLoss(reason: string): void {
     // Consume connectedAt once per connection drop so failed HTTP retries do not re-evaluate a stale timestamp.
     const connectedAt = this.connectedAt
     this.connectedAt = 0
@@ -833,38 +827,10 @@ class QqAdapter extends ChannelAdapter {
         this.rapidDisconnects = 0
       }
     } else if (connectionDuration >= this.stableConnectionThreshold) {
-      // Connection was stable — reset counters
-      this.reconnectAttempts = 0
       this.rapidDisconnects = 0
     }
 
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.markDisconnected('Max reconnect attempts reached')
-      this.log.error('Max reconnect attempts reached, giving up')
-      return
-    }
-
-    const delay = this.reconnectDelays[Math.min(this.reconnectAttempts, this.reconnectDelays.length - 1)]
-    this.reconnectAttempts++
-
-    this.log.info(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`)
-    this.log.info('Scheduling QQ reconnect', {
-      attempt: this.reconnectAttempts,
-      delay
-    })
-
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null
-      if (!this.shouldStop && !this.isConnecting) {
-        const controller = new AbortController()
-        this.reconnectAbort = controller
-        this.startGateway(controller.signal).catch((err) => {
-          this.log.error('Reconnect failed', {
-            error: err instanceof Error ? err.message : String(err)
-          })
-        })
-      }
-    }, delay)
+    this.markDisconnected(reason, 'resume')
   }
 }
 

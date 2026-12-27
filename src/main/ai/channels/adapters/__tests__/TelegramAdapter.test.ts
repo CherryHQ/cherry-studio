@@ -51,6 +51,7 @@ vi.mock('grammy', () => {
 import { Bot, type HttpError as GrammyHttpError, InputFile } from 'grammy'
 
 import { createTelegramAdapter } from '../telegram/TelegramAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 describe('TelegramAdapter', () => {
   beforeEach(() => {
@@ -339,6 +340,17 @@ describe('TelegramAdapter', () => {
     expect(mockBot.start).toHaveBeenCalledOnce()
   })
 
+  it.each(['setMyCommands', 'polling'])('stops after Telegram rejects the token during %s', async (phase) => {
+    vi.useFakeTimers()
+    const request = phase === 'polling' ? mockBot.start : mockBot.api.setMyCommands
+    request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { error_code: 401 }))
+    const adapter = createAdapter()
+    await connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(mockBot.api.setMyCommands).toHaveBeenCalledOnce()
+    expect(adapter.connected).toBe(false)
+  })
+
   // channel-adapters-2: grammY rethrows a fatal 409/Conflict out of bot.start(); the adapter
   // must reconnect with backoff instead of staying permanently down.
   it('reconnects with backoff when polling rejects (REGRESSION channel-adapters-2)', async () => {
@@ -350,12 +362,65 @@ describe('TelegramAdapter', () => {
       .mockRejectedValueOnce(new Error('409: Conflict'))
       .mockImplementationOnce(async (options) => options?.onStart?.({}))
 
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     await vi.advanceTimersByTimeAsync(0) // let the rejection handler schedule the reconnect
     expect(mockBot.start).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(1000) // first backoff delay
     expect(mockBot.start).toHaveBeenCalledTimes(2) // reconnected
+  })
+
+  it('backs off across immediate conflicts after onStart and resets after a stable poll', async () => {
+    vi.useFakeTimers()
+    let failPoll!: () => void
+    mockBot.start.mockImplementation((options) => {
+      options.onStart()
+      return new Promise<void>((_, reject) => {
+        failPoll = () => reject(new Error('409: Conflict'))
+      })
+    })
+    const adapter = createAdapter()
+    await connectWithRuntime(adapter)
+
+    for (const delay of [1_000, 2_000, 4_000]) {
+      const starts = mockBot.start.mock.calls.length
+      failPoll()
+      await vi.advanceTimersByTimeAsync(delay * 0.9 - 1)
+      expect(adapter.connected).toBe(false)
+      expect(mockBot.start).toHaveBeenCalledTimes(starts)
+      await vi.advanceTimersByTimeAsync(delay * 0.1 + 1)
+      expect(adapter.connected).toBe(true)
+      expect(mockBot.start).toHaveBeenCalledTimes(starts + 1)
+    }
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    failPoll()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(mockBot.start).toHaveBeenCalledTimes(5)
+  })
+
+  it('cancels an in-flight retry during command setup without starting another poll', async () => {
+    vi.useFakeTimers()
+    mockBot.start.mockRejectedValueOnce(new Error('409: Conflict'))
+    const runtime = await connectWithRuntime(createAdapter())
+    let finishSetup!: () => void
+    mockBot.api.setMyCommands.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSetup = resolve
+        })
+    )
+    await vi.advanceTimersByTimeAsync(1_000)
+    const signal = mockBot.api.setMyCommands.mock.calls[1][2]
+    const wasAborted = signal?.aborted
+    const disposing = runtime.dispose()
+    const abortedOnDispose = signal?.aborted
+    finishSetup()
+    await disposing
+    expect(wasAborted).toBe(false)
+    expect(abortedOnDispose).toBe(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mockBot.start).toHaveBeenCalledOnce()
   })
 
   it('does not reconnect after disconnect() (REGRESSION channel-adapters-2)', async () => {
@@ -364,9 +429,8 @@ describe('TelegramAdapter', () => {
     mockBot.start.mockReset()
     mockBot.start.mockRejectedValue(new Error('409: Conflict'))
 
-    await adapter.connect()
-    await vi.advanceTimersByTimeAsync(0) // a reconnect is now pending
-    await adapter.disconnect() // shouldStop + clear the pending reconnect timer
+    const runtime = await connectWithRuntime(adapter)
+    await runtime.dispose()
 
     const callsAfterDisconnect = mockBot.start.mock.calls.length
     await vi.advanceTimersByTimeAsync(60_000)
@@ -661,8 +725,12 @@ describe('TelegramAdapter', () => {
     mockBot.start.mockReset().mockRejectedValueOnce(wrappedErr)
     mockBot.api.setMyCommands.mockResolvedValueOnce(undefined).mockRejectedValueOnce(reconnectErr)
 
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     await vi.advanceTimersByTimeAsync(1000)
+    expect(mockBot.api.setMyCommands).toHaveBeenCalledTimes(2)
+    mockBot.start.mockImplementationOnce(async (options) => options.onStart())
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(adapter.connected).toBe(true)
 
     const serializedLoggerCalls = JSON.stringify(loggerMocks.error.mock.calls)
     const serializedUiLogs = JSON.stringify(logs)

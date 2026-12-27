@@ -1,16 +1,16 @@
 # Agent Note: Channel reconnection ownership
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-27-channel-reconnect-ownership.zh.md)
 
 ## Problem
 
-A prolonged network outage can leave a channel offline until the user reconnects it manually.
+A prolonged network outage could leave a channel offline until the user reconnected it manually.
 
 ## Current behavior and evidence
 
-The [startup retry decision](../../archived/bug-fix/2026-11-02-channel-startup-retries.md) covers rejected `ChannelAdapter.connect()` calls. A resolved call can still be waiting for a handshake, polling or QR login. Discord, Slack, Telegram and Feishu stop after 50 retries and QQ after 100. A simulated 110-minute outage left Feishu offline after 51 handshake attempts, including the initial attempt.
+The [startup retry decision](../../archived/bug-fix/2026-11-02-channel-startup-retries.md) covers rejected `ChannelAdapter.connect()` calls. A resolved call can still be waiting for a handshake, polling or QR login. Previously, Discord, Slack, Telegram and Feishu stopped after 50 retries and QQ after 100. A simulated 110-minute outage left Feishu offline after 51 handshake attempts, including the initial attempt.
 
 ## Bounded context and domain model
 
@@ -50,21 +50,21 @@ Removing only the caps leaves five independent schedulers. Recreating every adap
 
 Stopping after ten failures or a fixed outage duration can strand a channel when DNS or a platform recovers without a network event. Resetting on every handshake lets brief connections repeatedly trigger the shortest delay.
 
-## Proposal
+## Decision
 
-Extend the November 2 automatic recovery policy to transport loss and limit the frequency of long-running retries. `ChannelRuntime` uses one retry timer and its reconciler for rejected attempts and explicit recovery decisions. `resume` preserves the adapter and its session. `restart` retires the adapter immediately and replaces it after the delay. `manual` cancels automatic recovery. Discord, Slack and QQ share a 30-second deadline across gateway discovery and the socket handshake, ending at protocol readiness. Feishu bounds its initial SDK handshake to 30 seconds. Each adapter closes the stalled transport and ignores late callbacks.
+This extends the November 2 automatic recovery policy to transport loss and limits the frequency of long-running retries. `ChannelRuntime` uses one retry timer and its reconciler for rejected attempts and explicit recovery decisions. `resume` preserves the adapter and its session. `restart` retires the adapter immediately and replaces it after the delay. `manual` cancels automatic recovery. Discord, Slack and QQ share a 30-second deadline across gateway discovery and the socket handshake, ending at protocol readiness. Feishu bounds its initial SDK handshake to 30 seconds. Each adapter closes the stalled transport and ignores late callbacks.
 
 ## Compatibility and migration
 
 No new IPC, settings, persisted state or dependencies. Rolling back restores the previous retry limits.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — An enabled channel recovers after a prolonged outage without user action. After nine fast waits it retries every 10 to 12 minutes. Recovery signals advance one attempt, 30 stable seconds reset the history and the first retryable failure after two hours carries the warning. (verification: ChannelRuntime, ChannelManager and Feishu adapter tests)
-- AC2 — Repeated reports cannot create overlapping connections or postpone a queued retry. Retries recheck intent and survive failed cleanup, loading and intent reads. A superseding revision, disablement or disposal prevents stale callbacks and overlapping transports. (verification: ChannelRuntime and ChannelManager tests)
-- AC3 — Stalled handshakes time out. Discord and QQ retain valid sessions, QQ falls back once after a rejected resume, and Slack suppresses duplicate delivery. Explicit credential rejections stop retries while throttling and ambiguous Feishu errors remain retryable. (verification: Discord, QQ, Slack and Feishu SDK tests)
-- AC4 — Telegram waits for the old poll on wake. QR login and SDK recovery do not start competing connections. DingTalk and WeCom hand recoverable failures back to the runtime, and WeCom replacement stops automatic recovery. (verification: ChannelManager, Telegram, WeChat, Feishu, DingTalk and WeCom tests)
+During a prolonged outage, an enabled channel continues to make occasional connection attempts. If the platform recovers silently, the next attempt can take up to 12 minutes to start.
 
-## Risks
+## Verification
 
-A platform may recover silently, leaving up to 12 minutes before the next attempt. Misclassifying a transient error could strand a channel. Starting another transport while an SDK is recovering could duplicate messages or interrupt a reply.
+- AC1 — `ChannelRuntime.test.ts` checks randomized backoff, slow retries and the stability window. `ChannelManager.test.ts` covers network restoration and wake during backoff and connection attempts, and checks that the first failure after two hours triggers the warning. `FeishuAdapter.test.ts` checks recovery after a long outage without a network event.
+- AC2 — `ChannelRuntime.test.ts` checks coalescing, recovery after teardown, loading and intent read failures, status during retries, disablement and disposal. `ChannelManager.test.ts` checks an archived Agent before retry. `FeishuAdapter.test.ts` replaces a stalled retry after a configuration change.
+- AC3 — Discord, QQ and Slack tests check stalled gateway requests and handshakes, session continuity and redelivery. QQ tests cover the single fallback after a rejected resume. `FeishuSdkLifecycle.test.ts` distinguishes throttling and ambiguous HTTP failures from rejected app credentials. Confirmed credential failures stop retries, including Discord gateway HTTP 401.
+- AC4 — `TelegramAdapter.test.ts` covers polling conflicts, wake and cancellation. `ChannelManager.test.ts` checks that a wake during grammY startup waits for the old poll. Feishu and WeChat adapter tests cover SDK recovery and QR expiry. DingTalk and WeCom tests check that recovery signals survive intermediate disconnects until SDK handoff. WeCom tests also cover terminal errors.

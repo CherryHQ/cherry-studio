@@ -30,8 +30,10 @@ import { fetchRemoteBytes } from '@main/utils/remoteFetch'
 import { sanitizeFilename } from '@shared/utils/file'
 
 import {
+  CHANNEL_HANDSHAKE_TIMEOUT_MS,
   ChannelAdapter,
   type ChannelAdapterConfig,
+  type ChannelRecovery,
   type ChannelStreamOutcome,
   type SendMessageOptions
 } from '../../ChannelAdapter'
@@ -151,27 +153,33 @@ export class WeComAdapter extends ChannelAdapter {
     client.on('error', (error) => {
       if (!this.alive) return
       if (error instanceof WSAuthFailureError || error instanceof WSReconnectExhaustedError) {
-        this.retire(t('common.wecom_connection_failed'))
+        this.retire(
+          t('common.wecom_connection_failed'),
+          error instanceof WSReconnectExhaustedError ? 'restart' : 'manual'
+        )
       } else {
         this.log.warn('WeCom transport error')
       }
     })
-    client.on('event.disconnected_event', () => this.retire(t('common.wecom_replaced')))
+    client.on('event.disconnected_event', () => this.retire(t('common.wecom_replaced'), 'manual'))
     client.on('message', (frame) => {
       void this.receive(frame).catch(() => this.log.warn('WeCom inbound message failed'))
     })
-    const connected = this.waitConnected(30_000, signal)
+    const connected = this.waitConnected(CHANNEL_HANDSHAKE_TIMEOUT_MS, signal)
     try {
       client.connect()
       await connected
     } catch {
-      this.retire(t('common.wecom_connection_failed'))
+      // A terminal SDK event already retired the client and classified the failure.
+      const retired = !this.alive
+      if (!retired) this.retire(t('common.wecom_connection_failed'))
       await connected.catch(() => {})
+      if (retired) return
       throw new Error(t('common.wecom_connection_failed'))
     }
   }
 
-  private retire(reason: string): void {
+  private retire(reason: string, recovery?: ChannelRecovery): void {
     this.alive = false
     this.lifetime.abort()
     this.client?.disconnect()
@@ -180,7 +188,7 @@ export class WeComAdapter extends ChannelAdapter {
     this.responses.clear()
     this.downloads.clear()
     this.deliveries.clear()
-    this.markDisconnected(reason)
+    this.markDisconnected(reason, recovery)
   }
 
   protected async performDisconnect(): Promise<void> {
