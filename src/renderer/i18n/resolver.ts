@@ -119,8 +119,8 @@ const doInit = async (): Promise<void> => {
         escapeValue: false
       },
       saveMissing: true,
-      missingKeyHandler: (_1, _2, key) => {
-        logger.error(`Missing key: ${key}`)
+      missingKeyHandler: (_1, _2, key, fallbackValue) => {
+        if (fallbackValue === key) logger.error(`Missing key: ${key}`)
       }
     })
 }
