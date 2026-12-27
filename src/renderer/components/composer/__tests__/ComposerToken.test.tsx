@@ -14,6 +14,7 @@ import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { serializeComposerDocument } from '../composerDraft'
+import { insertComposerTokenAtCursor } from '../composerInputAdapter'
 import { createComposerEditorPreset } from '../composerPreset'
 import { COMPOSER_TOKEN_NODE_NAME } from '../ComposerTokenNode'
 import { createPromptVariableContent, selectPromptVariableToken } from '../promptVariables'
@@ -1418,7 +1419,7 @@ describe('ComposerToken', () => {
       editor!.commands.keyboardShortcut('Backspace')
     })
 
-    expect(serializeComposerDocument(editor!).text).toBe(' Reply')
+    expect(serializeComposerDocument(editor!).text).toBe('Reply')
   })
 
   it('keeps normal token Backspace behavior on the shared insertion path', async () => {
@@ -1452,7 +1453,7 @@ describe('ComposerToken', () => {
       editor!.commands.keyboardShortcut('Backspace')
     })
 
-    expect(serializeComposerDocument(editor!).text).toBe(' Reply')
+    expect(serializeComposerDocument(editor!).text).toBe('Reply')
   })
 
   it('removes a file token from the default node view action', async () => {
@@ -1721,4 +1722,46 @@ describe('ComposerToken', () => {
     )
     expect(screen.queryByRole('link', { name: 'demo.md · L4–8' })).toBeNull()
   })
+
+  it.each([
+    { before: '', after: '', insertSeparator: true, expected: '' },
+    { before: '', after: '', insertSeparator: false, expected: '' },
+    { before: 'hello ', after: 'world', insertSeparator: true, expected: 'hello world' },
+    { before: 'hello', after: 'world', insertSeparator: true, expected: 'hello world' },
+    { before: 'hello', after: '', insertSeparator: true, expected: 'hello' }
+  ])(
+    'cleans token separator space safely (before=$before, after=$after, sep=$insertSeparator)',
+    async ({ before, after, insertSeparator, expected }) => {
+      const createRange = document.createRange.bind(document)
+      const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+        const rect = new DOMRect(0, 0, 100, 20)
+        return Object.assign(createRange(), {
+          getBoundingClientRect: () => rect,
+          getClientRects: () => Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) })
+        })
+      })
+      const fileToken: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'notes.txt' }
+      let editor: Editor | null = null
+      try {
+        const { container } = render(
+          <ComposerEditorHarness text={before + after} onEditor={(nextEditor) => (editor = nextEditor)} />
+        )
+        await waitFor(() => expect(editor).not.toBeNull())
+        act(() => {
+          editor!
+            .chain()
+            .focus()
+            .setTextSelection(1 + before.length)
+            .run()
+          insertComposerTokenAtCursor(editor!, fileToken, { insertSeparator })
+        })
+        await waitFor(() => expect(container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+        fireEvent.click(container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+        await waitFor(() => expect(serializeComposerDocument(editor!).tokens).toEqual([]))
+        expect(serializeComposerDocument(editor!).text).toBe(expected)
+      } finally {
+        rangeSpy.mockRestore()
+      }
+    }
+  )
 })

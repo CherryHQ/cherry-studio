@@ -8,9 +8,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { QuickPanelProvider, useQuickPanelSession } from '@renderer/components/QuickPanel'
 
 import { ComposerLayerActiveProvider } from '../ComposerContext'
-import ComposerSurface from '../ComposerSurfaceRuntime'
+import ComposerSurface, { type ComposerSurfaceActions } from '../ComposerSurfaceRuntime'
 import { ComposerToolMenu, ComposerToolRuntimeProvider, useComposerToolDispatch } from '../ComposerToolRuntime'
 import { ComposerPanelSymbol } from '../quickPanel'
+import type { ComposerDraftToken } from '../tokens'
 import type { ComposerToolLauncher } from '../toolLauncher'
 
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
@@ -510,4 +511,72 @@ it('keeps the + query and editor focus while a reopened MCP directory resolves',
       expect(action).toHaveBeenCalledOnce()
     }
   }
+})
+
+it('removes trailing separator spaces when deleting managed file tokens via button or prop sync', async () => {
+  const fileOne: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'a.txt' }
+  const fileTwo: ComposerDraftToken = { id: 'file:2', kind: 'file', label: 'b.txt' }
+  let actions: ComposerSurfaceActions | undefined
+  let latestText = ''
+  function Harness({ initialTokens }: { initialTokens: readonly ComposerDraftToken[] }) {
+    const [text, setText] = useState('')
+    const [tokens, setTokens] = useState<readonly ComposerDraftToken[]>(initialTokens)
+    latestText = text
+    return (
+      <QuickPanelProvider>
+        <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+          <ComposerSurface
+            text={text}
+            onTextChange={setText}
+            tokens={tokens}
+            managedTokenKinds={['file']}
+            onTokensChange={(next) =>
+              setTokens((prev) => prev.filter((token) => next.some((item) => item.id === token.id)))
+            }
+            onActionsChange={(next) => (actions = next)}
+            placeholder="Message"
+            sendDisabled
+            isLoading={false}
+            onSendDraft={() => undefined}
+            onPause={() => undefined}
+            supportedExts={[]}
+            setFiles={() => undefined}
+            filesCount={tokens.length}
+            isExpanded={false}
+            onExpandedChange={() => undefined}
+            quickPanelEnabled={false}
+            enableDragDrop={false}
+            enableSpellCheck={false}
+            fontSize={14}
+            narrowMode={false}
+          />
+          <button type="button" onClick={() => setTokens([])}>
+            clear-tokens
+          </button>
+        </ComposerToolRuntimeProvider>
+      </QuickPanelProvider>
+    )
+  }
+
+  const single = render(<Harness initialTokens={[fileOne]} />)
+  await waitFor(() => expect(single.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+  fireEvent.click(single.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+  await waitFor(() => expect(actions?.getDraft()).toEqual({ text: '', tokens: [] }))
+  expect(latestText).toBe('')
+  single.unmount()
+
+  const pair = render(<Harness initialTokens={[fileOne, fileTwo]} />)
+  await waitFor(() => expect(pair.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2))
+  fireEvent.click(pair.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+  await waitFor(() => expect(pair.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(1))
+  fireEvent.click(pair.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+  await waitFor(() => expect(actions?.getDraft()).toEqual({ text: '', tokens: [] }))
+  expect(latestText).toBe('')
+  pair.unmount()
+
+  const synced = render(<Harness initialTokens={[fileOne]} />)
+  await waitFor(() => expect(synced.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+  fireEvent.click(screen.getByRole('button', { name: 'clear-tokens' }))
+  await waitFor(() => expect(actions?.getDraft()).toEqual({ text: '', tokens: [] }))
+  expect(latestText).toBe('')
 })

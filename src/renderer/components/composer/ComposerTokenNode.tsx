@@ -1,4 +1,5 @@
 import { type Editor, mergeAttributes, Node } from '@tiptap/core'
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { AllSelection, NodeSelection } from '@tiptap/pm/state'
 import type { NodeViewProps } from '@tiptap/react'
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react'
@@ -50,8 +51,30 @@ interface ComposerTokenNodeOptions {
   renderToken?: ComposerTokenRenderer
 }
 
+/**
+ * Swallows the single trailing separator space inserted after a composer token unless doing so
+ * would glue two non-whitespace runs together (e.g. `"hello"[file]" world"`).
+ */
+export function resolveComposerTokenDeletionEnd(doc: ProseMirrorNode, from: number, to: number): number {
+  const afterNode = doc.resolve(to).nodeAfter
+  if (!afterNode?.isText || !afterNode.text?.startsWith(' ')) return to
+
+  const beforeNode = doc.resolve(from).nodeBefore
+  const hasNonWhitespaceBefore = Boolean(beforeNode?.isText && beforeNode.text && /\S$/.test(beforeNode.text))
+  if (!hasNonWhitespaceBefore) return to + 1
+
+  const restOfAfterNode = afterNode.text.slice(1)
+  const nextNode = restOfAfterNode ? null : doc.resolve(to + 1).nodeAfter
+  const hasNonWhitespaceAfter = restOfAfterNode
+    ? /^\S/.test(restOfAfterNode)
+    : Boolean(nextNode?.isText && nextNode.text && /^\S/.test(nextNode.text))
+
+  return hasNonWhitespaceAfter ? to : to + 1
+}
+
 function deleteComposerTokenRange(editor: Editor, from: number, to: number) {
-  editor.view.dispatch(editor.state.tr.delete(from, to).scrollIntoView())
+  const end = resolveComposerTokenDeletionEnd(editor.state.doc, from, to)
+  editor.view.dispatch(editor.state.tr.delete(from, end).scrollIntoView())
   return true
 }
 

@@ -287,6 +287,7 @@ vi.mock('@renderer/components/RichEditor/useRichTextEditorKernel', () => ({
             return mocks.docTextContent
           },
           descendants: mocks.docDescendants,
+          resolve: () => ({ nodeBefore: null, nodeAfter: null }),
           textBetween: mocks.docTextBetween
         }
       }

@@ -3372,6 +3372,25 @@ describe('ChatComposer', () => {
     }
   })
 
+  it('treats whitespace-only text as empty for draft presence and persistence', async () => {
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    try {
+      act(() => mocks.surfaceProps?.onTextChange('draft'))
+      await waitFor(() => expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'draft' }))
+      act(() => mocks.surfaceProps?.onTextChange(' '))
+      await waitFor(() => expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: '' }))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('protects a saved unsent draft while the visible message edit is empty after cache expiry', () => {
     const expiringCache = createMockCacheService()
     vi.mocked(cacheService.get).mockImplementation(expiringCache.get)
