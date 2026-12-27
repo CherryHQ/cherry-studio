@@ -13,7 +13,7 @@ import {
   matchKeywordsInProvider
 } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
 import { toast } from '@renderer/services/toast'
-import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
+import { isProviderSettingsListVisibleProvider, orderProvidersByStatus } from '@renderer/utils/providerSettings'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
 import { canManageProvider } from '@shared/utils/provider'
@@ -154,8 +154,7 @@ export default function ProviderList({
       }
       return matchKeywordsInProvider(keywords, provider, providerModelsIndex?.get(provider.id))
     })
-    // Stable partition: enabled providers first, preserving relative order.
-    return [...matched.filter((p) => p.isEnabled), ...matched.filter((p) => !p.isEnabled)]
+    return orderProvidersByStatus(matched)
   }, [filterMode, hasInstalledLocalModels, isOvmsSupported, providers, providerModelsIndex, searchText])
 
   const providerCounts = useMemo(

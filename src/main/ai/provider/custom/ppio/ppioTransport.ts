@@ -2,6 +2,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { Agent } from 'undici'
 
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   DEFAULT_IMAGE_REQUEST_TIMEOUT_MS,
@@ -174,7 +175,8 @@ class PpioTransport implements ImageGenerationTransport {
       const response = await (this.fetch ?? fetch)(url, fetchOptions)
 
       if (!response.ok) {
-        const errorText = (await response.text().catch(() => '')).slice(0, 500)
+        const rawErrorText = await response.text().catch(() => '')
+        const errorText = rawErrorText.slice(0, clampSurrogateBoundary(rawErrorText, 500))
         throw new PpioApiError(`PPIO API error: ${response.status} - ${errorText}`, response.status)
       }
 

@@ -87,6 +87,12 @@ const officialFields = z.object({
   })
 })
 
+export const communityName = z
+  .string()
+  .max(64)
+  .regex(/^(?!(?:cherry|cherrystudio|builtin)\.)[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*$/)
+export const communityFieldsSchema = z.toJSONSchema(officialFields.extend({ name: communityName }), { io: 'input' })
+
 export type OfficialFields = z.infer<typeof officialFields>
 export const officialFieldsSchema = z.toJSONSchema(officialFields, { io: 'input' })
 

@@ -674,11 +674,37 @@ describe('McpServerService', () => {
       const created = mcpServerService.create(dto)
       const [batch] = mcpServerService.createMany([dto])
 
-      expect(mcpServerService.getById('orphan').isActive).toBe(false)
+      expect(mcpServerService.getById('orphan')).toMatchObject({ isActive: false, sourcePluginEnabled: false })
       expect(created.isActive).toBe(false)
       expect(batch.isActive).toBe(false)
       expect(mcpServerService.list({ isActive: true })).toMatchObject({ items: [], total: 0 })
       expect(mcpServerService.list({ isActive: false }).total).toBe(3)
+    })
+
+    it('projects the parent gate independently from a disabled child and standalone servers', async () => {
+      await seedServer({ id: 'managed', installSource: 'plugin' })
+      await seedServer({ id: 'standalone', name: 'standalone', isActive: true })
+      dbh.db.transaction((tx) => {
+        pluginInstallationService.upsertTx(tx, { id: 'demo', source: 'local', digest: 'digest-demo' })
+        pluginComponentService.upsertTx(tx, {
+          pluginId: 'demo',
+          kind: 'mcp',
+          componentKey: 'managed',
+          targetId: 'managed',
+          relativePath: '.'
+        })
+        pluginComponentService.setEnabledByTargetTx(tx, 'mcp', 'managed', false)
+      })
+      expect(mcpServerService.getById('managed')).toMatchObject({ isActive: false, sourcePluginEnabled: true })
+      dbh.db.transaction((tx) => pluginInstallationService.setInstallStateTx(tx, 'demo', 'installed-disabled'))
+      expect(mcpServerService.list({}).items.find((row) => row.id === 'managed')).toMatchObject({
+        isActive: false,
+        sourcePluginEnabled: false
+      })
+      dbh.db.transaction((tx) => pluginInstallationService.setInstallStateTx(tx, 'demo', 'installed-enabled'))
+      expect(mcpServerService.getById('managed')).toMatchObject({ isActive: false, sourcePluginEnabled: true })
+      expect(mcpServerService.getById('standalone').sourcePluginEnabled).toBeUndefined()
+      expect(mcpServerService.update('standalone', { isActive: false }).isActive).toBe(false)
     })
 
     it('should filter by type', async () => {
@@ -914,12 +940,13 @@ describe('McpServerService', () => {
       ).rejects.toThrow()
     })
 
-    it('strips sourcePluginId in service create, createMany, and update', () => {
+    it('strips plugin projection fields in service create, createMany, and update', () => {
       const created = mcpServerService.create({
         name: 'Direct Service Create',
         type: 'stdio',
         command: 'node',
-        sourcePluginId: 'acme-tools'
+        sourcePluginId: 'acme-tools',
+        sourcePluginEnabled: true
       } as never)
       expect(created.sourcePluginId).toBeUndefined()
 
@@ -928,14 +955,16 @@ describe('McpServerService', () => {
           name: 'Direct Service Batch',
           type: 'stdio',
           command: 'node',
-          sourcePluginId: 'acme-tools'
+          sourcePluginId: 'acme-tools',
+          sourcePluginEnabled: true
         } as never
       ])
       expect(batch[0].sourcePluginId).toBeUndefined()
 
       const updated = mcpServerService.update(created.id, {
         name: 'Direct Service Updated',
-        sourcePluginId: 'acme-tools'
+        sourcePluginId: 'acme-tools',
+        sourcePluginEnabled: true
       } as never)
       expect(updated.sourcePluginId).toBeUndefined()
 
@@ -990,6 +1019,140 @@ describe('McpServerService', () => {
       expect(backToRemote.cwd).toBeUndefined()
       expect(backToRemote.headers).toBeUndefined()
       expect(backToRemote.baseUrl).toBe('https://example.com/v2/mcp')
+    })
+  })
+
+  describe('corrupt JSON column tolerance', () => {
+    it('does not fail GET /mcp-servers or list() when one row has empty or truncated JSON columns', async () => {
+      await seedServer({ id: 'healthy-1', name: 'healthy-server', args: ['-y', 'good'], env: { OK: '1' } })
+      await seedServer({ id: 'corrupt-1', name: 'corrupt-server' })
+
+      dbh.sqlite
+        .prepare(
+          `UPDATE mcp_server
+           SET args = '',
+               env = '{truncated',
+               headers = '   ',
+               tags = '[unterminated',
+               config_sample = '',
+               skill_permissions = '{bad'
+           WHERE id = ?`
+        )
+        .run('corrupt-1')
+
+      const listed = mcpServerService.list({})
+      expect(listed.total).toBe(2)
+      expect(listed.items.find((s) => s.id === 'healthy-1')).toMatchObject({
+        name: 'healthy-server',
+        args: ['-y', 'good'],
+        env: { OK: '1' }
+      })
+      const corrupt = listed.items.find((s) => s.id === 'corrupt-1')
+      expect(corrupt).toBeDefined()
+      expect(corrupt?.args).toBeUndefined()
+      expect(corrupt?.env).toBeUndefined()
+      expect(corrupt?.headers).toBeUndefined()
+      expect(corrupt?.tags).toBeUndefined()
+      expect(corrupt?.configSample).toBeUndefined()
+      expect(corrupt?.skillPermissions).toBeUndefined()
+
+      const response = await mcpServerHandlers['/mcp-servers'].GET({
+        query: {},
+        params: {} as never,
+        body: undefined
+      })
+      const payload = 'data' in response ? response.data : response
+      expect(payload.total).toBe(2)
+      expect(payload.items.map((s) => s.id).sort()).toEqual(['corrupt-1', 'healthy-1'])
+    })
+
+    it('allows getById(), update() repair, and delete() on a row with unparseable JSON columns', async () => {
+      await seedServer({ id: 'healthy-2', name: 'healthy-server' })
+      await seedServer({ id: 'corrupt-2', name: 'corrupt-server' })
+
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET args = '', env = '{broken', config_sample = '' WHERE id = ?`)
+        .run('corrupt-2')
+
+      const read = mcpServerService.getById('corrupt-2')
+      expect(read.id).toBe('corrupt-2')
+      expect(read.args).toBeUndefined()
+      expect(read.env).toBeUndefined()
+      expect(read.configSample).toBeUndefined()
+
+      const repaired = mcpServerService.update('corrupt-2', {
+        args: ['--repaired'],
+        env: { FIXED: 'true' }
+      })
+      expect(repaired.args).toEqual(['--repaired'])
+      expect(repaired.env).toEqual({ FIXED: 'true' })
+
+      dbh.sqlite.prepare(`UPDATE mcp_server SET headers = '{broken' WHERE id = ?`).run('corrupt-2')
+      expect(() => mcpServerService.delete('corrupt-2')).not.toThrow()
+      expect(mcpServerService.list({}).items.map((s) => s.id)).toEqual(['healthy-2'])
+    })
+
+    it('fails closed (effective isActive=false) when env or skill_permissions is truncated until repaired', async () => {
+      await seedServer({
+        id: 'fs-1',
+        name: '@cherry/filesystem',
+        type: 'inMemory',
+        isActive: true,
+        env: { WORKSPACE_ROOT: '/custom/root' }
+      })
+      await seedServer({
+        id: 'perm-1',
+        name: 'remote-skills',
+        isActive: true,
+        skillPermissions: { 'skill://secret/SKILL.md': 'disabled' }
+      })
+      await seedServer({
+        id: 'healthy-active',
+        name: 'healthy-active',
+        isActive: true
+      })
+
+      dbh.sqlite.prepare(`UPDATE mcp_server SET env = '{"WORKSPACE_ROOT":"/custom' WHERE id = ?`).run('fs-1')
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET skill_permissions = '{"skill://secret/SKILL.md":"dis' WHERE id = ?`)
+        .run('perm-1')
+
+      expect(mcpServerService.getById('fs-1').isActive).toBe(false)
+      expect(mcpServerService.getById('perm-1').isActive).toBe(false)
+      expect(mcpServerService.list({ isActive: true }).items.map((s) => s.id)).toEqual(['healthy-active'])
+      expect(
+        mcpServerService
+          .list({})
+          .items.map((s) => s.id)
+          .sort()
+      ).toEqual(['fs-1', 'healthy-active', 'perm-1'])
+
+      const repairedFs = mcpServerService.update('fs-1', { env: { WORKSPACE_ROOT: '/custom/root' } })
+      expect(repairedFs.isActive).toBe(true)
+      expect(repairedFs.env).toEqual({ WORKSPACE_ROOT: '/custom/root' })
+
+      const repairedPerm = mcpServerService.update('perm-1', {
+        skillPermissions: { 'skill://secret/SKILL.md': 'disabled' }
+      })
+      expect(repairedPerm.isActive).toBe(true)
+      expect(repairedPerm.skillPermissions).toEqual({ 'skill://secret/SKILL.md': 'disabled' })
+      expect(
+        mcpServerService
+          .list({ isActive: true })
+          .items.map((s) => s.id)
+          .sort()
+      ).toEqual(['fs-1', 'healthy-active', 'perm-1'])
+
+      // Embedded NUL after valid JSON passes SQLite json_valid() but fails JS JSON.parse(): must fail closed too.
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET env = ? WHERE id = ?`)
+        .run('{"WORKSPACE_ROOT":"/custom/root"}\0', 'fs-1')
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET skill_permissions = ? WHERE id = ?`)
+        .run('{"skill://secret/SKILL.md":"disabled"}\0', 'perm-1')
+      expect(mcpServerService.getById('fs-1').isActive).toBe(false)
+      expect(mcpServerService.getById('perm-1').isActive).toBe(false)
+      expect(mcpServerService.list({ isActive: true }).items.map((s) => s.id)).toEqual(['healthy-active'])
     })
   })
 })

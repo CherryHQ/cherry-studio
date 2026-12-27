@@ -51,9 +51,9 @@ export function CommandHint({ command, className }: { command: CommandId; classN
 /**
  * Label paired with its keycap, for tooltip content.
  *
- * The keycap stays `aria-hidden` and rides on the tooltip's text styles instead of the muted chip
- * styling `CommandShortcut` uses; the `sr-only` copy beside it keeps the shortcut announceable
- * through the trigger's `aria-describedby` description.
+ * The keycap keeps the tooltip-adapted chip surface (translucent fill, inherited high-contrast
+ * text) instead of the muted menu chip, and stays `aria-hidden`; the `sr-only` copy keeps the
+ * shortcut announceable through the trigger's `aria-describedby` description.
  */
 export function TooltipLabelWithShortcut({
   label,
@@ -67,7 +67,7 @@ export function TooltipLabelWithShortcut({
       <span>{label}</span>
       <Kbd
         aria-hidden="true"
-        className="h-auto min-w-0 rounded-none bg-transparent p-0 text-inherit shadow-none [font:inherit] [[data-slot=tooltip-content]_&]:bg-transparent [[data-slot=tooltip-content]_&]:text-inherit">
+        className="rounded-sm px-1.5 py-0.5 text-[11px] leading-none [[data-slot=tooltip-content]_&]:text-inherit dark:[[data-slot=tooltip-content]_&]:bg-neutral-900/10">
         {shortcutLabel}
       </Kbd>
       <span className="sr-only">{shortcutLabel}</span>

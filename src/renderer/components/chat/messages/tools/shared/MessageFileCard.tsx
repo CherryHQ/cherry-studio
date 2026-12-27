@@ -35,7 +35,7 @@ export function DiffStatsText({ additions, deletions, partial, binary, title, cl
   return (
     <span
       title={title}
-      className={cn('inline-flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums', className)}>
+      className={cn('inline-flex shrink-0 items-center gap-1 font-code text-xs tabular-nums', className)}>
       {additions > 0 ? <span className="text-success">+{additions}</span> : null}
       {deletions > 0 ? <span className="text-destructive">-{deletions}</span> : null}
     </span>

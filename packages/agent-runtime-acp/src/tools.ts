@@ -137,7 +137,7 @@ export function isAskUserQuestionAcpToolName(name: string | undefined): boolean 
     .trim()
     .replace(/^acp:\s*/i, '')
     .replace(/^builtin_/, '')
-    .replace(/^mcp__[^_]+__/, '')
+    .replace(/^mcp__.+?__/, '')
   const normalized = stripped.replace(/[\s_-]+/g, '').toLowerCase()
   return ASK_USER_QUESTION_NAMES.has(normalized)
 }
