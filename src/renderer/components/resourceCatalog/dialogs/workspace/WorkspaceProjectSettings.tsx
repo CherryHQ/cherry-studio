@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Label, Textarea } from '@cherrystudio/ui'
+import { BindingRecovery } from '@renderer/components/personalAssistant/BindingRecovery'
 import { useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { toast } from '@renderer/services/toast'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -91,12 +92,13 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
 }
 
 interface WorkspaceProjectSettingsProps {
+  workspaceId?: string
   project: ReturnType<typeof useWorkspaceProject>
   disabled: boolean
   onResolve: (keepEdits: boolean) => void
 }
 
-export function WorkspaceProjectSettings({ project, disabled, onResolve }: WorkspaceProjectSettingsProps) {
+export function WorkspaceProjectSettings({ workspaceId, project, disabled, onResolve }: WorkspaceProjectSettingsProps) {
   const { t } = useTranslation()
   const inputId = useId()
   const stateLabels = {
@@ -159,7 +161,11 @@ export function WorkspaceProjectSettings({ project, disabled, onResolve }: Works
             onValueChange={(value) => edit({ instructions: value })}
           />
           {latest?.binding === 'needs_repair' ? (
-            <p className="text-warning text-xs">{t('personal_assistant.project.binding_unavailable')}</p>
+            workspaceId ? (
+              <BindingRecovery workspaceId={workspaceId} onReady={() => void refetch()} />
+            ) : (
+              <p className="text-warning text-xs">{t('personal_assistant.project.binding_unavailable')}</p>
+            )
           ) : null}
           {state === 'archived' ? (
             <p className="text-muted-foreground text-xs">{t('personal_assistant.project.archived_help')}</p>

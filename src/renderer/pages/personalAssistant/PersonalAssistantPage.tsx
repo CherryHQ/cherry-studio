@@ -3,9 +3,9 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import { Alert, Button } from '@cherrystudio/ui'
+import { BindingRecovery, isBindingConflict } from '@renderer/components/personalAssistant/BindingRecovery'
 import { dataApiService } from '@renderer/data/DataApiService'
 
-import { BindingRecovery, isBindingConflict } from './BindingRecovery'
 import { CoordinatorConversation, Loading, LoadError } from './CoordinatorConversation'
 import { readWorkContinuation } from './projectRouteSearch'
 import { useWorkContinuation } from './useProjectWork'

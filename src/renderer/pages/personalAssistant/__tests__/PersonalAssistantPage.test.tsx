@@ -1099,3 +1099,34 @@ it.each(['answer', 'input'] as const)(
     expect(send).not.toHaveBeenCalledWith('file.get_physical_path', expect.anything())
   }
 )
+
+it('surfaces needs_review work in the pending badge and Needs your attention sidebar group', async () => {
+  const user = userEvent.setup()
+  await openPage({
+    work: [
+      {
+        ...makeWork('review-1', 1),
+        title: 'Audit findings',
+        status: 'blocked',
+        blocker: 'needs_review'
+      }
+    ]
+  })
+
+  const toggle = await screen.findByRole('button', { name: en['navbar.show_sidebar'] })
+  expect(toggle).toHaveTextContent('1 pending')
+
+  await user.click(toggle)
+  const detailPanel = await screen.findByRole('complementary', { name: 'Audit findings' })
+  await waitFor(() => expect(detailPanel).toBeVisible())
+  expect(within(detailPanel).getByText(en['personal_assistant.work.blocker.needs_review'])).toBeVisible()
+
+  await user.click(within(detailPanel).getByRole('button', { name: en['common.back'] }))
+  const listPanel = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  const list = within(listPanel)
+  expect(list.getByRole('heading', { name: en['personal_assistant.work.group.awaiting'] })).toBeVisible()
+  expect(list.queryByRole('heading', { name: en['personal_assistant.work.group.recent'] })).not.toBeInTheDocument()
+  const row = list.getByRole('button', { name: /Audit findings/ })
+  expect(row).toBeVisible()
+  expect(row).toHaveTextContent(en['personal_assistant.work.review_approval'])
+})

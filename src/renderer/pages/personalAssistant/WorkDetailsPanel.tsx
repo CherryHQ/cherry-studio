@@ -43,7 +43,8 @@ export function groupSidebarWork(
   for (const work of works) {
     if (pendingApprovalWorkRefs.has(work.workRef)) awaiting.push(work)
     else if (!questioned.has(work.workRef)) {
-      if (work.status === 'running') running.push(work)
+      if (work.blocker === 'needs_review') awaiting.push(work)
+      else if (work.status === 'running') running.push(work)
       else recent.push(work)
     }
   }

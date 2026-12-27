@@ -291,6 +291,7 @@ export function WorkspaceEditDialog({
 
           {open && workspaceId ? (
             <WorkspaceProjectSettings
+              workspaceId={workspaceId}
               project={project}
               disabled={isSubmitting}
               onResolve={(keepEdits) => {

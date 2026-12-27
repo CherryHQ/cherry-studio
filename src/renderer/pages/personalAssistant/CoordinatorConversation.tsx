@@ -8,6 +8,7 @@ import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarIma
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type { MessageVirtualListHandle } from '@renderer/components/chat/messages/list/MessageVirtualList'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
+import { BindingRecovery, isBindingConflict } from '@renderer/components/personalAssistant/BindingRecovery'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
@@ -19,7 +20,6 @@ import type { PersonalAssistantBinding, WorkCardData } from '@shared/data/api/sc
 import { isUniqueModelId } from '@shared/data/types/model'
 import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 
-import { BindingRecovery, isBindingConflict } from './BindingRecovery'
 import CoordinatorTimeline, { requestKey } from './CoordinatorTimeline'
 import { usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'

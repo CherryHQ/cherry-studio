@@ -1,5 +1,5 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -8,6 +8,7 @@ import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 
@@ -21,7 +22,10 @@ beforeAll(async () => {
   HTMLElement.prototype.scrollIntoView ??= () => {}
   await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 const project: ProjectScope = {
   workspaceId: 'ws-a',
@@ -33,13 +37,14 @@ const project: ProjectScope = {
   managed: false
 }
 
-async function openSettings(scopes: ProjectScope[]) {
+async function openSettings(scopes: ProjectScope[], setup?: () => void) {
   const user = userEvent.setup()
   const onSubmit = vi.fn().mockResolvedValue(true)
   const onOpenChange = vi.fn()
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes', 'GET', scopes)
   MockDataApiUtils.setCustomResponse('/pa/projects/ws-a', 'PUT', project)
+  setup?.()
   const { Wrapper } = createSWRTestWrapper()
   render(
     <I18nextProvider i18n={i18n}>
@@ -130,4 +135,37 @@ it('keeps an outdated draft for review and preserves another window’s pause an
       body: { expectedRevision: 5, instructions: 'Use CSV only' }
     })
   )
+})
+
+it('restores a broken project binding inline without submitting or closing the dialog and clears the alert on refresh', async () => {
+  const restoreBinding = { agentId: 'pa-ws-a', mainSessionId: 'session-ws-a' }
+  let scopes: ProjectScope[] = [{ ...project, binding: 'needs_repair' }]
+  const restoreSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'ai.personal_assistant.restore_session') {
+      scopes = [{ ...project, binding: 'bound' }]
+      return restoreBinding
+    }
+    throw new Error(`Unexpected IPC request: ${route}`)
+  })
+  const { user, name, onSubmit, onOpenChange } = await openSettings(scopes, () => {
+    vi.mocked(dataApiService.get).mockImplementation(async (path) => {
+      if (path === '/pa/scopes') return scopes as never
+      if (path === '/pa/scopes/binding-status') return { status: 'needs_repair', canRestore: true } as never
+      throw new Error(`Unexpected GET request: ${path}`)
+    })
+  })
+
+  // Dirty the form so a missing type="button" on recovery buttons would trigger dialog submission.
+  await user.type(name, ' 2026')
+  const alert = await screen.findByRole('alert')
+  const restoreButton = await within(alert).findByRole('button', {
+    name: en['personal_assistant.binding_recovery.restore']
+  })
+  await user.click(restoreButton)
+
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  expect(restoreSpy).toHaveBeenCalledWith('ai.personal_assistant.restore_session', { workspaceId: 'ws-a' })
+  expect(onSubmit).not.toHaveBeenCalled()
+  expect(onOpenChange).not.toHaveBeenCalled()
+  expect(dataApiService.put).not.toHaveBeenCalled()
 })

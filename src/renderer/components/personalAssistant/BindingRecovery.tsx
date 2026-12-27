@@ -108,16 +108,20 @@ export function BindingRecovery({ workspaceId, expectedBinding, onReady }: Props
           <p>{t('personal_assistant.binding_recovery.check_help')}</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" disabled={isRefreshing || isRestoring} onClick={recheck}>
+          <Button type="button" size="sm" variant="outline" disabled={isRefreshing || isRestoring} onClick={recheck}>
             {t('personal_assistant.binding_recovery.recheck')}
           </Button>
           {canRestore && (
-            <Button size="sm" loading={isRestoring} disabled={isRestoring} onClick={() => void restore()}>
+            <Button type="button" size="sm" loading={isRestoring} disabled={isRestoring} onClick={() => void restore()}>
               {t('personal_assistant.binding_recovery.restore')}
             </Button>
           )}
           {needsBackup && (
-            <Button size="sm" variant="outline" onClick={() => openRoute('/settings/data', { panel: 'data' })}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => openRoute('/settings/data', { panel: 'data' })}>
               {t('personal_assistant.binding_recovery.open_backup')}
             </Button>
           )}
