@@ -178,6 +178,7 @@
       "@cherrystudio/ui/utils": ["./packages/ui/src/utils/index.ts"],
       "@cherrystudio/web-search": ["./packages/web-search/src/index.ts"],
       "@cherrystudio/web-search/catalog": ["./packages/web-search/src/catalog.ts"],
+      "@cherrystudio/web-search/providers/autom": ["./packages/web-search/src/providers/autom.ts"],
       "@cherrystudio/web-search/providers/bocha": ["./packages/web-search/src/providers/bocha.ts"],
       "@cherrystudio/web-search/providers/crawl4ai": ["./packages/web-search/src/providers/crawl4ai.ts"],
       "@cherrystudio/web-search/providers/deepseek": ["./packages/web-search/src/providers/deepseek.ts"],
