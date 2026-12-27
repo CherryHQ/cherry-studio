@@ -14,7 +14,7 @@ import { createComposerLineParagraphs } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME } from './ComposerTokenNode'
 import { createPromptVariableContent } from './promptVariables'
 import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
-import { normalizeComposerTokenAttrs } from './tokens'
+import { getComposerTokenSerializedText, normalizeComposerTokenAttrs } from './tokens'
 
 export { COMPOSER_INPUT_MAX_LENGTH } from './composerLimits'
 
@@ -35,17 +35,6 @@ function appendTextContent(nodes: JSONContent[], text: string) {
     if (line) nodes.push({ type: 'text', text: line })
   })
 }
-
-function getRestoredTextSuffix(payload: unknown): string {
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return ''
-
-  const restoredTextSuffix = (payload as Record<string, unknown>).restoredTextSuffix
-  return typeof restoredTextSuffix === 'string' ? restoredTextSuffix : ''
-}
-
-/** The serialized text a composer token contributes: its prompt text plus any restored suffix. */
-const composerTokenText = (token: ComposerDraftToken): string =>
-  (token.promptText ?? '') + getRestoredTextSuffix(token.payload)
 
 function readPayloadObject(payload: unknown): Record<string, unknown> | undefined {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return undefined
@@ -219,7 +208,7 @@ export function serializeComposerDocument(source: ComposerSerializableSource): C
         index: tokens.length,
         textOffset: text.length
       })
-      text += composerTokenText(token)
+      text += getComposerTokenSerializedText(token)
       return
     }
 

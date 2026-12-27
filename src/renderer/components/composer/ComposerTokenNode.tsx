@@ -13,7 +13,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { type PromptVariableCommitReason, PromptVariableToken } from './PromptVariableToken'
 import { formatReplyTokenPromptText, parseReplyTokenPromptText } from './replyToken'
 import type { ActiveComposerInputToken, ComposerDraftToken, PromptVariableComposerInputToken } from './tokens'
-import { normalizeComposerTokenAttrs } from './tokens'
+import { getComposerTokenSerializedText, normalizeComposerTokenAttrs } from './tokens'
 import { ComposerToken, FileComposerToken } from './tokenView'
 
 export const COMPOSER_TOKEN_NODE_NAME = 'composerToken'
@@ -51,23 +51,61 @@ interface ComposerTokenNodeOptions {
   renderToken?: ComposerTokenRenderer
 }
 
+function getInlineNodeSerializedText(node: ProseMirrorNode): string | null {
+  if (node.isText) return node.text ?? ''
+  if (node.type.name === COMPOSER_TOKEN_NODE_NAME) {
+    return getComposerTokenSerializedText(normalizeComposerTokenAttrs(node.attrs))
+  }
+  return null
+}
+
+function hasNonWhitespaceTextBefore(doc: ProseMirrorNode, from: number): boolean {
+  let cursor = from
+
+  while (cursor > 0) {
+    const node = doc.resolve(cursor).nodeBefore
+    if (!node) return false
+
+    const text = getInlineNodeSerializedText(node)
+    if (text === null) return false
+    if (text.length > 0) return /\S$/.test(text)
+    if (node.nodeSize <= 0) return false
+
+    cursor -= node.nodeSize
+  }
+
+  return false
+}
+
+function hasNonWhitespaceTextAfter(doc: ProseMirrorNode, from: number): boolean {
+  let cursor = from
+  let node = doc.resolve(cursor).nodeAfter
+
+  while (node) {
+    const text = getInlineNodeSerializedText(node)
+    if (text === null) return false
+    if (text.length > 0) return /^\S/.test(text)
+    if (node.nodeSize <= 0) return false
+
+    cursor += node.nodeSize
+    node = doc.resolve(cursor).nodeAfter
+  }
+
+  return false
+}
+
 /**
  * Swallows the single trailing separator space inserted after a composer token unless doing so
- * would glue two non-whitespace runs together (e.g. `"hello"[file]" world"`).
+ * would glue two non-whitespace serialized runs together (e.g. `"Paris"[file]" weather"`).
  */
 export function resolveComposerTokenDeletionEnd(doc: ProseMirrorNode, from: number, to: number): number {
   const afterNode = doc.resolve(to).nodeAfter
   if (!afterNode?.isText || !afterNode.text?.startsWith(' ')) return to
 
-  const beforeNode = doc.resolve(from).nodeBefore
-  const hasNonWhitespaceBefore = Boolean(beforeNode?.isText && beforeNode.text && /\S$/.test(beforeNode.text))
-  if (!hasNonWhitespaceBefore) return to + 1
+  if (!hasNonWhitespaceTextBefore(doc, from)) return to + 1
 
   const restOfAfterNode = afterNode.text.slice(1)
-  const nextNode = restOfAfterNode ? null : doc.resolve(to + 1).nodeAfter
-  const hasNonWhitespaceAfter = restOfAfterNode
-    ? /^\S/.test(restOfAfterNode)
-    : Boolean(nextNode?.isText && nextNode.text && /^\S/.test(nextNode.text))
+  const hasNonWhitespaceAfter = restOfAfterNode ? /^\S/.test(restOfAfterNode) : hasNonWhitespaceTextAfter(doc, to + 1)
 
   return hasNonWhitespaceAfter ? to : to + 1
 }

@@ -558,7 +558,7 @@ describe('ComposerSurface', () => {
       getMeta: () => undefined,
       mapping: new Mapping(),
       steps: [],
-      doc: {},
+      doc: { resolve: () => ({ nodeBefore: null, nodeAfter: null }) },
       docChanged: false,
       delete: vi.fn(() => mocks.transaction),
       setNodeMarkup: vi.fn(() => mocks.transaction),

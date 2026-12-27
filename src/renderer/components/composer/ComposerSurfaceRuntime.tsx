@@ -482,7 +482,7 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
     if (token && shouldRemove(token)) {
       ranges.push({
         from: position,
-        to: resolveComposerTokenDeletionEnd(editor.state.doc, position, position + node.nodeSize)
+        to: position + node.nodeSize
       })
     }
   })
@@ -491,7 +491,7 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
 
   const transaction = editor.state.tr
   for (const range of ranges.reverse()) {
-    transaction.delete(range.from, range.to)
+    transaction.delete(range.from, resolveComposerTokenDeletionEnd(transaction.doc, range.from, range.to))
   }
   editor.view.dispatch(transaction)
 }
