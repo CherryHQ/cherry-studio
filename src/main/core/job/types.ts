@@ -91,6 +91,11 @@ export interface JobHandler<TPayload = unknown> {
   defaultTimeoutMs?: number
   /** Grace period to wait for handler to react to AbortSignal after cancel. Defaults to 30000ms. */
   cancelTimeoutMs?: number
+  /**
+   * Optional classifier for non-abort, non-timeout errors thrown by `execute`.
+   * Return `false` for permanent failures to fail the job without scheduling retries.
+   */
+  isRetryableError?(err: unknown): boolean
   /** Execute one job attempt. Throw to fail; reject with AbortError to cancel. */
   execute(ctx: JobContext<TPayload>): Promise<unknown>
   /**
