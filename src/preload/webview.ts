@@ -13,6 +13,7 @@ import {
 } from '@shared/utils/webviewKey'
 
 import { WebviewAnnotationController } from './WebviewAnnotationController'
+import { installWebviewImeRecovery } from './webviewIme'
 
 const controller = new WebviewAnnotationController(
   (event: WebviewAnnotationGuestEvent) => ipcRenderer.sendToHost(WEBVIEW_ANNOTATION_BRIDGE_CHANNEL, event),
@@ -28,4 +29,13 @@ ipcRenderer.on(WEBVIEW_ANNOTATION_BRIDGE_CHANNEL, (_event, value: unknown) => {
   if (command.success) controller.handleCommand(command.data)
 })
 
-window.addEventListener('unload', () => controller.dispose(), { once: true })
+const disposeIme = installWebviewImeRecovery(process.platform, process.versions.chrome)
+
+window.addEventListener(
+  'unload',
+  () => {
+    disposeIme?.()
+    controller.dispose()
+  },
+  { once: true }
+)
