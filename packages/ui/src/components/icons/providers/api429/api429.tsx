@@ -10,7 +10,7 @@ const Api429 = ({ variant, className, ...props }: CompoundIconProps) => {
 
 export const Api429Icon: CompoundIcon = /*#__PURE__*/ Object.assign(Api429, {
   Avatar: Api429Avatar,
-  colorPrimary: '#0D0E10'
+  colorPrimary: '#000000'
 })
 
 export default Api429Icon

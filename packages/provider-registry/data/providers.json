@@ -3150,7 +3150,7 @@
     {
       "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-chat-completions",
-      "description": "API429 - Multi-model AI API gateway",
+      "description": "API429 - AI model provider",
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "openai-compatible",
@@ -3172,5 +3172,5 @@
       "name": "API429"
     }
   ],
-  "version": "4977a8e931b8004b"
+  "version": "b6355e9c479fadac"
 }
