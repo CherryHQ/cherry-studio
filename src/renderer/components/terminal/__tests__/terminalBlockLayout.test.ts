@@ -1,13 +1,12 @@
 import { expect, it } from 'vitest'
 
 import type { TerminalBlockSummary } from '@shared/types/terminal'
+import { terminalBlockLayout, terminalVisibleSpans } from '@shared/utils/terminalBlockLayout'
 
 import {
-  terminalBlockLayout,
   terminalBlockHeaders,
   terminalSourceAt,
   terminalVisualAt,
-  terminalVisibleSpans,
   terminalOffsetForSource,
   terminalBlockSourceRows,
   terminalBlockNavigation,

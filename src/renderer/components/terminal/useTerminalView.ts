@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -12,8 +13,15 @@ import type {
   TerminalResourceState,
   TerminalBlockSummary,
   TerminalSearchProjection,
-  TerminalViewFrame
+  TerminalViewFrame,
+  TerminalViewLayout
 } from '@shared/types/terminal'
+import {
+  projectTerminalView,
+  terminalBlockLayout,
+  terminalVisibleSpans,
+  type TerminalBlockLayout
+} from '@shared/utils/terminalBlockLayout'
 
 import {
   measureGhosttyCell,
@@ -25,16 +33,13 @@ import { ghosttyKeyForEvent, observeKeyboardLayout, type GhosttyKeyboardLayoutMa
 import { terminalBlockActions, terminalBlockActionLabels, type TerminalBlockAction } from './TerminalBlockControls'
 import {
   newTerminalPresentation,
-  terminalBlockLayout,
-  terminalVisibleSpans,
   terminalSourceAt,
   terminalVisualAt,
-  terminalOffsetForSource,
+  terminalTopAnchor,
   terminalFindReveal,
   terminalBlockSourceRows,
   terminalBlockNavigation,
-  type TerminalPresentation,
-  type TerminalBlockLayout
+  type TerminalPresentation
 } from './terminalBlockLayout'
 import { useTerminalSettings, type TerminalMenuAction } from './TerminalContextMenu'
 import { applyTerminalFrame } from './terminalFrames'
@@ -64,6 +69,16 @@ export interface TerminalViewProps {
   onClose: () => void
   closing?: boolean
   presentation?: TerminalPresentation
+}
+
+// Main announces screen changes; the slow timer only covers one that got lost.
+// Search progress, failed reads and refused claims announce nothing, so they keep the short one.
+const READ_FALLBACK_MS = 1000
+const READ_RETRY_MS = 100
+
+// Reading a frame claims a terminal nobody controls; the Host refuses that while a write is pending.
+function isUnclaimed({ resource, agentConnected }: TerminalViewFrame) {
+  return resource.control.kind === 'unassigned' && resource.process.kind === 'running' && !agentConnected
 }
 
 // Retained screens cannot acknowledge row projections after their Host releases the grid.
@@ -121,6 +136,16 @@ export function useTerminalView({
     [expandedBlocks]
   )
   const offset = useRef(presentation.offset)
+  const anchor = useRef<TerminalViewLayout['anchor']>(null)
+  const scrollTo = useCallback(
+    (next: number, layout: TerminalBlockLayout | null) => {
+      offset.current = next
+      anchor.current =
+        layout && next ? terminalTopAnchor({ ...layout, top: Math.max(0, layout.total - layout.rows - next) }) : null
+      presentation.offset = next
+    },
+    [presentation]
+  )
   const blocks = useRef<TerminalBlockSummary[]>([])
   const sourceFrame = useRef<TerminalViewFrame | null>(null)
   const projected = useRef<TerminalBlockLayout | null>(null)
@@ -128,7 +153,11 @@ export function useTerminalView({
   const [context, setContext] = useState<
     { kind: 'terminal' } | { kind: 'block'; id: string } | { kind: 'selection'; text: string }
   >({ kind: 'terminal' })
-  const [controls, setControls] = useState<{ layout: TerminalBlockLayout; height: number } | null>(null)
+  const [controls, setControls] = useState<{
+    layout: TerminalBlockLayout
+    height: number
+    blockIndexRevision?: number
+  } | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const findPadding = useRef(0)
   const findVisible = useRef(false)
@@ -207,7 +236,18 @@ export function useTerminalView({
     maxOffset: 0,
     offset: 0
   })
+  const scrollGeometryRef = useRef(scrollGeometry)
+  scrollGeometryRef.current = scrollGeometry
   const scrollRange = useRef(0)
+  const scrolledRow = useRef(0)
+  const syncScrollPosition = useCallback((maxOffset: number, targetOffset: number) => {
+    const element = scrollViewport.current
+    if (!element || offset.current !== targetOffset) return
+    const top = Math.max(0, maxOffset - targetOffset) * metrics.current.height
+    if (Math.round(element.scrollTop / metrics.current.height) !== Math.round(top / metrics.current.height))
+      element.scrollTop = top
+    scrolledRow.current = Math.round(element.scrollTop / metrics.current.height)
+  }, [])
   const visibleRows = useCallback(
     (rows: number) =>
       viewport.current
@@ -221,12 +261,8 @@ export function useTerminalView({
   )
 
   useLayoutEffect(() => {
-    const element = scrollViewport.current
-    if (!element || offset.current !== scrollGeometry.offset) return
-    const top = (scrollGeometry.maxOffset - scrollGeometry.offset) * metrics.current.height
-    if (Math.round(element.scrollTop / metrics.current.height) !== Math.round(top / metrics.current.height))
-      element.scrollTop = top
-  }, [scrollGeometry])
+    syncScrollPosition(scrollGeometry.maxOffset, scrollGeometry.offset)
+  }, [scrollGeometry, syncScrollPosition])
 
   const paint = useCallback(() => {
     draw.current = null
@@ -374,9 +410,9 @@ export function useTerminalView({
   }, [paint])
 
   const send = useCallback(
-    (intent: Action, acceptedPress?: Promise<boolean>) => {
+    (intent: Action, acceptedPress?: Promise<boolean>): Promise<'handled' | 'unhandled' | 'rejected'> => {
       if (!acceptsActions() || (intent.kind === 'rerun' && (composing.current || queued.current)))
-        return Promise.resolve(false)
+        return Promise.resolve('rejected')
       const action: WireAction =
         intent.kind === 'key' || intent.kind === 'paste' ? { ...intent, geometryEpoch: epoch.current } : intent
       const controlChange = action.kind === 'take-control' || action.kind === 'return-control'
@@ -389,7 +425,7 @@ export function useTerminalView({
       const controlRevision = current.current.controlRevision
       const geometry = measuredGeometry.current
       if (action.kind === 'key' || action.kind === 'paste') {
-        offset.current = 0
+        scrollTo(0, null)
         selection.current = null
         force.current = true
       }
@@ -397,11 +433,11 @@ export function useTerminalView({
       if (!viewId || queued.current >= 32 || queuedBytes.current + bytes > 128 * 1024) {
         if (controlChange) setControlPending(false)
         setError(t('terminal.error.input_queue'))
-        return Promise.resolve(false)
+        return Promise.resolve('rejected')
       }
       queued.current++
       queuedBytes.current += bytes
-      let handled = false
+      let outcome: 'handled' | 'unhandled' | 'rejected' = 'rejected'
       const work = queue.current
         .then(async () => {
           if (acceptedPress && !(await acceptedPress)) return
@@ -435,6 +471,7 @@ export function useTerminalView({
             receipt = await submit()
           }
           if (action.kind === 'focus') return
+          if (receipt.kind === 'rejected' && receipt.reason === 'stale_control' && action.kind === 'wheel') return
           if (receipt.kind === 'rejected' && receipt.reason === 'stale_generation') {
             if (acceptsActions()) setError({ reason: receipt.reason })
             return
@@ -453,8 +490,7 @@ export function useTerminalView({
           if (action.kind === 'take-control') setControlling(true)
           if (action.kind === 'take-control') input.current?.focus()
           if (action.kind === 'return-control') setControlling(false)
-          handled = receipt.inputHandled === true || action.kind === 'resize'
-          refreshView.current?.()
+          outcome = receipt.inputHandled === true || action.kind === 'resize' ? 'handled' : 'unhandled'
           setError(null)
         })
         .catch((cause: unknown) => {
@@ -467,11 +503,12 @@ export function useTerminalView({
           }
           queued.current--
           queuedBytes.current -= bytes
+          refreshView.current?.()
         })
       queue.current = work
-      return work.then(() => handled)
+      return work.then(() => outcome)
     },
-    [t, acceptsActions]
+    [t, acceptsActions, scrollTo]
   )
 
   useEffect(() => {
@@ -490,6 +527,9 @@ export function useTerminalView({
     let timer: ReturnType<typeof setTimeout> | undefined
     let refreshAnimation: number | undefined
     let attached: string | null = null
+    const unsubscribe = ipcApi.on('terminal.view.changed', ({ viewId }) => {
+      if (viewId === view.current) refreshView.current?.()
+    })
     const pull = async () => {
       try {
         const initial = current.current
@@ -504,7 +544,8 @@ export function useTerminalView({
         let receivedFrame = sourceFrame.current
         let receivedSnapshot = snapshot.current
         let receivedBlocks = [...blocks.current]
-        let refreshBlocks = false
+        let listedRevision: number | undefined
+        let discardedDirty = false
         let updating = false
         let refreshRequested = false
         const refresh = () => {
@@ -521,26 +562,27 @@ export function useTerminalView({
           updating = true
           refreshRequested = false
           const viewportOffset = offset.current
+          const viewportAnchor = anchor.current
           const omittedHeader = hiddenHeader()
           const requestedExpansion = expansionRevision.current
           const origin = receivedFrame
           const leadingRows = findPaddingRows(origin?.snapshot.rows ?? 1)
-          const requestedLayout =
-            origin &&
-            !isFixedScreen(origin) &&
-            (leadingRows || receivedBlocks.length || visibleRows(origin.snapshot.rows) < origin.snapshot.rows)
-              ? terminalBlockLayout(
-                  controlBlocks(receivedBlocks),
-                  origin.sourceTotal ?? 0,
-                  visibleRows(origin.snapshot.rows),
-                  viewportOffset,
-                  origin.sourceContentEnd,
-                  origin.snapshot.rows,
+          // Only a projection holds the row being read, so a scrolled view needs one even before its first command.
+          const needsProjection = ({ snapshot: { rows } }: TerminalViewFrame) =>
+            Boolean(viewportOffset || findPaddingRows(rows) || receivedBlocks.length) || visibleRows(rows) < rows
+          const requestedLayout: TerminalViewLayout | undefined =
+            origin && !isFixedScreen(origin) && needsProjection(origin)
+              ? {
+                  revision: ++layoutSequence.current,
+                  geometryEpoch: origin.geometryEpoch,
+                  rows: visibleRows(origin.snapshot.rows),
+                  offset: viewportOffset,
+                  anchor: origin.geometryEpoch === epoch.current ? viewportAnchor : null,
                   leadingRows,
-                  expandedBlocks
-                )
-              : null
-          const layoutToken = ++layoutSequence.current
+                  hiddenHeader: omittedHeader,
+                  expandedBlocks: [...expandedBlocks]
+                }
+              : undefined
           const requestedControlEpoch = controlEpoch.current
           let rowStart = 0
           let next = receivedSnapshot
@@ -552,15 +594,7 @@ export function useTerminalView({
                 viewId: attached,
                 rowStart,
                 offset: requestedLayout ? 0 : viewportOffset,
-                layout:
-                  requestedLayout && origin
-                    ? {
-                        revision: layoutToken,
-                        sourceRevision: origin.nativeRevision ?? 0,
-                        geometryEpoch: origin.geometryEpoch,
-                        spans: terminalVisibleSpans(requestedLayout)
-                      }
-                    : undefined,
+                layout: requestedLayout,
                 revision: baseline?.revision ?? revision,
                 theme: theme.current && { ...theme.current, ...cursorSettings.current }
               })
@@ -585,22 +619,17 @@ export function useTerminalView({
               if (frame.complete) {
                 if (stopped) return
                 receivedSnapshot = next
-                const previousSource = receivedFrame
                 receivedFrame = frame
                 if (frame.blocks) {
                   receivedBlocks = [...receivedBlocks]
                   for (const block of frame.blocks) {
-                    const previous = receivedBlocks.findIndex((value) => value.id === block.id)
-                    if (previous >= 0) receivedBlocks[previous] = block
+                    const index = receivedBlocks.findIndex((value) => value.id === block.id)
+                    if (index < 0) continue
+                    const { command, cwd } = receivedBlocks[index]
+                    receivedBlocks[index] = { ...block, command: block.command ?? command, cwd: block.cwd ?? cwd }
                   }
                 }
-                if (
-                  !isFixedScreen(frame) &&
-                  (refreshBlocks ||
-                    frame.nativeRevision !== previousSource?.nativeRevision ||
-                    frame.blockIndexRevision !== previousSource?.blockIndexRevision)
-                ) {
-                  refreshBlocks = true
+                if (!isFixedScreen(frame) && frame.blockIndexRevision !== listedRevision) {
                   let cursor: string | null = null,
                     indexRevision: number | null = null
                   const updated: TerminalBlockSummary[] = []
@@ -608,7 +637,7 @@ export function useTerminalView({
                     const page = await ipcApi.request('terminal.blocks.list', {
                       viewId: attached,
                       cursor,
-                      expectedIndexRevision: indexRevision,
+                      expectedIndexRevision: frame.blockIndexRevision ?? null,
                       limit: 32
                     })
                     if (stopped) return
@@ -619,7 +648,7 @@ export function useTerminalView({
                   } while (cursor && updated.length < 256)
                   if (!cursor && indexRevision !== null) {
                     receivedBlocks = updated
-                    refreshBlocks = false
+                    listedRevision = indexRevision
                     for (const id of expandedBlocks)
                       if (!updated.some((block) => block.id === id)) {
                         expandedBlocks.delete(id)
@@ -628,17 +657,16 @@ export function useTerminalView({
                   }
                 }
                 // A rejected row projection is a new source baseline, not a displayable layout.
-                const hasProjection = requestedLayout !== null && frame.layoutRevision === layoutToken
+                const hasProjection = requestedLayout !== undefined && frame.layoutRevision === requestedLayout.revision
                 if (epoch.current !== frame.geometryEpoch) findPadding.current = 0
-                const needsProjection =
-                  Boolean(findPaddingRows(frame.snapshot.rows) || receivedBlocks.length) ||
-                  visibleRows(frame.snapshot.rows) < frame.snapshot.rows
                 if (
                   omittedHeader !== hiddenHeader() ||
                   requestedExpansion !== expansionRevision.current ||
                   leadingRows !== findPaddingRows(frame.snapshot.rows) ||
-                  (!isFixedScreen(frame) && (refreshBlocks || needsProjection !== hasProjection))
+                  (!isFixedScreen(frame) &&
+                    (listedRevision !== frame.blockIndexRevision || needsProjection(frame) !== hasProjection))
                 ) {
+                  if (frame.baseRevision === null || frame.snapshot.dirtyRows.length) discardedDirty = true
                   revision = frame.revision
                   refreshRequested = true
                   return
@@ -649,27 +677,50 @@ export function useTerminalView({
                   selection.current = null
                   force.current = true
                 }
-                const nextLayout = !isFixedScreen(frame) && hasProjection ? requestedLayout : null
-                if (
-                  projected.current?.top !== nextLayout?.top ||
-                  projected.current?.total !== nextLayout?.total ||
-                  projectedHeader.current !== omittedHeader
-                ) {
+                const nextLayout =
+                  !isFixedScreen(frame) && hasProjection
+                    ? projectTerminalView(requestedLayout, {
+                        blocks: receivedBlocks,
+                        total: frame.sourceTotal ?? 0,
+                        contentEnd: frame.sourceContentEnd,
+                        rows: frame.snapshot.rows
+                      })
+                    : null
+                // Blocks retired above the viewport move the layout's top but none of the rows on screen.
+                const rowsMoved = !isEqual(
+                  projected.current && terminalVisibleSpans(projected.current),
+                  nextLayout && terminalVisibleSpans(nextLayout)
+                )
+                if (rowsMoved || projectedHeader.current !== omittedHeader) {
                   selection.current = null
                   force.current = true
                 }
                 projected.current = nextLayout
                 projectedHeader.current = omittedHeader
-                setControls(nextLayout ? { layout: nextLayout, height: metrics.current.height } : null)
-                if (offset.current === viewportOffset)
-                  offset.current = nextLayout ? nextLayout.total - nextLayout.rows - nextLayout.top : frame.scrollOffset
-                presentation.offset = offset.current
+                setControls((previous) => {
+                  if (!nextLayout) return previous === null ? previous : null
+                  const height = metrics.current.height
+                  if (
+                    previous &&
+                    previous.height === height &&
+                    previous.blockIndexRevision === frame.blockIndexRevision &&
+                    isEqual(previous.layout, nextLayout)
+                  )
+                    return previous
+                  return { layout: nextLayout, height, blockIndexRevision: frame.blockIndexRevision }
+                })
+                const committedOffset = nextLayout
+                  ? nextLayout.total - nextLayout.rows - nextLayout.top
+                  : frame.scrollOffset
+                const settled = offset.current === viewportOffset && anchor.current === viewportAnchor
+                if (settled) scrollTo(committedOffset, nextLayout)
                 if (frame.search?.queryRevision === searchQuery.current.revision) {
                   highlight.current = frame.search
                   setSearchResult(frame.search)
                 }
                 epoch.current = frame.geometryEpoch
-                if (frame.baseRevision === null) force.current = true
+                if (frame.baseRevision === null || discardedDirty) force.current = true
+                discardedDirty = false
                 pendingRevision.current = frame.revision
                 if (
                   requestedControlEpoch === controlEpoch.current &&
@@ -695,7 +746,6 @@ export function useTerminalView({
                     ? nextLayout.total - nextLayout.rows
                     : Math.max(0, (frame.sourceTotal ?? next.rows) - next.rows)
                   scrollRange.current = isFixedScreen(frame) ? 0 : maxOffset
-                  const committedOffset = nextLayout ? maxOffset - nextLayout.top : frame.scrollOffset
                   const geometry = {
                     width: bounds.width,
                     height: bounds.height,
@@ -706,6 +756,13 @@ export function useTerminalView({
                     maxOffset: scrollRange.current,
                     offset: committedOffset
                   }
+                  const unchanged =
+                    scrollGeometryRef.current.width === geometry.width &&
+                    scrollGeometryRef.current.height === geometry.height &&
+                    scrollGeometryRef.current.contentWidth === geometry.contentWidth &&
+                    scrollGeometryRef.current.contentHeight === geometry.contentHeight &&
+                    scrollGeometryRef.current.maxOffset === geometry.maxOffset &&
+                    scrollGeometryRef.current.offset === geometry.offset
                   setScrollGeometry((previous) =>
                     previous.width === geometry.width &&
                     previous.height === geometry.height &&
@@ -716,8 +773,10 @@ export function useTerminalView({
                       ? previous
                       : geometry
                   )
+                  if (!isFixedScreen(frame) && unchanged && settled)
+                    syncScrollPosition(geometry.maxOffset, geometry.offset)
                 }
-                if (pendingSelection.current && nextLayout) {
+                if (settled && pendingSelection.current && nextLayout) {
                   const target = blocks.current.find(
                     (block) =>
                       block.id === pendingSelection.current?.blockId &&
@@ -760,8 +819,12 @@ export function useTerminalView({
           } finally {
             updating = false
             if (!stopped) {
+              const retry =
+                revision === null ||
+                highlight.current?.status === 'searching' ||
+                (receivedFrame && isUnclaimed(receivedFrame))
               if (refreshRequested) refresh()
-              else timer = setTimeout(() => void update(), 100)
+              else timer = setTimeout(() => void update(), retry ? READ_RETRY_MS : READ_FALLBACK_MS)
             }
           }
         }
@@ -774,6 +837,7 @@ export function useTerminalView({
     void pull()
     return () => {
       stopped = true
+      unsubscribe()
       refreshView.current = null
       view.current = null
       setViewReady(false)
@@ -794,13 +858,15 @@ export function useTerminalView({
     schedule,
     send,
     t,
-    presentation,
+    scrollTo,
+    syncScrollPosition,
     expandedBlocks,
     visibleRows,
-    controlBlocks,
     hiddenHeader,
     findPaddingRows
   ])
+
+  useEffect(() => refreshView.current?.(), [settings.cursorStyle, settings.cursorBlink])
 
   useEffect(() => {
     if (!active || !root.current || !scrollViewport.current) return
@@ -988,7 +1054,9 @@ export function useTerminalView({
       }
     } else if (!valid) return Promise.resolve(false)
     else if (lastMouse.current) lastMouse.current = { ...data, button: lastMouse.current.button }
-    return send({ kind: 'mouse', geometryEpoch: epoch.current, event: data }, acceptedPress)
+    return send({ kind: 'mouse', geometryEpoch: epoch.current, event: data }, acceptedPress).then(
+      (outcome) => outcome === 'handled'
+    )
   }
   const onScroll = useCallback(() => {
     const element = scrollViewport.current
@@ -998,14 +1066,23 @@ export function useTerminalView({
       schedule()
       return
     }
-    const next = Math.max(0, scrollRange.current - Math.round(element.scrollTop / metrics.current.height))
+    const row = Math.round(element.scrollTop / metrics.current.height)
+    // Our own writes and the browser's caret reveal also scroll; only a new row is a request to move.
+    if (row === scrolledRow.current) return
+    scrolledRow.current = row
+    // A taller panel clamps the scroller, and new frames extend it late; its own end still means follow.
+    const atEnd = element.scrollHeight - element.clientHeight - element.scrollTop < metrics.current.height / 2
+    const next = atEnd ? 0 : Math.max(0, scrollRange.current - row)
     if (next === offset.current) return
-    offset.current = next
-    presentation.offset = next
+    const frame = sourceFrame.current
+    // Live output without blocks has no projection yet; its rows still tell which one this scroll shows first.
+    const layout =
+      projected.current ?? (frame && terminalBlockLayout([], frame.sourceTotal ?? 0, frame.snapshot.rows, 0))
+    scrollTo(next, layout)
     selection.current = null
     force.current = true
     refreshView.current?.()
-  }, [presentation, schedule])
+  }, [scrollTo, schedule])
   useEffect(() => {
     const element = root.current
     if (!element || !active) return
@@ -1015,13 +1092,18 @@ export function useTerminalView({
       event.preventDefault()
       const rows =
         Math.sign(event.deltaY) * Math.min(30, Math.max(1, Math.round(Math.abs(event.deltaY) / metrics.current.height)))
+      const shownRange = scrollRange.current
+      const shownEpoch = epoch.current
       const scroll = () => {
         const scroller = scrollViewport.current
         if (!scroller) return
         const maxTop = isFixedScreen(sourceFrame.current)
           ? Math.max(0, (snapshot.current?.rows ?? 0) * metrics.current.height + 16 - (viewport.current?.height ?? 0))
           : scrollRange.current * metrics.current.height
-        scroller.scrollTop = Math.max(0, Math.min(maxTop, scroller.scrollTop + rows * metrics.current.height))
+        // A view that follows output moves on while the program decides whether it takes the wheel.
+        const followed = rows < 0 && offset.current === 0 && !isFixedScreen(sourceFrame.current)
+        const top = followed ? Math.min(shownRange, scrollRange.current) * metrics.current.height : scroller.scrollTop
+        scroller.scrollTop = Math.max(0, Math.min(maxTop, top + rows * metrics.current.height))
         onScroll()
       }
       const data = mouseData(event, 'press')
@@ -1036,8 +1118,8 @@ export function useTerminalView({
         data.y >= 0 &&
         !event.shiftKey
       )
-        void send({ kind: 'wheel', rows, geometryEpoch: epoch.current, event: data }).then((handled) => {
-          if (!handled) scroll()
+        void send({ kind: 'wheel', rows, geometryEpoch: shownEpoch, event: data }).then((outcome) => {
+          if (outcome === 'unhandled' && epoch.current === shownEpoch) scroll()
         })
       else scroll()
     }
@@ -1146,6 +1228,7 @@ export function useTerminalView({
     if (view.current !== viewId || searchQuery.current.revision !== revision) return null
     setSearchResult(result)
     highlight.current = result
+    refreshView.current?.()
     schedule()
     return result
   }, [schedule])
@@ -1228,19 +1311,7 @@ export function useTerminalView({
       previous = projected.current,
       target = blocks.current.find((value) => value.id === block.id)
     if (!frame || isFixedScreen(frame) || !previous || !target || !rememberExpansion(target.id)) return
-    const anchor = terminalVisibleSpans(previous)[0]
-    const next = terminalBlockLayout(
-      controlBlocks(blocks.current),
-      frame.sourceTotal ?? 0,
-      visibleRows(frame.snapshot.rows),
-      offset.current,
-      frame.sourceContentEnd,
-      frame.snapshot.rows,
-      findPaddingRows(frame.snapshot.rows),
-      expandedBlocks
-    )
-    offset.current = anchor ? terminalOffsetForSource(next, anchor.sourceStart, anchor.targetStart) : 0
-    presentation.offset = offset.current
+    anchor.current = terminalTopAnchor(previous)
     selection.current = null
     force.current = true
     refreshView.current?.()
@@ -1297,16 +1368,18 @@ export function useTerminalView({
         )
       )
         rememberExpansion(block.id)
-      const nextLayout = terminalBlockLayout(
-        controlBlocks(blocks.current),
-        frame.sourceTotal ?? 0,
-        visibleRows(frame.snapshot.rows),
-        offset.current,
-        frame.sourceContentEnd,
-        frame.snapshot.rows,
-        0,
-        expandedBlocks
-      )
+      const project = (rowsBelow: number, leadingRows: number) =>
+        terminalBlockLayout(
+          controlBlocks(blocks.current),
+          frame.sourceTotal ?? 0,
+          visibleRows(frame.snapshot.rows),
+          rowsBelow,
+          frame.sourceContentEnd,
+          frame.snapshot.rows,
+          leadingRows,
+          expandedBlocks
+        )
+      const nextLayout = project(offset.current, 0)
       const header = nextLayout.runs.find((run) => {
         if (run.kind !== 'controls') return false
         const rows = terminalBlockSourceRows(run.block, frame.sourceContentEnd ?? 0)
@@ -1326,7 +1399,7 @@ export function useTerminalView({
         headerRows: header?.count ?? 0
       })
       findPadding.current = revealed.leadingRows
-      offset.current = revealed.offset
+      scrollTo(revealed.offset, project(revealed.offset, revealed.leadingRows))
       force.current = true
       refreshView.current?.()
     }
@@ -1364,8 +1437,7 @@ export function useTerminalView({
       ) {
         const target = navigationForBlock(block)?.[action]
         if (target == null) return
-        offset.current = target
-        presentation.offset = target
+        scrollTo(target, projected.current)
         selection.current = null
         force.current = true
         refreshView.current?.()
@@ -1393,19 +1465,8 @@ export function useTerminalView({
         rememberExpansion(block.id)
         semanticSelection.current = { blockId: block.id, contentRevision: block.contentRevision }
         presentation.selection = semanticSelection.current
-        const frame = sourceFrame.current
-        if (!block.prompt || !block.end || !frame) return
-        const layout = terminalBlockLayout(
-          controlBlocks(blocks.current),
-          frame.sourceTotal ?? 0,
-          visibleRows(frame.snapshot.rows),
-          0,
-          frame.sourceContentEnd,
-          frame.snapshot.rows,
-          findPaddingRows(frame.snapshot.rows),
-          expandedBlocks
-        )
-        offset.current = terminalOffsetForSource(layout, block.prompt.y)
+        if (!block.prompt || !block.end) return
+        anchor.current = { source: block.prompt.y, target: 0 }
         // A semantic selection is installed only after its matching projected frame arrives.
         pendingSelection.current = { blockId: block.id, revision: block.contentRevision }
         refreshView.current?.()

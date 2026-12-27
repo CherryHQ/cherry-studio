@@ -35,6 +35,7 @@
   "changes.file_count": "Změněné soubory: {{count}}",
   "changes.push.branch_changed": "Větev se před pushnutím změnila; push přerušen",
   "changes.push.detached_head": "Nelze provést push při odpojeném HEAD",
+  "changes.push.local_target": "Nelze publikovat do aktuálního repozitáře („.“). Vyberte vzdálený repozitář Git.",
   "changes.quick.publish": "Publikovat větev",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",

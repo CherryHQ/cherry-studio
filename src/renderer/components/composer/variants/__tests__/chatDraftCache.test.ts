@@ -7,6 +7,7 @@ import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
+  isSameChatDraftCache,
   readChatDraftCache,
   readChatDraftPresence,
   registerChatDraftPresence,
@@ -142,5 +143,31 @@ describe('chatDraftCache', () => {
     expect(hasChatDraftContent({ ...emptyDraft, knowledgeBaseIds: ['base-1'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, mentionedModelIds: ['provider::model-a'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, modelMultiSelectMode: true })).toBe(false)
+  })
+
+  it('compares draft cache snapshots by value across all fields', () => {
+    const base: ChatComposerDraftCache = {
+      text: 'Tuesday draft',
+      tokens: [fileToken],
+      files: [file],
+      knowledgeBaseIds: ['base-1'],
+      mentionedModelIds: ['provider::model-a'],
+      modelMultiSelectMode: false
+    }
+
+    expect(
+      isSameChatDraftCache(base, {
+        ...base,
+        tokens: [{ ...fileToken }],
+        files: [{ ...file }],
+        knowledgeBaseIds: ['base-1'],
+        mentionedModelIds: ['provider::model-a']
+      })
+    ).toBe(true)
+    expect(isSameChatDraftCache(base, { ...base, text: 'Friday draft' })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, tokens: [{ ...fileToken, textOffset: 5 }] })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, files: [{ ...file, fileTokenSourceId: 'source-2' }] })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, modelMultiSelectMode: true })).toBe(false)
+    expect(isSameChatDraftCache(base, { ...base, knowledgeBaseIds: [] })).toBe(false)
   })
 })

@@ -35,6 +35,7 @@
   "changes.file_count": "Changed files: {{count}}",
   "changes.push.branch_changed": "Branch changed before push; push aborted",
   "changes.push.detached_head": "Cannot push while HEAD is detached",
+  "changes.push.local_target": "Cannot publish to the current repository (\".\"). Choose a Git remote.",
   "changes.quick.publish": "Publish branch",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",

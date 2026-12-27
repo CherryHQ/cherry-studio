@@ -30,6 +30,7 @@ import {
 } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
+import { useRestoreTopic } from '@renderer/hooks/useConversationRestore'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic as RendererTopic } from '@renderer/types/topic'
@@ -318,9 +319,7 @@ export function useTopicMutations() {
   })
   const { trigger: moveTrigger } = useMutation('POST', '/topics/:id/move')
   const { trigger: deleteTrigger, isLoading: isDeleting } = useMutation('DELETE', '/topics/:id')
-  const { trigger: restoreTrigger } = useMutation('POST', '/topics/:id/restore', {
-    refresh: ({ args }) => ['/topics', `/topics/${args!.params.id}`]
-  })
+  const restoreTopic = useRestoreTopic()
 
   const refreshTopics = useCallback(() => invalidate('/topics'), [invalidate])
 
@@ -393,15 +392,6 @@ export function useTopicMutations() {
       return outcome
     },
     [closeConversationTabs, deleteTrigger, invalidate, t]
-  )
-
-  const restoreTopic = useCallback(
-    async (topicId: string): Promise<Topic> => {
-      const topic = await restoreTrigger({ params: { id: topicId } })
-      logger.info('Restored topic', { id: topicId })
-      return topic
-    },
-    [restoreTrigger]
   )
 
   const deleteTopics = useCallback(
