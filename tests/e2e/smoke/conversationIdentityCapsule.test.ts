@@ -60,6 +60,7 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   const chatView = uiLocator(page, 'chat.view').filter({ visible: true })
   const topicList = uiLocator(page, 'chat.topic-list').filter({ visible: true })
   const capsule = page.locator(CAPSULE)
+  // An inactive/hidden view can keep its own capsule in the DOM, so presence is asserted on the visible one.
   const capsuleInView = capsule.filter({ visible: true })
   const capsuleButton = capsuleInView.getByRole('button').filter({ hasText: assistantName })
   const controls = chatView.locator(TOP_BAR_CONTROLS)
@@ -78,8 +79,8 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
 
   await openTopic(topicIds.named)
   // Bubble messages without headers leave the author unstated, so the top bar names them instead.
-  await expect(capsule).toHaveCount(1)
-  await expect(chatView.locator(`${TOP_BAR} ${CAPSULE}`)).toBeVisible()
+  await expect(capsuleInView).toHaveCount(1)
+  await expect(chatView.locator(`${TOP_BAR} ${CAPSULE}`).filter({ visible: true })).toBeVisible()
   await expect(capsuleInView).toContainText(assistantName)
   await expect(capsuleInView).toContainText(namedTitle)
   await expect(capsuleButton).toBeVisible()
@@ -90,25 +91,25 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   // Once messages show who wrote them, the capsule steps aside and the regular controls return.
   await page.evaluate(() => window.api.preference.set('chat.message.show_header', true))
   await expect(answerHeader).toHaveClass(/message-header/)
-  await expect(capsule).toHaveCount(0)
+  await expect(capsuleInView).toHaveCount(0)
   await expect(controls).toContainText(namedTitle)
   await expect(controls.getByRole('button').filter({ hasText: assistantName })).toBeVisible()
 
   await page.evaluate(() => window.api.preference.set('chat.message.show_header', false))
   await expect(answerHeader).toHaveClass(/message-continuation/)
-  await expect(capsule).toHaveCount(1)
+  await expect(capsuleInView).toHaveCount(1)
   await expect(controls).not.toContainText(namedTitle)
 
   // Plain messages always carry their header, so the capsule must not survive the style change.
   await page.evaluate(() => window.api.preference.set('chat.message.style', 'plain'))
   await expect(answerHeader).toHaveClass(/message-header/)
   await expect(chatView).toHaveClass(/(^|\s)plain(\s|$)/)
-  await expect(capsule).toHaveCount(0)
+  await expect(capsuleInView).toHaveCount(0)
   await expect(controls).toContainText(namedTitle)
 
   await page.evaluate(() => window.api.preference.set('chat.message.style', 'bubble'))
   await expect(answerHeader).toHaveClass(/message-continuation/)
-  await expect(capsule).toHaveCount(1)
+  await expect(capsuleInView).toHaveCount(1)
   await expect(capsuleInView).toContainText(namedTitle)
   await expect(controls).not.toContainText(namedTitle)
 
