@@ -131,7 +131,17 @@ async function fetchRemoteResponse(
       }
 
       settled = true
-      reject(signal.aborted && signal.reason instanceof Error ? signal.reason : error)
+      if (signal.aborted && signal.reason instanceof Error) {
+        reject(signal.reason)
+        return
+      }
+
+      // Node leaves the aggregate message empty when all connection attempts fail.
+      if (error instanceof AggregateError && !error.message) {
+        const [first] = error.errors
+        if (first instanceof Error) error.message = first.message
+      }
+      reject(error)
     }
 
     const clientRequest = request(requestOptions, (response) => {

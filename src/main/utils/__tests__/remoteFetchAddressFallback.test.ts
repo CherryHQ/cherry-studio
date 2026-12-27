@@ -41,6 +41,26 @@ describe('remoteFetch DNS address fallback', () => {
     ).resolves.toBe('reachable')
   })
 
+  it('reports a connection failure when every validated address refuses the request', async () => {
+    const server = createServer()
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const { port } = server.address() as AddressInfo
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+
+    lookupMock.mockResolvedValue([
+      { address: '127.0.0.1', family: 4 },
+      { address: '::1', family: 6 }
+    ])
+
+    await expect(
+      fetchRemoteText(`http://multi-address.example:${port}/article`, { allowPrivateNetwork: true })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('ECONNREFUSED'),
+      errors: expect.arrayContaining([expect.objectContaining({ code: 'ECONNREFUSED' })])
+    })
+  })
+
   it('keeps only public DNS answers when private network access is not allowed', async () => {
     lookupMock.mockResolvedValue([
       { address: 'fd00::1', family: 6 },

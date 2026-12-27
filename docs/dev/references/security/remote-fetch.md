@@ -22,6 +22,11 @@ Direct main-process fetches of untrusted HTTP(S) URLs must:
 - reject redirects by default;
 - bound the response body before buffering it in the main process.
 
+When Node requests all addresses, the lookup hook supplies only the validated answers from
+that DNS resolution. Node can try another address if the first connection fails. A single-address
+lookup still gets the first permitted answer. If every attempt fails, callers receive the connection
+diagnostic and the individual errors. An explicit abort reason takes precedence.
+
 Two destinations look private but are not, and must stay allowed: `198.18.0.0/15`, where Clash/mihomo
 TUN and Surge Enhanced Mode place the fake IPs they hand out for every domain, and the NAT64
 well-known prefix, which is how IPv6-only networks address IPv4. Blocking them breaks every fetch for
