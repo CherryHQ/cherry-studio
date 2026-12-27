@@ -2072,6 +2072,7 @@
   "error.diagnosis.go_to_settings": "Đi tới Cài đặt",
   "error.diagnosis.image_aspect_ratio": "Ảnh đính kèm quá rộng hoặc quá cao đối với mô hình đã chọn. Xem chi tiết lỗi để xác định ảnh, sau đó cắt hoặc chia ảnh trước khi thử lại.",
   "error.diagnosis.image_input_rejected": "Nhà cung cấp đã từ chối hình ảnh đầu vào cho mô hình này. Hãy chọn mô hình hỗ trợ hình ảnh, xóa hình ảnh hoặc gửi văn bản trong ảnh thay thế.",
+  "error.diagnosis.invalid_tool_schema": "Nhà cung cấp đã từ chối một từ khóa trong lược đồ công cụ. Hãy tắt công cụ rồi thử lại hoặc đổi mô hình.",
   "error.diagnosis.knowledge": "Vector hóa cơ sở tri thức thất bại",
   "error.diagnosis.local_agent_auth": "Tác tử cục bộ yêu cầu đăng nhập hoặc cấu hình xác thực. Hãy đăng nhập qua CLI hoặc kiểm tra cài đặt trong Dịch vụ tác tử rồi thử lại.",
   "error.diagnosis.local_agent_host_required": "Ứng dụng máy chủ hoặc CLI bắt buộc cho tác tử cục bộ chưa được cài đặt. Hãy cài đặt rồi thử lại.",
