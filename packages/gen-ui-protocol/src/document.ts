@@ -1,6 +1,7 @@
 import { parse as parsePartialJson } from 'partial-json'
 
 import {
+  buttonContent,
   GEN_UI_FIELD_TYPES,
   genUiCatalog,
   type GenUiComponentName,
@@ -10,6 +11,7 @@ import {
 import { genUiImageSource, type GenUiImageSource } from './image'
 import { type GenUiElement, readElement, type ReadElement } from './read'
 import { decodeGenUiElements, MAX_DEPTH, MAX_ELEMENTS } from './schema'
+import { displayLines } from './text'
 import { genUiMetricTone, type GenUiMetricTone } from './trend'
 
 /** What a reader would otherwise decide for itself, decided once for every platform. */
@@ -185,14 +187,22 @@ export function readGenUi(
     const children = slots.flat()
     if (!entry.element) return children
     if (entry.element.type === 'TableRow' && parent !== 'Table') return children
-    if (entry.element.type === 'Table' && children.some((child) => elements.get(child)?.type !== 'TableRow'))
-      return children
+    if (entry.element.type === 'Table' && children.some((child) => elements.get(child)?.type !== 'TableRow')) {
+      // A row cannot render outside the column context supplied by its table.
+      return children.flatMap((child) => {
+        const row = elements.get(child)
+        if (row?.type !== 'TableRow') return [child]
+        elements.delete(child)
+        return row.children
+      })
+    }
     if (entry.element.type === 'Grid' && !complete) waiting.set(id, slots.filter((slot) => slot.length === 0).length)
     let own = entry.element.type === 'TableRow' ? slots.map(cell) : children
-    if (entry.element.type === 'Tabs') {
+    if (entry.element.type === 'Tabs' || entry.element.type === 'Button') {
       own = []
       for (const child of children) {
-        if (elements.get(child)?.type === 'Tab') own.push(child)
+        const type = elements.get(child)?.type
+        if (entry.element.type === 'Tabs' ? type === 'Tab' : type && buttonContent.has(type)) own.push(child)
         else removeSubtree(child)
       }
     }
@@ -202,14 +212,18 @@ export function readGenUi(
   const topLevel = [...read.keys()].filter((id) => !listed.has(id)).flatMap((id) => place(id, 1))
   if (exceeded) {
     // Oversized history remains readable without expanding the graph or enabling effects.
-    const text = [...read.values()].flatMap(({ element }) => {
-      if (element?.type === 'Text' || element?.type === 'Alert') return [element.props.text]
-      if (element?.type === 'Badge') return [element.props.label]
-      return []
-    })
-    return text.length
-      ? readGenUi({ elements: [{ id: '$text', type: 'Text', props: { text: text.join('\n') } }] })
-      : undefined
+    let text = ''
+    const limit = 64 * 1024
+    fallback: for (const { element } of read.values()) {
+      if (!element) continue
+      for (const line of displayLines(element)) {
+        if (!line) continue
+        if (text) text += '\n'
+        text += line.slice(0, limit - text.length)
+        if (text.length >= limit) break fallback
+      }
+    }
+    return text ? readGenUi({ elements: [{ id: '$text', type: 'Text', props: { text } }] }) : undefined
   }
   if (topLevel.length === 0) return undefined
   // Stacks draw nothing themselves, so a UI of Stacks alone would collapse the reader's placeholder.

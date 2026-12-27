@@ -5,6 +5,9 @@
  * building. Pure — no Redux, no DataApi, no v1 block shapes. Parts are the
  * single source of truth.
  */
+import { getToolName, isToolUIPart } from 'ai'
+
+import { genUiToMarkdown, isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import type { Citation } from '@renderer/types/message'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { convertReferencesToCitations } from '@renderer/utils/partsToBlocks'
@@ -39,8 +42,7 @@ function formatErrorPart(data: Partial<ErrorPartData> | undefined): string {
 }
 
 /**
- * Canonical part → Markdown serialization for the text-like part types
- * (`text` / `data-code` / `data-translation` / `data-error`). Every export path
+ * Canonical Markdown serialization for text-like parts and completed GenUI. Every export path
  * must go through this so a code part keeps its fences and language tag.
  */
 export function getRenderableTextContent(part: CherryMessagePart): string {
@@ -54,6 +56,10 @@ export function getRenderableTextContent(part: CherryMessagePart): string {
     case 'data-error':
       return formatErrorPart(getDataPart<ErrorPartData>(part))
     default:
+      if (isToolUIPart(part) && part.state === 'output-available' && isGenUiToolName(getToolName(part))) {
+        const document = readGenUi(part.input)
+        if (document) return genUiToMarkdown(document)
+      }
       return ''
   }
 }
@@ -63,13 +69,8 @@ export function getRenderableTextContent(part: CherryMessagePart): string {
 // pollute the generated title.
 const NAMING_EXCLUDED_PART_TYPES = new Set<CherryMessagePart['type']>(['data-error', 'data-translation'])
 
-function collectText(
-  message: ExportableMessage,
-  excludedTypes?: ReadonlySet<CherryMessagePart['type']>,
-  excludeCommentary = false
-): string {
-  return getParts(message)
-    .filter((part) => !excludedTypes?.has(part.type) && (!excludeCommentary || !isCommentaryTextPart(part)))
+function collectText(parts: CherryMessagePart[]): string {
+  return parts
     .map(getRenderableTextContent)
     .filter((t) => t.trim().length > 0)
     .join('\n\n')
@@ -77,17 +78,19 @@ function collectText(
 
 // ── Public API ───────────────────────────────────────────────────────
 
-export const getMainTextContent = (message: ExportableMessage): string => collectText(message)
+export const getMainTextContent = (message: ExportableMessage): string => collectText(getParts(message))
 
 /**
  * Clean plain text for paths that want the answer only — topic-naming / summary
  * prompts and copy-to-clipboard. Same as `getMainTextContent` but drops
- * `data-error` / `data-translation` parts and mid-turn commentary when a final
+ * tool, `data-error` and `data-translation` parts and mid-turn commentary when a final
  * answer exists, so working notes don't pollute titles or the clipboard.
  * Full-fidelity **export** keeps `getMainTextContent`.
  */
-export const getNamingTextContent = (message: ExportableMessage): string =>
-  collectText(message, NAMING_EXCLUDED_PART_TYPES, true) || collectText(message, NAMING_EXCLUDED_PART_TYPES)
+export const getNamingTextContent = (message: ExportableMessage): string => {
+  const parts = getParts(message).filter((part) => !NAMING_EXCLUDED_PART_TYPES.has(part.type) && !isToolUIPart(part))
+  return collectText(parts.filter((part) => !isCommentaryTextPart(part))) || collectText(parts)
+}
 
 export const getThinkingContent = (message: ExportableMessage): string => {
   return getParts(message)

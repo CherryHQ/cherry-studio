@@ -36,7 +36,7 @@ export const GEN_UI_RENDERED_NOTE =
  * @param options.localImages Whether the conversation can show image files, which only Agent sessions do.
  */
 export function describeGenUiIssues(input: GenUiInput, options: { localImages: boolean }): string | undefined {
-  const issues = collectGenUiIssues(input, options)
+  const issues = collectGenUiIssues(input, { ...options, actionRefs: false })
   if (issues.length === 0) return undefined
   return [GEN_UI_ISSUES_HEADER, ...issues.map((issue) => `- ${formatGenUiIssue(issue)}`)].join('\n')
 }

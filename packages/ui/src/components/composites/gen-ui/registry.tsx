@@ -2,7 +2,7 @@ import { defineCatalog, type Spec } from '@json-render/core'
 import { defineRegistry } from '@json-render/react'
 import { schema } from '@json-render/react/schema'
 import { ArrowDown, ArrowUp, ArrowUpDown, Minus, TrendingDown, TrendingUp } from 'lucide-react'
-import { Children, createContext, type ReactNode, use, useId } from 'react'
+import { Children, createContext, type ReactNode, use, useId, useState } from 'react'
 import type * as z from 'zod'
 
 import {
@@ -66,7 +66,7 @@ type RenderProps = { [K in GenUiComponentName]: GenUiNodeProps<K> } & {
   List: { ids: string[] }
   Tabs: { id: string; ids: string[]; labels: string[] }
   Table: { id: string; cells?: Cell[][]; sort?: GenUiSort }
-  Button: { id: string }
+  Button: { id: string; composed: boolean }
 }
 
 // json-render reads catalog schemas only for prompts and types; elements arrive already read by the protocol.
@@ -111,7 +111,7 @@ function renderProps(node: GenUiNode, nodes: GenUiDocument['nodes']): Record<str
       // Row data is for the protocol's local projection only. Never expose arbitrary keys to json-render.
       return {}
     case 'Button':
-      return { ...node.props, id: node.id }
+      return { ...node.props, id: node.id, composed: node.children.length > 0 }
     default:
       return node.props
   }
@@ -143,6 +143,7 @@ export function toRenderSpec(
   return { root: document.root, elements }
 }
 
+const ButtonContentContext = createContext(false)
 const TableColumnsContext = createContext<GenUiNodeProps<'Table'>['columns']>([])
 
 function Cells({ columns, cells }: { columns: GenUiNodeProps<'Table'>['columns']; cells: ReactNode[] }) {
@@ -193,6 +194,7 @@ const TEXT_VARIANT = {
   heading: 'text-base font-semibold',
   body: 'text-sm',
   caption: 'text-xs text-muted-foreground',
+  label: 'text-xs',
   code: 'w-fit rounded bg-muted px-1.5 py-0.5 font-mono text-xs'
 } as const
 const TEXT_TONE = {
@@ -214,7 +216,7 @@ const METRIC_TONE = {
   warning: 'text-warning',
   error: 'text-error'
 } as const
-const BUTTON_VARIANT = { primary: 'default', secondary: 'secondary', outline: 'outline' } as const
+const BUTTON_VARIANT = { primary: 'default', secondary: 'secondary', outline: 'outline', ghost: 'ghost' } as const
 
 function useField<T>(field: { name: string }) {
   const form = useGenUi()
@@ -323,21 +325,38 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Tab: ({ children }) => <div className="flex min-w-0 flex-col gap-3">{children}</div>,
-    Text: ({ props }) => (
-      <p
-        className={cn(
-          'min-w-0 wrap-anywhere whitespace-pre-wrap',
-          TEXT_VARIANT[props.variant],
-          TEXT_TONE[props.tone],
-          props.weight && WEIGHT[props.weight],
-          props.align && TEXT_ALIGN[props.align]
-        )}>
-        {props.text}
-      </p>
-    ),
+    Text: ({ props }) => {
+      const Tag = use(ButtonContentContext) ? 'span' : 'p'
+      return (
+        <Tag
+          title={props.truncate ? props.text : undefined}
+          className={cn(
+            props.truncate ? 'min-w-0 flex-1 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
+            props.variant === 'label' && !props.truncate && 'max-w-full shrink-0',
+            TEXT_VARIANT[props.variant],
+            TEXT_TONE[props.tone],
+            props.weight && WEIGHT[props.weight],
+            props.align && TEXT_ALIGN[props.align]
+          )}>
+          {props.text}
+        </Tag>
+      )
+    },
     Icon: ({ props }) => {
-      const Glyph = genUiIcons[props.name]
-      return <Glyph aria-hidden size={ICON_SIZE[props.size]} className={cn('shrink-0', TEXT_TONE[props.tone])} />
+      const Glyph = genUiIcons[props.symbol ?? props.name]
+      return (
+        <Glyph
+          aria-hidden
+          size={ICON_SIZE[props.size]}
+          className={cn(
+            'shrink-0',
+            TEXT_TONE[props.tone],
+            props.size === 'sm' && 'size-3.5',
+            props.symbol === 'dot' && 'size-2 fill-current',
+            props.tone !== 'default' && 'lucide-custom'
+          )}
+        />
+      )
     },
     Image: ({ props }) => <GenUiImage {...props} />,
     Metric: ({ props }) => {
@@ -433,17 +452,34 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     TableRow: ({ children }) => <Cells columns={use(TableColumnsContext)} cells={Children.toArray(children)} />,
     List: ({ props, children }) => {
+      const [expanded, setExpanded] = useState(false)
       const ListTag = props.ordered ? 'ol' : 'ul'
-      return (
+      const items = props.items ?? Children.toArray(children)
+      const preview = props.preview && props.preview.count < items.length ? props.preview : null
+      const visible = preview && !expanded ? items.slice(0, preview.count) : items
+      const list = (
         <ListTag
           className={cn(
-            'flex flex-col gap-1 pl-5 text-sm wrap-anywhere',
-            props.ordered ? 'list-decimal!' : 'list-disc!'
+            'flex min-w-0 flex-col text-sm wrap-anywhere',
+            props.plain ? 'list-none gap-0.5' : ['gap-1 pl-5', props.ordered ? 'list-decimal!' : 'list-disc!']
           )}>
-          {props.items
-            ? props.items.map((item, index) => <li key={index}>{item}</li>)
-            : Children.toArray(children).map((child, index) => <li key={props.ids[index]}>{child}</li>)}
+          {visible.map((item, index) => (
+            <li key={props.ids[index] ?? index}>{item}</li>
+          ))}
         </ListTag>
+      )
+      if (!preview) return list
+      return (
+        <div className="min-w-0">
+          {list}
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+            className="mt-1 py-0.5 text-xs text-muted-foreground hover:text-foreground focus-visible:underline">
+            {expanded ? preview.less : preview.more}
+          </button>
+        </div>
       )
     },
     Divider: () => <Separator />,
@@ -592,7 +628,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         </FieldShell>
       )
     },
-    Button: ({ props }) => {
+    Button: ({ props, children }) => {
       const hintId = useId()
       const form = useGenUi()
       const state = form.state.buttons.get(props.id)
@@ -605,12 +641,23 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const showMissingFieldHint = !form.streaming && state?.missingField === true
       const button = (
         <Button
-          className="w-fit max-w-full min-w-0 shrink wrap-anywhere whitespace-normal"
+          className={cn(
+            'max-w-full min-w-0 wrap-anywhere whitespace-normal',
+            props.width === 'fill' ? 'w-full' : 'w-fit',
+            props.width !== 'content' && 'shrink',
+            props.align === 'start' && 'justify-start text-start',
+            props.variant === 'ghost' &&
+              props.size === 'sm' &&
+              'min-h-6 px-0 py-1 hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
+          )}
+          aria-label={props.composed ? props.label : undefined}
+          title={props.composed && props.align === 'start' ? props.label : undefined}
+          size={props.size === 'sm' ? 'sm' : 'default'}
           variant={BUTTON_VARIANT[props.variant]}
           disabled={!form.interactive || !run}
           aria-describedby={showMissingFieldHint ? hintId : undefined}
           onClick={run ? () => run() : undefined}>
-          {props.label}
+          {props.composed ? <ButtonContentContext value={true}>{children}</ButtonContentContext> : props.label}
         </Button>
       )
       if (!showMissingFieldHint) return button

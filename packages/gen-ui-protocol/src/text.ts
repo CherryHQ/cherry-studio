@@ -1,4 +1,5 @@
 import type { GenUiDocument, GenUiNode } from './document'
+import type { GenUiElement } from './read'
 
 type Cell = string | number | null
 
@@ -23,6 +24,76 @@ function table(header: string[], rows: Cell[][]): string {
   return [header, header.map(() => '---'), ...rows].map((row) => `| ${row.map(cell).join(' | ')} |`).join('\n')
 }
 
+// Copy, nested cells and oversized history share this projection. Never include action payloads.
+export function* displayLines(node: GenUiElement): Iterable<string> {
+  switch (node.type) {
+    case 'Card':
+      yield* [node.props.title, node.props.description].filter(present)
+      break
+    case 'Alert':
+      yield* [node.props.title, node.props.text].filter(present)
+      break
+    case 'Text':
+      yield node.props.text
+      break
+    case 'Image':
+      yield node.props.alt
+      break
+    case 'Tab':
+    case 'Badge':
+      yield node.props.label
+      break
+    case 'Metric': {
+      const { label, value, delta, trend } = node.props
+      const arrow = trend === 'up' ? '▲ ' : trend === 'down' ? '▼ ' : ''
+      yield `${label}: ${value}${delta ? ` (${arrow}${delta})` : ''}`
+      break
+    }
+    case 'Progress': {
+      const percent = `${Math.round(node.props.value)}%`
+      yield node.props.label ? `${node.props.label}: ${percent}` : percent
+      break
+    }
+    case 'List':
+      yield* node.props.items ?? []
+      break
+    case 'Table': {
+      const { columns, rows } = node.props
+      yield columns.map(({ label }) => label).join(' | ')
+      for (const row of rows ?? []) {
+        yield columns.map(({ key }) => (Object.hasOwn(row, key) ? row[key] : null)).join(' | ')
+      }
+      break
+    }
+    case 'Chart': {
+      const { title, categories, series } = node.props
+      if (title) yield title
+      yield series.map(({ name }) => name).join(' | ')
+      for (const [i, category] of categories.entries()) {
+        yield [category, ...series.map(({ values }) => values[i])].join(' | ')
+      }
+      break
+    }
+  }
+}
+
+function plainText(document: GenUiDocument, id: string): string {
+  const lines: string[] = []
+  const visit = (key: string) => {
+    if (!Object.hasOwn(document.nodes, key)) return
+    const node = document.nodes[key]
+    for (const line of displayLines(node)) if (line) lines.push(line)
+    node.children.forEach(visit)
+  }
+  visit(id)
+  return lines.join('\n')
+}
+
+/** Readable text in document order, without Markdown formatting or interactive controls. */
+export function genUiToPlainText(document: GenUiDocument): string {
+  return plainText(document, document.root)
+}
+
 function own(node: GenUiNode): string[] {
   switch (node.type) {
     case 'Card':
@@ -37,14 +108,6 @@ function own(node: GenUiNode): string[] {
       const { source, alt } = node.props
       return [source?.kind === 'url' ? `![${altText(alt)}](${linkTarget(source.url)})` : alt]
     }
-    case 'Metric':
-      return [`${node.props.label}: ${node.props.value}${node.props.delta ? ` (${node.props.delta})` : ''}`]
-    case 'Badge':
-      return [node.props.label]
-    case 'Progress': {
-      const percent = `${Math.round(node.props.value)}%`
-      return [node.props.label ? `${node.props.label}: ${percent}` : percent]
-    }
     case 'Alert':
       return [
         [node.props.title && bold(node.props.title), node.props.text].filter(present).join('\n\n').replace(/^/gm, '> ')
@@ -55,8 +118,7 @@ function own(node: GenUiNode): string[] {
       return [title && bold(title), table(['', ...series.map(({ name }) => name)], rows)].filter(present)
     }
     default:
-      // Layout adds no text of its own; fields, Buttons, Icons and Dividers mean nothing without the UI.
-      return []
+      return [...displayLines(node)]
   }
 }
 
@@ -71,7 +133,7 @@ export function genUiToMarkdown(document: GenUiDocument): string {
         ? rows.map((row) => columns.map(({ key }) => (Object.hasOwn(row, key) ? (row[key] ?? null) : null)))
         : node.children.map((child) => {
             const row = document.nodes[child]
-            return columns.map((_, index) => (row.children[index] ? visit(row.children[index]) : ''))
+            return columns.map((_, index) => (row.children[index] ? plainText(document, row.children[index]) : ''))
           })
       return table(
         columns.map((column) => column.label),
@@ -80,7 +142,12 @@ export function genUiToMarkdown(document: GenUiDocument): string {
     }
     if (node.type === 'List') {
       const items = node.props.items ?? node.children.map(visit).filter(present)
-      return items.map((item, index) => `${node.props.ordered ? `${index + 1}.` : '-'} ${item}`).join('\n')
+      return items
+        .map((item, index) => {
+          const marker = node.props.ordered ? `${index + 1}. ` : '- '
+          return marker + item.replace(/\n(?=.)/g, '\n' + ' '.repeat(marker.length))
+        })
+        .join('\n')
     }
     return [...own(node), ...node.children.map(visit)].filter(present).join('\n\n')
   }

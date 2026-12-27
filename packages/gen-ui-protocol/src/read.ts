@@ -73,14 +73,24 @@ function isComponentName(type: string): type is GenUiComponentName {
 /** Reads one stored element. Returns undefined for input that has no ID or type yet, as while it streams. */
 export function readElement(raw: unknown): ReadElement | undefined {
   if (!isRecord(raw) || typeof raw.id !== 'string' || !raw.id || typeof raw.type !== 'string') return undefined
+  // An empty id never resolves, so a malformed cell keeps its slot without matching a real element.
   const children = Array.isArray(raw.children)
-    ? raw.children.filter((child): child is string => typeof child === 'string')
+    ? raw.children.flatMap((child) => (typeof child === 'string' ? [child] : raw.type === 'TableRow' ? [''] : []))
     : []
   if (!isComponentName(raw.type)) return { id: raw.id, children }
   const props = readValue(genUiCatalog[raw.type].props, raw.props ?? {})
   if (!props.ok) return { id: raw.id, children }
   const ownChildren = genUiCatalog[raw.type].container ? children : []
   const element = { id: raw.id, type: raw.type, props: props.value, children: ownChildren } as GenUiElement
+  // Rich cells are positional. Dropping a malformed column would label its value with the next header.
+  if (
+    element.type === 'Table' &&
+    !element.props.rows &&
+    isRecord(raw.props) &&
+    Array.isArray(raw.props.columns) &&
+    raw.props.columns.length !== element.props.columns.length
+  )
+    return { id: raw.id, children }
   // A malformed host action must never fall back to sending a message.
   if (
     element.type === 'Button' &&

@@ -12,7 +12,7 @@ const field = {
 }
 
 /** Icon names describe meaning rather than a glyph, so each reader may draw them with its own icon set. */
-export const GEN_UI_ICON_NAMES = [
+const baseIconNames = [
   'success',
   'warning',
   'error',
@@ -73,6 +73,8 @@ export const GEN_UI_ICON_NAMES = [
   'trophy',
   'target'
 ] as const
+const iconSymbols = ['dot', 'pull-request', 'create-pull-request'] as const
+export const GEN_UI_ICON_NAMES = [...baseIconNames, ...iconSymbols] as const
 export type GenUiIconName = (typeof GEN_UI_ICON_NAMES)[number]
 
 export type GenUiGroup = 'layout' | 'display' | 'input'
@@ -147,7 +149,11 @@ export const genUiCatalog = {
     container: false,
     description: 'A run of text.',
     props: z.strictObject({
-      variant: z.enum(['title', 'heading', 'body', 'caption', 'code']).default('body'),
+      variant: z.enum(['title', 'heading', 'body', 'caption', 'code', 'label']).default('body'),
+      truncate: z
+        .boolean()
+        .optional()
+        .describe('Use a single line and ellipsis in the space left by adjacent controls.'),
       tone: textTone.default('default'),
       weight: z.enum(['regular', 'medium', 'semibold', 'bold']).optional(),
       align: z.enum(['start', 'center', 'end']).optional(),
@@ -161,7 +167,8 @@ export const genUiCatalog = {
       'A decorative symbol named by its meaning. Screen readers skip it, so say in text anything it means. ' +
       'To show one beside text, put both in a horizontal Stack with align center.',
     props: z.strictObject({
-      name: z.enum(GEN_UI_ICON_NAMES),
+      name: z.enum(baseIconNames),
+      symbol: z.enum(iconSymbols).optional().describe('More specific symbol. Older readers display name instead.'),
       size: z.enum(['sm', 'md', 'lg']).default('md'),
       tone: textTone.default('default')
     })
@@ -266,9 +273,18 @@ export const genUiCatalog = {
   List: {
     group: 'display',
     container: true,
-    description: 'Bulleted or numbered list. Give either string items or one child per item.',
+    description:
+      'Give either string items or one child per item. Use plain for compact rows and preview to expand long lists locally.',
     props: z.strictObject({
       ordered: z.boolean().optional(),
+      plain: z.boolean().optional(),
+      preview: z
+        .strictObject({
+          count: z.int().positive(),
+          more: z.string().min(1),
+          less: z.string().min(1)
+        })
+        .optional(),
       items: z.array(z.string()).min(1).optional()
     })
   },
@@ -335,23 +351,28 @@ export const genUiCatalog = {
   },
   Button: {
     group: 'input',
-    container: false,
+    container: true,
     description:
       "Clicking sends `message` as a chat message from the user, with each {name} replaced by that field's value. " +
       'The click may come several turns later, so the message must make sense on its own: name what is chosen ' +
       "or asked instead of writing just 'this one' or 'confirm'. Disabled until every required field the " +
-      'message references is filled.',
+      'message references is filled. Optional inline Text, Icon and Badge children replace the visible label. Keep the full accessible name in label.',
     props: z.strictObject({
       label: z.string(),
       message: z.string().min(1).optional(),
       actionRef: z.string().min(1).optional().describe('Plugin-only host binding. In chat always use message instead.'),
-      variant: z.enum(['primary', 'secondary', 'outline']).default('primary')
+      variant: z.enum(['primary', 'secondary', 'outline', 'ghost']).default('primary'),
+      size: z.enum(['sm', 'md']).optional(),
+      width: width.optional(),
+      align: z.enum(['start', 'center']).optional()
     })
   }
 } as const satisfies Record<string, GenUiComponentDefinition>
 
 export type GenUiCatalog = typeof genUiCatalog
 export type GenUiComponentName = keyof GenUiCatalog
+
+export const buttonContent: ReadonlySet<GenUiComponentName> = new Set(['Text', 'Icon', 'Badge'])
 
 export const GEN_UI_FIELD_TYPES = ['Input', 'Select', 'RadioGroup', 'CheckboxGroup'] as const
 export type GenUiFieldType = (typeof GEN_UI_FIELD_TYPES)[number]

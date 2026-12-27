@@ -1,4 +1,4 @@
-import { GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
+import { buttonContent, GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
 import { genUiPlaceholders } from './form'
 import { genUiImageSource } from './image'
 import { type GenUiInput, type GenUiInputElement, MAX_DEPTH } from './schema'
@@ -12,7 +12,9 @@ function isField(element: GenUiInputElement): element is Extract<GenUiInputEleme
 const compositionErrors = {
   row: 'A TableRow must belong to a Table and have exactly one child per column.',
   table: 'A Table accepts only TableRow children and needs distinct column keys.',
-  filter: 'A filter needs a Select or RadioGroup field and a matching column key.',
+  filter: 'A filter needs a Select or RadioGroup outside the filtered table and a matching column key.',
+  buttonContent: 'A Button accepts only inline Text, Icon and Badge children.',
+  chatButton: 'Use a message on each chat Button. Only plugin hosts can bind an actionRef.',
   data: 'Supply a scalar of the declared sort or filter type for each referenced column, or null.',
   depth: `Nest elements at most ${MAX_DEPTH} levels deep.`
 }
@@ -35,7 +37,10 @@ export type GenUiIssue =
   | { code: 'image_file_path_unsupported'; id: string }
 
 /** Structural problems the input schema cannot express, in model feedback order. */
-export function collectGenUiIssues({ elements }: GenUiInput, options?: { localImages?: boolean }): GenUiIssue[] {
+export function collectGenUiIssues(
+  { elements }: GenUiInput,
+  options?: { localImages?: boolean; actionRefs?: boolean }
+): GenUiIssue[] {
   const issues: GenUiIssue[] = []
   const byId = new Map<string, GenUiInputElement>()
   for (const element of elements) {
@@ -54,6 +59,8 @@ export function collectGenUiIssues({ elements }: GenUiInput, options?: { localIm
       }
       if (parents.has(child)) issues.push({ code: 'duplicate_child', childId: child })
       else parents.set(child, element.id)
+      if (element.type === 'Button' && !buttonContent.has(childType))
+        issues.push({ code: 'invalid_composition', id: element.id, reason: 'buttonContent' })
       if (element.type === 'Tabs' && childType !== 'Tab')
         issues.push({ code: 'tabs_invalid_child', id: element.id, childId: child })
     }
@@ -96,6 +103,9 @@ export function collectGenUiIssues({ elements }: GenUiInput, options?: { localIm
     }
     if (element.type === 'Tab' && parent?.type !== 'Tabs') {
       issues.push({ code: 'tab_outside_tabs', id: element.id })
+    }
+    if (element.type === 'Button' && options?.actionRefs === false && element.props.actionRef !== undefined) {
+      issues.push({ code: 'invalid_composition', id: element.id, reason: 'chatButton' })
     }
     if (element.type === 'Button' && element.props.message) {
       for (const name of genUiPlaceholders(element.props.message)) {
@@ -146,6 +156,10 @@ export function collectGenUiIssues({ elements }: GenUiInput, options?: { localIm
     let id = parents.get(element.id)
     while (id !== undefined && id !== element.id && !ancestors.has(id)) {
       ancestors.add(id)
+      const ancestor = byId.get(id)
+      if (ancestor?.type === 'Table' && isField(element) && ancestor.props.filter?.field === element.props.name) {
+        issues.push({ code: 'invalid_composition', id, reason: 'filter' })
+      }
       if (ancestors.size >= MAX_DEPTH) {
         issues.push({ code: 'invalid_composition', id: element.id, reason: 'depth' })
         break

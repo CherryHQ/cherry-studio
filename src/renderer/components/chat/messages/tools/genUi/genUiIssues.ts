@@ -23,7 +23,7 @@ export function resolveGenUiStructuralIssues(view: ToolCallView): GenUiIssue[] |
   const parsed = genUiInputSchema.safeParse(stripToolIntent(view.input))
   if (!parsed.success) return null
   const localImages = view.identity.mcp !== undefined || view.identity.wireName !== GEN_UI_TOOL_NAME
-  const issues = collectGenUiIssues(parsed.data, { localImages })
+  const issues = collectGenUiIssues(parsed.data, { localImages, actionRefs: false })
   return issues.length ? issues : null
 }
 

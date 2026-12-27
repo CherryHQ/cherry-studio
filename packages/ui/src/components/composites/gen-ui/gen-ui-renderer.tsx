@@ -54,11 +54,12 @@ function reconcile(previous: ViewState, document: GenUiDocument): ViewState {
       continue
     next.set(name, value)
   }
-  const tabs = new Map(
-    [...selected].filter(
-      ([id, tab]) => document.nodes[id]?.type === 'Tabs' && document.nodes[id].children.includes(tab)
-    )
-  )
+  const tabs = new Map<string, string>()
+  for (const node of Object.values(document.nodes)) {
+    if (node.type !== 'Tabs' || !node.children.length) continue
+    const tab = selected.get(node.id)
+    tabs.set(node.id, tab && node.children.includes(tab) ? tab : node.children[0])
+  }
   const order = new Map(
     [...sorts].filter(([id, sort]) => {
       const table = document.nodes[id]

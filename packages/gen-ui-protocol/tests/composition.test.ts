@@ -3,7 +3,96 @@ import { describe, expect, it } from 'vitest'
 import tasks from '../fixtures/tasks.json'
 import { collectGenUiIssues, genUiInputSchema, genUiTableOrder, genUiToMarkdown, readGenUi } from '../src'
 
+it('rejects nested controls on write and cannot relabel an interactive child as an outer action on replay', () => {
+  const input = genUiInputSchema.parse({
+    elements: [
+      { id: 'outer', type: 'Button', props: { label: 'Outer', actionRef: 'run' }, children: ['inner'] },
+      { id: 'inner', type: 'Button', props: { label: 'Inner', message: 'Send a reply' } }
+    ]
+  })
+  expect(collectGenUiIssues(input)).toContainEqual({
+    code: 'invalid_composition',
+    id: 'outer',
+    reason: 'buttonContent'
+  })
+  const document = readGenUi(input)!
+  expect(document.nodes.outer.children).toEqual([])
+  expect(document.nodes.inner).toBeUndefined()
+})
+
 describe('composed collections', () => {
+  it('keeps the readable cells of a known row when an unknown row unwraps', () => {
+    const input = {
+      elements: tasks.elements.map((item) => (item.id === 'test' ? { ...item, type: 'FutureRow' } : item))
+    }
+    const doc = readGenUi(input)!
+    expect(genUiToMarkdown(doc)).toMatch(/Build[\s\S]*Failed[\s\S]*Test[\s\S]*Passed/)
+    expect(doc.nodes.build?.type !== 'TableRow' || doc.nodes.tasks?.children.includes('build')).toBe(true)
+  })
+
+  it('does not shift a rich cell under a different header when a column is unreadable', () => {
+    const input = {
+      elements: [
+        { id: 't', type: 'Table', props: { columns: [null, { key: 'status', label: 'Status' }] }, children: ['r'] },
+        { id: 'r', type: 'TableRow', props: {}, children: ['a', 'b'] },
+        { id: 'a', type: 'Text', props: { text: 'Build' } },
+        { id: 'b', type: 'Badge', props: { label: 'Failed' } }
+      ]
+    }
+    const output = genUiToMarkdown(readGenUi(input)!)
+    expect(output).toMatch(/Build[\s\S]*Failed/)
+    expect(output).not.toContain('| Status |\n| --- |\n| Build |')
+  })
+
+  it('does not shift a status into the first column when a saved cell reference is malformed', () => {
+    const elements = tasks.elements.map((item) =>
+      item.id === 'build' ? { ...item, children: [null, 'buildState', 'buildTime', 'buildAction'] } : item
+    )
+    expect(genUiToMarkdown(readGenUi({ elements })!)).toContain('|  | Failed | 12 |')
+  })
+
+  it('rejects a filter that can hide its own control', () => {
+    const input = genUiInputSchema.parse({
+      elements: [
+        {
+          id: 't',
+          type: 'Table',
+          props: { columns: [{ key: 'state', label: 'State' }], filter: { key: 'state', field: 'f', all: 'All' } },
+          children: ['r']
+        },
+        { id: 'r', type: 'TableRow', props: { data: { state: 'Failed' } }, children: ['wrap'] },
+        { id: 'wrap', type: 'Stack', props: {}, children: ['f'] },
+        {
+          id: 'f',
+          type: 'RadioGroup',
+          props: { name: 'f', label: 'Status', options: ['All', 'Passed'], defaultValue: 'All' }
+        }
+      ]
+    })
+    expect(collectGenUiIssues(input)).toContainEqual({ code: 'invalid_composition', id: 't', reason: 'filter' })
+  })
+
+  it('escapes nested table content only once at the enclosing Markdown boundary', () => {
+    const nested = Array.from({ length: 16 }, (_, i) => [
+      { id: 't' + i, type: 'Table', props: { columns: [{ key: 'c', label: 'Column' }] }, children: ['r' + i] },
+      { id: 'r' + i, type: 'TableRow', props: {}, children: ['t' + (i + 1)] }
+    ]).flat()
+    const input = { elements: [...nested, { id: 't16', type: 'Text', props: { text: 'a\\b|c' } }] }
+    const markdown = genUiToMarkdown(readGenUi(input)!)
+    expect(markdown.length).toBeLessThan(256)
+    expect(markdown).toContain('a\\\\b\\|c')
+  })
+
+  it('indents all paragraphs of one ordered list item under its marker', () => {
+    const elements = [
+      { id: 'list', type: 'List', props: { ordered: true }, children: ['item'] },
+      { id: 'item', type: 'Stack', props: {}, children: ['a', 'b'] },
+      { id: 'a', type: 'Text', props: { text: 'A' } },
+      { id: 'b', type: 'Text', props: { text: 'B' } }
+    ]
+    expect(genUiToMarkdown(readGenUi({ elements })!)).toBe('1. A\n\n   B')
+  })
+
   it('preserves column order, missing cells and rich list items when replaying an older snapshot', () => {
     const input = {
       elements: tasks.elements.map((item) => (item.id === 'buildState' ? { ...item, type: 'FutureStatus' } : item))
@@ -74,4 +163,29 @@ it('degrades an excessively deep history to plain content without its actions', 
   const doc = readGenUi(input)!
   expect(genUiToMarkdown(doc)).toBe('Old value')
   expect(doc.nodes.go).toBeUndefined()
+})
+
+it('preserves legacy list, table and metric readings past the depth limit without enabling effects', () => {
+  const stacks = Array.from({ length: 48 }, (_, index) => ({
+    id: String(index),
+    type: 'Stack',
+    props: {},
+    children: [String(index + 1)]
+  }))
+  const doc = readGenUi({
+    elements: [
+      ...stacks,
+      { id: '48', type: 'List', props: { items: ['Widget'] } },
+      {
+        id: 't',
+        type: 'Table',
+        props: { columns: [{ key: 'status', label: 'Result' }], rows: [{ status: 'Passed' }] }
+      },
+      { id: 'm', type: 'Metric', props: { label: 'Time', value: '12s' } },
+      { id: 'go', type: 'Button', props: { label: 'Send', message: 'Proceed' } }
+    ]
+  })
+  expect(doc).toBeDefined()
+  expect(genUiToMarkdown(doc!)).toMatch(/Widget[\s\S]*Result[\s\S]*Passed[\s\S]*Time: 12s/)
+  expect(doc!.nodes.go).toBeUndefined()
 })
