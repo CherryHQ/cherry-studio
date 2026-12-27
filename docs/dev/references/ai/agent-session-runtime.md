@@ -523,6 +523,9 @@ A canonical command name takes precedence over an alias that shares its spelling
 The Agent composer sends recognized slash commands through `ai.agent.session.run_slash_command`
 before ordinary conversation admission. The draft retains the command's identity when its
 catalog entry disappears. Main revalidates the current branch and catalog before accepting it.
+A recognized `/compact` that disappears from the live catalog returns an unavailable
+notice and keeps the draft. Manual compaction request and rejection logs identify the
+session and rejection category without copying command arguments.
 For slash-shaped text missing from the Composer cache, Main checks the current catalog.
 The Composer sends it as chat when Main reports that the invocation is unrecognized or
 that the active runtime's catalog marks the entry for ordinary message admission.
