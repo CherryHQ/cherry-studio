@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   ensureTraceIdTx: vi.fn(),
   getAgent: vi.fn(),
+  getProvider: vi.fn(() => ({ isEnabled: true })),
+  getModel: vi.fn(() => ({ isEnabled: true })),
   captureHead: vi.fn(),
   branchTip: vi.fn(),
   saveMessage: vi.fn(),
@@ -69,8 +71,9 @@ vi.mock('@main/services/TopicNamingService', () => ({
 }))
 
 vi.mock('@data/services/ModelService', () => ({
-  modelService: { getNamesByUniqueIdsTx: () => mocks.getModelNames() }
+  modelService: { getNamesByUniqueIdsTx: () => mocks.getModelNames(), getByKey: mocks.getModel }
 }))
+vi.mock('@data/services/ProviderService', () => ({ providerService: { getByProviderId: mocks.getProvider } }))
 
 vi.mock('@application', () => ({
   application: { get: mocks.applicationGet, isReady: () => true }
@@ -493,6 +496,25 @@ describe('AgentChatContextProvider', () => {
       expect.objectContaining({ role: 'user' }),
       expect.objectContaining({ reasoningEffort: 'low', serviceTier: 'fast' })
     )
+  })
+
+  it.each([false, true])('rejects disabled Pi selections before reserving a turn (headless: %s)', async (headless) => {
+    runtimeDriverRegistry.register({
+      type: 'pi-durable',
+      connect: vi.fn(),
+      validateSession: mocks.runtimeValidateSession
+    })
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), type: 'pi-durable', model: 'ollama::gemma3:27b' })
+    mocks.getSession.mockReturnValue({ ...mocks.getSession(), model: 'anthropic::claude-opus' })
+    mocks.getProvider.mockReturnValueOnce({ isEnabled: headless })
+    if (headless) mocks.getModel.mockReturnValueOnce({ isEnabled: false })
+
+    await expect(provider.prepareDispatch(makeSubscriber(), openReq({ headless }))).rejects.toMatchObject({
+      reason: headless ? 'AGENT_MODEL_DISABLED' : 'AGENT_PROVIDER_DISABLED'
+    })
+    expect(mocks.getProvider).toHaveBeenCalledWith(headless ? 'ollama' : 'anthropic')
+    if (headless) expect(mocks.getModel).toHaveBeenCalledWith('ollama', 'gemma3:27b')
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
   })
 
   it('prefers a per-session model override for interactive turns', async () => {
