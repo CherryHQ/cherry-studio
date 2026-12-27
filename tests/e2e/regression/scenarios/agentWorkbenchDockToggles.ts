@@ -53,9 +53,10 @@ interface TrailingGeometry {
 }
 
 function readTrailingGeometry(host: HTMLElement): TrailingGeometry {
+  // Evaluated in the page: module constants are not visible there, so keep the test ids inline.
   const buttons = Array.from(host.querySelectorAll('button'))
-  const bottom = buttons.find((node) => node.getAttribute('data-testid') === BOTTOM_TOGGLE)
-  const right = buttons.find((node) => node.getAttribute('data-testid') === RIGHT_TOGGLE)
+  const bottom = buttons.find((node) => node.getAttribute('data-testid') === 'agent-workbench-bottom-toggle')
+  const right = buttons.find((node) => node.getAttribute('data-testid') === 'agent-workbench-toggle')
   if (!bottom || !right) return { bottomLeftOfRight: false, othersEndBeforeBottom: false }
   const bottomRect = bottom.getBoundingClientRect()
   const rightRect = right.getBoundingClientRect()
