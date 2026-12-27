@@ -111,6 +111,17 @@ const klingManualApprovalTools = [
   'voice_delete'
 ] as const
 
+// Require confirmation before HypePaper spends AI credits or saves something in the account.
+const hypepaperManualApprovalTools = [
+  'expert_ask',
+  'api_get_llm',
+  'library_synthesize_papers',
+  'library_compare_methods',
+  'sota_alarm_watch',
+  'sota_alarm_unwatch',
+  'sota_alarm_ack'
+] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -287,6 +298,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(klingManualApprovalTools),
     isActive: false,
     provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.hypepaper,
+    reference: 'https://hypepaper.app/?utm_source=cherry-studio',
+    type: 'streamableHttp',
+    baseUrl: 'https://api.hypepaper.app/api/v1/mcp/oauth',
+    toolSettings: requireApproval(hypepaperManualApprovalTools),
+    isActive: false,
+    provider: 'HypePaper',
     installSource: 'builtin',
     isTrusted: true
   }
