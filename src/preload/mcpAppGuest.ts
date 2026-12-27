@@ -1,16 +1,8 @@
-import { ipcRenderer, webFrame } from 'electron'
+import { ipcRenderer } from 'electron'
 
 import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
 
-/**
- * In a dark host, Chromium paints an opaque white canvas behind a framed page that declares no color scheme.
- * Only an app that marks itself dark gets a dark canvas: any other may rely on the default dark text.
- * An app's own declaration, in CSS or in a meta tag, wins.
- */
-const darkCanvasSelector = ['[data-color-mode="dark"]', '[data-theme="dark"]', '.dark']
-  .flatMap((mark) => [`:root${mark}`, `:root:has(body${mark})`])
-  .map((selector) => `${selector}:not(:has(meta[name="color-scheme" i]))`)
-  .join(',')
+import { installDarkCanvas } from './mcpAppCanvas'
 
 if (process.isMainFrame) {
   const frame = () => document.querySelector('iframe')?.contentWindow
@@ -29,8 +21,5 @@ if (process.isMainFrame) {
     frame()?.postMessage(message, '*')
   })
 } else {
-  // A user style sheet leaves the app's HTML and document.styleSheets as the app wrote them.
-  webFrame.insertCSS(`@media (prefers-color-scheme: dark) { ${darkCanvasSelector} { color-scheme: dark } }`, {
-    cssOrigin: 'user'
-  })
+  installDarkCanvas()
 }
