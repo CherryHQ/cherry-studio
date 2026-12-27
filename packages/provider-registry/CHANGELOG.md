@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.7
+
+### Patch Changes
+
+- [#30443](https://github.com/CherryHQ/cherry-studio/pull/30443) [`f6894dc`](https://github.com/CherryHQ/cherry-studio/commit/f6894dc7417d2e6e1f6ad6fbdbb366ed450ff27d) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native Gemini search and URL context for Gemini 4 Carbon and Helium, including alongside function tools, and resolve the AI Studio `gemini-4-helium` alias to `gemini-helium`.
+
 ## 0.13.6
 
 ### Patch Changes
