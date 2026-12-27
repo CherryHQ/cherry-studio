@@ -1588,6 +1588,11 @@ identity once its original context is detached. Historical messages remain avail
 for display. Reference history creates no historical checkpoints and does not depend
 on import provenance.
 
+When Pi Durable reports a missing entry ID during open, the thread's availability
+is still unknown. Desktop keeps the existing binding and suggests reopening the
+conversation or starting a new one. A confirmed missing thread still follows the
+replacement flow above.
+
 ## DeepSeek Agent history import
 
 `AgentImportService` publishes normalized `ConversationImporter` results into new sessions

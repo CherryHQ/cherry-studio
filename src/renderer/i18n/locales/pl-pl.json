@@ -2155,6 +2155,7 @@
   "error.diagnostics.result": "Wynik diagnozy",
   "error.diagnostics.result_summary": "<fixed>Naprawiono: {{fixed}}; </fixed><attention>wymaga uwagi: {{attention}}</attention>.",
   "error.durable_database_failed": "Nie udało się zainicjować lub odczytać lokalnej bazy danych sesji roboczej. Być może brakuje tabeli lub jest ona uszkodzona. Spróbuj ponownie lub sprawdź ścieżkę do bazy danych i błąd SQLite w szczegółach błędu.",
+  "error.durable_missing_entry_id": "W zapisanej rozmowie brakuje identyfikatora wpisu. Spróbuj otworzyć ją ponownie. Jeśli błąd nadal występuje, kontynuuj w nowej rozmowie.",
   "error.durable_sqlite_failed": "Nie udało się zainicjować lub odczytać lokalnej bazy danych sesji roboczej. Spróbuj ponownie lub sprawdź ścieżkę do bazy danych i błąd SQLite w szczegółach błędu.",
   "error.durable_storage_failed": "Nie można uzyskać dostępu do lokalnych danych agenta. Sprawdź wolne miejsce na dysku i uprawnienia do folderu, a następnie spróbuj ponownie. Ścieżkę znajdziesz w szczegółach błędu.",
   "error.errors": "Błędy",

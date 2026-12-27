@@ -28,7 +28,11 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
+import {
+  durableThreadOpenError,
+  openDurableStorage,
+  prepareDurableRoot
+} from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -296,7 +300,7 @@ export class DurableBackend {
           })
       if (opened.status === 'rejected' && opened.error.code === 'not-found')
         return closeFailedOpen().then(() => unavailableNativeContext(context, opened.error.message))
-      if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+      if (opened.status !== 'confirmed') throw durableThreadOpenError(opened.error)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
       return { owner, pending, root: host, recovery }

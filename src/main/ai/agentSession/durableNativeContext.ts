@@ -7,11 +7,19 @@ import type { Context } from '@earendil-works/chord/context'
 import type { Storage, Tx, ConversationId } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
-import type { LookupInput } from '@cherrystudio/agent-runtime'
+import type { LookupInput, RuntimeError } from '@cherrystudio/agent-runtime'
 import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
 import { unavailableNativeContext } from '@main/ai/runtime/types'
+import { createLocalError } from '@shared/utils/localError'
+
+// An invalid entry reference is not evidence that the entire thread is gone.
+// Keep the binding and let the user retry without exposing arbitrary native error text.
+export function durableThreadOpenError(failure: RuntimeError): Error {
+  if (failure.code !== 'missing-entry-id') return new Error(failure.message)
+  return Object.assign(createLocalError(failure.message), { i18nKey: 'durable_missing_entry_id' })
+}
 
 const PRODUCT_CONTEXT_KIND = 'cherry.product-context'
 const DURABLE_STORAGE_ERROR_I18N_KEY = 'durable_storage_failed'

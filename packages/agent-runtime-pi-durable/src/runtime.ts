@@ -6,6 +6,7 @@ import type { ImageContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
+  StorageRequestError,
   defineDoc,
   CompactionEntry,
   InboxDoc,
@@ -335,6 +336,10 @@ const error = (operation: string, code: string, message?: string): RuntimeError 
   code,
   message: message || `Pi Durable ${operation}: ${code}`
 })
+const openError = (cause: unknown) =>
+  cause instanceof StorageRequestError && cause.message === 'Storage.entry() requires an entry ID'
+    ? error('open', 'missing-entry-id')
+    : error('open', 'native-error')
 const rejected = (operation: string, code: string) => ({ status: 'rejected' as const, error: error(operation, code) })
 const nativeId = (id: string): number | undefined =>
   /^(0|[1-9]\d*)$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : undefined
@@ -892,7 +897,7 @@ export async function createPiDurableRuntime(
         if (live.get(conversation.id)?.projection === projection) live.delete(conversation.id)
         projection.close('source-lost')
         report(cause)
-        return { status: 'unknown', error: error('open', 'native-error') }
+        return { status: 'unknown', error: openError(cause) }
       }
     })()
     entries.set(conversation.id, loading)
@@ -1452,7 +1457,7 @@ export async function createPiDurableRuntime(
             return closing ? rejected('open', 'closed') : result
           } catch (cause) {
             report(cause)
-            return { status: 'unknown' as const, error: error('open', 'native-error') }
+            return { status: 'unknown' as const, error: openError(cause) }
           }
         })()
       )

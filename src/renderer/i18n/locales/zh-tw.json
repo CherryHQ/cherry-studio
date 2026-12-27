@@ -2117,6 +2117,7 @@
   "error.diagnostics.result": "診斷結果",
   "error.diagnostics.result_summary": "<fixed>已修復：{{fixed}}；</fixed><attention>需要注意：{{attention}}</attention>。",
   "error.durable_database_failed": "無法初始化或讀取本機工作階段資料庫，可能有資料表遺失或損毀。請重試，或在錯誤詳細資料中查看資料庫路徑和 SQLite 錯誤。",
+  "error.durable_missing_entry_id": "已儲存的對話缺少記錄 ID。請嘗試重新開啟對話。如果仍然出錯，請建立新對話繼續。",
   "error.durable_sqlite_failed": "無法初始化或讀取本機工作階段資料庫。請重試，或在錯誤詳細資料中查看資料庫路徑和 SQLite 錯誤。",
   "error.durable_storage_failed": "無法存取本機代理程式資料。請檢查磁碟空間和資料夾權限，然後重試。路徑請見錯誤詳細資料。",
   "error.errors": "錯誤",
