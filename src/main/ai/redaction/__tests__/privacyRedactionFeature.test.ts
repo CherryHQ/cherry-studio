@@ -169,6 +169,82 @@ describe('privacyRedactionFeature', () => {
     expect(mockAuditEnqueue.mock.calls.at(-1)?.[0].hits[0].original).toBe('alice@example.test')
   })
 
+  it('keeps layer and category counts separate for a repeated value and attributes each restoration once', async () => {
+    const email = 'alice@example.test'
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({
+        doStream: { stream: makeStream([{ type: 'text-delta', id: 'one', delta: '[CS_PASSWORD_1]' }]) }
+      }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream({
+      prompt: [...message(`${email} PASSWORD="${email}"`).prompt, ...message(`PASSWORD="${email}"`).prompt]
+    })
+    expect(await collect(stream)).toEqual([{ type: 'text-delta', id: 'one', delta: email }])
+    expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({
+      restoredCount: 1,
+      hits: [
+        { layer: 'rule', category: 'email', occurrences: 1, restoredOccurrences: 0 },
+        { layer: 'secret', category: 'password', occurrences: 2, restoredOccurrences: 1 }
+      ]
+    })
+    expect(mockBroadcastLive.mock.calls[0][0]).toMatchObject({
+      redactedCount: 3,
+      distinctValueCount: 1,
+      secretHits: 2,
+      ruleHits: 1,
+      restoredCount: 1
+    })
+  })
+
+  it('masks decoded credentials in nested tool inputs and error results while respecting literals and exemptions', async () => {
+    const password = 'two "words"\nthird'
+    const allowed = 'public example'
+    const input = { rows: [{ password, clientSecret: allowed, note: 'leave me' }], enabled: true }
+    const params: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'lookup', toolName: 'lookup', input }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'lookup',
+              toolName: 'lookup',
+              output: { type: 'error-json', value: { secret: password, password: '[CS_PASSWORD_1]' } }
+            }
+          ]
+        }
+      ]
+    }
+    const settings = { ...enabled, whitelist: [{ id: 'demo', createdAt: 1, value: allowed }] }
+    const provider = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: makeStream([
+          { type: 'tool-call', toolName: 'lookup', toolCallId: 'next', input: '{"password":"[CS_PASSWORD_2]"}' }
+        ])
+      })
+    })
+    const model = wrapLanguageModel({
+      model: provider,
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => settings)
+    })
+    const { stream } = await model.doStream(params)
+    expect(provider.doStreamCalls[0].prompt).toMatchObject([
+      {
+        content: [
+          { input: { rows: [{ password: '[CS_PASSWORD_2]', clientSecret: allowed, note: 'leave me' }], enabled: true } }
+        ]
+      },
+      { content: [{ output: { value: { secret: '[CS_PASSWORD_2]', password: '[CS_PASSWORD_1]' } } }] }
+    ])
+    expect(await collect(stream)).toMatchObject([{ input: JSON.stringify({ password }) }])
+    expect(input.rows[0].password).toBe(password)
+    settings.layers = { ...settings.layers, secrets: false }
+    await collect((await model.doStream(params)).stream)
+    expect(provider.doStreamCalls[1].prompt).toEqual(params.prompt)
+  })
+
   it('continues pulling when multiple deltas contain only a pending placeholder', async () => {
     const parts: LanguageModelV3StreamPart[] = ['[CS_', 'EMAI', 'L_1]'].map((delta) => ({
       type: 'text-delta',
@@ -198,6 +274,30 @@ describe('privacyRedactionFeature', () => {
     expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
   })
 
+  it('delivers a pending tail to an open reader on signal abort and closes it exactly once', async () => {
+    const abort = new AbortController()
+    const cancel = vi.fn()
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        controller.enqueue({ type: 'text-delta', id: 't', delta: 'partial [CS_' })
+      },
+      cancel
+    })
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ doStream: { stream: upstream } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream({ ...message('alice@example.test'), abortSignal: abort.signal })
+    const reader = stream.getReader()
+    expect((await reader.read()).value).toMatchObject({ delta: 'partial ' })
+    const tail = reader.read()
+    abort.abort('stopped')
+    expect((await tail).value).toEqual({ type: 'text-delta', id: 't', delta: '[CS_' })
+    expect((await reader.read()).done).toBe(true)
+    expect(cancel).toHaveBeenCalledWith('stopped')
+    expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+  })
+
   it('flushes pending text before a transport error and audits once', async () => {
     const error = new Error('transport closed')
     let sent = false
@@ -221,15 +321,104 @@ describe('privacyRedactionFeature', () => {
 
   it('forwards cancellation to the provider and completes the audit', async () => {
     const cancel = vi.fn()
-    const upstream = new ReadableStream<LanguageModelV3StreamPart>({ cancel })
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        controller.enqueue({ type: 'text-delta', id: 't', delta: 'partial [CS_' })
+      },
+      cancel
+    })
     const model = wrapLanguageModel({
       model: new MockLanguageModelV3({ doStream: { stream: upstream } }),
       middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
     })
     const { stream } = await model.doStream(message('alice@example.test'))
-    await stream.cancel('user stopped')
+    const reader = stream.getReader()
+    expect((await reader.read()).value).toMatchObject({ delta: 'partial ' })
+    await reader.cancel('user stopped')
     expect(cancel).toHaveBeenCalledWith('user stopped')
     expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('round-trips readable reasoning separately from signed text and encrypted provider metadata', async () => {
+    const signature = { anthropic: { signature: 'signed-data' } }
+    const encrypted = { openaiCompatible: { reasoningEncryptedContent: 'opaque@example.test' } }
+    const token = '[CS_EMAIL_1]'
+    const email = 'alice@example.test'
+    const provider = new MockLanguageModelV3({
+      doGenerate: {
+        content: [
+          { type: 'reasoning', text: token, providerMetadata: signature },
+          { type: 'reasoning', text: token, providerMetadata: encrypted }
+        ],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 1, text: 0, reasoning: 1 }
+        },
+        warnings: []
+      }
+    })
+    const model = wrapLanguageModel({
+      model: provider,
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const result = await model.doGenerate({
+      prompt: [
+        ...message(email).prompt,
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'unchanged@example.test', providerOptions: signature },
+            { type: 'reasoning', text: email, providerOptions: encrypted }
+          ]
+        }
+      ]
+    })
+    expect(provider.doGenerateCalls[0].prompt[1]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'unchanged@example.test', providerOptions: signature },
+        { type: 'reasoning', text: token, providerOptions: encrypted }
+      ]
+    })
+    expect(result.content).toEqual([
+      { type: 'reasoning', text: token, providerMetadata: signature },
+      { type: 'reasoning', text: email, providerMetadata: encrypted }
+    ])
+    expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ restoredCount: 1, hits: [{ occurrences: 2 }] })
+  })
+
+  it('preserves signed reasoning even when the provider signs only after the last text delta', async () => {
+    const google = { google: { thoughtSignature: 'opaque' } }
+    const anthropic = { anthropic: { signature: 'late' } }
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({
+        doStream: {
+          stream: makeStream([
+            { type: 'reasoning-start', id: 'a', providerMetadata: google },
+            { type: 'reasoning-delta', id: 'a', delta: '[CS_EMAIL_1]' },
+            { type: 'reasoning-end', id: 'a' },
+            { type: 'reasoning-start', id: 'b' },
+            { type: 'reasoning-delta', id: 'b', delta: '[CS_EM' },
+            { type: 'reasoning-delta', id: 'b', delta: 'AIL_1]' },
+            { type: 'reasoning-delta', id: 'b', delta: '', providerMetadata: anthropic },
+            { type: 'reasoning-end', id: 'b' },
+            { type: 'reasoning-start', id: 'c' },
+            { type: 'reasoning-delta', id: 'c', delta: '[CS_EMAIL_1]' },
+            { type: 'reasoning-end', id: 'c' }
+          ])
+        }
+      }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const parts = await collect((await model.doStream(message('alice@example.test'))).stream)
+    const reasoning = (id: string) =>
+      parts.flatMap((part) => (part.type === 'reasoning-delta' && part.id === id ? [part.delta] : [])).join('')
+    expect(reasoning('a')).toBe('[CS_EMAIL_1]')
+    expect(reasoning('b')).toBe('[CS_EMAIL_1]')
+    expect(reasoning('c')).toBe('alice@example.test')
+    expect(parts).toContainEqual(expect.objectContaining({ id: 'b', providerMetadata: anthropic }))
+    expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ restoredCount: 1, unrestoredCount: 0 })
   })
 
   it('keeps structured output valid and forwards metadata-only deltas', async () => {
@@ -291,6 +480,12 @@ describe('privacyRedactionFeature', () => {
 
   it.each([
     { origin: {}, sourceType: 'chat', sourceName: 'Travel Agent', sessionId: 'topic' },
+    {
+      origin: { contextOwner: 'caller', source: { type: 'mini-app', id: 'app-1', name: 'Travel Notes', icon: null } },
+      sourceType: 'chat',
+      sourceName: 'Travel Notes',
+      sessionId: 'topic'
+    },
     { origin: { contextOwner: 'caller' }, sourceType: 'gateway', sourceName: 'Unified Gateway', sessionId: 'topic' },
     {
       origin: { contextOwner: 'caller', usageContext: { agentSessionId: 'session' } },

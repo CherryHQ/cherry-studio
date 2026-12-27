@@ -2,13 +2,17 @@ import type {
   LanguageModelV3CallOptions,
   LanguageModelV3Content,
   LanguageModelV3ToolResultOutput,
-  LanguageModelV3StreamPart
+  LanguageModelV3StreamPart,
+  SharedV3ProviderMetadata
 } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
 import { redactionAuditService, type RecordRedactionHitInput } from '@data/services/RedactionAuditService'
 import { loggerService } from '@logger'
+import { hasAnthropicThinkingCredential } from '@main/ai/messages/anthropicThinking'
+import { hasGeminiSignature } from '@main/ai/messages/geminiTextSignature'
+import { secretFieldDetector } from '@main/ai/redaction/detectors/secretDetector'
 import { redactionService } from '@main/ai/redaction/RedactionService'
 import type { RedactionHitSummary } from '@main/ai/redaction/sessionMapper'
 import {
@@ -17,6 +21,7 @@ import {
   StreamRestorer,
   type StreamRestorerStats
 } from '@main/ai/redaction/streamRestorer'
+import type { RedactionDetector } from '@main/ai/redaction/types'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { RedactionRequestSourceType, RedactionSettings } from '@shared/data/types/redaction'
 
@@ -39,6 +44,10 @@ function resolveSourceAttribution(scope: RequestScope): Pick<PrivacyRedactionCon
   const conversation = scope.request.conversation
   if (scope.request.usageContext?.agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
     return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
+  }
+  const source = scope.request.source
+  if (source?.type === 'mini-app') {
+    return { sourceType: 'chat', sourceName: source.name || source.id }
   }
   if (scope.request.contextOwner === 'caller') {
     return { sourceType: 'gateway', sourceName: 'Unified Gateway' }
@@ -63,13 +72,21 @@ function mergeCounts(target: Record<string, number>, delta: Record<string, numbe
   }
 }
 
-type TextVisitor = (text: string) => string
+function hasSignedReasoning(metadata: SharedV3ProviderMetadata | undefined): boolean {
+  return (
+    hasAnthropicThinkingCredential(metadata) ||
+    hasGeminiSignature(metadata) ||
+    typeof metadata?.google?.signature === 'string'
+  )
+}
 
-function mapJson(value: unknown, visit: TextVisitor): unknown {
-  if (typeof value === 'string') return visit(value)
-  if (Array.isArray(value)) return value.map((item) => mapJson(item, visit))
+type TextVisitor = (text: string, field?: string) => string
+
+function mapJson(value: unknown, visit: TextVisitor, field?: string): unknown {
+  if (typeof value === 'string') return visit(value, field)
+  if (Array.isArray(value)) return value.map((item) => mapJson(item, visit, field))
   if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapJson(item, visit)]))
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapJson(item, visit, key)]))
   }
   return value
 }
@@ -106,10 +123,10 @@ function mapReadableText(params: LanguageModelV3CallOptions, visit: TextVisitor)
       return {
         ...message,
         content: message.content.map((part) => {
-          if (part.type === 'text') return { ...part, text: visit(part.text) }
+          if (part.type === 'reasoning' && hasSignedReasoning(part.providerOptions)) return part
+          if (part.type === 'text' || part.type === 'reasoning') return { ...part, text: visit(part.text) }
           if (part.type === 'tool-call') return { ...part, input: mapJson(part.input, visit) }
           if (part.type === 'tool-result') return { ...part, output: mapToolResult(part.output, visit) }
-          // Reasoning and file parts can be signed or opaque provider replay data.
           return part
         })
       }
@@ -141,11 +158,16 @@ interface CallState {
 
 async function maskCall(params: LanguageModelV3CallOptions, sessionId: string, settings: RedactionSettings) {
   const texts: string[] = []
-  mapReadableText(params, (text) => {
+  const fieldDetectors = new Map<number, RedactionDetector>()
+  mapReadableText(params, (text, field) => {
+    const detector = field && secretFieldDetector(field)
+    if (detector) fieldDetectors.set(texts.length, detector)
     texts.push(text)
     return text
   })
-  const { results, degraded, degradedReason } = await redactionService.redactTextsSafe(texts, sessionId, settings)
+  const { results, degraded, degradedReason } = await redactionService.redactTextsSafe(texts, sessionId, settings, {
+    fieldDetectors
+  })
   const hits = new Map<string, RedactionHitSummary>()
   for (const result of results) mergeHitSummary(hits, result.hits)
   let index = 0
@@ -227,8 +249,7 @@ function finalizeAudit(
 
 function createRestoration(ctx: PrivacyRedactionContext, state: CallState, jsonOutput: boolean) {
   // Snapshot only this provider call. A different step can reuse or change the session map concurrently.
-  const originals = new Map(state.hits.map((hit) => [hit.placeholder, hit.original]))
-  const mapper = { resolveOriginal: (token: string) => originals.get(token) }
+  const mapper = new Map(state.hits.map((hit) => [hit.placeholder, hit.original]))
   const restoredByPlaceholder: Record<string, number> = {}
   const toolStats = new Map<string, StreamRestorerStats>()
   let unrestoredCount = 0
@@ -240,6 +261,7 @@ function createRestoration(ctx: PrivacyRedactionContext, state: CallState, jsonO
   }
 
   function restorePart<T extends LanguageModelV3Content | LanguageModelV3StreamPart>(part: T): T {
+    if (part.type === 'reasoning' && hasSignedReasoning(part.providerMetadata)) return part
     if (part.type === 'text' || part.type === 'reasoning') {
       const restored =
         jsonOutput && part.type === 'text'
@@ -249,10 +271,10 @@ function createRestoration(ctx: PrivacyRedactionContext, state: CallState, jsonO
       return restored.restoredCount ? { ...part, text: restored.value } : part
     }
     if (part.type === 'tool-call') {
-      const restored = restoreJsonArguments(part.input, mapper)
+      const { value, ...restored } = restoreJsonArguments(part.input, mapper)
       // Providers may send the same arguments as deltas and as one complete call.
       toolStats.set(part.toolCallId, restored)
-      return restored.restoredCount ? { ...part, input: restored.value } : part
+      return restored.restoredCount ? { ...part, input: value } : part
     }
     return part
   }
@@ -262,6 +284,8 @@ function createRestoration(ctx: PrivacyRedactionContext, state: CallState, jsonO
     finalized = true
     for (const stats of toolStats.values()) count(stats)
     finalizeAudit(ctx, state.hits, restoredByPlaceholder, unrestoredCount, state.degraded, state.degradedReason)
+    mapper.clear()
+    state.hits = []
   }
 
   return { mapper, count, toolStats, restorePart, finish, jsonOutput }
@@ -277,6 +301,20 @@ function restoreStream(
   const reader = stream.getReader()
   const pending = new Map<string, { type: DeltaType; id: string; restorer: StreamRestorer }>()
   let cancelled = false
+  let downstream: ReadableStreamDefaultController<LanguageModelV3StreamPart>
+
+  function getRestorer(type: DeltaType, id: string) {
+    const key = `${type}:${id}`
+    const existing = pending.get(key)
+    if (existing) return existing.restorer
+    const escape =
+      type === 'tool-input-delta' || (call.jsonOutput && type === 'text-delta')
+        ? (value: string) => JSON.stringify(value).slice(1, -1)
+        : undefined
+    const restorer = new StreamRestorer(call.mapper, escape)
+    pending.set(key, { type, id, restorer })
+    return restorer
+  }
 
   function flush(key: string, controller?: ReadableStreamDefaultController<LanguageModelV3StreamPart>) {
     const entry = pending.get(key)
@@ -300,13 +338,16 @@ function restoreStream(
 
   // The SDK can abandon a stream on abort without cancelling the downstream reader.
   function onAbort() {
-    finish()
+    cancelled = true
+    finish(downstream)
+    downstream.close()
     void reader.cancel(signal?.reason).catch(() => {})
   }
 
   // TransformStream.flush is skipped on upstream failure and on downstream cancellation.
   return new ReadableStream<LanguageModelV3StreamPart>({
-    start() {
+    start(controller) {
+      downstream = controller
       if (signal?.aborted) onAbort()
       else signal?.addEventListener('abort', onAbort, { once: true })
     },
@@ -320,21 +361,18 @@ function restoreStream(
             controller.close()
             return
           }
+          if (
+            (chunk.type === 'reasoning-start' || chunk.type === 'reasoning-delta' || chunk.type === 'reasoning-end') &&
+            hasSignedReasoning(chunk.providerMetadata)
+          ) {
+            getRestorer('reasoning-delta', chunk.id).preservePlaceholders()
+          }
           switch (chunk.type) {
             case 'text-delta':
             case 'reasoning-delta':
             case 'tool-input-delta': {
-              const key = `${chunk.type}:${chunk.id}`
-              let entry = pending.get(key)
-              if (!entry) {
-                const escape =
-                  chunk.type === 'tool-input-delta' || (call.jsonOutput && chunk.type === 'text-delta')
-                    ? (value: string) => JSON.stringify(value).slice(1, -1)
-                    : undefined
-                entry = { type: chunk.type, id: chunk.id, restorer: new StreamRestorer(call.mapper, escape) }
-                pending.set(key, entry)
-              }
-              const delta = entry.restorer.push(chunk.delta)
+              const restorer = getRestorer(chunk.type, chunk.id)
+              const delta = restorer.push(chunk.delta, chunk.type === 'reasoning-delta')
               if (!delta && !chunk.providerMetadata) continue
               controller.enqueue({ ...chunk, delta })
               return
@@ -400,6 +438,7 @@ export function createPrivacyRedactionMiddleware(
     wrapGenerate: async ({ doGenerate, params }) => {
       const state = calls.get(params)
       if (!state) return doGenerate()
+      calls.delete(params)
       const call = createRestoration(ctx, state, params.responseFormat?.type === 'json')
       try {
         const result = await doGenerate()
@@ -412,6 +451,7 @@ export function createPrivacyRedactionMiddleware(
     wrapStream: async ({ doStream, params }) => {
       const state = calls.get(params)
       if (!state) return doStream()
+      calls.delete(params)
       const call = createRestoration(ctx, state, params.responseFormat?.type === 'json')
       try {
         const result = await doStream()

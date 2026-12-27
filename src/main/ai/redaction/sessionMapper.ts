@@ -25,48 +25,37 @@ export interface RedactTextResult {
   hits: RedactionHitSummary[]
 }
 
-export interface RestoreTextResult {
-  restoredText: string
-  restoredCount: number
-  restoredByPlaceholder: Record<string, number>
-}
+const MAX_SESSION_VALUES = 5000
 
-/**
- * Session-scoped bidirectional placeholder map.
- * Reusing the same placeholder within one session keeps multi-turn references
- * stable and preserves provider prompt caches without cross-session leakage.
- */
+/** Session state retains only recent fingerprints and token numbers. Each call owns its originals. */
 export class RedactionSessionMapper {
-  private readonly originalToPlaceholder = new Map<string, string>()
-  private readonly placeholderToOriginal = new Map<string, string>()
+  private readonly placeholders = new Map<string, string>()
   private readonly categoryCounters = new Map<RedactionCategory, number>()
 
-  getOrCreatePlaceholder(original: string, category: RedactionCategory, reserved?: ReadonlySet<string>): string {
-    const existing = this.originalToPlaceholder.get(original)
-    if (existing && !reserved?.has(existing)) return existing
-    if (existing) this.placeholderToOriginal.delete(existing)
+  getOrCreatePlaceholder(
+    valueHash: string,
+    category: RedactionCategory,
+    layer: RedactionLayer,
+    reserved: ReadonlySet<string>
+  ): string {
+    // Different detection contexts need distinct audit rows and unambiguous restoration counts.
+    const key = `${layer}:${category}:${valueHash}`
+    let placeholder = this.placeholders.get(key)
+    if (placeholder) this.placeholders.delete(key)
+    if (!placeholder || reserved.has(placeholder)) {
+      let index = this.categoryCounters.get(category) ?? 0
+      do {
+        placeholder = formatRedactionPlaceholder(category, ++index)
+      } while (reserved.has(placeholder))
+      this.categoryCounters.set(category, index)
+    }
 
-    let index = this.categoryCounters.get(category) ?? 0
-    let placeholder: string
-    do {
-      placeholder = formatRedactionPlaceholder(category, ++index)
-    } while (reserved?.has(placeholder))
-    this.categoryCounters.set(category, index)
-    this.originalToPlaceholder.set(original, placeholder)
-    this.placeholderToOriginal.set(placeholder, original)
+    if (this.placeholders.size >= MAX_SESSION_VALUES) {
+      const oldest = this.placeholders.keys().next().value
+      if (oldest !== undefined) this.placeholders.delete(oldest)
+    }
+    this.placeholders.set(key, placeholder)
     return placeholder
-  }
-
-  resolveOriginal(placeholder: string): string | undefined {
-    return this.placeholderToOriginal.get(placeholder)
-  }
-
-  get size(): number {
-    return this.originalToPlaceholder.size
-  }
-
-  entries(): ReadonlyArray<[string, string]> {
-    return [...this.placeholderToOriginal.entries()]
   }
 }
 
@@ -145,7 +134,8 @@ export function redactTextWithSession(
 
   for (const span of spans) {
     output += text.slice(cursor, span.start)
-    const placeholder = mapper.getOrCreatePlaceholder(span.value, span.category, reserved)
+    const valueHash = hashRedactionValue(span.value)
+    const placeholder = mapper.getOrCreatePlaceholder(valueHash, span.category, span.layer, reserved)
     output += placeholder
     cursor = span.end
 
@@ -154,7 +144,7 @@ export function redactTextWithSession(
       existing.occurrences += 1
     } else {
       hitMap.set(placeholder, {
-        valueHash: hashRedactionValue(span.value),
+        valueHash,
         original: span.value,
         maskedPreview: maskValuePreview(span.value, span.category),
         placeholder,
@@ -167,24 +157,4 @@ export function redactTextWithSession(
   output += text.slice(cursor)
 
   return { redactedText: output, hits: [...hitMap.values()] }
-}
-
-export function restoreTextWithSession(text: string, mapper: RedactionSessionMapper): RestoreTextResult {
-  if (!text || mapper.size === 0 || !text.includes('[CS_')) {
-    return { restoredText: text, restoredCount: 0, restoredByPlaceholder: {} }
-  }
-
-  const restoredByPlaceholder: Record<string, number> = {}
-  let restoredCount = 0
-
-  REDACTION_PLACEHOLDER_RE.lastIndex = 0
-  const restoredText = text.replace(REDACTION_PLACEHOLDER_RE, (token) => {
-    const original = mapper.resolveOriginal(token)
-    if (original === undefined) return token
-    restoredCount += 1
-    restoredByPlaceholder[token] = (restoredByPlaceholder[token] ?? 0) + 1
-    return original
-  })
-
-  return { restoredText, restoredCount, restoredByPlaceholder }
 }

@@ -188,6 +188,7 @@ export class RedactionService {
     options: {
       timeoutMs?: number
       extraDetectors?: readonly RedactionDetector[]
+      fieldDetectors?: ReadonlyMap<number, RedactionDetector>
       localModelDetector?: LocalModelBatchOptions['detector']
     } = {}
   ): Promise<{
@@ -208,8 +209,10 @@ export class RedactionService {
     const reserved = new Set(texts.flatMap((text) => text.match(REDACTION_PLACEHOLDER_RE) ?? []))
     const results = texts.map((text, index) => {
       const l3Spans = l3.spansByText[index] ?? []
-      const extraDetectors =
-        l3Spans.length > 0 ? [...(options.extraDetectors ?? []), () => l3Spans] : options.extraDetectors
+      const extraDetectors = [...(options.extraDetectors ?? [])]
+      const fieldDetector = options.fieldDetectors?.get(index)
+      if (fieldDetector) extraDetectors.push(fieldDetector)
+      if (l3Spans.length > 0) extraDetectors.push(() => l3Spans)
       const res = this.redactTextSafe(text, sessionId, settings, {
         timeoutMs: options.timeoutMs,
         extraDetectors,
