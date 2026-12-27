@@ -499,6 +499,7 @@ export type AsInProcess<T extends AiRequest> = Omit<T, 'requestOptions'> & {
 /** Chat requests additionally carry the turn's correlation and the stream manager's sinks. */
 export type AsInProcessChat<T extends AiChatRequest> = AsInProcess<T> & {
   usageContext?: InProcessUsageContext
+  verifiedAgentSessionId?: string
   runtimeTimingSink?: MessageRuntimeTimingSink
   /**
    * Emits compaction lifecycle events as `data-compaction-anchor` chunks.

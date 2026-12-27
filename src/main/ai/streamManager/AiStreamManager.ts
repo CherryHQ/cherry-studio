@@ -161,6 +161,7 @@ type ManagedAiStreamRequest = AiStreamRequest & {
   requestOptions?: AsInProcess<AiStreamRequest>['requestOptions']
   taskIds?: readonly string[]
   usageContext?: InProcessUsageContext
+  verifiedAgentSessionId?: string
   tokenUsageSource?: TokenUsageSource
   resolvedModel?: AsInProcess<AiStreamRequest>['resolvedModel']
 }
@@ -1161,6 +1162,8 @@ export class AiStreamManager extends BaseService {
     fastMode?: boolean
     /** Idle-chunk timeout (ms); resets per chunk. Inherits `CHAT_STREAM_IDLE_TIMEOUT_MS` (120 min) when omitted. */
     idleTimeoutMs?: number
+    /** Gateway-verified Agent identity, independent of the provider cache key and optional usage capture. */
+    verifiedAgentSessionId?: string
     /** In-process agent correlation for gateway-owned provider-request records. */
     usageContext?: InProcessUsageContext
     /** Trusted in-process classification for remote token analytics. */
@@ -1177,7 +1180,7 @@ export class AiStreamManager extends BaseService {
         : [{ id: 'prompt-user', role: 'user', parts: [{ type: 'text', text: input.prompt ?? '' }] }]
 
     const request: ManagedAiStreamRequest = {
-      // A trusted Agent SDK call belongs to its agent session; anything else is its own conversation.
+      // Codex can reuse a provider cache thread that differs from the verified Agent session.
       conversation: {
         id: input.conversationId ?? input.usageContext?.agentSessionId ?? input.streamId,
         topicId: input.streamId
@@ -1196,6 +1199,7 @@ export class AiStreamManager extends BaseService {
       serviceTier: input.serviceTier,
       fastMode: input.fastMode,
       ...(input.usageContext ? { usageContext: input.usageContext } : {}),
+      ...(input.verifiedAgentSessionId ? { verifiedAgentSessionId: input.verifiedAgentSessionId } : {}),
       ...(input.tokenUsageSource ? { tokenUsageSource: input.tokenUsageSource } : {}),
       source: input.source,
       ...(input.idleTimeoutMs !== undefined || input.maxRetries !== undefined || input.onModelTransportFailure

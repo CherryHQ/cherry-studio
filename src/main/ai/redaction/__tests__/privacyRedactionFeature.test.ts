@@ -487,13 +487,27 @@ describe('privacyRedactionFeature', () => {
     },
     { origin: { contextOwner: 'caller' }, sourceType: 'gateway', sourceName: 'Unified Gateway', sessionId: 'topic' },
     {
-      origin: { contextOwner: 'caller', usageContext: { agentSessionId: 'session' } },
+      origin: {
+        contextOwner: 'caller',
+        verifiedAgentSessionId: 'verified',
+        conversation: { id: 'codex-thread', topicId: 'gateway-object-stream' }
+      },
+      sourceType: 'agent',
+      sourceName: 'Travel Agent',
+      sessionId: 'verified'
+    },
+    {
+      origin: {
+        contextOwner: 'caller',
+        verifiedAgentSessionId: 'verified',
+        usageContext: { agentSessionId: 'session' }
+      },
       sourceType: 'agent',
       sourceName: 'Travel Agent',
       sessionId: 'session'
     }
   ])(
-    'attributes $sourceType using the trusted request independently of the assistant name',
+    'attributes $sourceType to $sessionId independently of the assistant name',
     async ({ origin, sourceType, sourceName, sessionId }) => {
       const [adapter] = privacyRedactionFeature.contributeModelAdapters!({
         request: { conversation: { id: 'chat', topicId: 'topic' }, ...origin },

@@ -44,9 +44,12 @@ export interface PrivacyRedactionContext {
 
 type RedactionScope = Pick<RequestScope, 'request' | 'assistant' | 'provider' | 'model' | 'sdkConfig'>
 
-function resolveSourceAttribution(scope: RedactionScope): Pick<PrivacyRedactionContext, 'sourceType' | 'sourceName'> {
+function resolveSourceAttribution(
+  scope: RedactionScope,
+  agentSessionId: string | undefined
+): Pick<PrivacyRedactionContext, 'sourceType' | 'sourceName'> {
   const conversation = scope.request.conversation
-  if (scope.request.usageContext?.agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
+  if (agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
     return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
   }
   const source = scope.request.source
@@ -503,12 +506,9 @@ function shouldRedact(scope: RedactionScope): boolean {
 
 function createPrivacyRedactionPlugin(scope: RedactionScope, options?: { repairInput?: boolean }) {
   const requestId = `red-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  const sessionId =
-    scope.request.usageContext?.agentSessionId ??
-    scope.request.conversation?.topicId ??
-    scope.request.conversation?.id ??
-    requestId
-  const { sourceType, sourceName } = resolveSourceAttribution(scope)
+  const agentSessionId = scope.request.usageContext?.agentSessionId ?? scope.request.verifiedAgentSessionId
+  const sessionId = agentSessionId ?? scope.request.conversation?.topicId ?? scope.request.conversation?.id ?? requestId
+  const { sourceType, sourceName } = resolveSourceAttribution(scope, agentSessionId)
   const ctx: PrivacyRedactionContext = {
     ...options,
     requestId,
