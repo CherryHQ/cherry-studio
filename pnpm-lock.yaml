@@ -294,6 +294,7 @@ patchedDependencies:
   tesseract.js@6.0.1: a131c9f36e950911e9fc548408131145a3e5e53977d67abe5196f6b23b32bb6e
   undici@7.30.5: e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf
   vfile-location@5.0.3: 6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2
+  virtua@0.54.2: c5718e80279d6cd399258e06a6c857da2d026592adadf8836267200fd9e7bb4f
 
 importers:
 
@@ -1586,7 +1587,7 @@ importers:
         version: 5.0.3(patch_hash=6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2)
       virtua:
         specifier: ^0.54.2
-        version: 0.54.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.54.2(patch_hash=c5718e80279d6cd399258e06a6c857da2d026592adadf8836267200fd9e7bb4f)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       vite:
         specifier: 8.4.1
         version: 8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)
@@ -33954,7 +33955,7 @@ snapshots:
     dependencies:
       '@vimeo/player': 2.29.0
 
-  virtua@0.54.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  virtua@0.54.2(patch_hash=c5718e80279d6cd399258e06a6c857da2d026592adadf8836267200fd9e7bb4f)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
