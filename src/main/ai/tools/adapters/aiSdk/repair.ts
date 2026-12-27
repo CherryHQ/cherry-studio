@@ -19,6 +19,83 @@ import { createMcpJsonSchemaValidator } from './mcpSchema'
 
 const logger = loggerService.withContext('repairToolCall')
 
+const SCHEMA_MAPS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies'
+])
+const SCHEMA_LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems'])
+const SCHEMA_VALUES = new Set([
+  'items',
+  'additionalItems',
+  'additionalProperties',
+  'contains',
+  'not',
+  'if',
+  'then',
+  'else',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+  'contentSchema'
+])
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function defineOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
+function stripPropertyNamesFromMap(map: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  let changed = false
+  for (const [key, entry] of Object.entries(map)) {
+    const next = stripPropertyNames(entry)
+    defineOwnProperty(result, key, next)
+    if (next !== entry) changed = true
+  }
+  return changed ? result : map
+}
+
+function stripPropertyNamesFromList(list: unknown[]): unknown[] {
+  let changed = false
+  const result = list.map((entry) => {
+    const next = stripPropertyNames(entry)
+    if (next !== entry) changed = true
+    return next
+  })
+  return changed ? result : list
+}
+
+function stripPropertyNames<T>(schema: T): T {
+  if (!isPlainObject(schema)) return schema
+
+  const result: Record<string, unknown> = {}
+  let changed = false
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'propertyNames') {
+      changed = true
+      continue
+    }
+    let next = value
+    if (SCHEMA_MAPS.has(key) && isPlainObject(value)) {
+      next = stripPropertyNamesFromMap(value)
+    } else if (SCHEMA_LISTS.has(key) && Array.isArray(value)) {
+      next = stripPropertyNamesFromList(value)
+    } else if (SCHEMA_VALUES.has(key)) {
+      next = Array.isArray(value) ? stripPropertyNamesFromList(value) : stripPropertyNames(value)
+    }
+    defineOwnProperty(result, key, next)
+    if (next !== value) changed = true
+  }
+
+  return (changed ? result : schema) as T
+}
+
 type AppProviderId = StringKeys<AppProviderSettingsMap>
 
 export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
@@ -135,13 +212,16 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
         ctx.providerSettings,
         ctx.getUsagePlugins?.()
       )
+      const repairOutputSchema = stripPropertyNames(schemaJson)
       const generated = await executor.generateText(
         {
           model: ctx.modelId,
           headers: ctx.headers,
           abortSignal: ctx.signal,
           prompt,
-          output: Output.object({ schema: jsonSchema(schemaJson) })
+          // Strip `propertyNames` from outbound repair schemas (rejected by strict grammar compilers like NVIDIA);
+          // local `canonicalize` still enforces the original `schemaJson`.
+          output: Output.object({ schema: jsonSchema(repairOutputSchema) })
         },
         ctx.retryInvalidOutput
           ? (model) => createRetryableModel({ model, retries: [retryInvalidArguments] })

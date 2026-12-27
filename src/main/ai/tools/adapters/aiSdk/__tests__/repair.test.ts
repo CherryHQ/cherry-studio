@@ -12,6 +12,7 @@ const { createExecutor, generateText } = vi.hoisted(() => {
 
 vi.mock('@cherrystudio/ai-core', () => ({ createExecutor }))
 
+import { createMcpInputSchema } from '../mcpSchema'
 import { createAiRepair } from '../repair'
 
 const repair = createAiRepair({
@@ -216,5 +217,154 @@ describe('createAiRepair', () => {
     })
     expect(result).toBeNull()
     expect(generateText).not.toHaveBeenCalled()
+  })
+
+  it('strips propertyNames only from schema positions without mutating the original schema', async () => {
+    const buildSchema = (): JSONSchema7 => ({
+      type: 'object',
+      propertyNames: { minLength: 1 },
+      properties: {
+        options: {
+          type: 'object',
+          propertyNames: { pattern: '^[a-z]+$' },
+          additionalProperties: { type: 'string' }
+        },
+        propertyNames: { type: 'string' },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            propertyNames: { pattern: '^i' },
+            additionalProperties: { type: 'number' }
+          }
+        }
+      },
+      required: ['options', 'propertyNames'],
+      default: { propertyNames: 'keep' },
+      dependencies: {
+        options: ['propertyNames'],
+        extra: { type: 'object', propertyNames: { pattern: '^x' }, additionalProperties: false }
+      },
+      $defs: {
+        entry: { type: 'object', propertyNames: { pattern: '^k' }, additionalProperties: { type: 'string' } }
+      },
+      anyOf: [{ type: 'object', propertyNames: { pattern: '^[a-zA-Z]+$' } }]
+    })
+    const schemaJson = buildSchema()
+    const originalSnapshot = buildSchema()
+    generateText.mockResolvedValue({ output: { options: { valid: 'ok' }, propertyNames: 'keep' } })
+
+    const repaired = await repair({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall('mcp_tool', { options: { BAD: 'x' } }),
+      tools: { mcp_tool: { inputSchema: jsonSchema(schemaJson) } },
+      inputSchema: async () => schemaJson,
+      error: inputErr
+    })
+
+    const responseFormat = await generateText.mock.calls[0][0].output.responseFormat
+    expect(responseFormat.type).toBe('json')
+    expect(responseFormat.schema).toEqual({
+      type: 'object',
+      properties: {
+        options: { type: 'object', additionalProperties: { type: 'string' } },
+        propertyNames: { type: 'string' },
+        items: { type: 'array', items: { type: 'object', additionalProperties: { type: 'number' } } }
+      },
+      required: ['options', 'propertyNames'],
+      default: { propertyNames: 'keep' },
+      dependencies: {
+        options: ['propertyNames'],
+        extra: { type: 'object', additionalProperties: false }
+      },
+      $defs: { entry: { type: 'object', additionalProperties: { type: 'string' } } },
+      anyOf: [{ type: 'object' }]
+    })
+    expect(schemaJson).toEqual(originalSnapshot)
+    expect(repaired).not.toBeNull()
+    expect(JSON.parse(repaired!.input)).toEqual({ options: { valid: 'ok' }, propertyNames: 'keep' })
+  })
+
+  const propertyNamesSchema: JSONSchema7 = {
+    type: 'object',
+    properties: {
+      options: {
+        type: 'object',
+        propertyNames: { pattern: '^[a-z]+$' },
+        additionalProperties: { type: 'string' }
+      }
+    },
+    required: ['options'],
+    additionalProperties: false
+  }
+
+  it.each([
+    ['createMcpInputSchema', createMcpInputSchema],
+    ['raw jsonSchema', jsonSchema]
+  ])('repairs valid keys after stripping outbound propertyNames (%s)', async (_label, buildInputSchema) => {
+    generateText.mockResolvedValue({ output: { options: { valid: 'ok' } } })
+
+    const repaired = await repair({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall('mcp_tool', { options: { INVALID: 'bad' } }),
+      tools: { mcp_tool: { inputSchema: buildInputSchema(propertyNamesSchema) } },
+      inputSchema: async () => propertyNamesSchema,
+      error: inputErr
+    })
+
+    const responseFormat = await generateText.mock.calls[0][0].output.responseFormat
+    expect(responseFormat.schema.properties.options).toEqual({
+      type: 'object',
+      additionalProperties: { type: 'string' }
+    })
+    expect(responseFormat.schema.required).toEqual(['options'])
+    expect(responseFormat.schema.additionalProperties).toBe(false)
+    expect(repaired).not.toBeNull()
+    expect(JSON.parse(repaired!.input)).toEqual({ options: { valid: 'ok' } })
+  })
+
+  it.each([
+    ['createMcpInputSchema', createMcpInputSchema],
+    ['raw jsonSchema', jsonSchema]
+  ])('still rejects invalid keys locally against original propertyNames (%s)', async (_label, buildInputSchema) => {
+    generateText.mockResolvedValue({ output: { options: { INVALID_KEY: 'v' } } })
+
+    const repaired = await repair({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall('mcp_tool', { options: { BAD: 'x' } }),
+      tools: { mcp_tool: { inputSchema: buildInputSchema(propertyNamesSchema) } },
+      inputSchema: async () => propertyNamesSchema,
+      error: inputErr
+    })
+
+    const responseFormat = await generateText.mock.calls[0][0].output.responseFormat
+    expect(responseFormat.schema.properties.options).not.toHaveProperty('propertyNames')
+    expect(repaired).toBeNull()
+  })
+
+  it('forwards schemas without propertyNames unchanged', async () => {
+    const schemaJson: JSONSchema7 = {
+      type: 'object',
+      properties: { query: { type: 'string', pattern: '^[a-z]+$' } },
+      required: ['query'],
+      additionalProperties: false
+    }
+    generateText.mockResolvedValue({ output: { query: 'hello' } })
+
+    const repaired = await repair({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall('mcp_tool', { query: 'BAD' }),
+      tools: { mcp_tool: { inputSchema: jsonSchema(schemaJson) } },
+      inputSchema: async () => schemaJson,
+      error: inputErr
+    })
+
+    const responseFormat = await generateText.mock.calls[0][0].output.responseFormat
+    expect(responseFormat.schema).toEqual(schemaJson)
+    expect(JSON.parse(repaired!.input)).toEqual({ query: 'hello' })
   })
 })
