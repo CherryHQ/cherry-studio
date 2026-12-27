@@ -173,6 +173,10 @@ describe('AgentChatContextProvider', () => {
           beginTurn: mocks.runtimeBeginTurn,
           retargetBranchHead: mocks.runtimeRetargetBranchHead,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
+          getSessionBusyState: (sessionId: string) =>
+            mocks.runtimeIsSessionBusy(sessionId)
+              ? { busy: true, reason: 'foreground_busy' as const }
+              : { busy: false as const },
           isSessionBusy: mocks.runtimeIsSessionBusy,
           assertSessionWritable: mocks.runtimeAssertWritable,
           assertSessionEditable: mocks.runtimeAssertSessionEditable,
@@ -608,6 +612,25 @@ describe('AgentChatContextProvider', () => {
       model: 'anthropic::claude-sonnet',
       type: 'claude-code'
     })
+  })
+
+  it('strips stale data-handoff parts before persisting an edited or retried message', async () => {
+    await provider.prepareDispatch(makeSubscriber(), {
+      ...openReq({
+        userMessageParts: [
+          {
+            type: 'data-handoff',
+            data: { mode: 'full', fromAgent: { name: 'Agent A' }, toAgent: { id: 'agent-1', name: 'My Agent' } }
+          },
+          { type: 'text', text: 'retried after handoff' }
+        ]
+      }),
+      trigger: 'edit-agent-message',
+      editTarget: { messageId: 'msg-1', version: 'v1' }
+    } as MainDispatchRequest)
+
+    const savedMessages = mocks.saveMessagesTx.mock.calls[0][1].messages
+    expect(savedMessages[0].data.parts).toEqual([{ type: 'text', text: 'retried after handoff' }])
   })
 
   it.each([undefined, 'context-1'])(

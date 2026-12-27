@@ -12,13 +12,14 @@ import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
-import { inferReasoningOwnedBy } from '@cherrystudio/provider-registry'
+import { inferReasoningOwnedBy, REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
 import {
+  clearDeletedCompressionModelPreferenceTx,
   clearSessionsUsingLocalModelsTx,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -654,9 +655,16 @@ class ModelService {
       return presetDeltaToNewUserModel(dto, presetModel.id, deltaFields)
     }
 
-    // No preset: a custom model. When the id/capabilities say the model reasons,
-    // infer the controls from the registry heuristics so custom rows are
-    // descriptor-driven like catalog rows (#16598).
+    // No preset: a custom model. Provider-declared intrinsic controls outrank id heuristics,
+    // while top-level `defaultEffort` stays reserved for explicit user overrides below (#24476).
+    if (dto.providerReasoning) {
+      dtoValues.reasoning = {
+        controls: dto.providerReasoning.controls,
+        ...(dto.providerReasoning.thinkingTokenLimits
+          ? { thinkingTokenLimits: dto.providerReasoning.thinkingTokenLimits }
+          : {})
+      }
+    }
     if (dtoValues.reasoning == null) {
       const declaredReasoning = (dtoValues.capabilities ?? []).includes(MODEL_CAPABILITY.REASONING)
       const inferred =
@@ -906,7 +914,19 @@ class ModelService {
 
       const model = customRowToRuntimeModel(row)
       const modelId = model.apiModelId
-      if (!modelId || row.providerId === LOCAL_LLM_PROVIDER_ID) return model
+      if (!modelId) return model
+      if (row.providerId === LOCAL_LLM_PROVIDER_ID) {
+        if (!model.reasoning?.controls?.length) return model
+        // Skip cloud registry lookups for local bundles while still materializing runtime efforts.
+        const reasoning = projectRuntimeReasoning(model.reasoning, REASONING_FORMAT_PROFILES['openai-chat'].wire)
+        return {
+          ...model,
+          reasoning: {
+            ...reasoning,
+            ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
+          }
+        }
+      }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
           providerRegistryService.resolveModel(providerContext, modelId)
@@ -1334,6 +1354,7 @@ class ModelService {
     const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
     const deletedIds: string[] = []
     const affectedSessionIds: string[] = []
+    let clearedCompressModelPreference = false
     const rows = withSqliteErrors(
       () =>
         dbService.withWriteTx((tx) => {
@@ -1351,6 +1372,9 @@ class ModelService {
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
               affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              if (clearDeletedCompressionModelPreferenceTx(tx, deletedChunkIds)) {
+                clearedCompressModelPreference = true
+              }
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
@@ -1376,7 +1400,7 @@ class ModelService {
     )
 
     if (deletedIds.length > 0) pinService.notifyPurged()
-    notifyModelsDeleted(deletedIds, affectedSessionIds)
+    notifyModelsDeleted(deletedIds, affectedSessionIds, { clearedCompressModelPreference })
     return { models: this.enrichRowsFromRegistryTx(dbService.getDb(), rows), deletedIds }
   }
 
@@ -1391,6 +1415,7 @@ class ModelService {
     assertModelNotUsedAsDefaultModel(uniqueModelId, `delete model ${uniqueModelId}`)
 
     let affectedSessionIds: string[] = []
+    let clearedCompressModelPreference = false
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
@@ -1406,13 +1431,14 @@ class ModelService {
           }
 
           affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
+          clearedCompressModelPreference = clearDeletedCompressionModelPreferenceTx(tx, [rows[0].id])
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
           pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted([uniqueModelId], affectedSessionIds)
+    notifyModelsDeleted([uniqueModelId], affectedSessionIds, { clearedCompressModelPreference })
 
     logger.info('Deleted model', { providerId, modelId })
   }
@@ -1441,6 +1467,7 @@ class ModelService {
 
     const ids = [...uniqueItems.keys()]
     let affectedSessionIds: string[] = []
+    let clearedCompressModelPreference = false
 
     withSqliteErrors(
       () =>
@@ -1473,6 +1500,9 @@ class ModelService {
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
               affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              if (clearDeletedCompressionModelPreferenceTx(tx, deletedChunkIds)) {
+                clearedCompressModelPreference = true
+              }
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
@@ -1481,7 +1511,7 @@ class ModelService {
       deleteModelsSqliteHandlers(ids.length === 1 ? ids[0] : `batch(${ids.length} items)`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted(ids, affectedSessionIds)
+    notifyModelsDeleted(ids, affectedSessionIds, { clearedCompressModelPreference })
 
     logger.info('Bulk deleted models', {
       count: ids.length,

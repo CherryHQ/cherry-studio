@@ -1,5 +1,5 @@
 diff --git a/dist/entries.d.ts b/dist/entries.d.ts
-index 63eaa89..376e586 100644
+index 63eaa89918fd3f9e40cb2c3d6bea193c00bee89a..376e5865dd51743f0bb5510899f2e75c41a51823 100644
 --- a/dist/entries.d.ts
 +++ b/dist/entries.d.ts
 @@ -1,12 +1,12 @@
@@ -27,7 +27,7 @@ index 63eaa89..376e586 100644
  //# sourceMappingURL=entries.d.ts.map
 \ No newline at end of file
 diff --git a/dist/harness/agent.js b/dist/harness/agent.js
-index a7c25db..8f27884 100644
+index a7c25dbcd85a20e9323eb3054c38b43b373756ba..8f27884c36147419bbd4fcf4956c5b9d917e1c14 100644
 --- a/dist/harness/agent.js
 +++ b/dist/harness/agent.js
 @@ -243,6 +243,12 @@ report) {
@@ -44,7 +44,7 @@ index a7c25db..8f27884 100644
      const callableBy = (caller) => (tool) => tool.callers === undefined || tool.callers.includes(caller);
      const modelCallable = enabled.filter(callableBy("model"));
 diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
-index 02d9e3d..3f60647 100644
+index 02d9e3d97d9cdb1199f42605306c1a8066051184..3f6064799d3ca12f5768562503886bc11144aa17 100644
 --- a/dist/harness/compaction.d.ts
 +++ b/dist/harness/compaction.d.ts
 @@ -4,6 +4,8 @@ import type { CompactionHooks, CompactionPolicy, CompactionReason, CompactionRes
@@ -57,7 +57,7 @@ index 02d9e3d..3f60647 100644
  /** The pinned summarization request. */
  export type SummaryRequest = {
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index c403297..dee66cf 100644
+index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..dee66cf021e69e18894d913b97351a84bbd1f069 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
 @@ -75,6 +75,7 @@ export const CompactionTask = defineTask({
@@ -158,7 +158,7 @@ index c403297..dee66cf 100644
      const result = current.owner === undefined
          ? {
 diff --git a/dist/harness/generation.d.ts b/dist/harness/generation.d.ts
-index ed1f22b..ad46d12 100644
+index ed1f22bfb64bbecaafed01395467919530ca54af..ad46d126d4dc2d0b3924c08203cec028cb95d5eb 100644
 --- a/dist/harness/generation.d.ts
 +++ b/dist/harness/generation.d.ts
 @@ -4,10 +4,11 @@ import type { ConversationId, EntryId, SubmissionId, Task, TaskId, Tx } from "..
@@ -192,7 +192,7 @@ index ed1f22b..ad46d12 100644
      until: number;
      /**
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index cb9461c..d9121e5 100644
+index cb9461c181f2aba124f5a0e57f8f45251026544f..f34f46008fe75583f93e27813b9c83d48b7dd953 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -48,7 +48,7 @@ export const GenerationTask = defineTask({
@@ -204,7 +204,9 @@ index cb9461c..d9121e5 100644
              if (compacted !== undefined && overflow !== undefined) {
                  const [outcome] = await runtime.outcomes([compacted], context);
                  if (outcome?.status !== "completed" || outcome.result.entryId === undefined) {
-@@ -66,10 +66,14 @@ export const GenerationTask = defineTask({
+@@ -64,12 +64,16 @@ export const GenerationTask = defineTask({
+                 }
+             }
              const view = await runtime.context(conversationId, context);
 -            // The model owes an answer only to a context ending in a user message or tool results; system messages say
 -            // nothing it answers. Otherwise, as for a continue after an answer or in an empty conversation, end the run
@@ -224,7 +226,7 @@ index cb9461c..d9121e5 100644
              const shown = replaySections(view.messages);
              let env;
              try {
-@@ -92,8 +92,9 @@ export const GenerationTask = defineTask({
+@@ -92,8 +96,9 @@ export const GenerationTask = defineTask({
              if (threshold === "blocking") {
                  // Compact first and prepare again; the transcript is unchanged until the compaction appends.
                  await runtime.commit(async (tx) => {
@@ -236,7 +238,7 @@ index cb9461c..d9121e5 100644
                      return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
                  }, context);
                  return;
-@@ -105,13 +106,14 @@ export const GenerationTask = defineTask({
+@@ -105,13 +110,14 @@ export const GenerationTask = defineTask({
                      cutoff = (await tx.appendEntry(SystemEntry, conversationId, entry)).id;
                  // Checked in this commit, so a compaction admitted during preparation counts.
                  if (threshold === "background" && (await tx.doc(LiveDoc, conversationId)).compactions === undefined) {
@@ -252,7 +254,7 @@ index cb9461c..d9121e5 100644
                      streamOptions: settings.stream,
                      cutoff,
                  };
-@@ -125,7 +127,7 @@ export const GenerationTask = defineTask({
+@@ -125,7 +131,7 @@ export const GenerationTask = defineTask({
              // The host stopped while this request was in flight: a failed attempt, not a resend (spec §8.3).
              if (task.restarts !== undefined)
                  return interrupted(runtime, task.state.checkpoint, context);
@@ -261,7 +263,7 @@ index cb9461c..d9121e5 100644
              const conversationId = runtime.conversationId;
              // The attempt shown is presentation, stored like progress (`PROGRESS_COMMIT`); converting a partial left by an
              // interrupted attempt appends an entry, which makes the commit immediate.
-@@ -154,12 +156,12 @@ export const GenerationTask = defineTask({
+@@ -154,12 +160,12 @@ export const GenerationTask = defineTask({
                  onPayload: (payload) => providerPayload(runtime, model, payload, context),
              };
              const message = await streamResponse(runtime, model, messages, options, attempt, context);
@@ -276,7 +278,7 @@ index cb9461c..d9121e5 100644
              if (cutOffTooOften(task, runtime))
                  return endCutOff(runtime, task, context);
              if (until > runtime.now())
-@@ -176,8 +178,8 @@ export const GenerationTask = defineTask({
+@@ -176,8 +182,8 @@ export const GenerationTask = defineTask({
                          checkpoint: { phase: "poll", attempt: attempt + 1, ...kept, ...poll, pollAt },
                      };
                  }
@@ -287,7 +289,7 @@ index cb9461c..d9121e5 100644
              }, context);
          },
          /** After the sleep until `pollAt`; a run before it (an early wake, or a record of an earlier version) sleeps again. */
-@@ -391,7 +393,7 @@ async function failModelError(runtime, text, context) {
+@@ -391,7 +397,7 @@ async function failModelError(runtime, text, context) {
  async function interrupted(runtime, checkpoint, context) {
      const { attempt, compacted } = checkpoint;
      const policy = runtime.settings.retry;
@@ -296,7 +298,7 @@ index cb9461c..d9121e5 100644
      const until = retry ? runtime.now() + retryDelayMs(policy, attempt) : 0;
      const polled = checkpoint.phase === "poll" ? checkpoint : undefined;
      const text = polled === undefined
-@@ -660,7 +662,7 @@ async function classify(runtime, request, message, context) {
+@@ -660,7 +666,7 @@ async function classify(runtime, request, message, context) {
                  const live = await tx.doc(LiveDoc, conversationId);
                  await appendAssistant(tx, conversationId, message);
                  delete live.generation;
@@ -305,7 +307,7 @@ index cb9461c..d9121e5 100644
                  const checkpoint = { phase: "prepare", attempt, compacted: child, overflow: text };
                  return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
              }, context);
-@@ -669,23 +671,36 @@ async function classify(runtime, request, message, context) {
+@@ -669,23 +675,36 @@ async function classify(runtime, request, message, context) {
      }
      const policy = settings.retry;
      // An overflow is never retried: only a compaction can make the next request fit.
@@ -351,7 +353,7 @@ index cb9461c..d9121e5 100644
                  until,
              };
              return { status: "sleeping", checkpoint, until };
-@@ -765,7 +780,7 @@ async function concludeAnswer(tx, runtime, live, boundary, answer, continuation,
+@@ -765,7 +784,7 @@ async function concludeAnswer(tx, runtime, live, boundary, answer, continuation,
          // The continuation starts the run's turn count over: bounding `onYield` loops is the extension's job.
          if (live.run?.taskId === runtime.taskId)
              live.run.turns = 0;
@@ -360,7 +362,7 @@ index cb9461c..d9121e5 100644
          delete live.generation;
          return result;
      }
-@@ -1058,9 +1073,12 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1058,9 +1077,12 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
              else {
                  delete live.tools;
                  delete live.nestedTools;
@@ -375,7 +377,7 @@ index cb9461c..d9121e5 100644
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1072,7 +1090,11 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1072,7 +1094,11 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
   */
  async function appendAssistant(tx, conversationId, message) {
      await recordUsage(tx, conversationId, "models", `${message.provider}/${message.model}`, message.usage);
@@ -388,7 +390,7 @@ index cb9461c..d9121e5 100644
  }
  /**
   * Start a run for `inputs`, placed input submissions, whose first entry is `first` (`LiveRun.first`): a new generation
-@@ -1081,18 +1103,21 @@ async function appendAssistant(tx, conversationId, message) {
+@@ -1081,18 +1107,21 @@ async function appendAssistant(tx, conversationId, message) {
   */
  export async function startRun(tx, conversationId, live, run, options) {
      const { inputs, first } = run;
@@ -417,7 +419,7 @@ index cb9461c..d9121e5 100644
  //# sourceMappingURL=generation.js.map
 \ No newline at end of file
 diff --git a/dist/harness/harness.js b/dist/harness/harness.js
-index 0d2d784..b861192 100644
+index 0d2d784019ed1d09e622dfe1b74571129ffe5111..b8611928dcd8fb29e1f5755398e7555d5950619c 100644
 --- a/dist/harness/harness.js
 +++ b/dist/harness/harness.js
 @@ -1,3 +1,4 @@
@@ -530,7 +532,7 @@ index 0d2d784..b861192 100644
              create: (target, createOptions, context) => this.#create(target, createOptions, context),
          };
 diff --git a/dist/harness/inbox.d.ts b/dist/harness/inbox.d.ts
-index b263cfb..90dd244 100644
+index b263cfb8f44c686ce0dfa0269cf0a15369c43f42..90dd244e840cfb13706d7c455741e0d35254c350 100644
 --- a/dist/harness/inbox.d.ts
 +++ b/dist/harness/inbox.d.ts
 @@ -6,6 +6,7 @@ import type { InputEntry, QueueMode, Settings, UserInput } from "./types.ts";
@@ -551,7 +553,7 @@ index b263cfb..90dd244 100644
  };
  export declare const InboxDoc: import("../types.ts").ConversationDocToken<InboxState>;
 diff --git a/dist/harness/inbox.js b/dist/harness/inbox.js
-index 35d2c0b..5812ab0 100644
+index 35d2c0b8383b5d494a5f432e6fca9197bc36514e..5812ab022b7ddb0ae2d671cc15a443c8e50984a8 100644
 --- a/dist/harness/inbox.js
 +++ b/dist/harness/inbox.js
 @@ -38,11 +38,25 @@ export async function applyBoundary(tx, boundary, at, now) {
@@ -612,7 +614,7 @@ index 35d2c0b..5812ab0 100644
          tx.settleSubmission(item.id, { status: "unanswered", reason });
          items.splice(index, 1);
 diff --git a/dist/harness/live.d.ts b/dist/harness/live.d.ts
-index e3b8d23..051a57c 100644
+index e3b8d2388633e355a1021c031a238fee940d9aa0..6006411578f248576a75a4eef5bf5a79cfe9ba97 100644
 --- a/dist/harness/live.d.ts
 +++ b/dist/harness/live.d.ts
 @@ -7,6 +7,7 @@ import type { SchedulerOutcome } from "./scheduler.ts";
@@ -634,7 +636,7 @@ index e3b8d23..051a57c 100644
      /** The task that settles the run's inputs: its generation, handed from one to the next. */
      taskId: TaskId;
      /** The run's placed inputs, settled when it ends; `[]` once it answered and runs only its `afterRun` tasks. */
-@@ -153,6 +156,8 @@ export type LiveState = {
+@@ -153,6 +158,8 @@ export type LiveState = {
          retry?: {
              at: number;
              error: string;
@@ -644,7 +646,7 @@ index e3b8d23..051a57c 100644
          /** Provider-side deferred response being polled. */
          deferred?: {
 diff --git a/dist/harness/prompt.js b/dist/harness/prompt.js
-index d9433a8..fb0690c 100644
+index d9433a83bb9c548c5a4a87aa7bc9281acce47f15..fb0690cc51befbae3896e01d0257d5b95fe9f5f0 100644
 --- a/dist/harness/prompt.js
 +++ b/dist/harness/prompt.js
 @@ -1,8 +1,9 @@
@@ -704,7 +706,7 @@ index d9433a8..fb0690c 100644
      if (head !== undefined && !view.entries.some((entry) => SystemEntry.is(entry) && entry.id > head.id)) {
          const edits = view.entries
 diff --git a/dist/harness/scheduler.js b/dist/harness/scheduler.js
-index 64e6e6e..e56a547 100644
+index 64e6e6e8761cab44477f2477028851b64a03c475..e56a547d05f728b975125517f2fadf55a8e19369 100644
 --- a/dist/harness/scheduler.js
 +++ b/dist/harness/scheduler.js
 @@ -2912,7 +2912,7 @@ function interruptionOf(error) {
@@ -717,7 +719,7 @@ index 64e6e6e..e56a547 100644
      return { ...rest, abortRequested: true, ...(reason === undefined ? {} : { abortReason: reason }) };
  }
 diff --git a/dist/harness/submissions.d.ts b/dist/harness/submissions.d.ts
-index 9497423..3f56fdb 100644
+index 949742355cc8de73fa141ff2db5d5caa200251ca..3f56fdbf73248ba52301096c05c5309c0b536bdc 100644
 --- a/dist/harness/submissions.d.ts
 +++ b/dist/harness/submissions.d.ts
 @@ -2,7 +2,7 @@ import { type Context } from "@earendil-works/chord/context";
@@ -738,7 +740,7 @@ index 9497423..3f56fdb 100644
      constructor(session: SessionImpl, now: () => number, queueModes: () => QueueModes, resume: () => void, telemetry?: TelemetryContext);
      /** Admit a submission in one commit; see `admitSubmission()`. */
 diff --git a/dist/harness/submissions.js b/dist/harness/submissions.js
-index 908492f..b584b82 100644
+index 908492f520c857c8198355820ad9de96fc6ff713..b584b828b357c028eb3bd71fc5cd27e379e2f2c1 100644
 --- a/dist/harness/submissions.js
 +++ b/dist/harness/submissions.js
 @@ -6,8 +6,21 @@ import { isSettled } from "../signals.js";
@@ -821,7 +823,7 @@ index 908492f..b584b82 100644
              const entry = draft.entry === undefined ? {} : { entry: pickInputEntry(draft.entry) };
              items.push({ id, mode, content, ...entry, ...(draft.onAbort === "keep" ? { onAbort: "keep" } : {}) });
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
-index 83571ac..3665eea 100644
+index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..9b4c3c4a883198b5fe1959d575bf7121887599ad 100644
 --- a/dist/harness/tool.js
 +++ b/dist/harness/tool.js
 @@ -1,3 +1,4 @@
@@ -875,7 +877,7 @@ index 83571ac..3665eea 100644
          toolName: call.name,
          content,
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index b122613..40473a7 100644
+index b122613225b7b4238ecc80497f726d8efaf5f44d..40473a7199dc1e2fbae0502cc0f5ae263b21062e 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -1,3 +1,4 @@
@@ -1029,7 +1031,7 @@ index b122613..40473a7 100644
  }
  export {};
 diff --git a/dist/harness/view.d.ts b/dist/harness/view.d.ts
-index 1a20990..766560b 100644
+index 1a20990469a4f2aa34b359dc19bd944b64a952c0..766560bea504a119b3f71fbb41b2896daa84ec86 100644
 --- a/dist/harness/view.d.ts
 +++ b/dist/harness/view.d.ts
 @@ -1,7 +1,7 @@
@@ -1060,7 +1062,7 @@ index 1a20990..766560b 100644
          detach: () => void;
      }>;
 diff --git a/dist/harness/view.js b/dist/harness/view.js
-index 7b5dbf2..bead6b7 100644
+index 7b5dbf295511c8874fce382e575b6261586a1f0c..bead6b77cbcfb0e13b37a84890932efbd15d3b57 100644
 --- a/dist/harness/view.js
 +++ b/dist/harness/view.js
 @@ -3,6 +3,7 @@ import { applyImmutable } from "@earendil-works/chord/delta";
@@ -1139,7 +1141,7 @@ index 7b5dbf2..bead6b7 100644
  }
  /** `op` moved under `prefix`; a root replacement becomes a set of the prefix. */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 0131504..1a701b4 100644
+index 01315042a755c9225fd17cf5d31442e51c8afe81..1a701b497b39e92d947a3977989c33d1a9ef7faa 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,3 +1,4 @@
@@ -1168,7 +1170,7 @@ index 0131504..1a701b4 100644
  export { defineSignal, type SignalDefinition, type SignalKey, type SignalResult, type SignalState, type SignalToken, SubmissionSettled, } from "./signals.ts";
  export { MemoryStorage } from "./storage/memory.ts";
 diff --git a/dist/index.js b/dist/index.js
-index 44f61db..2f03119 100644
+index 44f61dbb91df94b18dfffd7180be7be6aa185971..2f03119d5dfa619eaf2d57f737d654ecd3f4e843 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,3 +1,4 @@
@@ -1185,7 +1187,7 @@ index 44f61db..2f03119 100644
  export { ProviderDoc } from "./harness/provider.js";
  export { createRegistry } from "./harness/registry.js";
 diff --git a/dist/session/transaction.d.ts b/dist/session/transaction.d.ts
-index 8bdc817..2a51af7 100644
+index 8bdc8172d99887b77ec37991ab3538c38b8f26f4..2a51af79a596857b74fea0b5eefba86bc4ead152 100644
 --- a/dist/session/transaction.d.ts
 +++ b/dist/session/transaction.d.ts
 @@ -128,6 +128,8 @@ export declare class Transaction implements Tx {
@@ -1198,7 +1200,7 @@ index 8bdc817..2a51af7 100644
      signal<T>(taskId: TaskId, token: SignalToken<T>, key: string, value: T): Promise<SignalResult>;
      /**
 diff --git a/dist/session/transaction.js b/dist/session/transaction.js
-index c8dda05..feff59a 100644
+index c8dda056ccd1290af3dd4b1f1a7d153025097113..0779e62c594585c95c7ddf7024edc94bfc192917 100644
 --- a/dist/session/transaction.js
 +++ b/dist/session/transaction.js
 @@ -14,6 +14,13 @@ import { documentKey, incarnationKey, scopeKey, tableKeys } from "./keys.js";
@@ -1227,8 +1229,403 @@ index c8dda05..feff59a 100644
      /** Deliver a signal to a task (spec suspendable §3.2): a read of the task, then a write of it when the key changes. */
      signal(taskId, token, key, value) {
          return this.#read("signal", async () => {
+diff --git a/dist/storage/sqlite/compact.d.ts b/dist/storage/sqlite/compact.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b65599c0af7f7f66e984d6109238c447478045c
+--- /dev/null
++++ b/dist/storage/sqlite/compact.d.ts
+@@ -0,0 +1,40 @@
++export interface SqliteStoreRetentionCheckpoint {
++    readonly conversationId: number;
++    readonly entryId: number;
++}
++export interface SqliteStoreRetentionInput {
++    readonly messageId: string;
++    readonly nativeInputId: string | null;
++    readonly locallyHandled: boolean;
++}
++export interface SqliteStoreRetentionContext {
++    readonly conversationId: number;
++    readonly sessionKey: string;
++    readonly deleted: boolean;
++    readonly hasParentContext: boolean;
++    readonly active: boolean;
++    readonly selectableHead: boolean;
++    readonly retainWhole: boolean;
++    readonly checkpoints: readonly SqliteStoreRetentionCheckpoint[];
++    readonly survivingInputs: readonly SqliteStoreRetentionInput[];
++}
++export interface SqliteStoreRetentionRequest {
++    readonly contexts: readonly SqliteStoreRetentionContext[];
++}
++export interface SqliteStoreRetentionPlan {
++    readonly bounds: ReadonlyMap<number, number>;
++    readonly replacements: ReadonlyMap<number, string>;
++}
++export type SqliteStoreRetentionResult = {
++    readonly status: "deferred";
++} | {
++    readonly status: "unchanged";
++} | {
++    readonly status: "compacted";
++    readonly plan: SqliteStoreRetentionPlan;
++};
++/** Analyze whether a durable SQLite store can be rebuilt with only the retained conversations. */
++export declare function analyzeSqliteStoreRetention(sourcePath: string, input: SqliteStoreRetentionRequest): SqliteStoreRetentionResult;
++/** Copy the retained subset of a durable SQLite store into a new initialized store file. */
++export declare function copyRetainedSqliteStore(sourcePath: string, destinationPath: string, plan: SqliteStoreRetentionPlan): Promise<void>;
++//# sourceMappingURL=compact.d.ts.map
+diff --git a/dist/storage/sqlite/compact.js b/dist/storage/sqlite/compact.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..992e07f236d10c4d1168e230c0624fea7ae31d94
+--- /dev/null
++++ b/dist/storage/sqlite/compact.js
+@@ -0,0 +1,319 @@
++import { DatabaseSync } from "node:sqlite";
++import { pathToFileURL } from "node:url";
++import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
++import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
++import { CURRENT_SQLITE_SCHEMA_VERSION } from "./migrations.js";
++import { DEFAULT_SQLITE_SCHEMA } from "./schema.js";
++import { SqliteStorage } from "./storage.js";
++// Cherry Studio patch: keep schema-dependent retention and rebuild SQL here so
++// compaction fails closed when pi-durable's SQLite schema changes.
++const DEFAULT_BUSY_TIMEOUT_MS = 5000;
++const EXPECTED_COLUMNS = {
++    [DEFAULT_SQLITE_SCHEMA.tables.durableSchema]: ["singleton", "version"],
++    [DEFAULT_SQLITE_SCHEMA.tables.durableMetadata]: ["singleton", "next_id", "next_seq"],
++    [DEFAULT_SQLITE_SCHEMA.tables.recordIds]: ["id", "record_type"],
++    [DEFAULT_SQLITE_SCHEMA.tables.conversations]: ["id", "owner_conversation_id", "owner_task_id", "record"],
++    [DEFAULT_SQLITE_SCHEMA.tables.entries]: ["id", "conversation_id", "head", "commit_seq", "record"],
++    [DEFAULT_SQLITE_SCHEMA.tables.tasks]: [
++        "id",
++        "conversation_id",
++        "kind",
++        "status",
++        "abort_requested",
++        "background",
++        "record",
++    ],
++    [DEFAULT_SQLITE_SCHEMA.tables.submissions]: ["id", "conversation_id", "request_id", "status", "record"],
++    [DEFAULT_SQLITE_SCHEMA.tables.documents]: [
++        "id",
++        "kind",
++        "family",
++        "key_value",
++        "scope_kind",
++        "owner_id",
++        "created_at",
++        "retired_at",
++        "record",
++    ],
++    [DEFAULT_SQLITE_SCHEMA.tables.documentRevisions]: ["document_id", "seq", "kind", "version", "content"],
++};
++function schemaSupported(db) {
++    if (CURRENT_SQLITE_SCHEMA_VERSION !== 2)
++        return false;
++    const version = db
++        .prepare(`SELECT version FROM ${DEFAULT_SQLITE_SCHEMA.tables.durableSchema} WHERE singleton=1`)
++        .get()?.version;
++    if (version !== CURRENT_SQLITE_SCHEMA_VERSION)
++        return false;
++    const tables = Object.keys(EXPECTED_COLUMNS);
++    const actual = db
++        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
++        .all()
++        .map((row) => row.name);
++    if (actual.length !== tables.length || tables.some((table) => !actual.includes(table)))
++        return false;
++    for (const table of tables) {
++        const columns = db.prepare(`PRAGMA table_info("${table}")`).all().map((row) => row.name);
++        const expected = EXPECTED_COLUMNS[table];
++        if (columns.length !== expected.length || columns.some((name, index) => name !== expected[index]))
++            return false;
++    }
++    return true;
++}
++function inputBound(db, context, bound) {
++    const fields = "SELECT id,json_extract(record,'$.entry') AS entry,json_extract(record,'$.answer') AS answer FROM submissions WHERE conversation_id=? AND ";
++    const byRequest = db.prepare(fields + "request_id=?");
++    const byId = db.prepare(fields + "id=?");
++    for (const input of context.survivingInputs) {
++        if (input.locallyHandled)
++            continue;
++        const sub = byRequest.get(context.conversationId, JSON.stringify(input.messageId)) ??
++            (input.nativeInputId &&
++                /^[1-9]\d*$/.test(input.nativeInputId) &&
++                Number.isSafeInteger(Number(input.nativeInputId))
++                ? byId.get(context.conversationId, Number(input.nativeInputId))
++                : undefined);
++        if (!sub)
++            return Infinity;
++        for (const value of [sub.id, sub.entry, sub.answer]) {
++            if (value === null)
++                continue;
++            if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
++                return Infinity;
++            bound = Math.max(bound, value);
++        }
++    }
++    return bound;
++}
++function retention(db, input) {
++    const records = new Map();
++    for (const row of db.prepare("SELECT id,record FROM conversations").iterate()) {
++        const record = JSON.parse(String(row.record));
++        if (record.id !== row.id)
++            return;
++        records.set(record.id, record);
++    }
++    const claimed = new Set(input.contexts.map((context) => context.conversationId));
++    const bounds = new Map();
++    const queue = new Set();
++    function keep(id, bound) {
++        if (bound > (bounds.get(id) ?? -1)) {
++            bounds.set(id, bound);
++            queue.add(id);
++        }
++    }
++    const visiting = new Set();
++    const checked = new Set();
++    function valid(id) {
++        if (checked.has(id))
++            return true;
++        const record = records.get(id);
++        if (!record || visiting.has(id))
++            return false;
++        visiting.add(id);
++        if (record.parent &&
++            (!Number.isSafeInteger(record.parent.at) || record.parent.at <= 0 || !valid(record.parent.conversationId)))
++            return false;
++        if (record.owner && !valid(record.owner.conversationId))
++            return false;
++        visiting.delete(id);
++        checked.add(id);
++        return true;
++    }
++    const replaced = new Map();
++    for (const context of input.contexts) {
++        const id = context.conversationId;
++        if (!valid(id))
++            return;
++        if (context.hasParentContext)
++            continue;
++        const ancestors = replaced.get(context.sessionKey) ?? new Set();
++        let parent = records.get(id)?.parent;
++        while (parent) {
++            ancestors.add(parent.conversationId);
++            parent = records.get(parent.conversationId)?.parent;
++        }
++        replaced.set(context.sessionKey, ancestors);
++    }
++    const entry = db.prepare("SELECT conversation_id FROM entries WHERE id=?");
++    function visible(id, at) {
++        const owner = entry.get(at)?.conversation_id;
++        while (owner !== id) {
++            const parent = records.get(id)?.parent;
++            if (!parent || parent.at < at)
++                return false;
++            id = parent.conversationId;
++        }
++        return true;
++    }
++    for (const context of input.contexts) {
++        const id = context.conversationId;
++        const hasCheckpoints = context.checkpoints.length > 0 || context.retainWhole;
++        let bound = context.active &&
++            !context.hasParentContext &&
++            !context.deleted &&
++            !context.selectableHead &&
++            replaced.get(context.sessionKey)?.has(id) &&
++            hasCheckpoints
++            ? -1
++            : Infinity;
++        if (context.retainWhole)
++            bound = Infinity;
++        for (const checkpoint of context.checkpoints) {
++            const target = checkpoint.conversationId;
++            const at = checkpoint.entryId;
++            if (!valid(target))
++                return;
++            if (target !== id || !visible(id, at)) {
++                bound = Infinity;
++                keep(target, at);
++            }
++            else
++                bound = Math.max(bound, at);
++        }
++        keep(id, Number.isFinite(bound) ? inputBound(db, context, bound) : Infinity);
++    }
++    const owners = new Set();
++    const ownerTask = db.prepare("SELECT json_extract(record,'$.input.kind') AS kind,json_extract(record,'$.input.assistant') AS assistant FROM tasks WHERE id=? AND conversation_id=?");
++    // Raising a bound can expose another child or widen a shared ancestor.
++    for (const id of queue) {
++        queue.delete(id);
++        if (!valid(id))
++            return;
++        const { parent, owner } = records.get(id);
++        const bound = bounds.get(id);
++        if (parent)
++            keep(parent.conversationId, Math.min(bound, parent.at));
++        for (const child of records.values()) {
++            if (child.owner?.conversationId === id && child.owner.taskId <= bound)
++                keep(child.id, Infinity);
++        }
++        if (owner) {
++            const task = ownerTask.get(owner.taskId, owner.conversationId);
++            if (!task)
++                return;
++            owners.add(owner.conversationId);
++            keep(owner.conversationId, task.kind === "model" &&
++                typeof task.assistant === "number" &&
++                Number.isSafeInteger(task.assistant) &&
++                task.assistant > 0
++                ? Math.max(owner.taskId, task.assistant)
++                : Infinity);
++        }
++    }
++    const bypass = new Set();
++    const contributes = db.prepare("SELECT 1 FROM entries WHERE conversation_id=? AND id<=? LIMIT 1");
++    for (const [id, bound] of bounds) {
++        if (!claimed.has(id) && !owners.has(id) && records.get(id)?.parent && !contributes.get(id, bound))
++            bypass.add(id);
++    }
++    const changes = new Map();
++    for (const id of bypass)
++        bounds.delete(id);
++    for (const id of bounds.keys()) {
++        const record = records.get(id);
++        let parent = record.parent;
++        if (!parent || !bypass.has(parent.conversationId))
++            continue;
++        let at = Number(parent.at);
++        while (bypass.has(parent.conversationId)) {
++            parent = records.get(parent.conversationId).parent;
++            at = Math.min(at, parent.at);
++        }
++        if ((bounds.get(parent.conversationId) ?? -1) < at)
++            return;
++        changes.set(id, JSON.stringify({ ...record, parent: { conversationId: parent.conversationId, at } }));
++    }
++    return { bounds, replacements: changes };
++}
++const submissionFilter = `k.max_entry IS NULL OR (s.id<=k.max_entry
++  AND coalesce(json_extract(s.record,'$.entry'),0)<=k.max_entry
++  AND coalesce(json_extract(s.record,'$.answer'),0)<=k.max_entry)`;
++function filters(db, plan, source) {
++    db.exec("CREATE TEMP TABLE keep_conv(id INTEGER PRIMARY KEY,max_entry INTEGER,replacement TEXT); CREATE TEMP TABLE keep_task(id INTEGER PRIMARY KEY)");
++    const insert = db.prepare("INSERT INTO keep_conv VALUES(?,?,?)");
++    for (const [id, bound] of plan.bounds)
++        insert.run(id, Number.isFinite(bound) ? bound : null, plan.replacements.get(id) ?? null);
++    // Owner task IDs are included by construction in the owning conversation's bound.
++    db.exec(`WITH RECURSIVE required(id) AS (
++    SELECT t.id FROM ${source}.tasks t JOIN keep_conv k ON t.conversation_id=k.id WHERE k.max_entry IS NULL OR t.id<=k.max_entry
++    UNION SELECT json_extract(e.record,'$.byTaskId') FROM ${source}.entries e JOIN keep_conv k ON e.conversation_id=k.id
++      WHERE k.max_entry IS NOT NULL AND e.id<=k.max_entry
++    UNION SELECT json_extract(t.record,'$.owner') FROM ${source}.tasks t JOIN required r ON r.id=t.id
++  ) INSERT INTO keep_task SELECT id FROM required WHERE id IS NOT NULL`);
++}
++function wouldDrop(db, plan) {
++    if (db.prepare("SELECT count(*) AS n FROM conversations").get()?.n !== plan.bounds.size)
++        return true;
++    if (![...plan.bounds.values()].some(Number.isFinite))
++        return false;
++    filters(db, plan, "main");
++    return !!db
++        .prepare(`SELECT 1 FROM entries e JOIN keep_conv k ON e.conversation_id=k.id WHERE e.id>k.max_entry
++    UNION ALL SELECT 1 FROM tasks WHERE id NOT IN (SELECT id FROM keep_task)
++    UNION ALL SELECT 1 FROM submissions s JOIN keep_conv k ON s.conversation_id=k.id WHERE NOT (${submissionFilter}) LIMIT 1`)
++        .get();
++}
++async function copy(source, destination, plan) {
++    const storage = await SqliteStorage.open(await openNodeSqliteDatabase(destination));
++    await storage.close(BACKGROUND_CONTEXT);
++    const db = new DatabaseSync(destination, { timeout: DEFAULT_BUSY_TIMEOUT_MS });
++    try {
++        db.prepare("ATTACH DATABASE ? AS src").run(pathToFileURL(source).href + "?mode=ro");
++        filters(db, plan, "src");
++        db.exec(`BEGIN IMMEDIATE;
++      UPDATE main.durable_metadata SET (next_id,next_seq)=(SELECT next_id,next_seq FROM src.durable_metadata WHERE singleton=1) WHERE singleton=1;
++      INSERT INTO main.conversations SELECT c.id,c.owner_conversation_id,c.owner_task_id,coalesce(k.replacement,c.record)
++        FROM src.conversations c JOIN keep_conv k USING(id);
++      INSERT INTO main.entries SELECT e.* FROM src.entries e JOIN keep_conv k ON e.conversation_id=k.id
++        WHERE k.max_entry IS NULL OR e.id<=k.max_entry;
++      INSERT INTO main.tasks SELECT t.* FROM src.tasks t JOIN keep_task USING(id);
++      INSERT INTO main.submissions SELECT s.* FROM src.submissions s JOIN keep_conv k ON s.conversation_id=k.id WHERE ${submissionFilter};
++      INSERT INTO main.documents SELECT * FROM src.documents WHERE scope_kind='session'
++        OR (scope_kind='conversation' AND owner_id IN (SELECT id FROM keep_conv))
++        OR (scope_kind='task' AND owner_id IN (SELECT id FROM main.tasks));
++      INSERT INTO main.document_revisions SELECT * FROM src.document_revisions WHERE document_id IN (SELECT id FROM main.documents);
++      INSERT INTO main.record_ids SELECT id,'conversation' FROM main.conversations
++        UNION ALL SELECT id,'entry' FROM main.entries UNION ALL SELECT id,'task' FROM main.tasks
++        UNION ALL SELECT id,'submission' FROM main.submissions UNION ALL SELECT id,'document' FROM main.documents;
++      COMMIT;
++      DETACH DATABASE src;
++      PRAGMA wal_checkpoint(TRUNCATE);`);
++    }
++    finally {
++        db.close();
++    }
++}
++/** Analyze whether a durable SQLite store can be rebuilt with only the retained conversations. */
++export function analyzeSqliteStoreRetention(sourcePath, input) {
++    if (!input ||
++        !Array.isArray(input.contexts) ||
++        input.contexts.length === 0 ||
++        input.contexts.some((context) => !Number.isSafeInteger(context.conversationId) ||
++            context.conversationId <= 0 ||
++            !Array.isArray(context.checkpoints) ||
++            context.checkpoints.some((checkpoint) => !Number.isSafeInteger(checkpoint.conversationId) ||
++                checkpoint.conversationId <= 0 ||
++                !Number.isSafeInteger(checkpoint.entryId) ||
++                checkpoint.entryId <= 0)))
++        return { status: "deferred" };
++    const db = new DatabaseSync(sourcePath, { readOnly: true });
++    try {
++        if (!schemaSupported(db))
++            return { status: "deferred" };
++        const plan = retention(db, input);
++        if (!plan)
++            return { status: "deferred" };
++        if (!wouldDrop(db, plan))
++            return { status: "unchanged" };
++        return { status: "compacted", plan };
++    }
++    finally {
++        db.close();
++    }
++}
++/** Copy the retained subset of a durable SQLite store into a new initialized store file. */
++export async function copyRetainedSqliteStore(sourcePath, destinationPath, plan) {
++    await copy(sourcePath, destinationPath, plan);
++}
++//# sourceMappingURL=compact.js.map
+diff --git a/dist/storage/sqlite/node.d.ts b/dist/storage/sqlite/node.d.ts
+index a5e1e7df0c977d97222f1db59d13b6d842b4eb53..2bcdcc396836ddc9b3ce57f1fa2280cbff7048e8 100644
+--- a/dist/storage/sqlite/node.d.ts
++++ b/dist/storage/sqlite/node.d.ts
+@@ -1,6 +1,7 @@
+ import { type NodeSqliteDatabaseOptions } from "@earendil-works/chord/sqlite/node";
+ import { SqliteStorage, type SqliteStorageOptions } from "./storage.ts";
+ export { NodeSqliteDatabase, type NodeSqliteDatabaseOptions, openNodeSqliteDatabase, } from "@earendil-works/chord/sqlite/node";
++export { analyzeSqliteStoreRetention, copyRetainedSqliteStore, type SqliteStoreRetentionCheckpoint, type SqliteStoreRetentionContext, type SqliteStoreRetentionInput, type SqliteStoreRetentionPlan, type SqliteStoreRetentionRequest, type SqliteStoreRetentionResult, } from "./compact.ts";
+ /** Node SQLite connection settings plus durable storage options. */
+ export type NodeSqliteStorageOptions = NodeSqliteDatabaseOptions & SqliteStorageOptions;
+ /** Open or create file-backed durable storage using Node's built-in SQLite, optionally under a table prefix. */
+diff --git a/dist/storage/sqlite/node.js b/dist/storage/sqlite/node.js
+index 320693abfb824f3b99b70fb5ac305156b8378f8e..6ff729b57329c83d07f714373b6bfe4f5dc3c352 100644
+--- a/dist/storage/sqlite/node.js
++++ b/dist/storage/sqlite/node.js
+@@ -2,6 +2,7 @@ import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
+ import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
+ import { SqliteStorage } from "./storage.js";
+ export { NodeSqliteDatabase, openNodeSqliteDatabase, } from "@earendil-works/chord/sqlite/node";
++export { analyzeSqliteStoreRetention, copyRetainedSqliteStore, } from "./compact.js";
+ /** Open or create file-backed durable storage using Node's built-in SQLite, optionally under a table prefix. */
+ export async function openNodeSqliteStorage(path, options = {}) {
+     const { prefix, ...databaseOptions } = options;
 diff --git a/dist/storage/sqlite/storage.d.ts b/dist/storage/sqlite/storage.d.ts
-index 22a6246..beb3545 100644
+index 22a6246735be5cc1aeb56716f45602dbd6c5e088..beb3545e3663ad288206127f9a41a8b6c4ed653c 100644
 --- a/dist/storage/sqlite/storage.d.ts
 +++ b/dist/storage/sqlite/storage.d.ts
 @@ -22,6 +22,8 @@ export declare class SqliteStorage implements Storage {
@@ -1241,7 +1638,7 @@ index 22a6246..beb3545 100644
       * Commit `batches` in one SQL transaction, each with its own seq. Each batch is checked before it writes anything,
       * against the state the earlier ones left, and the first one refused ends the batch: the transaction commits the ones
 diff --git a/dist/storage/sqlite/storage.js b/dist/storage/sqlite/storage.js
-index 5167818..b74cb8e 100644
+index 5167818422923a22f5797863276ea12c6ed1b705..b74cb8e6c076d505a48f01692651b723010e7a74 100644
 --- a/dist/storage/sqlite/storage.js
 +++ b/dist/storage/sqlite/storage.js
 @@ -3,7 +3,7 @@ import { StorageRequestError } from "../../errors.js";
@@ -1277,30 +1674,8 @@ index 5167818..b74cb8e 100644
      async commit(batches, receive, _context) {
          this.assertOpen();
          const seqs = [];
-diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 2bc11e9..a5fa6d6 100644
---- a/dist/types.d.ts
-+++ b/dist/types.d.ts
-@@ -500,6 +500,8 @@ export type SubmissionNotify = {
- /** Durable lifecycle of one admitted user input, passive entry write, or continue. */
- export type SubmissionRecord = (SubmissionRecordBase & {
-     readonly type: "input";
-+    /** First generation task of the consuming run; absent until placement or on pre-metadata records. */
-+    readonly runId?: TaskId;
- } & ({
-     /** Admitted but not yet represented in the transcript. */
-     readonly status: "queued";
-@@ -988,6 +990,8 @@ export interface Tx {
-      * `settleSubmission()`. Inbox boundaries place the submissions they select.
-      */
-     placeSubmission(id: SubmissionId, entry: EntryId): void;
-+    /** Bind a placed input to its consuming run in the same commit; settled inputs retain the identity. */
-+    bindSubmissionRun(id: SubmissionId, runId: TaskId): void;
-     /**
-      * Deliver `value` to task `taskId` under `key`: stored in the task until a sleep on the key wakes on it, also when the
-      * task does not sleep on it yet. Reads the task, so it throws `ReadAfterWrite` after the commit's first table write;
 diff --git a/dist/tools/bash.d.ts b/dist/tools/bash.d.ts
-index 87d05c5fab3b..f306ea66297e 100644
+index 87d05c5fab3b51c335df4451e90825ef0d2015e7..f306ea66297e7d9fe762aa9b666a85f4f7cc0e05 100644
 --- a/dist/tools/bash.d.ts
 +++ b/dist/tools/bash.d.ts
 @@ -1,3 +1,4 @@
@@ -1352,7 +1727,7 @@ index 87d05c5fab3b..f306ea66297e 100644
  /**
   * Runs a PowerShell command, like `bash` but through PowerShell instead of the environment's shell: `pwsh` (PowerShell
 diff --git a/dist/tools/bash.js b/dist/tools/bash.js
-index aeb7ebd14830..7b31e8891a8a 100644
+index aeb7ebd14830be1888f94e22f6a282e081cef97d..f70b90afab014af82529bda9b35b9328e5abedcd 100644
 --- a/dist/tools/bash.js
 +++ b/dist/tools/bash.js
 @@ -1,4 +1,4 @@
@@ -1476,19 +1851,23 @@ index aeb7ebd14830..7b31e8891a8a 100644
          },
      });
  }
-diff --git a/dist/tools/index.d.ts b/dist/tools/index.d.ts
-index dc06b0be86a2..78fd2c120ab3 100644
---- a/dist/tools/index.d.ts
-+++ b/dist/tools/index.d.ts
-@@ -1,5 +1,5 @@
- import { type ReadToolOptions } from "./read.ts";
--export { type BashExecution, type BashPrepare, type BashToolInput, type BashToolOptions, createBashTool, createPowerShellTool, type PowerShellToolInput, type PowerShellToolOptions, } from "./bash.ts";
-+export { type BackgroundBashToolInput, type RunningShellOutput, type BackgroundBashExec, type BackgroundBashToolOptions, type BashExecution, type BashPrepare, type BashToolInput, type BashToolOptions, createBashTool, createPowerShellTool, type PowerShellToolInput, type PowerShellToolOptions, } from "./bash.ts";
- export { createEditTool, type EditToolDetails, type EditToolInput } from "./edit.ts";
- export { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, imageLimits, type PreparedImage, } from "./image-processor.ts";
- export { createReadTool, type ReadToolDetails, type ReadToolInput, type ReadToolOptions } from "./read.ts";
+diff --git a/dist/tools/edit-diff.d.ts b/dist/tools/edit-diff.d.ts
+index cc63eec031d9d7c0b3f5ded3250f0ba6f155fe35..64fef5b9665966bc4a5be6e03915fd370ea0eb4a 100644
+--- a/dist/tools/edit-diff.d.ts
++++ b/dist/tools/edit-diff.d.ts
+@@ -52,7 +52,10 @@ export interface Edit {
+ export interface AppliedEditsResult {
+     baseContent: string;
+     newContent: string;
++    matchedEdits: MatchedEdit[];
++    replacementBaseContent: string;
+ }
++export declare function generateBoundedEditDetails(path: string, applied: AppliedEditsResult, contextLines?: number): import("./edit.js").EditToolDetails;
+ /**
+  * Find oldText in content, trying exact match first, then fuzzy match.
+  * When fuzzy matching is used, the returned contentForReplacement is the
 diff --git a/dist/tools/edit-diff.js b/dist/tools/edit-diff.js
-index b072c1c..722c40d 100644
+index b072c1c19ef4750b9e6a0048f0eae68fd8bc67b9..722c40da2d4bb0699ebba668fb7d10a840fcbe88 100644
 --- a/dist/tools/edit-diff.js
 +++ b/dist/tools/edit-diff.js
 @@ -1,6 +1,7 @@
@@ -1636,23 +2015,29 @@ index b072c1c..722c40d 100644
  }
  /** Generate a standard unified patch. */
  export function generateUnifiedPatch(path, oldContent, newContent, contextLines = 4) {
-diff --git a/dist/tools/edit-diff.d.ts b/dist/tools/edit-diff.d.ts
-index cc63eec..64fef5b 100644
---- a/dist/tools/edit-diff.d.ts
-+++ b/dist/tools/edit-diff.d.ts
-@@ -52,7 +52,10 @@ export interface Edit {
- export interface AppliedEditsResult {
-     baseContent: string;
-     newContent: string;
-+    matchedEdits: MatchedEdit[];
-+    replacementBaseContent: string;
- }
-+export declare function generateBoundedEditDetails(path: string, applied: AppliedEditsResult, contextLines?: number): import("./edit.js").EditToolDetails;
- /**
-  * Find oldText in content, trying exact match first, then fuzzy match.
-  * When fuzzy matching is used, the returned contentForReplacement is the
+diff --git a/dist/tools/edit.d.ts b/dist/tools/edit.d.ts
+index f6fa9ce3d11d572617eb2f1eaed276e3d4f735dd..668d3e788a9dcc8d9fcb4cd8ebf62cc61e2f704c 100644
+--- a/dist/tools/edit.d.ts
++++ b/dist/tools/edit.d.ts
+@@ -9,8 +9,14 @@ declare const editSchema: import("@earendil-works/pi-schema").Schema<{
+ }>;
+ export type EditToolInput = Static<typeof editSchema>;
+ export type EditToolDetails = {
+-    diff: string;
+-    patch: string;
++    diff?: string;
++    patch?: string;
++    diffTruncated?: boolean;
++    diffTruncatedReason?: "line_length" | "total_size";
++    diffSummary?: string;
++    originalBytes?: number;
++    originalPatchBytes?: number;
++    maxLineChars?: number;
+     firstChangedLine?: number;
+ };
+ export declare function createEditTool(): ToolRegistration<typeof editSchema, EditToolDetails>;
 diff --git a/dist/tools/edit.js b/dist/tools/edit.js
-index a5dd5a1..bc5723c 100644
+index a5dd5a1db98b8917be3005327971577b09b3554b..bc5723ccc863ce307890e4e75face0a5f3588d26 100644
 --- a/dist/tools/edit.js
 +++ b/dist/tools/edit.js
 @@ -1,6 +1,6 @@
@@ -1690,24 +2075,36 @@ index a5dd5a1..bc5723c 100644
                  return {
                      output: [{ type: "text", text: `Successfully replaced ${edits.length} block(s) in ${path}.` }],
                      details,
-diff --git a/dist/tools/edit.d.ts b/dist/tools/edit.d.ts
-index f6fa9ce..668d3e7 100644
---- a/dist/tools/edit.d.ts
-+++ b/dist/tools/edit.d.ts
-@@ -9,8 +9,14 @@ declare const editSchema: import("@earendil-works/pi-schema").Schema<{
- }>;
- export type EditToolInput = Static<typeof editSchema>;
- export type EditToolDetails = {
--    diff: string;
--    patch: string;
-+    diff?: string;
-+    patch?: string;
-+    diffTruncated?: boolean;
-+    diffTruncatedReason?: "line_length" | "total_size";
-+    diffSummary?: string;
-+    originalBytes?: number;
-+    originalPatchBytes?: number;
-+    maxLineChars?: number;
-     firstChangedLine?: number;
- };
- export declare function createEditTool(): ToolRegistration<typeof editSchema, EditToolDetails>;
+diff --git a/dist/tools/index.d.ts b/dist/tools/index.d.ts
+index 4f1294e2b296c824441264407edd77f8e4889c01..579a3bb80d0232ba031190294f39b4e3481c0abf 100644
+--- a/dist/tools/index.d.ts
++++ b/dist/tools/index.d.ts
+@@ -1,5 +1,5 @@
+ import { type ReadToolOptions } from "./read.ts";
+-export { type BashExecution, type BashPrepare, type BashToolInput, type BashToolOptions, createBashTool, createPowerShellTool, type PowerShellToolInput, type PowerShellToolOptions, } from "./bash.ts";
++export { type BackgroundBashToolInput, type RunningShellOutput, type BackgroundBashExec, type BackgroundBashToolOptions, type BashExecution, type BashPrepare, type BashToolInput, type BashToolOptions, createBashTool, createPowerShellTool, type PowerShellToolInput, type PowerShellToolOptions, } from "./bash.ts";
+ export { createEditTool, type EditToolDetails, type EditToolInput } from "./edit.ts";
+ export { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, imageLimits, type PreparedImage, } from "./image-processor.ts";
+ export { createReadTool, type ReadToolDetails, type ReadToolInput, type ReadToolOptions } from "./read.ts";
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 2bc11e93fba8eb8439f370cefc68281381d56b0a..a5fa6d6e168d2d9ee886db7a9426d826b62dcaa4 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -500,6 +500,8 @@ export type SubmissionNotify = {
+ /** Durable lifecycle of one admitted user input, passive entry write, or continue. */
+ export type SubmissionRecord = (SubmissionRecordBase & {
+     readonly type: "input";
++    /** First generation task of the consuming run; absent until placement or on pre-metadata records. */
++    readonly runId?: TaskId;
+ } & ({
+     /** Admitted but not yet represented in the transcript. */
+     readonly status: "queued";
+@@ -988,6 +990,8 @@ export interface Tx {
+      * `settleSubmission()`. Inbox boundaries place the submissions they select.
+      */
+     placeSubmission(id: SubmissionId, entry: EntryId): void;
++    /** Bind a placed input to its consuming run in the same commit; settled inputs retain the identity. */
++    bindSubmissionRun(id: SubmissionId, runId: TaskId): void;
+     /**
+      * Deliver `value` to task `taskId` under `key`: stored in the task until a sleep on the key wakes on it, also when the
+      * task does not sleep on it yet. Reads the task, so it throws `ReadAfterWrite` after the commit's first table write;

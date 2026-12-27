@@ -291,10 +291,10 @@ the link, so several tasks can bind one conversation. `agent_session.task_id` ma
 a task's background run sessions. Session lists tell conversations apart by type alone,
 so desktop DataApi and remote lists show every conversation, task-linked or not, with
 background exclusion and pin ordering. The desktop sidebar and single-Agent panel
-each remember their own source, status and workspace filters. Both hide task-linked
-conversations by default, including manually bound conversations and retained results.
-A task link takes precedence over a channel link, followed by imported and ordinary
-conversations. These view filters leave history, search and direct navigation unchanged.
+each remember their own source, status and workspace filters. Both hide the
+scheduled source by default: conversations linked to tasks but bound by none, such as
+retained results. It takes precedence over a channel link, followed by imported and
+ordinary conversations. A bound conversation skips the scheduled source and stays listed. These view filters leave history, search and direct navigation unchanged.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
 visibility and Agent ownership before querying the task's conversation links.
@@ -620,7 +620,9 @@ Agent Sessions communicate through the same host-owned message and runtime path;
 processes never connect to one another. A delivery is an ordinary `agent_session_message` in the
 receiver Session plus Main-authored routing and lifecycle metadata. The database records work still
 owed. `AgentSessionDeliveryService` schedules directly from durable `accepted` rows; delivery never
-enters the runtime's process-local follow-up queue.
+enters the runtime's process-local follow-up queue. An accepted delivery also yields while the
+Session's composer follow-up queue has runnable items: draining, pausing, or emptying that queue
+wakes delivery scheduling again.
 
 ### Tool contract
 
@@ -1084,7 +1086,7 @@ the gateway credential and provider-prefixed model IDs. Provider execution owns
 upstream credentials, headers, key rotation and billing; editing those upstream
 settings does not invalidate a warm Query's gateway identity. Explicit external
 CLI subscription login retains native authentication. See the gateway's
-[internal endpoint policy](../api-gateway/README.md#internal-listener-for-cherry-consumers).
+[internal endpoint policy](../api-gateway/protocol-and-lifecycle.md#internal-listener-for-cherry-consumers).
 
 `RootMessageProjection` resolves sources to parts and applies live changes. Pi and Pi Durable
 root observers capture a single native source when reconciling structure. Their Main adapter
@@ -1560,12 +1562,16 @@ excerpts with 500/1,000 character budgets and an explicit omission marker. Faile
 retain at most 256 characters of error text. Persisted results reuse stored excerpts and
 structured identities without loading full blobs. Complete outputs remain in product
 history for display. Drivers use their ordinary input and attachment conversion.
-Pi Durable initializes reference text through a passive native write before dispatching the
-original input, so local commands and autonomous goal rounds retain the same model context.
-The native request ID deduplicates initialization across reopening. The reference entry starts
-no model run and is excluded from product projections and behavior-authorizing user history.
-Native admission still checks the original product message parts; reference context does
-not rewrite user messages or dispatch historical tools.
+Pi Durable initializes reference text through `seedReference(seedId, text)` — a passive native
+write keyed by the context ID — before dispatching the original input, so local commands and
+autonomous goal rounds retain the same model context. The runtime accepts a seed only while
+committed native user input, assistant output, compaction, or prior reference context is absent,
+returning `written`, `already-present`, or `history-exists`; any outcome settles `handoffStatus`
+to `delivered`, and a declined seed suppresses the `data-handoff` divider. Cross-agent delta
+updates use `syncDelta(deltaId, text)` with message-scoped request IDs and remain allowed after
+native history. The reference entry starts no model run and is excluded from product projections
+and behavior-authorizing user history. Native admission still checks the original product message
+parts; reference context does not rewrite user messages or dispatch historical tools.
 
 Fresh native bindings use the selected product position as their anchor, keeping sibling
 paths independent. Local commands route against the original input without reference-context

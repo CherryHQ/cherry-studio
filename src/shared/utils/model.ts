@@ -455,9 +455,9 @@ export const getLowerBaseModelName = (id: string, delimiter: string = '/'): stri
     : id
 
   let baseModelName = getBaseModelName(normalizedId, delimiter).toLowerCase()
-  if (baseModelName.endsWith(':free')) baseModelName = baseModelName.replace(':free', '')
-  if (baseModelName.endsWith('(free)')) baseModelName = baseModelName.replace('(free)', '')
-  if (baseModelName.endsWith(':cloud')) baseModelName = baseModelName.replace(':cloud', '')
+  if (baseModelName.endsWith(':free')) baseModelName = baseModelName.slice(0, -':free'.length)
+  if (baseModelName.endsWith('(free)')) baseModelName = baseModelName.slice(0, -'(free)'.length)
+  if (baseModelName.endsWith(':cloud')) baseModelName = baseModelName.slice(0, -':cloud'.length)
   return baseModelName
 }
 

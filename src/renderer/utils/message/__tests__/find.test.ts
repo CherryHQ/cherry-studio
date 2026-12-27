@@ -46,6 +46,21 @@ describe('message/find', () => {
 
     expect(getMainTextContent(message)).toBe('Answer')
   })
+
+  it('excludes commentary from naming/copy when a final answer exists, while keeping full export and commentary-only fallback', () => {
+    const mixed = createExportView([
+      { type: 'text', text: 'Inspecting files.', providerMetadata: { codex: { phase: 'commentary' } } },
+      { type: 'text', text: 'Bug fixed in line 42.', providerMetadata: { codex: { phase: 'final_answer' } } }
+    ] as MessageExportView['parts'])
+
+    expect(getNamingTextContent(mixed)).toBe('Bug fixed in line 42.')
+    expect(getMainTextContent(mixed)).toBe('Inspecting files.\n\nBug fixed in line 42.')
+
+    const commentaryOnly = createExportView([
+      { type: 'text', text: 'Inspecting files.', providerMetadata: { openai: { phase: 'commentary' } } }
+    ] as MessageExportView['parts'])
+    expect(getNamingTextContent(commentaryOnly)).toBe('Inspecting files.')
+  })
 })
 
 it('exports the original numbers and sources stored on a migrated answer', () => {

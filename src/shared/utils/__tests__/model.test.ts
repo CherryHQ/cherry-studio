@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { CHERRYAI_DEFAULT_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import {
+  getLowerBaseModelName,
   getRawModelId,
   isAudioModel,
   isClaude4SeriesModel,
@@ -315,5 +316,15 @@ describe('isDeepSeekModel', () => {
   ])('classifies wire id %s as %s', (apiModelId, expected) => {
     const model: Model = { ...createModel(), id: `custom::${apiModelId}`, providerId: 'custom', apiModelId, name: 'M' }
     expect(isDeepSeekModel(model)).toBe(expected)
+  })
+})
+
+describe('getLowerBaseModelName', () => {
+  it.each([
+    ['openrouter/deepseek:free:beta:free', 'deepseek:free:beta'],
+    ['agent/gpt-4(free):preview(free)', 'gpt-4(free):preview'],
+    ['local/kimi:cloud:archive:cloud', 'kimi:cloud:archive']
+  ])('removes only the trailing listing suffix from %s', (id, expected) => {
+    expect(getLowerBaseModelName(id)).toBe(expected)
   })
 })

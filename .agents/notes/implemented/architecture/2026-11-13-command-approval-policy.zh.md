@@ -10,7 +10,7 @@ Status: implemented
 
 [PR #24382](https://github.com/CherryHQ/cherry-studio/pull/24382) 负责子智能体权限继承、嵌套工具审批路由和审批界面修复。首次 Shell 确认、整个会话的 Shell 授权及扩展命令模式已按维护者要求移出其范围。本独立决策定义 auto 模式下的结构化命令策略：普通命令自动执行，风险调用逐次询问，强制拒绝优先。它沿用审批来源和子智能体路由，不引入首次授权。这是一份授权策略契约，并不表示未命中规则的命令就是安全的。
 
-[内置删除保护决策](../../implemented/bug-fix/2026-11-05-builtin-delete-guard-command-parsing.md) 仍然负责记录已审计的误报、包装命令覆盖范围及其使用体验保护的局限。两份记录保持交叉链接，在共享语法解析器并将命令规则迁入 JSON 时保留这些事实。本 Spec 不删除任何已有记录，也不改变其状态。
+[内置删除保护决策](../../archived/bug-fix/2026-11-05-builtin-delete-guard-command-parsing.md) 仍然负责记录已审计的误报、包装命令覆盖范围及其使用体验保护的局限。两份记录保持交叉链接，在共享语法解析器并将命令规则迁入 JSON 时保留这些事实。本 Spec 不删除任何已有记录，也不改变其状态。
 
 ## 决策
 
@@ -104,7 +104,7 @@ Schema 包含版本、用于诊断的修订标识、固定的 auto 默认行为�
 
 ### 解析器与语义模型
 
-使用 `@vscode/tree-sitter-wasm` 0.3.1 及其配套运行时、Bash 和 PowerShell 语法。主进程构建打包 JavaScript，并仅输出这三份 WASM 资源供桌面端离线使用。原有内置 guard 复用同一语法解析器，同时保留各语言的破坏性操作检测。这取代了 [Windows PowerShell 说明](../bug-fix/2026-11-10-pi-windows-powershell.md) 中的启发式检测。
+使用 `@vscode/tree-sitter-wasm` 0.3.1 及其配套运行时、Bash 和 PowerShell 语法。主进程构建打包 JavaScript，并仅输出这三份 WASM 资源供桌面端离线使用。原有内置 guard 复用同一语法解析器，同时保留各语言的破坏性操作检测。这取代了 [Windows PowerShell 说明](../../archived/bug-fix/2026-11-10-pi-windows-powershell.md) 中的启发式检测。
 
 ```mermaid
 flowchart TD

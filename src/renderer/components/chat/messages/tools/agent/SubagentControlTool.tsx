@@ -152,15 +152,7 @@ function resolveControlErrorText(output: unknown, hasError?: boolean, toolStatus
   )
 }
 
-function SubagentControlLabel({
-  tool,
-  entries,
-  isWorking
-}: {
-  tool: SubagentControlToolCall
-  entries?: SubagentEntry[]
-  isWorking?: boolean
-}) {
+function SubagentControlLabel({ tool, entries }: { tool: SubagentControlToolCall; entries?: SubagentEntry[] }) {
   const { t } = useTranslation()
   const Icon = getSubagentControlActionIcon(tool.action)
   const actionLabel = t(getSubagentControlActionLabelKey(tool.action))
@@ -170,9 +162,7 @@ function SubagentControlLabel({
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className={cn('shrink-0', isWorking ? 'text-muted-foreground' : 'font-medium text-foreground')}>
-        {actionLabel}
-      </span>
+      <span className="shrink-0 font-normal text-muted-foreground">{actionLabel}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
       {model && <span className="shrink-0 text-xs font-normal text-foreground-tertiary">· {model}</span>}
     </span>
@@ -334,7 +324,7 @@ export function presentSubagentControlTool({
 
   return {
     key: `subagent_control:${tool.action}`,
-    header: <SubagentControlLabel tool={tool} entries={entries} isWorking={isWorking} />,
+    header: <SubagentControlLabel tool={tool} entries={entries} />,
     actions:
       toolCallId && tool.targetIds && tool.targetIds.length > 0 ? (
         <SubagentJumpAction tool={tool} toolCallId={toolCallId} />

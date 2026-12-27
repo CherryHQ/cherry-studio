@@ -295,6 +295,43 @@ describe('serializeError', () => {
     expect(JSON.stringify(serialized)).not.toContain('private prompt')
   })
 
+  // Response headers never cross the IPC boundary, so a refusal the gateway declares only in
+  // `Cherry-Error-Code` must be classified here or the UI falls back to the 429 rate-limit text.
+  it.each([
+    ['canonical', { 'Cherry-Error-Code': 'QUOTA_EXHAUSTED' }],
+    ['lower-cased', { 'cherry-error-code': 'QUOTA_EXHAUSTED' }]
+  ])('retains a quota refusal declared only in the %s response header', (_name, responseHeaders) => {
+    const error = new APICallError({
+      message: 'Request rejected by provider',
+      url: 'https://cloud.invalid',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders,
+      responseBody: JSON.stringify({ error: { message: 'Request rejected by provider' } })
+    })
+
+    expect(serializeError(error)).toMatchObject({ statusCode: 429, providerErrorCategory: 'quota' })
+    expect(
+      serializeError(new RetryError({ message: 'Failed', reason: 'maxRetriesExceeded', errors: [error] })).lastError
+    ).toMatchObject({ providerErrorCategory: 'quota' })
+  })
+
+  it.each([
+    ['no header', undefined],
+    ['another gateway code', { 'Cherry-Error-Code': 'REQUEST_IN_PROGRESS' }]
+  ])('keeps a 429 with %s a rate limit', (_name, responseHeaders) => {
+    const error = new APICallError({
+      message: 'Request rejected by provider',
+      url: 'https://cloud.invalid',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders,
+      responseBody: JSON.stringify({ error: { message: 'Request rejected by provider' } })
+    })
+
+    expect(serializeError(error)).toMatchObject({ statusCode: 429, providerErrorCategory: 'rate_limit' })
+  })
+
   // The renderer consumer (ErrorBlock description + ErrorDetailModal detail row)
   // reads these fields to tell empty OCR output apart from a failing processor;
   // dropping them at the IPC boundary would reintroduce the generic unknown

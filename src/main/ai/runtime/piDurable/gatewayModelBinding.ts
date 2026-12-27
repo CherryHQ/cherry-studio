@@ -1,14 +1,25 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 
 import type { AssistantMessage, Usage } from '@earendil-works/pi-ai'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
+import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { getPiTraceContext } from '@main/ai/observability'
+import {
+  answeredModelSnapshot,
+  measureTurnBody,
+  type ModelRouter,
+  modelRouterRegistry,
+  type RoutingAttempt
+} from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
-import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
+import { gatewayAddressForUniqueModelId, resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
+import type { ModelSnapshot } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
@@ -32,6 +43,20 @@ import {
 
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 
+type PiStreamSimple = NonNullable<Parameters<ModelRuntime['registerProvider']>[1]['streamSimple']>
+type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'> & {
+  agentContextId?: string
+}
+interface BindingOptions {
+  nativeProviders?: readonly [string, ...string[]]
+  transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
+}
+
+type PiGatewayModelBinding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
+
+// The routed attempt a call belongs to; per call, because one binding serves every attempt on its model.
+const routingAttemptScope = new AsyncLocalStorage<RoutingAttempt>()
+
 /**
  * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
  * pi's 4.5 MiB default fills a 32 MiB gateway body in about seven reads. Tightened to 1 MiB raw (~1.33 MiB
@@ -48,19 +73,23 @@ export const PI_TOOL_IMAGE_RESIZE = {
 
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(
-  input: Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>,
+  input: BindingInput,
   provider: Provider,
   model: Model,
-  onUsage?: (usage: Usage, nativeSessionId: string | undefined, responseId?: string) => void,
+  /** `answeredModel` is the real model a Cherry Cloud Auto step answered on. */
+  onUsage?: (
+    usage: Usage,
+    nativeSessionId: string | undefined,
+    responseId?: string,
+    answeredModel?: ModelSnapshot
+  ) => void,
   sharedModels?: ModelRuntime,
   onRetry?: (event: RetryPartData, nativeSessionId: string) => void,
-  bindingOptions?: {
-    nativeProviders?: readonly [string, ...string[]]
-    transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
-  }
+  bindingOptions?: BindingOptions
 ): Promise<{
   modelRuntime: ModelRuntime
   model: NonNullable<ReturnType<ModelRuntime['getModel']>>
+  compaction?: AgentChange['compaction']
   onRetry?: typeof onRetry
 }> {
   if (!isPiCompatibleModel(provider, model)) {
@@ -81,6 +110,7 @@ export async function createPiGatewayModelBinding(
   const gateway = application.get('ApiGatewayService')
   const { nativeProviders, transportFailures } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
+  const boundModelUniqueId = model.id
   const modalities: ('text' | 'image')[] = ['text']
   if (
     model.capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION) ||
@@ -96,9 +126,11 @@ export async function createPiGatewayModelBinding(
     ...(api === 'anthropic-messages' && (matchesPreset(provider, 'cherryin') || !isAnthropicModel(model))
       ? { allowEmptySignature: true }
       : {}),
-    // Cherry's endpoint capability overrides pi's always-true stream usage inference
-    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
-    // `stream_options` is chat-completions-only; Responses never carries it.
+    /**
+     * @quirk openai-compat-stream-options-usage: Forward dialect streamOptions into pi-ai compat.supportsUsageInStreaming so incompatible hosts omit stream_options.include_usage
+     * @why pi-ai sends stream_options.include_usage whenever supportsUsageInStreaming !== false, causing HTTP 400 Unknown parameter on incompatible OpenAI-compatible hosts
+     * @revisit Remove only if incompatible OpenAI-compatible proxies stop rejecting stream_options.include_usage
+     */
     ...(api === 'openai-completions'
       ? {
           supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions,
@@ -113,6 +145,25 @@ export async function createPiGatewayModelBinding(
       modelsPath: null,
       refreshOnCreate: false
     }))
+  // Steps that run on another real model reuse one binding per model, so the shared runtime keeps a bounded
+  // set of provider registrations.
+  const otherBindings = new Map<string, Promise<PiGatewayModelBinding>>()
+  const bindTo = (target: Provider, targetModel: Model): Promise<PiGatewayModelBinding> => {
+    const cached = otherBindings.get(targetModel.id)
+    if (cached) return cached
+    const binding = createPiGatewayModelBinding(
+      input,
+      target,
+      targetModel,
+      undefined,
+      modelRuntime,
+      onRetry,
+      transportFailures ? { transportFailures } : undefined
+    )
+    otherBindings.set(targetModel.id, binding)
+    binding.catch(() => otherBindings.delete(targetModel.id))
+    return binding
+  }
   // Native provider re-registration replaces its models and stream handler.
   const providerName =
     nativeProviders?.[0] ?? (sharedModels ? `cherry-gateway/${input.sessionId}/${randomUUID()}` : provider.id)
@@ -138,6 +189,7 @@ export async function createPiGatewayModelBinding(
     ],
     streamSimple: (model, context, options) => {
       const output = createAssistantMessageEventStream()
+      let answeredModel: ModelSnapshot | undefined
       void (async () => {
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
@@ -152,19 +204,25 @@ export async function createPiGatewayModelBinding(
             ? needsPlainToolReasoning(target.endpoint.endpointType, target.current.model, target.current.provider)
             : true
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
+          // A pending tool continuation stays on the real model that started it.
+          const router = pending ? undefined : modelRouterRegistry.get(boundModelUniqueId)
+          if (router) {
+            await streamRoutedAttempts({
+              router,
+              input,
+              context,
+              options,
+              output,
+              bindTo,
+              onAnswered: (model) => (answeredModel = model)
+            })
+            return
+          }
           if (pending && pending.model !== model.id) {
             const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()
             })
-            const binding = await createPiGatewayModelBinding(
-              input,
-              origin.provider,
-              origin.model,
-              undefined,
-              modelRuntime,
-              onRetry,
-              transportFailures ? { transportFailures } : undefined
-            )
+            const binding = await bindTo(origin.provider, origin.model)
             const stream = binding.modelRuntime.streamSimple(binding.model, context, options)
             for await (const event of stream) output.push(event)
             output.end(await stream.result())
@@ -176,6 +234,11 @@ export async function createPiGatewayModelBinding(
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
+          /**
+           * @quirk pi-google-thought-signature-replay-id: Normalize Cherry connection-scoped provider/API identities to native google-generative-ai during Pi replay
+           * @why Pi compares provider+API+model on history replay and strips Google thoughtSignature when Cherry's session/generation provider alias differs
+           * @revisit Remove once Pi supports stable logical provider identities decoupled from per-connection gateway registrations
+           */
           const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
             ...options,
             // Anthropic Messages requires a request budget even when the model ceiling is unknown.
@@ -185,6 +248,7 @@ export async function createPiGatewayModelBinding(
               ...input,
               cacheSessionId: options?.sessionId,
               replayRouteId: routeId,
+              routingAttempt: routingAttemptScope.getStore(),
               ...(model.api === 'google-generative-ai' && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
@@ -251,7 +315,7 @@ export async function createPiGatewayModelBinding(
       void output
         .result()
         .then((message) => {
-          if (!options?.readOnlyFork) onUsage?.(message.usage, options?.sessionId, message.responseId)
+          if (!options?.readOnlyFork) onUsage?.(message.usage, options?.sessionId, message.responseId, answeredModel)
         })
         .catch((error) => {
           loggerService.withContext('PiGatewayModelBinding').error('Failed to observe native model response', { error })
@@ -265,5 +329,87 @@ export async function createPiGatewayModelBinding(
   }
   const registered = modelRuntime.getModel(providerName, modelId)
   if (!registered) throw new Error(`Pi gateway model ${modelId} was not registered`)
-  return { modelRuntime, model: registered, ...(onRetry && { onRetry }) }
+  // Pi normally reserves 16K plus 32K for background compaction. Even the first tool
+  // exchange can cross both thresholds in a local 32K slot.
+  const reserveTokens = Math.min(16384, Math.floor(registered.contextWindow / 8))
+  const compaction =
+    provider.id === LOCAL_LLM_PROVIDER_ID
+      ? {
+          modelOverrides: {
+            [registered.provider + '/' + registered.id]: {
+              reserveTokens,
+              keepRecentTokens: reserveTokens,
+              backgroundTokens: 0
+            }
+          }
+        }
+      : undefined
+  return { modelRuntime, model: registered, compaction, ...(onRetry && { onRetry }) }
+}
+
+/**
+ * Answers one Pi step under a model router: binds the routed real model for the step, so replay routes and
+ * signatures follow the model that actually answers, and moves to the next model when the gateway reports a
+ * failure before the first content that the router's policy moves on from.
+ */
+async function streamRoutedAttempts(args: {
+  router: ModelRouter
+  input: BindingInput
+  context: Parameters<PiStreamSimple>[1]
+  options: Parameters<PiStreamSimple>[2]
+  output: ReturnType<PiStreamSimple>
+  bindTo: (provider: Provider, model: Model) => Promise<PiGatewayModelBinding>
+  onAnswered: (model: ModelSnapshot) => void
+}): Promise<void> {
+  const route = await args.router.route({
+    conversationId: args.router.agentConversationId(args.input.sessionId),
+    agent: true,
+    content: measureTurnBody(args.context),
+    usesTools: args.context.messages.some((message) => message.role === 'system' && !!message.toolsAdded?.length),
+    reasoningEffort: args.input.reasoningEffort,
+    maxOutputTokens: args.options?.maxTokens
+  })
+  const attempts = [route.uniqueModelId, ...route.fallbackModelIds]
+  for (const [index, uniqueModelId] of attempts.entries()) {
+    const target = await resolveGatewayModelAddress(gatewayAddressForUniqueModelId(uniqueModelId), true)
+    const binding = await args.bindTo(target.provider, target.model)
+    let switched = false
+    const attempt: RoutingAttempt = {
+      canSwitch: (failure) => {
+        switched = index < attempts.length - 1 && route.shouldSwitchModel(failure)
+        return switched
+      },
+      started: () => {
+        route.commit(uniqueModelId)
+        args.onAnswered(answeredModelSnapshot(uniqueModelId))
+      }
+    }
+    const stream = routingAttemptScope.run(attempt, () =>
+      binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
+    )
+    // Hold events until the attempt either answers or is abandoned, so a switched attempt leaves no trace.
+    const held: Parameters<ReturnType<PiStreamSimple>['push']>[0][] = []
+    let flowing = false
+    for await (const event of stream) {
+      if (flowing) {
+        args.output.push(event)
+        continue
+      }
+      if (switched) break
+      held.push(event)
+      if (event.type === 'start') continue
+      flowing = true
+      for (const heldEvent of held) args.output.push(heldEvent)
+    }
+    if (switched) {
+      loggerService.withContext('PiGatewayModelBinding').info('Routed model moves a Pi step to the next model', {
+        sessionId: args.input.sessionId,
+        failedModel: uniqueModelId,
+        nextModel: attempts[index + 1]
+      })
+      continue
+    }
+    args.output.end(await stream.result())
+    return
+  }
 }

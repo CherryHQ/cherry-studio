@@ -10,7 +10,15 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
-import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
+import {
+  generateText,
+  InvalidToolInputError,
+  tool,
+  type ModelMessage,
+  type Tool,
+  type ToolSet,
+  type UIMessage
+} from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -36,6 +44,12 @@ import {
 } from '@shared/data/types/model'
 
 import { makeAssistant, makeModel, makeProvider } from '../../../../__tests__/fixtures'
+import { toModelMessages } from '../../../../messages/messageRules'
+import {
+  DEFAULT_UPSTREAM_BODY_LIMIT,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia
+} from '../../../../messages/outboundMediaBudget'
 import type * as ProviderConfigModule from '../../../../provider/config'
 import { createDashScopeProvider } from '../../../../provider/custom/dashscope/dashscopeProvider'
 
@@ -957,6 +971,160 @@ describe('buildAgentParams provider resolution', () => {
       expect(sent[0].tools).toContainEqual({ type: 'video_read', execution: 'server' })
     }
   )
+
+  it('drops dangling video_read history and unused video_read tool after outbound media budget pruning', async () => {
+    const sent: Array<{ input: Array<Record<string, unknown>>; tools?: Array<Record<string, unknown>> }> = []
+    let uploads = 0
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: {
+        providerId: 'openai',
+        providerSettings: {
+          apiKey: 'test-key',
+          baseURL: 'https://astra.test/v1',
+          fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+            if (String(url).endsWith('/files')) {
+              uploads++
+              return Response.json({ id: 'file-unexpected' })
+            }
+            sent.push(JSON.parse(String(init?.body)))
+            return Response.json({
+              id: 'resp_followup',
+              created_at: 0,
+              model: 'gpt-6.3-astra',
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  id: 'msg_followup',
+                  role: 'assistant',
+                  status: 'completed',
+                  content: [{ type: 'output_text', text: 'One-sentence summary.', annotations: [] }]
+                }
+              ],
+              usage: { input_tokens: 10, output_tokens: 5 }
+            })
+          }
+        }
+      },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+
+    const provider = makeProvider({ id: 'openai', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES })
+    const model = makeModel({
+      apiModelId: 'gpt-6.3-astra',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+      inputModalities: ['text', 'image', 'audio', 'video'],
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const messages = [
+      {
+        id: 'u1',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            mediaType: 'video/mp4',
+            filename: 'large.mp4',
+            url: `data:video/mp4;base64,${'A'.repeat(13 * 1024 * 1024)}`
+          },
+          { type: 'text', text: 'Summarize this video' }
+        ]
+      },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-video_read',
+            toolCallId: 'call_meta_1',
+            state: 'output-available',
+            providerExecuted: true,
+            input: { type: 'metadata', execution: 'server', fileId: 'file-old-video' },
+            output: {
+              type: 'metadata',
+              execution: 'server',
+              output: { durationSeconds: 5, width: 1280, height: 720, sourceFps: 30, hasAudio: true }
+            }
+          },
+          {
+            type: 'tool-video_read',
+            toolCallId: 'call_read_1',
+            state: 'output-available',
+            providerExecuted: true,
+            input: {
+              type: 'read',
+              execution: 'server',
+              fileId: 'file-old-video',
+              startSeconds: 0,
+              endSeconds: 5,
+              modalities: ['frames', 'audio'],
+              frames: { fps: 1 }
+            },
+            output: {
+              type: 'read',
+              execution: 'server',
+              output: { frames: [{ timestampSeconds: 1 }], audio: { startSeconds: 0 } }
+            }
+          },
+          { type: 'text', text: 'The video shows a test clip.' }
+        ]
+      },
+      {
+        id: 'u2',
+        role: 'user',
+        parts: [{ type: 'text', text: 'Summarize that video again in one sentence.' }]
+      }
+    ] as UIMessage[]
+
+    // Match AiService.ts:980 where buildAgentParams runs against the unpruned request messages.
+    const params = await buildAgentParams({
+      request: { conversation: CONVERSATION, messages },
+      signal: undefined,
+      provider,
+      model
+    })
+    const budgeted = pruneOutboundMedia(messages, outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT, model))
+    expect(budgeted.omittedCount).toBe(1)
+
+    const readFileTool = tool({
+      description: 'Read file',
+      inputSchema: z.object({ filename: z.string() })
+    })
+    const mergedTools: ToolSet = { ...params.tools, read_file: readFileTool }
+    const modelMessages = await toModelMessages(budgeted.messages, undefined, mergedTools)
+
+    const agent = await createAgent<AppProviderSettingsMap>({
+      providerId: params.sdkConfig.providerId,
+      providerSettings: params.sdkConfig.providerSettings,
+      modelId: params.sdkConfig.modelId,
+      plugins: params.plugins,
+      agentSettings: {
+        providerOptions: params.options.providerOptions,
+        tools: mergedTools,
+        maxRetries: 0
+      }
+    })
+    await agent.generate({ messages: modelMessages })
+
+    expect(uploads).toBe(0)
+    expect(sent).toHaveLength(1)
+    const forbiddenTypes = new Set([
+      'input_video_reference',
+      'video_read_call',
+      'video_read_call_output',
+      'video_metadata_call',
+      'video_metadata_call_output'
+    ])
+    for (const item of sent[0].input) {
+      expect(forbiddenTypes.has(String(item.type))).toBe(false)
+    }
+    const inputText = JSON.stringify(sent[0].input)
+    expect(inputText).toContain('media omitted from this request to fit budget')
+    expect(inputText).toContain('The video shows a test clip.')
+    expect(inputText).toContain('Summarize that video again in one sentence.')
+    expect(sent[0].tools?.some((t) => t.type === 'video_read')).toBe(false)
+    expect(sent[0].tools).toContainEqual(expect.objectContaining({ type: 'function', name: 'read_file' }))
+  })
 
   it('uses the resolved Vertex MaaS adapter, wire profile, and provider-options namespace', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
@@ -1936,6 +2104,63 @@ describe('buildAgentParams standard model parameters', () => {
       safetySettings: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
     })
     expect(requests[0].body).not.toHaveProperty('store')
+  })
+
+  it('strips Gemini 3.x top-k custom parameters before serializing a native Gemini request', async () => {
+    const baseURL = 'https://generativelanguage.googleapis.com/v1beta'
+    const requests: { url: string; body: Record<string, unknown> }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        candidates: [{ content: { role: 'model', parts: [{ text: 'Gemini answer' }] }, finishReason: 'STOP' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'google', providerSettings: { baseURL, apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, contextOwner: 'caller' },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: { [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google' } }
+      }),
+      model: makeModel({
+        id: 'gemini::gemini-3.6-flash',
+        providerId: 'gemini',
+        apiModelId: 'gemini-3.6-flash',
+        customParameters: [
+          { name: 'top_k', type: 'number', value: 5 },
+          { name: 'google', type: 'json', value: JSON.stringify({ topK: 7, top_k: 7, user: 'probe-user' }) },
+          {
+            name: 'safetySettings',
+            type: 'json',
+            value: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+          }
+        ]
+      })
+    })
+    const model = createGoogleGenerativeAI({
+      baseURL,
+      apiKey: 'test-key',
+      fetch: result.sdkConfig.providerSettings.fetch
+    })('gemini-3.6-flash')
+    const response = await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: result.options.providerOptions
+    })
+    expect(response.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'Gemini answer' }))
+    expect(requests).toHaveLength(1)
+    expect(requests[0].body).toMatchObject({
+      safetySettings: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }]
+    })
+    expect(requests[0].body).not.toHaveProperty('top_k')
+    expect(requests[0].body).not.toHaveProperty('topK')
+    expect(result.options.providerOptions?.google).toMatchObject({ user: 'probe-user' })
+    expect(result.options.providerOptions?.google).not.toHaveProperty('topK')
+    expect(result.options.providerOptions?.google).not.toHaveProperty('top_k')
   })
 
   it('keeps disabled stream usage off when a saved custom parameter supplies stream_options', async () => {
@@ -5148,5 +5373,110 @@ describe('assistant automation tool selection', () => {
     expect(requests).toHaveLength(1)
     const automation = requests[0].tools.find((entry) => entry.function.name === 'automation_repl')
     expectDescription(automation?.function.description, false, true)
+  })
+})
+
+describe('model custom reasoning opt-out vocabulary', () => {
+  async function sendCustomReasoning(
+    endpoint: EndpointType,
+    apiModelId: string,
+    customParameters: Model['customParameters'],
+    providerId = 'openai'
+  ) {
+    let body: Record<string, unknown> = {}
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      body = JSON.parse(String(init?.body))
+      throw new Error('request captured')
+    }
+    const sdkId = endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic' : 'openai'
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: sdkId, providerSettings: { apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const result = await buildAgentParams({
+      provider: makeProvider({ id: providerId, defaultChatEndpoint: endpoint }),
+      model: makeModel({
+        id: createUniqueModelId(providerId, apiModelId),
+        providerId,
+        apiModelId,
+        presetModelId:
+          apiModelId === 'uncatalogued-model' ? undefined : apiModelId.replace(/^openai\//, '').replaceAll('.', '-'),
+        endpointTypes: [endpoint],
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        customParameters
+      }),
+      request: { conversation: CONVERSATION },
+      signal: undefined
+    })
+    if (apiModelId.includes('astra')) {
+      expect(result.options.providerOptions ?? {}).not.toHaveProperty('openai.reasoningEffort', 'none')
+    }
+    const config = { apiKey: 'test-key', fetch: result.sdkConfig.providerSettings.fetch }
+    const model =
+      endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ? createAnthropic(config)(apiModelId)
+        : endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES
+          ? createOpenAI(config).responses(apiModelId)
+          : createOpenAI(config).chat(apiModelId)
+    await expect(
+      model.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+        providerOptions: result.options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+    return body
+  }
+
+  it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.ANTHROPIC_MESSAGES])(
+    'omits unsupported raw effort on %s without changing valid custom values',
+    async (endpoint) => {
+      for (const apiModelId of ['gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra']) {
+        for (const value of ['none', 'high']) {
+          const body = await sendCustomReasoning(endpoint, apiModelId, [
+            { name: 'reasoning_effort', type: 'string', value }
+          ])
+          if (value === 'none') {
+            expect(body).not.toHaveProperty('reasoning_effort')
+            expect(body).not.toHaveProperty('reasoning.effort', 'none')
+          } else if (endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) {
+            expect(body).toHaveProperty('reasoning.effort', 'high')
+          } else expect(body).toHaveProperty('reasoning_effort', 'high')
+        }
+      }
+    }
+  )
+
+  it.each(['openai/gpt-6-astra', 'openai/gpt-6.3-astra'])(
+    'omits the invalid flat override on the CherryIN Messages alias %s',
+    async (apiModelId) => {
+      const body = await sendCustomReasoning(
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        apiModelId,
+        [{ name: 'reasoning_effort', type: 'string', value: 'none' }],
+        'cherryin'
+      )
+      expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it.each([{ effort: 'none' }, { effort: 'none', format: { type: 'text' } }, { effort: 'high' }])(
+    'filters only an unsupported output_config effort (%j)',
+    async (value) => {
+      const original = { ...value }
+      const body = await sendCustomReasoning(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gpt-6.3-astra', [
+        { name: 'output_config', type: 'json', value }
+      ])
+      if (value.effort === 'high') expect(body.output_config).toEqual({ effort: 'high' })
+      else if ('format' in value) expect(body.output_config).toEqual({ format: { type: 'text' } })
+      else expect(body).not.toHaveProperty('output_config')
+      expect(value).toEqual(original)
+    }
+  )
+
+  it.each(['gpt-5.2', 'uncatalogued-model'])('preserves custom opt-outs for %s', async (apiModelId) => {
+    const body = await sendCustomReasoning(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, apiModelId, [
+      { name: 'reasoning_effort', type: 'string', value: 'none' }
+    ])
+    expect(body).toHaveProperty('reasoning_effort', 'none')
   })
 })

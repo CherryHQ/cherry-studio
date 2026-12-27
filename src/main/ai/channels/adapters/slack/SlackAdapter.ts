@@ -11,13 +11,40 @@ import {
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
-import { isSlashCommand } from '../../constants'
+import { getSlashCommandName, isSlashCommand } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMarkdownMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
 
 const SLACK_API_BASE = 'https://slack.com/api'
 const SLACK_MAX_LENGTH = 4000
+const DEDUP_TTL_MS = 60_000
+const DEDUP_MAX_ENTRIES = 500
+
+const FATAL_SLACK_AUTH_ERRORS = new Set([
+  'invalid_auth',
+  'not_authed',
+  'token_revoked',
+  'token_expired',
+  'account_inactive',
+  'missing_scope'
+])
+
+class FatalSlackAuthError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'FatalSlackAuthError'
+  }
+}
+
+function isTrustedSlackFileUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' && parsed.host === 'files.slack.com' && !parsed.username && !parsed.password
+  } catch {
+    return false
+  }
+}
 
 /**
  * Slack rate limit for chat.update: ~1 per second per channel.
@@ -32,6 +59,8 @@ type SlackFile = {
   name: string
   mimetype: string
   size: number
+  is_external?: boolean
+  mode?: string
   url_private: string
 }
 
@@ -210,6 +239,8 @@ class SlackAdapter extends ChannelAdapter {
   private readonly streamingControllers = new Map<string, SlackStreamingController>()
   /** Track the latest incoming message ts per chatId for reaction acknowledgment */
   private readonly pendingReactions = new Map<string, string>()
+  private readonly seenEnvelopeIds = new Map<string, number>()
+  private readonly seenMessageKeys = new Map<string, number>()
 
   constructor(config: ChannelAdapterConfig<'slack'>) {
     super(config)
@@ -229,6 +260,8 @@ class SlackAdapter extends ChannelAdapter {
     if (!this.appToken) throw new Error('Slack app-level token (xapp-...) is required for Socket Mode')
     this.shouldStop = false
     this.reconnectAttempts = 0
+    this.seenEnvelopeIds.clear()
+    this.seenMessageKeys.clear()
     this.abortReconnect()
     await this.fetchBotUserId(signal)
     if (signal.aborted || this.shouldStop) return
@@ -246,6 +279,8 @@ class SlackAdapter extends ChannelAdapter {
     }
     this.streamingControllers.clear()
     this.pendingReactions.clear()
+    this.seenEnvelopeIds.clear()
+    this.seenMessageKeys.clear()
     this.cleanup()
     this.log.info('Slack bot stopped')
   }
@@ -286,7 +321,11 @@ class SlackAdapter extends ChannelAdapter {
 
     const data = (await response.json()) as { ok: boolean; url?: string; error?: string }
     if (!data.ok || !data.url) {
-      throw new Error(`Socket Mode connection failed: ${data.error ?? 'no URL returned'}`)
+      const message = `Socket Mode connection failed: ${data.error ?? 'no URL returned'}`
+      if (data.error && FATAL_SLACK_AUTH_ERRORS.has(data.error)) {
+        throw new FatalSlackAuthError(message)
+      }
+      throw new Error(message)
     }
 
     return data.url
@@ -347,9 +386,13 @@ class SlackAdapter extends ChannelAdapter {
       })
     } catch (error) {
       if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
-      this.log.error('Failed to start Slack Socket Mode', {
-        error: error instanceof Error ? error.message : String(error)
-      })
+      const message = error instanceof Error ? error.message : String(error)
+      if (error instanceof FatalSlackAuthError) {
+        this.log.error('Fatal Slack Socket Mode auth error; not reconnecting', { error: message })
+        this.markDisconnected(message)
+        return
+      }
+      this.log.error('Failed to start Slack Socket Mode', { error: message })
       this.scheduleReconnect()
     } finally {
       if (this.connectAttemptId === attemptId) {
@@ -390,11 +433,17 @@ class SlackAdapter extends ChannelAdapter {
         this.scheduleReconnect()
         break
       case 'events_api':
+        if (envelope.envelope_id && this.recordSeen(this.seenEnvelopeIds, envelope.envelope_id)) {
+          return
+        }
         if (envelope.payload?.event) {
-          await this.handleEvent(envelope.payload.event)
+          await this.handleEvent(envelope.payload.event, (envelope.retry_attempt ?? 0) > 0)
         }
         break
       case 'slash_commands':
+        if (envelope.envelope_id && this.recordSeen(this.seenEnvelopeIds, envelope.envelope_id)) {
+          return
+        }
         if (envelope.payload) {
           await this.handleSlashCommand(envelope.payload)
         }
@@ -402,7 +451,7 @@ class SlackAdapter extends ChannelAdapter {
     }
   }
 
-  private async handleEvent(event: SlackMessageEvent): Promise<void> {
+  private async handleEvent(event: SlackMessageEvent, isRetry = false): Promise<void> {
     if (event.type !== 'message') return
     // Ignore subtypes (edits, deletes, bot_message, etc.) but allow file_share
     if (event.subtype && event.subtype !== 'file_share') return
@@ -411,6 +460,12 @@ class SlackAdapter extends ChannelAdapter {
 
     const chatId = event.channel
     if (!this.isAllowed(chatId)) return
+
+    if (event.ts) {
+      const messageKey = `${chatId}:${event.ts}`
+      if (isRetry && this.hasRecent(this.seenMessageKeys, messageKey)) return
+      this.recordSeen(this.seenMessageKeys, messageKey)
+    }
 
     // Add 👀 reaction to acknowledge receipt
     await this.addReaction(chatId, event.ts)
@@ -428,9 +483,11 @@ class SlackAdapter extends ChannelAdapter {
 
     if (event.files?.length) {
       for (const file of event.files) {
+        if (!file.url_private || file.is_external || file.mode === 'external') continue
+        if (typeof file.size === 'number' && file.size > MAX_FILE_SIZE_BYTES) continue
         if (file.mimetype?.startsWith('image/')) {
           imageUrls.push(file.url_private)
-        } else if (file.size <= MAX_FILE_SIZE_BYTES) {
+        } else {
           fileAttachments.push({ url: file.url_private, filename: file.name, size: file.size })
         }
       }
@@ -439,11 +496,12 @@ class SlackAdapter extends ChannelAdapter {
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
     if (isSlashCommand(text)) {
-      if (text.startsWith('/whoami')) {
+      const cmd = getSlashCommandName(text)
+      if (!cmd) return
+      if (cmd === 'whoami') {
         await this.sendWhoami(chatId)
         return
       }
-      const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
       this.emit('command', { chatId, userId, userName, command: cmd })
     } else {
       // Download images (with bot token auth for private files)
@@ -463,6 +521,7 @@ class SlackAdapter extends ChannelAdapter {
         if (downloaded.length > 0) files = downloaded
       }
 
+      if (!text && !images && !files) return
       this.emit('message', { chatId, userId, userName, text, images, files })
     }
   }
@@ -515,18 +574,53 @@ class SlackAdapter extends ChannelAdapter {
     }
   }
 
+  private hasRecent(map: Map<string, number>, key: string): boolean {
+    const existing = map.get(key)
+    return existing !== undefined && Date.now() - existing < DEDUP_TTL_MS
+  }
+
+  private recordSeen(map: Map<string, number>, key: string): boolean {
+    const now = Date.now()
+    const existing = map.get(key)
+    if (existing !== undefined && now - existing < DEDUP_TTL_MS) {
+      return true
+    }
+    map.set(key, now)
+    if (map.size > DEDUP_MAX_ENTRIES) {
+      for (const [k, ts] of map) {
+        if (now - ts >= DEDUP_TTL_MS || map.size > DEDUP_MAX_ENTRIES) {
+          map.delete(k)
+        }
+        if (map.size <= DEDUP_MAX_ENTRIES) break
+      }
+    }
+    return false
+  }
+
   /**
    * Download a Slack private file URL using bot token authorization.
    * Slack file URLs (url_private) require Bearer auth.
    */
   private async downloadSlackFile(url: string): Promise<ImageAttachment | null> {
+    if (!isTrustedSlackFileUrl(url)) {
+      this.log.warn('Refused to download Slack image from untrusted URL')
+      return null
+    }
     try {
       const response = await net.fetch(url, {
+        redirect: 'error',
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
-      if (!response.ok) return null
-      const contentType = response.headers.get('content-type') || 'image/png'
-      const mediaType = contentType.split(';')[0].trim()
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
+      const contentType = response.headers.get('content-type')
+      const mediaType = (contentType?.split(';')[0].trim() || 'image/png').toLowerCase()
+      if (!mediaType.startsWith('image/')) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
       const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
       if (!buffer) return null
       return { data: buffer.toString('base64'), media_type: mediaType }
@@ -536,15 +630,27 @@ class SlackAdapter extends ChannelAdapter {
   }
 
   private async downloadSlackFileAsAttachment(url: string, filename: string): Promise<FileAttachment | null> {
+    if (!isTrustedSlackFileUrl(url)) {
+      this.log.warn('Refused to download Slack file from untrusted URL')
+      return null
+    }
     try {
       const response = await net.fetch(url, {
+        redirect: 'error',
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
-      if (!response.ok) return null
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
+      const contentType = response.headers.get('content-type') || 'application/octet-stream'
+      const mediaType = contentType.split(';')[0].trim().toLowerCase()
+      if (mediaType === 'text/html' && !/\.html?$/i.test(filename)) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
       const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
       if (!buffer) return null
-      const contentType = response.headers.get('content-type') || 'application/octet-stream'
-      const mediaType = contentType.split(';')[0].trim()
       return { filename, data: buffer.toString('base64'), media_type: mediaType, size: buffer.length }
     } catch {
       return null

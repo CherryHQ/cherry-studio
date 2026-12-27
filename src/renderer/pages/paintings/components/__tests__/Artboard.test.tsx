@@ -101,6 +101,7 @@ vi.mock('../PaintingImageSkeleton', () => ({
     naturalHeight?: number
     onRevealReady?: () => void
     topBar?: React.ReactNode
+    footerReserve?: number
   }) => {
     mockSkeletonProps(props)
     return (
@@ -112,6 +113,7 @@ vi.mock('../PaintingImageSkeleton', () => ({
           data-image-url={props.imageUrl ?? ''}
           data-natural-width={props.naturalWidth ?? ''}
           data-natural-height={props.naturalHeight ?? ''}
+          data-footer-reserve={props.footerReserve ?? ''}
           onClick={() => props.onRevealReady?.()}
         />
       </div>
@@ -202,6 +204,29 @@ describe('Artboard', () => {
     expect(screen.queryByTestId('painting-image-skeleton')).not.toBeInTheDocument()
     expect(document.querySelector('img')).not.toBeNull()
     expect(screen.queryByRole('img', { name: 'paintings.image_placeholder' })).not.toBeInTheDocument()
+  })
+
+  it('renders the page counter as a static footer below the image, not an overlay', () => {
+    // Regression (#20647): the counter must never cover the bottom strip of a generation.
+    render(<Artboard painting={makePainting()} isLoading={false} />)
+
+    const indicator = screen.getByTestId('artboard-page-indicator')
+    expect(indicator).toBeInTheDocument()
+    expect(indicator).toHaveTextContent('1 / 2')
+    // Static flow: no absolute positioning to overlay image pixels.
+    expect(indicator.className).not.toMatch(/absolute/)
+    expect(indicator.className).toMatch(/shrink-0/)
+  })
+
+  it('shares the footer reservation with the reveal skeleton so height-limited images do not shrink on handoff', () => {
+    // Regression (#25249 review): the skeleton and the final viewer must deduct
+    // the same footer space, otherwise the image shrinks when the reveal finishes.
+    render(<Artboard painting={makePainting()} isLoading={true} />)
+
+    const skeleton = screen.getByTestId('painting-image-skeleton')
+    const reserve = Number(skeleton.getAttribute('data-footer-reserve'))
+    expect(Number.isFinite(reserve)).toBe(true)
+    expect(reserve).toBeGreaterThan(0)
   })
 
   it('enters reveal skeleton before showing a newly generated image', () => {

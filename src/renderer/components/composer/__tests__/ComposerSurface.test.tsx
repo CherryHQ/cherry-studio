@@ -1,4 +1,5 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
+import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Editor } from '@tiptap/core'
@@ -337,7 +338,8 @@ vi.mock('../ComposerToolRuntime', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
-  usePreference: (key: string) => [mocks.preferences[key]]
+  usePreference: (key: Parameters<typeof mockUsePreference>[0]) =>
+    key === 'chat.input.history_recall' ? mockUsePreference(key) : [mocks.preferences[key]]
 }))
 
 vi.mock('@renderer/components/composer/paste/useFileDragDrop', () => ({
@@ -488,6 +490,7 @@ describe('ComposerSurface', () => {
   let hasFocusSpy: ReturnType<typeof vi.spyOn> | undefined
 
   beforeEach(() => {
+    MockUsePreferenceUtils.resetMocks()
     // jsdom reports an unfocused document, which would short-circuit every focus-restore path.
     hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
     mocks.editorOptions = undefined
@@ -2051,28 +2054,36 @@ describe('ComposerSurface', () => {
   })
 
   it('completes only declared first arguments and keeps the draft on dismiss', async () => {
-    const commands = [{ command: '/goal', subcommands: ['pause', 'resume', 'clear'] }, { command: '/deploy' }]
+    const commands = [
+      { command: '/goal', subcommands: ['pause', 'resume', 'clear', 'edit', 'rounds', 'budget'] },
+      { command: '/deploy' }
+    ]
     const view = render(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={[]} />)
     const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
     const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
     try {
       await act(async () => {
-        editor.commands.insertContent('/goal ')
+        editor.commands.insertContent('/goal pa')
       })
       expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
       view.rerender(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={commands} />)
-      expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
-        'pause',
-        'resume',
-        'clear'
-      ])
-      await act(async () => {
-        editor.commands.insertContent('pa')
-      })
       const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
       expect(panel?.list.map((item: QuickPanelListItem) => item.label)).toEqual(['pause'])
       await act(async () => panel.list[0].action())
       expect(editor.getText()).toBe('/goal pause')
+
+      await act(async () => {
+        editor.commands.clearContent()
+        editor.commands.insertContent('/goal ')
+      })
+      expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
+        'pause',
+        'resume',
+        'clear',
+        'edit',
+        'rounds',
+        'budget'
+      ])
 
       for (const text of ['/goal pause now', '/goal edit', '/deploy pa', '/unknown pa']) {
         mocks.quickPanelOpen.mockClear()
@@ -2631,6 +2642,31 @@ describe('ComposerSurface', () => {
     expect(screen.getByRole('button', { name: 'available' })).toBeInTheDocument()
   })
 
+  it('opens existing tools from a compact composer before the deferred panel mounts', () => {
+    render(
+      <ComposerSurface
+        {...baseProps}
+        compactWhenSingleLine
+        deferQuickPanel
+        quickPanelEnabled
+        rootPanelLeadingItems={[{ id: 'new-topic', label: 'New topic', icon: 'plus' }]}
+        renderCompactControls={(_inputAdapter, panel) =>
+          panel?.available ? (
+            <button type="button" onClick={() => panel.open()}>
+              Open tools
+            </button>
+          ) : null
+        }
+      />
+    )
+
+    expect(screen.queryByTestId('quick-panel-view')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open tools' }))
+    expect(mocks.quickPanelOpen.mock.lastCall?.[0].list).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'new-topic', label: 'New topic' })])
+    )
+  })
+
   it('opens the QuickPanel root from the ideographic comma suggestion bridge', async () => {
     render(
       <ComposerSurface
@@ -3139,6 +3175,38 @@ describe('ComposerSurface', () => {
 
     expect(outcomes).toEqual(['confirm:notes.md:/tmp/notes.md'])
     expect(selectFile).not.toHaveBeenCalled()
+  })
+
+  it('locates a line-comment reference token using the latest onLocateFileRange without recreating renderToken', async () => {
+    const lineCommentToken = {
+      id: 'line-comment:/tmp/demo.md:1',
+      kind: 'reference' as const,
+      icon: 'comment',
+      label: 'demo.md · L4–8',
+      description: 'Clarify range',
+      promptText: '`/tmp/demo.md:4-8`\n```\nline 4\n```\nClarify range'
+    }
+    const locateFileRange = vi.fn()
+    const nodeViewProps = { selected: false, nodeViewProps: { getPos: () => 3, node: { nodeSize: 1 } } }
+    const view = render(<ComposerSurface {...baseProps} tokens={[]} managedTokenKinds={[]} />)
+
+    await waitFor(() => expect(mocks.editorPresetOptions?.renderToken).toBeDefined())
+    const retainedRenderToken = mocks.editorPresetOptions.renderToken
+
+    view.rerender(
+      <ComposerSurface
+        {...baseProps}
+        onLocateFileRange={locateFileRange}
+        tokens={[lineCommentToken]}
+        managedTokenKinds={[]}
+      />
+    )
+    expect(mocks.editorPresetOptions.renderToken).toBe(retainedRenderToken)
+
+    render(<>{retainedRenderToken(lineCommentToken, nodeViewProps)}</>)
+    fireEvent.click(screen.getByRole('link', { name: 'demo.md · L4–8' }))
+
+    expect(locateFileRange).toHaveBeenCalledExactlyOnceWith('/tmp/demo.md', { line: 4, endLine: 8 })
   })
 
   it('renders pasted text file tokens with a show-in-input action that replaces the token', async () => {
@@ -5516,6 +5584,61 @@ describe('ComposerSurface', () => {
       } as any
     }
 
+    it.each(['off', 'ctrl_arrow'])('history recall policy %s rejects plain Up on an eligible editor', (mode) => {
+      MockUsePreferenceUtils.setPreferenceValue('chat.input.history_recall', mode)
+      const onInputHistoryNavigate = vi.fn(() => true)
+      render(<ComposerSurface {...baseProps} text="" onInputHistoryNavigate={onInputHistoryNavigate} />)
+      const event = new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true })
+      mocks.editorOptions.editorProps.handleKeyDown(buildView(true, false), event)
+      expect(event.defaultPrevented).toBe(false)
+      expect(onInputHistoryNavigate).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['off', {}],
+      ['arrow', { shiftKey: true }],
+      ['ctrl_arrow', {}]
+    ] as const)('skips endOfTextblock measurement when recall policy %s rejects keydown %j', (mode, eventInit) => {
+      MockUsePreferenceUtils.setPreferenceValue('chat.input.history_recall', mode)
+      const onInputHistoryNavigate = vi.fn(() => true)
+      render(<ComposerSurface {...baseProps} text="hello" onInputHistoryNavigate={onInputHistoryNavigate} />)
+      const view = buildView(true, false)
+      const event = new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true, ...eventInit })
+      const handled = mocks.editorOptions.editorProps.handleKeyDown(view, event)
+      expect(handled).toBe(false)
+      expect(event.defaultPrevented).toBe(false)
+      expect(onInputHistoryNavigate).not.toHaveBeenCalled()
+      expect(view.endOfTextblock).not.toHaveBeenCalled()
+    })
+
+    it('history recall policy updates the retained editor handler without recreating the editor', () => {
+      mocks.stabilizeEditor = true
+      const onInputHistoryNavigate = vi.fn(() => true)
+      const props = { ...baseProps, text: '', onInputHistoryNavigate }
+      const { rerender } = render(<ComposerSurface {...props} />)
+      const editor = mocks.editorInstance
+      const handler = mocks.editorOptions.editorProps.handleKeyDown
+      const press = (init: KeyboardEventInit = {}) => {
+        const event = new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true, ...init })
+        const count = onInputHistoryNavigate.mock.calls.length
+        handler(buildView(true, false), event)
+        return { called: onInputHistoryNavigate.mock.calls.length > count, prevented: event.defaultPrevented }
+      }
+      expect(press()).toEqual({ called: true, prevented: true })
+      MockUsePreferenceUtils.setPreferenceValue('chat.input.history_recall', 'off')
+      rerender(<ComposerSurface {...props} />)
+      expect(press()).toEqual({ called: false, prevented: false })
+      expect(press({ ctrlKey: true })).toEqual({ called: false, prevented: false })
+      MockUsePreferenceUtils.setPreferenceValue('chat.input.history_recall', 'ctrl_arrow')
+      rerender(<ComposerSurface {...props} />)
+      expect(press()).toEqual({ called: false, prevented: false })
+      expect(press({ ctrlKey: true })).toEqual({ called: true, prevented: true })
+      expect(press({ ctrlKey: true, shiftKey: true })).toEqual({ called: false, prevented: false })
+      expect(press({ metaKey: true })).toEqual({ called: false, prevented: false })
+      expect(mocks.editorInstance).toBe(editor)
+      expect(mocks.editorOptions.editorProps.handleKeyDown).toBe(handler)
+    })
+
     it('calls onInputHistoryNavigate with "up" when ArrowUp is pressed at the cursor end', async () => {
       const onInputHistoryNavigate = vi.fn().mockReturnValue(true)
       render(<ComposerSurface {...baseProps} text="hello" onInputHistoryNavigate={onInputHistoryNavigate} />)
@@ -5528,6 +5651,17 @@ describe('ComposerSurface', () => {
       expect(handled).toBe(true)
       expect(onInputHistoryNavigate).toHaveBeenCalledWith('up')
       expect(event.defaultPrevented).toBe(true)
+    })
+
+    it('recalls history with keypad Up at the cursor end', () => {
+      const onInputHistoryNavigate = vi.fn(() => true)
+      render(<ComposerSurface {...baseProps} text="hello" onInputHistoryNavigate={onInputHistoryNavigate} />)
+      const event = new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'Numpad8', cancelable: true })
+
+      mocks.editorOptions.editorProps.handleKeyDown(buildView(true, false), event)
+
+      expect(event.defaultPrevented).toBe(true)
+      expect(onInputHistoryNavigate).toHaveBeenCalledWith('up')
     })
 
     it('keeps ArrowUp in the editor when a soft-wrapped line remains above the cursor', async () => {
