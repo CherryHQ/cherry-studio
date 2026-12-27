@@ -13,6 +13,8 @@
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
+  getLowerBaseModelName,
+  getRawModelId,
   isAnthropicModel,
   isAudioModel,
   isGeminiModel,
@@ -150,7 +152,10 @@ function isFirstPartyFileProvider(provider: Provider, runtimeProviderId: AppProv
 
 function supportsNativePdf(provider: Provider, model: Model, runtimeProviderId: AppProviderId): boolean {
   if (!isFirstPartyFileProvider(provider, runtimeProviderId)) return false
-  if (runtimeProviderId === 'openai' || runtimeProviderId === 'azure' || runtimeProviderId === 'azure-responses') {
+  if (runtimeProviderId === 'azure-responses') {
+    return !getLowerBaseModelName(getRawModelId(model)).includes('gpt-4o-image')
+  }
+  if (runtimeProviderId === 'openai' || runtimeProviderId === 'azure') {
     return isOpenAILLMModel(model)
   }
   if (

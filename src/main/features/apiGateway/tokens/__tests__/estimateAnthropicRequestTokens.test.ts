@@ -237,10 +237,29 @@ describe('estimateAnthropicRequestTokens', () => {
     expect(count).toBeGreaterThan(10)
   })
 
-  it('still uses remote count_tokens for text-source documents on Anthropic-dialect aggregators', async () => {
+  it('skips remote count_tokens and includes context locally for text-source documents on Anthropic-dialect aggregators', async () => {
     resolveTo(makeModel({ apiModelId: 'claude-sonnet-4-5', capabilities: [] }), aihubmixAnthropicProvider())
+    const withoutContext = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [textDocumentBlock] }]))
+    expect(mocks.tryRemoteAnthropicCount).not.toHaveBeenCalled()
+
+    const withLongContext = await estimateAnthropicRequestTokens(
+      body([
+        {
+          role: 'user',
+          content: [{ ...textDocumentBlock, context: 'context detail '.repeat(40) }]
+        }
+      ])
+    )
+    expect(mocks.tryRemoteAnthropicCount).not.toHaveBeenCalled()
+    expect(withLongContext).toBeGreaterThan(withoutContext + 40)
+  })
+
+  it('still uses remote count_tokens for text-source documents with context on first-party Anthropic', async () => {
+    resolveTo(makeModel({ apiModelId: 'claude-sonnet-4-5', capabilities: [] }), anthropicProvider())
     mocks.tryRemoteAnthropicCount.mockResolvedValue(42)
-    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [textDocumentBlock] }]))
+    const count = await estimateAnthropicRequestTokens(
+      body([{ role: 'user', content: [{ ...textDocumentBlock, context: 'Q4 context' }] }])
+    )
     expect(mocks.tryRemoteAnthropicCount).toHaveBeenCalledTimes(1)
     expect(count).toBe(42)
   })

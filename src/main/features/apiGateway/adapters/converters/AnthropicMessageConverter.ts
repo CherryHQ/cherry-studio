@@ -124,8 +124,9 @@ function documentBlockToFilePart(block: DocumentBlockParam, cacheControlTtl?: An
   }
 }
 
-function formatPlainTextDocument(title: string | null | undefined, data: string): string {
-  return title ? `[Document: ${title}]\n${data}` : data
+function formatPlainTextDocument(title: string | null | undefined, data: string, context?: string | null): string {
+  const header = [title ? `[Document: ${title}]` : null, context ? `[Context: ${context}]` : null].filter(Boolean)
+  return header.length > 0 ? `${header.join('\n')}\n${data}` : data
 }
 
 function documentBlockToTextPart(block: DocumentBlockParam, cacheControlTtl?: AnthropicCacheTtl): TextUIPart {
@@ -134,7 +135,7 @@ function documentBlockToTextPart(block: DocumentBlockParam, cacheControlTtl?: An
   let text: string
   switch (source.type) {
     case 'text':
-      text = formatPlainTextDocument(block.title, source.data)
+      text = formatPlainTextDocument(block.title, source.data, block.context)
       break
     case 'base64':
     case 'url': {
@@ -211,7 +212,7 @@ function toolResultToOutput(
       lines.push(`Tool available: ${toProviderToolName(block.tool_name)}`)
     } else if (block.type === 'document' && !supportsPdfDocuments) {
       if (block.source.type === 'text') {
-        lines.push(formatPlainTextDocument(block.title, block.source.data))
+        lines.push(formatPlainTextDocument(block.title, block.source.data, block.context))
       } else if (block.source.type === 'base64' || block.source.type === 'url') {
         const mediaType = block.source.type === 'base64' ? block.source.media_type : 'application/pdf'
         const anchor = `[tool-result attachment call_id=${JSON.stringify(toolCallId)} document=${++imageIndex}]`

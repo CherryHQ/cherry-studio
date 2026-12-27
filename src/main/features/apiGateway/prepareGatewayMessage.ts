@@ -7,11 +7,9 @@ import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
   resolveAiSdkProviderId,
   resolveEffectiveEndpoint,
-  resolveEndpointProviderOptionsKey,
-  resolveRuntimeProviderId
+  resolveEndpointProviderOptionsKey
 } from '@main/ai/provider/endpoint'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
-import { resolveNativeFileSupport } from '@main/ai/runtime/aiSdk'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { isCodexProviderId } from '@shared/data/presets/codex'
@@ -36,6 +34,7 @@ import {
 } from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
+import { supportsGatewayPdfDocuments } from './utils/pdfSupport'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
@@ -128,15 +127,8 @@ export async function prepareGatewayMessage(
       ? provider.settings?.cacheControl?.ttl
       : undefined
   const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
-  const runtimeProviderId = resolveRuntimeProviderId(provider, model, endpoint.endpointType)
   const supportsPdfDocuments =
-    inputFormat === 'anthropic'
-      ? resolveNativeFileSupport(provider, model, {
-          endpointType: endpoint.endpointType,
-          aiSdkProviderId: adapter,
-          runtimeProviderId
-        }).pdf
-      : undefined
+    inputFormat === 'anthropic' ? supportsGatewayPdfDocuments(provider, model, endpoint.endpointType) : undefined
   const converter = MessageConverterFactory.create(inputFormat, {
     ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
     ...(cacheControlTtl ? { cacheControlTtl } : {}),

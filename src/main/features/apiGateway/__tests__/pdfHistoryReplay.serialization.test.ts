@@ -1,4 +1,6 @@
+import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock'
 import { createAnthropic } from '@ai-sdk/anthropic'
+import { createAzure } from '@ai-sdk/azure'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
@@ -177,7 +179,11 @@ function customDeepSeekRoute(capabilities: Model['capabilities'] = []) {
     id: 'custom-deepseek',
     name: 'Custom DeepSeek',
     defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-    endpointConfigs: {}
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://deepseek.fixture.invalid/v1'
+      }
+    }
   })
   const model = makeModel({
     id: createUniqueModelId(provider.id, 'deepseek-chat'),
@@ -221,11 +227,9 @@ describe('PDF history replay gateway serialization', () => {
     const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
     const { fetch, captured } = createDeepSeekContractFetch()
     const sdkModel = createOpenAICompatible({
-      name: provider.id,
-      baseURL: 'https://deepseek.fixture.invalid/v1',
-      apiKey: 'test-key',
+      ...(sdkConfig.providerSettings as Parameters<typeof createOpenAICompatible>[0]),
       fetch
-    }).chatModel('deepseek-chat')
+    }).chatModel(prepared.modelId)
 
     const result = await generateText({
       model: sdkModel,
@@ -592,7 +596,7 @@ describe('PDF history replay gateway serialization', () => {
     const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
     let body: Record<string, unknown> | undefined
     const sdkModel = createAnthropic({
-      apiKey: 'test-key',
+      ...(sdkConfig.providerSettings as Parameters<typeof createAnthropic>[0]),
       fetch: async (_input, init) => {
         body = JSON.parse(String(init?.body)) as Record<string, unknown>
         return Response.json({
@@ -605,13 +609,81 @@ describe('PDF history replay gateway serialization', () => {
           usage: { input_tokens: 1, output_tokens: 1 }
         })
       }
-    })('claude-sonnet-4-5')
+    })(prepared.modelId)
 
     await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
 
     expect(JSON.stringify(body)).toContain('"type":"document"')
     expect(JSON.stringify(body)).toContain('"media_type":"application/pdf"')
     expect(JSON.stringify(body)).toContain(PDF_BASE64)
+  })
+
+  it('preserves native PDF input_file serialization for Azure Responses custom deployment alias matching providerToAiSdkConfig', async () => {
+    const provider = makeProvider({
+      id: 'azure-openai',
+      name: 'Azure OpenAI',
+      authType: 'iam-azure',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+          baseUrl: 'https://myres.openai.azure.com',
+          adapterFamily: 'azure-responses'
+        }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'production'),
+      providerId: provider.id,
+      apiModelId: 'production',
+      name: 'production',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+    })
+    registerRoute(provider, model)
+
+    const prepared = await prepareGatewayMessage({
+      params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+
+    expect(sdkConfig.providerId).toBe('azure-responses')
+    expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
+
+    const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAzure({
+      ...(sdkConfig.providerSettings as Parameters<typeof createAzure>[0]),
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return Response.json({
+          id: 'resp_azure_pdf_ok',
+          object: 'response',
+          created_at: 0,
+          status: 'completed',
+          model: 'production',
+          output: [
+            {
+              id: 'msg_1',
+              type: 'message',
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text: 'OK', annotations: [] }]
+            }
+          ],
+          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
+        })
+      }
+    }).responses(prepared.modelId)
+
+    await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
+
+    expect(JSON.stringify(body)).toContain('"type":"input_file"')
+    expect(JSON.stringify(body)).toContain(`"file_data":"data:application/pdf;base64,${PDF_BASE64}"`)
   })
 
   it('preserves native PDF for Vertex AI Claude on default google-generate-content matching providerToAiSdkConfig', async () => {
@@ -698,5 +770,32 @@ describe('PDF history replay gateway serialization', () => {
     )
     expect(pdfParts).toHaveLength(1)
     expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
+
+    const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAmazonBedrock({
+      ...(sdkConfig.providerSettings as Parameters<typeof createAmazonBedrock>[0]),
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return Response.json({
+          output: { message: { role: 'assistant', content: [{ text: 'OK' }] } },
+          stopReason: 'end_turn',
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }
+        })
+      }
+    })(prepared.modelId)
+
+    await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
+
+    const messages = (body?.messages ?? []) as Array<{ content?: Array<Record<string, unknown>> }>
+    const docBlock = messages
+      .flatMap((msg) => msg.content ?? [])
+      .find((part) => typeof part.document === 'object' && part.document !== null)?.document as
+      | { format?: string; name?: string; source?: { bytes?: string } }
+      | undefined
+    expect(docBlock?.format).toBe('pdf')
+    expect(docBlock?.name).toBe('document-1')
+    expect(docBlock?.name).toMatch(/^[A-Za-z0-9\s\-()[\]]+$/)
+    expect(docBlock?.source?.bytes).toBe(PDF_BASE64)
   })
 })

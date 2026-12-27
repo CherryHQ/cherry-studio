@@ -7,8 +7,7 @@ import {
   resolveToolResultMediaCapabilities
 } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
-import { resolveAiSdkProviderId, resolveEffectiveEndpoint, resolveRuntimeProviderId } from '@main/ai/provider/endpoint'
-import { resolveNativeFileSupport } from '@main/ai/runtime/aiSdk'
+import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { countToolDefs, estimateModelMessagesFootprint } from '@main/ai/tokens/footprint'
 import { getTextTokenizer } from '@main/ai/tokens/profiles'
@@ -17,6 +16,7 @@ import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory } from '../adapters'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from '../utils/models'
+import { supportsGatewayPdfDocuments } from '../utils/pdfSupport'
 import { boundedBodyTokens } from './fallbackEstimate'
 import { tryRemoteAnthropicCount } from './remoteAnthropicCount'
 import { toWireToolDefs } from './wireToolDefs'
@@ -71,13 +71,7 @@ async function estimateConvertedRequest(
       resolved.model,
       internal ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
     )
-    const adapter = resolveAiSdkProviderId(resolved.provider, endpoint.endpointType)
-    const runtimeProviderId = resolveRuntimeProviderId(resolved.provider, resolved.model, endpoint.endpointType)
-    supportsPdfDocuments = resolveNativeFileSupport(resolved.provider, resolved.model, {
-      endpointType: endpoint.endpointType,
-      aiSdkProviderId: adapter,
-      runtimeProviderId
-    }).pdf
+    supportsPdfDocuments = supportsGatewayPdfDocuments(resolved.provider, resolved.model, endpoint.endpointType)
   } catch (error) {
     logger.warn('model resolve failed, using anthropic/all-media fallback', error as Error)
   }
@@ -91,15 +85,11 @@ async function estimateConvertedRequest(
   const wireTools = await toWireToolDefs(tools)
 
   // Anthropic: prefer the provider's authoritative count; fall through to local on failure.
-  // Skip remote counting when PDFs are downgraded to omission text so the estimate matches generation.
+  // Skip remote counting when document blocks are converted to text so the estimate matches generation.
   // The remote request is the wire-converted one: historical `tool_use.name`s are rewritten
   // with the converter's mapping so they match the normalized definitions — else the endpoint
   // could reject the mismatch, or count an oversize raw name generation never transmits.
-  if (
-    dialect === 'anthropic' &&
-    resolved &&
-    !(supportsPdfDocuments === false && hasNonTextDocumentBlock(body.messages))
-  ) {
+  if (dialect === 'anthropic' && resolved && !(supportsPdfDocuments === false && hasDocumentBlock(body.messages))) {
     const rename = converter.toProviderToolName?.bind(converter)
     const remote = await tryRemoteAnthropicCount(
       {
@@ -122,24 +112,23 @@ async function estimateConvertedRequest(
   return messageTokens + countToolDefs(wireTools, tokenizer)
 }
 
-function isNonTextDocumentBlock(block: unknown): boolean {
+function isDocumentBlock(block: unknown): boolean {
   if (!block || typeof block !== 'object') return false
-  const record = block as { type?: unknown; source?: { type?: unknown } | null }
-  return record.type === 'document' && record.source?.type !== 'text'
+  return (block as { type?: unknown }).type === 'document'
 }
 
-function hasNonTextDocumentBlock(messages: MessageCreateParams['messages']): boolean {
+function hasDocumentBlock(messages: MessageCreateParams['messages']): boolean {
   if (!Array.isArray(messages)) return false
   return messages.some((msg) => {
     if (!Array.isArray(msg?.content)) return false
     return msg.content.some((block) => {
-      if (isNonTextDocumentBlock(block)) return true
+      if (isDocumentBlock(block)) return true
       if (!block || typeof block !== 'object') return false
       const toolResult = block as { type?: unknown; content?: unknown }
       return (
         toolResult.type === 'tool_result' &&
         Array.isArray(toolResult.content) &&
-        toolResult.content.some(isNonTextDocumentBlock)
+        toolResult.content.some(isDocumentBlock)
       )
     })
   })

@@ -742,6 +742,7 @@ describe('AnthropicMessageConverter supportsPdfDocuments', () => {
                   {
                     type: 'document',
                     title: 'notes.txt',
+                    context: 'Q4 engineering summary',
                     source: { type: 'text', media_type: 'text/plain', data: 'Plain document body' }
                   }
                 ]
@@ -753,7 +754,9 @@ describe('AnthropicMessageConverter supportsPdfDocuments', () => {
     )
 
     expect(msgs).toHaveLength(1)
-    expect((msgs[0].parts[0] as { output?: string }).output).toBe('[Document: notes.txt]\nPlain document body')
+    expect((msgs[0].parts[0] as { output?: string }).output).toBe(
+      '[Document: notes.txt]\n[Context: Q4 engineering summary]\nPlain document body'
+    )
   })
 
   it('converts top-level user PDF and plain-text documents to text parts while preserving cache metadata', () => {
@@ -778,6 +781,7 @@ describe('AnthropicMessageConverter supportsPdfDocuments', () => {
               {
                 type: 'document',
                 title: 'notes.txt',
+                context: 'Reviewer note',
                 cache_control: cache,
                 source: { type: 'text', media_type: 'text/plain', data: 'Inline text' }
               }
@@ -802,7 +806,7 @@ describe('AnthropicMessageConverter supportsPdfDocuments', () => {
     expect(parts[1]).not.toHaveProperty('providerMetadata')
     expect(parts[2]).toEqual({
       type: 'text',
-      text: '[Document: notes.txt]\nInline text',
+      text: '[Document: notes.txt]\n[Context: Reviewer note]\nInline text',
       providerMetadata: { anthropic: { cacheControl: cache } }
     })
   })
