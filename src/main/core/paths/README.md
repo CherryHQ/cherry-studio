@@ -89,6 +89,7 @@ Type-checked via `satisfies` — typos and stale references fail at compile time
 | Key | Physical location | Note |
 |-----|-------------------|------|
 | `feature.mcp.oauth` | `{cherryHome}/config/mcp/oauth` | Under `config/`, not `mcp/` |
+| `feature.agents.workspace_icon_cache` | `{userData}/Cache/WorkspaceIcons` | Disposable thumbnails and index, created by the writer on demand outside `Data/` and `cache.json` |
 | `feature.agents.skills.install.temp` | `{app.temp}/skill-install` | Sibling `feature.agents.skills` lives at `{userData}/Data/Skills` |
 | `feature.pdf_translation.babeldoc` | `{userData}/Runtime/models/babeldoc` | Grouped with the other downloaded model caches, not under a `pdf_translation/` dir |
 
