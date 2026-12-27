@@ -51,7 +51,9 @@ describe('fetch MCP server', () => {
     const html =
       '<html><head><style>p{}</style></head><body><h1>Title</h1><script>x()</script><p>Body  text</p></body></html>'
     fetchRemoteTextMock.mockResolvedValueOnce(html)
-    expect(toolText(await callFetchTool('fetch_markdown', { url: 'https://example.com' }))).toContain('Title\n=====')
+    expect(toolText(await callFetchTool('fetch_markdown', { url: 'https://example.com' }))).toBe(
+      'Title\n=====\n\nBody text'
+    )
 
     fetchRemoteTextMock.mockResolvedValueOnce(html)
     expect(toolText(await callFetchTool('fetch_txt', { url: 'https://example.com' }))).toBe('TitleBody text')

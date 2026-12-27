@@ -95,6 +95,7 @@ import {
   mergeCustomProviderParameters,
   resolveServiceTierWireValue
 } from '../../../utils/options'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
@@ -119,6 +120,7 @@ const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
   providerExchangeAttempt?: ProviderExchangeAttempt
+  promptProgressSink?: PromptProgressSink
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -164,7 +166,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     model,
     resolvedEndpoint,
     request.apiKeyOverride,
-    request.utilityTask
+    request.utilityTask,
+    input.promptProgressSink
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
@@ -270,6 +273,21 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
+  const selectableEfforts = invocationModel.reasoning?.selectableEfforts
+  if (selectableEfforts?.length && !selectableEfforts.includes('none')) {
+    const { providerParams } = customParameters
+    if (providerParams.reasoning_effort === 'none') delete providerParams.reasoning_effort
+    const outputConfig = providerParams.output_config
+    if (
+      endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+      isPlainObject(outputConfig) &&
+      outputConfig.effort === 'none'
+    ) {
+      const remaining = omit(outputConfig, ['effort'])
+      if (Object.keys(remaining).length) providerParams.output_config = remaining
+      else delete providerParams.output_config
+    }
+  }
   const isDeepSeek = runtimeProviderId === 'deepseek' || matchesPreset(provider, 'deepseek')
   if (isDeepSeek) {
     // Raw body passthrough and Responses effort forwarding would otherwise ship blank or whitespace-padded values.

@@ -150,7 +150,11 @@ function runExecFile(
         )
       }
     )
-    if (opts.input !== undefined) child.stdin?.end(opts.input)
+    if (opts.input !== undefined) {
+      // The exit status reports early exits; an unhandled stdin EPIPE must not escape.
+      child.stdin?.on('error', () => undefined)
+      child.stdin?.end(opts.input)
+    }
   })
 }
 
@@ -171,6 +175,8 @@ function runSpawnStreaming(
     })
 
     if (opts.input !== undefined) {
+      // The exit status reports early exits; an unhandled stdin EPIPE must not escape.
+      child.stdin?.on('error', () => undefined)
       child.stdin?.end(opts.input)
     }
 

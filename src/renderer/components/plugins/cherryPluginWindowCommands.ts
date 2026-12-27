@@ -91,7 +91,7 @@ function confirmPluginTurnSubmission(
       workspace &&
         createElement(
           'div',
-          { className: 'break-all' },
+          { className: 'whitespace-pre-wrap break-all' },
           `${i18n.t('agent.session.display.workdir')} · ${workspace.label}`,
           workspace.path && createElement('div', { className: 'text-xs text-muted-foreground' }, workspace.path)
         ),

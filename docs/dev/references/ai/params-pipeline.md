@@ -310,6 +310,12 @@ custom body values, and SDK-produced fields override both.
 Native Gemini GenerateContent requests omit the flat model custom parameter
 `store`. Other custom body fields use the usual passthrough rules.
 
+When the model and endpoint declare a nonempty list of selectable reasoning
+efforts that excludes `none`, the builder drops a custom `reasoning_effort` of
+`none`. For Messages, the same rule applies to `output_config.effort`. The
+builder preserves sibling fields and drops `output_config` if it becomes empty.
+An unknown effort list leaves these custom parameters unchanged.
+
 On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as
 `reasoning.effort`. Chat Completions retains its top-level request field.

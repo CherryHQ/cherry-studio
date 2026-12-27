@@ -7,11 +7,13 @@ import { Button } from '@cherrystudio/ui'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { getDefaultGroupName } from '@renderer/utils/naming'
+import type { ProviderReasoningDto } from '@shared/data/api/schemas/models'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
 
 import ProviderActions from '../../primitives/ProviderActions'
 import ProviderSection from '../../primitives/ProviderSection'
 import { drawerClasses } from '../../primitives/ProviderSettingsPrimitives'
+import { resolveProviderReasoningForManualAdd, toProviderReasoningDto } from '../../utils/modelSync'
 import {
   buildModelCapabilities,
   buildModelInputModalities,
@@ -140,7 +142,7 @@ export default function AddModelFormPanel({
   )
 
   const addSingleModel = useCallback(
-    async (values: ModelBasicFormState) => {
+    async (values: ModelBasicFormState, providerReasoning?: ProviderReasoningDto) => {
       if (!provider) {
         return null
       }
@@ -196,7 +198,8 @@ export default function AddModelFormPanel({
           : {}),
         ...(values.contextWindow !== null ? { contextWindow: values.contextWindow } : {}),
         ...(values.maxInputTokens !== null ? { maxInputTokens: values.maxInputTokens } : {}),
-        ...(values.maxOutputTokens !== null ? { maxOutputTokens: values.maxOutputTokens } : {})
+        ...(values.maxOutputTokens !== null ? { maxOutputTokens: values.maxOutputTokens } : {}),
+        ...(providerReasoning ? { providerReasoning } : {})
       })
 
       return createUniqueModelId(providerId, modelId)
@@ -240,18 +243,34 @@ export default function AddModelFormPanel({
     setSubmitError(null)
 
     try {
+      const submittedIds = normalizedId.includes(',') ? splitModelIds(normalizedId) : [normalizedId]
+      const prefillId = prefill?.model?.apiModelId?.trim()
+      const prefillReasoning =
+        prefillId && !prefill?.model?.presetModelId ? toProviderReasoningDto(prefill?.model?.reasoning) : undefined
+      const idsNeedingLookup = submittedIds.filter((id) => !(prefillReasoning && id === prefillId))
+      const providerReasoning =
+        provider && idsNeedingLookup.length > 0
+          ? await resolveProviderReasoningForManualAdd(provider, idsNeedingLookup)
+          : new Map<string, ProviderReasoningDto>()
+      if (prefillId && prefillReasoning) {
+        providerReasoning.set(prefillId, prefillReasoning)
+      }
+
       if (normalizedId.includes(',')) {
         const addedModelIds: UniqueModelId[] = []
-        for (const singleId of splitModelIds(normalizedId)) {
-          const addedModelId = await addSingleModel({
-            modelId: singleId,
-            name: singleId,
-            group: '',
-            contextWindow: null,
-            maxInputTokens: null,
-            maxOutputTokens: null,
-            endpointTypes: formState.endpointTypes
-          })
+        for (const singleId of submittedIds) {
+          const addedModelId = await addSingleModel(
+            {
+              modelId: singleId,
+              name: singleId,
+              group: '',
+              contextWindow: null,
+              maxInputTokens: null,
+              maxOutputTokens: null,
+              endpointTypes: formState.endpointTypes
+            },
+            providerReasoning.get(singleId)
+          )
 
           if (addedModelId) {
             addedModelIds.push(addedModelId)
@@ -264,10 +283,13 @@ export default function AddModelFormPanel({
         return
       }
 
-      const addedModelId = await addSingleModel({
-        ...formState,
-        modelId: normalizedId
-      })
+      const addedModelId = await addSingleModel(
+        {
+          ...formState,
+          modelId: normalizedId
+        },
+        providerReasoning.get(normalizedId)
+      )
       if (addedModelId) {
         onSuccess([addedModelId])
       }
@@ -277,7 +299,7 @@ export default function AddModelFormPanel({
       submitInFlightRef.current = false
       setIsSubmitting(false)
     }
-  }, [addSingleModel, formState, mode, onSuccess, t])
+  }, [addSingleModel, formState, mode, onSuccess, prefill?.model, provider, t])
 
   const handlePrimaryTypeChange = useCallback((primaryType: ModelPrimaryType) => {
     setCapabilitiesTouched(true)

@@ -910,6 +910,11 @@ function normalizeToolSchemas(
       if (described) describedTools.push(tool.name)
     }
     if (isChatGeminiModel) inputSchema = stripKeywords(inputSchema, CHAT_GEMINI_UNSUPPORTED)
+    /**
+     * @quirk responses-tool-strict-false: Explicitly inject strict: false for openai-responses function tools whose strict flag is undefined
+     * @why OpenAI Responses and Azure OpenAI default omitted strict to true, forcing all optional built-in/MCP tool properties to become required
+     * @revisit Re-evaluate only if OpenAI/Azure Responses APIs change default strict mode to false
+     */
     const optOutOfStrict = isResponsesEndpoint && tool.strict === undefined
     if (inputSchema === tool.inputSchema && !optOutOfStrict) transformedTools.push(tool)
     else {

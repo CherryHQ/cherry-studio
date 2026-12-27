@@ -2,11 +2,31 @@ import type { LanguageModelV3StreamPart, SharedV3ProviderMetadata } from '@ai-sd
 import type { LanguageModelMiddleware } from 'ai'
 
 import { isReplayUserMessage } from './routePolicy'
-import type { ReplayBinding, ReplayContract } from './types'
+import type { AssistantPart, ReplayBinding, ReplayContract } from './types'
 
 interface ReasoningBlockState {
   hasText: boolean
   hasOpaque: boolean
+}
+
+const omitResponsesItemId = <T extends AssistantPart>(part: T, optionsKey: string | undefined): T => {
+  if (!optionsKey || !part.providerOptions) return part
+  const providerOptions: Record<string, unknown> = { ...part.providerOptions }
+  let changed = false
+  for (const key of new Set(['openai', 'xai', optionsKey])) {
+    const options = providerOptions[key] as Record<string, unknown> | undefined
+    if (!options || typeof options !== 'object' || !('itemId' in options)) continue
+    const copy: Record<string, unknown> = { ...options }
+    if (part.type === 'reasoning' && typeof copy.itemId === 'string') {
+      // Keep SDK grouping across split reasoning parts without emitting a provider item id.
+      copy.itemId = `cherry-local:${copy.itemId}`
+    } else {
+      delete copy.itemId
+    }
+    providerOptions[key] = copy
+    changed = true
+  }
+  return changed ? { ...part, providerOptions } : part
 }
 
 /** Create one unified AI SDK replay middleware driven by a resolved `ReplayContract`. */
@@ -124,21 +144,41 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
       }
     },
     transformParams: async ({ params }) => {
+      const classifyPart = (part: AssistantPart) => {
+        const source = part.providerOptions?.cherry?.replayRouteId
+        const foreign = typeof source === 'string' ? source !== routeId : contract.isLegacyForeign?.(part)
+        const responsesOptionsKey = contract.responsesOptionsKey
+        const unstored = responsesOptionsKey !== undefined && part.providerOptions?.cherry?.responsesStore === false
+        return { foreign, unstored, responsesOptionsKey }
+      }
       const currentTurn = params.prompt.findLastIndex(
         (message) =>
           isReplayUserMessage(message) && message.content.some((part) => part.type !== 'text' || part.text.trim())
       )
       if (currentTurn < 0 && !contract.filterCurrentTurn) return params
       const prompt = params.prompt.map((message, index) => {
-        if (message.role !== 'assistant' || (!contract.filterCurrentTurn && index >= currentTurn)) return message
+        if (message.role !== 'assistant') return message
+        if (!contract.filterCurrentTurn && index >= currentTurn) {
+          let changed = false
+          const content = message.content.map((part) => {
+            const { foreign, unstored, responsesOptionsKey } = classifyPart(part)
+            if (!foreign && unstored) {
+              changed = true
+              return omitResponsesItemId(part, responsesOptionsKey)
+            }
+            return part
+          })
+          return changed ? { ...message, content } : message
+        }
         const content = message.content.flatMap((part) => {
-          const source = part.providerOptions?.cherry?.replayRouteId
-          const foreign = typeof source === 'string' ? source !== routeId : contract.isLegacyForeign?.(part)
+          const { foreign, unstored, responsesOptionsKey } = classifyPart(part)
           const unaddressable =
-            contract.responsesOptionsKey &&
-            part.providerOptions?.cherry?.responsesStore === false &&
-            params.providerOptions?.[contract.responsesOptionsKey]?.store !== false
-          if (!foreign && !unaddressable) return [part]
+            unstored &&
+            responsesOptionsKey !== undefined &&
+            params.providerOptions?.[responsesOptionsKey]?.store !== false
+          if (!foreign && !unaddressable) {
+            return [unstored ? omitResponsesItemId(part, responsesOptionsKey) : part]
+          }
           if (part.type === 'reasoning') return []
           if (part.type === 'text' && !part.text.trim()) return []
           return [contract.omitOpaqueState?.(part) ?? part]

@@ -17,11 +17,11 @@ import {
   restoreRuntimeFiles,
   remainingArchiveBytes,
   isArtifactInstalled,
-  isAcceleratorInstalled,
   removeArtifact,
   sweepArtifactStaging
 } from '../acquisition/runtimeStorage'
 import { installRuntimeArchive, type ArtifactRegistryId } from '../acquisition/tarballArtifact'
+import { sharedFiles } from './sharedFiles'
 
 const logger = loggerService.withContext('RuntimeArtifactManager')
 
@@ -50,6 +50,18 @@ interface RuntimeArtifactState {
 }
 
 class RuntimeArtifactManager {
+  archivePath(digest: string) {
+    return sharedFiles.path('runtime', digest)
+  }
+
+  ensureArchive(digest: string, signal: AbortSignal, download: (destination: string) => Promise<void>) {
+    return sharedFiles.ensure('runtime', digest, signal, download)
+  }
+
+  sweepArchives(referenced: ReadonlySet<string>) {
+    return sharedFiles.sweep('runtime', (digest) => referenced.has(digest))
+  }
+
   private readonly states = new Map<SharedArtifactId, RuntimeArtifactState>()
 
   private state(id: SharedArtifactId): RuntimeArtifactState {
@@ -75,10 +87,6 @@ class RuntimeArtifactManager {
     return isArtifactInstalled(getSharedArtifact(id))
   }
 
-  hasAccelerator(id: SharedArtifactId, backend: RuntimeAccelerator): boolean {
-    return isAcceleratorInstalled(getSharedArtifact(id), backend)
-  }
-
   plan(ids: readonly SharedArtifactId[], backend: RuntimeAccelerator | undefined): RuntimeInstallPlan[] {
     const plans: RuntimeInstallPlan[] = []
     for (const id of ids) {
@@ -96,17 +104,20 @@ class RuntimeArtifactManager {
   }
 
   downloadSize(plans: readonly RuntimeInstallPlan[]) {
+    const breakdown = { runtime: 0, decoder: 0, accelerator: 0 }
     let archives = 0
     let extracted = 0
     for (const plan of plans) {
-      for (const { archive: item } of plan.steps) {
+      for (const { archive: item, required } of plan.steps) {
         const remaining = remainingArchiveBytes(plan.artifact, item)
         if (remaining === undefined || item.installedBytes === undefined) return undefined
+        const group = !required ? 'accelerator' : plan.artifact.id === 'ffmpeg' ? 'decoder' : 'runtime'
+        breakdown[group] += remaining
         archives += remaining
         extracted += item.installedBytes
       }
     }
-    return { archives, extracted }
+    return { archives, extracted, breakdown }
   }
 
   async sweepAll(): Promise<void> {
