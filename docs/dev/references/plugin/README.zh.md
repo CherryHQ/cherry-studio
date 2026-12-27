@@ -56,9 +56,17 @@ sources:
 
 ### 试跑打包后的 GitHub 插件
 
-在 macOS arm64 上，从仓库根目录运行 `pnpm install`、`pnpm build:utility-process`，再运行 `bash scripts/official-plugins/trial.sh --verify`。[试跑构建](../../../../scripts/official-plugins/trial.config.ts)同时排除内置 GitHub 插件的服务端和渲染端，并在临时配置目录中安装本地签名的包。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)使用本地 Git 仓库、模拟的 `gh` 和本地模型服务。创建 PR 只会写入一条测试记录。
+在 macOS arm64 上，从仓库根目录依次运行以下命令。试跑脚本会检查 Electron 能否打开内存中的 SQLite 数据库。如果缺少 Electron 或检查失败，脚本会自动运行 `pnpm rebuild:electron`，再次检查通过后才复制应用。
 
-脚本会在未打开插件页面的情况下等待一次正常刷新，并检查设置、两个启动台页面、徽标和摘要、引用代码、智能体回合、创建 PR、崩溃恢复、重启和禁用。脚本会打印 `.context/official-plugins/` 下的试跑目录，截图保存在其中的 `captures/`。省略 `--verify` 时可用输出的 `start` 命令手动启动。关闭试跑应用后，删除本次试跑目录即可清除应用副本和临时配置。
+```sh
+pnpm install
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh --verify
+```
+
+[试跑构建](../../../../scripts/official-plugins/trial.config.ts)同时排除内置 GitHub 插件的服务端和渲染端，并在临时配置目录中安装本地签名的包。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)使用本地 Git 仓库、模拟的 `gh` 和本地模型服务。创建 PR 只会写入一条测试记录。回放会确认智能体回复已成功保存，并检查从确认创建到崩溃恢复、重启的整个过程，确保创建命令只启动一次并成功完成。
+
+回放会检查超长 Git 日志是否影响进度上报。并行准备两个工作区时，在身份验证期间取消其中一个，另一个应继续运行，直到登录状态变化。脚本会在未打开插件页面的情况下等待一次正常刷新，并检查设置、两个启动台页面、徽标和摘要、引用代码、智能体回合、创建 PR、崩溃恢复、重启和禁用。脚本会打印 `.context/official-plugins/` 下的试跑目录，截图保存在其中的 `captures/`。省略 `--verify` 时可用输出的 `start` 命令手动启动。关闭试跑应用后，删除本次试跑目录即可清除应用副本和临时配置。
 
 ## 不变量
 

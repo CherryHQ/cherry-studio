@@ -56,9 +56,17 @@ The [standalone GitHub build](../../../../plugins/github/vite.config.ts) bundles
 
 ### Run the packaged GitHub trial
 
-On macOS arm64, start from the repository root after `pnpm install`. Run `pnpm build:utility-process`, then `bash scripts/official-plugins/trial.sh --verify`. The [trial build](../../../../scripts/official-plugins/trial.config.ts) excludes the built-in GitHub plugin on both sides. A disposable profile installs a locally signed package. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) uses a local Git repository, a fixture `gh` and a loopback model. The create action writes only a fixture record.
+On macOS arm64, run these commands from the repository root. The trial checks that Electron can open an in-memory SQLite database. If Electron is missing or the check fails, the script runs `pnpm rebuild:electron` and checks again before copying the app.
 
-Allow one normal refresh interval with no plugin page open. The replay checks settings, both launchpad pages, the badge and summary, quoting, the Agent turn, PR creation, crash recovery, restart and disable. It prints the run directory under `.context/official-plugins/`. Inspect `captures/` there. Omit `--verify` to launch manually with the printed `start` command. Delete that run directory after closing the trial to reclaim the copied app and profile.
+```sh
+pnpm install
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh --verify
+```
+
+The [trial build](../../../../scripts/official-plugins/trial.config.ts) excludes the built-in GitHub plugin on both sides. A disposable profile installs a locally signed package. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) uses a local Git repository, a fixture `gh` and a loopback model. The create action writes only a fixture record. The replay checks the saved Agent reply for a successful turn and verifies that the approved command starts exactly once and completes, even across crash recovery and restart.
+
+The replay checks that a long Git diagnostic still lets progress through. Cancelling one workspace preparation during authentication leaves the other running until the login changes. Allow one normal refresh interval with no plugin page open. The replay checks settings, both launchpad pages, the badge and summary, quoting, the Agent turn, PR creation, crash recovery, restart and disable. It prints the run directory under `.context/official-plugins/`. Inspect `captures/` there. Omit `--verify` to launch manually with the printed `start` command. Delete that run directory after closing the trial to reclaim the copied app and profile.
 
 ## Invariants
 
