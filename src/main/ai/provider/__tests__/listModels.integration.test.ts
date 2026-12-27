@@ -224,7 +224,7 @@ describe('listModels - generation-only catalog rows', () => {
     return `http://127.0.0.1:${port}/v1`
   }
 
-  it('drops generation-only rows when the provider only declares a chat endpoint', async () => {
+  it('keeps same-host image rows as non-chat models when image URL overrides are blank', async () => {
     const baseUrl = await serveCatalog()
     const { models, excludedModelIds } = await listModels(
       makeProvider({
@@ -238,8 +238,13 @@ describe('listModels - generation-only catalog rows', () => {
       { throwOnError: true }
     )
 
-    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4'])
-    expect(excludedModelIds).toEqual(['z-image-turbo', 'gpt-image-1', 'wan3.0-video-prime'])
+    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4', 'z-image-turbo', 'gpt-image-1'])
+    expect(models.find((model) => model.apiModelId === 'z-image-turbo')).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      supportsChat: false
+    })
+    expect(excludedModelIds).toEqual(['wan3.0-video-prime'])
   })
 
   it('keeps image models as non-chat models when the provider declares an image endpoint', async () => {

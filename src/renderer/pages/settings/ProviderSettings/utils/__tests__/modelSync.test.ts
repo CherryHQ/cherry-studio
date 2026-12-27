@@ -474,6 +474,37 @@ describe('toCreateModelDto', () => {
   })
 })
 
+it('preserves discovered image-generation routing through registry enrichment and the create DTO', async () => {
+  const row = {
+    id: 'custom::z-image-turbo',
+    providerId: 'custom',
+    apiModelId: 'z-image-turbo',
+    name: 'z-image-turbo',
+    capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+    supportsChat: false
+  }
+  listModelsMock.mockResolvedValueOnce({ models: [row] })
+  dataApiGetMock.mockResolvedValueOnce([
+    {
+      ...row,
+      name: 'Z-Image Turbo',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+    }
+  ])
+  const {
+    models: [model]
+  } = await fetchResolvedProviderModels('custom')
+  expect(model.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION])
+  expect(model.supportsChat).toBe(false)
+  expect(toCreateModelDto('custom', model)).toMatchObject({
+    providerId: 'custom',
+    modelId: row.apiModelId,
+    capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+  })
+})
+
 it('preserves fetched Poe routing through registry enrichment and the create DTO', async () => {
   const row = {
     id: 'poe::perplexity-adv-deep-research',

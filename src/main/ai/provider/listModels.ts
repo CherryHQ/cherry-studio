@@ -1095,23 +1095,53 @@ function isGenerationOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
   return declaredCatalogModalities(model)?.every((item) => GENERATION_ONLY_MODALITIES.has(item)) ?? false
 }
 
-function configuredEndpoint(provider: Provider, endpoint: EndpointType): boolean {
-  return Boolean(provider.endpointConfigs?.[endpoint]?.baseUrl?.trim())
+function endpointBaseUrl(provider: Provider, endpoint: EndpointType): string {
+  return provider.endpointConfigs?.[endpoint]?.baseUrl?.trim() ?? ''
+}
+
+/**
+ * Chat-host fallback used when an image URL override is left blank.
+ * This matches `getBaseUrl` through the default chat endpoint and the shared
+ * chat fallback order, and stops before the last-resort scan that could pick an
+ * unrelated image-edit host.
+ */
+function defaultChatBaseUrl(provider: Provider): string {
+  const preferred = provider.defaultChatEndpoint
+  if (preferred) {
+    const host = endpointBaseUrl(provider, preferred)
+    if (host) return host
+  }
+  for (const candidate of [
+    ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    ENDPOINT_TYPE.OPENAI_RESPONSES,
+    ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+    ENDPOINT_TYPE.OLLAMA_CHAT
+  ] as const) {
+    const host = endpointBaseUrl(provider, candidate)
+    if (host) return host
+  }
+  return ''
+}
+
+/** Generation host: explicit image URL, otherwise the documented chat Base URL. */
+function imageGenerationHost(provider: Provider): string {
+  return endpointBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) || defaultChatBaseUrl(provider)
 }
 
 /** Endpoints this provider can actually call for a generation-only catalog row. */
 function routableGenerationEndpoints(provider: Provider, model: OpenAIModelResponseItem): EndpointType[] {
   const declared = declaredCatalogModalities(model) ?? []
   const endpoints: EndpointType[] = []
-  if (declared.includes('image')) {
-    if (configuredEndpoint(provider, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)) {
-      endpoints.push(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
-    }
-    if (configuredEndpoint(provider, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)) {
+  if (declared.includes('image') && imageGenerationHost(provider)) {
+    // Generation stays first so prompt-only painting requests keep the chat or
+    // generation host. An edit URL is a separate route and never stands in for it.
+    endpoints.push(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
+    if (endpointBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)) {
       endpoints.push(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
     }
   }
-  if (declared.includes('video') && configuredEndpoint(provider, ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)) {
+  if (declared.includes('video') && endpointBaseUrl(provider, ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)) {
     endpoints.push(ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)
   }
   return endpoints
@@ -1173,9 +1203,10 @@ async function listOpenAICompatibleModels(
       excluded.add(id)
       continue
     }
-    // Chat-only presets cannot serve generation models, so those rows stay out of
-    // discovery. A provider that declares an image or video endpoint keeps them,
-    // classified as non-chat, so painting and other generation consumers can use them.
+    // Image rows stay in discovery when generation can use an explicit image URL
+    // or the documented chat Base URL fallback. They are classified as non-chat
+    // so painting can use them without putting them in the chat picker. Video
+    // rows stay out unless a video endpoint is configured.
     if (isGenerationOnlyOpenAIModel(entry)) {
       const endpointTypes = routableGenerationEndpoints(provider, entry)
       if (!endpointTypes.length) {

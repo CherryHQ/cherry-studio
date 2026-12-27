@@ -1571,7 +1571,7 @@ describe('listModels — OpenAI-compatible output modalities', () => {
     expect(excludedModelIds).toBeUndefined()
   })
 
-  it('excludes image-only and video-only catalog rows from chat model listing', async () => {
+  it('keeps image-only catalog rows as non-chat models and still excludes video-only rows', async () => {
     const data = [
       { id: 'glm-5.4', modalities: ['chat', 'vision'] },
       { id: 'seedream-5-0-260128', modalities: ['image'] },
@@ -1582,15 +1582,23 @@ describe('listModels — OpenAI-compatible output modalities', () => {
     ]
 
     const { models, excludedModelIds } = await listCatalog(data)
+    const imageModel = models.find((model) => model.apiModelId === 'seedream-5-0-260128')
 
-    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4'])
-    expect(excludedModelIds).toEqual([
+    expect(models.map((model) => model.apiModelId)).toEqual([
+      'glm-5.4',
       'seedream-5-0-260128',
       'dola-seedream-5-5-261028',
-      'wan3.0-video-prime',
-      'object-image-gen',
-      'object-video-gen'
+      'object-image-gen'
     ])
+    expect(imageModel).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      outputModalities: [MODALITY.IMAGE],
+      supportsChat: false
+    })
+    expect(isNonChatModel(makeModel(imageModel))).toBe(true)
+    expect(models.find((model) => model.apiModelId === 'glm-5.4')?.supportsChat).not.toBe(false)
+    expect(excludedModelIds).toEqual(['wan3.0-video-prime', 'object-video-gen'])
   })
 
   it('keeps image-only models when the provider declares an image endpoint', async () => {
@@ -1623,6 +1631,82 @@ describe('listModels — OpenAI-compatible output modalities', () => {
     })
     expect(models.find((model) => model.apiModelId === 'glm-5.4')?.supportsChat).not.toBe(false)
     expect(excludedModelIds).toEqual(['wan3.0-video-prime'])
+  })
+
+  it('routes same-host image generation through the chat Base URL when image overrides are blank', async () => {
+    const data = [
+      { id: 'glm-5.4', modalities: ['chat', 'vision'] },
+      { id: 'z-image-turbo', modalities: ['image'] }
+    ]
+    const value = OpenAIModelsResponseSchema.parse({ data })
+    aiSdkGetFromApiMock.mockResolvedValue({ value })
+    const provider = makeProvider({
+      id: 'custom-compatible',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.sinogate.ai/v1' }
+      }
+    })
+
+    const { models, excludedModelIds } = await listModels(provider)
+    const imageModel = models.find((model) => model.apiModelId === 'z-image-turbo')
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.4', 'z-image-turbo'])
+    expect(imageModel).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      supportsChat: false
+    })
+    expect(isNonChatModel(makeModel(imageModel))).toBe(true)
+    expect(resolveEffectiveEndpoint(provider, makeModel(imageModel))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+      baseUrl: 'https://api.sinogate.ai/v1'
+    })
+    expect(excludedModelIds).toBeUndefined()
+  })
+
+  it('keeps text-to-image on the chat host when only the edit URL is overridden', async () => {
+    const data = [{ id: 'z-image-turbo', modalities: ['image'] }]
+    const value = OpenAIModelsResponseSchema.parse({ data })
+    aiSdkGetFromApiMock.mockResolvedValue({ value })
+    const provider = makeProvider({
+      id: 'custom-compatible',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.sinogate.ai/v1' },
+        [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example.com/v1' }
+      }
+    })
+
+    const { models } = await listModels(provider)
+    const imageModel = models.find((model) => model.apiModelId === 'z-image-turbo')
+
+    expect(imageModel).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+      supportsChat: false
+    })
+    expect(resolveEffectiveEndpoint(provider, makeModel(imageModel))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+      baseUrl: 'https://api.sinogate.ai/v1'
+    })
+  })
+
+  it('does not treat an edit URL alone as image-generation support', async () => {
+    const data = [{ id: 'z-image-turbo', modalities: ['image'] }]
+    const value = OpenAIModelsResponseSchema.parse({ data })
+    aiSdkGetFromApiMock.mockResolvedValue({ value })
+
+    const { models, excludedModelIds } = await listModels(
+      makeProvider({
+        id: 'edit-only-compatible',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example.com/v1' }
+        }
+      })
+    )
+
+    expect(models).toEqual([])
+    expect(excludedModelIds).toEqual(['z-image-turbo'])
   })
 })
 
