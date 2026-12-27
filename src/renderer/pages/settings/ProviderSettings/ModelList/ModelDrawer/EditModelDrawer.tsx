@@ -8,7 +8,7 @@ import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { getDefaultGroupName } from '@renderer/utils/naming'
 import type { UpdateModelDto } from '@shared/data/api/schemas/models'
-import { type EndpointType, type Model } from '@shared/data/types/model'
+import { type EndpointType, MODALITY, type Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
 import { ModelStreamingField } from '../../primitives/ModelStreamingField'
@@ -425,8 +425,15 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                     previousPurpose: modelPurpose,
                     chatEndpointType
                   })
+                  const inputModalities = new Set(classification.inputModalities)
+                  if (nextPurposeFields.inputModalities?.includes(MODALITY.IMAGE)) {
+                    inputModalities.add(MODALITY.IMAGE)
+                  } else if (purposeFields.inputModalities?.includes(MODALITY.IMAGE)) {
+                    inputModalities.delete(MODALITY.IMAGE)
+                  }
                   const nextClassification = {
                     ...classification,
+                    inputModalities,
                     primaryType:
                       nextPurpose === 'chat'
                         ? classification.primaryType === 'image'

@@ -296,6 +296,7 @@ describe('Model drawers', () => {
       [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
     ]
   ] as const)('saves the selected image endpoints for a custom model (%s)', async (name, endpointTypes) => {
+    const user = userEvent.setup()
     useProviderMock.mockReturnValue({
       provider: {
         id: 'custom-provider',
@@ -309,14 +310,9 @@ describe('Model drawers', () => {
 
     render(<AddModelDrawer providerId="custom-provider" open prefill={null} onClose={vi.fn()} />)
 
-    fireEvent.click(screen.getByRole('radio', { name }))
-    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
-      target: { value: 'image-editor' }
-    })
-
-    await act(async () => {
-      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
-    })
+    await user.click(screen.getByRole('radio', { name }))
+    await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'image-editor')
+    await user.click(screen.getByRole('button', { name: /settings\.models\.add\.add_model/i }))
 
     expect(createModelMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -568,6 +564,51 @@ describe('Model drawers', () => {
         endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
         outputModalities: [MODALITY.IMAGE]
+      })
+    )
+  })
+
+  it.each([false, true])('drops edit-only image input on autosave (recognition enabled: %s)', async (recognition) => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'custom-provider',
+        name: 'Custom Provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+      }
+    })
+    render(
+      <EditModelDrawer
+        providerId="custom-provider"
+        open
+        onClose={vi.fn()}
+        model={{
+          id: 'custom-provider::image-model',
+          providerId: 'custom-provider',
+          name: 'Image Model',
+          capabilities: [
+            MODEL_CAPABILITY.IMAGE_GENERATION,
+            ...(recognition ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : [])
+          ],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+          inputModalities: [MODALITY.IMAGE, MODALITY.AUDIO],
+          outputModalities: [MODALITY.IMAGE],
+          supportsStreaming: false,
+          isEnabled: true,
+          isHidden: false
+        }}
+      />
+    )
+
+    expect(screen.getByRole('radio', { name: /purpose\.image_generation_and_edit\.label/ })).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_generation\.label/ }))
+    expect(updateModelMock).toHaveBeenLastCalledWith(
+      'custom-provider',
+      'image-model',
+      expect.objectContaining({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        inputModalities: recognition ? [MODALITY.IMAGE, MODALITY.AUDIO] : [MODALITY.AUDIO]
       })
     )
   })

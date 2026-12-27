@@ -1628,6 +1628,50 @@ describe('AiService', () => {
       mockGenerateImage.mockReset()
     })
 
+    it.each([
+      { editFirst: false, generationHost: 'generate', editHost: 'edit' },
+      { editFirst: true, generationHost: 'generate', editHost: 'edit' },
+      { editFirst: false, generationHost: 'generate', editHost: 'chat' },
+      { editFirst: true, generationHost: 'chat', editHost: 'edit' }
+    ])(
+      'routes a dual-purpose model to $generationHost and $editHost (edit first: $editFirst)',
+      async ({ editFirst, generationHost, editHost }) => {
+        const generation = ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+        const edit = ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+        const uniqueModelId = 'test-provider::test-model'
+        mockProviderGetByProviderId.mockReturnValue(
+          makeProvider({
+            id: 'test-provider',
+            defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+            endpointConfigs: {
+              [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://chat.example.com/v1' },
+              ...(generationHost !== 'chat' && { [generation]: { baseUrl: 'https://generate.example.com/v1' } }),
+              ...(editHost !== 'chat' && { [edit]: { baseUrl: 'https://edit.example.com/v1' } })
+            }
+          })
+        )
+        mockModelGetByKey.mockReturnValue(
+          makeModel({
+            id: uniqueModelId,
+            providerId: 'test-provider',
+            apiModelId: 'test-model',
+            capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+            endpointTypes: editFirst ? [edit, generation] : [generation, edit]
+          })
+        )
+        mockNetFetch.mockImplementation(async () => Response.json({ data: [{ b64_json: base64 }] }))
+        const service = createService()
+        const request = { uniqueModelId, prompt: 'draw a cat', paramValues: {}, cleanupPolicy: 'manual' } as const
+        await service.generateImage(request)
+        await service.generateImage({ ...request, inputImages: [`data:image/png;base64,${base64}`] })
+
+        expect(mockNetFetch.mock.calls.map(([url]) => String(url))).toEqual([
+          `https://${generationHost}.example.com/v1/images/generations`,
+          `https://${editHost}.example.com/v1/images/edits`
+        ])
+      }
+    )
+
     function generate(
       item: { url: string; b64_json?: string },
       options: { baseURL?: string; signal?: AbortSignal; responseBody?: unknown; maxRetries?: number } = {}
