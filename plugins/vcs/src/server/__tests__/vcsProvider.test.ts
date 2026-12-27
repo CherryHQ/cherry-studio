@@ -464,6 +464,31 @@ describe('createGitVcsProvider', () => {
     expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('team/topic')
   })
 
+  it('publishes the branch and sets its upstream when a tag shares its name', async () => {
+    sh(repo, 'tag', 'release')
+    sh(repo, 'checkout', '--no-track', '-b', 'release')
+    await writeFile(path.join(repo, 'a.txt'), 'release\n')
+    await provider.stage(repo, [])
+    await provider.commit(repo, { message: 'prepare release' })
+
+    await provider.push(repo, { branch: 'release', setUpstream: true })
+
+    expect(sh(remote, 'rev-parse', 'refs/heads/release')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    expect(sh(remote, 'tag', '--list', 'release')).toBe('')
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/release')
+  })
+
+  it('honors the configured push destination when publishing without an explicit destination', async () => {
+    sh(repo, 'checkout', '--no-track', '-b', 'topic')
+    sh(repo, 'config', 'remote.origin.push', 'refs/heads/topic:refs/heads/published')
+
+    await provider.push(repo, { branch: 'topic', setUpstream: true })
+
+    expect(sh(remote, 'branch', '--list', 'topic')).toBe('')
+    expect(sh(remote, 'rev-parse', 'refs/heads/published')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/published')
+  })
+
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {
     await provider.checkoutBranch(repo, { branch: 'feat/push', create: true })
     await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')

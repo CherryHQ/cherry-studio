@@ -612,3 +612,33 @@ describe('GuestSession annotation context lifetime', () => {
     ).toHaveLength(2)
   })
 })
+
+describe('GuestSession find', () => {
+  it('keeps surrogate pairs intact when accessibility text reaches the match cap', async () => {
+    const { session, mock } = setup()
+    const fallback = mock.debugger.sendCommand.getMockImplementation()!
+    mock.debugger.sendCommand.mockImplementation(async (method, params) => {
+      if (method === 'DOM.getDocument') return { root: { backendNodeId: 1 } }
+      if (method === 'Accessibility.queryAXTree')
+        return {
+          nodes: [
+            {
+              nodeId: 'match',
+              backendDOMNodeId: 7,
+              ignored: false,
+              role: { value: `${'r'.repeat(199)}😀tail` },
+              name: { value: `${'a'.repeat(199)}😀tail` }
+            }
+          ]
+        }
+      return fallback(method, params)
+    })
+    const result = await session.find({ name: 'anything' })
+    expect(result.truncated).toBe(false)
+    expect(result.matches).toHaveLength(1)
+    expect(result.matches[0]).toMatchObject({
+      role: 'r'.repeat(199),
+      name: 'a'.repeat(199)
+    })
+  })
+})
