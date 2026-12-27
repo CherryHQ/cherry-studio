@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto'
 
-import { ProtocolError, SdkError, SdkErrorCode } from '@modelcontextprotocol/client'
+import {
+  isJSONRPCRequest,
+  isJSONRPCResultResponse,
+  ProtocolError,
+  SdkError,
+  SdkErrorCode,
+  SUPPORTED_PROTOCOL_VERSIONS
+} from '@modelcontextprotocol/client'
+import type { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
 import { application } from '@application'
 
@@ -13,11 +21,48 @@ const MAX_ENTRIES = 128
 function isHandshakeRejection(error: unknown): boolean {
   return (
     ProtocolError.isInstance(error) ||
-    // The SDK throws a plain Error for an otherwise valid initialize result with a non-legacy version.
-    (error instanceof Error && error.message.startsWith("Server's protocol version is not supported: ")) ||
     (SdkError.isInstance(error) &&
       (error.code === SdkErrorCode.InvalidResult || error.code === SdkErrorCode.EraNegotiationFailed))
   )
+}
+
+// Observe only the cached initialize. The SDK throws a plain Error for an unsupported version
+// and starts closing the child without waiting for it to release its resources.
+export function observeLegacyHandshake(transport: StdioClientTransport) {
+  const closed = Promise.withResolvers<void>()
+  transport.onclose = closed.resolve
+  let initializeId: string | number | undefined
+  let versionMismatch = false
+  const send = transport.send.bind(transport)
+  transport.send = (message) => {
+    if (isJSONRPCRequest(message) && message.method === 'initialize') {
+      initializeId = message.id
+      transport.send = send
+    }
+    return send(message)
+  }
+  transport.onmessage = (message) => {
+    if (initializeId === undefined || !isJSONRPCResultResponse(message) || message.id !== initializeId) return
+    initializeId = undefined
+    const version = message.result.protocolVersion
+    versionMismatch = typeof version === 'string' && !SUPPORTED_PROTOCOL_VERSIONS.includes(version)
+  }
+
+  return async (error: unknown, signal: AbortSignal) => {
+    if (!versionMismatch && !isHandshakeRejection(error)) return
+    signal.throwIfAborted()
+    const stopWaiting = () => closed.resolve()
+    signal.addEventListener('abort', stopWaiting, { once: true })
+    try {
+      await closed.promise
+    } finally {
+      signal.removeEventListener('abort', stopWaiting)
+    }
+    signal.throwIfAborted()
+    if (versionMismatch) {
+      throw new SdkError(SdkErrorCode.EraNegotiationFailed, 'Unsupported legacy initialize version')
+    }
+  }
 }
 
 export function forgetStdioLegacyHint(serverId: string): void {

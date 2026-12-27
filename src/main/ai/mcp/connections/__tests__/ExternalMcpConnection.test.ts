@@ -1418,6 +1418,15 @@ describe('cached stdio handshake', () => {
         record('spawn')
         const upgraded = fs.existsSync(trace + '.upgrade')
         const scenario = process.argv[2]
+        if (upgraded && scenario === 'version mismatch' && fs.existsSync(trace + '.prior')) {
+          const pid = Number(fs.readFileSync(trace + '.prior', 'utf8'))
+          try {
+            process.kill(pid, 0)
+            record('overlap')
+          } catch (error) {
+            if (error.code !== 'ESRCH') throw error
+          }
+        }
         if (upgraded && scenario === 'exit') process.exit(1)
         require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
           const { method, id } = JSON.parse(line)
@@ -1435,6 +1444,10 @@ describe('cached stdio handshake', () => {
             reply()
           } else if (method === 'initialize') {
             if (upgraded && scenario === 'deadline') return send(unsupported)
+            if (upgraded && scenario === 'version mismatch') {
+              fs.writeFileSync(trace + '.prior', String(process.pid))
+              process.stdin.once('end', () => setTimeout(() => process.exit(0), 1000))
+            }
             send({ result: { protocolVersion: upgraded ? '2026-07-28' : '2025-03-26',
               capabilities: {}, serverInfo: { name: 'fixture', version: '1' } } })
           }

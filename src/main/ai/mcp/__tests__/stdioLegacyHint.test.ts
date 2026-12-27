@@ -68,6 +68,7 @@ describe('legacy stdio discovery', () => {
 
   it.each([
     new Error('launch failed'),
+    new Error("Server's protocol version is not supported: 2026-07-28"),
     new SdkError(SdkErrorCode.ConnectionClosed, 'closed'),
     new SdkError(SdkErrorCode.RequestTimeout, 'timed out')
   ])('does not retry %s', async (error) => {

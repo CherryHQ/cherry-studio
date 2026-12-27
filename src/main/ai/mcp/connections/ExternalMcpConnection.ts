@@ -41,7 +41,7 @@ import {
 import { McpOAuthClientProvider } from '../oauth/provider'
 import { oauthServerUrlHash } from '../oauth/storage'
 import { getBuiltinAutoInstallEnv } from '../servers/factory'
-import { connectWithStdioHint } from '../stdioLegacyHint'
+import { connectWithStdioHint, observeLegacyHandshake } from '../stdioLegacyHint'
 import { ClientMcpConnection } from './ClientMcpConnection'
 import type { McpConnection, McpConnectionEvents } from './McpConnection'
 
@@ -595,6 +595,7 @@ export async function createExternalMcpConnection({
     activeConnection = connection
     let transport = await createTransport(candidate)
     const stdio = transport instanceof StdioClientTransport ? transport : undefined
+    const waitForRejectedChild = stdio && usePrior ? observeLegacyHandshake(stdio) : undefined
     const { signal } = initialAuthorization
     // The SDK's disposable probe ignores the request signal, but observes close() on the session transport.
     const stopProbe = () => void stdio?.close().catch(() => undefined)
@@ -636,6 +637,7 @@ export async function createExternalMcpConnection({
       }
       await connection.close().catch(() => undefined)
       if (stdio) signal.throwIfAborted()
+      await waitForRejectedChild?.(error, signal)
       throw error
     } finally {
       if (stdio) signal.removeEventListener('abort', stopProbe)
