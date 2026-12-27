@@ -9,9 +9,9 @@ import {
   type RecordRedactionHitInput,
   type RecordRedactionRequestInput
 } from '@data/services/RedactionAuditService'
+import type { EncryptedRedactionValue } from '@data/services/redactionValueCrypto'
 import { hashRedactionValue } from '@main/ai/redaction/engine'
 import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
-import type { EncryptedRedactionValue } from '@main/utils/redactionValueCrypto'
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 const mockCrypto = vi.hoisted(() => ({
@@ -24,7 +24,7 @@ const mockCrypto = vi.hoisted(() => ({
   )
 }))
 
-vi.mock('@main/utils/redactionValueCrypto', () => mockCrypto)
+vi.mock('@data/services/redactionValueCrypto', () => mockCrypto)
 vi.mock('@data/dataApiDataChange', () => ({
   notifyDataApiDataChange: vi.fn()
 }))
@@ -47,7 +47,6 @@ function sample(createdAt = Date.now()): RecordRedactionRequestInput {
       {
         valueHash: hashRedactionValue(original),
         original,
-        maskedPreview: 'redis://demo:****@db/0?token=private#fragment',
         placeholder: '[CS_CONN_STR_1]',
         layer: 'secret',
         category: 'connection_string',
@@ -62,7 +61,6 @@ function emailHit(original: string): RecordRedactionHitInput {
   return {
     valueHash: hashRedactionValue(original),
     original,
-    maskedPreview: '***',
     placeholder: '[CS_EMAIL_1]',
     layer: 'rule',
     category: 'email',
@@ -107,7 +105,6 @@ describe('RedactionAuditService', () => {
         {
           valueHash: emailHash,
           original: email,
-          maskedPreview: 'a***@example.com',
           placeholder: '[CS_EMAIL_1]',
           layer: 'rule',
           category: 'email',
@@ -164,7 +161,6 @@ describe('RedactionAuditService', () => {
         {
           valueHash: hash,
           original: 'sk-proj-secret-99999',
-          maskedPreview: 'sk-p****999',
           placeholder: '[CS_API_KEY_1]',
           layer: 'secret',
           category: 'api_key',
@@ -179,20 +175,18 @@ describe('RedactionAuditService', () => {
     expect(redactionAuditService.revealOriginalByHash(hash)).toBeNull()
   })
 
-  it('regenerates previews before inserting masked-only hits even when the caller supplies plaintext', () => {
+  it('generates safe masked-only previews even when a legacy caller supplies plaintext', () => {
     mockCrypto.encryptRedactionOriginal.mockReturnValue({ encryptedOriginal: null, storageMode: 'masked_only' })
     const input = sample()
     const originals = ['x', '*', '***', 'abcd****xyz', 'a@example.com', 'unmasked-password']
-    const hits = originals.map(
-      (original, index): RecordRedactionHitInput => ({
-        ...input.hits[0],
-        original,
-        valueHash: hashRedactionValue(original),
-        maskedPreview: original,
-        placeholder: `[CS_CUSTOM_${index + 1}]`,
-        category: original.includes('@') ? 'email' : 'password'
-      })
-    )
+    const hits = originals.map((original, index): RecordRedactionHitInput & { maskedPreview: string } => ({
+      ...input.hits[0],
+      original,
+      valueHash: hashRedactionValue(original),
+      maskedPreview: original,
+      placeholder: `[CS_CUSTOM_${index + 1}]`,
+      category: original.includes('@') ? 'email' : 'password'
+    }))
 
     redactionAuditService.recordRequestAudit({ ...input, hits })
     const rows = application.get('DbService').getDb().select().from(redactionValueHitTable).all()
@@ -425,7 +419,7 @@ describe('RedactionAuditService', () => {
         const input = sample(now - age * day)
         redactionAuditService.recordRequestAudit({ ...input, requestId: String(age) })
       }
-      db.update(redactionValueHitTable).set({ maskedPreview: sample().hits[0].maskedPreview }).run()
+      db.update(redactionValueHitTable).set({ maskedPreview: 'redis://demo:****@db/0?token=private#fragment' }).run()
       await service._doInit()
       expect(rows()).toHaveLength(2)
       expect(rows().every((hit) => !hit.maskedPreview.includes('private'))).toBe(true)

@@ -11,9 +11,13 @@ vi.mock('electron', () => ({
   safeStorage: mockSafeStorage
 }))
 
-import { decryptRedactionOriginal, encryptRedactionOriginal, isRedactionValueEncryptionAvailable } from '../valueCrypto'
+import {
+  decryptRedactionOriginal,
+  encryptRedactionOriginal,
+  isRedactionValueEncryptionAvailable
+} from '../redactionValueCrypto'
 
-describe('valueCrypto (Option B safeStorage)', () => {
+describe('redaction value encryption with safeStorage', () => {
   const originalPlatform = process.platform
 
   beforeEach(() => {

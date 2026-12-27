@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { maskValuePreview } from '@main/utils/redactionPreview'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
 import { detectSensitiveSpans, hashRedactionValue } from '../engine'
@@ -113,26 +112,13 @@ describe('redaction engine and false-positive filter', () => {
     expect(spans).toEqual([])
   })
 
-  it('hides at least one character even for short identifiers and literal masks', () => {
-    expect(maskValuePreview('a@example.com', 'email')).toBe('***@example.com')
-    expect(maskValuePreview('1234567', 'phone').replaceAll('*', '')).not.toBe('1234567')
-    for (const original of ['x', '*', '**', '***', '****', 'ab****', 'abcd****xyz']) {
-      expect(maskValuePreview(original, 'password')).not.toContain(original)
-    }
-  })
-
-  it('respects layer toggles and generates masked previews and deterministic hashes', () => {
+  it('respects layer toggles and generates deterministic hashes', () => {
     const offSettings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,
       layers: { secrets: false, rules: false, localModel: false }
     }
     expect(detectSensitiveSpans('alice@example.com sk-proj-1234567890abcdefghijklmnop', offSettings)).toEqual([])
 
-    expect(maskValuePreview('sk-proj-1234567890', 'api_key')).toBe('sk-p****890')
-    expect(maskValuePreview('13812345678', 'phone')).toBe('138****5678')
-    expect(maskValuePreview('alice@example.com', 'email')).toBe('a***@example.com')
-    expect(maskValuePreview('abc', 'custom')).toBe('***')
-    expect(maskValuePreview('postgres://admin:secret123@db:5432/app', 'connection_string')).toBe('postgres://****')
     expect(hashRedactionValue('alice@example.com')).toBe(hashRedactionValue('alice@example.com'))
     expect(hashRedactionValue('alice@example.com')).not.toBe(hashRedactionValue('bob@example.com'))
   })

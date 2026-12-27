@@ -16,8 +16,7 @@ vi.mock('@data/services/RedactionAuditService', () => ({
   redactionAuditService: {
     enqueueRequestAudit: mockAuditEnqueue,
     revealOriginalByHash: vi.fn(() => null),
-    clearAll: vi.fn(() => 0),
-    cleanupExpired: vi.fn(() => 0)
+    clearAll: vi.fn(() => 0)
   }
 }))
 

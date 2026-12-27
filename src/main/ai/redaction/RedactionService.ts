@@ -5,16 +5,14 @@ import { loggerService } from '@logger'
 import { mapNerLabelToRedactionCategory, type RedactionNerEntity } from '@main/ai/localModel'
 import {
   DEFAULT_REDACTION_SETTINGS,
-  REDACTION_PLACEHOLDER_RE,
   type RedactionLiveEvent,
-  type RedactionPreferences,
-  type RedactionRetentionDays,
   type RedactionSettings,
   RedactionWhitelistItemSchema
 } from '@shared/data/types/redaction'
 import type { InputFor } from '@shared/ipc/types'
 
 import { filterLocalModelSpans } from './filters/localModelPostFilter'
+import { redactionPlaceholderPattern } from './placeholders'
 import { RedactionBlockedError } from './RedactionBlockedError'
 import { redactTextWithSession, type RedactionHitSummary, SessionMapperRegistry } from './sessionMapper'
 import type { DetectedSpan, RedactionDetector } from './types'
@@ -206,7 +204,7 @@ export class RedactionService {
       detector: options.localModelDetector
     })
     // A literal in a later message must not collide with a token allocated for an earlier one.
-    const reserved = new Set(texts.flatMap((text) => text.match(REDACTION_PLACEHOLDER_RE) ?? []))
+    const reserved = new Set(texts.flatMap((text) => text.match(redactionPlaceholderPattern()) ?? []))
     const regexDeadline =
       settings.layers.rules && settings.customRules.some((rule) => rule.enabled && rule.isRegex)
         ? performance.now() + (options.timeoutMs ?? 150)
@@ -352,11 +350,6 @@ export class RedactionService {
   clearLogs(): number {
     this.sessions.clearAll()
     return redactionAuditService.clearAll()
-  }
-
-  cleanupExpired(retentionDays?: RedactionRetentionDays): number {
-    const days = retentionDays ?? this.getSettings().retentionDays
-    return redactionAuditService.cleanupExpired(days)
   }
 }
 

@@ -1,5 +1,6 @@
-import { REDACTION_PLACEHOLDER_RE, type RedactionWhitelistItem } from '@shared/data/types/redaction'
+import type { RedactionWhitelistItem } from '@shared/data/types/redaction'
 
+import { redactionPlaceholderPattern } from '../placeholders'
 import type { DetectedSpan } from '../types'
 
 const LINE_RANGE_RE = /^\d{1,7}-\d{1,7}$/
@@ -8,9 +9,7 @@ const SEMVER_RE = /^v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/
 
 function collectPlaceholderRanges(text: string): Array<[number, number]> {
   const ranges: Array<[number, number]> = []
-  REDACTION_PLACEHOLDER_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = REDACTION_PLACEHOLDER_RE.exec(text)) !== null) {
+  for (const match of text.matchAll(redactionPlaceholderPattern())) {
     ranges.push([match.index, match.index + match[0].length])
   }
   return ranges

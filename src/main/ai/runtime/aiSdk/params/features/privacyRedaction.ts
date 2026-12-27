@@ -217,7 +217,6 @@ function finalizeAudit(
   const hitInputs: RecordRedactionHitInput[] = hits.map((hit) => ({
     valueHash: hit.valueHash,
     original: hit.original,
-    maskedPreview: hit.maskedPreview,
     placeholder: hit.placeholder,
     layer: hit.layer,
     category: hit.category,
