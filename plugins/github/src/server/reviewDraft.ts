@@ -17,39 +17,47 @@ const selection = z.strictObject({
   end: z.int().positive()
 })
 
-export function reviewFiles(diff: string) {
-  let remaining = 10000
+export const reviewRowLimit = 10000
+
+export function reviewFiles(diff: string, truncated = false) {
+  // A byte-limited response can end halfway through a line. Never assign it a source position.
+  const complete = truncated ? diff.slice(0, diff.lastIndexOf('\n') + 1) : diff
+  let remaining = reviewRowLimit
   const files: z.infer<typeof file>[] = []
-  for (const { path, prevPath, patch, hunks } of parseUnifiedDiffFiles(diff)) {
-    if (!hunks.length) continue
+  for (const { path, prevPath, patch, hunks } of parseUnifiedDiffFiles(complete)) {
     const lines: z.infer<typeof line>[] = []
-    files.push({ path, previous: prevPath ?? path, lines })
     let hunk = 0
     let left = 0,
       right = 0,
       oldCount = 0,
       newCount = 0
     for (const text of patch.split('\n')) {
-      if (remaining === 0) return { files, clipped: true }
-      if (text.startsWith('@@ ')) {
+      if (!text) continue
+      let row: z.infer<typeof line>
+      if (!hunks.length) {
+        row = { text }
+      } else if (text.startsWith('@@ ')) {
         const range = hunks[hunk++]
         if (!range) break
         left = range.oldStart
         right = range.newStart
         oldCount = range.oldCount
         newCount = range.newCount
-        lines.push({ text })
+        row = { text }
       } else if (text.startsWith('-') && oldCount > 0) {
-        lines.push({ text, left: left++ })
+        row = { text, left: left++ }
         oldCount--
       } else if (text.startsWith('+') && newCount > 0) {
-        lines.push({ text, right: right++ })
+        row = { text, right: right++ }
         newCount--
       } else if (text.startsWith(' ') && oldCount > 0 && newCount > 0) {
-        lines.push({ text, left: left++, right: right++ })
+        row = { text, left: left++, right: right++ }
         oldCount--
         newCount--
       } else continue
+      if (remaining === 0) return { files, clipped: true }
+      if (!lines.length) files.push({ path, previous: prevPath ?? path, lines })
+      lines.push(row)
       remaining--
     }
   }

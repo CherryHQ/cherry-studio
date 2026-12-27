@@ -270,8 +270,9 @@
         root.append(search, result)
         show(data)
       }
-      async function propose(button, modelId, intent) {
+      async function propose(button, modelId, intent, canSubmit = () => true) {
         button.disabled = true
+        button.setAttribute('aria-busy', 'true')
         try {
           const response = await fetch('/intent', {
             method: 'POST',
@@ -282,16 +283,31 @@
         } catch {
           button.textContent = button.dataset.retry
         } finally {
-          button.disabled = false
+          button.removeAttribute('aria-busy')
+          button.disabled = !canSubmit()
         }
       }
-      function detail(data, modelId) {
+      function detail(data, modelId, previewLimit) {
         const { labels } = data
         root.append(el('code', data.baseRefOid.slice(0, 8) + ' … ' + data.headRefOid.slice(0, 8)))
         if (data.body) root.append(el('p', data.body))
-        if (data.checks.length) {
+        const rollup = data.checksSummary
+        const total = Math.max(data.checks.length, rollup?.total ?? 0)
+        if (total || (rollup && rollup.state !== 'NONE')) {
           const checks = el('details')
-          checks.append(el('summary', labels['pr.checks.section_title'] + ' · ' + data.checks.length))
+          const heading = el('summary', labels['pr.checks.section_title'] + ' · ' + total)
+          if (rollup && rollup.state !== 'NONE') {
+            const state = rollup.state.toLowerCase()
+            heading.append(' · ', el('b', labels['pr.checks.state.' + state], state))
+          }
+          checks.append(heading)
+          if (rollup?.truncated || data.checks.length < total)
+            checks.append(
+              el(
+                'p',
+                labels['pr.checks.truncated_hint'].replace('{{loaded}}', data.checks.length).replace('{{total}}', total)
+              )
+            )
           for (const check of data.checks) {
             const row = el('div', null, 'check')
             const state = check.normalizedState.toLowerCase()
@@ -304,38 +320,56 @@
           root.append(checks)
         }
         if (data.truncated) root.append(el('p', labels['inbox.diff_truncated']))
-        if (!data.files.length) return root.append(el('p', labels['inbox.no_diff']))
+        if (data.rowLimit) root.append(el('p', labels['inbox.diff_rows_truncated'].replace('{{count}}', data.rowLimit)))
+        if (!data.files.length) {
+          if (!data.truncated) root.append(el('p', labels['inbox.no_diff']))
+          return
+        }
         const toolbar = el('div', null, 'toolbar')
         const caption = el('small')
+        caption.setAttribute('role', 'status')
         const quote = el('button', labels['inbox.code.quote'], 'action')
         quote.dataset.retry = labels['common.retry']
         quote.disabled = true
         toolbar.append(caption, quote)
-        root.append(toolbar)
+        if (data.files.some((file) => file.lines.some((line) => line.left || line.right))) root.append(toolbar)
         let selected
         let anchor
+        let valid = false
+        const ref = data.host + '/' + data.owner + '/' + data.repo + '#' + data.number
+        const comparison = data.baseRefOid + '...' + data.headRefOid
         const controls = []
         const select = (file, side, line, extend) => {
           if (!extend || selected?.file !== file || selected.side !== side) anchor = line
           const start = Math.min(line, anchor),
             end = Math.max(line, anchor)
           selected = { file, side, start, end }
+          const path = side === 'left' ? data.files[file].previous : data.files[file].path
+          const source = [ref, comparison, JSON.stringify(path), side.toUpperCase(), 'L' + start + '–' + end]
+          let size = source.join(' ').length
           let count = 0
           for (const item of controls) {
             const chosen = item.file === file && item.side === side && item.line >= start && item.line <= end
             item.button.setAttribute('aria-pressed', String(chosen))
-            if (chosen) count++
+            if (chosen) {
+              count++
+              // The approved excerpt replaces each diff marker with a newline.
+              size += item.length
+            }
           }
           for (const item of controls)
             item.row.classList.toggle('chosen', !!item.row.querySelector('[aria-pressed=true]'))
-          quote.disabled = count !== end - start + 1 || count > 100
+          valid = count === end - start + 1 && count <= 100 && size <= previewLimit
+          quote.disabled = quote.hasAttribute('aria-busy') || !valid
           quote.textContent = labels['inbox.code.quote']
           caption.textContent = (side === 'left' ? '−' : '+') + ' L' + start + (end === start ? '' : '–' + end)
+          caption.classList.toggle('failure', size > previewLimit)
+          if (size > previewLimit) caption.append(el('br'), size + ' / ' + previewLimit)
         }
-        quote.onclick = () => propose(quote, modelId, selected)
+        quote.onclick = () => propose(quote, modelId, selected, () => valid)
         data.files.forEach(({ path, lines }, file) => {
           const section = el('details')
-          section.append(el('summary', path))
+          section.append(el('summary', path.trim() === path ? path : JSON.stringify(path)))
           const render = () => {
             const diff = el('pre')
             for (const { text, left, right } of lines) {
@@ -356,7 +390,7 @@
                 button.setAttribute('aria-label', (side === 'left' ? '−' : '+') + ' L' + line)
                 button.setAttribute('aria-pressed', 'false')
                 button.onclick = (event) => select(file, side, line, event.shiftKey)
-                controls.push({ button, row, file, side, line })
+                controls.push({ button, row, file, side, line, length: text.length })
                 row.append(button)
               }
               row.append(document.createTextNode(text))
@@ -373,6 +407,8 @@
       }
       function create(data, modelId) {
         const { labels } = data
+        if (data.existing)
+          return root.append(el('p', labels['dialog.create_pr.exists'].replace('{{number}}', data.existing)))
         if (!data.ready) return root.append(el('p', labels['dialog.create_pr.sync']))
         root.append(el('code', data.branch + ' → ' + data.targetBranch))
         const form = el('form')
@@ -405,7 +441,7 @@
       async function load() {
         root.replaceChildren(el('progress'))
         try {
-          const { route, locale, dark, data, modelId } = await readModel()
+          const { route, locale, dark, data, modelId, previewLimit } = await readModel()
           document.documentElement.lang = locale
           document.documentElement.classList.toggle('dark', dark)
           const { labels } = data
@@ -422,7 +458,7 @@
                 : labels[route === 'create' ? 'dialog.create_pr.title' : route + '.sidebar.title']
             )
           )
-          if (route === 'detail') detail(data, modelId)
+          if (route === 'detail') detail(data, modelId, previewLimit)
           else if (route === 'create') create(data, modelId)
           else list(route, data, refresh)
         } catch {

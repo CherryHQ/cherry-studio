@@ -5,6 +5,7 @@ import type { SurfaceScope } from '@cherrystudio/plugin-sdk/server'
 import en from '../../locales/en-us.json'
 import zh from '../../locales/zh-cn.json'
 import type { GitHubAdapter } from '../githubAdapter'
+import { reviewFiles } from '../reviewDraft'
 import { createReviewSurfaces, type ReviewTarget } from '../surfaces'
 
 const repo = { host: 'github.com', owner: 'CherryHQ', repo: 'studio' }
@@ -232,6 +233,8 @@ it('keeps a failed rollup visible when every fetched check on a saved PR passed'
   expect(reading.summary?.elements.find((node) => node.type === 'Button')?.props.label).toContain(
     en['pr.checks.state.failure']
   )
+  const page = await surfaces.readPage!({ route: 'detail', scope, target: selected, locale: 'en-us' }, signal)
+  expect(page).toMatchObject({ checksSummary: { state: 'FAILURE', total: 1001, truncated: true } })
 })
 it('keeps the current review actionable when a saved PR disappears, but rejects a complete outage', async () => {
   const { surfaces, bound, getRepoPullRequestDetail } = fixture()
@@ -281,12 +284,104 @@ it('quotes only displayed lines on one side of the issued patch, including the o
   ).rejects.toThrow()
 })
 
+it('quotes complete lines from a truncated comparison but refuses its partial last line', async () => {
+  const { surfaces, file } = fixture()
+  file.truncated = true
+  file.diff = '--- a/file\n+++ b/file\n@@ -0,0 +1,2 @@\n+whole\n+frag'
+  const request = { route: 'detail', scope, locale: 'en-us', target: selected }
+  const model = await surfaces.readPage!(request, signal)
+  const quote = (n: number) =>
+    surfaces.preparePageAction!(request, model, { file: 0, side: 'right', start: n, end: n }, signal)
+  expect((await quote(1)).preview).toContain('\nwhole')
+  await expect(quote(2)).rejects.toThrow()
+  expect(reviewFiles(file.diff + '\n', true).files[0].lines.at(-1)?.right).toBe(2)
+  expect(reviewFiles(file.diff).files[0].lines.at(-1)?.right).toBe(2)
+})
+
+it('preserves whitespace in the old and new paths when attributing a quote', async () => {
+  const { surfaces, file } = fixture()
+  file.diff = [
+    'diff --git a/file b/file',
+    '--- a/file',
+    '+++ b/file',
+    '@@ -1 +1 @@',
+    '-a',
+    '+b',
+    'diff --git a/file  b/file  ',
+    '--- a/file \t',
+    '+++ b/file  \t',
+    '@@ -1 +1 @@',
+    '-x',
+    '+y'
+  ].join('\n')
+  const request = { route: 'detail', scope, locale: 'en-us', target: selected }
+  const model = await surfaces.readPage!(request, signal)
+  const quote = (file: number, side: string) =>
+    surfaces.preparePageAction!(request, model, { file, side, start: 1, end: 1 }, signal)
+  expect((await quote(0, 'left')).preview).toContain('"file" LEFT L1–1\na')
+  expect((await quote(1, 'left')).preview).toContain('"file " LEFT L1–1\nx')
+  expect((await quote(1, 'right')).preview).toContain('"file  " RIGHT L1–1\ny')
+})
+
+it('shows rename, mode and binary metadata without assigning line numbers to it', () => {
+  const { files } = reviewFiles(
+    [
+      'diff --git a/old  b/new ',
+      'similarity index 100%',
+      'rename from old ',
+      'rename to new ',
+      'diff --git a/run b/run',
+      'old mode 100644',
+      'new mode 100755',
+      'diff --git a/logo b/logo',
+      'Binary files a/logo and b/logo differ'
+    ].join('\n')
+  )
+  expect(files.map((f) => f.path)).toEqual(['new ', 'run', 'logo'])
+  expect(files[0].previous).toBe('old ')
+  for (const [index, info] of [
+    'rename from old ',
+    'new mode 100755',
+    'Binary files a/logo and b/logo differ'
+  ].entries()) {
+    expect(files[index].lines).toContainEqual({ text: info })
+    expect(files[index].lines.some((row) => row.left || row.right)).toBe(false)
+  }
+})
+
+it('counts only displayed rows toward the review limit', () => {
+  const patch = (n: number) => '--- a/f\n+++ b/f\n@@ -0,0 +1,' + n + ' @@\n' + '+x\n'.repeat(n)
+  expect(reviewFiles(patch(9999)).clipped).toBe(false)
+  const clipped = reviewFiles(patch(10000))
+  expect(clipped.clipped).toBe(true)
+  expect(clipped.files[0].lines.at(-1)?.right).toBe(9999)
+})
+
+it('displays an existing matching pull request instead of offering another creation', async () => {
+  const { surfaces, workspace } = fixture()
+  workspace.mockResolvedValue({
+    ...(await workspace()),
+    branch: 'topic',
+    hasUpstream: true,
+    publishedBranch: true,
+    targetBranch: 'main',
+    pr: { ...(await workspace()).pr, state: 'OPEN', headRefName: 'topic', baseRefName: 'main' }
+  } as Awaited<ReturnType<typeof workspace>>)
+  const request = { route: 'create', scope, locale: 'en-us', target: {} }
+  const model = await surfaces.readPage!(request, signal)
+  expect(model).toMatchObject({ ready: false, existing: 42 })
+  await expect(
+    surfaces.preparePageAction!(request, model, { title: 'Other', body: '', draft: true }, signal)
+  ).rejects.toThrow()
+})
+
 it('only prepares PR creation for the branch and repository previously issued', async () => {
   const { surfaces, workspace, runStackedAction } = fixture()
   workspace.mockResolvedValue({
     ...(await workspace()),
     branch: 'topic',
     hasUpstream: true,
+    publishedBranch: true,
     targetBranch: 'main'
   } as Awaited<ReturnType<typeof workspace>>)
   const request = { route: 'create', scope, locale: 'en-us', target: {} }

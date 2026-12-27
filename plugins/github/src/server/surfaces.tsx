@@ -17,7 +17,7 @@ import {
   sessionOverviewPrKey
 } from '../review'
 import type { GitHubAdapter } from './githubAdapter'
-import { quoteReview, reviewFiles } from './reviewDraft'
+import { quoteReview, reviewFiles, reviewRowLimit } from './reviewDraft'
 import { ExpectedGitHubRepoSchema, type GhAuthStatus, type PullRequestSummary } from './rpcContract'
 
 export const reviewTarget = ExpectedGitHubRepoSchema.extend({ number: z.int().positive() })
@@ -260,25 +260,31 @@ export function createReviewSurfaces(
         const { status, account: viewer } = await workspace(scope.workspacePath, scope.sessionId, signal, configured)
         if (!status.isGitHubRepo || !status.host || !status.ghAuthenticated || !viewer)
           throw new Error('No GitHub repository')
-        const { host, owner, repo, branch, prDefaultDraft } = status
+        const { host, owner, repo, branch, prDefaultDraft, pr } = status
         const targetBranch = status.targetBranch || status.defaultBranch
+        const existing =
+          pr?.state === 'OPEN' && pr.headRefName === branch && pr.baseRefName === targetBranch ? pr.number : undefined
         const ready = Boolean(
           branch &&
           targetBranch &&
           branch !== targetBranch &&
+          !existing &&
           !status.isDefaultBranch &&
-          status.hasUpstream &&
-          !status.ahead &&
-          !status.behind &&
+          status.publishedBranch &&
           !status.hasConflicts
         )
-        return { labels, host, owner, repo, branch, targetBranch, prDefaultDraft, ready }
+        return { labels, host, owner, repo, branch, targetBranch, prDefaultDraft, ready, existing }
       }
       const { account: issued, ...selected } = reviewSelection.parse(target)
       const viewer = selected.host === configured.host ? account : logins.get(selected.host)?.account
       if (route !== 'detail' || viewer !== issued) throw new Error('Invalid page')
       const { host, owner, repo, number } = selected
-      const { baseRefOid, headRefOid, title, body, checks } = await detail(selected, issued, signal, true)
+      const { baseRefOid, headRefOid, title, body, checks, checksSummary } = await detail(
+        selected,
+        issued,
+        signal,
+        true
+      )
       if (!headRefOid || !baseRefOid) throw new Error('Missing comparison')
       const { commitOid, diff, truncated } = await adapter.getRepoPullRequestDiff(
         owner,
@@ -290,17 +296,19 @@ export function createReviewSurfaces(
         { baseRefOid, headRefOid, pinnedHost: host }
       )
       if (commitOid !== headRefOid) throw new Error('Comparison advanced')
-      const { files, clipped } = reviewFiles(diff)
+      const { files, clipped } = reviewFiles(diff, truncated)
       return {
         labels,
         ...selected,
         title,
         body,
         checks,
+        checksSummary,
         baseRefOid,
         headRefOid,
         files,
-        truncated: truncated || clipped
+        truncated,
+        rowLimit: clipped ? reviewRowLimit : undefined
       }
     },
     async preparePageAction({ route, target, scope, locale }, model, intent) {

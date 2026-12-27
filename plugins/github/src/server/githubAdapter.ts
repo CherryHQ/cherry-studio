@@ -2494,6 +2494,16 @@ interface DetectedRepoContext {
   readonly hasConflicts: boolean
 }
 
+function hasPublishedBranch(repo: DetectedRepoContext, remote: GitHubRemoteInfo): boolean {
+  if (!repo.branch || repo.ahead || repo.behind) return false
+  if (repo.headBranch !== repo.branch || repo.headOwner?.toLowerCase() !== remote.owner.toLowerCase()) return false
+  // Ahead and behind describe the tracking branch, which can differ from the push target.
+  const upstream = parseRemoteBranchRef(repo.upstream, repo.remotes)
+  if (!upstream || upstream.remoteBranch !== repo.branch) return false
+  const tracked = parseGitHubRemoteUrl(upstream.remoteEntry.url, remote.host)
+  return !!tracked && formatRepoSpec(tracked).toLowerCase() === formatRepoSpec(remote).toLowerCase()
+}
+
 interface ActionPushPlan {
   readonly remoteName: string
   readonly remoteBranch?: string
@@ -3621,6 +3631,7 @@ export function createGhCliGitHubAdapter(
       owner: effectiveRemote.owner,
       repo: effectiveRemote.repo,
       branch: repo.branch,
+      publishedBranch: hasPublishedBranch(repo, effectiveRemote),
       defaultBranch: repo.defaultBranch,
       targetBranch: repo.targetBranch,
       isDefaultBranch: repo.isDefaultBranch,
@@ -4039,13 +4050,10 @@ export function createGhCliGitHubAdapter(
           !repo.remote ||
           !input.expectedBranch ||
           input.featureBranch ||
-          !repo.hasUpstream ||
-          repo.ahead ||
-          repo.behind ||
+          !hasPublishedBranch(repo, repo.remote) ||
           repo.isDefaultBranch ||
-          (repo.headBranch && repo.headBranch !== repo.branch) ||
-          (repo.headOwner && repo.headOwner !== expected.owner) ||
           !input.baseBranch ||
+          input.baseBranch === repo.branch ||
           input.baseBranch !== (repo.targetBranch || repo.defaultBranch)
         ) {
           throw new PluginError(
@@ -4138,19 +4146,21 @@ export function createGhCliGitHubAdapter(
           const host = normalizeGitHubHost(remote.host)
           const repoSpec = formatRepoSpec(remote)
           const headOwner =
-            pushPlan?.githubRemote?.owner ?? (createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
+            pushPlan?.githubRemote?.owner ??
+            (input.action === 'create_pr' || createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
           const headBranch = effectiveRemoteBranch
-          const explicitBase = input.baseBranch?.trim()
-          const normalizedInputBase = explicitBase
-            ? parseTargetBranchRef(
-                explicitBase,
-                null,
-                repo.remotes.map((remote) => remote.name)
-              ).branchName
-            : undefined
+          let normalizedInputBase = input.baseBranch?.trim()
+          // The page already approved a resolved branch name, including any literal refs/heads/ prefix.
+          if (input.action === 'commit_push_pr' && normalizedInputBase) {
+            normalizedInputBase = parseTargetBranchRef(
+              normalizedInputBase,
+              null,
+              repo.remotes.map((remote) => remote.name)
+            ).branchName
+          }
           const effectiveBaseBranch = normalizedInputBase || repo.targetBranch || repo.defaultBranch || undefined
 
-          // Reuse existing OPEN PR only when head owner/branch AND effective base branch match.
+          // A standalone creation must apply the approved form. Only commit-and-push can reuse an open PR.
           const existing = await resolvePullRequestByHead({
             cwd: repo.root,
             remote,
@@ -4161,6 +4171,13 @@ export function createGhCliGitHubAdapter(
             signal
           })
           if (existing) {
+            if (input.action === 'create_pr') {
+              throw new PluginError(
+                PluginErrorCode.CONFLICT,
+                `Pull request #${existing.summary.number} is already open for this branch. Refresh to view it.`,
+                { outcome: 'not-dispatched' }
+              )
+            }
             prUrl = existing.summary.url
             prNumber = existing.summary.number
           }
@@ -5162,10 +5179,14 @@ export function createGhCliGitHubAdapter(
                 timeoutMs: 30_000
               })
             }
-            const truncated = res.stdout.length > MAX_INBOX_DIFF_BYTES
+            // Each UTF-16 unit needs at most three UTF-8 bytes. Avoid allocating a buffer for small patches.
+            const limit =
+              res.stdout.length * 3 <= MAX_INBOX_DIFF_BYTES
+                ? res.stdout.length
+                : new TextEncoder().encodeInto(res.stdout, new Uint8Array(MAX_INBOX_DIFF_BYTES)).read
             return {
-              diff: truncated ? res.stdout.slice(0, MAX_INBOX_DIFF_BYTES) : res.stdout,
-              truncated,
+              diff: res.stdout.slice(0, limit),
+              truncated: limit < res.stdout.length,
               ...(resolvedCommitOid ? { commitOid: resolvedCommitOid } : {})
             }
           } catch (err) {
