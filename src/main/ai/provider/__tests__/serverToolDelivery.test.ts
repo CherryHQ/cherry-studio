@@ -64,9 +64,10 @@ const DELIVERY: Record<string, Partial<Record<string, Delivery>>> = {
   deepseek: { 'web-search': factories('openai') },
   // Token Plan shares Qwen Cloud's Chat parameters and uses the OpenAI factory on Responses.
   'qwen-token-plan': { 'web-search': factories('openai') },
-  // web-search: enable_search body params (getWebSearchParams). url-context (web_extractor): chat upgrades
-  // search_strategy to `agent_max` (provider-options), Responses appends the `web_extractor` tool via a
-  // custom-fetch body transform (appendDashScopeWebExtractor) — the openai adapter drops unknown tool ids.
+  // web-search: enable_search body params on Chat (getWebSearchParams), the openai extension's bare
+  // web_search factory on Responses, and Anthropic Messages web_search. url-context (web_extractor):
+  // Chat upgrades search_strategy to `agent_max` (provider-options), Responses appends the `web_extractor`
+  // tool via a custom-fetch body transform (appendDashScopeWebExtractor) — the openai adapter drops unknown tool ids.
   dashscope: { 'web-search': { kind: 'provider-options' }, 'url-context': { kind: 'body-transform' } },
   // web-search: enable_search body params on Chat (getWebSearchParams); the DeepSeek/GLM Responses
   // lines ride the openai extension's bare web_search factory.

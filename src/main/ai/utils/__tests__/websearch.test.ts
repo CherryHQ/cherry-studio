@@ -11,10 +11,18 @@ import { buildProviderBuiltinWebSearchConfig, getWebSearchParams } from '../webs
 
 const webSearchConfig = { maxResults: 50, excludeDomains: [] }
 
-const model = (partial: Partial<Model>): Model => partial as Model
+const model = (partial: Partial<Model>): Model => ({ capabilities: [], ...partial }) as Model
 /** Canonical preset provider (id === preset id) and a user-copied one that keeps its own id. */
 const preset = (presetProviderId: string): Provider => ({ id: presetProviderId, presetProviderId }) as Provider
 const copyOf = (presetProviderId: string): Provider => ({ id: 'user-copy-1', presetProviderId }) as Provider
+const dashscopeCatalogEntry = bundledCatalog.providers.providers.find(({ id }) => id === 'dashscope')!
+const dashscopeProvider = (id = 'dashscope'): Provider =>
+  makeProvider({
+    id,
+    presetProviderId: 'dashscope',
+    defaultChatEndpoint: dashscopeCatalogEntry.defaultChatEndpoint ?? undefined,
+    serverTools: dashscopeCatalogEntry.serverTools
+  })
 
 describe('qwen-token-plan built-in web search', () => {
   const plan = bundledCatalog.providers.providers.find(({ id }) => id === 'qwen-token-plan')!
@@ -98,7 +106,7 @@ describe('buildProviderBuiltinWebSearchConfig', () => {
       'openai',
       webSearchConfig,
       model({ id: 'dashscope::qwen3.8-max', providerId: 'dashscope' }),
-      preset('dashscope')
+      dashscopeProvider()
     )
     expect(config).toEqual({ openai: {} })
   })
@@ -108,7 +116,7 @@ describe('buildProviderBuiltinWebSearchConfig', () => {
       'openai',
       webSearchConfig,
       model({ id: 'dashscope::qwen3-7-max', providerId: 'dashscope', apiModelId: 'qwen3.7-max' }),
-      preset('dashscope')
+      dashscopeProvider()
     )
     expect(config).toEqual({ openai: {} })
   })
@@ -150,11 +158,13 @@ describe('buildProviderBuiltinWebSearchConfig', () => {
  * which mechanism each SKU gets, so a model can never be handed the one its endpoint does not serve.
  */
 describe('dashscope built-in web search: endpoint x model matrix', () => {
-  const dashscope = (apiModelId: string) =>
-    model({ id: `dashscope::${apiModelId}`, providerId: 'dashscope', apiModelId })
+  const dashscope = (apiModelId: string, overrides: Partial<Model> = {}) =>
+    model({ id: `dashscope::${apiModelId}`, providerId: 'dashscope', apiModelId, ...overrides })
+  const ds = dashscopeProvider()
 
-  // Qwen3.x retains its Responses search tool.
   it.each([
+    'qwen-plus',
+    'qwen-flash',
     'qwen3.8-max',
     'qwen3.8-flash',
     'qwen3.7-max',
@@ -162,54 +172,82 @@ describe('dashscope built-in web search: endpoint x model matrix', () => {
     'qwen3.6-flash',
     'qwen3.5-plus',
     'qwen3.5-flash',
-    'qwen3-max'
+    'qwen3-max',
+    'deepseek-v4-pro',
+    'deepseek-v4-flash',
+    'deepseek-v4.1-flash',
+    'glm-5.2',
+    'kimi-k3',
+    'kimi/kimi-k3'
   ])('attaches the Responses web_search tool for %s', (apiModelId) => {
-    expect(
-      buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, dashscope(apiModelId), preset('dashscope'))
-    ).toEqual({
+    expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, dashscope(apiModelId), ds)).toEqual({
       openai: {}
     })
   })
 
-  // These search via Chat's enable_search; on Responses they must get NO tool. `undefined` (not `{}`) is
-  // what actually suppresses it — providerWebSearchFeature applies on a truthy config.
-  it.each(['qwen-plus', 'qwen-flash', 'qwen-plus-character', 'qwq-plus', 'deepseek-v3.2', 'MiniMax-M2.1'])(
-    'attaches no Responses tool for %s, whose search is Chat-only',
+  // Chat-only SKUs and the documented qwen-plus-2025-01-25 exception must get NO Responses tool.
+  // `undefined` (not `{}`) is what actually suppresses it — providerWebSearchFeature applies on a truthy config.
+  it.each([
+    'qwen-plus-2025-01-25',
+    'qwen-plus-character',
+    'qwen-flash-character',
+    'qwen-turbo',
+    'qwq-plus',
+    'deepseek-v3.2',
+    'MiniMax-M2.1',
+    'deepseek-v4-flash-vision-exp'
+  ])('attaches no Responses tool for %s', (apiModelId) => {
+    expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, dashscope(apiModelId), ds)).toBeUndefined()
+  })
+
+  // The chat path keeps enable_search for eligible Chat SKUs, and drops it for Responses-only / off-table SKUs.
+  it.each(['qwen-plus', 'qwen3.7-max', 'deepseek-v3.2'])('still sends enable_search on chat for %s', (apiModelId) => {
+    expect(getWebSearchParams(dashscope(apiModelId), ds)).toMatchObject({ enable_search: true })
+  })
+
+  it.each(['glm-5.2', 'kimi-k3', 'kimi/kimi-k3', 'deepseek-v4-flash-vision-exp'])(
+    'returns empty chat search params for ineligible %s',
     (apiModelId) => {
-      expect(
-        buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, dashscope(apiModelId), preset('dashscope'))
-      ).toBeUndefined()
+      expect(getWebSearchParams(dashscope(apiModelId), ds)).toEqual({})
     }
   )
 
-  // The chat path is unaffected either way: every search-capable SKU still gets enable_search there.
-  it.each(['qwen-plus', 'qwen3.7-max', 'deepseek-v3.2'])('still sends enable_search on chat for %s', (apiModelId) => {
-    expect(getWebSearchParams(dashscope(apiModelId), preset('dashscope'))).toMatchObject({ enable_search: true })
-  })
-
   // qwen3-max needs the agent strategy in either thinking mode (非思考模式 requires `agent`).
-  it('pins search_strategy=agent for qwen3-max on chat', () => {
-    expect(getWebSearchParams(dashscope('qwen3-max'), preset('dashscope'))).toEqual({
+  it('pins search_strategy=agent for qwen3-max on chat when url-context is absent', () => {
+    const searchOnlyDashscope = makeProvider({
+      id: 'dashscope',
+      presetProviderId: 'dashscope',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      serverTools: ds.serverTools?.filter((tool) => tool.id === SERVER_TOOL.WEB_SEARCH)
+    })
+    expect(getWebSearchParams(dashscope('qwen3-max'), searchOnlyDashscope)).toEqual({
       enable_search: true,
       search_options: { forced_search: true, search_strategy: 'agent' }
     })
   })
 
-  // When the model also serves the web-extractor (url-context) tool, the strategy upgrades to
-  // `agent_max`, which fetches full page content (help.aliyun.com/zh/model-studio/web-extractor).
-  it('upgrades to agent_max for a model that serves the web-extractor tool', () => {
-    const dashscopeWithExtractor = {
-      id: 'dashscope',
-      presetProviderId: 'dashscope',
-      serverTools: [{ id: 'url-context', modelScope: 'model-dependent' }]
-    } as unknown as Provider
+  // When the model also serves the web-extractor (url-context) tool on Chat, the strategy upgrades to
+  // `agent_max` even when model.endpointTypes puts Responses first.
+  it('upgrades to agent_max for a model that serves the web-extractor tool on Chat', () => {
     const extractorModel = model({
       id: 'dashscope::qwen3-max',
       providerId: 'dashscope',
       apiModelId: 'qwen3-max',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
       capabilities: []
     })
-    expect(getWebSearchParams(extractorModel, dashscopeWithExtractor)).toEqual({
+    expect(getWebSearchParams(extractorModel, ds)).toEqual({
+      enable_search: true,
+      search_options: { forced_search: true, search_strategy: 'agent_max' }
+    })
+    expect(
+      getWebSearchParams(
+        dashscope('qwen-plus', {
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        }),
+        ds
+      )
+    ).toEqual({
       enable_search: true,
       search_options: { forced_search: true, search_strategy: 'agent_max' }
     })
@@ -449,7 +487,7 @@ describe('preset-derived (copied) providers deliver like their preset', () => {
   it('keeps enable_search for a copied Bailian provider', () => {
     const params = getWebSearchParams(
       model({ id: 'user-copy-1::qwen-plus', providerId: 'user-copy-1', apiModelId: 'qwen-plus' }),
-      copyOf('dashscope')
+      dashscopeProvider('user-copy-1')
     )
     expect(params).toMatchObject({ enable_search: true })
   })
@@ -502,36 +540,35 @@ describe('getWebSearchParams (zai global chat)', () => {
 })
 
 describe('getWebSearchParams (dashscope chat)', () => {
-  it('enables search without a strategy for standard qwen models', () => {
+  const ds = dashscopeProvider()
+
+  it('enables agent_max extraction for qwen-plus on chat', () => {
     const params = getWebSearchParams(
       model({ id: 'dashscope::qwen-plus', providerId: 'dashscope', apiModelId: 'qwen-plus' }),
-      preset('dashscope')
+      ds
     )
-    expect(params).toEqual({ enable_search: true, search_options: { forced_search: true } })
+    expect(params).toEqual({
+      enable_search: true,
+      search_options: { forced_search: true, search_strategy: 'agent_max' }
+    })
   })
 
-  it('adds the agent strategy for qwen-max / multimodal SKUs that require it', () => {
+  it('adds the agent_max strategy for qwen3-max when url-context is declared on chat', () => {
     const params = getWebSearchParams(
       model({ id: 'dashscope::qwen3-max', providerId: 'dashscope', apiModelId: 'qwen3-max' }),
-      preset('dashscope')
+      ds
     )
-    expect(params).toEqual({ enable_search: true, search_options: { forced_search: true, search_strategy: 'agent' } })
+    expect(params).toEqual({
+      enable_search: true,
+      search_options: { forced_search: true, search_strategy: 'agent_max' }
+    })
   })
 })
 
 describe('DashScope routed search delivery', () => {
   const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
-  const host = (id = 'dashscope'): Provider =>
-    ({
-      id,
-      presetProviderId: 'dashscope',
-      defaultChatEndpoint: chat,
-      serverTools: [
-        { id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' },
-        { id: SERVER_TOOL.URL_CONTEXT, modelScope: 'model-dependent' }
-      ]
-    }) as Provider
+  const host = (id = 'dashscope'): Provider => dashscopeProvider(id)
   const hosted = (wireId: string, providerId = 'dashscope', apiModelId: string | undefined = wireId) =>
     model({
       id: `${providerId}::${wireId}`,
@@ -571,6 +608,54 @@ describe('DashScope routed search delivery', () => {
     expect(JSON.stringify(options)).not.toContain('"search_options"')
   }
 
+  describe.each(['dashscope', 'dashscope-copy'])('%s Responses routing', (providerId) => {
+    describe.each(['qwen-plus-character', 'qwen-flash-character', 'qwen-plus-2025-01-25', 'qwen-turbo'])(
+      '%s',
+      (wireId) => {
+        it.each([true, false])('uses client/none on Responses when client search readiness is %s', (ready) => {
+          const p = host(providerId)
+          for (const apiModelId of [wireId, '']) {
+            const m = hosted(wireId, providerId, apiModelId)
+            const result = delivery(m, p, responses, ready)
+            expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, p)).toBeUndefined()
+            expectNoChatSearch(result.options)
+            expect(result.route.webSearch).toBe(ready ? 'client' : 'none')
+          }
+        })
+      }
+    )
+
+    describe.each([
+      'qwen-plus',
+      'qwen-flash',
+      'qwen3-5-plus',
+      'deepseek-v4-pro',
+      'deepseek-v4-flash',
+      'deepseek-v4.1-flash'
+    ])('%s', (wireId) => {
+      it('keeps Responses search on the server', () => {
+        const p = host(providerId)
+        for (const apiModelId of [wireId, '']) {
+          const m = hosted(wireId, providerId, apiModelId)
+          const result = delivery(m, p, responses, true)
+          expect(result.route.webSearch).toBe('server')
+          expectNoChatSearch(result.options)
+          expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, p)).toEqual({ openai: {} })
+        }
+      })
+    })
+
+    it('keeps qwen-plus Chat search on the server', () => {
+      const p = host(providerId)
+      for (const apiModelId of ['qwen-plus', '']) {
+        const m = hosted('qwen-plus', providerId, apiModelId)
+        const result = delivery(m, p, chat, true)
+        expect(result.route.webSearch).toBe('server')
+        expect(result.options).toMatchObject({ [providerId]: { enable_search: true } })
+      }
+    })
+  })
+
   describe.each(['dashscope', 'user-copy-1'])('%s', (providerId) => {
     it.each(['glm-5.2', 'kimi/kimi-k3', 'kimi-k3'])(
       'routes %s through client/none on Chat and server on Responses',
@@ -588,7 +673,7 @@ describe('DashScope routed search delivery', () => {
           const server = delivery(m, p, responses, true)
           expect(server.route.webSearch).toBe('server')
           expectNoChatSearch(server.options)
-          expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, preset('dashscope'))).toEqual({
+          expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, host())).toEqual({
             openai: {}
           })
           expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, p)).toEqual({ openai: {} })
@@ -642,7 +727,7 @@ describe('DashScope routed search delivery', () => {
     expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, host())).toBeUndefined()
   })
 
-  it.each(['qwen3-max', 'qwen3.7-max', 'qwen3.8-max', 'qwen-plus', 'qwen-flash'])(
+  it.each(['qwen3-max', 'qwen3.7-max', 'qwen-plus', 'qwen-flash'])(
     'preserves agent_max Chat payload for extractor-capable %s',
     (wireId) => {
       const m = hosted(wireId)
@@ -656,6 +741,18 @@ describe('DashScope routed search delivery', () => {
       )
     }
   )
+
+  it.each(['qwen3.8-max', 'qwen3.8-flash', 'qwen3.8-max-preview'])('omits search_strategy on Chat for %s', (wireId) => {
+    const m = hosted(wireId)
+    expect(delivery(m, host(), chat, true).route.webSearch).toBe('server')
+    expect(getWebSearchParams(m, host())).toEqual({
+      enable_search: true,
+      search_options: { forced_search: true }
+    })
+    expect(JSON.stringify(getWebSearchParams(m, host()))).toBe(
+      '{"enable_search":true,"search_options":{"forced_search":true}}'
+    )
+  })
 
   it.each(['deepseek-v3', 'deepseek-v3.2', 'deepseek-v4-pro', 'deepseek-v4-flash'])(
     'preserves the DeepSeek Chat payload for %s',
