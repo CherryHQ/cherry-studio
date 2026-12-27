@@ -20,6 +20,7 @@ import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { captureMalformedJsonReads } from '@data/db/schemas/_safeJsonColumn'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { type AiUsageRecordRow, aiUsageRecordTable, type InsertAiUsageRecordRow } from '@data/db/schemas/aiUsageRecord'
 import { messageTable } from '@data/db/schemas/message'
@@ -76,6 +77,7 @@ import type { Currency } from '@shared/data/types/model'
 import { settleCherryInPricingSnapshot } from '@shared/utils/providerBilling'
 import { computeLanguageCost } from '@shared/utils/usagePricing'
 
+import { reportMalformedAgentSessionMessageRows } from './agentSessionMessageTree'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { timestampToISO } from './utils/rowMappers'
 
@@ -2175,6 +2177,8 @@ function getMessageUsageProjectionTx(db: DbOrTx, ref: MessageRef): MessageUsageP
   }
 }
 
+const logger = loggerService.withContext('DataApi:AiUsageRecordService')
+
 function rebuildMessageUsageProjectionTx(
   db: DbOrTx,
   ref: MessageRef
@@ -2192,12 +2196,17 @@ function rebuildMessageUsageProjectionTx(
     if (changed) db.update(messageTable).set({ stats: nextStats }).where(eq(messageTable.id, ref.id)).run()
     return { changed, target: { ...ref, containerId: row.topicId } }
   } else {
-    const row = db
-      .select({ stats: agentSessionMessageTable.stats, sessionId: agentSessionMessageTable.sessionId })
-      .from(agentSessionMessageTable)
-      .where(eq(agentSessionMessageTable.id, ref.id))
-      .get()
+    const { result: row, events } = captureMalformedJsonReads(() =>
+      db
+        .select({ stats: agentSessionMessageTable.stats, sessionId: agentSessionMessageTable.sessionId })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, ref.id))
+        .get()
+    )
     if (!row) return null
+    if (events.length > 0) {
+      reportMalformedAgentSessionMessageRows(db, row.sessionId, [ref.id], events, logger)
+    }
     const nextStats = mergeMessageUsageProjection(row.stats, projection)
     const changed = !isDeepStrictEqual(row.stats, nextStats)
     if (changed) {
@@ -2206,8 +2215,6 @@ function rebuildMessageUsageProjectionTx(
     return { changed, target: { ...ref, containerId: row.sessionId } }
   }
 }
-
-const logger = loggerService.withContext('DataApi:AiUsageRecordService')
 
 const AI_USAGE_RECORD_READ_MODEL_CHANGES = [
   { endpoint: '/ai-usage-records', kind: 'membership' },

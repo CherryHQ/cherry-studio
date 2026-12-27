@@ -1,9 +1,14 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { setupTestDatabase, seedSessionRoot, withRoot } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import type { LanguageModelMiddleware } from 'ai'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { messageTable } from '@data/db/schemas/message'
@@ -1109,5 +1114,79 @@ describe('AiUsageRecordService', () => {
 
     expect(filtered.total).toBe(1)
     expect(filtered.items.map((item) => item.requestId)).toEqual(['openai-gpt4-day1'])
+  })
+
+  it('logs sessionId and messageId before overwriting malformed agent_session_message.stats (F4B)', () => {
+    const sessionId = 'agent-session-usage-1'
+    const agentMessageId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-1', type: 'claude-code', name: 'Agent', instructions: 'test', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'ws-1', path: '/tmp/ws-1', type: 'user', orderKey: 'w0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: sessionId,
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        name: 'Usage Session',
+        orderKey: 's0',
+        createdAt: 0,
+        lastActivityAt: 0,
+        updatedAt: 0
+      })
+      .run()
+    const rootId = seedSessionRoot(dbh.db, sessionId)
+    dbh.db
+      .insert(agentSessionMessageTable)
+      .values({
+        id: agentMessageId,
+        sessionId,
+        parentId: rootId,
+        role: 'assistant',
+        data: {},
+        status: 'success',
+        stats: null,
+        createdAt: 1_000,
+        updatedAt: 1_000
+      })
+      .run()
+    dbh.sqlite.prepare('UPDATE agent_session_message SET stats = ? WHERE id = ?').run('{"inputTokens":', agentMessageId)
+
+    mockMainLoggerService.warn.mockClear()
+    aiUsageRecordService.recordInvocation(
+      invocation({
+        requestId: 'agent-req-1',
+        context: context({ messageRef: { kind: 'agent-session', id: agentMessageId } })
+      })
+    )
+
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        sessionId,
+        messageId: agentMessageId,
+        malformedColumns: ['stats'],
+        recovery: expect.stringMatching(/\S/)
+      })
+    )
+
+    mockMainLoggerService.warn.mockClear()
+    const repaired = dbh.db
+      .select({ stats: agentSessionMessageTable.stats })
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, agentMessageId))
+      .get()
+    expect(repaired?.stats).toMatchObject({
+      inputTokens: 1_000_000,
+      outputTokens: 500_000,
+      totalTokens: 1_500_000,
+      requestCount: 1
+    })
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
   })
 })

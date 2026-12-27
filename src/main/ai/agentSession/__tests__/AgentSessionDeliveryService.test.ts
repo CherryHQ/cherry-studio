@@ -1,6 +1,10 @@
 import { defaultServiceInstances } from '@test-mocks/main/application'
+import Database from 'better-sqlite3'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { agentService } from '@data/services/AgentService'
 import type { agentSessionService } from '@data/services/AgentSessionService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -1463,5 +1467,142 @@ describe('AgentSessionDeliveryService', () => {
     releaseClose()
     await Promise.all([archive, stop])
     expect((await service.drainIngress({ timeoutMs: 100 })).stragglerIds).toEqual([])
+  })
+
+  it('advances queue past a valid UTF-8 SQLite BLOB delivery envelope (F3)', async () => {
+    const sqlite = new Database(':memory:')
+    try {
+      sqlite.exec(`
+        CREATE TABLE agent_session_message (
+          id text PRIMARY KEY NOT NULL,
+          session_id text NOT NULL,
+          role text NOT NULL,
+          parent_id text,
+          data text NOT NULL,
+          searchable_text text DEFAULT '' NOT NULL,
+          status text NOT NULL,
+          model_id text,
+          message_snapshot text,
+          stats text,
+          context_id text,
+          input_context_id text,
+          native_input_id text,
+          reply_id text,
+          pos integer,
+          delivery text,
+          delivery_status text,
+          delivery_turn_ref text,
+          delivery_in_reply_to text,
+          delivery_sender_session_id text,
+          fts_rowid integer,
+          created_at integer NOT NULL,
+          updated_at integer NOT NULL
+        )
+      `)
+      const db = drizzle(sqlite, { casing: 'snake_case' })
+      const makeEnvelope = (text: string) => ({
+        version: 1,
+        sender: { agentId: 'agent-1', sessionId: 'sender' },
+        receiver: { agentId: 'agent-1', sessionId: 'target' },
+        senderSnapshot: { id: 'agent-1', name: 'A', emoji: '🤖', sessionName: 'Sender' },
+        receiverSnapshot: { id: 'agent-1', name: 'A', emoji: '🤖', sessionName: 'Target' },
+        replyPolicy: 'none',
+        sourceMessageId: null,
+        statusAt: now,
+        note: text
+      })
+      const insert = sqlite.prepare(`
+        INSERT INTO agent_session_message (
+          id, session_id, role, data, status, delivery, delivery_status, created_at, updated_at
+        ) VALUES (?, 'target', 'user', ?, 'success', ?, 'accepted', ?, ?)
+      `)
+      insert.run(
+        'delivery-blob',
+        JSON.stringify({ parts: [{ type: 'text', text: 'blob work' }] }),
+        Buffer.from(JSON.stringify(makeEnvelope('blob')), 'utf8'),
+        1000,
+        1000
+      )
+      insert.run(
+        'delivery-text',
+        JSON.stringify({ parts: [{ type: 'text', text: 'text work' }] }),
+        JSON.stringify(makeEnvelope('text')),
+        2000,
+        2000
+      )
+      const storage = sqlite
+        .prepare('SELECT typeof(delivery) AS t FROM agent_session_message WHERE id = ?')
+        .get('delivery-blob') as { t: string }
+      expect(storage.t).toBe('blob')
+
+      const mapRow = (row: typeof agentSessionMessageTable.$inferSelect) =>
+        ({
+          id: row.id,
+          sessionId: row.sessionId,
+          role: row.role,
+          data: row.data,
+          status: row.status,
+          delivery:
+            row.delivery && row.deliveryStatus
+              ? {
+                  ...row.delivery,
+                  status: row.deliveryStatus,
+                  inReplyTo: row.deliveryInReplyTo,
+                  turnRef: row.deliveryTurnRef
+                }
+              : null,
+          createdAt: new Date(row.createdAt).toISOString(),
+          updatedAt: new Date(row.updatedAt).toISOString()
+        }) as any
+
+      mocks.listAccepted.mockImplementation((sessionId?: string) =>
+        sessionId === 'target'
+          ? db
+              .select()
+              .from(agentSessionMessageTable)
+              .where(eq(agentSessionMessageTable.deliveryStatus, 'accepted'))
+              .orderBy(agentSessionMessageTable.createdAt, agentSessionMessageTable.id)
+              .all()
+              .map(mapRow)
+          : []
+      )
+      mocks.getMessage.mockImplementation((_sessionId: string, id: string) => {
+        const row = db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, id)).get()
+        if (!row) throw DataApiErrorFactory.notFound('Message', id)
+        return mapRow(row)
+      })
+      mocks.claim.mockImplementation((_tx: unknown, _sessionId: string, id: string, turnRef: string) => {
+        db.update(agentSessionMessageTable)
+          .set({ deliveryStatus: 'delivering', deliveryTurnRef: turnRef })
+          .where(eq(agentSessionMessageTable.id, id))
+          .run()
+        const row = db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, id)).get()
+        return row ? mapRow(row) : null
+      })
+
+      const service = new AgentSessionDeliveryService()
+      await service._doInit()
+      service.kick('target')
+      await service.drainSessionQueues(['target'])
+
+      expect(mocks.logger.error).not.toHaveBeenCalled()
+      expect(mocks.logger.warn).not.toHaveBeenCalled()
+      expect(mocks.claim).toHaveBeenCalledTimes(1)
+      expect(mocks.claim).toHaveBeenLastCalledWith({}, 'target', 'delivery-blob', 'assistant-1')
+      expect(mocks.send).toHaveBeenCalledTimes(1)
+
+      db.update(agentSessionMessageTable)
+        .set({ deliveryStatus: 'consumed', deliveryTurnRef: null })
+        .where(eq(agentSessionMessageTable.id, 'delivery-blob'))
+        .run()
+      for (const listener of mocks.idleListeners) listener({ sessionId: 'target' })
+      await service.drainSessionQueues(['target'])
+
+      expect(mocks.claim).toHaveBeenCalledTimes(2)
+      expect(mocks.claim).toHaveBeenLastCalledWith({}, 'target', 'delivery-text', 'assistant-1')
+      expect(mocks.send).toHaveBeenCalledTimes(2)
+    } finally {
+      sqlite.close()
+    }
   })
 })

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-26-agent-session-message-malformed-json.md
+2026-12-26-agent-session-message-malformed-json.md: 18cd73634e8f2157387f788f812c815a3db136ff
+2026-12-26-agent-session-message-malformed-json.zh.md: 6233cba7d9f70b3b90c63ec01dd9214119a85356
