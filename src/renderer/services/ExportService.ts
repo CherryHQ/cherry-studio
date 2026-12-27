@@ -28,7 +28,7 @@ import type {
 import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
 import { getTitleFromString, messagesToPlainText, processCitations } from '@renderer/utils/export'
-import { readTextFile, removeSpecialCharactersForFileName } from '@renderer/utils/file'
+import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
   captureScrollableAsBlob as captureScrollableAsBlobUtil,
   captureScrollableAsDataUrl as captureScrollableAsDataUrlUtil
@@ -1875,15 +1875,15 @@ const exportNoteAsImageFile = async (noteName: string, noteId: string): Promise<
   }
 }
 
-interface NoteExportOptions {
+type NoteExportOptions = {
   node: { id: string; name: string; externalPath: string }
-  platform: 'markdown' | 'docx' | 'notion' | 'yuque' | 'joplin' | 'siyuan' | 'copyImage' | 'exportImage'
-}
+} & (
+  | { platform: 'markdown' | 'docx' | 'notion' | 'yuque' | 'joplin' | 'siyuan'; content: string }
+  | { platform: 'copyImage' | 'exportImage'; content?: never }
+)
 
-export const exportNote = async ({ node, platform }: NoteExportOptions): Promise<void> => {
+export const exportNote = async ({ node, platform, content }: NoteExportOptions): Promise<void> => {
   try {
-    const content = await readTextFile(node.externalPath)
-
     switch (platform) {
       case 'copyImage':
         return await exportNoteAsImageToClipboard(node.id)
