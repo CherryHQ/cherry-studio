@@ -18,9 +18,11 @@ export interface LocalAgentLeaseInput {
   sessionId: string
   agentId: string
   permissionMode: () => AgentPermissionMode | undefined
+  signal: AbortSignal
+  turnSignal?: () => AbortSignal
 }
 
-export interface LocalAgentBrowserLeaseInput extends Omit<LocalAgentLeaseInput, 'permissionMode'> {
+export interface LocalAgentBrowserLeaseInput extends Pick<LocalAgentLeaseInput, 'sessionId' | 'agentId'> {
   isBrowserAllowed?: () => boolean
   permissionMode?: LocalAgentLeaseInput['permissionMode']
   isReadOnly?: () => boolean
@@ -36,11 +38,9 @@ export interface LocalAgentMcpLease {
 }
 
 interface ActiveLease {
-  readonly controller: { createServer(): McpServer; dispose(): Promise<void> }
   readonly handler: McpHttpHandler
   readonly tokenHash: Buffer
-  disposed: boolean
-  closing?: Promise<void>
+  dispose(): Promise<void>
 }
 
 function hashToken(token: string): Buffer {
@@ -123,16 +123,23 @@ export class LocalAgentMcpBridgeService extends BaseService {
     )
   }
 
-  async issueRedactionLease(input: LocalAgentLeaseInput): Promise<LocalAgentMcpLease | undefined> {
-    const scope = redactionLeaseTools(input)
-    if (!scope.size) return undefined
-    return this.issueLease(() => createRedactionController(input, scope))
+  canIssueRedactionLease(input: Pick<LocalAgentLeaseInput, 'sessionId' | 'agentId'>): boolean {
+    return this.accepting && redactionLeaseTools(input).size > 0
   }
 
-  private async issueLease(createController: () => ActiveLease['controller']): Promise<LocalAgentMcpLease> {
+  async issueRedactionLease(input: LocalAgentLeaseInput): Promise<LocalAgentMcpLease | undefined> {
+    if (!this.canIssueRedactionLease(input)) return undefined
+    return this.issueLease(() => createRedactionController(input), input.signal)
+  }
+
+  private async issueLease(
+    createController: () => { createServer(): McpServer; dispose(): Promise<void> },
+    signal?: AbortSignal
+  ): Promise<LocalAgentMcpLease> {
     if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
     const port = await this.ensureServer()
     if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
+    signal?.throwIfAborted()
 
     const leaseId = randomUUID()
     const token = randomBytes(32).toString('hex')
@@ -141,24 +148,20 @@ export class LocalAgentMcpBridgeService extends BaseService {
       legacy: 'stateless',
       maxRequestBodySize: MAX_REQUEST_BODY_BYTES
     })
-    const entry: ActiveLease = {
-      controller,
-      handler,
-      tokenHash: hashToken(token),
-      disposed: false
-    }
-    this.leases.set(leaseId, entry)
-
+    let closing: Promise<void> | undefined
+    const revoke = () => void dispose()
     const dispose = (): Promise<void> => {
-      if (entry.closing) return entry.closing
-      entry.disposed = true
+      if (closing) return closing
+      signal?.removeEventListener('abort', revoke)
       this.leases.delete(leaseId)
-      const task = Promise.allSettled([handler.close(), controller.dispose()]).then(() => undefined)
-      entry.closing = task
+      const task = Promise.allSettled([controller.dispose(), handler.close()]).then(() => undefined)
+      closing = task
       this.closingLeases.add(task)
       void task.finally(() => this.closingLeases.delete(task))
       return task
     }
+    this.leases.set(leaseId, { handler, tokenHash: hashToken(token), dispose })
+    signal?.addEventListener('abort', revoke, { once: true })
 
     return {
       url: `http://127.0.0.1:${port}${MCP_ROUTE_PREFIX}${leaseId}`,
@@ -234,7 +237,7 @@ export class LocalAgentMcpBridgeService extends BaseService {
     }
 
     const lease = this.leases.get(leaseId)
-    if (!lease || lease.disposed || !matchesBearerToken(req.headers.authorization, lease.tokenHash)) {
+    if (!lease || !matchesBearerToken(req.headers.authorization, lease.tokenHash)) {
       sendJsonError(res, 401, 'Unauthorized')
       return
     }
@@ -313,14 +316,7 @@ export class LocalAgentMcpBridgeService extends BaseService {
   protected async onStop(): Promise<void> {
     this.accepting = false
     const disposals: Promise<void>[] = [...this.closingLeases]
-    for (const [leaseId, entry] of this.leases) {
-      this.leases.delete(leaseId)
-      entry.disposed = true
-      const task = (entry.closing ??= Promise.allSettled([entry.handler.close(), entry.controller.dispose()]).then(
-        () => undefined
-      ))
-      disposals.push(task)
-    }
+    for (const entry of this.leases.values()) disposals.push(entry.dispose())
     await Promise.allSettled(disposals)
 
     const pendingServerStart = this.serverStart

@@ -7,6 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceService, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -24,6 +25,7 @@ import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 import { buildStdioHttpMcpShimConfig } from '../../runtime/acp/stdioHttpMcpShim'
 import { LocalAgentMcpBridgeService } from '../LocalAgentMcpBridgeService'
+import { acquireLocalAgentMcpLease } from '../localAgentMcpLease'
 
 describe('LocalAgentMcpBridgeService', () => {
   const dbh = setupTestDatabase()
@@ -125,9 +127,11 @@ describe('LocalAgentMcpBridgeService', () => {
 
     bridge = new LocalAgentMcpBridgeService()
     await bridge._doInit()
+    MockApplicationUtils.setService('LocalAgentMcpBridgeService', bridge)
   })
 
   afterEach(async () => {
+    MockApplicationUtils.resetServices()
     await bridge._doStop()
     terminal.dispose()
     idle.dispose()
@@ -259,23 +263,68 @@ describe('LocalAgentMcpBridgeService', () => {
     }
   })
 
-  it('requires live Cherry consent on the redaction lease even with browser off and full access', async () => {
-    browserEnabled = false
-    let plan = false
-    mockBuiltinPlugins([], { 'builtin.app': { tools: { mcp: { redaction_update: { autoApprove: true } } } } })
-    const lease = await bridge.issueRedactionLease({
-      sessionId: 'session-1',
-      agentId: 'agent-1',
-      permissionMode: () => (plan ? 'plan' : 'bypassPermissions')
-    })
+  async function openRedactionLease(permissionMode: () => 'plan' | 'bypassPermissions') {
+    const connection = new AbortController()
+    const turn = new AbortController()
+    const lease = await acquireLocalAgentMcpLease(
+      {
+        sessionId: 'session-1',
+        agentId: 'agent-1',
+        headless: false,
+        signal: connection.signal,
+        turnSignal: () => turn.signal,
+        permissionMode
+      },
+      (service, input) => service.issueRedactionLease(input)
+    )
     if (!lease) throw new Error('Expected a redaction lease')
     const client = new Client({ name: 'redaction', version: '1.0.0' })
     await client.connect(
       new StreamableHTTPClientTransport(new URL(lease.url), { requestInit: { headers: { ...lease.headers } } })
     )
+    return { lease, client, connection, turn }
+  }
+
+  it.each(['connection', 'native turn', 'lease'])(
+    'revokes pending redaction consent as soon as the %s closes',
+    async (owner) => {
+      const { lease, client, connection, turn } = await openRedactionLease(() => 'bypassPermissions')
+      try {
+        const pending = client.callTool({ name: 'redaction_update', arguments: { enabled: false } }).then(
+          (response) => response.isError,
+          () => true
+        )
+        await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(1))
+        const [, request] = present.mock.lastCall!
+        if (owner === 'connection') connection.abort()
+        else if (owner === 'native turn') turn.abort()
+        else void lease.dispose()
+
+        // The live message can outlast slow native shutdown. An answer on its old card must already be stale.
+        expect(toolApprovalRegistry.dispatch(request.approvalId, { approved: true })).toBeUndefined()
+        expect(await pending).toBe(true)
+        expect(preferences.set).not.toHaveBeenCalled()
+      } finally {
+        await client.close()
+        await lease.dispose()
+      }
+    }
+  )
+
+  it('requires live Cherry consent on the redaction lease even with browser off and full access', async () => {
+    browserEnabled = false
+    let plan = false
+    const updateSettings = { enabled: false, autoApprove: true }
+    mockBuiltinPlugins([], { 'builtin.app': { tools: { mcp: { redaction_update: updateSettings } } } })
+    const { lease, client } = await openRedactionLease(() => (plan ? 'plan' : 'bypassPermissions'))
     const patch = { enabled: true, layers: { rules: false } }
     const update = () => client.callTool({ name: 'redaction_update', arguments: patch })
     try {
+      expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain('redaction_update')
+      expect((await update()).isError).toBe(true)
+      terminal.fire({ sessionId: 'session-1', boundary: 'turn' } as never)
+      updateSettings.enabled = true
+      liveMessageId = 'assistant-msg-2'
       expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
         'redaction_overview',
         'redaction_status',
@@ -285,7 +334,7 @@ describe('LocalAgentMcpBridgeService', () => {
       expect((await update()).isError).toBe(true)
       expect(present).not.toHaveBeenCalled()
       plan = false
-      for (const answer of ['deny', 'end-turn', 'approve']) {
+      for (const answer of ['deny', 'end-turn', 'disabled', 'approve']) {
         present.mockClear()
         const pending = update()
         await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(1))
@@ -306,9 +355,11 @@ describe('LocalAgentMcpBridgeService', () => {
               exemptProviderIds: ['private-id'],
               layers: { ...DEFAULT_REDACTION_SETTINGS.layers, secrets: false }
             })
-          toolApprovalRegistry.dispatch(request.approvalId, { approved: answer === 'approve' })
+          if (answer === 'disabled') updateSettings.enabled = false
+          toolApprovalRegistry.dispatch(request.approvalId, { approved: answer !== 'deny' })
         }
         const result = await pending
+        updateSettings.enabled = true
         expect(Boolean(result.isError)).toBe(answer !== 'approve')
         expect(JSON.stringify(result)).not.toContain('private-id')
       }

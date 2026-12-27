@@ -12,6 +12,7 @@ import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import type { LocalAgentLeaseInput } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
@@ -4316,11 +4317,33 @@ describe('local protocol processes', () => {
     }
   })
 
+  it('rebuilds idle ACP sessions when a previously absent redaction endpoint becomes available', async () => {
+    let available = false
+    MockApplicationUtils.setService('LocalAgentMcpBridgeService', {
+      issueRedactionLease: async () => undefined,
+      canIssueRedactionLease: () => available
+    })
+    const { connection } = create('acp', 'normal')
+    const binding = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      ...connection.localRuntime,
+      encryptedEnv: null
+    })
+    try {
+      await connection.start(cwd)
+      expect((await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers).toEqual([])
+      expect(await connection.reconcile({ headless: false })).toBe('current')
+      available = true
+      expect(await connection.reconcile({ headless: false })).toBe('rebuild')
+    } finally {
+      binding.mockRestore()
+    }
+  })
+
   it.each(['acp-http-mcp', 'normal'])(
     'supplies an independent redaction endpoint for interactive custom ACP (%s)',
     async (scenario) => {
       const dispose = vi.fn(async () => {})
-      const issueRedactionLease = vi.fn(async () => ({
+      const issueRedactionLease = vi.fn(async (_input: LocalAgentLeaseInput) => ({
         url: 'http://127.0.0.1:45555/redaction',
         token: 'session-token',
         dispose
@@ -4334,7 +4357,11 @@ describe('local protocol processes', () => {
       try {
         const run = create('acp', scenario)
         await run.connection.start(cwd)
-        await run.closeAndDrain()
+        const [{ signal }] = issueRedactionLease.mock.calls[0]
+        expect(signal.aborted).toBe(false)
+        const closing = run.closeAndDrain()
+        expect(signal.aborted).toBe(true)
+        await closing
         const servers = (await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers
         expect(servers).toHaveLength(1)
         expect(servers[0]).toMatchObject(
