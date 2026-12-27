@@ -65,13 +65,14 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
 
   const handleAddRule = async () => {
     if (!canAddRule) return
-    await controller.addCustomRule({
+    const saved = await controller.addCustomRule({
       name: ruleName.trim(),
       pattern: rulePattern.trim(),
       isRegex: ruleIsRegex,
       category: ruleCategory,
       enabled: true
     })
+    if (!saved) return
     setRuleName('')
     setRulePattern('')
     toast.success(t('settings.redaction.custom_rules.added'))
@@ -79,7 +80,7 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
 
   const handleAddWhitelist = async () => {
     if (!whitelistValue.trim()) return
-    await controller.addWhitelistItem(whitelistValue, whitelistNote)
+    if (!(await controller.addWhitelistItem(whitelistValue, whitelistNote))) return
     setWhitelistValue('')
     setWhitelistNote('')
     toast.success(t('settings.redaction.whitelist.added'))
