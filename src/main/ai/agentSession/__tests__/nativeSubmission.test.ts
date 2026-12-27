@@ -28,24 +28,27 @@ describe('nativeOutcomeTerminal', () => {
     expect(shouldReportFailure(failure)).toBe(false)
   })
 
-  it('keeps an unloaded model rejection local after the native relay drops the HTTP status', () => {
-    const message = 'The model "example-35b" is not loaded; currently serving "small".'
-    const terminal = nativeOutcomeTerminal({
-      outcome: 'failed',
-      error: { operation: 'input', code: 'model-error', message }
-    })
-    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
-    expect(terminal.error).toMatchObject({ message, reason: 'model-error' })
-    const failure = classifyAiSdkFailure(terminal.error)
-    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'model', outcome: 'failed' })
-    expect(shouldReportFailure(failure)).toBe(false)
-    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
-  })
+  it.each(['model_error', 'model-error'])(
+    'keeps an unloaded model rejection local for %s without HTTP status',
+    (code) => {
+      const message = 'The model "example-35b" is not loaded; currently serving "small".'
+      const terminal = nativeOutcomeTerminal({
+        outcome: 'failed',
+        error: { operation: 'input', code, message }
+      })
+      if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+      expect(terminal.error).toMatchObject({ message, reason: code })
+      const failure = classifyAiSdkFailure(terminal.error)
+      expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'model', outcome: 'failed' })
+      expect(shouldReportFailure(failure)).toBe(false)
+      expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+    }
+  )
 
-  it('keeps unrecognized native model failures reportable', () => {
+  it.each(['model_error', 'model-error'])('keeps unrecognized native %s failures reportable', (code) => {
     const terminal = nativeOutcomeTerminal({
       outcome: 'failed',
-      error: { operation: 'input', code: 'model-error', message: 'Unexpected state while reading the response' }
+      error: { operation: 'input', code, message: 'Unexpected state while reading the response' }
     })
     if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
     expect(shouldReportFailure(classifyAiSdkFailure(terminal.error))).toBe(true)
