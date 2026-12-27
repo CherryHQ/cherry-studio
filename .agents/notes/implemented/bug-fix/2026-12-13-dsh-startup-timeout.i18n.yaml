@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-dsh-startup-timeout.md
+2026-12-13-dsh-startup-timeout.md: 55bdb20fcb93dff6b49818bb7b5b641e4cf3c957
+2026-12-13-dsh-startup-timeout.zh.md: ecdc886f90675a69a9d5083c6cea86b9c6b5e159
