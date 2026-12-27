@@ -153,6 +153,7 @@ const fileProcessorKeyMap = {
   tesseract: 'provider.tesseract',
   minicpm: 'settings.tool.file_processing.processors.minicpm.name',
   mistral: 'provider.mistral',
+  jina: 'provider.jina',
   'open-mineru': 'provider.open-mineru'
 } as const
 
