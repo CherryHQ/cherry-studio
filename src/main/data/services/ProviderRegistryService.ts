@@ -1529,10 +1529,11 @@ class ProviderRegistryService {
    * When several DashScope-family overrides declare the model (dashscope, qwencloud and token plan
    * differ in their sync/async endpoint), the one whose registry host matches the host the image
    * origin is derived from — `getBaseUrl(provider, openai-chat-completions)` — wins; catalog order
-   * alone is not a vendor hint. A DashScope-family subdomain of a registry host (e.g.
-   * `token-plan.maas.qianwenaiapi.com` for `maas.qianwenaiapi.com`) counts as that host. Without a
-   * match (a generic OpenAI-compatible gateway, say) nothing is borrowed — the transport would be
-   * built against the wrong origin.
+   * alone is not a vendor hint. A DashScope-family subdomain of a registry host counts as that
+   * host, and a Token Plan host (e.g. `token-plan.maas.qianwenaiapi.com`) prefers the Token Plan
+   * provider's descriptor over DashScope's asynchronous one. Without a match (a generic
+   * OpenAI-compatible gateway, say) nothing is borrowed — the transport would be built against the
+   * wrong origin.
    */
   private findRegistryImageGeneration(
     modelId: string,
@@ -1541,6 +1542,11 @@ class ProviderRegistryService {
     const loader = this.getModelLoader()
     const host = imageOriginHost(context)
     if (host === undefined) return null
+    // A Token Plan host (token-plan.* or *.token-plan.*) serves the Token Plan descriptor — e.g. the
+    // synchronous multimodal-generation transport for wan2.7-image — even when the hostname is a
+    // subdomain of DashScope's own host (token-plan.maas.qianwenaiapi.com).
+    const tokenPlanHost = host.split('.').includes('token-plan')
+    let hostMatched: ImageGenerationSupport | undefined
     for (const provider of loader.loadProviders()) {
       const imageGeneration = loader.findOverride(provider.id, modelId)?.imageGeneration
       const modes = imageGeneration?.modes
@@ -1549,12 +1555,15 @@ class ProviderRegistryService {
         mode?.vendorTransport?.endpoint?.startsWith(DASHSCOPE_IMAGE_TRANSPORT_PREFIX)
       )
       if (!dashscopeFamily) continue
+      if (tokenPlanHost && provider.id.includes('token-plan')) return imageGeneration
       const providerHosts = Object.values(provider.endpointConfigs ?? {})
         .map((endpoint) => endpointHost(endpoint?.baseUrl))
         .filter((h): h is string => h !== undefined)
-      if (providerHosts.some((providerHost) => hostMatchesRegistryHost(host, providerHost))) return imageGeneration
+      if (!providerHosts.some((providerHost) => hostMatchesRegistryHost(host, providerHost))) continue
+      if (!tokenPlanHost) return imageGeneration
+      hostMatched ??= imageGeneration
     }
-    return null
+    return hostMatched ?? null
   }
 }
 

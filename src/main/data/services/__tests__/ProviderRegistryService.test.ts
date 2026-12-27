@@ -1224,6 +1224,74 @@ describe('ProviderRegistryService', () => {
       )
     })
 
+    it('selects the Token Plan descriptor for a Token Plan subdomain host instead of the asynchronous DashScope one', async () => {
+      const dashscopeBlock = {
+        modes: {
+          generate: {
+            supports: {},
+            vendorTransport: { endpoint: '/api/v1/services/aigc/image-generation/generation' }
+          }
+        }
+      }
+      const tokenPlanBlock = {
+        modes: {
+          generate: {
+            supports: {},
+            vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
+          }
+        }
+      }
+      mockReadModels.mockReturnValue({
+        version: '1.0',
+        models: [{ id: 'wan2-7-image', name: 'Wan 2.7 Image', capabilities: ['image-generation'] }]
+      })
+      mockReadProviderModels.mockReturnValue({
+        version: '1.0',
+        overrides: [
+          { providerId: 'dashscope', modelId: 'wan2-7-image', imageGeneration: dashscopeBlock },
+          { providerId: 'qwen-token-plan', modelId: 'wan2-7-image', imageGeneration: tokenPlanBlock }
+        ]
+      })
+      mockReadProviders.mockReturnValue({
+        version: '1.0',
+        providers: [
+          {
+            id: 'dashscope',
+            name: 'DashScope',
+            defaultChatEndpoint: null,
+            endpointConfigs: {
+              'openai-chat-completions': { baseUrl: 'https://maas.qianwenaiapi.com/compatible-mode/v1/' }
+            },
+            metadata: {}
+          },
+          {
+            id: 'qwen-token-plan',
+            name: 'Qwen Token Plan',
+            defaultChatEndpoint: null,
+            endpointConfigs: {
+              'openai-chat-completions': {
+                baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/'
+              }
+            },
+            metadata: {}
+          }
+        ]
+      } as ReturnType<typeof readProviderRegistry>)
+      await dbh.db.insert(userProviderTable).values({
+        providerId: 'custom-token-plan-subdomain',
+        presetProviderId: null,
+        name: 'Custom Token Plan Subdomain',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/' }
+        },
+        orderKey: generateOrderKeyBetween(null, null)
+      })
+
+      expect(providerRegistryService.getImageGenerationSupport('custom-token-plan-subdomain', 'wan2-7-image')).toEqual(
+        tokenPlanBlock
+      )
+    })
+
     it('picks the override for the chat-completions host rather than the Anthropic default endpoint', async () => {
       const dashscopeBlock = {
         modes: {
