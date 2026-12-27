@@ -169,9 +169,12 @@ export type UseCacheSchema = {
     hiddenTerminalIds: string[]
     selectedTerminalId: string | null
   }
+  // Per-session workbench maximized presentation state. Renderer memory only; app restart discards it.
+  'agent.workbench.maximized.${sessionId}': CacheValueTypes.AgentWorkbenchSessionMaximizedState | null
   // Detached Chat/Agent windows keep pane state within their renderer process. These values are
   // seeded from the matching persisted preference but never sync back to the main window.
   'ui.window.chat.sidebar.width': number
+  'ui.window.chat.browser_pane.width': number | null
   'ui.window.chat.artifact_pane.width': number
   'ui.window.chat.resource_pane.width': number
   'ui.window.chat.profile_pane.width': number
@@ -288,7 +291,9 @@ export const DefaultUseCache: UseCacheSchema = {
     hiddenTerminalIds: [],
     selectedTerminalId: null
   },
+  'agent.workbench.maximized.${sessionId}': null,
   'ui.window.chat.sidebar.width': 275,
+  'ui.window.chat.browser_pane.width': null,
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
   'ui.window.chat.profile_pane.width': 360,
@@ -457,6 +462,8 @@ export type SharedCacheSchema = {
   'file_processing.task.${taskId}': FileProcessingTask | null
   // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
   'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
+  // Per-key disposable cross-window memory cache partitioned by hex-encoded pluginId and entryKey.
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': unknown
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
@@ -528,7 +535,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
   'file_processing.task.${taskId}': null,
-  'agent.workbench.tab_groups.${sessionId}': null
+  'agent.workbench.tab_groups.${sessionId}': null,
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': undefined
 }
 
 /**
@@ -554,6 +562,8 @@ export type RendererPersistCacheSchema = {
   'ui.sidebar.last_visible_width': number
   'ui.chat.sidebar.width': number
   'ui.chat.artifact_pane.width': number
+  // A null browser width uses the current shell width until the user resizes the pane.
+  'ui.chat.browser_pane.width': number | null
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
   // width dragged for an artifact never widens the list (and vice versa).
   'ui.chat.resource_pane.width': number
@@ -658,6 +668,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.sidebar.last_visible_width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.sidebar.width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.chat.sidebar.width': 275,
+  'ui.chat.browser_pane.width': null,
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
   'ui.chat.profile_pane.width': 360,
@@ -724,6 +735,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
  * with, or readable by the renderer.
  */
 export type MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': Record<string, { fingerprint: string; checkedAt: number }>
   'skill.subscription.catalogs': Record<string, SkillSubscriptionSnapshot>
   // ZIP-derived contents only; installed state still comes from the skill library.
   'skill.marketplace.members': Record<string, MarketplaceSkillMember[]>
@@ -747,13 +759,12 @@ export type MainPersistCacheSchema = {
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
-  // Disposable main-process plugin persist cache partitioned by pluginId.
-  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
   'agent.workbench.tab_groups': Record<string, CacheValueTypes.AgentWorkbenchSessionTabGroups>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': {},
   'skill.subscription.catalogs': {},
   'skill.marketplace.members': {},
   'browser.favicons': {},
@@ -765,7 +776,6 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'window.bounds': {},
   'local_agent.session_overrides': {},
   'local_agent.subscription_usage.prewarm_agents': {},
-  'plugin.persist_cache': {},
   'agent.workbench.tab_groups': {}
 }
 

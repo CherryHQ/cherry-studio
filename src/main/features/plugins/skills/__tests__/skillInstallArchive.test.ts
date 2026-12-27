@@ -90,7 +90,11 @@ describe('skillInstallArchive', () => {
       const repoDir = await createTempDir('skill-repo-')
       const targetDir = await createTarget(repoDir)
       await fs.promises.writeFile(path.join(targetDir, 'SKILL.md'), '# target')
-      await fs.promises.symlink(targetDir, path.join(repoDir, 'linked'), 'dir')
+      await fs.promises.symlink(
+        targetDir,
+        path.join(repoDir, 'linked'),
+        process.platform === 'win32' ? 'junction' : 'dir'
+      )
       vi.mocked(findSkillMdPath).mockResolvedValue(path.join(targetDir, 'SKILL.md'))
 
       await expect(skillInstallArchive.resolveSkillDirectory(repoDir, null, 'linked')).rejects.toThrow(
@@ -121,6 +125,27 @@ describe('skillInstallArchive', () => {
       await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'requested-skill', null)).rejects.toThrow(
         'No SKILL.md found for the specified skill: requested-skill'
       )
+    })
+
+    it('prefers a visible skills.sh match over a hidden match by frontmatter name', async () => {
+      const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+      vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+      vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+      vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+
+      const repoDir = await createTempDir('skill-repo-')
+      const skillDir = path.join(repoDir, '.agent-skills', 'folder-name')
+      const descriptor = '---\nname: reviewed-skill\ndescription: Example skill\n---\n# Example\n'
+      await fs.promises.mkdir(skillDir, { recursive: true })
+      await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), descriptor)
+      const resolve = () =>
+        skillInstallArchive.resolveSkillDirectory(repoDir, 'reviewed-skill', null, new Set(['.agent-skills']))
+      await expect(resolve()).resolves.toBe(await fs.promises.realpath(skillDir))
+
+      const duplicate = path.join(repoDir, 'skills', 'second')
+      await fs.promises.mkdir(duplicate, { recursive: true })
+      await fs.promises.writeFile(path.join(duplicate, 'SKILL.md'), descriptor)
+      await expect(resolve()).resolves.toBe(await fs.promises.realpath(duplicate))
     })
 
     it('selects the unique skills.sh candidate whose metadata name matches the reviewed skill id', async () => {

@@ -1,10 +1,15 @@
-import { and, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 
+import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { preferenceTable } from '@data/db/schemas/preference'
 import type { DbType } from '@data/db/types'
+import { loggerService } from '@logger'
 
+const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
+const COMPRESS_MODEL_PREFERENCE_KEY = 'chat.context_settings.compress.model_id' as const
 
 /**
  * Sessions whose override points at one of `uniqueModelIds`. Read before the delete: `ON DELETE SET NULL`
@@ -55,9 +60,49 @@ export function clearSessionsUsingLocalModelsTx(
   return sessionIds
 }
 
+/**
+ * Clear the global compression model preference inside the deletion transaction if it points at
+ * one of the deleted models. Otherwise General Settings logs a 404 on load and runtime compression
+ * silently stops instead of falling back to the current chat model.
+ */
+export function clearDeletedCompressionModelPreferenceTx(
+  tx: Pick<DbType, 'select' | 'update'>,
+  uniqueModelIds: readonly string[]
+): boolean {
+  if (uniqueModelIds.length === 0) return false
+  const row = tx
+    .select({ value: preferenceTable.value })
+    .from(preferenceTable)
+    .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, COMPRESS_MODEL_PREFERENCE_KEY)))
+    .get()
+
+  if (typeof row?.value !== 'string' || !uniqueModelIds.includes(row.value)) {
+    return false
+  }
+
+  tx.update(preferenceTable)
+    .set({ value: null })
+    .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, COMPRESS_MODEL_PREFERENCE_KEY)))
+    .run()
+
+  return true
+}
+
 /** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
-export function notifyModelsDeleted(uniqueModelIds: readonly string[], sessionIds: readonly string[]): void {
+export function notifyModelsDeleted(
+  uniqueModelIds: readonly string[],
+  sessionIds: readonly string[],
+  options?: { clearedCompressModelPreference?: boolean }
+): void {
   if (uniqueModelIds.length === 0) return
+  if (options?.clearedCompressModelPreference) {
+    const preferenceService = application.get('PreferenceService')
+    void Promise.resolve(preferenceService.syncCommittedValue?.(COMPRESS_MODEL_PREFERENCE_KEY, null)).catch((error) => {
+      logger.warn('Failed to sync cleared compression model preference after model deletion', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+    })
+  }
   const uniqueSessionIds = [...new Set(sessionIds)]
   notifyDataApiDataChange([
     { endpoint: '/models', kind: 'membership', entityIds: [...uniqueModelIds] },

@@ -8,6 +8,7 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceSourceDraft, AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import enUs from '@renderer/i18n/locales/en-us.json'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -78,7 +79,7 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, options?: { count?: number; name?: string; defaultValue?: string }) => {
+      t: (key: string, options?: { count?: number; name?: string; max?: number; defaultValue?: string }) => {
         const translations: Record<string, string> = {
           'agent.session.new': 'New task',
           'agent.session.workdir.delete.channels_count': `${options?.count} channels`,
@@ -113,6 +114,10 @@ vi.mock('react-i18next', async (importOriginal) => {
           'agent.workspace.create.empty.invalid_name':
             'Project name cannot contain path separators or invalid filename characters',
           'agent.workspace.create.empty.location_label': 'Location',
+          'agent.workspace.create.empty.name_too_long': enUs['agent.workspace.create.empty.name_too_long'].replace(
+            '{{max}}',
+            String(options?.max ?? '')
+          ),
           'agent.workspace.create.icon_aria': 'Choose project icon',
           'agent.workspace.create.icon_reset': 'Reset to default folder icon',
           'agent.workspace.create.icon_tab_emoji': 'Emoji',
@@ -1257,6 +1262,35 @@ describe('WorkspaceSelector', () => {
     } finally {
       disposable.dispose()
     }
+  })
+
+  it('blocks the reported 260-character empty project name and accepts 255 characters', async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderSelector()
+
+    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await user.click(await screen.findByRole('tab', { name: 'Empty project' }))
+    await screen.findByText('/Users/jd/.cherrystudio/projects')
+
+    const input = screen.getByRole('textbox', { name: 'Project name' })
+    const create = screen.getByRole('button', { name: 'Create project' })
+    await user.click(input)
+    await user.paste('x'.repeat(260))
+    expect(create).toBeDisabled()
+    const lengthHint = 'Project name must be 255 characters or fewer'
+    expect(screen.getByText(lengthHint)).toBeVisible()
+    expect(input).toHaveAccessibleDescription(lengthHint)
+    await user.keyboard('{Enter}')
+    expect(createEmptyWorkspaceMock).not.toHaveBeenCalled()
+
+    const boundaryName = 'x'.repeat(255)
+    await user.clear(input)
+    await user.paste(boundaryName)
+    expect(create).toBeEnabled()
+    await user.click(create)
+    expect(createEmptyWorkspaceMock).toHaveBeenCalledWith(expect.objectContaining({ name: boundaryName }))
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('ws-empty-created'))
   })
 
   it('creates an empty project with optional Git initialization and validates folder names and conflicts', async () => {
