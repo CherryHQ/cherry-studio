@@ -5387,6 +5387,19 @@ export class AgentSessionRuntimeService extends BaseService {
     waiter.resolve()
   }
 
+  /** A failed fresh wake reply left at the branch tip is continued by the next attempt for the same target. */
+  private reusableWakeReplyId(
+    sessionId: string,
+    targetReplyId: string,
+    branchHead: string | undefined
+  ): string | undefined {
+    if (!branchHead || branchHead === targetReplyId) return undefined
+    if (!agentSessionMessageService.hasSessionMessage(sessionId, branchHead)) return undefined
+    if (!agentSessionMessageService.sharesBranch(sessionId, targetReplyId, branchHead)) return undefined
+    const tip = agentSessionMessageService.getSessionMessage(sessionId, branchHead)
+    return tip.role === 'assistant' && tip.status === 'error' ? tip.id : undefined
+  }
+
   private startBackgroundContinuationTurn(
     entry: AgentSessionRuntimeEntry,
     connection: AgentRuntimeConnection | undefined,
@@ -5428,18 +5441,21 @@ export class AgentSessionRuntimeService extends BaseService {
               source?.runId)
             : source.runId))
         : undefined)
+    // A retried idle shell-task continuation reuses the reply its previous attempt opened at the
+    // branch tip (the failed completion row) instead of stacking another fresh reply for the same wake.
+    const retryReplyId =
+      background && explicitReply !== undefined && assistantMessageId === explicitReply
+        ? this.reusableWakeReplyId(entry.sessionId, explicitReply, entry.branchHead)
+        : undefined
+    const replyId = retryReplyId ?? assistantMessageId
     if (background) {
-      if (!assistantMessageId) {
+      if (!replyId) {
         logger.warn('Background generation has no existing reply', { sessionId: entry.sessionId })
         return
       }
       const current = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
       const reply = current && getAgentSessionRuntimeReply(entry.runtimeState, current)
-      if (
-        current?.runId === assistantMessageId &&
-        reply &&
-        ['open', 'attaching', 'unopened'].includes(reply.delivery.kind)
-      ) {
+      if (current?.runId === replyId && reply && ['open', 'attaching', 'unopened'].includes(reply.delivery.kind)) {
         current.continuedInBackground = true
         this.applyRuntimeStateEvent(entry, { type: 'background-reply-resumed' })
         return
@@ -5450,7 +5466,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // A shell task wake that names its source reply (`targetReplyId`) but finds it already settled opens
     // a fresh reply, so the completed background work lands as a new message at the bottom of the chat
     // instead of appending to an old reply the user may have scrolled far away from.
-    const freshReply = background && explicitReply !== undefined && assistantMessageId === explicitReply
+    const freshReply = background && explicitReply !== undefined && replyId === explicitReply
     const recoveredInput = event.recoveredInputId
     const interactiveGoal =
       event.origin.kind === 'goal-round' &&
@@ -5464,8 +5480,8 @@ export class AgentSessionRuntimeService extends BaseService {
           !interactiveGoal &&
           this.getInteractionState(entry.sessionId).userResponse === 'unavailable')
     const saved =
-      assistantMessageId && assistantMessageId !== source?.runId
-        ? agentSessionMessageService.getSessionMessage(entry.sessionId, assistantMessageId)
+      replyId && replyId !== source?.runId
+        ? agentSessionMessageService.getSessionMessage(entry.sessionId, replyId)
         : undefined
     const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
     const turn = createSessionRun({
@@ -5481,7 +5497,7 @@ export class AgentSessionRuntimeService extends BaseService {
         : entry.messageSnapshot,
       headless,
       origin: event.origin,
-      ...(background && !freshReply ? { runId: assistantMessageId } : {}),
+      ...(background && !freshReply ? { runId: replyId } : {}),
       ...(freshReply ? { newBackgroundReply: true } : {})
     })
     if (background) turn.projection = projection

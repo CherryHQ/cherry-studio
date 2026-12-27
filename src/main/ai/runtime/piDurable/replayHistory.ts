@@ -8,12 +8,28 @@ export type ReplayAssistantMessage = AssistantMessage & {
   cherryRequiresToolReasoning?: boolean
 }
 
+/**
+ * Prefix of the trusted shell-task completion notice `durableDesktop` appends as a trailing
+ * runtime-only user message. It is not a user turn boundary: the active tool sequence still
+ * runs from the last real user message through the pending tool result.
+ */
+const SHELL_TASK_COMPLETION_NOTICE_PREFIX = '[Automatic background Bash task completion event]'
+
+function isRuntimeNotice(message: TranscriptContext['messages'][number]): boolean {
+  return (
+    message.role === 'user' &&
+    typeof message.content === 'string' &&
+    message.content.startsWith(SHELL_TASK_COMPLETION_NOTICE_PREFIX)
+  )
+}
+
 export function getPendingPiReplay(
   context: TranscriptContext,
   options?: { targetRequiresPlainReasoning?: boolean }
 ): ReplayAssistantMessage | undefined {
   const targetRequiresPlainReasoning = options?.targetRequiresPlainReasoning ?? true
-  const active = context.messages.slice(context.messages.findLastIndex((message) => message.role === 'user') + 1)
+  const lastUser = context.messages.findLastIndex((message) => message.role === 'user' && !isRuntimeNotice(message))
+  const active = context.messages.slice(lastUser + 1)
   const results = new Set(active.flatMap((message) => (message.role === 'toolResult' ? [message.toolCallId] : [])))
   const steps: ActiveToolStep<ReplayAssistantMessage>[] = active
     .filter((message) => message.role === 'assistant')
