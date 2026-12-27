@@ -599,6 +599,25 @@ describe('ExportService', () => {
       expect(quote.quote.children[0].paragraph.rich_text[0].text.content).toBe('chart.png')
     })
 
+    it('exports an unsupported reference image as bounded text without losing the note', async () => {
+      const url = 'data:image/png;base64,' + 'a'.repeat(4200)
+      const blocks = await exportWithMartian(`Opening paragraph\n\n![Screenshot][shot]\n\n[shot]: ${url}`)
+      expect(blocks[0].paragraph.rich_text[0].text.content).toBe('Opening paragraph')
+      const pieces = blocks.slice(1).flatMap((block) => block.paragraph.rich_text.map((part) => part.text.content))
+      expect(pieces.every((piece) => piece.length <= 2000)).toBe(true)
+      expect(pieces.join('')).toBe(url)
+    })
+
+    it('does not lose the final paragraph when resolving an image adds a 1001st block', async () => {
+      const paragraphs = Array.from({ length: 1000 }, (_, index) => `Paragraph ${index + 1}`)
+      const blocks = await exportWithMartian(
+        ['![Chart][chart]', ...paragraphs, '[chart]: https://example.org/chart.png'].join('\n\n')
+      )
+      expect(blocks).toHaveLength(1001)
+      expect(blocks[0].image.external.url).toBe('https://example.org/chart.png')
+      expect(blocks.slice(1).map((block) => block.paragraph.rich_text[0].text.content)).toEqual(paragraphs)
+    })
+
     it('retains both source links when Notion receives standardized citations', async () => {
       const markdown =
         'Regions [^1][^2].\n[^1]: [North](https://example.org/north)\n\n[^2]: [South](https://example.org/south)'
@@ -658,8 +677,14 @@ describe('ExportService', () => {
         // Reasoning conversion also runs per message without waiting for any body;
         // waitFor covers its async hop through loadNotionDependencies on a cold cache.
         await vi.waitFor(() => {
-          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-one', { strictImageUrls: false })
-          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-two', { strictImageUrls: false })
+          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-one', {
+            strictImageUrls: false,
+            notionLimits: { truncate: false }
+          })
+          expect(notionMocks.markdownToBlocks).toHaveBeenCalledWith('thinking-two', {
+            strictImageUrls: false,
+            notionLimits: { truncate: false }
+          })
         })
 
         releaseGates.forEach((release) => release())

@@ -950,8 +950,19 @@ function resolveNotionReferences(markdown: string): string {
         ? { type: 'link', url, children: node.children }
         : { type: 'image', url, alt: node.alt }
     // Serialize in the original table context so escaped pipes remain inside the cell.
-    const container = tableNodes.has(node) ? { type: 'tableCell' as const } : { type: 'root' as const }
-    result += markdown.slice(cursor, start) + processor.stringify({ ...container, children: [inline] }).trimEnd()
+    const serialized = tableNodes.has(node)
+      ? processor
+          .stringify({
+            type: 'root',
+            children: [
+              { type: 'table', children: [{ type: 'tableRow', children: [{ type: 'tableCell', children: [inline] }] }] }
+            ]
+          })
+          .split('\n', 1)[0]
+          .slice(1, -1)
+          .trim()
+      : processor.stringify({ type: 'root', children: [inline] }).trimEnd()
+    result += markdown.slice(cursor, start) + serialized
     cursor = end
   })
   return result + markdown.slice(cursor)
@@ -964,28 +975,40 @@ function isNotionImageUrl(url: string): boolean {
 }
 
 function restoreInvalidNotionImages(blocks: any[]): any[] {
-  return blocks.map((block) => {
+  return blocks.flatMap((block) => {
     if (block?.type === 'image' && block.image.type === 'external') {
       const url = block.image.external.url
       if (!isNotionImageUrl(url)) {
-        return {
-          object: 'block',
-          type: 'paragraph',
-          paragraph: { rich_text: [{ type: 'text', text: { content: url } }] }
-        }
+        const paragraphs: any[] = []
+        let start = 0
+        // Notion accepts at most 2,000 characters per text object; its append helper batches blocks.
+        do {
+          const end = clampSurrogateBoundary(url, Math.min(url.length, start + 2000))
+          paragraphs.push({
+            object: 'block',
+            type: 'paragraph',
+            paragraph: { rich_text: [{ type: 'text', text: { content: url.slice(start, end) } }] }
+          })
+          start = end
+        } while (start < url.length)
+        return paragraphs
       }
     }
     const payload = block?.[block.type]
     return Array.isArray(payload?.children)
-      ? { ...block, [block.type]: { ...payload, children: restoreInvalidNotionImages(payload.children) } }
-      : block
+      ? [{ ...block, [block.type]: { ...payload, children: restoreInvalidNotionImages(payload.children) } }]
+      : [block]
   })
 }
 
 const convertMarkdownToNotionBlocks = async (markdown: string): Promise<any[]> => {
   const { markdownToBlocks } = await loadNotionDependencies()
   // Martian's strict validation calls Node URL/path APIs unavailable in the renderer.
-  const blocks = markdownToBlocks(resolveNotionReferences(markdown), { strictImageUrls: false })
+  // Append batching is handled by notion-helper; never truncate the converted document.
+  const blocks = markdownToBlocks(resolveNotionReferences(markdown), {
+    strictImageUrls: false,
+    notionLimits: { truncate: false }
+  })
   return rewriteAlertQuotesToCallouts(restoreInvalidNotionImages(blocks), markdown)
 }
 
