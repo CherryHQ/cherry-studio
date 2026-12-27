@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { faviconService } from '@renderer/services/FaviconService'
+import { exportTableToExcel } from '@renderer/utils/exportExcel'
 
 import { AppMarkdown } from '../AppMarkdown'
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
@@ -122,21 +123,15 @@ it('preserves body headers, line breaks and labelled links in exported table dat
 })
 
 it('keeps grouped headers, line items and the footer in their displayed Excel columns', async () => {
-  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
-  render(
-    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
-      <AppMarkdown>
-        {'<table><thead><tr><th rowspan="2">Order</th><th colspan="2">Invoice</th></tr>' +
-          '<tr><th>Item</th><th>USD</th></tr></thead>' +
-          '<tbody><tr><th rowspan="0">A-01</th><td>Tea</td><td>12</td></tr>' +
-          '<tr><td>Coffee</td><td>8</td></tr></tbody>' +
-          '<tfoot><tr><th colspan="2">Total</th><td>20</td></tr></tfoot></table>'}
-      </AppMarkdown>
-    </MarkdownHostProvider>
+  const sheet = await exportWorksheet(
+    '<table><thead><tr><th rowspan="2">Order</th><th colspan="2">Invoice</th></tr>' +
+      '<tr><th>Item</th><th>USD</th></tr></thead>' +
+      '<tbody><tr><th rowspan="0">A-01</th><td>Tea</td><td>12</td></tr>' +
+      '<tr><td>Coffee</td><td>8</td></tr></tbody>' +
+      '<tfoot><tr><th colspan="2">Total</th><td>20</td></tr></tfoot></table>'
   )
-
-  await userEvent.setup().click(screen.getByRole('button', { name: 'common.export.excel' }))
-  expect(exportTableAsExcel).toHaveBeenCalledWith([
+  const { utils } = await import('@e965/xlsx')
+  expect(utils.sheet_to_json(sheet, { header: 1, defval: '' })).toEqual([
     ['Order', 'Invoice', ''],
     ['', 'Item', 'USD'],
     ['A-01', 'Tea', '12'],
@@ -181,53 +176,55 @@ it('preserves alignment and escaped pipes in later rows when streaming finishes'
 })
 
 it.each([383, 384])('exports the trailing amount after a row span with a final span of %i', async (span) => {
-  const user = userEvent.setup()
-  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
   const cells = '<td rowspan="2" colspan="1000">Item</td>'.repeat(16)
   const first = `${cells}<td rowspan="2" colspan="${span}">Total</td>`
-  render(
-    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
-      <AppMarkdown>{`<table><tbody><tr>${first}</tr><tr><td>42</td></tr></tbody></table>`}</AppMarkdown>
-    </MarkdownHostProvider>
-  )
-  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
-  const [labels, amounts] = exportTableAsExcel.mock.calls[0][0]
-  expect(labels).toHaveLength(span === 383 ? 16383 : 17)
-  expect(amounts).toHaveLength(span === 383 ? 16384 : 1)
-  expect(amounts.at(-1)).toBe('42')
+  const sheet = await exportWorksheet(`<table><tbody><tr>${first}</tr><tr><td>42</td></tr></tbody></table>`)
+  expect(sheet[span === 383 ? 'XFD2' : 'A2'].v).toBe('42')
+  expect(sheet.XFE2).toBeUndefined()
 })
 
 it('keeps the final amount when column spans would push it beyond XFD', async () => {
-  const user = userEvent.setup()
-  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
   const cells = '<td colspan="1000">Item</td>'.repeat(16)
-  render(
-    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
-      <AppMarkdown>{`<table><tr>${cells}<td colspan="384">Total</td><td>42</td></tr></table>`}</AppMarkdown>
-    </MarkdownHostProvider>
-  )
-  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
-  expect(exportTableAsExcel).toHaveBeenCalledWith([[...Array(16).fill('Item'), 'Total', '42']])
+  const sheet = await exportWorksheet(`<table><tr>${cells}<td colspan="384">Total</td><td>42</td></tr></table>`)
+  expect(sheet.Q1.v).toBe('Total')
+  expect(sheet.R1.v).toBe('42')
 })
 
-it.each([999, 1000])('bounds the expanded worksheet for a %i-column span across 100 rows', async (span) => {
-  const user = userEvent.setup()
-  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
-  const first = `<tr><td rowspan="0" colspan="${span}">Group</td><td>1</td></tr>`
-  const rest = '<tr><td>42</td></tr>'.repeat(99)
-  render(
-    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
-      <AppMarkdown>{`<table><tbody>${first}${rest}</tbody></table>`}</AppMarkdown>
-    </MarkdownHostProvider>
-  )
-  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
-  const [rows] = exportTableAsExcel.mock.calls[0]
-  expect(rows).toHaveLength(100)
-  if (span === 999) {
-    expect(rows[0]).toHaveLength(1000)
-    expect(rows[99][999]).toBe('42')
-  } else {
-    expect(rows[0]).toEqual(['Group', '1'])
-    expect(rows[99]).toEqual(['42'])
+async function exportWorksheet(html: string) {
+  const XLSX = await import('@e965/xlsx')
+  const save = vi.fn().mockResolvedValue('table.xlsx')
+  vi.stubGlobal('api', { file: { save } })
+  try {
+    render(
+      <MarkdownHostProvider exportTableAsExcel={exportTableToExcel}>
+        <AppMarkdown>{html}</AppMarkdown>
+      </MarkdownHostProvider>
+    )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.export.excel' }))
+    await waitFor(() => expect(save).toHaveBeenCalledOnce())
+    return XLSX.read(save.mock.calls[0][1]).Sheets.Sheet1
+  } finally {
+    vi.unstubAllGlobals()
   }
+}
+
+it('keeps the footer amount under USD in a wide workbook', async () => {
+  const header = '<thead><tr><th colspan="998">Item</th><th>Qty</th><th>USD</th></tr></thead>'
+  const body = '<tr><td colspan="998">Tea</td><td>2</td><td>20</td></tr>'.repeat(99)
+  const footer = '<tfoot><tr><td colspan="999">Total</td><td>20</td></tr></tfoot>'
+  const sheet = await exportWorksheet(`<table>${header}<tbody>${body}</tbody>${footer}</table>`)
+  expect(sheet.ALL1.v).toBe('USD')
+  expect(sheet.ALL101.v).toBe('20')
+  expect(sheet.ALK101).toBeUndefined()
 })
+
+it('writes only source cells for spans covering 24 million positions', async () => {
+  const cells = '<td rowspan="0" colspan="1000">Group</td>'.repeat(16)
+  const rest = '<tr><td>42</td></tr>'.repeat(1499)
+  const sheet = await exportWorksheet(`<table><tbody><tr>${cells}<td>1</td></tr>${rest}</tbody></table>`)
+  const { utils } = await import('@e965/xlsx')
+  const column = utils.encode_col(16000)
+  expect(sheet[`${column}1`].v).toBe('1')
+  expect(sheet[`${column}1500`].v).toBe('42')
+  expect(Object.keys(sheet).filter((key) => !key.startsWith('!'))).toHaveLength(1516)
+}, 30000)

@@ -44,15 +44,12 @@ function cellText(node: Node): string {
 }
 
 const MAX_EXCEL_COLUMNS = 16384
-// XLSX writes a cell for every padding string. Limit the expanded worksheet to 100,000 positions.
-const MAX_EXPANDED_CELLS = 100_000
 
 function extractTableDataFromElement(table: HTMLTableElement): string[][] {
   const occupiedUntil: number[] = []
   const rows = Array.from(table.rows)
   if (rows.some((row) => row.cells.length > MAX_EXCEL_COLUMNS)) return []
 
-  const maxWidth = Math.min(MAX_EXCEL_COLUMNS, Math.floor(MAX_EXPANDED_CELLS / rows.length))
   const data: string[][] = []
   for (const row of rows) {
     const index = row.sectionRowIndex
@@ -60,19 +57,17 @@ function extractTableDataFromElement(table: HTMLTableElement): string[][] {
     if (index === 0) occupiedUntil.length = 0
 
     const values: string[] = []
+    let start = 0
     for (const cell of row.cells) {
-      let start = values.length
       while (occupiedUntil[start] > index) start++
-      // Check both spans before allocating padding. Fall back to source order for the entire table.
-      if (start + cell.colSpan > maxWidth) {
+      const next = start + cell.colSpan
+      if (next > MAX_EXCEL_COLUMNS) {
         return rows.map((sourceRow) => Array.from(sourceRow.cells, (sourceCell) => cellText(sourceCell).trim()))
       }
-      while (values.length < start) values.push('')
+      // XLSX skips holes, so only source cells need values even for very large spans.
+      values[start] = cellText(cell).trim()
       const end = cell.rowSpan === 0 ? Infinity : index + cell.rowSpan
-      for (let offset = 0; offset < cell.colSpan; offset++) {
-        occupiedUntil[values.length] = end
-        values.push(offset === 0 ? cellText(cell).trim() : '')
-      }
+      for (; start < next; start++) occupiedUntil[start] = end
     }
     data.push(values)
   }
