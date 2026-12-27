@@ -48,16 +48,10 @@ export function useRedactionSettings() {
     removeCustomRule: (id: string) => updateSettings({ action: 'removeRule', id }),
     removeWhitelistItem: (id: string) => updateSettings({ action: 'removeWhitelistItem', id }),
     setExemptLocalModels: (value: boolean) => updateSettings({ action: 'exemptLocalModels', value }),
-    setExemptProviderIds: (ids: string[]) => {
-      const previous = new Set(settings.exemptProviderIds)
-      const next = new Set(ids)
-      for (const providerId of new Set([...previous, ...next])) {
-        const exempt = next.has(providerId)
-        if (previous.has(providerId) !== exempt) {
-          void updateSettings({ action: 'setProviderExemption', providerId, exempt })
-        }
-      }
-    },
+    setProviderExemption: (providerId: string, exempt: boolean) =>
+      updateSettings({ action: 'setProviderExemption', providerId, exempt }),
+    setModelExemption: (modelId: string, exempt: boolean) =>
+      updateSettings({ action: 'setModelExemption', modelId, exempt }),
     setFailureMode: (value: RedactionFailureMode) => updateSettings({ action: 'failureMode', value }),
     setRetentionDays: (value: RedactionRetentionDays) => updateSettings({ action: 'retentionDays', value }),
     clearLogs: async () => (await ipcApi.request('redaction.clear_logs')).deletedCount

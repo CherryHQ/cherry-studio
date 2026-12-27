@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import { RedactionListQuerySchema } from '@shared/data/api/schemas/redaction'
+import { UniqueModelIdSchema } from '@shared/data/types/model'
 import {
   RedactionAuditRecordSchema,
   RedactionCustomRuleSchema,
@@ -43,7 +44,11 @@ export const redactionRequestSchemas = {
         note: RedactionWhitelistItemSchema.shape.note
       }),
       z.object({ action: z.literal('removeWhitelistItem'), id: z.string().min(1) }),
-      z.object({ action: z.literal('setProviderExemption'), providerId: z.string().min(1), exempt: z.boolean() })
+      z.object({ action: z.literal('setProviderExemption'), providerId: z.string().min(1), exempt: z.boolean() }),
+      // Old preferences can contain a raw model ID. Allow removing it, but only exempt provider-qualified IDs.
+      z
+        .object({ action: z.literal('setModelExemption'), modelId: z.string().min(1), exempt: z.boolean() })
+        .refine(({ modelId, exempt }) => !exempt || UniqueModelIdSchema.safeParse(modelId).success)
     ]),
     output: z.void()
   }),

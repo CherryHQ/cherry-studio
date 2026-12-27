@@ -13,6 +13,8 @@ import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import en from '@renderer/i18n/locales/en-us.json'
 import { getSettingDomId } from '@renderer/pages/settings/settingsSearch/types'
 import { Route as RedactionRoute } from '@renderer/routes/settings/redaction'
+import { createUniqueModelId, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import {
   DEFAULT_REDACTION_SETTINGS,
   type RedactionOverviewStats,
@@ -38,11 +40,6 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 vi.mock('@renderer/hooks/useLocalModel', () => ({
   useLocalModel: () => mockUseLocalModel()
-}))
-vi.mock('@renderer/hooks/useProvider', () => ({
-  useProviders: () => ({
-    providers: Array.from({ length: 15 }, (_, index) => ({ id: 'id-' + index, name: 'Provider ' + index }))
-  })
 }))
 
 const i18n = createInstance()
@@ -372,38 +369,132 @@ describe('RedactionSettings', () => {
     expect(screen.getByRole('button', { name: en['common.add'] })).toBeDisabled()
   })
 
-  it('lets the user exempt a provider beyond the first twelve without losing existing exemptions', async ({
-    onTestFinished
-  }) => {
-    if (!HTMLElement.prototype.scrollIntoView) {
-      HTMLElement.prototype.scrollIntoView = vi.fn()
-      onTestFinished(() => {
-        Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
-      })
-    }
-    const user = userEvent.setup()
-    MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
-      ...DEFAULT_REDACTION_SETTINGS,
-      exemptProviderIds: ['id-0']
-    })
-    render(<Config />, { wrapper: Locale })
-    await user.click(screen.getByRole('combobox', { name: en['settings.redaction.exemptions.providers.title'] }))
-    const search = screen.getByPlaceholderText(en['settings.provider.search'])
-    await user.type(search, 'Provider 14')
-    await user.click(await screen.findByRole('option', { name: 'Provider 14' }))
-    expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('redaction.update_settings', {
-      action: 'setProviderExemption',
-      providerId: 'id-14',
-      exempt: true
+  describe('exemptions', () => {
+    beforeEach(({ onTestFinished }) => {
+      if (!HTMLElement.prototype.scrollIntoView) {
+        HTMLElement.prototype.scrollIntoView = vi.fn()
+        onTestFinished(() => {
+          Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+        })
+      }
     })
 
-    await user.clear(search)
-    await user.click(await screen.findByRole('option', { name: 'Provider 0' }))
-    expect(mockIpcRequest).toHaveBeenCalledTimes(2)
-    expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', {
-      action: 'setProviderExemption',
-      providerId: 'id-0',
-      exempt: false
+    function mockCatalog(models: Model[] = []) {
+      const providers: Provider[] = Array.from({ length: 15 }, (_, index) => ({
+        id: 'id-' + index,
+        name: index === 1 || index === 2 ? 'Custom' : 'Provider ' + index,
+        isEnabled: true,
+        reportsActualCost: false,
+        apiKeys: [],
+        authType: 'api-key',
+        settings: {}
+      }))
+      mockUseQuery.mockImplementation((path) => ({
+        data: path === '/providers' ? providers : path === '/models' ? models : [],
+        isLoading: false,
+        isRefreshing: false,
+        refetch: vi.fn(),
+        mutate: vi.fn()
+      }))
+    }
+
+    it('lets the user exempt a provider beyond the first twelve without losing existing exemptions', async () => {
+      mockCatalog()
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+        ...DEFAULT_REDACTION_SETTINGS,
+        exemptProviderIds: ['id-0']
+      })
+      render(<Config />, { wrapper: Locale })
+      await user.click(screen.getByRole('combobox', { name: en['settings.redaction.exemptions.providers.title'] }))
+      const search = screen.getByPlaceholderText(en['settings.provider.search'])
+      await user.type(search, 'Provider 14')
+      await user.click(await screen.findByRole('option', { name: /Provider 14/ }))
+      expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('redaction.update_settings', {
+        action: 'setProviderExemption',
+        providerId: 'id-14',
+        exempt: true
+      })
+
+      await user.clear(search)
+      await user.click(await screen.findByRole('option', { name: /Provider 0/ }))
+      expect(mockIpcRequest).toHaveBeenCalledTimes(2)
+      expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', {
+        action: 'setProviderExemption',
+        providerId: 'id-0',
+        exempt: false
+      })
+    })
+
+    it('selects and revokes only the provider-qualified model when names are identical', async () => {
+      const user = userEvent.setup()
+      const models: Model[] = ['id-1', 'id-2'].map((providerId) => ({
+        id: createUniqueModelId(providerId, 'shared'),
+        name: 'Same model',
+        providerId,
+        apiModelId: 'shared',
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false
+      }))
+      mockCatalog(models)
+
+      const { rerender } = render(<Config />, { wrapper: Locale })
+      const picker = screen.getByRole('combobox', { name: en['settings.redaction.exemptions.models.title'] })
+      await user.click(picker)
+      expect(await screen.findByRole('option', { name: /id-1::shared/ })).toBeInTheDocument()
+      await user.click(screen.getByRole('option', { name: /id-2::shared/ }))
+      expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('redaction.update_settings', {
+        action: 'setModelExemption',
+        modelId: 'id-2::shared',
+        exempt: true
+      })
+
+      MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
+        ...DEFAULT_REDACTION_SETTINGS,
+        exemptModelIds: ['id-2::shared']
+      })
+      rerender(<Config />)
+      const selected = screen.getByRole('option', { name: /id-2::shared/ })
+      expect(selected).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('option', { name: /id-1::shared/ })).toHaveAttribute('aria-checked', 'false')
+      await user.click(selected)
+      expect(mockIpcRequest).toHaveBeenCalledTimes(2)
+      expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', {
+        action: 'setModelExemption',
+        modelId: 'id-2::shared',
+        exempt: false
+      })
+    })
+
+    it.each([
+      [
+        en['settings.redaction.exemptions.providers.title'],
+        'gone',
+        { action: 'setProviderExemption', providerId: 'gone' }
+      ],
+      [
+        en['settings.redaction.exemptions.models.title'],
+        'gone::old',
+        { action: 'setModelExemption', modelId: 'gone::old' }
+      ]
+    ] as const)('keeps missing entries removable by ID in %s even with an empty catalog', async (title, id, change) => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+        ...DEFAULT_REDACTION_SETTINGS,
+        exemptProviderIds: ['gone'],
+        exemptModelIds: ['gone::old']
+      })
+
+      render(<Config />, { wrapper: Locale })
+      const picker = screen.getByRole('combobox', { name: title })
+      expect(picker).toHaveTextContent(id)
+      await user.click(picker)
+      const option = await screen.findByRole('option', { name: id })
+      expect(option).toHaveAttribute('aria-checked', 'true')
+      await user.click(option)
+      expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('redaction.update_settings', { ...change, exempt: false })
     })
   })
 

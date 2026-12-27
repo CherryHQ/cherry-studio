@@ -7434,6 +7434,8 @@
   "settings.redaction.description": "发送前，Cherry 会在本机替换敏感信息，并在回复中还原。",
   "settings.redaction.exemptions.local_models.desc": "自动跳过 Ollama、LM Studio、本地 GGUF 模型以及回环地址。",
   "settings.redaction.exemptions.local_models.title": "跳过本地模型",
+  "settings.redaction.exemptions.models.desc": "可单独豁免所选模型，同一服务商的其他模型仍按原设置处理。",
+  "settings.redaction.exemptions.models.title": "豁免模型",
   "settings.redaction.exemptions.providers.desc": "即使开启脱敏，选中的服务商也会直接放行。",
   "settings.redaction.exemptions.providers.title": "豁免服务商",
   "settings.redaction.exemptions.title": "豁免范围",

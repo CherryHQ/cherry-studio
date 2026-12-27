@@ -7434,6 +7434,8 @@
   "settings.redaction.description": "在請求離開本機前於本機遮罩敏感資料，並在回覆中自動還原。",
   "settings.redaction.exemptions.local_models.desc": "自動略過 Ollama、LM Studio、本機 GGUF 模型與回環位址。",
   "settings.redaction.exemptions.local_models.title": "略過本機模型",
+  "settings.redaction.exemptions.models.desc": "可單獨豁免所選模型，同一服務商的其他模型仍依原設定處理。",
+  "settings.redaction.exemptions.models.title": "豁免模型",
   "settings.redaction.exemptions.providers.desc": "即使啟用脫敏，所選服務商仍會直接放行。",
   "settings.redaction.exemptions.providers.title": "豁免服務商",
   "settings.redaction.exemptions.title": "豁免範圍",
