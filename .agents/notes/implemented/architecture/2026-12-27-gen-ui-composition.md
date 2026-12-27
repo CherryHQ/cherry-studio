@@ -89,6 +89,8 @@ A widget per use case grows the tool schema and repeats behavior. Free HTML sacr
 
 The common contract is the document and its allowed transitions. Cherry retains its protocol and desktop renderer. OpenUI remains a reference for authoring and evaluation.
 
+The diagram below describes chat and server TSX as implemented. The [live view proposal](../../proposed/architecture/2026-12-27-gen-ui-live-views.md) adds a separate producer for approved plugins. React state and local callbacks would live in a Web Worker. The portable document, chat history and host controls keep their current roles.
+
 ### Input syntax, execution and deployment
 
 Chat keeps structured `render_ui` input by default. Plugin authors can write the same tree in TSX. Both paths share the protocol document and component mapping. No new compiler service, HTTP listener or resident process is required. Model requests use the existing provider. Local interactions in an existing answer work without a model connection.
@@ -132,7 +134,7 @@ For example, row `pr-42` can reference `title-42`, `status-42` and `open-42` in 
 
 **Local interaction.** A filter compares a field selection with a declared data key. Text and numeric sorts preserve the source order of ties and put missing values last. Neither operation rewrites the snapshot. The plugin SDK produces the same data from TSX without serializing callbacks.
 
-**Execution boundary.** Programmable computation remains a research question. The reader has no expression language, network access or script evaluator.
+**Execution boundary.** Running model-supplied programs remains a research question. The reader has no expression language, network access or script evaluator.
 
 ## Compatibility and migration
 

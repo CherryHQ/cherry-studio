@@ -24,7 +24,7 @@ The plugin domain decides which active extension may contribute to a location. T
 | --- | --- |
 | Active publication | One plugin ID and activation generation own a set of registered contributions. Retiring that generation invalidates the entire set. |
 | Slot and contribution | The host defines placement, capacity and allowed shapes. A contribution ID within a publication names one offering at that slot. |
-| Surface | One mount in a window and applicable session or workspace owns its accepted snapshot and bindings. Remounting creates a new instance. |
+| Surface | Subscribers in the same window and scope share a source instance, its accepted snapshot and bindings. Each mount owns its local view state. The last unsubscribe releases the source. |
 | Binding | The host associates one action reference in that instance and revision with a validated business target. The binding expires with either owner or revision. |
 | Page | A declared route identifies a destination. Its open page owns temporary selection and subscriptions. Reopening a route creates a fresh caller. |
 | Accepted work | An Agent turn or clone operation has its own ID. Its owner decides completion and cancellation independently of the initiating page. |
@@ -50,7 +50,7 @@ Follow the [module boundaries](2026-12-02-plugin-module-boundaries.md). Each han
 2. The host derives caller, window, account and applicable scope. Resolve against the active generation, surface, revision and action. Never accept a row index or a copied reference as proof of identity.
 3. A PR target includes the Git host, repository and number. An excerpt additionally fixes commit, file, diff side and line range. Never silently move an excerpt to a newer commit.
 4. Closing a page releases its subscriptions. It cannot submit a draft, cancel an accepted turn or replay a write.
-5. Only built-ins may register in-process React views. A view declaration cannot grant server execution rights. External views cannot supply host callbacks.
+5. Only built-ins may register React views directly in the window's React tree. A view declaration cannot grant server execution rights. External views cannot supply host callbacks.
 
 ## Lifecycle, failure, and recovery
 
@@ -94,6 +94,8 @@ The [official platform](2026-12-18-official-plugin-distribution-and-server.md) r
 ## Decision
 
 The interaction owner determines presentation. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
+
+The [Web Worker proposal](../../proposed/architecture/2026-12-27-plugin-slot-web-worker.md) extends how an approved plugin can update a header or summary after a local gesture. The paths below remain the implemented baseline. The host still owns slot registration, rendering and action checks. Approval for a server or page alone gives no permission to run a Worker.
 
 ```mermaid
 flowchart TD
