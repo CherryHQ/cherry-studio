@@ -32,18 +32,35 @@ function parseJson(value: string): unknown {
 function errorSegments(value: string): string[] {
   if (value.length <= MAX_ERROR_LENGTH) return [value]
   // Drop partial tokens/numbers cut by the window boundary so regexes never parse a digit prefix.
-  const head = /[\w.]/.test(value[MAX_ERROR_LENGTH])
+  const head = /^(?:\w|\.\d)/.test(value.slice(MAX_ERROR_LENGTH, MAX_ERROR_LENGTH + 2))
     ? value.slice(0, MAX_ERROR_LENGTH).replace(/\w+$/, '')
     : value.slice(0, MAX_ERROR_LENGTH)
   const tailStart = value.length - MAX_ERROR_LENGTH
-  const tail = /[\w.]/.test(value[tailStart - 1]) ? value.slice(tailStart).replace(/^\w+/, '') : value.slice(tailStart)
+  const tail = /(?:\w|\d\.)$/.test(value.slice(Math.max(0, tailStart - 2), tailStart))
+    ? value.slice(tailStart).replace(/^\w+/, '')
+    : value.slice(tailStart)
   return [head, tail]
 }
 
-function lowerBudget(errorBody: string, current: number, fallbackMessage: string): number | undefined {
-  const json = errorBody.length <= MAX_ERROR_LENGTH ? parseJson(errorBody) : undefined
-  const error = isPlainObject(json) ? (json.error ?? json) : (json ?? errorBody)
-  const messages = isPlainObject(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
+function lowerBudget(
+  errorBody: string,
+  current: number,
+  fallbackMessage: string,
+  errorData?: unknown
+): number | undefined {
+  const json = errorData ?? (errorBody.length <= MAX_ERROR_LENGTH ? parseJson(errorBody) : undefined)
+  const error = isPlainObject(json) ? (json.error ?? json) : json
+  const isOversizedJson =
+    errorData == null &&
+    errorBody.length > MAX_ERROR_LENGTH &&
+    /^\s*(?:\{|\[\s*\{)/.test(errorBody.slice(0, MAX_ERROR_LENGTH))
+  const messages = isPlainObject(error)
+    ? [error.message, error.param, fallbackMessage]
+    : errorData != null
+      ? [error, fallbackMessage]
+      : isOversizedJson
+        ? [fallbackMessage]
+        : [error ?? errorBody, fallbackMessage]
   let explicitOverflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue
@@ -105,7 +122,7 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
       body.max_tokens === budget
         ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, rawErrorBody.slice(0, MAX_ERROR_LENGTH))
         : undefined
-    const next = providerCeiling ?? lowerBudget(rawErrorBody, wireBudget, error.message)
+    const next = providerCeiling ?? lowerBudget(rawErrorBody, wireBudget, error.message, error.data)
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,

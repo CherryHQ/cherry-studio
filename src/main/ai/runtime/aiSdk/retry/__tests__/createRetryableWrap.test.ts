@@ -700,17 +700,15 @@ describe('createRetryableWrap', () => {
     const envelopePrefixLen = '{"error":{"message":"'.length
     const splitOffset = 16383
 
-    function makeBoundedCeilingModel(requests: number[], messageFor: (maxTokens: number) => string | undefined) {
+    function makeBoundedResponseModel(requests: number[], responseFor: (maxTokens: number) => Response | undefined) {
       const provider = createOpenAICompatible({
         name: 'bounded-ceiling',
         baseURL: 'https://bounded.test/v1',
         fetch: async (_url, init) => {
           const { max_tokens: maxTokens } = JSON.parse(String(init?.body)) as { max_tokens: number }
           requests.push(maxTokens)
-          const errorMessage = messageFor(maxTokens)
-          if (errorMessage) {
-            return Response.json({ error: { message: errorMessage } }, { status: 400 })
-          }
+          const errorResponse = responseFor(maxTokens)
+          if (errorResponse) return errorResponse
           const chunk = {
             id: 'completion',
             created: 0,
@@ -725,6 +723,13 @@ describe('createRetryableWrap', () => {
       return wrapLanguageModel({
         model: provider.chatModel('bounded-model'),
         middleware: providerErrorBoundaryMiddleware
+      })
+    }
+
+    function makeBoundedCeilingModel(requests: number[], messageFor: (maxTokens: number) => string | undefined) {
+      return makeBoundedResponseModel(requests, (maxTokens) => {
+        const errorMessage = messageFor(maxTokens)
+        return errorMessage ? Response.json({ error: { message: errorMessage } }, { status: 400 }) : undefined
       })
     }
 
@@ -788,6 +793,153 @@ describe('createRetryableWrap', () => {
 
       const requests: number[] = []
       const model = makeBoundedCeilingModel(requests, () => errorMessage)
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON response echoes a ceiling in an unrelated tail diagnostic field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(
+          {
+            error: { message: 'Invalid tool schema' },
+            diagnostic: `${'x'.repeat(17000)} max_tokens must be at most 4096`
+          },
+          { status: 400 }
+        )
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400,
+        message: 'Invalid tool schema'
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON response echoes a ceiling in an unrelated head diagnostic field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(
+          {
+            error: { message: 'Invalid tool schema' },
+            diagnostic: 'max_tokens must be at most 4096',
+            padding: 'x'.repeat(17000)
+          },
+          { status: 400 }
+        )
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400,
+        message: 'Invalid tool schema'
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized non-standard JSON response echoes a ceiling in an unrelated field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(
+          {
+            detail: 'Invalid tool schema',
+            diagnostic: `${'x'.repeat(17000)} max_tokens must be at most 4096`
+          },
+          { status: 400, statusText: 'Bad Request' }
+        )
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('uses parsed error.param halving instead of an unrelated ceiling in an oversized JSON diagnostic field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, (maxTokens) =>
+        maxTokens > 4096
+          ? Response.json(
+              {
+                error: { message: 'Param Incorrect', param: 'max_completion_tokens is too large' },
+                diagnostic: `${'x'.repeat(17000)} max_tokens must be at most 1024`
+              },
+              { status: 400 }
+            )
+          : undefined
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('recovers a complete plain-text ceiling followed by a sentence period at offset 16384', async () => {
+      const plainText = `${'a'.repeat(16384 - ceilingPrefix.length - '4096'.length)}${ceilingPrefix}4096. ${'b'.repeat(20 * 1024)}`
+      expect(plainText[16383]).toBe('6')
+      expect(plainText[16384]).toBe('.')
+
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, (maxTokens) =>
+        maxTokens > 4096
+          ? new Response(plainText, {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'text/plain' }
+            })
+          : undefined
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('stops without replaying when a plain-text decimal ceiling splits before .5 at offset 16384', async () => {
+      const decimalText = `${'a'.repeat(16384 - ceilingPrefix.length - '4096'.length)}${ceilingPrefix}4096.5 ${'b'.repeat(20 * 1024)}`
+      expect(decimalText[16383]).toBe('6')
+      expect(decimalText.slice(16384, 16386)).toBe('.5')
+
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(
+        requests,
+        () =>
+          new Response(decimalText, {
+            status: 400,
+            statusText: 'Bad Request',
+            headers: { 'Content-Type': 'text/plain' }
+          })
+      )
       const wrap = createRetryableWrap({
         fallbacks: [],
         retryPolicy: policy(),
