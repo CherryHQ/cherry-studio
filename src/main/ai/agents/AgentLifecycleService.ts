@@ -973,6 +973,7 @@ export class AgentLifecycleService extends BaseService {
           .cancelOwnedBy(agentSessionService.listIdsByWorkspace(workspaceId))
         const workspaceEnvIds = agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId).map((env) => env.id)
         const result = agentSessionService.deleteWorkspaceCascadeWithImpact(workspaceId)
+        application.get('AgentWorkspaceStorageService').icons.revoke(workspaceId)
         await this.finishDeletion(result.deletedIds, result.deliveryResults)
         if (workspaceEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(workspaceEnvIds)
         return { deletedIds: result.deletedIds }

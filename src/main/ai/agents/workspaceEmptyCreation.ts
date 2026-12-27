@@ -14,6 +14,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import { workspaceRegistrationEdits } from '@shared/utils/workspaceRegistrationEdits'
 
 const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('WorkspaceEmptyCreation')
@@ -186,16 +187,11 @@ export async function createEmptyWorkspaceOnDisk(
       await (deps.gitInit ?? runGitInit)(targetDir)
     }
 
-    let workspace = deps.registerWorkspace(targetDir, {
-      name: folderName,
-      icon: input.icon ?? null
-    })
+    const { icon } = input
+    let workspace = deps.registerWorkspace(targetDir, { name: folderName, icon })
 
     // Sync requested metadata when `targetDir` was previously deleted on disk while retaining a DB row.
-    const requestedIcon = input.icon ?? null
-    const patch: UpdateAgentWorkspaceDto = {}
-    if (workspace.name !== folderName) patch.name = folderName
-    if ((workspace.icon ?? null) !== requestedIcon) patch.icon = requestedIcon
+    const patch = workspaceRegistrationEdits(workspace, folderName, icon)
     if (Object.keys(patch).length > 0) {
       workspace = deps.updateWorkspace(workspace.id, patch)
     }

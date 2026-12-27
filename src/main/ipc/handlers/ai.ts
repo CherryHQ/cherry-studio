@@ -39,6 +39,7 @@ import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { exposeAiError } from './exposeAiError'
+import { selectFolder } from './selectFolder'
 
 const logger = loggerService.withContext('ipc/ai')
 
@@ -512,6 +513,29 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       const reason = isAgentSessionForkFailureReason(failure) ? failure : 'operation_failed'
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
     }
+  },
+  'ai.agent.workspace.icon.query': ({ items }, { senderId }) =>
+    application.get('AgentWorkspaceStorageService').icons.query(senderId, items),
+  'ai.agent.workspace.select_folder': (_, { senderId }) =>
+    application
+      .get('AgentWorkspaceStorageService')
+      .icons.selectFolder(senderId, () => selectFolder({ canCreateDirectory: true })),
+  'ai.agent.workspace.icon.can_pin': (target, { senderId }) =>
+    application.get('AgentWorkspaceStorageService').icons.canPin(senderId, target),
+  'ai.agent.workspace.icon.preview': (target, { senderId }) =>
+    application.get('AgentWorkspaceStorageService').icons.preview(senderId, target),
+  'ai.agent.workspace.icon.cancel_preview': async ({ requestId }, { senderId }) => {
+    application.get('AgentWorkspaceStorageService').icons.cancelPreview(senderId, requestId)
+  },
+  'ai.agent.workspace.icon.invalidate': async ({ workspaceId }, { senderId }) => {
+    application.get('AgentWorkspaceStorageService').icons.invalidate(senderId, workspaceId)
+  },
+  'ai.agent.workspace.icon.refresh': ({ workspaceId }, { senderId }) =>
+    application.get('AgentWorkspaceStorageService').icons.refresh(senderId, workspaceId),
+  'ai.agent.workspace.icon.forget': async (target, { senderId }) => {
+    const { icons } = application.get('AgentWorkspaceStorageService')
+    if ('selectionId' in target) icons.forgetFolder(senderId, target.selectionId)
+    else icons.forget(senderId, target.workspaceIds)
   },
   'ai.agent.workspace.register': async ({ path, name, icon }) =>
     application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }),

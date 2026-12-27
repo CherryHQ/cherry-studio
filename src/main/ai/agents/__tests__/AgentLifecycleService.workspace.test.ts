@@ -1,11 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
+import { dialog } from 'electron'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -25,13 +28,18 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { aiHandlers } from '@main/ipc/handlers/ai'
+import { IpcRouter } from '@main/ipc/IpcRouter'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { WORKSPACE_ICON_BATCH_SIZE } from '@shared/utils/workspaceIcon'
 
 import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
 import { AgentLifecycleService, AgentSessionArchiveBusyError } from '../AgentLifecycleService'
 import { sweepAgentOrphans } from '../agentOrphanSweep'
 import * as workspaceArchive from '../agentWorkspaceStorage'
 import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
+import * as iconFiles from '../workspaceIcon/iconFiles'
+import * as access from '../workspaceIcon/workspaceIconAccess'
 
 let agentWorkspaceStorageService: AgentWorkspaceStorageService
 
@@ -112,11 +120,13 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'lifecycle-workspace-'))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
-      key === 'feature.agents.system_workspaces' || key === 'feature.agents.data'
-        ? filename
-          ? path.join(root, filename)
-          : root
-        : getPath(key, filename)
+      key === 'feature.agents.workspace_icon_cache'
+        ? path.join(root, 'Cache', 'WorkspaceIcons', filename ?? '')
+        : key === 'feature.agents.system_workspaces' || key === 'feature.agents.data'
+          ? filename
+            ? path.join(root, filename)
+            : root
+          : getPath(key, filename)
     )
     lifecycle = new AgentLifecycleService()
     MockApplicationUtils.setService('AgentLifecycleService', lifecycle)
@@ -256,6 +266,161 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       { senderId: 'test-window' }
     )
   }
+
+  describe('workspace icon IPC', () => {
+    const ctx = { senderId: 'test-window' }
+    const router = new IpcRouter(aiRequestSchemas, aiHandlers)
+    const read = async (workspaceId: string) =>
+      (await aiHandlers['ai.agent.workspace.icon.query']({ items: [{ workspaceId, includeSource: true }] }, ctx))[0]
+
+    beforeEach(() => {
+      vi.spyOn(access, 'workspaceIconAccess').mockImplementation((sender) =>
+        sender === ctx.senderId ? 'editor' : null
+      )
+      vi.spyOn(access, 'watchWorkspaceIconDocument').mockReturnValue(() => {})
+    })
+
+    async function paint(project: string, background = 'red') {
+      const file = path.join(project, 'build', 'icon.png')
+      await mkdir(path.dirname(file), { recursive: true })
+      const png = await sharp({ create: { width: 40, height: 40, channels: 3, background } })
+        .png()
+        .toBuffer()
+      await writeFile(file, png)
+      return png
+    }
+
+    it('rejects invalid icon batches before forwarding workspace IDs and sender identity', async () => {
+      const query = vi.spyOn(agentWorkspaceStorageService.icons, 'query')
+      const item = { workspaceId: 'example' }
+      const route = 'ai.agent.workspace.icon.query'
+      for (const items of [
+        [],
+        Array(WORKSPACE_ICON_BATCH_SIZE + 1).fill(item),
+        [{ ...item, path: root }],
+        [{ ...item, authorized: true }]
+      ]) {
+        await expect(router.dispatch(route, { items }, ctx)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+      }
+      expect(query).not.toHaveBeenCalled()
+      await router.dispatch(route, { items: [item] }, ctx)
+      expect(query).toHaveBeenCalledExactlyOnceWith(ctx.senderId, [item])
+    })
+
+    it('rejects extra paths, mixed targets and non-bitmap pins', async () => {
+      const selectionId = randomUUID()
+      const target = { selectionId, icon: 'project:build/icon.png' }
+      const requestId = randomUUID()
+      const preview = 'ai.agent.workspace.icon.preview'
+      const pin = 'ai.agent.workspace.icon.can_pin'
+      for (const [route, input] of [
+        [preview, { selectionId }],
+        [preview, { requestId, selectionId, path: root }],
+        [preview, { requestId, selectionId, workspaceId: 'user' }],
+        [pin, { ...target, path: root }],
+        [pin, { ...target, workspaceId: 'user' }],
+        [pin, { workspaceId: 'user', icon: 'project:app.svg' }]
+      ] as const) {
+        await expect(router.dispatch(route, input, ctx)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+      }
+    })
+
+    it('previews and validates only the selected folder without registering or caching it', async () => {
+      const project = path.join(await realpath(root), 'preview')
+      await paint(project)
+      vi.spyOn(dialog, 'showOpenDialog').mockResolvedValueOnce({ canceled: false, filePaths: [project] })
+      const folder = await aiHandlers['ai.agent.workspace.select_folder'](undefined, ctx)
+      expect(folder?.path).toBe(project)
+      const selection = { selectionId: folder!.selectionId! }
+      const pin = { ...selection, icon: 'project:build/icon.png' }
+      expect(await router.dispatch('ai.agent.workspace.icon.can_pin', pin, ctx)).toBe(true)
+      const requestId = randomUUID()
+      const route = 'ai.agent.workspace.icon.preview'
+      expect(await router.dispatch(route, { ...selection, requestId }, ctx)).toMatchObject({
+        status: 'found',
+        source: 'build/icon.png',
+        thumbnail: expect.stringMatching(/^data:image\/webp;base64,/)
+      })
+      expect(dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.path, project)).all()).toHaveLength(
+        0
+      )
+      expect(existsSync(application.getPath('feature.agents.workspace_icon_cache'))).toBe(false)
+      await router.dispatch('ai.agent.workspace.icon.forget', selection, ctx)
+      expect(await router.dispatch(route, { ...selection, requestId }, ctx)).toEqual({ status: 'unavailable' })
+    })
+
+    it('keeps a portable profile inside the project out of icon discovery', async () => {
+      const project = AbsoluteFilePathSchema.parse(path.join(await realpath(root), 'portable'))
+      const profile = path.join(project, 'data')
+      await mkdir(profile, { recursive: true })
+      const getPath = vi.mocked(application.getPath).getMockImplementation()!
+      vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
+        key === 'feature.agents.workspace_icon_cache'
+          ? path.join(profile, 'Cache', 'WorkspaceIcons', filename ?? '')
+          : getPath(key, filename)
+      )
+      const row = await registerWorkspace(project)
+      await aiHandlers['ai.agent.workspace.icon.refresh']({ workspaceId: row.id }, ctx)
+      await vi.waitFor(async () => expect((await read(row.id)).status).toBe('unavailable'))
+      expect(await readdir(profile)).toEqual([])
+    })
+
+    it.each(['reset', 'reselect'])('applies a fresh automatic preview on %s', async (action) => {
+      const project = path.join(await realpath(root), 'switch')
+      await paint(project)
+      const { id: workspaceId } = await registerWorkspace(project)
+      await vi.waitFor(async () => expect((await read(workspaceId)).status).toBe('found'), { timeout: 3000 })
+      const previous = (await read(workspaceId)).thumbnail
+      if (action === 'reset') {
+        agentWorkspaceService.update(workspaceId, { icon: 'lucide:folder' })
+        expect(await registerWorkspace(project)).toMatchObject({ id: workspaceId, icon: 'lucide:folder' })
+      }
+      await aiHandlers['ai.agent.workspace.icon.forget']({ workspaceIds: [workspaceId] }, ctx)
+      await paint(project, 'blue')
+      const preview = await aiHandlers['ai.agent.workspace.icon.preview']({ workspaceId, requestId: randomUUID() }, ctx)
+      expect(preview.status).toBe('found')
+      expect(preview.thumbnail).toBeTruthy()
+      expect(preview.thumbnail).not.toEqual(previous)
+      if (action === 'reset') {
+        expect(agentWorkspaceService.getById(workspaceId).icon).toBe('lucide:folder')
+        agentWorkspaceService.update(workspaceId, { icon: null })
+      } else {
+        const saved = agentWorkspaceService.getById(workspaceId)
+        await aiHandlers['ai.agent.workspace.icon.invalidate']({ workspaceId }, ctx)
+        expect(agentWorkspaceService.getById(workspaceId)).toEqual(saved)
+      }
+      await vi.waitFor(async () => expect((await read(workspaceId)).thumbnail).toBe(preview.thumbnail), {
+        timeout: 3000
+      })
+    })
+
+    it('discovers on demand after creation and evicts only the cached artwork on deletion', async () => {
+      const inspect = vi.spyOn(iconFiles, 'inspectIconRoot')
+      const row = await aiHandlers['ai.agent.workspace.create_empty'](
+        { parentDir: AbsoluteFilePathSchema.parse(await realpath(root)), name: 'Fresh', initGit: false },
+        ctx
+      )
+      expect((await registerWorkspace(row.path)).id).toBe(row.id)
+      expect(inspect).not.toHaveBeenCalled()
+      const cache = application.getPath('feature.agents.workspace_icon_cache')
+      const picture = await paint(row.path)
+      await vi.waitFor(
+        async () =>
+          expect(await read(row.id)).toMatchObject({
+            status: 'found',
+            source: 'build/icon.png',
+            thumbnail: expect.stringMatching(/^data:image\/webp;base64,/)
+          }),
+        { timeout: 3000 }
+      )
+      expect((await readdir(cache)).length).toBeGreaterThan(0)
+      expect(agentWorkspaceService.getById(row.id).icon ?? null).toBeNull()
+
+      await lifecycle.deleteWorkspace(row.id)
+      await vi.waitFor(async () => expect(await readdir(cache)).toEqual([]))
+      expect(await readFile(path.join(row.path, 'build', 'icon.png'))).toEqual(picture)
+    })
+  })
 
   // The option reaches the conversations linked to the task, bound or reported into, nothing else.
   it.each([false, true])('archives related conversations only when asked (deleteConversations: %s)', async (asked) => {
