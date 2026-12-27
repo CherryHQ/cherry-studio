@@ -1,3 +1,4 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
@@ -949,6 +950,137 @@ describe('createRetryableWrap', () => {
         statusCode: 400
       })
       expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON string array echoes a ceiling', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(['Invalid tool schema', `${'x'.repeat(17000)} max_tokens must be at most 4096`], {
+          status: 400,
+          statusText: 'Bad Request'
+        })
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON primitive array echoes a ceiling', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json([400, `${'x'.repeat(17000)} max_tokens must be at most 4096`], {
+          status: 400,
+          statusText: 'Bad Request'
+        })
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('recovers an oversized plain-text ceiling prefixed with a bracketed log tag', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, (maxTokens) =>
+        maxTokens > 4096
+          ? new Response(`[400] max_tokens must be at most 4096 ${'x'.repeat(17000)}`, {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'text/plain' }
+            })
+          : undefined
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('recovers Anthropic 422 error.param halving when SDK strips param while ignoring diagnostic fields', async () => {
+      const makeAnthropicModel = (requests: number[], responseFor: (maxTokens: number) => Response | undefined) => {
+        const provider = createAnthropic({
+          apiKey: 'fixture',
+          baseURL: 'https://anthropic.test/v1',
+          fetch: async (_url, init) => {
+            const { max_tokens: maxTokens } = JSON.parse(String(init?.body)) as { max_tokens: number }
+            requests.push(maxTokens)
+            const errorResponse = responseFor(maxTokens)
+            if (errorResponse) return errorResponse
+            return Response.json({
+              id: 'msg_test',
+              type: 'message',
+              role: 'assistant',
+              model: 'claude-sonnet-4-5',
+              content: [{ type: 'text', text: 'ok' }],
+              stop_reason: 'end_turn',
+              stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 }
+            })
+          }
+        })
+        return wrapLanguageModel({
+          model: provider('claude-sonnet-4-5'),
+          middleware: providerErrorBoundaryMiddleware
+        })
+      }
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const prompt: LanguageModelV3CallOptions['prompt'] = [
+        { role: 'user', content: [{ type: 'text', text: 'Hello' }] }
+      ]
+
+      const paramRequests: number[] = []
+      const paramModel = makeAnthropicModel(paramRequests, (maxTokens) =>
+        maxTokens > 4096
+          ? Response.json(
+              {
+                type: 'error',
+                error: { type: 'invalid_request_error', message: 'Param Incorrect', param: 'max_tokens is too large' }
+              },
+              { status: 422 }
+            )
+          : undefined
+      )
+      await expect(wrap(paramModel).doGenerate({ prompt, maxOutputTokens: 8192 })).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'ok' }]
+      })
+      expect(paramRequests).toEqual([8192, 4096])
+
+      const diagnosticRequests: number[] = []
+      const diagnosticModel = makeAnthropicModel(diagnosticRequests, () =>
+        Response.json(
+          {
+            type: 'error',
+            error: { type: 'invalid_request_error', message: 'Invalid tool schema' },
+            diagnostic: 'max_tokens must be at most 4096'
+          },
+          { status: 422 }
+        )
+      )
+      await expect(wrap(diagnosticModel).doGenerate({ prompt, maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 422
+      })
+      expect(diagnosticRequests).toEqual([8192])
     })
   })
 

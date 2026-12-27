@@ -29,6 +29,19 @@ function parseJson(value: string): unknown {
   }
 }
 
+function isJsonContainer(value: string): boolean {
+  const first = value.trimStart()
+  if (first.startsWith('{')) return first.slice(1).trimStart().startsWith('"')
+  if (!first.startsWith('[')) return false
+  const element = first.slice(1).trimStart()
+  return (
+    element.startsWith('{') ||
+    element.startsWith('[') ||
+    element.startsWith('"') ||
+    /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,/.test(element)
+  )
+}
+
 function errorSegments(value: string): string[] {
   if (value.length <= MAX_ERROR_LENGTH) return [value]
   // Drop partial tokens/numbers cut by the window boundary so regexes never parse a digit prefix.
@@ -48,19 +61,13 @@ function lowerBudget(
   fallbackMessage: string,
   errorData?: unknown
 ): number | undefined {
-  const json = errorData ?? (errorBody.length <= MAX_ERROR_LENGTH ? parseJson(errorBody) : undefined)
+  const json = (errorBody.length <= MAX_ERROR_LENGTH ? parseJson(errorBody) : undefined) ?? errorData
   const error = isPlainObject(json) ? (json.error ?? json) : json
-  const isOversizedJson =
-    errorData == null &&
-    errorBody.length > MAX_ERROR_LENGTH &&
-    /^\s*(?:\{|\[\s*\{)/.test(errorBody.slice(0, MAX_ERROR_LENGTH))
   const messages = isPlainObject(error)
     ? [error.message, error.param, fallbackMessage]
-    : errorData != null
+    : json !== undefined || (errorBody.length > MAX_ERROR_LENGTH && isJsonContainer(errorBody))
       ? [error, fallbackMessage]
-      : isOversizedJson
-        ? [fallbackMessage]
-        : [error ?? errorBody, fallbackMessage]
+      : [errorBody, fallbackMessage]
   let explicitOverflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue
