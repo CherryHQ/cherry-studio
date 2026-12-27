@@ -484,8 +484,8 @@ provider that failed once will fail again on the next cache miss, and re-discove
 per request would pay the fallback cost every time. If CPU fails too, the error names both
 failures, since "CoreML crashed" and "the model is corrupt" need different fixes.
 
-This fallback applies to embedding, OCR and redaction. FunASR and Kokoro are CPU-only and do not consult the
-hardware-acceleration preference.
+This fallback applies to embedding and OCR. Redaction, FunASR and Kokoro always run on the CPU.
+AstrLink Guard uses external INT8 weights that CoreML cannot load.
 
 ### Kokoro Chinese-English speech
 
@@ -563,7 +563,7 @@ come from the catalog. Search uses the same localized text as the row. The task 
 speech recognition and synthesis under audio. Installed bundles sort first. Search includes
 incompatible and vendor-specific chat models that the default view hides. Users can also
 reveal incompatible models in the current category. The header button shows the host and available resources. Advanced details include detected
-hardware, chat backends and the acceleration switch for embedding, OCR and redaction. Expanding them reads
+hardware, chat backends and the acceleration switch for embedding and OCR. Expanding them reads
 runtime installations independently of model downloads. An installation does not imply active inference. Shipping a new task therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
 described below.
