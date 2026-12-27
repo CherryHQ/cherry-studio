@@ -259,14 +259,14 @@ export async function parsePluginMetadata(
  *
  * @param dirPath - Directory to search in
  * @param basePath - Base path for calculating relative source paths
- * @param options - Limit the search depth (default 10) and optionally look for nested repository members
+ * @param options - Limit search depth (default 10), include nested members or allow extra hidden root directories
  * @param currentDepth - Current search depth (used internally)
  * @returns Array of objects with absolute folder path and relative source path
  */
 export async function findAllSkillDirectories(
   dirPath: string,
   basePath: string,
-  options: { maxDepth?: number; includeNested?: boolean } = {},
+  options: { maxDepth?: number; includeNested?: boolean; additionalRootDirs?: ReadonlySet<string> } = {},
   currentDepth = 0
 ): Promise<Array<{ folderPath: string; sourcePath: string }>> {
   const results: Array<{ folderPath: string; sourcePath: string }> = []
@@ -295,7 +295,9 @@ export async function findAllSkillDirectories(
     const isRoot = path.relative(basePath, dirPath) === ''
     for (const entry of entries) {
       if (entry.name === 'node_modules') continue
-      if (entry.name.startsWith('.') && !(isRoot && ALLOWED_HIDDEN_DIRS.has(entry.name))) continue
+      if (entry.name.startsWith('.')) {
+        if (!isRoot || !(ALLOWED_HIDDEN_DIRS.has(entry.name) || options.additionalRootDirs?.has(entry.name))) continue
+      }
       // Support both directories and symlinks pointing to directories
       if (await isDirectoryOrSymlinkToDirectory(entry, dirPath)) {
         const subDirPath = path.join(dirPath, entry.name)

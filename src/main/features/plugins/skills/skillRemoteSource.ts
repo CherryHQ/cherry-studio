@@ -28,6 +28,7 @@ import {
   assertSkillDirectoryWithinLimits,
   createTempDir,
   extractZip,
+  indexSkillsByName,
   listNamedSkillDirectories,
   MAX_SKILL_FILES,
   MAX_SKILL_SIZE,
@@ -263,6 +264,8 @@ async function checkoutRepositoryDescriptors(repository: string, tempDir: string
   return { commit, descriptorDir }
 }
 
+const SKILLS_SH_EXTRA_ROOTS = new Set(['.agent-skills'])
+
 export async function prepareSkillRepository(repository: string) {
   const parts = repository.split('/')
   if (parts.length !== 2 || !parts.every(isGithubRepositoryPart)) throw new Error('Invalid GitHub repository')
@@ -270,15 +273,16 @@ export async function prepareSkillRepository(repository: string) {
   try {
     const { commit, descriptorDir } = await checkoutRepositoryDescriptors(repository, tempDir)
     await assertSkillDirectoryWithinLimits(descriptorDir)
-    const descriptors = await listNamedSkillDirectories(descriptorDir)
-    type Descriptor = (typeof descriptors)[number]
-    const byName = new Map<string, Descriptor | null>()
-    const byPath = new Map<string, Descriptor>()
+    const descriptors = await listNamedSkillDirectories(descriptorDir, SKILLS_SH_EXTRA_ROOTS)
+    const byName = indexSkillsByName(
+      descriptorDir,
+      descriptors.filter(({ name }) => isGithubRepositoryPart(name))
+    )
+    const byPath = new Map<string, (typeof descriptors)[number]>()
     for (const descriptor of descriptors) {
-      const { name, folderPath } = descriptor
-      // A duplicate name is ambiguous only for registries that install by name.
-      if (isGithubRepositoryPart(name)) byName.set(name, byName.has(name) ? null : descriptor)
-      const directory = path.relative(descriptorDir, folderPath).split(path.sep).join('/')
+      const parts = path.relative(descriptorDir, descriptor.folderPath).split(path.sep)
+      if (SKILLS_SH_EXTRA_ROOTS.has(parts[0])) continue
+      const directory = parts.join('/')
       if (isSkillDirectoryPath(directory)) byPath.set(directory, descriptor)
     }
     return {
@@ -315,7 +319,7 @@ async function fetchFromSkillsSh(
   if (!source) throw new Error(`Invalid skills.sh identifier: ${identifier}`)
   logger.info('Installing from skills.sh', { identifier })
   const { commit, descriptorDir } = await checkoutRepositoryDescriptors(source.repository, await openTempDir())
-  const matchedDir = await resolveSkillDirectory(descriptorDir, source.member, null)
+  const matchedDir = await resolveSkillDirectory(descriptorDir, source.member, null, SKILLS_SH_EXTRA_ROOTS)
   return materializeSkillsShSkill(commit, descriptorDir, matchedDir, identifier)
 }
 

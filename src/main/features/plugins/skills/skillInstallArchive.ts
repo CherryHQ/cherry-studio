@@ -97,7 +97,8 @@ async function assertNoSymlinkComponents(repoDir: string, relativePath: string):
 export async function resolveSkillDirectory(
   repoDir: string,
   skillName: string | null,
-  directoryPath: string | null
+  directoryPath: string | null,
+  additionalRootDirs?: ReadonlySet<string>
 ): Promise<string> {
   if (directoryPath) {
     const resolved = path.resolve(repoDir, directoryPath)
@@ -113,11 +114,10 @@ export async function resolveSkillDirectory(
   }
 
   if (skillName) {
-    const matches = (await listNamedSkillDirectories(repoDir)).filter((candidate) => candidate.name === skillName)
-    if (matches.length === 1) {
-      return validateRepositorySkillDirectory(repoDir, matches[0].folderPath)
-    }
-    if (matches.length > 1) {
+    const descriptors = await listNamedSkillDirectories(repoDir, additionalRootDirs)
+    const match = indexSkillsByName(repoDir, descriptors).get(skillName)
+    if (match) return validateRepositorySkillDirectory(repoDir, match.folderPath)
+    if (match === null) {
       throw new Error(`Multiple SKILL.md files declare the specified skill: ${skillName}`)
     }
     throw new Error(`No SKILL.md found for the specified skill: ${skillName}`)
@@ -168,10 +168,28 @@ export async function validateRepositorySkillDirectory(
   return skillRealPath
 }
 
-export async function listNamedSkillDirectories(repoDir: string) {
-  const candidates = await findAllSkillDirectories(repoDir, repoDir, { maxDepth: 8, includeNested: true })
+type SkillDescriptor = { name: string; folderPath: string; description?: string }
 
-  const matches: Array<{ name: string; folderPath: string; description?: string }> = []
+// Name-based installs prefer visible skills. Duplicates within the winning group remain ambiguous.
+export function indexSkillsByName(repoDir: string, descriptors: SkillDescriptor[]) {
+  const visible = new Map<string, SkillDescriptor | null>()
+  const hidden = new Map<string, SkillDescriptor | null>()
+  for (const descriptor of descriptors) {
+    const { name, folderPath } = descriptor
+    const index = path.relative(repoDir, folderPath).startsWith('.') ? hidden : visible
+    index.set(name, index.has(name) ? null : descriptor)
+  }
+  return new Map([...hidden, ...visible])
+}
+
+export async function listNamedSkillDirectories(repoDir: string, additionalRootDirs?: ReadonlySet<string>) {
+  const candidates = await findAllSkillDirectories(repoDir, repoDir, {
+    maxDepth: 8,
+    includeNested: true,
+    additionalRootDirs
+  })
+
+  const matches: SkillDescriptor[] = []
   for (const candidate of candidates) {
     try {
       const metadata = await parseSkillMetadata(
