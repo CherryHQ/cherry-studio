@@ -7360,6 +7360,8 @@
   "settings.redaction.description": "Mask sensitive data locally before requests leave this device and restore it in replies.",
   "settings.redaction.exemptions.local_models.desc": "Automatically skip Ollama, LM Studio, local GGUF models, and loopback endpoints.",
   "settings.redaction.exemptions.local_models.title": "Skip local models",
+  "settings.redaction.exemptions.models.desc": "Skip redaction for specific models without exempting every model from the same provider.",
+  "settings.redaction.exemptions.models.title": "Exempt models",
   "settings.redaction.exemptions.providers.desc": "Selected providers bypass redaction even when enabled.",
   "settings.redaction.exemptions.providers.title": "Exempt providers",
   "settings.redaction.exemptions.title": "Exemptions",

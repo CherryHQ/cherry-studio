@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Combobox,
+  type ComboboxOption,
   ConfirmDialog,
   HelpTooltip,
   SegmentedControl,
@@ -15,6 +16,7 @@ import {
 import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
 import { SettingDivider, SettingGroup, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
+import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import type { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import { toast } from '@renderer/services/toast'
@@ -185,13 +187,88 @@ function DetectionLayers({ controller }: { controller: RedactionController }) {
   )
 }
 
+function ExemptionPicker({
+  title,
+  description,
+  searchPlaceholder,
+  selected,
+  options,
+  onChange
+}: {
+  title: string
+  description: string
+  searchPlaceholder: string
+  selected: string[]
+  options: ComboboxOption[]
+  onChange: (id: string, exempt: boolean) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  if (!options.length && !selected.length) return null
+
+  // Saved exemptions must remain removable even when the provider or model leaves the catalog.
+  const available = new Set(options.map(({ value }) => value))
+  const missing = selected.filter((id) => !available.has(id)).map((id) => ({ value: id, label: id }))
+  const first = options.find(({ value }) => value === selected[0])
+
+  const changeSelection = (ids: string | string[]) => {
+    if (!Array.isArray(ids)) return
+    const previous = new Set(selected)
+    const next = new Set(ids)
+    for (const id of new Set([...previous, ...next])) {
+      const exempt = next.has(id)
+      if (previous.has(id) !== exempt) void onChange(id, exempt)
+    }
+  }
+
+  return (
+    <>
+      <SettingDivider className={settingsFlatDividerClassName} />
+      <SettingRow>
+        <div className="min-w-0 flex-1 basis-56 space-y-0.5">
+          <SettingRowTitle>{title}</SettingRowTitle>
+          <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+        </div>
+        <div className={cn(settingsControlClasses.field, 'ml-auto')}>
+          <Combobox
+            multiple
+            width="100%"
+            size="sm"
+            className="h-8 bg-transparent"
+            popoverAlign="end"
+            popoverClassName="[&_[data-slot=command-list]]:max-h-[min(18rem,32dvh)]"
+            aria-label={title}
+            value={selected}
+            options={[...missing, ...options]}
+            onChange={changeSelection}
+            placeholder={t('common.select')}
+            emptyText={t('common.no_results')}
+            searchPlaceholder={searchPlaceholder}
+            renderValue={() =>
+              selected.length ? (
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  {first?.icon}
+                  <span className="truncate" title={selected[0]}>
+                    {first?.label ?? selected[0]}
+                  </span>
+                  {selected.length > 1 && <Badge className="ml-auto tabular-nums">+{selected.length - 1}</Badge>}
+                </span>
+              ) : (
+                <span className="text-muted-foreground">{t('common.select')}</span>
+              )
+            }
+          />
+        </div>
+      </SettingRow>
+    </>
+  )
+}
+
 function Exemptions({ controller }: { controller: RedactionController }) {
   const { t } = useTranslation()
   const { providers } = useProviders()
+  const { models } = useModels()
   const { settings } = controller
-  const selected = settings.exemptProviderIds
-  const options = providers.map(({ id, name }) => ({ value: id, label: name, icon: <ProviderIcon id={id} /> }))
-  const firstProvider = options.find(({ value }) => value === selected[0])
+  const providerNames = new Map(providers.map(({ id, name }) => [id, name]))
 
   return (
     <Group id="setting-redaction-exemptions" title={t('settings.redaction.exemptions.title')}>
@@ -208,49 +285,32 @@ function Exemptions({ controller }: { controller: RedactionController }) {
           onCheckedChange={(checked) => void controller.setExemptLocalModels(checked)}
         />
       </SettingRow>
-      {options.length > 0 && (
-        <>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <SettingRow>
-            <div className="min-w-0 flex-1 basis-56 space-y-0.5">
-              <SettingRowTitle>{t('settings.redaction.exemptions.providers.title')}</SettingRowTitle>
-              <p className="text-xs leading-5 text-muted-foreground">
-                {t('settings.redaction.exemptions.providers.desc')}
-              </p>
-            </div>
-            <div className={cn(settingsControlClasses.field, 'ml-auto')}>
-              <Combobox
-                multiple
-                width="100%"
-                size="sm"
-                className="h-8 bg-transparent"
-                popoverAlign="end"
-                popoverClassName="[&_[data-slot=command-list]]:max-h-[min(18rem,32dvh)]"
-                aria-label={t('settings.redaction.exemptions.providers.title')}
-                value={selected}
-                options={options}
-                onChange={(ids) => {
-                  if (Array.isArray(ids)) controller.setExemptProviderIds(ids)
-                }}
-                placeholder={t('common.select')}
-                emptyText={t('common.no_results')}
-                searchPlaceholder={t('settings.provider.search')}
-                renderValue={() =>
-                  selected.length ? (
-                    <span className="flex min-w-0 flex-1 items-center gap-2">
-                      {firstProvider?.icon}
-                      <span className="truncate">{firstProvider?.label ?? selected[0]}</span>
-                      {selected.length > 1 && <Badge className="ml-auto tabular-nums">+{selected.length - 1}</Badge>}
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">{t('common.select')}</span>
-                  )
-                }
-              />
-            </div>
-          </SettingRow>
-        </>
-      )}
+      <ExemptionPicker
+        title={t('settings.redaction.exemptions.providers.title')}
+        description={t('settings.redaction.exemptions.providers.desc')}
+        searchPlaceholder={t('settings.provider.search')}
+        selected={settings.exemptProviderIds}
+        options={providers.map(({ id, name }) => ({
+          value: id,
+          label: name,
+          description: id,
+          icon: <ProviderIcon id={id} />
+        }))}
+        onChange={controller.setProviderExemption}
+      />
+      <ExemptionPicker
+        title={t('settings.redaction.exemptions.models.title')}
+        description={t('settings.redaction.exemptions.models.desc')}
+        searchPlaceholder={t('settings.models.manage.search_models_placeholder')}
+        selected={settings.exemptModelIds}
+        options={models.map(({ id, name, providerId }) => ({
+          value: id,
+          label: `${name} · ${providerNames.get(providerId) ?? providerId}`,
+          description: id,
+          icon: <ProviderIcon id={providerId} />
+        }))}
+        onChange={controller.setModelExemption}
+      />
     </Group>
   )
 }

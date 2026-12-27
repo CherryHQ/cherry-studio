@@ -112,6 +112,24 @@ describe('privacyRedactionFeature', () => {
     ).toBe(true)
   })
 
+  it('exempts only the selected model even when two providers share a name and model identifier', () => {
+    vi.spyOn(redactionService, 'getSettings').mockReturnValue({
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      exemptModelIds: ['first::shared']
+    })
+    const applies = (providerId: string, modelId: string) =>
+      privacyRedactionFeature.applies!({
+        provider: { id: providerId, presetProviderId: 'openai', name: 'Custom' },
+        model: { id: modelId },
+        sdkConfig: { providerSettings: {} }
+      } as never)
+
+    expect(applies('first', 'first::shared')).toBe(false)
+    expect(applies('first', 'first::other')).toBe(true)
+    expect(applies('second', 'second::shared')).toBe(true)
+  })
+
   it('masks outbound text while preserving encrypted provider metadata and restores split stream + tool calls', async () => {
     const settings: RedactionSettings = { ...DEFAULT_REDACTION_SETTINGS, enabled: true }
     const middleware = createPrivacyRedactionMiddleware(baseContext, () => settings)
