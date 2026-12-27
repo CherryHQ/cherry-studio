@@ -697,6 +697,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     status === 404 ||
     msg.includes('model_not_found') ||
     /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    (status === undefined && /\bmodel (?:"[^"\r\n]+"|'[^'\r\n]+') is not loaded\b/.test(msg)) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'

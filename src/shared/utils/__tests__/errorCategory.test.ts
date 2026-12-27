@@ -615,6 +615,9 @@ describe('classifyErrorCategory server failures', () => {
   it.each([
     ['Upstream model provider is temporarily unavailable. Please try again in a moment.', 'server'],
     ['The requested model is unavailable.', 'model'],
+    ['The model "example-35b" is not loaded; currently serving "small".', 'model'],
+    ["Model 'small' is not loaded.", 'model'],
+    ['The model selection panel is not loaded.', 'unknown'],
     ['model_not_found: upstream model provider is temporarily unavailable', 'model']
   ])('classifies a provider message without an HTTP status: %s', (text, category) => {
     expect(classifyErrorCategory({ text })).toBe(category)
