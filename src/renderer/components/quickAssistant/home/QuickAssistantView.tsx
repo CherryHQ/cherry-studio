@@ -92,7 +92,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const { t } = useTranslation()
 
   const [route, setRoute] = useState<MiniRoute>('home')
-  const [isFirstMessage, setIsFirstMessage] = useState(true)
+  const [requestClipboard, setRequestClipboard] = useState<string | null>(null)
   const [userInputText, setUserInputText] = useState('')
   const [previewText, setPreviewText] = useState('')
   const [translationClipboard, setTranslationClipboard] = useState('')
@@ -129,10 +129,11 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()
-    if (!isFirstMessage || !clipboardText) return trimmedUserInput
-    if (!trimmedUserInput || clipboardText === trimmedUserInput) return clipboardText
-    return `${clipboardText}\n\n${trimmedUserInput}`
-  }, [clipboardText, isFirstMessage, userInputText])
+    const context = requestClipboard ?? clipboardText
+    if (!context) return trimmedUserInput
+    if (!trimmedUserInput || context === trimmedUserInput) return context
+    return `${context}\n\n${trimmedUserInput}`
+  }, [clipboardText, requestClipboard, userInputText])
 
   const [isPreparing, setIsPreparing] = useState(false)
   const [flowError, setFlowError] = useState<string | null>(null)
@@ -351,7 +352,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   useEffect(() => {
     if (route === 'home') {
-      setIsFirstMessage(true)
+      setRequestClipboard(null)
       setFlowError(null)
       clear()
     }
@@ -380,6 +381,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   const clearClipboard = useCallback(async () => {
     clipboardReadId.current++
+    setRequestClipboard((current) => (current === null ? null : ''))
     setPreviewText('')
     focusInput()
   }, [focusInput])
@@ -418,7 +420,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         )
         return false
       }
-      setIsFirstMessage(false)
+      setRequestClipboard('')
       return true
     },
     [currentModel, isAssistantMode, isTopicReady, sendMessage, temporaryTopicId]
@@ -429,6 +431,8 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       if (isEmpty(requestText)) return
       if (!isTopicReady || !temporaryTopicId) return
 
+      // Pin even an empty clipboard for retries, while keeping the typed question editable.
+      setRequestClipboard((current) => current ?? clipboardText)
       try {
         if (await submitText([prompt, requestText].filter(Boolean).join('\n\n'))) {
           setUserInputText((current) => (current === userInputText ? '' : current))
@@ -440,7 +444,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         logger.error('Error fetching result:', resolvedError)
       }
     },
-    [isTopicReady, requestText, submitText, temporaryTopicId, userInputText]
+    [clipboardText, isTopicReady, requestText, submitText, temporaryTopicId, userInputText]
   )
 
   const handlePause = useCallback(() => {

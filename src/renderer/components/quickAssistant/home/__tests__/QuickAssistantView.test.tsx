@@ -67,8 +67,12 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/hooks/useStreamCommands', () => ({
-  useProjectedStream: () => ({
-    sendMessage: state.sendMessage,
+  useProjectedStream: (_topic: string, onError: (error: Error) => void) => ({
+    sendMessage: async (...args: unknown[]) => {
+      const accepted = await state.sendMessage(...args)
+      if (!accepted) onError(new Error('Missing model'))
+      return accepted
+    },
     stop: state.stopChat
   })
 }))
@@ -431,6 +435,48 @@ describe('QuickAssistantView', () => {
 
     expect(input).toHaveValue('First question')
     expect(chat).not.toHaveTextContent('First question')
+  })
+
+  it('retries the retained question without unrelated clipboard text after reopening', async () => {
+    state.readClipboard = true
+    const readText = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('unrelated text')
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    const subscribeShown = vi.fn((_onShown: () => void) => () => {})
+    const controls = { subscribeShown, hide: vi.fn(), setPinned: vi.fn() }
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView windowControls={controls} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+    const chat = await screen.findByTestId('chat-window')
+    const input = screen.getByTestId('quick-input')
+    fireEvent.change(input, { target: { value: 'First question' } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    expect(input).toHaveValue('First question')
+    expect(chat).not.toHaveTextContent('First question')
+
+    await act(async () => subscribeShown.mock.calls[0][0]())
+    expect(readText).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    expect(state.sendMessage).toHaveBeenNthCalledWith(2, { text: 'First question' }, expect.anything())
+    expect(input).toHaveValue('')
+    act(() => {
+      state.overlayOnFinish?.('provider::model', {
+        attemptId: 2,
+        message: { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: 'Matching answer' }] },
+        isAbort: false,
+        isError: false
+      })
+    })
+    expect(chat).toHaveTextContent(/^First questionMatching answer$/)
   })
 
   it('shows sent inputs only in their own temporary conversation', async () => {
