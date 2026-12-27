@@ -16,17 +16,43 @@
 
 import { hash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import v8 from 'node:v8'
 
 import mime from 'mime'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { read as fsRead } from '@main/utils/file'
+import { read as fsRead, stat as fsStat } from '@main/utils/file'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('ai:fileProcessor')
+const MiB = 1024 * 1024
+const GiB = 1024 * MiB
+// V8 reports ~2096 MiB on 8 GB hosts (2048 MiB + overhead); leave headroom above 2 GiB.
+const SMALL_HEAP_LIMIT_BYTES = 2.5 * GiB
+export const SMALL_HEAP_MAX_INLINE_RAW_BYTES = 20 * MiB
+export const DEFAULT_MAX_INLINE_RAW_BYTES = 50 * MiB
+
+export type MaterializeNativeFileResult =
+  | { kind: 'ok'; part: FileUIPart }
+  | { kind: 'oversized'; size: number; limit: number }
+  | { kind: 'unreadable' }
+
+export interface MaterializeNativeFileOptions {
+  maxRawBytes?: number
+}
+
+/**
+ * Maximum raw file size eligible for base64 inlining in the main process.
+ * Bounds V8 heap pressure before reading bytes from disk (#19706).
+ */
+export function resolveNativeInlineMaxRawBytes(
+  heapSizeLimitBytes: number = v8.getHeapStatistics().heap_size_limit
+): number {
+  return heapSizeLimitBytes <= SMALL_HEAP_LIMIT_BYTES ? SMALL_HEAP_MAX_INLINE_RAW_BYTES : DEFAULT_MAX_INLINE_RAW_BYTES
+}
 // Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
@@ -158,37 +184,59 @@ function sanitizeFilePartMediaType(part: FileUIPart): FileUIPart {
   return { ...part, mediaType: fallback }
 }
 
+type DiskInlineResult =
+  | { kind: 'ok'; url: string; mediaType: string }
+  | { kind: 'oversized'; size: number; limit: number }
+  | { kind: 'unreadable' }
+
 /**
  * Resolve a FileEntryId via FileManager → base64 data URL + its on-disk MIME.
- * Returns `null` on missing entry / unreadable file so the caller can fall
- * through to the `file://` URL branch.
+ * Pre-checks size via `getVersion` so oversized files never enter base64 memory.
  */
-async function fileEntryIdToDataUrl(fileEntryId: string) {
+async function fileEntryIdToDataUrl(fileEntryId: string, maxRawBytes: number): Promise<DiskInlineResult> {
   try {
-    const { content, mime } = await application.get('FileManager').read(fileEntryId, { encoding: 'base64' })
-    return { url: `data:${mime};base64,${content}`, mediaType: mime }
+    const fileManager = application.get('FileManager')
+    const { size } = await fileManager.getVersion(fileEntryId)
+    if (size > maxRawBytes) {
+      logger.warn('Skipping native base64 inline for oversized file entry', {
+        fileEntryId,
+        size,
+        limit: maxRawBytes
+      })
+      return { kind: 'oversized', size, limit: maxRawBytes }
+    }
+    const { content, mime } = await fileManager.read(fileEntryId, { encoding: 'base64' })
+    return { kind: 'ok', url: `data:${mime};base64,${content}`, mediaType: mime }
   } catch (error) {
     logger.warn('Failed to inline file from fileEntryId', {
       fileEntryId,
       error: error instanceof Error ? error.message : error
     })
-    return null
+    return { kind: 'unreadable' }
   }
 }
 
 /**
  * Read a `file://` URL's contents from disk → base64 data URL + its on-disk
- * MIME. Returns `null` on failure so callers can drop the part rather than
- * abort the whole request.
+ * MIME. Pre-checks size via `stat` so oversized files never enter base64 memory.
  */
-async function fileUrlToDataUrl(fileUrl: string) {
+async function fileUrlToDataUrl(fileUrl: string, maxRawBytes: number): Promise<DiskInlineResult> {
   try {
     const absPath = AbsoluteFilePathSchema.parse(fileURLToPath(fileUrl))
+    const { size } = await fsStat(absPath)
+    if (size > maxRawBytes) {
+      logger.warn('Skipping native base64 inline for oversized file:// URL', {
+        fileUrl,
+        size,
+        limit: maxRawBytes
+      })
+      return { kind: 'oversized', size, limit: maxRawBytes }
+    }
     const { data, mime } = await fsRead(absPath, { encoding: 'base64' })
-    return { url: `data:${mime};base64,${data}`, mediaType: mime }
+    return { kind: 'ok', url: `data:${mime};base64,${data}`, mediaType: mime }
   } catch (error) {
     logger.warn('Failed to inline file:// URL', { fileUrl, error: error instanceof Error ? error.message : error })
-    return null
+    return { kind: 'unreadable' }
   }
 }
 
@@ -218,8 +266,50 @@ function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
 
 /**
  * Materialize a native file part into a provider-compatible representation,
- * returning the rewritten part (or `null` if the bytes are unreadable, so the
- * caller can degrade to a note).
+ * returning a structured outcome so callers can distinguish oversized files
+ * (eligible for degradation) from missing/unreadable files.
+ */
+export async function materializeNativeFilePartResult(
+  part: FileUIPart,
+  options?: MaterializeNativeFileOptions
+): Promise<MaterializeNativeFileResult> {
+  const maxRawBytes = options?.maxRawBytes ?? resolveNativeInlineMaxRawBytes()
+  const inner = await materializeInner(part, maxRawBytes)
+  if (inner.kind !== 'ok') return inner
+  const normalized = sanitizeFilePartMediaType(inner.part)
+  // Validate only locally available formats in this contract. Do not fetch
+  // remote URLs or reject other formats merely because this decoder lacks them.
+  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:')) {
+    return { kind: 'ok', part: normalized }
+  }
+  // History images repeat on every native model call; validate each content once.
+  const key = hash('sha256', normalized.url)
+  const known = imageValidations.get(key)
+  if (known !== undefined) {
+    imageValidations.delete(key)
+    imageValidations.set(key, known)
+    if (known === null) return { kind: 'unreadable' }
+    return {
+      kind: 'ok',
+      part: known.url
+        ? { ...normalized, url: known.url, ...(known.mediaType ? { mediaType: known.mediaType } : {}) }
+        : normalized
+    }
+  }
+  const validated = await validateImage(normalized)
+  imageValidations.set(
+    key,
+    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
+  )
+  if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
+  return validated ? { kind: 'ok', part: validated } : { kind: 'unreadable' }
+}
+
+/**
+ * Materialize a native file part into a provider-compatible representation,
+ * returning the rewritten part (or `null` if the bytes are unreadable or
+ * exceed the main-process inline cap, so the caller can degrade to a note or
+ * local path).
  *
  * Today the only strategy is **inline base64 `data:` URL**. The boundary is
  * named for what it will become: when provider File-API upload lands (Gemini
@@ -228,34 +318,12 @@ function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
  * same signature. Add the provider/model strategy input then — callers won't
  * need to change.
  */
-export async function materializeNativeFilePart(part: FileUIPart): Promise<FileUIPart | null> {
-  const materialized = await materializeInner(part)
-  if (materialized === null) return null
-  const normalized = sanitizeFilePartMediaType(materialized)
-  // Validate only locally available formats in this contract. Do not fetch
-  // remote URLs or reject other formats merely because this decoder lacks them.
-  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:'))
-    return normalized
-  // History images repeat on every native model call; validate each content once.
-  const key = hash('sha256', normalized.url)
-  const known = imageValidations.get(key)
-  if (known !== undefined) {
-    imageValidations.delete(key)
-    imageValidations.set(key, known)
-    return (
-      known &&
-      (known.url
-        ? { ...normalized, url: known.url, ...(known.mediaType ? { mediaType: known.mediaType } : {}) }
-        : normalized)
-    )
-  }
-  const validated = await validateImage(normalized)
-  imageValidations.set(
-    key,
-    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
-  )
-  if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
-  return validated
+export async function materializeNativeFilePart(
+  part: FileUIPart,
+  options?: MaterializeNativeFileOptions
+): Promise<FileUIPart | null> {
+  const result = await materializeNativeFilePartResult(part, options)
+  return result.kind === 'ok' ? result.part : null
 }
 
 function resolveCompressedDimensions(
@@ -452,26 +520,27 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
   }
 }
 
-async function materializeInner(part: FileUIPart): Promise<FileUIPart | null> {
+async function materializeInner(part: FileUIPart, maxRawBytes: number): Promise<MaterializeNativeFileResult> {
   const fileEntryId = readCherryMeta(part)?.fileEntryId
   if (fileEntryId) {
-    const inlined = await fileEntryIdToDataUrl(fileEntryId)
-    if (inlined) return { ...part, ...inlined }
+    const inlined = await fileEntryIdToDataUrl(fileEntryId, maxRawBytes)
+    if (inlined.kind === 'ok') return { kind: 'ok', part: { ...part, url: inlined.url, mediaType: inlined.mediaType } }
+    // Never fall through to file:// rescue when the entry is already known to exceed the inline cap.
+    if (inlined.kind === 'oversized') return inlined
     // fileEntry missing / unreadable — try to rescue from a still-valid
     // `file://` snapshot (legacy / migrated rows). If no usable file:// URL
     // is available, drop the part rather than emit `{type:'file', data:''}`.
     const url = part.url
-    if (!url || !url.startsWith('file://')) return null
-    const rescued = await fileUrlToDataUrl(url)
-    return rescued ? { ...part, ...rescued } : null
+    if (!url || !url.startsWith('file://')) return { kind: 'unreadable' }
+    const rescued = await fileUrlToDataUrl(url, maxRawBytes)
+    if (rescued.kind === 'ok') return { kind: 'ok', part: { ...part, url: rescued.url, mediaType: rescued.mediaType } }
+    return rescued
   }
 
   const url = part.url
-  if (!url) return part
-  if (!url.startsWith('file://')) return part
+  if (!url || !url.startsWith('file://')) return { kind: 'ok', part }
 
-  const inlined = await fileUrlToDataUrl(url)
-  if (!inlined) return null
-
-  return { ...part, ...inlined }
+  const inlined = await fileUrlToDataUrl(url, maxRawBytes)
+  if (inlined.kind === 'ok') return { kind: 'ok', part: { ...part, url: inlined.url, mediaType: inlined.mediaType } }
+  return inlined
 }

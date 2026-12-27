@@ -16,7 +16,11 @@ import { acpContent } from '../acp/acpContent'
 import { localContent } from '../localContent'
 import type { AgentRuntimeUserInput } from '../types'
 
-const managedFiles = vi.hoisted(() => ({ read: vi.fn(), getPhysicalPath: vi.fn() }))
+const managedFiles = vi.hoisted(() => ({
+  read: vi.fn(),
+  getVersion: vi.fn(async () => ({ mtime: 1, size: 128 })),
+  getPhysicalPath: vi.fn()
+}))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({ FileManager: managedFiles })
@@ -36,6 +40,8 @@ describe('localContent and acpContent', () => {
   beforeEach(async () => {
     MockApplicationUtils.setService('FileManager', managedFiles)
     managedFiles.read.mockReset()
+    managedFiles.getVersion.mockReset()
+    managedFiles.getVersion.mockResolvedValue({ mtime: 1, size: 128 })
     managedFiles.getPhysicalPath.mockReset()
     cwd = await mkdtemp(path.join(tmpdir(), 'local-content-test-'))
     pngBytes = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#112233' } })
@@ -198,6 +204,36 @@ describe('localContent and acpContent', () => {
           text: `Resize this\n\nAttached files (read them with your tools using these absolute paths):\n- "photo.png": ${imagePath}`
         }
       ])
+    })
+
+    it('falls back immediately to Attached files path for oversized managed images without reading or retrying', async () => {
+      const imagePath = path.join(cwd, 'huge.png')
+      await writeFile(imagePath, pngBytes)
+      managedFiles.getPhysicalPath.mockReturnValue(imagePath)
+      managedFiles.getVersion.mockResolvedValue({ mtime: 1, size: 238 * 1024 * 1024 })
+
+      const result = await localContent(
+        userInput([
+          { type: 'text', text: 'Inspect this' },
+          {
+            type: 'file',
+            mediaType: 'image/png',
+            url: '',
+            filename: 'huge.png',
+            providerMetadata: { cherry: { fileEntryId: 'entry-huge' } }
+          }
+        ]),
+        true
+      )
+
+      expect(result).toEqual([
+        {
+          type: 'text',
+          text: `Inspect this\n\nAttached files (read them with your tools using these absolute paths):\n- "huge.png": ${imagePath}`
+        }
+      ])
+      expect(managedFiles.getVersion).toHaveBeenCalledTimes(1)
+      expect(managedFiles.read).not.toHaveBeenCalled()
     })
 
     it('degrades un-inlinable local images (e.g. corrupt raster image) to Attached files path when images=true', async () => {

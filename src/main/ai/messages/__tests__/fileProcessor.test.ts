@@ -26,18 +26,32 @@ vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
 }))
 
-const { readMock } = vi.hoisted(() => ({
-  readMock: vi.fn<(id: string, options: { encoding: 'base64' }) => Promise<{ content: string; mime: string }>>()
+const { readMock, getVersionMock } = vi.hoisted(() => ({
+  readMock: vi.fn<(id: string, options: { encoding: 'base64' }) => Promise<{ content: string; mime: string }>>(),
+  getVersionMock: vi.fn<(id: string) => Promise<{ mtime: number; size: number }>>(async () => ({
+    mtime: 1,
+    size: 128
+  }))
 }))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  const overrides = { FileManager: { read: readMock } } as Parameters<typeof mockApplicationFactory>[0]
+  const overrides = {
+    FileManager: { read: readMock, getVersion: getVersionMock }
+  } as Parameters<typeof mockApplicationFactory>[0]
   return mockApplicationFactory(overrides)
 })
 
 import { makeWhiteLetterPng } from '../../__tests__/fixtures/transparentPng'
-import { CompressedImageCache, compressImagePayload, materializeNativeFilePart } from '../fileProcessor'
+import {
+  CompressedImageCache,
+  compressImagePayload,
+  DEFAULT_MAX_INLINE_RAW_BYTES,
+  materializeNativeFilePart,
+  materializeNativeFilePartResult,
+  resolveNativeInlineMaxRawBytes,
+  SMALL_HEAP_MAX_INLINE_RAW_BYTES
+} from '../fileProcessor'
 
 const filePart = (p: Partial<FileUIPart>): FileUIPart => ({
   type: 'file',
@@ -167,6 +181,69 @@ describe('materializeNativeFilePart — fileEntryId inline', () => {
       filePart({ url: '', providerMetadata: { cherry: { fileEntryId: 'gone' } } })
     )
     expect(out).toBeNull()
+  })
+
+  it('rejects an oversized managed entry before calling FileManager.read and skips file:// rescue (#19706)', async () => {
+    readMock.mockReset()
+    const oversizedBytes = 238 * 1024 * 1024
+    getVersionMock.mockResolvedValueOnce({ mtime: 1, size: oversizedBytes })
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-fp-oversized-'))
+    const rescuePath = path.join(tmpDir, 'small.pdf')
+    await fs.writeFile(rescuePath, Buffer.from('%PDF-1.4 small'))
+    try {
+      const part = filePart({
+        url: pathToFileURL(rescuePath).href,
+        mediaType: 'application/pdf',
+        filename: 'huge.pdf',
+        providerMetadata: { cherry: { fileEntryId: 'huge-pdf' } }
+      })
+      const result = await materializeNativeFilePartResult(part, { maxRawBytes: SMALL_HEAP_MAX_INLINE_RAW_BYTES })
+
+      expect(result).toEqual({
+        kind: 'oversized',
+        size: oversizedBytes,
+        limit: SMALL_HEAP_MAX_INLINE_RAW_BYTES
+      })
+      expect(readMock).not.toHaveBeenCalled()
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('enforces exact maxRawBytes boundary for file:// URLs without reading oversized bytes', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-fp-cap-'))
+    const exactPath = path.join(tmpDir, 'exact.pdf')
+    const overPath = path.join(tmpDir, 'over.pdf')
+    await fs.writeFile(exactPath, Buffer.alloc(16, 0x41))
+    await fs.writeFile(overPath, Buffer.alloc(17, 0x41))
+    try {
+      const exactResult = await materializeNativeFilePartResult(
+        filePart({ url: pathToFileURL(exactPath).href, mediaType: 'application/pdf' }),
+        { maxRawBytes: 16 }
+      )
+      expect(exactResult.kind).toBe('ok')
+
+      const overResult = await materializeNativeFilePartResult(
+        filePart({ url: pathToFileURL(overPath).href, mediaType: 'application/pdf' }),
+        { maxRawBytes: 16 }
+      )
+      expect(overResult).toEqual({ kind: 'oversized', size: 17, limit: 16 })
+      expect(
+        await materializeNativeFilePart(filePart({ url: pathToFileURL(overPath).href, mediaType: 'application/pdf' }), {
+          maxRawBytes: 16
+        })
+      ).toBeNull()
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('scales the default inline byte cap from V8 heap_size_limit with headroom for 8 GB hosts', () => {
+    const MiB = 1024 * 1024
+    // 8 GB macOS hosts report ~2096 MiB heap_size_limit in V8 (#19706).
+    expect(resolveNativeInlineMaxRawBytes(2096 * MiB)).toBe(SMALL_HEAP_MAX_INLINE_RAW_BYTES)
+    expect(resolveNativeInlineMaxRawBytes(4144 * MiB)).toBe(DEFAULT_MAX_INLINE_RAW_BYTES)
   })
 })
 

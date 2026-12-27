@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
+import { materializeNativeFilePartResult } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
 import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
@@ -145,8 +145,10 @@ const INLINE_RETRY_DELAYS_MS = [150, 300, 600]
 
 export async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
   for (let attempt = 0; ; attempt++) {
-    const materialized = await materializeNativeFilePart(part)
-    const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
+    const result = await materializeNativeFilePartResult(part)
+    // Oversized files will never become inlineable on retry; fall back to local path immediately.
+    if (result.kind === 'oversized') return null
+    const parsed = result.kind === 'ok' && result.part.url ? parseDataUrl(result.part.url) : null
     if (parsed?.isBase64 && parsed.data) {
       return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }
     }

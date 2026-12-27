@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-native-attachment-inline-cap.md
+2026-12-23-native-attachment-inline-cap.md: ca0c1abcdbe1de1d0fc7cc977f9c2666a05f5b19
+2026-12-23-native-attachment-inline-cap.zh.md: 1b3cfc868243ef2e6d52e9d9f9eeda99310f5a2c
