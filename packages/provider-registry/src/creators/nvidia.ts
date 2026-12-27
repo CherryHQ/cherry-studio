@@ -68,6 +68,32 @@ export default defineCreator({
       capabilities: ['embedding'],
       inputModalities: ['text', 'image'],
       outputModalities: ['vector']
+    },
+    {
+      id: 'cosmos-reason2-8b',
+      name: 'Cosmos Reason2 8B',
+      capabilities: ['reasoning', 'image-recognition', 'video-recognition', 'file-input'],
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 256_000,
+      openWeights: true
+    },
+    {
+      id: 'nemotron-3-5-decision-8b',
+      name: 'Nemotron 3.5 Decision 8B',
+      family: 'nemotron',
+      capabilities: [],
+      inputModalities: ['text'],
+      outputModalities: ['text'],
+      contextWindow: 131_072,
+      openWeights: true
+    },
+    {
+      id: 'llama-3-1-nemoguard-8b-topic-control',
+      name: 'Llama 3.1 NemoGuard 8B Topic Control',
+      capabilities: [],
+      inputModalities: ['text'],
+      outputModalities: ['text']
     }
   ],
   // The version segment is optional and open-ended (`nemotron-nano`, `nemotron-3-nano`,

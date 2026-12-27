@@ -9,6 +9,8 @@ import { mergePresetModel, providerRegistryService } from '@data/services/Provid
 import { providerService } from '@data/services/ProviderService'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
+import nvidiaLiveModels from '../../../../../packages/provider-registry/src/__tests__/fixtures/nvidia-live-models.json'
+
 describe('ProviderRegistryService explicit provider context', () => {
   const dbh = setupTestDatabase()
 
@@ -189,5 +191,70 @@ describe('ProviderRegistryService explicit provider context', () => {
         cacheWrite: free
       })
     }
+  })
+
+  it('resolves every live NVIDIA model to a preset and lists exactly the served chat models', () => {
+    const context = {
+      id: 'nvidia',
+      presetProviderId: 'nvidia',
+      defaultChatEndpoint: 'openai-chat-completions'
+    } as const
+    // Shared fixture (packages/provider-registry tests): live list verified
+    // against `GET /v1/models` on 2026-12-28. Decision-endpoint models stay
+    // resolvable via creator entries but are not offered as chat presets.
+    const liveModelIds: readonly string[] = nvidiaLiveModels.liveModelIds
+    const decisionModelIds: readonly string[] = nvidiaLiveModels.decisionModelIds
+    const resolveServed = (apiModelId: string) => {
+      const { presetModel, registryOverride, reasoningProfile } = providerRegistryService.resolveModel(
+        context,
+        apiModelId
+      )
+      if (!presetModel) throw new Error(`${apiModelId} did not match the registry`)
+      return {
+        presetModel,
+        merged: mergePresetModel(
+          presetModel,
+          registryOverride,
+          context.id,
+          reasoningProfile.wire,
+          reasoningProfile.support
+        )
+      }
+    }
+
+    for (const apiModelId of liveModelIds) {
+      expect(resolveServed(apiModelId).presetModel.id).toBeTruthy()
+    }
+
+    const cosmos = resolveServed('nvidia/cosmos-reason2-8b')
+    expect(cosmos.merged).toMatchObject({ name: 'Cosmos Reason2 8B', contextWindow: 256000 })
+    expect(cosmos.merged.capabilities).toContain('reasoning')
+    expect(isVisionModel(cosmos.merged)).toBe(true)
+
+    // The hosted endpoint is free; $0 override pricing must not leak the base
+    // models' paid rates from other providers (#28198 review).
+    for (const apiModelId of [
+      'moonshotai/kimi-k3.1-pro',
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      'z-ai/glm-5.3-flash',
+      'google/gemma-3-12b-it',
+      'qwen/qwen4-35b-a3b'
+    ]) {
+      const { merged } = resolveServed(apiModelId)
+      expect(merged.pricing?.input?.perMillionTokens).toBe(0)
+      expect(merged.pricing?.output?.perMillionTokens).toBe(0)
+    }
+
+    const listed = providerRegistryService.listProviderRegistryModels({
+      providerId: 'nvidia',
+      presetProviderId: 'nvidia'
+    })
+    expect(listed.map((model) => model.apiModelId).sort()).toEqual(
+      liveModelIds.filter((id) => !decisionModelIds.includes(id)).sort()
+    )
+    // Regression for #28198: a live id with an exact catalog entry must keep its preset link.
+    expect(listed.find((model) => model.apiModelId === 'nvidia/cosmos-reason2-8b')?.presetModelId).toBe(
+      'cosmos-reason2-8b'
+    )
   })
 })

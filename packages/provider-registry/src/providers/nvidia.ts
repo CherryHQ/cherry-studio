@@ -3,29 +3,6 @@ import type { ReasoningWireProfile } from '../schemas/reasoningWire'
 import { openaiCompatible } from './types'
 import { EFFORT, modeWire } from './wires'
 
-const toggleSupport: ReasoningSupport = { controls: [{ kind: 'toggle' }] }
-const enabledByDefaultToggleSupport: ReasoningSupport = { controls: [{ kind: 'toggle', default: true }] }
-
-const deepSeekSupport: ReasoningSupport = {
-  controls: [{ kind: 'effort', values: ['none', 'high', 'max'], default: 'high' }],
-  defaultEffort: 'high'
-}
-
-const gptOssSupport: ReasoningSupport = {
-  controls: [{ kind: 'effort', values: ['low', 'medium', 'high'], default: 'medium' }],
-  defaultEffort: 'medium'
-}
-
-const mistralSmall4Support: ReasoningSupport = {
-  controls: [{ kind: 'effort', values: ['none', 'high'], default: 'high' }],
-  defaultEffort: 'high'
-}
-
-const nemotronSuperSupport: ReasoningSupport = {
-  controls: [{ kind: 'effort', values: ['none', 'low', 'high'], default: 'high' }],
-  defaultEffort: 'high'
-}
-
 const nemotronUltraSupport: ReasoningSupport = {
   controls: [{ kind: 'effort', values: ['none', 'medium', 'high'], default: 'high' }],
   defaultEffort: 'high'
@@ -36,28 +13,6 @@ const nemotronOmniSupport: ReasoningSupport = {
   thinkingTokenLimits: { min: 0, max: 32_768, default: 16_384 }
 }
 
-const seedOssSupport: ReasoningSupport = {
-  controls: [
-    { kind: 'toggle', default: true },
-    { kind: 'budget', min: 0, max: 16_384 }
-  ],
-  thinkingTokenLimits: { min: 0, max: 16_384 }
-}
-
-const enableThinkingWire: ReasoningWireProfile = modeWire('chat_template_kwargs.enable_thinking', {
-  off: false,
-  auto: true
-})
-
-const thinkingWire: ReasoningWireProfile = modeWire('chat_template_kwargs.thinking', { off: false, auto: true })
-
-const minimaxM3Wire: ReasoningWireProfile = modeWire('chat_template_kwargs.thinking_mode', {
-  off: 'disabled',
-  auto: 'adaptive'
-})
-
-const effortWire: ReasoningWireProfile = modeWire('reasoning_effort', { effort: EFFORT })
-
 const effortWithOffWire: ReasoningWireProfile = modeWire('reasoning_effort', { off: 'none', effort: EFFORT })
 
 const nemotronOmniWire: ReasoningWireProfile = {
@@ -67,18 +22,14 @@ const nemotronOmniWire: ReasoningWireProfile = {
   }
 }
 
-const seedOssWire: ReasoningWireProfile = {
-  off: { operations: [{ target: 'thinking_budget', value: { source: 'literal', value: 0 } }] },
-  auto: { operations: [{ target: 'thinking_budget', value: { source: 'literal', value: -1 } }] },
-  effort: {
-    operations: [{ target: 'thinking_budget', value: { source: 'budget' } }],
-    budget: { min: 1, clampToMaxTokens: true, missing: { type: 'omit-mode' } }
-  }
-}
-
 const chatContract = (support: ReasoningSupport, wire: ReasoningWireProfile) => ({
   'openai-chat-completions': { support, wire }
 })
+
+// The hosted catalog is free to call; pin $0 pricing per row so the base
+// models' paid rates from other providers do not leak into NVIDIA usage.
+const zeroPrice = { currency: 'USD', perMillionTokens: 0 } as const
+const FREE_PRICING = { input: zeroPrice, output: zeroPrice }
 
 export default openaiCompatible({
   id: 'nvidia',
@@ -86,7 +37,8 @@ export default openaiCompatible({
   availableInEditions: ['global'],
   baseUrl: 'https://integrate.api.nvidia.com',
   // NIM reasoning controls are model-specific. Unknown/new models stay
-  // fail-closed until an exact contract is audited below.
+  // fail-closed until an exact contract is audited on this host; the only
+  // contracts carried below are the two verified against the live catalog.
   reasoningFormat: { type: 'openai-chat', wire: { disabled: true } },
   website: {
     apiKey: 'https://build.nvidia.com/meta/llama-3_1-405b-instruct',
@@ -94,51 +46,100 @@ export default openaiCompatible({
     models: 'https://build.nvidia.com/nim',
     official: 'https://build.nvidia.com/explore/discover'
   },
-  modelsDevProvider: 'nvidia',
-  modelTemplates: [
-    ...['qwen3-5-122b-a10b', 'qwen3-5-397b-a17b'].map((modelId) => ({
-      modelId,
-      reasoningContracts: chatContract(toggleSupport, enableThinkingWire)
-    })),
-    {
-      modelId: 'kimi-k2-6',
-      reasoningContracts: chatContract(toggleSupport, thinkingWire)
-    },
-    {
-      modelId: 'gemma-4-31b-it',
-      reasoningContracts: chatContract(enabledByDefaultToggleSupport, enableThinkingWire)
-    },
-    {
-      modelId: 'minimax-m3',
-      reasoningContracts: chatContract(toggleSupport, minimaxM3Wire)
-    },
-    ...['deepseek-v4-flash', 'deepseek-v4-pro'].map((modelId) => ({
-      modelId,
-      reasoningContracts: chatContract(deepSeekSupport, effortWithOffWire)
-    })),
-    ...['gpt-oss-20b', 'gpt-oss-120b'].map((modelId) => ({
-      modelId,
-      reasoningContracts: chatContract(gptOssSupport, effortWire)
-    })),
-    {
-      modelId: 'mistral-small-4-119b',
-      reasoningContracts: chatContract(mistralSmall4Support, effortWithOffWire)
-    },
-    {
-      modelId: 'nemotron-3-super-120b-a12b',
-      reasoningContracts: chatContract(nemotronSuperSupport, effortWithOffWire)
-    },
+  // Curated against the served list from `GET /v1/models` (33 ids, verified
+  // 2026-12-28), not models.dev: the models.dev `nvidia` listing includes NIMs
+  // this endpoint does not serve and misses endpoint-only models, and the
+  // daily regeneration would keep re-adding retired rows. Every served chat
+  // model is listed with its exact API id so this file can be checked
+  // directly against the live list; retired rows are removed, not disabled.
+  // The two decision models (`nvidia/nemotron-3.5-decision-8b`,
+  // `perplexity-ai/pplx-decider-v1.3`) are deliberately not offered here:
+  // they serve only `/v1/decisions` + `/v1/systemone`, which this app does
+  // not implement. Their creator entries stay so sync resolution still
+  // matches them to a preset.
+  overrides: [
     {
       modelId: 'nemotron-3-ultra-550b-a55b',
+      apiModelId: 'nvidia/nemotron-3-ultra-550b-a55b',
+      pricing: FREE_PRICING,
       reasoningContracts: chatContract(nemotronUltraSupport, effortWithOffWire)
     },
     {
       modelId: 'nemotron-3-nano-omni-30b-a3b',
+      apiModelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+      pricing: FREE_PRICING,
       reasoningContracts: chatContract(nemotronOmniSupport, nemotronOmniWire)
     },
+    { modelId: 'minimax-m3-1-flash', apiModelId: 'minimaxai/minimax-m3.1-flash', pricing: FREE_PRICING },
+    { modelId: 'kimi-k3-1-pro', apiModelId: 'moonshotai/kimi-k3.1-pro', pricing: FREE_PRICING },
+    { modelId: 'gemma-3-12b-it', apiModelId: 'google/gemma-3-12b-it', pricing: FREE_PRICING },
+    { modelId: 'gemma-3-4b-it', apiModelId: 'google/gemma-3-4b-it', pricing: FREE_PRICING },
+    { modelId: 'qwen4-35b-a3b', apiModelId: 'qwen/qwen4-35b-a3b', pricing: FREE_PRICING },
+    { modelId: 'glm-5-3-flash', apiModelId: 'z-ai/glm-5.3-flash', pricing: FREE_PRICING },
+    { modelId: 'laguna-xs-2-1', apiModelId: 'poolside/laguna-xs-2.1', pricing: FREE_PRICING },
+    { modelId: 'step-5-preview', apiModelId: 'stepfun-ai/step-5-preview', pricing: FREE_PRICING },
+    { modelId: 'inkling-2-mini', apiModelId: 'thinkingmachines/inkling-2-mini', pricing: FREE_PRICING },
+    { modelId: 'inkling-2-small', apiModelId: 'thinkingmachines/inkling-2-small', pricing: FREE_PRICING },
+    { modelId: 'nemotron-3-5-bolt-e4b', apiModelId: 'nvidia/nemotron-3.5-bolt-e4b', pricing: FREE_PRICING },
     {
-      modelId: 'seed-oss-36b-instruct',
-      reasoningContracts: chatContract(seedOssSupport, seedOssWire)
+      modelId: 'nemotron-3-5-lightning-30b-a3b',
+      apiModelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+      pricing: FREE_PRICING
+    },
+    {
+      modelId: 'nemotron-3-5-super-vl-120b-a12b',
+      apiModelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      pricing: FREE_PRICING
+    },
+    { modelId: 'cosmos-reason2-8b', apiModelId: 'nvidia/cosmos-reason2-8b', pricing: FREE_PRICING },
+    { modelId: 'embed-qa-4', apiModelId: 'nvidia/embed-qa-4', pricing: FREE_PRICING },
+    { modelId: 'nv-embedqa-mistral-7b-v2', apiModelId: 'nvidia/nv-embedqa-mistral-7b-v2', pricing: FREE_PRICING },
+    { modelId: 'llama-3-2-nv-embedqa-1b-v1', apiModelId: 'nvidia/llama-3.2-nv-embedqa-1b-v1', pricing: FREE_PRICING },
+    { modelId: 'nemotron-3-5-embed-1b', apiModelId: 'nvidia/nemotron-3.5-embed-1b', pricing: FREE_PRICING },
+    { modelId: 'nemotron-3-5-embed-8b', apiModelId: 'nvidia/nemotron-3.5-embed-8b', pricing: FREE_PRICING },
+    {
+      modelId: 'llama-3-2-nemoretriever-1b-vlm-embed-v1',
+      apiModelId: 'nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1',
+      pricing: FREE_PRICING
+    },
+    { modelId: 'nvclip', apiModelId: 'nvidia/nvclip', pricing: FREE_PRICING },
+    { modelId: 'arctic-embed-l', apiModelId: 'snowflake/arctic-embed-l', pricing: FREE_PRICING },
+    { modelId: 'ising-calibration-1-5-31b', apiModelId: 'nvidia/ising-calibration-1.5-31b', pricing: FREE_PRICING },
+    {
+      modelId: 'llama-3-1-nemotron-safety-guard-8b-v3',
+      apiModelId: 'nvidia/llama-3.1-nemotron-safety-guard-8b-v3',
+      pricing: FREE_PRICING
+    },
+    {
+      modelId: 'riva-translate-4b-instruct-v2',
+      apiModelId: 'nvidia/riva-translate-4b-instruct-v2',
+      pricing: FREE_PRICING
+    },
+    // Served under a renamed id; resolves to the existing base model.
+    { modelId: 'synthetic-video-detector', apiModelId: 'nvidia/ai-synthetic-video-detector', pricing: FREE_PRICING },
+    {
+      modelId: 'llama-3-1-nemoguard-8b-topic-control',
+      apiModelId: 'nvidia/llama-3.1-nemoguard-8b-topic-control',
+      pricing: FREE_PRICING
+    },
+    // The models below are not in models.json, so each row carries its own metadata.
+    {
+      modelId: 'starcoder2-15b',
+      apiModelId: 'bigcode/starcoder2-15b',
+      name: 'StarCoder2 15B',
+      ownedBy: 'bigcode',
+      pricing: FREE_PRICING,
+      inputModalities: ['text'],
+      outputModalities: ['text']
+    },
+    {
+      modelId: 'gliner2-pii',
+      apiModelId: 'fastino/gliner2-pii',
+      name: 'GLiNER2 PII',
+      ownedBy: 'fastino',
+      pricing: FREE_PRICING,
+      inputModalities: ['text'],
+      outputModalities: ['text']
     }
   ]
 })

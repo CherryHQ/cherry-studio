@@ -29373,8 +29373,8 @@
       "providerId": "moonshot-global"
     },
     {
-      "apiModelId": "nvidia/active-speaker-detection",
-      "modelId": "active-speaker-detection",
+      "apiModelId": "snowflake/arctic-embed-l",
+      "modelId": "arctic-embed-l",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29388,8 +29388,8 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "nvidia/bevformer",
-      "modelId": "bevformer",
+      "apiModelId": "nvidia/cosmos-reason2-8b",
+      "modelId": "cosmos-reason2-8b",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29403,8 +29403,8 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "deepseek-ai/deepseek-v4.1-flash",
-      "modelId": "deepseek-v4-1-flash",
+      "apiModelId": "nvidia/embed-qa-4",
+      "modelId": "embed-qa-4",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29418,90 +29418,8 @@
       "providerId": "nvidia"
     },
     {
-      "modelId": "deepseek-v4-flash",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "high",
-                "kind": "effort",
-                "values": ["none", "high", "max"]
-              }
-            ],
-            "defaultEffort": "high"
-          },
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "literal",
-                    "value": "none"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "modelId": "deepseek-v4-pro",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "high",
-                "kind": "effort",
-                "values": ["none", "high", "max"]
-              }
-            ],
-            "defaultEffort": "high"
-          },
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "literal",
-                    "value": "none"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "apiModelId": "google/diffusiongemma-26b-a4b-it",
-      "modelId": "diffusiongemma-26b-a4b-it",
+      "apiModelId": "google/gemma-3-12b-it",
+      "modelId": "gemma-3-12b-it",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29515,8 +29433,8 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "black-forest-labs/flux.1-dev",
-      "modelId": "flux-1-dev",
+      "apiModelId": "google/gemma-3-4b-it",
+      "modelId": "gemma-3-4b-it",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29530,8 +29448,12 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "black-forest-labs/flux_1-kontext-dev",
-      "modelId": "flux-1-kontext-dev",
+      "apiModelId": "fastino/gliner2-pii",
+      "inputModalities": ["text"],
+      "modelId": "gliner2-pii",
+      "name": "GLiNER2 PII",
+      "outputModalities": ["text"],
+      "ownedBy": "fastino",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29543,76 +29465,6 @@
         }
       },
       "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "black-forest-labs/flux_1-schnell",
-      "modelId": "flux-1-schnell",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "black-forest-labs/flux_2-klein-4b",
-      "modelId": "flux-2-klein-4b",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "modelId": "gemma-4-31b-it",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": true,
-                "kind": "toggle"
-              }
-            ]
-          },
-          "wire": {
-            "auto": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.enable_thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": true
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.enable_thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": false
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
     },
     {
       "apiModelId": "z-ai/glm-5.3-flash",
@@ -29628,66 +29480,6 @@
         }
       },
       "providerId": "nvidia"
-    },
-    {
-      "modelId": "gpt-oss-120b",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "medium",
-                "kind": "effort",
-                "values": ["low", "medium", "high"]
-              }
-            ],
-            "defaultEffort": "medium"
-          },
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "modelId": "gpt-oss-20b",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "medium",
-                "kind": "effort",
-                "values": ["low", "medium", "high"]
-              }
-            ],
-            "defaultEffort": "medium"
-          },
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
     },
     {
       "apiModelId": "thinkingmachines/inkling-2-mini",
@@ -29735,45 +29527,6 @@
       "providerId": "nvidia"
     },
     {
-      "modelId": "kimi-k2-6",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "kind": "toggle"
-              }
-            ]
-          },
-          "wire": {
-            "auto": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": true
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": false
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "moonshotai/kimi-k3.1-pro",
       "modelId": "kimi-k3-1-pro",
       "pricing": {
@@ -29804,6 +29557,21 @@
       "providerId": "nvidia"
     },
     {
+      "apiModelId": "nvidia/llama-3.1-nemoguard-8b-topic-control",
+      "modelId": "llama-3-1-nemoguard-8b-topic-control",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "nvidia"
+    },
+    {
       "apiModelId": "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
       "modelId": "llama-3-1-nemotron-safety-guard-8b-v3",
       "pricing": {
@@ -29819,8 +29587,8 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "nvidia/magpie-tts-zeroshot",
-      "modelId": "magpie-tts-zeroshot",
+      "apiModelId": "nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1",
+      "modelId": "llama-3-2-nemoretriever-1b-vlm-embed-v1",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29834,43 +29602,19 @@
       "providerId": "nvidia"
     },
     {
-      "modelId": "minimax-m3",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "kind": "toggle"
-              }
-            ]
-          },
-          "wire": {
-            "auto": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.thinking_mode",
-                  "value": {
-                    "source": "literal",
-                    "value": "adaptive"
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.thinking_mode",
-                  "value": {
-                    "source": "literal",
-                    "value": "disabled"
-                  }
-                }
-              ]
-            }
-          }
+      "apiModelId": "nvidia/llama-3.2-nv-embedqa-1b-v1",
+      "modelId": "llama-3-2-nv-embedqa-1b-v1",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
-      }
+      },
+      "providerId": "nvidia"
     },
     {
       "apiModelId": "minimaxai/minimax-m3.1-flash",
@@ -29888,62 +29632,6 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "mistralai/mistral-large-4-1t-a52b",
-      "modelId": "mistral-large-4-1t-a52b",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "modelId": "mistral-small-4-119b",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "high",
-                "kind": "effort",
-                "values": ["none", "high"]
-              }
-            ],
-            "defaultEffort": "high"
-          },
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "literal",
-                    "value": "none"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "nvidia/nemotron-3.5-bolt-e4b",
       "modelId": "nemotron-3-5-bolt-e4b",
       "pricing": {
@@ -29959,8 +29647,23 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "nvidia/nemotron-3.5-content-safety",
-      "modelId": "nemotron-3-5-content-safety",
+      "apiModelId": "nvidia/nemotron-3.5-embed-1b",
+      "modelId": "nemotron-3-5-embed-1b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "nvidia"
+    },
+    {
+      "apiModelId": "nvidia/nemotron-3.5-embed-8b",
+      "modelId": "nemotron-3-5-embed-8b",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -30057,47 +29760,6 @@
       }
     },
     {
-      "modelId": "nemotron-3-super-120b-a12b",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "high",
-                "kind": "effort",
-                "values": ["none", "low", "high"]
-              }
-            ],
-            "defaultEffort": "high"
-          },
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "reasoning_effort",
-                  "value": {
-                    "source": "literal",
-                    "value": "none"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "nvidia/nemotron-3-ultra-550b-a55b",
       "modelId": "nemotron-3-ultra-550b-a55b",
       "pricing": {
@@ -30150,8 +29812,8 @@
       }
     },
     {
-      "apiModelId": "google/google-paligemma",
-      "modelId": "paligemma",
+      "apiModelId": "nvidia/nv-embedqa-mistral-7b-v2",
+      "modelId": "nv-embedqa-mistral-7b-v2",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -30165,8 +29827,8 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "qwen/qwen-image",
-      "modelId": "qwen-image",
+      "apiModelId": "nvidia/nvclip",
+      "modelId": "nvclip",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -30180,8 +29842,8 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "qwen/qwen-image-edit",
-      "modelId": "qwen-image-edit",
+      "apiModelId": "qwen/qwen4-35b-a3b",
+      "modelId": "qwen4-35b-a3b",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -30193,84 +29855,6 @@
         }
       },
       "providerId": "nvidia"
-    },
-    {
-      "modelId": "qwen3-5-122b-a10b",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "kind": "toggle"
-              }
-            ]
-          },
-          "wire": {
-            "auto": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.enable_thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": true
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.enable_thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": false
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "modelId": "qwen3-5-397b-a17b",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "kind": "toggle"
-              }
-            ]
-          },
-          "wire": {
-            "auto": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.enable_thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": true
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "chat_template_kwargs.enable_thinking",
-                  "value": {
-                    "source": "literal",
-                    "value": false
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
     },
     {
       "apiModelId": "nvidia/riva-translate-4b-instruct-v2",
@@ -30288,74 +29872,12 @@
       "providerId": "nvidia"
     },
     {
-      "modelId": "seed-oss-36b-instruct",
-      "providerId": "nvidia",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": true,
-                "kind": "toggle"
-              },
-              {
-                "kind": "budget",
-                "max": 16384,
-                "min": 0
-              }
-            ],
-            "thinkingTokenLimits": {
-              "max": 16384,
-              "min": 0
-            }
-          },
-          "wire": {
-            "auto": {
-              "operations": [
-                {
-                  "target": "thinking_budget",
-                  "value": {
-                    "source": "literal",
-                    "value": -1
-                  }
-                }
-              ]
-            },
-            "effort": {
-              "budget": {
-                "clampToMaxTokens": true,
-                "min": 1,
-                "missing": {
-                  "type": "omit-mode"
-                }
-              },
-              "operations": [
-                {
-                  "target": "thinking_budget",
-                  "value": {
-                    "source": "budget"
-                  }
-                }
-              ]
-            },
-            "off": {
-              "operations": [
-                {
-                  "target": "thinking_budget",
-                  "value": {
-                    "source": "literal",
-                    "value": 0
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "apiModelId": "nvidia/sparsedrive",
-      "modelId": "sparsedrive",
+      "apiModelId": "bigcode/starcoder2-15b",
+      "inputModalities": ["text"],
+      "modelId": "starcoder2-15b",
+      "name": "StarCoder2 15B",
+      "outputModalities": ["text"],
+      "ownedBy": "bigcode",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -30384,53 +29906,8 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "nvidia/streampetr",
-      "modelId": "streampetr",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "nvidia/studiovoice",
-      "modelId": "studiovoice",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "nvidia/synthetic-video-detector",
+      "apiModelId": "nvidia/ai-synthetic-video-detector",
       "modelId": "synthetic-video-detector",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "openai/whisper-large-v3",
-      "modelId": "whisper-large-v3",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -62297,5 +61774,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "f1ac9a78f5cd906f"
 }

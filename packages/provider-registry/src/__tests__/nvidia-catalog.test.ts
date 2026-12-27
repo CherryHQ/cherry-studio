@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { bundledCatalog } from '../bundled-catalog'
 import { createRegistry } from '../registry'
+import nvidiaLiveModels from './fixtures/nvidia-live-models.json'
 
 describe('NVIDIA embedding catalog', () => {
   const registry = createRegistry(bundledCatalog)
@@ -22,6 +23,43 @@ describe('NVIDIA embedding catalog', () => {
       capabilities: ['embedding'],
       inputModalities,
       outputModalities: ['vector']
+    })
+  })
+})
+
+// Single source for the live list, shared with the main-process resolver
+// test. When NVIDIA rotates its catalog, update the fixture together with
+// `src/providers/nvidia.ts` (#28198).
+const NVIDIA_LIVE_MODEL_IDS: readonly string[] = nvidiaLiveModels.liveModelIds
+const NVIDIA_DECISION_MODEL_IDS: readonly string[] = nvidiaLiveModels.decisionModelIds
+
+describe('NVIDIA served catalog correspondence', () => {
+  const registry = createRegistry(bundledCatalog)
+
+  it('offers exactly the live chat models (decision-endpoint models excluded)', () => {
+    const offered = registry
+      .getOverridesForProvider('nvidia')
+      .map((override) => override.apiModelId ?? override.modelId)
+      .sort()
+    expect(offered).toEqual(NVIDIA_LIVE_MODEL_IDS.filter((id) => !NVIDIA_DECISION_MODEL_IDS.includes(id)).sort())
+  })
+
+  it.each(NVIDIA_LIVE_MODEL_IDS)('resolves live id %s to a preset', (apiId) => {
+    const model = registry.findModel(apiId)
+    const override = registry.findOverride('nvidia', apiId)
+    // A standalone override (no base model) synthesizes its preset at runtime;
+    // a renamed-id override instead points its modelId at the existing base model.
+    expect(model?.id ?? override?.modelId).toBeTruthy()
+    if (!model && !registry.findModel(override?.modelId ?? '')) expect(override?.name).toBeTruthy()
+  })
+
+  it('resolves Cosmos Reason2 8B to its NVIDIA preset', () => {
+    expect(registry.findModel('nvidia/cosmos-reason2-8b')).toMatchObject({
+      id: 'cosmos-reason2-8b',
+      ownedBy: 'nvidia',
+      capabilities: ['reasoning', 'image-recognition', 'video-recognition', 'file-input'],
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text']
     })
   })
 })
