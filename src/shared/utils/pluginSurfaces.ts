@@ -92,4 +92,6 @@ export const pageRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('launchpad'), route: id, locale: surfaceScope.shape.locale })
 ])
 export type PageRoute = z.infer<typeof pageRoute>
+/** UTF-16 code units, including any source attribution shown for approval. */
+export const pageActionPreviewLimit = 8192
 export const pluginPagePartition = 'plugin-page:'

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
@@ -23,19 +23,19 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
   const { theme } = useTheme()
   const [view, setView] = useState<View | null>()
   const tabId = useCurrentTabId()
-  const attached = useRef<string | null>(null)
+  const latestToken = useRef<string | null>(null)
   const [action, setAction] = useState<EventPayload<'plugin.page.pending'>['action']>(null)
   const [result, setResult] = useState<'success' | 'error' | null>(null)
   const [attempt, retry] = useState(0)
   // The opening theme is a hint. Keep the current selection and form on host theme changes.
   const [input] = useState(() => ({ pluginId, generation, route, dark: theme === ThemeMode.dark }))
-  useEffect(() => {
+  useLayoutEffect(() => {
     let live = true
     let id: string | undefined
     const close = (id: string) => void ipcApi.request('plugin.page.close', { id }).catch(() => {})
     const off = ipcApi.on('plugin.page.closed', (event) => {
       if (event.id === id) {
-        attached.current = null
+        latestToken.current = null
         setAction(null)
         id = undefined
         setView(null)
@@ -43,10 +43,12 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     })
     const offAction = ipcApi.on('plugin.page.pending', (event) => {
       if (event.id !== id) return
+      latestToken.current = event.action?.token ?? null
       setAction(event.action)
       setResult(null)
     })
     setView(undefined)
+    setAction(null)
     setResult(null)
     void ipcApi.request('plugin.page.open', input).then(
       (result) => {
@@ -55,7 +57,6 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
           return
         }
         id = result.id
-        attached.current = id
         setView(result)
       },
       () => {
@@ -64,7 +65,7 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     )
     return () => {
       live = false
-      attached.current = null
+      latestToken.current = null
       offAction()
       off()
       if (id) close(id)
@@ -88,25 +89,30 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
       </div>
     )
   const decide = async (accept: boolean) => {
-    if (!action || !view) return
+    if (!action || latestToken.current !== action.token) return
     const { id } = view
     setAction(null)
     try {
       const approve = accept && navigator.onLine
+      const session = action.kind === 'quote' && route.kind !== 'launchpad' ? route.scope.sessionId : undefined
+      const topic = session && buildAgentSessionTopicId(session)
+      const destination = topic && composerReplyDraftService.getDestination(tabId, topic)
       const response = await ipcApi.request('plugin.page.decide', { id, token: action.token, accept: approve })
-      if (accept && !approve) throw new Error('Offline')
-      if (!accept || attached.current !== id) return
+      if (!accept || latestToken.current !== action.token) return
+      if (!approve) throw new Error('Offline')
       if (response.kind === 'quote') {
-        const destination =
-          route.kind !== 'launchpad' &&
-          route.scope.sessionId === response.sessionId &&
-          composerReplyDraftService.getDestination(tabId, buildAgentSessionTopicId(response.sessionId))
-        if (!destination || !destination({ selectedText: response.selectedText, text: '' }))
+        if (
+          !navigator.onLine ||
+          response.sessionId !== session ||
+          !destination ||
+          composerReplyDraftService.getDestination(tabId, topic) !== destination ||
+          !destination({ selectedText: response.selectedText, text: '' })
+        )
           throw new Error('Inactive composer')
       }
       setResult('success')
     } catch {
-      if (attached.current === id) setResult('error')
+      if (latestToken.current === action.token) setResult('error')
     }
   }
   return (

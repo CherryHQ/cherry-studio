@@ -4,8 +4,10 @@ import { session, webContents } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import type { SurfacePageAction, SurfaceProvider } from '@cherrystudio/plugin-sdk/server'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import type { PageRoute } from '@shared/utils/pluginSurfaces'
 
 import { PluginPageService } from '../PluginPageService'
 import { PluginRegistryService } from '../PluginRegistryService'
@@ -20,7 +22,7 @@ const input = {
   route: { kind: 'launchpad' as const, route: 'list', locale: 'en-us' }
 }
 const caller = { senderId: 'one' }
-const open = () => pluginHandlers['plugin.page.open'](input, caller)
+const open = (route: PageRoute = input.route) => pluginHandlers['plugin.page.open']({ ...input, route }, caller)
 
 beforeEach(async () => {
   BaseService.resetInstances()
@@ -31,10 +33,12 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function fixture() {
+async function fixture(route?: PageRoute) {
   const run = vi.fn(async (_signal: AbortSignal) => {})
-  const preparePageAction = vi.fn(async () => ({ kind: 'command' as const, preview: 'Create example', run }))
-  const identity = vi.fn(async () => 'a')
+  const preparePageAction = vi.fn(
+    async (): Promise<SurfacePageAction> => ({ kind: 'command', preview: 'Create example', run })
+  )
+  const identity = vi.fn<SurfaceProvider['identity']>(async () => 'a')
   const primary = owner()
   const secondary = owner()
   const release = new Emitter<{ id: string }>()
@@ -44,7 +48,10 @@ async function fixture() {
   const readPage = vi.fn(async () => ({ count: 42 }))
   const publication = new SurfacePublication(
     {
-      declaration: { routes: [{ id: 'list', label: 'List', launchpad: true }] },
+      declaration: {
+        header: { id: 'review', label: 'Review', route: 'list' },
+        routes: [{ id: 'list', label: 'List', launchpad: true }]
+      },
       identity,
       preparePageAction,
       read: async () => ({ actions: [] }),
@@ -74,7 +81,7 @@ async function fixture() {
   })
   vi.mocked(webContents.getAllWebContents).mockReturnValue([primary, secondary] as never)
   await service._doInit()
-  const page = await open()
+  const page = await open(route)
   const scope = session.fromPartition(page.partition)
   const guest = Object.assign(owner(), {
     session: scope,
@@ -140,6 +147,7 @@ it('grants one sandboxed attachment to the issuing window and serves only the pa
   const model = await serve(new Request(page.src + 'model'))
   expect(await model.json()).toEqual({
     modelId: expect.any(String),
+    previewLimit: 8192,
     locale: 'en-us',
     dark: true,
     route: 'list',
@@ -266,8 +274,8 @@ it('revokes grants while stopped and issues a working page after the same servic
   expect(attach(primary, fresh).blocked).toBe(false)
 })
 
-async function pageActions() {
-  const f = await fixture()
+async function pageActions(route?: PageRoute) {
+  const f = await fixture(route)
   f.attach()
   const read = async () => (await (await f.serve(new Request(f.page.src + 'model'))).json()).modelId
   const modelId = await read()
@@ -308,13 +316,43 @@ it('requires a separate one-shot decision from the owner for the exact model sho
   expect((await propose()).status).toBe(403)
 })
 
-it.each(['account', 'crash', 'refresh', 'cancel', 'retire'])(
+it('delivers the exact approved excerpt only once and only for the session that opened the page', async () => {
+  const scope = {
+    sessionId: 'original',
+    workspaceId: 'w',
+    workspacePath: '/repo',
+    environmentId: null,
+    locale: 'en-us'
+  }
+  const { page, propose, preparePageAction, send, run, serve } = await pageActions({ kind: 'header', scope })
+  expect((await serve(new Request(page.src + 'model?query=other'))).status).toBe(403)
+  const preview = 'Source @ commit A\nSelected text'.padEnd(8192, 'x')
+  preparePageAction.mockResolvedValueOnce({ kind: 'quote', preview: preview + 'x' })
+  expect((await propose()).status).toBe(403)
+  expect(send).not.toHaveBeenCalled()
+  preparePageAction.mockResolvedValue({ kind: 'quote', preview })
+  expect((await propose(undefined, { sessionId: 'other', selectedText: 'untrusted' })).status).toBe(202)
+  const { action } = send.mock.calls.at(-1)![2]
+  expect(action).toMatchObject({ kind: 'quote', preview })
+  const decision = { id: page.id, token: action.token, accept: true }
+  await expect(pluginHandlers['plugin.page.decide'](decision, caller)).resolves.toEqual({
+    kind: 'quote',
+    sessionId: scope.sessionId,
+    selectedText: action.preview
+  })
+  await expect(pluginHandlers['plugin.page.decide'](decision, caller)).rejects.toThrow()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each(['account', 'new login', 'crash', 'owner reset', 'refresh', 'cancel', 'retire'])(
   'forgets an unaccepted operation on %s',
   async (reason) => {
-    const { page, propose, send, run, guest, identity, read, publication } = await pageActions()
+    const { page, propose, send, run, guest, identity, read, publication, reset } = await pageActions()
     expect((await propose()).status).toBe(202)
     const decide = { id: page.id, token: send.mock.calls.at(-1)![2].action.token, accept: true }
     if (reason === 'account') identity.mockResolvedValue('b')
+    if (reason === 'new login') identity.mockImplementation(async (_, refresh) => (refresh ? 'a:second' : 'a'))
+    if (reason === 'owner reset') reset.fire({ id: 'one' })
     if (reason === 'crash') guest.emit('render-process-gone')
     if (reason === 'refresh') await read()
     if (reason === 'cancel') await pluginHandlers['plugin.page.decide']({ ...decide, accept: false }, caller)

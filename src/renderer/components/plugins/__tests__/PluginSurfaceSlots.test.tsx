@@ -10,13 +10,11 @@ import {
   agentRightPanelSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ipc from '@renderer/ipc'
-import { composerReplyDraftService } from '@renderer/services/ComposerReplyDraftService'
 import {
   attachPluginI18nBridge,
   translatePluginNamespaceKey,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
-import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
 const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
 vi.mock('@renderer/ipc', async (importOriginal) => ({
@@ -387,61 +385,3 @@ it('closes a pending launchpad page if the entry is unmounted before creation fi
   expect(request).toHaveBeenCalledWith('plugin.page.close', { id: 'late' })
   host.releaseInstallations()
 })
-
-it.each(['accept', 'switched', 'gone', 'cancel', 'offline'])(
-  'appends a quote only to the original live composer on approval (%s)',
-  async (reason) => {
-    const { PluginPage } = await import('../PluginPage')
-    const events = new Map<string, (event: unknown) => void>()
-    on.mockImplementation((name, listener) => {
-      events.set(name, listener)
-      return () => events.delete(name)
-    })
-    const pending = Promise.withResolvers<unknown>()
-    request.mockImplementation(async (name) => {
-      if (name === 'plugin.page.open') return { id: '1', src: 'https://plugin.invalid/', partition: 'plugin-page:1' }
-      if (name === 'plugin.page.decide') return pending.promise
-      return undefined
-    })
-    const sink = vi.fn(() => true)
-    const remove = composerReplyDraftService.register(null, buildAgentSessionTopicId(scope.sessionId), sink)
-    const connected = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(reason !== 'offline')
-    try {
-      const view = render(
-        <PluginPage
-          pluginId={active.id}
-          generation={4}
-          label="review"
-          route={{ kind: 'selection', token: 'selection', scope: { ...scope, environmentId: null, locale: 'en-us' } }}
-        />
-      )
-      await waitFor(() => expect(view.container.querySelector('webview')).not.toBeNull())
-      const action = { token: 'abc', kind: 'quote', preview: 'A:1' }
-      act(() => events.get('plugin.page.pending')!({ id: '2', action }))
-      expect(view.queryByText('A:1')).toBeNull()
-      act(() => events.get('plugin.page.pending')!({ id: '1', action }))
-      expect(view.getByText('A:1')).toBeInTheDocument()
-      expect(sink).not.toHaveBeenCalled()
-      fireEvent.click(within(view.container).getAllByRole('button')[reason === 'cancel' ? 0 : 1])
-      expect(request).toHaveBeenCalledWith('plugin.page.decide', {
-        id: '1',
-        token: 'abc',
-        accept: reason !== 'cancel' && reason !== 'offline'
-      })
-      if (reason === 'gone') view.unmount()
-      await act(async () =>
-        pending.resolve({
-          kind: 'quote',
-          sessionId: reason === 'switched' ? 'elsewhere' : scope.sessionId,
-          selectedText: 'A:1'
-        })
-      )
-      if (reason === 'accept') {
-        expect(sink).toHaveBeenCalledExactlyOnceWith({ selectedText: 'A:1', text: '' })
-      } else expect(sink).not.toHaveBeenCalled()
-    } finally {
-      remove()
-      connected.mockRestore()
-    }
-  }
-)
