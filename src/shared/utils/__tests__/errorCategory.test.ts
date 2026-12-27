@@ -617,6 +617,10 @@ describe('classifyErrorCategory server failures', () => {
     ['The requested model is unavailable.', 'model'],
     ['The model "example-35b" is not loaded; currently serving "small".', 'model'],
     ["Model 'small' is not loaded.", 'model'],
+    [JSON.stringify({ error: { message: 'The model "example-35b" is not loaded.' } }), 'model'],
+    ['404 ' + JSON.stringify({ message: 'Model "example-35b" is not loaded.' }), 'model'],
+    [JSON.stringify({ error: { message: 'Unexpected state' }, input: 'Model "small" is not loaded.' }), 'unknown'],
+    ['HTTP 503 ' + JSON.stringify({ error: { message: 'Model "small" is not loaded.' } }), 'server'],
     ['The model selection panel is not loaded.', 'unknown'],
     ['model_not_found: upstream model provider is temporarily unavailable', 'model']
   ])('classifies a provider message without an HTTP status: %s', (text, category) => {
