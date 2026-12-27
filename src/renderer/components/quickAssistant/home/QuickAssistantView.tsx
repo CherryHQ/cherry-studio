@@ -431,8 +431,9 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       if (isEmpty(requestText)) return
       if (!isTopicReady || !temporaryTopicId) return
 
-      // Pin even an empty clipboard for retries, while keeping the typed question editable.
-      setRequestClipboard((current) => current ?? clipboardText)
+      // A pasted copy of the question belongs to the editable input.
+      const context = clipboardText === userInputText.trim() ? '' : clipboardText
+      setRequestClipboard((current) => current ?? context)
       try {
         if (await submitText([prompt, requestText].filter(Boolean).join('\n\n'))) {
           setUserInputText((current) => (current === userInputText ? '' : current))

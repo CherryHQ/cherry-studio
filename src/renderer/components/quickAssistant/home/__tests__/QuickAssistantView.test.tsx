@@ -59,6 +59,7 @@ const state = vi.hoisted(() => ({
   windowStyle: 'default'
 }))
 
+import FeatureMenus from '../components/FeatureMenus'
 import QuickAssistantView, { finalizeReply } from '../QuickAssistantView'
 
 vi.mock('@renderer/ipc', () => ({
@@ -435,6 +436,42 @@ describe('QuickAssistantView', () => {
 
     expect(input).toHaveValue('First question')
     expect(chat).not.toHaveTextContent('First question')
+  })
+
+  it('does not prepend a pasted question when editing a rejected turn', async () => {
+    const { default: RealFeatureMenus } = await vi.importActual<{ default: typeof FeatureMenus }>(
+      '../components/FeatureMenus'
+    )
+    vi.mocked(FeatureMenus).mockImplementation(RealFeatureMenus)
+    const original = 'What is the capital of Spain?'
+    const edited = 'What is the capital of Japan?'
+    state.readClipboard = true
+    vi.stubGlobal('navigator', { clipboard: { readText: vi.fn().mockResolvedValue(original) } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      vi.mocked(FeatureMenus).mockReset()
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent(original)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: original } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'quickAssistant.feature.chat' }))
+    })
+    const chat = await screen.findByTestId('chat-window')
+    const input = screen.getByTestId('quick-input')
+    expect(state.sendMessage).toHaveBeenNthCalledWith(1, { text: original }, expect.anything())
+    expect(input).toHaveValue(original)
+
+    fireEvent.change(input, { target: { value: edited } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    expect(state.sendMessage).toHaveBeenNthCalledWith(2, { text: edited }, expect.anything())
+    expect(chat).not.toHaveTextContent(original)
   })
 
   it('retries the retained question without unrelated clipboard text after reopening', async () => {
