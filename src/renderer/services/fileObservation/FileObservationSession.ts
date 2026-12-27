@@ -14,6 +14,9 @@ export interface FileObservationState {
 
 export class FileObservationSession {
   private state: FileObservationState = { version: 0, coverage: 'starting', error: null }
+  // The target's size:modifiedAt as of `signatureVersion`, so a focus revalidation can tell a real change from noise.
+  private signature: string | undefined
+  private signatureVersion = -1
   private readonly listeners = new Set<() => void>()
   private readonly waiters = new Set<() => void>()
   private release?: () => void
@@ -26,6 +29,41 @@ export class FileObservationSession {
       await this.whenReady().catch(() => {})
     }
     this.update(this.state.coverage, this.state.error)
+  }
+
+  private async readSignature(): Promise<string | undefined> {
+    const metadata = await ipcApi.request('file.get_metadata', this.handle)
+    return metadata ? `${metadata.size}:${metadata.modifiedAt}` : ''
+  }
+
+  /** Binds the target's current size:modifiedAt to the version it describes; a read that outlives its version is dropped. */
+  private async captureSignature(): Promise<void> {
+    const version = this.state.version
+    try {
+      const signature = await this.readSignature()
+      if (this.state.version !== version) return
+      this.signature = signature
+      this.signatureVersion = version
+    } catch (error) {
+      logger.warn('File observation signature read failed', { error })
+    }
+  }
+
+  /**
+   * Focus and visible-document transitions revalidate a live subscription: the target's metadata is read again.
+   * When it moved since the version the session published, or when that version has no trustworthy baseline
+   * (a watcher-reported change still skipping its own check, a failed capture), the content is invalidated so
+   * consumers reread and recover anything a missed notification left behind. Unchanged targets stay quiet.
+   */
+  private async revalidateLive(): Promise<void> {
+    try {
+      const next = await this.readSignature()
+      if (this.signature !== undefined && this.signatureVersion === this.state.version && next === this.signature)
+        return
+      this.update('live')
+    } catch (error) {
+      logger.warn('File observation focus revalidation failed', { error })
+    }
   }
 
   constructor(
@@ -72,6 +110,8 @@ export class FileObservationSession {
     this.state = { version: this.state.version + 1, coverage, error }
     for (const listener of this.listeners) listener()
     for (const listener of this.waiters) listener()
+    // Every published live version owns its baseline: focus revalidation compares against it.
+    if (coverage === 'live') void this.captureSignature()
   }
 
   private start(): () => void {
@@ -140,7 +180,7 @@ export class FileObservationSession {
     }
     const revalidate = () => {
       if (cancelled || document.visibilityState === 'hidden') return
-      if (this.state.coverage === 'live') this.update('live')
+      if (this.state.coverage === 'live') void this.revalidateLive()
       else void connect()
     }
     this.reconnect = reconnect
