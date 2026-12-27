@@ -4,6 +4,7 @@ import type { UIMessage } from 'ai'
 import { hasAnthropicThinkingCredential, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
 import { hasGeminiSignature, legacyGeminiHistory, omitGeminiSignature } from '@main/ai/messages/geminiTextSignature'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { isGemini3Model, isGemini4Model } from '@shared/utils/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -13,6 +14,7 @@ import type { AssistantPart, ReplayContract } from './types'
 
 export interface ReplayContractScope {
   model: Model
+  provider?: Pick<Provider, 'id' | 'presetProviderId'>
   endpointType: EndpointType | undefined
   sdkConfig: Pick<SdkConfig, 'providerId' | 'providerOptionsKey' | 'modelId'>
   request: {
@@ -102,7 +104,7 @@ export function resolveReplayContract(scope: ReplayContractScope): ReplayContrac
   return {
     endpoint,
     tracksPlainReasoning: !isNativeGemini,
-    requiresPlainToolReasoning: needsPlainToolReasoning(endpoint, model),
+    requiresPlainToolReasoning: needsPlainToolReasoning(endpoint, model, scope.provider),
     ...(isResponses && { responsesOptionsKey: sdkConfig.providerOptionsKey }),
     filterCurrentTurn: bridge,
     ...(needsLegacyGeminiReplay &&

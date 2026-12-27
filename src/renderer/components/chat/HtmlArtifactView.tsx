@@ -591,18 +591,16 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
               )}>
               {!showCode && (
                 <>
-                  <Tooltip content={t('preview.zoom_out')} delay={500}>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-6 text-muted-foreground"
-                      aria-label={t('preview.zoom_out')}
-                      disabled={zoom <= MIN_ZOOM}
-                      onClick={handleZoomOut}>
-                      <ZoomOut className="size-3" />
-                    </Button>
-                  </Tooltip>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-6 text-muted-foreground"
+                    aria-label={t('preview.zoom_out')}
+                    disabled={zoom <= MIN_ZOOM}
+                    onClick={handleZoomOut}>
+                    <ZoomOut className="size-3" />
+                  </Button>
                   <Tooltip content={t('preview.reset')} delay={500}>
                     <Button
                       type="button"
@@ -614,18 +612,16 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                       {zoom}%
                     </Button>
                   </Tooltip>
-                  <Tooltip content={t('preview.zoom_in')} delay={500}>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-6 text-muted-foreground"
-                      aria-label={t('preview.zoom_in')}
-                      disabled={zoom >= MAX_ZOOM}
-                      onClick={handleZoomIn}>
-                      <ZoomIn className="size-3" />
-                    </Button>
-                  </Tooltip>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-6 text-muted-foreground"
+                    aria-label={t('preview.zoom_in')}
+                    disabled={zoom >= MAX_ZOOM}
+                    onClick={handleZoomIn}>
+                    <ZoomIn className="size-3" />
+                  </Button>
                   <span className="h-3.5 w-px bg-border-subtle" />
                 </>
               )}
@@ -654,17 +650,15 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                 </Button>
               </Tooltip>
               {copyButton}
-              <Tooltip content={t('common.maximize')} delay={500}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-6 text-muted-foreground"
-                  aria-label={t('common.maximize')}
-                  onClick={handleOpenPopup}>
-                  <Maximize2 className="size-3" />
-                </Button>
-              </Tooltip>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-6 text-muted-foreground"
+                aria-label={t('common.maximize')}
+                onClick={handleOpenPopup}>
+                <Maximize2 className="size-3" />
+              </Button>
               <span className="h-3.5 w-px bg-border-subtle" />
               <Tooltip content={toggleLabel} delay={500}>
                 <Button

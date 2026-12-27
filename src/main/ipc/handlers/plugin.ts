@@ -49,6 +49,9 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),
   'plugin.get': async ({ pluginId }) => application.get('PluginManagerService').getCatalogItem(pluginId),
+  'plugin.access.get': async ({ pluginId }) => application.get('PluginManagerService').getBuiltinAccess(pluginId),
+  'plugin.access.patch': async ({ pluginId, change }) =>
+    application.get('PluginManagerService').patchBuiltinAccess(pluginId, change),
   'plugin.set_enabled': async ({ pluginId, enabled }) =>
     application.get('PluginManagerService').setEnabled(pluginId, enabled),
   'plugin.clear_cache': async ({ pluginId }) => {

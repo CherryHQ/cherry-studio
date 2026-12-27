@@ -54,7 +54,7 @@ export function resolveAiSdkProviderId(provider, endpointType) {
   const adapterFamily = endpointType
     ? provider.endpointConfigs?.[endpointType]?.adapterFamily
     : undefined
-  if (adapterFamily && adapterFamily in appProviderIds) {
+  if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
   return appProviderIds['openai-compatible']
@@ -129,7 +129,7 @@ The builder table (`config.ts`, first match wins):
 
 | Match | Builder | Notes |
 |---|---|---|
-| `id === copilot` | `buildCopilotConfig` | async — fetches a Copilot token |
+| `matchesPreset(copilot)` | `buildCopilotConfig` | async — fetches a Copilot token; covers copied providers by preset id |
 | `id === 'cherryai'` | `buildCherryAIConfig` | HMAC-signs requests; refuses them before sending unless signed in to Cherry AI or the request is a `utilityTask` (a helper call such as naming or translation, not a conversation turn) |
 | `isOllamaProvider` | `buildOllamaConfig` | |
 | `isAzureOpenAIProvider` | `buildAzureConfig` | returns `azure` / `azure-responses` / `azure-anthropic` (Claude on Azure) |
@@ -175,7 +175,7 @@ extension declares:
 ## Where to read more
 
 - Code: `src/main/ai/provider/`
-- Tests: `provider/__tests__/endpoint.test.ts` (54 cases)
+- Tests: `provider/__tests__/endpoint.test.ts` (93 cases)
 - Legacy provider imports: [intermediate upgrade release](../data/v2-migration-guide.md)
 - Catalog (new installs): `packages/provider-registry/data/providers.json`
 - Design: [Adapter Family](./adapter-family.md)

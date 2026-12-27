@@ -14,7 +14,7 @@ The Chromium 151 probe ran the same gestures against `@dnd-kit/react` 0.5.1 with
 
 ## Decision
 
-`Sortable` and `ReorderableList` run on `@dnd-kit/react`, with `@dnd-kit/react`, `dom`, `abstract`, `collision`, and `helpers` pinned to exactly 0.5.1. `ReorderableList` keeps its props and gains `isItemDragDisabled`, which refuses to drag a row while it keeps accepting drops, and takes that row out of the tab order. Selection Assistant moved here too, and the single-library change it belonged to is recorded in [Keep dnd-kit as the only drag-and-drop library](../simplification/2026-10-30-single-drag-and-drop-library.md).
+`Sortable` and `ReorderableList` run on `@dnd-kit/react`, with `@dnd-kit/react`, `dom`, `abstract`, `collision`, and `helpers` pinned to exactly 0.5.1. `ReorderableList` keeps its props and gains `isItemDragDisabled`, which refuses to drag a row while it keeps accepting drops, and takes that row out of the tab order. Selection Assistant moved here too, and the single-library change it belonged to is recorded in [Keep dnd-kit as the only drag-and-drop library](../../archived/simplification/2026-10-30-single-drag-and-drop-library.md).
 
 | Earlier `Sortable` surface | Shipped surface |
 | --- | --- |
@@ -39,7 +39,7 @@ These decisions go beyond the Spec table, and each exists because a probe failed
 - The first touch move and the drop each dispatch a synthetic `pointermove` on the activator. Pointer capture on `<body>` hides the gesture from the row, so a Radix `ContextMenu` long-press timer would otherwise open a modal menu after the finger moved or lifted, and leave `<body>` at `pointer-events: none`. Holding still past 700 ms keeps the long-press menu.
 - Window blur stops the operation through the drag manager and then calls `destroy()` on each sensor. Sensors stay attached after an outside stop, and only they know about a press that has not activated.
 
-The sensors, window-blur cancel, and long-press release now live in `DragDropRoot`, which `Sortable` and the grouped drag lists share; [Move the grouped drag lists to @dnd-kit/react](../../proposed/architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md) moved the remaining `@dnd-kit/core` callers and removed `BlurCancelPointerSensor` and `useDndState`.
+The sensors, window-blur cancel, and long-press release now live in `DragDropRoot`, which `Sortable` and the grouped drag lists share; [Move the grouped drag lists to @dnd-kit/react](../../implemented/architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md) moved the remaining `@dnd-kit/core` callers and removed `BlurCancelPointerSensor` and `useDndState`.
 
 ## Alternatives considered
 

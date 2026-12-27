@@ -136,14 +136,17 @@ async function readTracking(
   cwd: string,
   signal?: AbortSignal
 ): Promise<{ readonly upstream: string | null; readonly ahead: number; readonly behind: number }> {
-  const upstream = await git
-    .run(['rev-parse', '--abbrev-ref', '@{upstream}'], { cwd, signal })
+  const upstreamRef = await git
+    .run(['rev-parse', '--symbolic-full-name', '@{upstream}'], { cwd, signal })
     .then((out) => out.trim() || null)
     .catch(() => null)
-  if (!upstream) return { upstream: null, ahead: 0, behind: 0 }
+  if (!upstreamRef) return { upstream: null, ahead: 0, behind: 0 }
+
+  const prefix = ['refs/remotes/', 'refs/heads/'].find((candidate) => upstreamRef.startsWith(candidate))
+  const upstream = prefix ? upstreamRef.slice(prefix.length) : upstreamRef
 
   const counts = await git
-    .run(['rev-list', '--left-right', '--count', `${upstream}...HEAD`], { cwd, signal })
+    .run(['rev-list', '--left-right', '--count', `${upstreamRef}...HEAD`], { cwd, signal })
     .catch(() => '')
   const [behindRaw, aheadRaw] = counts.trim().split(/\s+/)
   return {
@@ -167,13 +170,18 @@ async function resolveDefaultBranchName(
   signal?: AbortSignal
 ): Promise<string | null> {
   const originHead = await git
-    .run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, signal })
+    .run(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: root, signal })
     .then((out) => out.trim())
     .catch(() => '')
-  if (originHead) {
-    const slash = originHead.indexOf('/')
-    const candidate = slash >= 0 ? originHead.slice(slash + 1) : originHead
-    if (candidate) return candidate
+  const originPrefix = 'refs/remotes/origin/'
+  if (originHead.startsWith(originPrefix)) {
+    const candidate = originHead.slice(originPrefix.length)
+    if (candidate) {
+      if (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`], { cwd: root, signal })) {
+        return candidate
+      }
+      return originHead
+    }
   }
 
   for (const candidate of ['main', 'master']) {
@@ -182,6 +190,17 @@ async function resolveDefaultBranchName(
     }
   }
   return branch
+}
+
+async function resolvePublishRemote(git: Git, cwd: string, branch: string, signal?: AbortSignal): Promise<string> {
+  // Git resolves branch.pushRemote, remote.pushDefault and branch.remote even before the upstream exists.
+  const configured = (
+    await git.run(['for-each-ref', '--format=%(push:remotename)', `refs/heads/${branch}`], { cwd, signal })
+  ).trim()
+  if (configured) return configured
+
+  const remotes = (await git.run(['remote'], { cwd, signal })).split(/\r?\n/).filter(Boolean)
+  return remotes.length === 1 ? remotes[0] : 'origin'
 }
 
 async function readPushConfig(
@@ -229,7 +248,12 @@ async function readPushConfig(
 
   if (branchRemote && mergeBranch && mergeBranch !== branch && pushMode !== 'upstream' && pushMode !== 'tracking') {
     const defaultBranch = await resolveDefaultBranchName(git, root, branch, signal)
-    if (mergeBranch === defaultBranch || mergeBranch === 'main' || mergeBranch === 'master') {
+    if (
+      mergeBranch === defaultBranch ||
+      `refs/remotes/origin/${mergeBranch}` === defaultBranch ||
+      mergeBranch === 'main' ||
+      mergeBranch === 'master'
+    ) {
       // Do not treat `git checkout -b feat origin/main` base tracking as an instruction to push to `main`.
       return { pushTarget: null, pushDefaultRemote }
     }
@@ -709,19 +733,24 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const root = await requireRoot(cwd, callOpts)
       const args = ['push']
       if (input?.forceWithLease) args.push('--force-with-lease')
-      const remote = input?.remote?.trim()
+      let remote = input?.remote?.trim()
       const branch = input?.branch?.trim()
       const remoteBranch = input?.remoteBranch?.trim()
-      if (remote) assertSafeRef(remote, 'remote')
       if (branch) assertSafeRef(branch, 'branch')
       if (remoteBranch) assertSafeRef(remoteBranch, 'remote branch')
 
       if (input?.setUpstream && branch) {
-        const targetRemote = remote || 'origin'
-        const refspec =
-          remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
-        args.push('-u', targetRemote, refspec)
-      } else if (remote && branch) {
+        if (!remote) remote = await resolvePublishRemote(git, root, branch, signal)
+        if (remote === '.') {
+          throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Cannot publish to the current repository (".").', {
+            outcome: 'response-received',
+            data: { reason: 'local_publish_target' }
+          })
+        }
+      }
+      if (remote) assertSafeRef(remote, 'remote')
+      if (remote && branch) {
+        if (input?.setUpstream) args.push('-u')
         const refspec =
           remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
         args.push(remote, refspec)

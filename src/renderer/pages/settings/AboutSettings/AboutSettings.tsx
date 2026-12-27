@@ -200,28 +200,30 @@ const AboutSettings: FC = () => {
       <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0 py-2')}>
         <SettingRow className="gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('settings.about.repository')}
-              onClick={() => onOpenWebsite('https://github.com/CherryHQ/cherry-studio')}
-              className="relative size-auto shrink-0 rounded-full p-0">
-              <span aria-hidden="true">
-                {appUpdateState.downloading && appUpdateState.downloadProgress > 0 && (
-                  <div className="pointer-events-none absolute -top-0.5 -left-0.5">
-                    <CircularProgress
-                      value={appUpdateState.downloadProgress}
-                      size={APP_LOGO_SIZE + 4}
-                      strokeWidth={4}
-                      shape="round"
-                      className="stroke-transparent"
-                      progressClassName="stroke-success"
-                    />
-                  </div>
-                )}
+            <div className="relative flex shrink-0">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t('settings.about.repository')}
+                onClick={() => onOpenWebsite('https://github.com/CherryHQ/cherry-studio')}
+                className="size-auto rounded-full p-0">
                 <LogoAvatar logo={AppLogo} size={APP_LOGO_SIZE} shape="circle" alt="" />
-              </span>
-            </Button>
+              </Button>
+              {appUpdateState.downloading && appUpdateState.downloadProgress > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <CircularProgress
+                    value={appUpdateState.downloadProgress}
+                    size={APP_LOGO_SIZE + 4}
+                    strokeWidth={4}
+                    shape="round"
+                    className="stroke-transparent"
+                    progressClassName="stroke-success"
+                  />
+                </div>
+              )}
+            </div>
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2">

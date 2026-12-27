@@ -1,6 +1,6 @@
 type Tick = (now: number) => void
 
-/** One demand-driven clock per renderer, including parallel answers and wait indicators. */
+/** One demand-driven clock per renderer, including parallel answers. */
 class StreamFrameService {
   private pending = new Set<Tick>()
   private frame?: number

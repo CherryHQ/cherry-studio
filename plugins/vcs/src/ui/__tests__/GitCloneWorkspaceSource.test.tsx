@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { InputHTMLAttributes, LabelHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,13 +8,14 @@ import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../events'
+import englishCatalog from '../../locales/en-us.json'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
 
-const mockTranslate = vi.fn((key: string) => key)
 const mockGetReposRoot = vi.fn()
 const mockPreflightClone = vi.fn()
 const mockClone = vi.fn()
 const mockUnsubscribe = vi.fn()
+const mockTranslate = vi.fn((key: string) => key)
 const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
 
 const mockRpcClient = {
@@ -63,6 +65,7 @@ describe('GitCloneWorkspaceSource', () => {
     cleanup()
     vi.unstubAllGlobals()
     vi.clearAllMocks()
+    mockTranslate.mockReset()
   })
 
   it('derives suggested name and target path for valid remotes and delegates clone with abort signal', async () => {
@@ -145,6 +148,24 @@ describe('GitCloneWorkspaceSource', () => {
     await expect(draftRef.current!.prepare(new AbortController().signal)).rejects.toThrow(
       'workspace.source.git_clone.invalid_url'
     )
+  })
+
+  it('lists the accepted HTTP scheme in the invalid repository URL hint', async () => {
+    const catalog: Record<string, string> = englishCatalog
+    mockTranslate.mockImplementation((key) => catalog[key] ?? key)
+    const user = userEvent.setup()
+    const onDraftChange = vi.fn<(draft: AgentWorkspaceSourceDraft) => void>()
+    render(<GitCloneWorkspaceSource disabled={false} onDraftChange={onDraftChange} />)
+
+    await screen.findByText('/Users/jd/.cherrystudio/repos')
+    const urlInput = screen.getByRole('textbox', { name: 'Repository URL' })
+    await user.type(urlInput, 'http://git.example.com/team/app.git')
+    expect(onDraftChange.mock.lastCall?.[0].canSubmit).toBe(true)
+
+    await user.clear(urlInput)
+    await user.type(urlInput, 'not-a-url')
+    expect(onDraftChange.mock.lastCall?.[0].canSubmit).toBe(false)
+    expect(screen.getByText(/^Enter a valid Git remote URL/).textContent).toContain('http://')
   })
 
   it('probes the GitHub owner avatar only on URL blur and clears stale icons on edit', async () => {

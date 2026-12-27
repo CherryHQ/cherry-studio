@@ -5,10 +5,18 @@ on:
   pull_request:
     paths:
       - .github/workflows/plugin-schemas.yml
+      - .github/workflows/plugin-release.yml
       - scripts/official-plugins/**
+      - plugins/**
+      - packages/plugin-sdk/src/**
+      - packages/plugin-sdk/package.json
+      - packages/plugin-cli/**
+      - packages/ui/src/**
+      - vitest.config.ts
       - src/main/features/plugins/package/official/**
       - src/main/features/plugins/__tests__/officialManifest.test.ts
       - src/main/features/plugins/__tests__/officialArchive.test.ts
+      - src/main/features/plugins/__tests__/officialTrust.test.ts
       - package.json
       - pnpm-lock.yaml
 
@@ -26,7 +34,18 @@ jobs:
       - uses: ./.github/actions/setup-validation
       - name: Check offline validation
         run: |
-          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive}.test.ts scripts/official-plugins/{schemas,package}.test.ts
+          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust}.test.ts scripts/official-plugins/{schemas,package,release}.test.ts
+      - name: Check host exports and the optional Vite adapter
+        run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
+      - name: Check plugin selection and reject changed outputs
+        run: bash scripts/official-plugins/reproduce.test.sh
+      - name: Reproduce each official plugin and test publication locally
+        run: |
+          for manifest in plugins/*/plugin.json; do
+            id=$(jq -er .name "$manifest")
+            node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned-$id"
+            PLUGIN_ID="$id" bash scripts/official-plugins/publish.test.sh "$RUNNER_TEMP/unsigned-$id/package.tgz"
+          done
       - name: Compare independent builds and validate both examples
         run: |
           pnpm plugin:schemas "$RUNNER_TEMP/schemas"
@@ -34,17 +53,17 @@ jobs:
           diff -ru "$RUNNER_TEMP/schemas" "$RUNNER_TEMP/rebuilt"
           pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/minimal.json"
           pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/github.json"
-      - name: Round-trip an unsigned fixture across time zones
+      - name: Round-trip an unsigned fixture across time zones and umasks
         run: |
           build="$RUNNER_TEMP/fixture"
           mkdir -p "$build/com.cherryai.studio/ui"
           cp "$RUNNER_TEMP/schemas/examples/minimal.json" "$build/plugin.json"
-          echo 'throw new Error("package checks must never execute this module")' > "$build/com.cherryai.studio/ui/index.mjs"
-          TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first"
-          TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second"
-          archive=cherry.sample-1.0.0.cherry
+          echo 'throw new Error("package checks must never execute this module"); export default {}' > "$build/com.cherryai.studio/ui/index.mjs"
+          (umask 022; TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first")
+          (umask 077; TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second")
+          archive=package.tgz
           cmp "$RUNNER_TEMP/first/$archive" "$RUNNER_TEMP/second/$archive"
-          digest=$(sha256sum "$RUNNER_TEMP/first/$archive" | cut -d' ' -f1)
+          digest="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/first/$archive" | openssl base64 -A)"
           pnpm plugin:verify "$RUNNER_TEMP/second/$archive" "$digest"
       - uses: actions/upload-artifact@v7
         with:

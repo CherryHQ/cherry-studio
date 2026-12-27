@@ -15,8 +15,7 @@ import {
   PopoverContent,
   PopoverTrigger,
   ScrollArea,
-  Switch,
-  Tooltip
+  Switch
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import EnvironmentDependencies from '@renderer/components/dependencies/EnvironmentDependencies'
@@ -122,17 +121,15 @@ export function ExtensionsSettingsPopover() {
   return (
     <>
       <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-        <Tooltip content={t('extensions.settings.title')} asChild>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label={t('extensions.settings.title')}
-              data-testid="extensions-settings-trigger"
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground">
-              <Settings className="size-3.25" aria-hidden />
-            </button>
-          </PopoverTrigger>
-        </Tooltip>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('extensions.settings.title')}
+            data-testid="extensions-settings-trigger"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground">
+            <Settings className="size-3.25" aria-hidden />
+          </button>
+        </PopoverTrigger>
         <PopoverContent
           align="start"
           collisionPadding={16}
@@ -145,17 +142,15 @@ export function ExtensionsSettingsPopover() {
               <span className="text-xs font-medium text-foreground">
                 {t('extensions.settings.runtime_dependencies')}
               </span>
-              <Tooltip content={t('common.refresh')} asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-7 text-muted-foreground hover:text-foreground"
-                  aria-label={t('common.refresh')}
-                  onClick={() => void refreshRuntimeSnapshots()}>
-                  <RefreshCw className="size-3.5" aria-hidden />
-                </Button>
-              </Tooltip>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 text-muted-foreground hover:text-foreground"
+                aria-label={t('common.refresh')}
+                onClick={() => void refreshRuntimeSnapshots()}>
+                <RefreshCw className="size-3.5" aria-hidden />
+              </Button>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {RUNTIME_TOOL_NAMES.map((name) => {

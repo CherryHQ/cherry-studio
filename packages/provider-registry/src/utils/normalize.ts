@@ -125,7 +125,7 @@ export const QUANTIZATION_SUFFIXES = ['-fp8', '-fp16', '-bf16', '-awq', '-int4',
 // a YYMM, or an MMDD — all requiring a valid month (01-12) and day (01-31), so sizes/versions
 // (`glm-4-9b`, `qwen3-235b`) are never touched. A leading `@…` tag is also dropped (`gemini-2-0@001`).
 const DATE_SNAPSHOT_PATTERN =
-  /-20\d{2}-(?:0[1-9]|1[0-2])-(?:[0-2]\d|3[01])$|-20\d{2}(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$|-(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])$/
+  /-20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$|-20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$|-(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])$/
 
 // Bedrock re-lists other creators' models as cross-vendor ARNs: a leading region(s)+vendor DOTTED
 // prefix (`us.anthropic.`, `global.meta.`) and/or a vendor DASH prefix (`meta-llama`, `cohere-command`),

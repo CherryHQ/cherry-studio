@@ -36,11 +36,16 @@ function isObservationLoss(kind: PiObservationFailureKind): boolean {
  * bounding: truncating first can split a block so its END delimiter is lost
  * and recoverable key material remains in the log context.
  */
-function safeLogText(text: string): string {
+export function safeObservationLogText(text: string): string {
   const preRedacted = redactSecretTokens(redactSecretText(text))
   const safe = getSafeProviderErrorMessage({ message: preRedacted })
-  const bounded = safe || preRedacted.slice(0, 500)
-  return redactSecretTokens(bounded).slice(0, 500)
+  // No raw fallback: `getSafeProviderErrorMessage` deliberately returns ''
+  // for provider containers whose actionable message is empty (e.g. an
+  // envelope `{"message":"{}","echo":"<submitted prompt>"}`). Falling back
+  // to the pre-redacted text would persist that echo to rotating logs, so
+  // an empty safe result logs as empty and identity/status fields carry
+  // the diagnosis instead.
+  return redactSecretTokens(safe).slice(0, 500)
 }
 
 /**
@@ -107,13 +112,13 @@ export class PiObservationError extends Error {
     return {
       runtime: this.runtime,
       kind: this.kind,
-      reason: safeLogText(this.reason),
+      reason: safeObservationLogText(this.reason),
       sessionId: this.sessionId,
       ...(this.statusCode !== undefined ? { statusCode: this.statusCode } : {}),
       ...(this.providerErrorCategory ? { providerErrorCategory: this.providerErrorCategory } : {}),
       ...(this.backendId ? { backendId: this.backendId } : {}),
       ...(this.nativeThreadId ? { nativeThreadId: this.nativeThreadId } : {}),
-      ...(this.causeMessage ? { causeMessage: safeLogText(this.causeMessage) } : {})
+      ...(this.causeMessage ? { causeMessage: safeObservationLogText(this.causeMessage) } : {})
     }
   }
 }

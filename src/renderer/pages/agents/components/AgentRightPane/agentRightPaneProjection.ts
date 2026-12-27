@@ -1,5 +1,6 @@
 import { getToolName, isDataUIPart, isToolUIPart } from 'ai'
 
+import { extractSubagentAvatarIdentity } from '@renderer/components/Avatar/SubagentAvatar'
 import {
   type AgentToolOutput,
   AgentToolsType,
@@ -11,7 +12,12 @@ import {
   stripPartParentToolMetadata
 } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import { getCanonicalToolName, isSubagentCanonicalTool } from '@renderer/components/chat/messages/tools/toolResponse'
-import { type MessagePartRows, messagePartsAt, messagePartEntries } from '@renderer/utils/message/messagePartRows'
+import {
+  type MessagePartRows,
+  messagePartEntries,
+  messagePartsAt,
+  PartOverrides
+} from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionTaskEvents } from '@shared/ai/agentSessionBackgroundTasks'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { LocalAgentPlanSchema } from '@shared/ai/localAgent'
@@ -23,6 +29,14 @@ export interface AgentToolFlowOpenInput {
   toolCallId: string
   toolName?: string
   title?: string
+  agentId?: string
+  role?: string
+}
+
+export interface AgentToolFlowSourceMeta {
+  agentId?: string
+  role?: string
+  isShell?: boolean
 }
 
 export interface AgentToolFlowNode {
@@ -498,6 +512,63 @@ function collectSelectedChildSessionIds(
     }
   }
   return ids
+}
+
+function extractFlowMetaFromParts(
+  parts: readonly CherryMessagePart[],
+  toolCallId: string
+): AgentToolFlowSourceMeta | null {
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const part = parts[i]
+    if (typeof part !== 'object' || part === null) continue
+    const partType = part.type
+    if (partType !== 'dynamic-tool' && !partType.startsWith('tool-')) continue
+    if (getToolCallId(part) !== toolCallId || !isToolUIPart(part)) continue
+    const canonical = readCherryCallMeta(part)?.canonicalTool
+    const identity = extractSubagentAvatarIdentity(getToolPartInput(part), canonical)
+    const toolName = (getCanonicalToolName(part) ?? getToolNameFromPart(part) ?? '').toLowerCase()
+    const isShell =
+      canonical?.kind === 'shell' || toolName === 'bash' || toolName === 'bashoutput' || toolName === 'powershell'
+    return {
+      ...identity,
+      ...(isShell ? { isShell: true } : {})
+    }
+  }
+  return null
+}
+
+/** Reverse-scans live overrides then history so click-time lookup hits recent turns without copying rows. */
+export function findAgentToolFlowMeta(
+  messages: CherryUIMessage[],
+  partsByMessageId: MessagePartRows,
+  toolCallId: string
+): AgentToolFlowSourceMeta {
+  const live = partsByMessageId instanceof PartOverrides ? partsByMessageId.replacements : undefined
+  if (live) {
+    for (const parts of live.values()) {
+      const hit = extractFlowMetaFromParts(parts, toolCallId)
+      if (hit) return hit
+    }
+  }
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (live?.has(message.id)) continue
+    const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts ?? []
+    const hit = extractFlowMetaFromParts(parts, toolCallId)
+    if (hit) return hit
+  }
+
+  if (!live) {
+    const seen = new Set(messages.map((message) => message.id))
+    for (const [id, parts] of messagePartEntries(partsByMessageId)) {
+      if (seen.has(id)) continue
+      const hit = extractFlowMetaFromParts(parts, toolCallId)
+      if (hit) return hit
+    }
+  }
+
+  return {}
 }
 
 export function buildAgentToolFlowProjection(

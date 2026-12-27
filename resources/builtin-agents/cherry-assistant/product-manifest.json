@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.9",
+    "version": "2.2.12",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -57,8 +57,12 @@
         "path": "/app/api-gateway"
       },
       {
-        "id": "usage",
-        "path": "/app/usage"
+        "id": "phone_remote",
+        "path": "/app/phone-remote"
+      },
+      {
+        "id": "archive",
+        "path": "/app/archive"
       }
     ],
     "all": [
@@ -66,6 +70,7 @@
       "/settings",
       "/app/agents",
       "/app/api-gateway",
+      "/app/archive",
       "/app/browser",
       "/app/chat",
       "/app/code",
@@ -76,6 +81,7 @@
       "/app/local-agents",
       "/app/marketplace",
       "/app/notes",
+      "/app/phone-remote",
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",
@@ -117,6 +123,7 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
+      "/app/marketplace/agents",
       "/app/marketplace/scan",
       "/app/marketplace/sources",
       "/app/mini-app/$appId",
@@ -990,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "58f620cbc1caf47f",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1160,6 +1167,10 @@
       {
         "id": "qwencloud",
         "name": "Qwen Cloud"
+      },
+      {
+        "id": "qwen-token-plan",
+        "name": "Qwen Token Plan"
       },
       {
         "id": "stepfun",

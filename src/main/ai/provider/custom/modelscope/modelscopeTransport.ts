@@ -3,6 +3,7 @@ import { Agent } from 'undici'
 
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
 import { parseDataUrl } from '@shared/utils/dataUrl'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   DEFAULT_IMAGE_REQUEST_TIMEOUT_MS,
@@ -246,7 +247,8 @@ class ModelscopeTransport implements ImageGenerationTransport {
     try {
       const response = await (this.fetch ?? fetch)(`${this.baseURL}${path}`, fetchOptions)
       if (!response.ok) {
-        const errorText = (await response.text().catch(() => '')).slice(0, 500)
+        const rawErrorText = await response.text().catch(() => '')
+        const errorText = rawErrorText.slice(0, clampSurrogateBoundary(rawErrorText, 500))
         throw new ModelscopeApiError(`ModelScope API error: ${response.status} - ${errorText}`, response.status)
       }
       return (await response.json()) as T

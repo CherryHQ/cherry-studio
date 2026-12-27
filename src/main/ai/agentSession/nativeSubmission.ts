@@ -12,6 +12,8 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
+import { toProviderTransportError } from '@main/ai/utils/customFetch'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import {
   classifyErrorCategory,
   extractHttpStatus,
@@ -21,6 +23,9 @@ import {
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
+// Cross-IPC classification tag only; intentionally omitted from renderer `error.*` locales
+// so ErrorBlock shows the diagnosis title while keeping the raw provider message as detail.
+const compactionContentFiltered = { i18nKey: 'compaction_content_filtered' }
 
 export function normalizeWorkOutputTruncationError(error: unknown): unknown {
   if (!isIncompleteMaxOutputTokensError(error) || ('i18nKey' in error && error.i18nKey)) return error
@@ -48,6 +53,29 @@ const RETRYABLE_NATIVE_OUTCOME_CATEGORIES: ReadonlySet<ErrorCategory> = new Set(
   'server',
   'rate_limit'
 ])
+
+export function normalizeCompactionContentFilterError(error: unknown, compactionError = false): unknown {
+  if (typeof error === 'object' && error !== null && 'i18nKey' in error && error.i18nKey) return error
+  if (!isCompactionContentFilterError(error, compactionError)) return error
+  const message =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error || (typeof error === 'object' && error !== null && 'message' in error)
+        ? String((error as { message?: unknown }).message ?? '')
+        : String(error)
+  const cause = typeof error === 'object' && error !== null && 'cause' in error ? error.cause : undefined
+  const copy = new Error(message, { cause })
+  if (error instanceof Error) {
+    copy.name = error.name
+    copy.stack = error.stack
+  }
+  if (typeof error === 'object' && error !== null) {
+    Object.assign(copy, error)
+    if (hasReportingOwner(error)) markReportingHandled(copy)
+  }
+  Object.assign(copy, compactionContentFiltered)
+  return copy
+}
 
 function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
   if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
@@ -111,11 +139,29 @@ export function nativeOutcomeTerminal(
     case 'failed':
     case 'unanswered': {
       const message = input.error?.message ?? input.outcome
+      const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
+      const failure = new Error(message)
+      const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
+      // Preserve the provider diagnosis/retry policy on the terminal error:
+      // a terminal HTTP 503 must not settle with `retryable: false` just
+      // because the native converter dropped the classification. Transport
+      // errors keep their own `reason` provenance untouched.
       const status = extractHttpStatus(message)
       const category = classifyErrorCategory({ text: message, status })
-      const error = Object.assign(new Error(message), {
+      if (transport) {
+        const classified = transport as typeof transport & {
+          providerErrorCategory?: ErrorCategory
+          isRetryable?: boolean
+        }
+        if (category !== 'unknown') classified.providerErrorCategory = category
+        classified.isRetryable = RETRYABLE_NATIVE_OUTCOME_CATEGORIES.has(category)
+        return { status: 'error', error: transport }
+      }
+      const error = Object.assign(failure, {
         reason: input.error?.code,
-        ...((input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)) && outputLimit)
+        ...(outputLimited && outputLimit),
+        ...(compactionFiltered && compactionContentFiltered)
       }) as Error & { statusCode?: number; providerErrorCategory?: ErrorCategory; isRetryable?: boolean }
       if (status !== undefined) error.statusCode = status
       // Leave `unknown` unset so downstream (`toExecutionFailure`, renderer

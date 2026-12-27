@@ -8,8 +8,7 @@ import {
   ColFlex,
   EmptyState,
   Flex,
-  RequiredMark,
-  Tooltip
+  RequiredMark
 } from '@cherrystudio/ui'
 import type { McpPrompt } from '@shared/types/mcp'
 
@@ -37,9 +36,10 @@ const McpPromptsSection = ({ prompts }: McpPromptsSectionProps) => {
                 <Flex className="gap-1">
                   <span className="font-medium">{arg.name}</span>
                   {arg.required && (
-                    <Tooltip content={t('common.required_field')}>
+                    <>
                       <RequiredMark />
-                    </Tooltip>
+                      <span className="sr-only">{t('common.required_field')}</span>
+                    </>
                   )}
                 </Flex>
               }>

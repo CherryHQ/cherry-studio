@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildMcpToolWireId } from '../mcpToolId'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 
 describe('buildMcpToolWireId', () => {
   it('distinguishes identical display and tool names by server id', () => {

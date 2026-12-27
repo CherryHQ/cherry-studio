@@ -39,10 +39,10 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
   settingsSelectContentClassName
 } from '@renderer/components/settingsLayoutStyles'
 import {
@@ -53,6 +53,7 @@ import {
   SettingsContentColumn,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiPersistCache,
@@ -64,23 +65,16 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
+import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import { usePluginCatalogCacheActions } from './usePluginCatalog'
+import McpPermissionTable from '../mcp/McpPermissionTable'
+import { getPluginDisplayName, usePluginCatalogCacheActions } from './usePluginCatalog'
 
-const INITIAL_VISIBLE_SKILLS = 6
-const SUBTITLE_OVERFLOW_TOLERANCE_PX = 1
-
-function isSubtitleTruncated(
-  element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight' | 'scrollWidth' | 'clientWidth'>
-): boolean {
-  return (
-    element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX ||
-    element.scrollWidth - element.clientWidth > SUBTITLE_OVERFLOW_TOLERANCE_PX
-  )
-}
+const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
 
 interface SchemaSection {
   readonly sectionKey: string
@@ -224,13 +218,13 @@ function PluginSchemaFieldRow({
           <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t(field.descriptionKey)}</p>
         )}
       </div>
-      <div className="shrink-0">
+      <div className="ml-auto flex max-w-full items-center justify-end gap-2">
         {canReset && (
           <Tooltip content={tApp('settings.plugins.resetField')} asChild>
             <Button
               disabled={disabled}
               variant="ghost"
-              size="sm"
+              size="icon-sm"
               aria-label={tApp('settings.plugins.resetField')}
               onClick={handleReset}>
               <RotateCcw className="size-3.5" />
@@ -310,13 +304,15 @@ function PluginSchemaFieldRow({
   )
 }
 
-function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+type PluginTransport = PluginCatalogItem['mcpServers'][number]['type']
+
+function getTransportLabel(type: Exclude<PluginTransport, 'inMemory'>): string {
   if (type === 'streamableHttp') return 'Streamable HTTP'
   if (type === 'sse') return 'SSE'
   return 'stdio'
 }
 
-function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+function getTransportBadgeClass(type: PluginTransport): string {
   if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
   if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
   return 'border-0 bg-muted text-muted-foreground'
@@ -336,7 +332,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
-  void snapshot.version
+  snapshot.version
   const { getCachedPlugin, syncCachedPlugin, patchCachedPlugin } = usePluginCatalogCacheActions()
   const getCachedPluginRef = useRef(getCachedPlugin)
   getCachedPluginRef.current = getCachedPlugin
@@ -351,10 +347,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const [toggling, setToggling] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
   const [uninstallDialog, setUninstallDialog] = useState<'confirm' | 'cleanup' | null>(null)
-  const [showAllSkills, setShowAllSkills] = useState(false)
-  const subtitleRef = useRef<HTMLParagraphElement>(null)
-  const [subtitleOverflowing, setSubtitleOverflowing] = useState(false)
-  const [subtitleExpanded, setSubtitleExpanded] = useState(false)
   const [settingsRevision, setSettingsRevision] = useState(0)
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
   const currentSettings = useRef(settings)
@@ -390,16 +382,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [])
 
   const entry = registry.getSettingsPage(pluginId)
-  const pluginIcon = registry.getPluginIcon(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
+  const displayName = catalogItem ? getPluginDisplayName(catalogItem, t) : pluginId
   const title = entry
     ? String(
         t(entry.contribution.titleKey, {
           ns: pluginNs,
-          defaultValue: pluginId
+          defaultValue: displayName
         })
       )
-    : (catalogItem?.display?.displayName ?? pluginId)
+    : displayName
   const description = entry?.contribution.descriptionKey
     ? String(
         t(entry.contribution.descriptionKey, {
@@ -612,16 +604,36 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }
 
+  const hasBuiltinComponents = Boolean(
+    catalogItem?.builtin && (catalogItem.skills.length || catalogItem.mcpServers.length)
+  )
+  const {
+    data: access,
+    isLoading: loadingAccess,
+    mutate: mutateAccess
+  } = usePluginAccess(pluginId, hasBuiltinComponents)
+  const [savingComponent, setSavingComponent] = useState(false)
+  const toggleComponent = async (body: ComponentChange) => {
+    setSavingComponent(true)
+    try {
+      await mutateAccess(await ipcApi.request('plugin.access.patch', { pluginId, change: body }), false)
+    } catch {
+      toast.error({ title: t('common.save_failed') })
+    } finally {
+      setSavingComponent(false)
+    }
+  }
+
   const display = catalogItem?.display
   const skills = catalogItem?.skills ?? []
-  const visibleSkills = showAllSkills ? skills : skills.slice(0, INITIAL_VISIBLE_SKILLS)
   const mcpServers = catalogItem?.mcpServers ?? []
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
   const customCard = CustomComponent ? (
-    <section className="mt-8 px-4 first:mt-6">
+    <section className={detailGroupClassName}>
       {entry?.contribution.componentTitleKey && (
         <div className="mb-2.5">
           <SettingTitle>{tPlugin(entry.contribution.componentTitleKey)}</SettingTitle>
@@ -634,46 +646,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       </ErrorBoundary>
     </section>
   ) : null
-
-  const lastSubtitleTextRef = useRef(subtitleText)
-
-  useLayoutEffect(() => {
-    if (!subtitleText || lastSubtitleTextRef.current === subtitleText) return
-    lastSubtitleTextRef.current = subtitleText
-    setSubtitleExpanded(false)
-  }, [subtitleText])
-
-  useLayoutEffect(() => {
-    const element = subtitleRef.current
-    if (!subtitleText || !element) {
-      setSubtitleOverflowing(false)
-      return
-    }
-    // Measure the collapsed preview because it can clip text vertically or horizontally.
-    if (subtitleExpanded) return
-
-    let cancelled = false
-    const measure = () => {
-      if (!cancelled) setSubtitleOverflowing(isSubtitleTruncated(element))
-    }
-    measure()
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined
-    observer?.observe(element)
-
-    // A font change can rewrap the text without resizing the three-line box.
-    const { documentElement, fonts } = element.ownerDocument
-    const themeObserver = new MutationObserver(measure)
-    themeObserver.observe(documentElement, { attributes: true, attributeFilter: ['style', 'class', 'lang'] })
-    fonts?.addEventListener?.('loadingdone', measure)
-    void fonts?.ready?.then(measure)
-
-    return () => {
-      cancelled = true
-      observer?.disconnect()
-      themeObserver.disconnect()
-      fonts?.removeEventListener?.('loadingdone', measure)
-    }
-  }, [subtitleText, subtitleExpanded])
 
   const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
   if (isExternalPackage && catalogItem && display) {
@@ -704,39 +676,26 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }
 
   return (
-    <SettingsContentColumn width="wide">
+    <SettingsContentColumn
+      width="wide"
+      contentProps={{ className: '@lg/settings:px-2 @lg/settings:py-4 @2xl/settings:px-2 @2xl/settings:py-4' }}>
       <div className="px-4">
-        <div className="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <Button
               variant="ghost"
               size="icon-sm"
-              className="-ml-1.5 mt-0.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
+              className="-ml-1.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
               aria-label={t('settings.plugins.back')}
               title={t('settings.plugins.back')}
               onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
-            {display?.logoDataUrl ? (
-              <img
-                src={display.logoDataUrl}
-                alt={display.displayName}
-                className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
-              />
-            ) : pluginIcon ? (
-              <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle p-1">
-                <PluginIcon
-                  icon={pluginIcon.icon}
-                  svgIcon={pluginIcon.svgIcon}
-                  prefer="svgIcon"
-                  size={22}
-                  className="size-full object-contain"
-                />
-              </span>
-            ) : null}
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">{title}</h1>
+              <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
+                <h1 className="wrap-anywhere text-xl leading-7 font-semibold tracking-tight text-foreground">
+                  {title}
+                </h1>
                 {catalogItem?.version && catalogItem.version !== '0.0.0' && (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{catalogItem.version}</span>
                 )}
@@ -748,39 +707,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                   </Badge>
                 )}
                 {isExternalPackage && display?.developerName && (
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="wrap-anywhere text-xs text-muted-foreground">
                     <span aria-hidden="true">· </span>
                     <span>{display.developerName}</span>
                   </span>
                 )}
               </div>
-              {subtitleText && (
-                <div className="mt-1">
-                  <p
-                    ref={subtitleRef}
-                    className={cn(
-                      'text-[13px] leading-5 wrap-anywhere text-muted-foreground select-text',
-                      !subtitleExpanded && 'line-clamp-3'
-                    )}>
-                    {subtitleText}
-                  </p>
-                  {(subtitleExpanded || subtitleOverflowing) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="mt-0.5 h-6 px-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
-                      aria-expanded={subtitleExpanded}
-                      onClick={() => setSubtitleExpanded((prev) => !prev)}>
-                      {subtitleExpanded ? t('common.collapse') : t('common.expand')}
-                    </Button>
-                  )}
-                </div>
-              )}
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2">
             {hasContent && (
               <Switch
                 size="sm"
@@ -825,6 +761,11 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         </div>
 
         <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+        {subtitleText && (
+          <p className="mt-4 text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
+            {subtitleText}
+          </p>
+        )}
       </div>
 
       {notFound ? (
@@ -841,7 +782,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
           {componentPlacement === 'top' && customCard}
 
           {display?.starterPrompts && display.starterPrompts.length > 0 && (
-            <SettingGroup variant="plain" className="mt-6 border-t-0 px-4 pt-0">
+            <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.starterPrompts')}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               <div className="flex flex-col gap-2 py-2">
@@ -858,74 +799,126 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
           )}
 
           {skills.length > 0 && (
-            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+            <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.skillsSection', { count: skills.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
-              {visibleSkills.map((skill) => {
+              {skills.map((skill) => {
                 const targetSkillId = skill.installedSkillId
                 return (
                   <div key={skill.id}>
-                    <SettingRow
-                      role={targetSkillId ? 'button' : undefined}
-                      tabIndex={targetSkillId ? 0 : undefined}
-                      onClick={
-                        targetSkillId
-                          ? () =>
-                              void navigate({
-                                to: '/app/marketplace/skills/$skillId',
-                                params: { skillId: targetSkillId }
-                              })
-                          : undefined
-                      }
-                      onKeyDown={
-                        targetSkillId
-                          ? (event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
+                    <div className="flex items-center gap-3">
+                      <SettingRow
+                        role={targetSkillId ? 'button' : undefined}
+                        tabIndex={targetSkillId ? 0 : undefined}
+                        onClick={
+                          targetSkillId
+                            ? () =>
                                 void navigate({
                                   to: '/app/marketplace/skills/$skillId',
                                   params: { skillId: targetSkillId }
                                 })
+                            : undefined
+                        }
+                        onKeyDown={
+                          targetSkillId
+                            ? (event) => {
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault()
+                                  void navigate({
+                                    to: '/app/marketplace/skills/$skillId',
+                                    params: { skillId: targetSkillId }
+                                  })
+                                }
                               }
-                            }
-                          : undefined
-                      }
-                      className={cn('py-1.5', targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40')}>
-                      <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
-                        {skill.description && (
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
-                            {skill.description}
-                          </p>
+                            : undefined
+                        }
+                        className={cn(
+                          'min-w-0 flex-1 py-1.5',
+                          catalogItem?.builtin && componentLocked && 'opacity-50',
+                          targetSkillId && 'cursor-pointer'
+                        )}>
+                        <div className="min-w-0 flex-1">
+                          <SettingRowTitle className="wrap-anywhere font-medium">{skill.name}</SettingRowTitle>
+                          {skill.description && (
+                            <p className="mt-0.5 wrap-anywhere text-xs leading-4 text-muted-foreground">
+                              {skill.description}
+                            </p>
+                          )}
+                        </div>
+                        {targetSkillId && (
+                          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                         )}
-                      </div>
-                      {targetSkillId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                    </SettingRow>
+                      </SettingRow>
+                      {catalogItem?.builtin && (
+                        <Switch
+                          size="sm"
+                          aria-label={skill.name}
+                          checked={!access?.disabledSkills.includes(skill.id)}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'skill', name: skill.id, enabled: next })
+                          }
+                        />
+                      )}
+                    </div>
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </div>
                 )
               })}
-              {skills.length > INITIAL_VISIBLE_SKILLS && (
-                <div className="pt-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 px-2 text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowAllSkills((prev) => !prev)}>
-                    {showAllSkills
-                      ? t('settings.plugins.showLess')
-                      : t('settings.plugins.showMore', { count: skills.length - INITIAL_VISIBLE_SKILLS })}
-                  </Button>
-                </div>
-              )}
             </SettingGroup>
           )}
 
           {mcpServers.length > 0 && (
-            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+            <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => {
+                if (catalogItem?.builtin && server.tools) {
+                  const settings = access?.servers[server.name]
+                  if (!settings) {
+                    return (
+                      <div key={server.name} role="status" className="text-sm text-muted-foreground">
+                        {loadingAccess ? t('common.loading') : t('settings.mcp.runtimeStatus.unavailable')}
+                      </div>
+                    )
+                  }
+                  const locked = componentLocked || !settings.enabled
+                  const changeTool = (name: string, field: 'enabled' | 'autoApprove', value: boolean | null) =>
+                    void toggleComponent({ kind: 'tool', server: server.name, name, field, value })
+                  return (
+                    <div key={server.name} className="space-y-2">
+                      <SettingRow>
+                        <SettingRowTitle className={cn(componentLocked && 'opacity-50')}>{title}</SettingRowTitle>
+                        <Switch
+                          size="sm"
+                          aria-label={title + ' · ' + server.name}
+                          checked={settings.enabled}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'server', server: server.name, enabled: next })
+                          }
+                        />
+                      </SettingRow>
+                      <McpPermissionTable
+                        hideResetTooltip
+                        data={server.tools.map((name) => ({
+                          id: name,
+                          name,
+                          title: t(builtinToolLabelKey(name), { defaultValue: name })
+                        }))}
+                        nameLabel={t('settings.mcp.tools.availableTools')}
+                        enableLabel={t('settings.mcp.tools.enable')}
+                        getSettings={({ name }) => ({
+                          enabled: settings.toolSettings[name]?.enabled !== false,
+                          autoApprove: settings.toolSettings[name]?.autoApprove !== false
+                        })}
+                        disabled={locked}
+                        onChange={(tool, field, value) => changeTool(tool.name, field, value)}
+                        onReset={(tool, field) => changeTool(tool.name, field, null)}
+                      />
+                    </div>
+                  )
+                }
                 const targetServerId = server.installedServerId
                 return (
                   <div key={server.key}>
@@ -954,13 +947,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                             }
                           : undefined
                       }
-                      className={cn(
-                        'flex-nowrap py-1.5',
-                        targetServerId && 'cursor-pointer rounded-md hover:bg-muted/40'
-                      )}>
+                      className={cn('flex-nowrap py-1.5', targetServerId && 'cursor-pointer')}>
                       <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="truncate font-medium">{server.name}</SettingRowTitle>
-                        <p className="mt-0.5 truncate font-mono text-xs leading-4 text-muted-foreground">
+                        <SettingRowTitle className="wrap-anywhere font-medium">{server.name}</SettingRowTitle>
+                        <p className="mt-0.5 wrap-anywhere font-mono text-xs leading-4 text-muted-foreground">
                           {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
                         </p>
                       </div>
@@ -970,7 +960,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                           'shrink-0 px-1.5 py-px text-xs font-normal',
                           getTransportBadgeClass(server.type)
                         )}>
-                        {getTransportLabel(server.type)}
+                        {server.type === 'inMemory'
+                          ? t('settings.plugins.builtinBadge')
+                          : getTransportLabel(server.type)}
                       </Badge>
                       {targetServerId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
                     </SettingRow>
@@ -982,24 +974,24 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
           )}
 
           {infoRows.length > 0 && (
-            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+            <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.informationSection')}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               {infoRows.map((row) => (
                 <div key={row.label}>
-                  <SettingRow className="flex-nowrap py-1 text-[13.5px]">
+                  <SettingRow className="py-1 text-[13px]">
                     <span className="w-36 shrink-0 text-muted-foreground">{row.label}</span>
                     {row.href ? (
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-8 px-1.5 text-link hover:text-link"
+                        className="ml-auto h-auto min-h-8 max-w-full px-1.5 text-right whitespace-normal text-link hover:text-link"
                         onClick={() => void openExternalWebsite(row.href!)}>
-                        <span className="max-w-xs truncate">{row.href}</span>
+                        <span className="min-w-0 wrap-anywhere">{row.href}</span>
                         <ExternalLink className="lucide-custom size-3.5 shrink-0" />
                       </Button>
                     ) : (
-                      <span className="min-w-0 flex-1 text-right text-foreground">{row.value}</span>
+                      <span className="min-w-0 flex-1 text-right wrap-anywhere text-foreground">{row.value}</span>
                     )}
                   </SettingRow>
                   <SettingDivider className={settingsFlatDividerClassName} />
@@ -1010,11 +1002,13 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
 
           {settings &&
             schemaSections.map((section) => (
-              <SettingGroup
-                key={section.sectionKey || '__default'}
-                variant="plain"
-                className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
-                {section.sectionKey && <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>}
+              <SettingGroup key={section.sectionKey || '__default'} variant="plain" className={detailGroupClassName}>
+                {section.sectionKey && (
+                  <>
+                    <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </>
+                )}
                 {section.fields.map((field) => (
                   <div key={field.key}>
                     <PluginSchemaFieldRow

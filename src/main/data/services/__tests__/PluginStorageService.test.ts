@@ -1,11 +1,13 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { pluginTable } from '@data/db/schemas/plugin'
+import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/db/schemas/pluginStorage'
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -68,6 +70,13 @@ function seedModel(providerId: string, modelId: string): string {
 
 describe('PluginStorageService', () => {
   setupTestDatabase()
+
+  beforeEach(() => {
+    const db = application.get('DbService').getDb()
+    for (const id of [PLUGIN_A, PLUGIN_B]) {
+      db.insert(pluginTable).values({ id, source: 'local', enabled: true }).onConflictDoNothing().run()
+    }
+  })
 
   describe('KV storage', () => {
     it('supports get/set/list/delete with monotonic revision and per-plugin isolation', () => {
@@ -290,6 +299,24 @@ describe('PluginStorageService', () => {
       expect(pluginStorageService.getSecret(PLUGIN_A, 'token')).toBeUndefined()
       expect(pluginStorageService.hasSecret(PLUGIN_A, 'token')).toBe(false)
       expect(pluginStorageService.listSecretKeys(PLUGIN_A)).toEqual([])
+    })
+
+    it('cascades plugin deletion to kv, entity state, and secrets via foreign keys', () => {
+      seedTopic('t-cascade')
+      pluginStorageService.setKv(PLUGIN_A, 'k1', 1)
+      pluginStorageService.setEntity(PLUGIN_A, 'topic', 't-cascade', 'ns', 'k1', 1)
+      pluginStorageService.setSecret(PLUGIN_A, 'token', 'secret-value')
+      pluginStorageService.setKv(PLUGIN_B, 'k1', 2)
+
+      const db = application.get('DbService').getDb()
+      db.delete(pluginTable).where(eq(pluginTable.id, PLUGIN_A)).run()
+
+      expect(db.select().from(pluginKvTable).where(eq(pluginKvTable.pluginId, PLUGIN_A)).all()).toEqual([])
+      expect(
+        db.select().from(pluginEntityStateTable).where(eq(pluginEntityStateTable.pluginId, PLUGIN_A)).all()
+      ).toEqual([])
+      expect(db.select().from(pluginSecretTable).where(eq(pluginSecretTable.pluginId, PLUGIN_A)).all()).toEqual([])
+      expect(pluginStorageService.getKv(PLUGIN_B, 'k1')?.value).toBe(2)
     })
   })
 

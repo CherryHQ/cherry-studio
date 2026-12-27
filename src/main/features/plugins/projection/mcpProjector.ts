@@ -13,11 +13,7 @@ function makeLegacyPluginServerRef(pluginId: string, serverKey: string): string 
   return `plugin:${pluginId}:${serverKey}`
 }
 
-function toProjectedInput(
-  pluginId: string,
-  server: ParsedPluginMcpServer,
-  enabled: boolean
-): PluginProjectedMcpServerInput {
+function toProjectedInput(server: ParsedPluginMcpServer, enabled: boolean): PluginProjectedMcpServerInput {
   return {
     name: server.name,
     type: server.type,
@@ -33,8 +29,7 @@ function toProjectedInput(
     cwd: server.cwd,
     baseUrl: server.baseUrl,
     headers: server.headers,
-    reference: null,
-    sourcePluginId: pluginId
+    reference: null
   }
 }
 
@@ -54,8 +49,10 @@ export function applyPluginMcpProjectionTx(
   const existingById = new Map(existing.map((row) => [row.id, row]))
   const existingComponents = pluginComponentService.listByPluginAndKindTx(tx, pluginId, 'mcp')
   const existingByComponentKey = new Map<string, McpServer>()
-  const componentByTargetId = new Map(existingComponents.map((comp) => [comp.targetId, comp]))
+  const componentByTargetId = new Map<string, (typeof existingComponents)[number]>()
   for (const comp of existingComponents) {
+    if (!comp.targetId) continue
+    componentByTargetId.set(comp.targetId, comp)
     const matched = existingById.get(comp.targetId)
     if (matched) existingByComponentKey.set(comp.componentKey, matched)
   }
@@ -76,7 +73,7 @@ export function applyPluginMcpProjectionTx(
   for (const server of servers) {
     const prev =
       existingByComponentKey.get(server.key) ?? existingByLegacyRef.get(makeLegacyPluginServerRef(pluginId, server.key))
-    const input = toProjectedInput(pluginId, server, enabled)
+    const input = toProjectedInput(server, enabled)
     let targetId: string
 
     if (prev) {
@@ -101,7 +98,7 @@ export function applyPluginMcpProjectionTx(
   for (const preservedId of preservedTargetIds) {
     if (desiredIds.has(preservedId)) continue
     const prevComp = componentByTargetId.get(preservedId)
-    if (prevComp) {
+    if (prevComp?.targetId) {
       componentEntries.push({
         componentKey: prevComp.componentKey,
         targetId: prevComp.targetId,

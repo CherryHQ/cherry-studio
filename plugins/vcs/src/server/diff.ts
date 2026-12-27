@@ -104,7 +104,11 @@ async function resolveRevision(
     }
     case 'commit':
       assertHexOid(scope.sha, 'commit sha')
-      return { subcommand: 'show', args: ['--format=', scope.sha], includesUntracked: false }
+      return {
+        subcommand: 'show',
+        args: ['--format=', '--diff-merges=first-parent', scope.sha],
+        includesUntracked: false
+      }
     case 'turn':
       assertHexOid(scope.beforeTreeOid, 'beforeTreeOid')
       assertHexOid(scope.afterTreeOid, 'afterTreeOid')
@@ -220,6 +224,14 @@ function isBinaryPatch(patch: string): boolean {
   return /^Binary files .* differ\r?$/m.test(patch) || /^GIT binary patch\r?$/m.test(patch)
 }
 
+function truncateToUtf8Bytes(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text, 'utf8')
+  let end = maxBytes
+  // Back off to the start of a multi-byte sequence cut by maxBytes.
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
+  return bytes.subarray(0, end).toString('utf8')
+}
+
 function formatPatchDiff(
   filePath: string,
   previousPath: string | null,
@@ -228,13 +240,13 @@ function formatPatchDiff(
   maxBytes: number = MAX_PATCH_BYTES
 ): VcsFileDiff {
   const binary = isBinaryPatch(patch)
-  const truncated = !binary && patch.length > maxBytes
+  const truncated = !binary && Buffer.byteLength(patch, 'utf8') > maxBytes
   return {
     path: filePath,
     previousPath,
     kind,
     binary,
-    patch: binary ? '' : truncated ? patch.slice(0, maxBytes) : patch,
+    patch: binary ? '' : truncated ? truncateToUtf8Bytes(patch, maxBytes) : patch,
     truncated
   }
 }

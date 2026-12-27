@@ -31,7 +31,7 @@ function createOpenrouterReasoningMiddleware(): LanguageModelMiddleware {
         if (part.type === 'reasoning' && part.text.includes(REDACTED_BLOCK)) {
           return {
             ...part,
-            text: part.text.replace(REDACTED_BLOCK, '')
+            text: part.text.replaceAll(REDACTED_BLOCK, '')
           }
         }
         return part
@@ -64,7 +64,7 @@ function createOpenrouterReasoningMiddleware(): LanguageModelMiddleware {
               if (chunk.type === 'reasoning-delta' && chunk.delta.includes(REDACTED_BLOCK)) {
                 controller.enqueue({
                   ...chunk,
-                  delta: chunk.delta.replace(REDACTED_BLOCK, '')
+                  delta: chunk.delta.replaceAll(REDACTED_BLOCK, '')
                 })
               } else {
                 controller.enqueue(chunk)

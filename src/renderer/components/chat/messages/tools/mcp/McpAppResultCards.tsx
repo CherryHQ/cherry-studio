@@ -158,7 +158,7 @@ function McpAppResultCard(props: ResultCardProps) {
 }
 
 export function McpAppResultCards({ messageId, parts }: { messageId: string; parts: readonly CherryMessagePart[] }) {
-  const open = useOptionalMessageListActions()?.openMcpApp
+  const open = useOptionalMessageListActions('tool')?.openMcpApp
   if (!open) return null
   const renderedCalls = new Set<string>()
   return parts.flatMap((part) => {

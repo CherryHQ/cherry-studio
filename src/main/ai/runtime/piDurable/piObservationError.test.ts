@@ -163,6 +163,25 @@ describe('PiObservationError', () => {
     expect(error.message).toContain('does not resume automatically')
   })
 
+  it('does not persist an echoed prompt from a provider error envelope to log context', () => {
+    // A provider envelope with a non-actionable `message` (`"{}"`) and an
+    // extra field echoing the submitted prompt: the safe-message extractor
+    // yields '' for the message, and the log context must not fall back to
+    // the raw envelope text (which carries the echo).
+    const envelope = '400: {"error":{"message":"{}","echo":"MARKER_PRIVATE_PROMPT"}}'
+    const error = new PiObservationError({
+      runtime: 'pi-durable',
+      kind: 'diagnostic',
+      reason: envelope,
+      sessionId: 'session-echo',
+      causeMessage: envelope
+    })
+
+    const logged = JSON.stringify(error.toLogContext())
+    expect(logged).not.toContain('MARKER_PRIVATE_PROMPT')
+    expect(error.toLogContext()).toMatchObject({ runtime: 'pi-durable', kind: 'diagnostic', sessionId: 'session-echo' })
+  })
+
   it('redacts a PEM block even when its END delimiter crosses the log cap', () => {
     const keyBody = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(8)
     const pem = `-----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY-----`

@@ -6,8 +6,8 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-vi.mock('../../installation/LocalModelStorageService', () => ({
-  localModelStorageService: { artifactPath: (id: string) => `/bindings/${id}.node` }
+vi.mock('../../installation/RuntimeArtifactManager', () => ({
+  runtimeArtifactManager: { entryPath: (id: string) => `/bindings/${id}.node` }
 }))
 
 const { asrInferenceProcess } = await import('../../capabilities/asr/AsrInferenceService')
@@ -47,7 +47,7 @@ describe('inference process definitions', () => {
     expect(initData.runtimeProfile).toEqual(resolveLocalInferenceProfile(true))
   })
 
-  it('uses the capability-owned ASR profile policy for process initialization', async () => {
+  it('uses the task-owned ASR profile policy for process initialization', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue(HARDWARE_KEY, true)
 
     const initData = await asrInferenceProcess.createInitData!()

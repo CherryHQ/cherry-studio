@@ -59,6 +59,7 @@ import {
   BinaryInstallingHint,
   type BinaryOperationError
 } from '@renderer/components/BinaryInstallErrorDialog'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider, SettingGroup, SettingRow, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -744,18 +745,16 @@ function DependencyToolItem({
               </span>
             )}
             <DropdownMenu>
-              <Tooltip content={t('common.more')} asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-8 text-muted-foreground hover:text-foreground"
-                    aria-label={`${name} · ${t('common.more')}`}>
-                    <Ellipsis className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </Tooltip>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  aria-label={`${name} · ${t('common.more')}`}>
+                  <Ellipsis className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {links}
                 {actions}
@@ -779,9 +778,9 @@ function DependencyToolItem({
         {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
       </div>
       {description && (
-        <p className="mt-2.5 line-clamp-2 text-xs leading-4 text-muted-foreground" title={description}>
-          {description}
-        </p>
+        <OverflowTitle title={description}>
+          <p className="mt-2.5 line-clamp-2 text-xs leading-4 text-muted-foreground">{description}</p>
+        </OverflowTitle>
       )}
       {links}
       {failure}

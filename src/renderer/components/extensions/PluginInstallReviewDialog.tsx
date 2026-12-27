@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
+import { quoteShellToken } from '@cherrystudio/agent-runtime/tools'
 import {
   Alert,
   Badge,
@@ -28,12 +29,18 @@ function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): strin
   return 'border-0 bg-muted text-muted-foreground'
 }
 
-export function PluginInstallReviewHeader({ preview }: { preview: PluginInstallPreview }) {
+export function PluginInstallReviewHeader({
+  preview,
+  className
+}: {
+  preview: PluginInstallPreview
+  className?: string
+}) {
   const { t } = useTranslation()
   const standalone = isStandaloneSkillWrapperPlugin({ ...preview, id: preview.pluginId, builtin: false })
 
   return (
-    <DialogHeader>
+    <DialogHeader className={className}>
       <DialogTitle>
         {standalone ? t('extensions.install.skill.review_title') : t('settings.plugins.installReviewTitle')}
       </DialogTitle>
@@ -50,12 +57,20 @@ export interface PluginInstallReviewContentProps {
 }
 
 /** Shared summary of skills, MCP servers, stdio command warnings, and diagnostics for a staged plugin preview. */
-export function PluginInstallReviewContent({ preview, errorMessage }: PluginInstallReviewContentProps) {
+export function PluginInstallReviewContent(props: PluginInstallReviewContentProps) {
+  return (
+    <ScrollArea className="-mx-1 max-h-[55vh] min-h-16" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
+      <PluginInstallReviewBody {...props} />
+    </ScrollArea>
+  )
+}
+
+export function PluginInstallReviewBody({ preview, errorMessage }: PluginInstallReviewContentProps) {
   const { t } = useTranslation()
   const hasStdioServer = preview.mcpServers.some((server) => server.type === 'stdio')
 
   return (
-    <ScrollArea className="-mx-1 max-h-[55vh]" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
+    <>
       <div className="flex items-start gap-3">
         {preview.display.logoDataUrl && (
           <img
@@ -125,7 +140,8 @@ export function PluginInstallReviewContent({ preview, errorMessage }: PluginInst
           <div className="divide-y divide-border-subtle border-y border-border-subtle">
             {preview.mcpServers.map((server) => {
               const endpointPreview =
-                server.baseUrl?.trim() || [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')
+                server.baseUrl?.trim() ||
+                (server.command ? [server.command, ...(server.args ?? [])].map(quoteShellToken).join(' ') : '')
               const envPreview = Object.entries(server.env ?? {})
                 .map(([key, value]) => `${key}=${value}`)
                 .join('\n')
@@ -135,18 +151,23 @@ export function PluginInstallReviewContent({ preview, errorMessage }: PluginInst
 
               return (
                 <div key={server.key} className="flex flex-col gap-1.5 py-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-foreground">{server.name}</div>
-                      {endpointPreview && (
-                        <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{endpointPreview}</div>
-                      )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <div className="min-w-0 truncate text-xs font-medium text-foreground">{server.name}</div>
+                      <Badge
+                        variant="secondary"
+                        className={cn(
+                          'shrink-0 px-1.5 py-px text-xs font-normal',
+                          getTransportBadgeClass(server.type)
+                        )}>
+                        {getTransportLabel(server.type)}
+                      </Badge>
                     </div>
-                    <Badge
-                      variant="secondary"
-                      className={cn('shrink-0 px-1.5 py-px text-xs font-normal', getTransportBadgeClass(server.type))}>
-                      {getTransportLabel(server.type)}
-                    </Badge>
+                    {endpointPreview && (
+                      <div className="mt-0.5 font-mono text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
+                        {endpointPreview}
+                      </div>
+                    )}
                   </div>
                   {envPreview && (
                     <div className="space-y-1 text-xs">
@@ -183,7 +204,7 @@ export function PluginInstallReviewContent({ preview, errorMessage }: PluginInst
       )}
 
       {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
-    </ScrollArea>
+    </>
   )
 }
 
@@ -216,6 +237,7 @@ export function PluginInstallReviewDialog({
       {preview && (
         <DialogContent
           size="lg"
+          className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-y-auto"
           closeLabel={t('common.close')}
           closeOnOverlayClick={!confirming}
           data-testid="plugin-install-review-dialog">
