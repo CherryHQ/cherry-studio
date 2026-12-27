@@ -668,6 +668,17 @@ describe('classifyError', () => {
       streamStage: 'response-stream'
     })
     expect(classifyError(busyTextOnly).category).toBe('busy')
+
+    // Busy wording beside an authoritative HTTP status is the provider's own
+    // diagnosis (429 → rate_limit), never a native busy rejection.
+    const providerBusy = makeError({
+      name: 'APIError',
+      message: 'Service unavailable or busy',
+      statusCode: 429,
+      providerErrorCategory: 'busy',
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(providerBusy).category).toBe('rate_limit')
   })
 
   it('explains an image aspect-ratio rejection and preserves its reported position', () => {

@@ -35,7 +35,7 @@ import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@share
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
 import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { isBusyErrorMessage } from '@shared/utils/errorCategory'
+import { extractHttpStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import { validateEditedInput } from '../../agentSession/editInput'
 import {
@@ -81,6 +81,17 @@ function isBusyRejectedReply(parts: CherryMessagePart[] | undefined): boolean {
   const terminalError = [...list].reverse().find((part) => part.type === 'data-error')
   if (!terminalError || terminalError.type !== 'data-error') return false
   const data = terminalError.data as Record<string, unknown> | undefined
+  // An authoritative provider HTTP status (429 rate limit, 503 server, …) already
+  // has its own diagnosis: busy-looking wording inside such a failure is the
+  // provider's message, not proof the native runtime never admitted the turn,
+  // so it must never authorize deleting the reply.
+  const status = typeof data?.statusCode === 'number' ? data.statusCode : (data?.status as number | undefined)
+  if (typeof status === 'number' && status >= 400) return false
+  try {
+    if (extractHttpStatus(JSON.stringify(data ?? {})) !== undefined) return false
+  } catch {
+    // Non-serializable data cannot carry a recoverable status either.
+  }
   let busy = data?.providerErrorCategory === 'busy'
   if (!busy) {
     try {
@@ -260,8 +271,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
     // admitted this already-persisted input: Main saved the user row (and its
     // pending reply) before the prompt was rejected. Retrying such a row as a
     // fresh send would persist a second user row for one input, so recover the
-    // saved row in place once its error reply is confirmed busy and still the
-    // branch tip (#26463).
+    // saved row in place once its error reply is confirmed busy, still the
+    // branch tip, and still the selected head: a Retry toast left visible from
+    // a sibling branch must not rewrite the inactive branch — it falls back to
+    // a fresh send on the selected branch instead (#26463).
     let busyRejectedReplyId: string | undefined
     if (
       unsent &&
@@ -278,6 +291,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         reply.status === 'error' &&
         !reply.delivery &&
         isBusyRejectedReply(reply.data?.parts) &&
+        parentMessageId === reply.id &&
         agentSessionMessageService.branchTip(sessionId, unsent.id) === reply.id
       ) {
         busyRejectedReplyId = reply.id
@@ -412,7 +426,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         )
       agentSessionMessageService.deleteSessionMessageTx(tx, validated.sessionId, busyReplyId)
       const assistantMessageId = uuidv7()
-      const [assistantMessage] = agentSessionMessageService.saveMessagesTx(
+      const [assistantMessage] = saveMessagesTxWithoutToolMedia(
         tx,
         {
           sessionId: validated.sessionId,
@@ -482,9 +496,14 @@ export class AgentChatContextProvider implements ChatContextProvider {
   private assertAppendable(validated: ValidatedAgentDispatch, tx?: DbOrTx): void {
     if (validated.deliveryMessage) return
     // A busy-rejected retry anchors on its saved user row; the row's rejected
-    // error reply must still be the branch tip so nothing was appended after it.
+    // error reply must still be the branch tip so nothing was appended after it,
+    // and must still be the selected head so the retry cannot rewrite an
+    // inactive branch the user has since navigated away from.
     const busyReplyId = validated.resendUnsent?.replyId
     if (busyReplyId) {
+      const head = getAgentSessionHead(tx ?? application.get('DbService').getDb(), validated.sessionId)
+      if (head !== busyReplyId)
+        throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a changed message branch')
       if (agentSessionMessageService.branchTip(validated.sessionId, validated.parentMessageId, tx) !== busyReplyId)
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a changed message branch')
       return

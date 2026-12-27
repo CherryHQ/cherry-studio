@@ -370,6 +370,9 @@ describe('AgentChatContextProvider', () => {
     )
     mocks.replyTo.mockReturnValue({ id: rejectedReplyId })
     mocks.inputBinding.mockReturnValue({ contextId: null })
+    // The rejected reply is still the selected head, as after its persistence
+    // advanced the branch head to it.
+    mocks.captureHead.mockReturnValue(rejectedReplyId)
     mocks.branchTip.mockImplementation((_sessionId: string, id: string) => (id === userRowId ? rejectedReplyId : id))
 
     const prepared = await provider.prepareDispatch(
@@ -392,6 +395,64 @@ describe('AgentChatContextProvider', () => {
       expect.objectContaining({ assistantMessageId: replacementReplyId })
     )
     expect(prepared.reservedMessages?.map((message) => message.id)).toEqual([userRowId, replacementReplyId])
+  })
+
+  it('fresh-sends a busy retry left on an inactive branch instead of rewriting it', async () => {
+    const userRowId = 'user-row-1'
+    const rejectedReplyId = 'assistant-rejected'
+    mocks.getSessionMessage.mockImplementation((_sessionId: string, id: string) =>
+      id === userRowId
+        ? {
+            id: userRowId,
+            sessionId: 'session-1',
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'follow up' }] }
+          }
+        : {
+            id: rejectedReplyId,
+            sessionId: 'session-1',
+            role: 'assistant',
+            status: 'error',
+            data: {
+              parts: [
+                {
+                  type: 'data-error',
+                  data: {
+                    name: 'RequestError',
+                    message: 'RequestError -32600: another turn is already in progress',
+                    code: '-32600',
+                    data: { code: 'turn.agent_busy' },
+                    providerErrorCategory: 'busy'
+                  }
+                }
+              ]
+            }
+          }
+    )
+    mocks.replyTo.mockReturnValue({ id: rejectedReplyId })
+    mocks.inputBinding.mockReturnValue({ contextId: null })
+    // The user selected a sibling branch after the rejection; the rejected
+    // reply is no longer the selected head.
+    mocks.captureHead.mockReturnValue('sibling-head')
+    mocks.branchTip.mockImplementation((_sessionId: string, id: string) => (id === userRowId ? rejectedReplyId : id))
+
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({
+        userMessageParts: [{ type: 'text', text: 'follow up' }],
+        resendUnsentMessageId: userRowId
+      })
+    )
+
+    // Fresh send on the selected branch: a new user row under the sibling
+    // head, and the inactive branch's rejected reply is left untouched.
+    expect(mocks.deleteSessionMessageTx).not.toHaveBeenCalled()
+    expect(mocks.runtimeRetargetBranchHead).not.toHaveBeenCalled()
+    expect(mocks.saveMessagesTx.mock.calls[0][1].parentId).toBe('sibling-head')
+    expect(mocks.saveMessagesTx.mock.calls[0][1].messages).toHaveLength(2)
+    expect(prepared.reservedMessages?.map((message) => message.id)).not.toContain(userRowId)
+    expect(prepared.models[0].request.messageId).toBeDefined()
   })
 
   it('preserves typed workspace validation errors for the dispatch boundary', async () => {

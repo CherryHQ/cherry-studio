@@ -473,7 +473,14 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   ) {
     return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
   }
-  if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
+  // A `busy` tag beside an authoritative HTTP status is provider prose, not a
+  // native busy rejection: let the status classify it below (429 → rate_limit).
+  const hasAuthoritativeStatus = numStatus !== undefined && numStatus >= 400
+  if (
+    isErrorCategory(providerCategory) &&
+    providerCategory !== 'unknown' &&
+    !(providerCategory === 'busy' && hasAuthoritativeStatus)
+  ) {
     return classify(resolveProviderCategory(providerCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
@@ -512,9 +519,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     // message does; a bare -32600 from another RPC surface must not hijack diagnosis.
     const busyText = [error.message ?? '', responseBodyText, dataText, codeText].filter(Boolean).join('\n')
     if (
-      busyText.toLowerCase().includes('busy') ||
-      busyText.toLowerCase().includes('already in progress') ||
-      isBusyErrorMessage(busyText)
+      !hasAuthoritativeStatus &&
+      (busyText.toLowerCase().includes('busy') ||
+        busyText.toLowerCase().includes('already in progress') ||
+        isBusyErrorMessage(busyText))
     ) {
       return classify('busy')
     }

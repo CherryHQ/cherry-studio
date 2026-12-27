@@ -2483,6 +2483,69 @@ describe('AgentSessionRuntimeService', () => {
       ])
     })
 
+    it('reports a retained failed turn to drainInFlight and listActiveWork after settling idle', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, {
+        type: 'reply-delivery-failed',
+        turn,
+        error: { name: 'Error', message: 'terminal write rejected', stack: null }
+      })
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+      expect(service.isSessionBusy('session-1')).toBe(false)
+
+      // The turn left the runtime state, but its reply is still unpersisted:
+      // backup drain verdicts and the restore pre-flight must keep seeing it.
+      await expect(service.drainInFlight({ timeoutMs: 100 })).resolves.toEqual({ stragglerIds: ['session-1'] })
+      expect(service.listActiveWork()).toContainEqual(
+        expect.objectContaining({ id: 'session-1', summary: expect.stringContaining('retainedFailed=true') })
+      )
+    })
+
+    it('retries retained persistence on a user Stop that keeps an idle connection', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, {
+        type: 'reply-delivery-failed',
+        turn,
+        error: { name: 'Error', message: 'terminal write rejected', stack: null }
+      })
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+      const connection = {
+        contextId: 'ctx-1',
+        close: vi.fn(async () => {}),
+        send: vi.fn(async () => {}),
+        events: [],
+        retainOnStop: false,
+        isIdleForStop: () => true
+      }
+      entry.runtimeState.connection = { kind: 'connected', connection: connection as never, occupancy: {} }
+      mocks.getSessionMessage.mockReturnValue({ id: 'assistant-1', role: 'assistant', data: { parts: [] } })
+
+      await expect(service.stopSession('session-1', 'user-requested')).resolves.toBeUndefined()
+
+      // Stop kept the connection (no close), yet still retried the retained
+      // write instead of finishing with the reply unpersisted.
+      expect(connection.close).not.toHaveBeenCalled()
+      expect(getEntry(service)).toBe(entry)
+      expect(
+        mocks.saveMessage.mock.calls.some((call) => (call[0] as { message: { id?: string } }).message.id === turn.runId)
+      ).toBe(true)
+      expect(entry.retainedFailedTurns?.size ?? 0).toBe(0)
+    })
+
     it('retargets the branch anchor from a deleted busy-rejected reply to its replacement', () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
