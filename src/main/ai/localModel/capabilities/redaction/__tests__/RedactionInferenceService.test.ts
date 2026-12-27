@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
 
-const { mockClientRequest, mockResolveInstalledDir, mockRuntimeReady } = vi.hoisted(() => ({
+const { mockClientRequest, mockIsDefaultModelReady, mockResolveInstalledDir, mockRuntimeReady } = vi.hoisted(() => ({
   mockClientRequest: vi.fn(),
+  mockIsDefaultModelReady: vi.fn((task: string) => task === 'redaction'),
   mockResolveInstalledDir: vi.fn(() => '/models/astrlink-guard-int8'),
   mockRuntimeReady: vi.fn(() => true)
 }))
@@ -13,6 +14,7 @@ vi.mock('@application', async () => {
   const result = mockApplicationFactory()
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
+    if (name === 'LocalModelService') return { isDefaultModelReady: mockIsDefaultModelReady }
     if (name === 'UtilityProcessManager') {
       return {
         register: vi.fn(),
@@ -61,6 +63,12 @@ describe('RedactionInferenceService', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('reports a busy redaction bundle as unavailable even while its files and runtime are present', () => {
+    mockIsDefaultModelReady.mockReturnValueOnce(false)
+    expect(service.isModelReady()).toBe(false)
+    expect(service.isModelReady()).toBe(true)
   })
 
   it('keeps the breaker open when three timed-out calls finish successfully in the worker', async () => {

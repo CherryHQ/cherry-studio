@@ -1,3 +1,4 @@
+import { application } from '@application'
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { LOCAL_REDACTION_BUNDLE_ID } from '@shared/data/presets/localModel'
 
@@ -39,9 +40,7 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
   }
 
   isModelReady(): boolean {
-    const bundle = LOCAL_MODEL_BUNDLES[LOCAL_REDACTION_BUNDLE_ID]
-    const modelDir = localModelStorageService.resolveInstalledDir(bundle)
-    return Boolean(modelDir && runtimeReady(bundle))
+    return application.get('LocalModelService').isDefaultModelReady('redaction')
   }
 
   private isCircuitOpen(now = Date.now()): boolean {
