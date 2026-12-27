@@ -51,13 +51,28 @@ export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
 }
 
 export const registerChatDraftPresence = chatDraftPresenceManager.register
+export const notifyChatDraftPresence = chatDraftPresenceManager.notify
+export const hasChatDraftPresenceListeners = chatDraftPresenceManager.hasListeners
 
 export function readChatDraftPresence(topicId: string): boolean {
   return chatDraftPresenceManager.read(topicId) ?? hasChatDraftContent(readChatDraftCache(topicId))
 }
 
+export function hasChatUnsavedChanges(topicId: string): boolean {
+  return readChatDraftPresence(topicId) || chatDraftPresenceManager.hasUnsavedEdit(topicId)
+}
+
 export function subscribeChatDraftCache(topicId: string, listener: () => void): () => void {
   return cacheService.subscribe(getChatDraftCacheKey(topicId), listener)
+}
+
+export function subscribeChatDraftPresence(topicId: string, listener: () => void): () => void {
+  const unsubscribeCache = subscribeChatDraftCache(topicId, listener)
+  const unsubscribePresence = chatDraftPresenceManager.subscribe(topicId, listener)
+  return () => {
+    unsubscribeCache()
+    unsubscribePresence()
+  }
 }
 
 export function isSameChatDraftCache(left: ChatComposerDraftCache, right: ChatComposerDraftCache): boolean {

@@ -1,5 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 
@@ -7,10 +7,14 @@ import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
+  hasChatDraftPresenceListeners,
+  hasChatUnsavedChanges,
   isSameChatDraftCache,
+  notifyChatDraftPresence,
   readChatDraftCache,
   readChatDraftPresence,
   registerChatDraftPresence,
+  subscribeChatDraftPresence,
   writeChatDraftCache
 } from '../chat/chatDraftCache'
 
@@ -169,5 +173,126 @@ describe('chatDraftCache', () => {
     expect(isSameChatDraftCache(base, { ...base, files: [{ ...file, fileTokenSourceId: 'source-2' }] })).toBe(false)
     expect(isSameChatDraftCache(base, { ...base, modelMultiSelectMode: true })).toBe(false)
     expect(isSameChatDraftCache(base, { ...base, knowledgeBaseIds: [] })).toBe(false)
+  })
+
+  it('notifies presence subscribers across registration, explicit notify, cache writes, and cleanup', () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeChatDraftPresence('topic-notify', listener)
+    let release: (() => void) | undefined
+    try {
+      release = registerChatDraftPresence('topic-notify', () => true)
+      expect(listener).toHaveBeenCalledTimes(1)
+
+      notifyChatDraftPresence('topic-notify')
+      expect(listener).toHaveBeenCalledTimes(2)
+
+      writeChatDraftCache('topic-notify', { ...readChatDraftCache('topic-notify'), text: 'cached' })
+      expect(listener).toHaveBeenCalledTimes(3)
+
+      release()
+      release = undefined
+      expect(listener).toHaveBeenCalledTimes(4)
+
+      unsubscribe()
+      notifyChatDraftPresence('topic-notify')
+      writeChatDraftCache('topic-notify', { ...readChatDraftCache('topic-notify'), text: '' })
+      expect(listener).toHaveBeenCalledTimes(4)
+    } finally {
+      release?.()
+      unsubscribe()
+    }
+  })
+
+  it('does not notify again when an earlier cleanup runs after remount', () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeChatDraftPresence('topic-idempotent', listener)
+    const releasePrevious = registerChatDraftPresence('topic-idempotent', () => false)
+    releasePrevious()
+    const releaseCurrent = registerChatDraftPresence('topic-idempotent', () => true)
+    try {
+      listener.mockClear()
+      releasePrevious()
+      expect(listener).not.toHaveBeenCalled()
+      expect(readChatDraftPresence('topic-idempotent')).toBe(true)
+    } finally {
+      releaseCurrent()
+      unsubscribe()
+    }
+  })
+
+  it('notifies sibling subscribers even when an earlier listener unsubscribes itself', () => {
+    const sibling = vi.fn()
+    let unsubscribeSelf: () => void = () => {}
+    const self = vi.fn(() => {
+      unsubscribeSelf()
+    })
+    unsubscribeSelf = subscribeChatDraftPresence('topic-snapshot', self)
+    const unsubscribeSibling = subscribeChatDraftPresence('topic-snapshot', sibling)
+    try {
+      notifyChatDraftPresence('topic-snapshot')
+      expect(self).toHaveBeenCalledTimes(1)
+      expect(sibling).toHaveBeenCalledTimes(1)
+
+      notifyChatDraftPresence('topic-snapshot')
+      expect(self).toHaveBeenCalledTimes(1)
+      expect(sibling).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribeSelf()
+      unsubscribeSibling()
+    }
+  })
+
+  it('tracks unsaved edits separately from draft presence and keeps concurrent composers independent', () => {
+    const releaseEmpty = registerChatDraftPresence(
+      'topic-unsaved',
+      () => false,
+      () => false
+    )
+    const releaseEditing = registerChatDraftPresence(
+      'topic-unsaved',
+      () => false,
+      () => true
+    )
+    const releaseOther = registerChatDraftPresence(
+      'topic-other',
+      () => false,
+      () => true
+    )
+    try {
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(true)
+      expect(readChatDraftPresence('topic-unsaved')).toBe(false)
+      expect(hasChatUnsavedChanges('topic-other')).toBe(true)
+
+      releaseEditing()
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(false)
+      expect(hasChatUnsavedChanges('topic-other')).toBe(true)
+
+      writeChatDraftCache('topic-unsaved', { ...readChatDraftCache('topic-unsaved'), text: 'Cached draft' })
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(false)
+
+      releaseEmpty()
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(true)
+    } finally {
+      releaseEmpty()
+      releaseEditing()
+      releaseOther()
+    }
+    expect(hasChatUnsavedChanges('topic-other')).toBe(false)
+  })
+
+  it('reports whether any draft presence listener is subscribed', () => {
+    expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(false)
+    const unsubscribeA = subscribeChatDraftPresence('topic-listeners', vi.fn())
+    const unsubscribeB = subscribeChatDraftPresence('topic-listeners', vi.fn())
+    try {
+      expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(true)
+      unsubscribeA()
+      expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(true)
+      unsubscribeB()
+      expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(false)
+    } finally {
+      unsubscribeA()
+      unsubscribeB()
+    }
   })
 })
