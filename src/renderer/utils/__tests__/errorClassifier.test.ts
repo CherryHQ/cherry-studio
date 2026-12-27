@@ -188,6 +188,37 @@ describe('classifyError', () => {
     })
   })
 
+  // Gateways may give a schema path or omit both the tool name and keyword.
+  it('offers recovery only for explicit tool schema keyword rejections from a provider', () => {
+    const key = 'error.diagnosis.invalid_tool_schema'
+    const detail = 'Unsupported tool schema keyword'
+    const payload = JSON.stringify({ error: { message: detail, type: 'gateway_error', code: 'bad_request' } })
+    const wrapped = serializeError(new Error('400: ' + payload))
+    const path =
+      'tools[9].function.parameters.properties.elements.items.oneOf[11].properties.props.properties.rows.items contains unsupported field propertyNames'
+    for (const error of [
+      wrapped,
+      makeCopiedRetry('Bad Request', [wrapped]),
+      makeApiCallAttempt({ statusCode: 400, message: 'Bad Request', responseBody: payload }),
+      makeError({ statusCode: 400, message: path })
+    ]) {
+      expect(classifyError(error, 'custom')).toMatchObject({ category: 'bad_request', i18nKey: key })
+    }
+    for (const error of [
+      makeError({ statusCode: 401, message: detail }),
+      makeError({ statusCode: 400, message: detail, errorSource: 'local' }),
+      makeError({ statusCode: 400, message: 'response_format contains unsupported field propertyNames' }),
+      makeError({ statusCode: 400, message: 'Unsupported tool choice' }),
+      makeError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: JSON.stringify({ request: { message: detail } })
+      })
+    ]) {
+      expect(classifyError(error).i18nKey).not.toBe(key)
+    }
+  })
+
   describe('image-only file_data rejection (#27613)', () => {
     const detail =
       'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'
@@ -1477,6 +1508,48 @@ required service tier.`
   it('classifies a structured RECITATION finish reason as content', () => {
     const result = classifyError(makeError({ message: 'no object generated', finishReason: 'RECITATION' }))
     expect(result.category).toBe('content')
+  })
+
+  it.each([
+    'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+    'Summarization failed: Provider finish_reason: content_filter'
+  ])('classifies compaction content filter rejection specifically: %s', (message) => {
+    expect(classifyError(makeError({ message, providerId: 'openai' }), 'openai')).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('classifies tagged compaction_content_filtered errors specifically', () => {
+    expect(
+      classifyError(
+        makeError({
+          message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+          i18nKey: 'compaction_content_filtered'
+        })
+      )
+    ).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('keeps ordinary content_filter rejections on the generic content diagnosis', () => {
+    expect(classifyError(makeError({ message: 'Provider finish_reason: content_filter' }))).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.content',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    'Compaction failed: Summarization failed: context_length_exceeded',
+    'Compaction failed: Summarization failed: 400 Bad Request',
+    'Compaction failed: Summarization failed: 429 rate_limit_exceeded'
+  ])('does not misclassify non-content compaction errors as content filtered: %s', (message) => {
+    expect(classifyError(makeError({ message })).i18nKey).not.toBe('error.diagnosis.compaction_content_filtered')
   })
 
   // Server

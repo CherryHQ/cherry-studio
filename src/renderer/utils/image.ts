@@ -280,8 +280,13 @@ export type ImageCropArea = { x: number; y: number; width: number; height: numbe
  */
 export async function prepareEntityImageBytes(file: File, area?: ImageCropArea): Promise<Uint8Array<ArrayBuffer>> {
   try {
-    const bitmap = await createImageBitmap(file)
+    // Chromium can preview an SVG in an image element but cannot decode its File with createImageBitmap.
+    const bitmap = file.type === 'image/svg+xml' ? new Image() : await createImageBitmap(file)
     try {
+      if (bitmap instanceof HTMLImageElement) {
+        bitmap.src = URL.createObjectURL(file)
+        await bitmap.decode()
+      }
       // Cover crop: sample the framed square, or the largest centered one, and scale it to 128×128.
       const side = area?.width ?? Math.min(bitmap.width, bitmap.height)
       const sx = area?.x ?? (bitmap.width - side) / 2
@@ -296,7 +301,8 @@ export async function prepareEntityImageBytes(file: File, area?: ImageCropArea):
       if (!blob) throw new Error('toBlob returned null')
       return new Uint8Array(await blob.arrayBuffer())
     } finally {
-      bitmap.close()
+      if (bitmap instanceof HTMLImageElement) URL.revokeObjectURL(bitmap.src)
+      else bitmap.close()
     }
   } catch (error) {
     logger.error('Failed to process entity image', error as Error)
@@ -887,12 +893,12 @@ export const captureScrollableIframeAsBlob = async (
 export const svgToCanvas = async (svgElement: SVGElement, scale = 3): Promise<HTMLCanvasElement> => {
   // 获取 SVG 尺寸信息
   // 优先使用 viewBox；ECharts 等 SVG 渲染器可能直接设置 width/height 属性且没有 viewBox
-  const viewBox = svgElement.getAttribute('viewBox')?.split(' ').map(Number) || []
+  const viewBox = svgElement instanceof SVGSVGElement ? svgElement.viewBox.baseVal : null
   const attrWidth = parseFloat(svgElement.getAttribute('width') || '')
   const attrHeight = parseFloat(svgElement.getAttribute('height') || '')
   const rect = svgElement.getBoundingClientRect()
-  const width = viewBox[2] || svgElement.clientWidth || rect.width || attrWidth
-  const height = viewBox[3] || svgElement.clientHeight || rect.height || attrHeight
+  const width = viewBox?.width || svgElement.clientWidth || rect.width || attrWidth
+  const height = viewBox?.height || svgElement.clientHeight || rect.height || attrHeight
 
   // 序列化 SVG 内容
   const svgData = new XMLSerializer().serializeToString(svgElement)

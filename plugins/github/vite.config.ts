@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
-import { cherryPlugin } from '@cherrystudio/plugin-cli/vite'
+import { cherryPlugin, pluginCssPrefix } from '@cherrystudio/plugin-cli/vite'
 
 import pkg from './package.json' with { type: 'json' }
 import manifest from './plugin.json' with { type: 'json' }
@@ -31,7 +31,18 @@ export default defineConfig(({ mode }) => {
           }
           const css = bundle[namespace + '/ui/styles.css']
           if (css?.type !== 'asset') throw new Error('Missing GitHub stylesheet')
-          css.source = `@scope ([data-cherry-plugin="${manifest.name}"]) {\n${css.source}\n}\n`
+          // Tailwind emits global registrations even when its selectors live inside @scope.
+          const prefix = pluginCssPrefix(manifest.name)
+          const styles = String(css.source)
+          const animations = new Set(Array.from(styles.matchAll(/@keyframes\s+([\w-]+)/g), (match) => match[1]))
+          const scoped = styles
+            .replaceAll('--tw-', '--' + prefix + 'tw-')
+            .replaceAll('@layer ', '@layer ' + prefix)
+            .replaceAll('--animate-', '--' + prefix + 'animate-')
+            .replace(/(@keyframes\s+|animation:\s*(?:var\(--[\w-]+,\s*)?)([\w-]+)/g, (text, before, name) =>
+              animations.has(name) ? before + prefix + name : text
+            )
+          css.source = `@scope ([data-cherry-plugin="${manifest.name}"]) {\n${scoped}\n}\n`
         }
       }
     ],
