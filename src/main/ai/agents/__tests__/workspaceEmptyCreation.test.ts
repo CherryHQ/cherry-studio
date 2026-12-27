@@ -259,11 +259,12 @@ describe('workspaceEmptyCreation', () => {
   it('rejects macOS /usr/bin/git shim when CLT is absent and throws AI_AGENT_WORKSPACE_GIT_UNAVAILABLE in runGitInit', async () => {
     const root = await makeTempRoot()
 
+    // On Windows, path.resolve adds a drive letter even when simulating Darwin.
     const resolved = await resolveGitExecutable({
       findExecutable: async () => '/usr/bin/git',
       platform: 'darwin',
       checkMacOsClt: async () => false,
-      resolveRealpath: async (target) => target
+      resolveRealpath: async () => '/usr/bin/git'
     })
     expect(resolved).toBeNull()
 
@@ -272,7 +273,7 @@ describe('workspaceEmptyCreation', () => {
         findExecutable: async () => '/usr/bin/git',
         platform: 'darwin',
         checkMacOsClt: async () => false,
-        resolveRealpath: async (target) => target
+        resolveRealpath: async () => '/usr/bin/git'
       })
     ).rejects.toSatisfy(isAgentWorkspaceGitUnavailableError)
   })
