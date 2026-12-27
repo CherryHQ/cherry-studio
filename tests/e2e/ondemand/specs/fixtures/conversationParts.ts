@@ -14,7 +14,6 @@ export const catalogueReport = [
 
 export function conversationParts(origin: string, attachment: string, forkSource: string) {
   const data = {
-    'prompt-progress': { type: 'data-prompt-progress', data: { percent: 100, etaMs: 0 } },
     'agent-plan': {
       type: 'data-agent-plan',
       data: { entries: [{ content: 'Review inventory', priority: 'medium', status: 'completed' }] }
@@ -221,13 +220,7 @@ export function conversationParts(origin: string, attachment: string, forkSource
     [data.compact, data['compaction-anchor']],
     [data['conversation-reset'], data['agent-session-fork']],
     [data['imported-status'], data.error],
-    [
-      data['agent-task-event'],
-      data['knowledge-scope'],
-      data['scheduled-run-report'],
-      data['agent-plan'],
-      data['prompt-progress']
-    ]
+    [data['agent-task-event'], data['knowledge-scope'], data['scheduled-run-report'], data['agent-plan']]
   ]
   return { history, clear: data.clear, code }
 }
