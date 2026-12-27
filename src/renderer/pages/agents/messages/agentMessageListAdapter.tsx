@@ -11,6 +11,7 @@ import {
   pickMessageLeafActions,
   pickMessageLeafState
 } from '@renderer/components/chat/messages/messageListProviderBuilder'
+import { isAskUserQuestionToolName } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import {
   DEFAULT_MESSAGE_LIST_CONFIG,
@@ -153,8 +154,9 @@ function isLegacyApprovedApprovalCard(part: CherryMessagePart): boolean {
     output?: unknown
     approval?: { id?: unknown; approved?: unknown }
   }
+  const type = candidate.type
+  if (type?.startsWith('tool-') !== true || isAskUserQuestionToolName(type.slice(5))) return false
   return (
-    candidate.type?.startsWith('tool-') === true &&
     candidate.state === 'approval-responded' &&
     typeof candidate.approval?.id === 'string' &&
     candidate.approval.id.length > 0 &&

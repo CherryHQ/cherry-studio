@@ -1033,7 +1033,7 @@ describe('useAgentMessageListProviderValue', () => {
     }
   })
 
-  it('hides legacy approved parked approval cards while preserving denied, pending, dynamic, and completed rows', () => {
+  it('hides legacy approved parked approval cards while preserving denied, answered-question, pending, dynamic, and completed rows', () => {
     const topic = {
       id: 'agent-session:legacy-approval',
       assistantId: 'agent-1',
@@ -1076,6 +1076,25 @@ describe('useAgentMessageListProviderValue', () => {
         metadata: { createdAt: '2026-01-01T00:00:01.500Z', status: 'success' }
       },
       {
+        id: 'answered-question-card',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-AskUserQuestion',
+            toolCallId: 'call-question',
+            state: 'approval-responded',
+            input: {
+              questions: [
+                { question: 'Continue?', header: 'Confirm', options: [{ label: 'Yes' }], multiSelect: false }
+              ],
+              answers: { Confirm: 'Yes' }
+            },
+            approval: { id: 'approval-question', approved: true }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:01.750Z', status: 'success' }
+      },
+      {
         id: 'dynamic-tool-card',
         role: 'assistant',
         parts: [
@@ -1110,6 +1129,7 @@ describe('useAgentMessageListProviderValue', () => {
     expect(result.current.state.messages.map((message) => message.id)).toEqual([
       'pending-card',
       'denied-card',
+      'answered-question-card',
       'dynamic-tool-card',
       'completed-card'
     ])
