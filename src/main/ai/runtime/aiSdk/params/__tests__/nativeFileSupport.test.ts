@@ -144,4 +144,23 @@ describe('resolveNativeFileSupport', () => {
       expect(ns.pdf).toBe(expected)
     }
   )
+
+  it.each([
+    ['azure', 'azure-anthropic', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'claude-sonnet-4-5', true],
+    ['google-vertex', 'google-vertex-anthropic', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'claude-sonnet-4-5', true],
+    ['google-vertex', 'google-vertex-maas', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'meta/llama-4-scout-maas', false],
+    ['bedrock', 'bedrock', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'global.anthropic.claude-sonnet-4-6', true],
+    ['bedrock', 'bedrock', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'amazon.nova-pro-v1:0', false]
+  ] as const)(
+    'resolves native pdf support using runtimeProviderId (%s -> %s, %s, %s)',
+    (aiSdkProviderId, runtimeProviderId, endpointType, apiModelId, expected) => {
+      const ns = resolveNativeFileSupport(
+        makeProvider({ id: aiSdkProviderId }),
+        makeModel({ id: `${aiSdkProviderId}::${apiModelId}`, apiModelId, name: apiModelId }),
+        { aiSdkProviderId, runtimeProviderId, endpointType }
+      )
+
+      expect(ns.pdf).toBe(expected)
+    }
+  )
 })

@@ -97,3 +97,21 @@ describe('matchVendor — creator/runtime parity for openai, mistral, minimax', 
     expect(matchVendor('minimax-m2')).toBe('minimax')
   })
 })
+
+describe('matchVendor — AWS Bedrock cross-region Anthropic prefixes', () => {
+  it.each([
+    'global.anthropic.claude-sonnet-4-6',
+    'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+    'eu.anthropic.claude-haiku-4-5-20251001-v1:0',
+    'apac.anthropic.claude-3-7-sonnet-20250219-v1:0'
+  ])('matches %s as anthropic', (modelId) => {
+    expect(matchVendor(modelId)).toBe('anthropic')
+  })
+
+  it('does not classify non-Claude Bedrock IDs or cross-vendor IDs as anthropic', () => {
+    expect(matchVendor('amazon.nova-pro-v1:0')).toBeUndefined()
+    expect(matchVendor('deepseek.r1-v1:0')).toBe('deepseek')
+    expect(matchVendor('global.meta.llama4-scout')).toBeUndefined()
+    expect(matchVendor('deepseek.anthropic.claude')).toBe('deepseek')
+  })
+})

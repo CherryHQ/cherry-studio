@@ -28,6 +28,25 @@ const openaiProvider = () =>
     endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' } }
   })
 
+const aihubmixAnthropicProvider = () =>
+  makeProvider({
+    id: 'aihubmix',
+    defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'aihubmix' } }
+  })
+
+const pdfBase64 = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n').toString('base64')
+const pdfDocumentBlock = {
+  type: 'document',
+  title: 'report.pdf',
+  source: { type: 'base64', media_type: 'application/pdf', data: pdfBase64 }
+} as const
+const textDocumentBlock = {
+  type: 'document',
+  title: 'notes.txt',
+  source: { type: 'text', media_type: 'text/plain', data: 'Plain text document body.' }
+} as const
+
 const resolveTo = (model: ReturnType<typeof makeModel>, provider = anthropicProvider()) =>
   mocks.resolveGatewayModelAddress.mockReturnValue({
     providerId: 'p',
@@ -193,5 +212,52 @@ describe('estimateAnthropicRequestTokens', () => {
     const messages = [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url } }] }]
     const count = await estimateAnthropicRequestTokens(body(messages))
     expect(count).toBe(4)
+  })
+
+  it('skips remote count_tokens and counts omission text locally for PDF documents on Anthropic-dialect aggregators', async () => {
+    resolveTo(makeModel({ apiModelId: 'claude-sonnet-4-5', capabilities: [] }), aihubmixAnthropicProvider())
+    const messages = [
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'Read', input: {} }] },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'tu1', content: [pdfDocumentBlock] }]
+      }
+    ]
+    const count = await estimateAnthropicRequestTokens(body(messages))
+    expect(mocks.tryRemoteAnthropicCount).not.toHaveBeenCalled()
+    expect(Number.isFinite(count)).toBe(true)
+    expect(count).toBeGreaterThan(20)
+  })
+
+  it('skips remote count_tokens for top-level PDF document blocks on Anthropic-dialect aggregators', async () => {
+    resolveTo(makeModel({ apiModelId: 'claude-sonnet-4-5', capabilities: [] }), aihubmixAnthropicProvider())
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [pdfDocumentBlock] }]))
+    expect(mocks.tryRemoteAnthropicCount).not.toHaveBeenCalled()
+    expect(Number.isFinite(count)).toBe(true)
+    expect(count).toBeGreaterThan(10)
+  })
+
+  it('still uses remote count_tokens for text-source documents on Anthropic-dialect aggregators', async () => {
+    resolveTo(makeModel({ apiModelId: 'claude-sonnet-4-5', capabilities: [] }), aihubmixAnthropicProvider())
+    mocks.tryRemoteAnthropicCount.mockResolvedValue(42)
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [textDocumentBlock] }]))
+    expect(mocks.tryRemoteAnthropicCount).toHaveBeenCalledTimes(1)
+    expect(count).toBe(42)
+  })
+
+  it('still uses remote count_tokens for native PDF documents on first-party Anthropic', async () => {
+    resolveTo(makeModel({ apiModelId: 'claude-sonnet-4-5', capabilities: [] }), anthropicProvider())
+    mocks.tryRemoteAnthropicCount.mockResolvedValue(123)
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [pdfDocumentBlock] }]))
+    expect(mocks.tryRemoteAnthropicCount).toHaveBeenCalledTimes(1)
+    expect(count).toBe(123)
+  })
+
+  it('counts top-level PDF document omission placeholder on unsupported OpenAI-compatible routes', async () => {
+    resolveTo(makeModel({ apiModelId: 'deepseek-chat', capabilities: [] }), openaiProvider())
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [pdfDocumentBlock] }]))
+    expect(mocks.tryRemoteAnthropicCount).not.toHaveBeenCalled()
+    // FILE_OVERHEAD alone is 5 (+ ~4 message framing = ~9); the omission placeholder is noticeably larger.
+    expect(count).toBeGreaterThan(15)
   })
 })

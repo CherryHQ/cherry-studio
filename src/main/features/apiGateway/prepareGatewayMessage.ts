@@ -7,7 +7,8 @@ import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
   resolveAiSdkProviderId,
   resolveEffectiveEndpoint,
-  resolveEndpointProviderOptionsKey
+  resolveEndpointProviderOptionsKey,
+  resolveRuntimeProviderId
 } from '@main/ai/provider/endpoint'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import { resolveNativeFileSupport } from '@main/ai/runtime/aiSdk'
@@ -127,12 +128,13 @@ export async function prepareGatewayMessage(
       ? provider.settings?.cacheControl?.ttl
       : undefined
   const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
+  const runtimeProviderId = resolveRuntimeProviderId(provider, model, endpoint.endpointType)
   const supportsPdfDocuments =
     inputFormat === 'anthropic'
       ? resolveNativeFileSupport(provider, model, {
           endpointType: endpoint.endpointType,
           aiSdkProviderId: adapter,
-          runtimeProviderId: adapter
+          runtimeProviderId
         }).pdf
       : undefined
   const converter = MessageConverterFactory.create(inputFormat, {

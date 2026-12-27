@@ -76,10 +76,17 @@ import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
-import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint, resolveWireModelId } from './endpoint'
+import {
+  resolveAiSdkProviderId,
+  resolveAzureRuntimeProviderId,
+  type ResolvedEndpoint,
+  resolveEffectiveEndpoint,
+  resolveVertexRuntimeProviderId,
+  resolveWireModelId
+} from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
-import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
+import { normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
 
 interface BaseConfig {
@@ -849,8 +856,7 @@ function buildVertexConfig(
     ? { ...googleCredentials, clientEmail, privateKey: formatPrivateKey(privateKey ?? '') }
     : undefined
 
-  const modelId = ctx.model.apiModelId ?? ctx.model.id
-  const isAnthropic = ctx.aiSdkProviderId === 'google-vertex-anthropic' || modelId.startsWith('claude')
+  const runtimeProviderId = resolveVertexRuntimeProviderId(ctx.model, ctx.aiSdkProviderId)
 
   // MaaS open/partner models (Llama, DeepSeek, Qwen, GLM, Kimi, gpt-oss) are served over
   // Vertex's OpenAI-compatible Chat Completions endpoint, not the Gemini generateContent
@@ -859,7 +865,7 @@ function buildVertexConfig(
   // OpenAI-compatible endpoint expects. Route them to the dedicated MaaS adapter, which mints
   // the GCP bearer token itself from the iam-gcp credentials.
   // Manually-added MaaS models must use the same `publisher/model-maas` form as listed models.
-  if (!isAnthropic && isVertexMaasModelId(modelId)) {
+  if (runtimeProviderId === 'google-vertex-maas') {
     return {
       providerId: 'google-vertex-maas',
       endpoint: ctx.endpoint,
@@ -875,6 +881,7 @@ function buildVertexConfig(
     } as ProviderConfig<'google-vertex-maas'>
   }
 
+  const isAnthropic = runtimeProviderId === 'google-vertex-anthropic'
   // Standard Vertex providers leave baseURL empty. Appending the publisher suffix to `''`
   // yields a truthy host-less URL (`/publishers/google`), which the Vertex SDK's `?? ` default
   // does NOT override — so it must stay `undefined` to let the SDK derive the full aiplatform
@@ -884,7 +891,7 @@ function buildVertexConfig(
     : undefined
 
   return {
-    providerId: isAnthropic ? 'google-vertex-anthropic' : 'google-vertex',
+    providerId: runtimeProviderId,
     endpoint: ctx.endpoint,
     providerSettings: {
       baseURL,
@@ -964,11 +971,10 @@ function isOfficialAzureOpenAIBaseURL(baseURL: string): boolean {
 function buildAzureConfig(
   ctx: BuilderContext
 ): ProviderConfig<'azure'> | ProviderConfig<'azure-anthropic'> | ProviderConfig<'azure-responses'> {
-  const modelId = ctx.model.apiModelId ?? ctx.model.id
-  const endpointType = ctx.endpointType
+  const runtimeProviderId = resolveAzureRuntimeProviderId(ctx.model, ctx.endpointType, ctx.aiSdkProviderId)
 
   // Azure + Claude model → azure-anthropic
-  if (modelId.startsWith('claude') || endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
+  if (runtimeProviderId === 'azure-anthropic') {
     return {
       providerId: 'azure-anthropic',
       endpoint: ctx.endpoint,
@@ -981,7 +987,7 @@ function buildAzureConfig(
   }
 
   const apiVersion = ctx.actualProvider.settings?.apiVersion?.trim()
-  const isResponsesVariant = ctx.aiSdkProviderId === 'azure-responses'
+  const isResponsesVariant = runtimeProviderId === 'azure-responses'
   const useDeploymentBasedUrls = Boolean(apiVersion && !isResponsesVariant)
   const useCustomGatewayV1 = !isOfficialAzureOpenAIBaseURL(ctx.baseConfig.baseURL) && !useDeploymentBasedUrls
 

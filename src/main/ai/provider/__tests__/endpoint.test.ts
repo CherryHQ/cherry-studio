@@ -11,6 +11,7 @@ import {
   resolveEmbeddingEndpoint,
   resolveProviderOptionsKey,
   resolveProviderVariant,
+  resolveRuntimeProviderId,
   resolveWireModelId
 } from '../endpoint'
 
@@ -732,5 +733,90 @@ describe('resolveEmbeddingEndpoint', () => {
     })
     const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
     expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject(resolveEffectiveEndpoint(provider, model))
+  })
+})
+
+describe('resolveRuntimeProviderId', () => {
+  const azurePreset = makeProvider({
+    id: 'azure-openai',
+    authType: 'iam-azure',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://myres.openai.azure.com',
+        adapterFamily: 'azure'
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+        baseUrl: 'https://myres.openai.azure.com',
+        adapterFamily: 'azure-responses'
+      }
+    }
+  })
+
+  it.each([
+    ['claude-sonnet-4-5', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'azure-anthropic'],
+    ['gpt-4o', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'azure'],
+    ['gpt-5', ENDPOINT_TYPE.OPENAI_RESPONSES, 'azure-responses'],
+    ['some-relay-model', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'azure-anthropic']
+  ] as const)('resolves Azure %s on %s to %s', (apiModelId, endpointType, expected) => {
+    expect(resolveRuntimeProviderId(azurePreset, makeModel({ apiModelId }), endpointType)).toBe(expected)
+  })
+
+  const vertexPreset = makeProvider({
+    id: 'vertexai',
+    authType: 'iam-gcp',
+    defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google-vertex' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'google-vertex-anthropic' }
+    }
+  })
+
+  it.each([
+    ['claude-sonnet-4-5', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'google-vertex-anthropic'],
+    ['gemini-2.5-pro', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'google-vertex'],
+    ['meta/llama-4-scout-maas', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'google-vertex-maas'],
+    ['claude-sonnet-4-5', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'google-vertex-anthropic']
+  ] as const)('resolves Vertex %s on %s to %s', (apiModelId, endpointType, expected) => {
+    expect(resolveRuntimeProviderId(vertexPreset, makeModel({ apiModelId }), endpointType)).toBe(expected)
+  })
+
+  it.each([
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic'],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'openai-compatible']
+  ] as const)('resolves managed Cherry Cloud on %s to %s', (endpointType, expected) => {
+    const cherryCloud = makeProvider({ id: 'cherryai-subscription' })
+    expect(resolveRuntimeProviderId(cherryCloud, makeModel({ apiModelId: 'claude-sonnet-4-5' }), endpointType)).toBe(
+      expected
+    )
+  })
+
+  it('delegates other providers to resolveAiSdkProviderId', () => {
+    const bedrock = makeProvider({
+      id: 'aws-bedrock',
+      authType: 'iam-aws',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'bedrock' } }
+    })
+    expect(
+      resolveRuntimeProviderId(
+        bedrock,
+        makeModel({ apiModelId: 'global.anthropic.claude-sonnet-4-6' }),
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      )
+    ).toBe('bedrock')
+
+    const customDeepSeek = makeProvider({
+      id: 'custom-deepseek',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {}
+    })
+    expect(
+      resolveRuntimeProviderId(
+        customDeepSeek,
+        makeModel({ apiModelId: 'deepseek-chat' }),
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      )
+    ).toBe('openai-compatible')
   })
 })

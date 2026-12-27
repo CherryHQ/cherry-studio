@@ -10,10 +10,19 @@ import { makeModel, makeProvider } from '@main/ai/__tests__/fixtures'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { BaseService } from '@main/core/lifecycle'
 import { createUniqueModelId, ENDPOINT_TYPE, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
-import type { Provider } from '@shared/data/types/provider'
+import type { AuthConfig, Provider } from '@shared/data/types/provider'
 
-const { mockGetProvider, mockListModels, mockIsInternalRequest, mockGetAgentSessionId } = vi.hoisted(() => ({
+const {
+  mockGetProvider,
+  mockGetAuthConfig,
+  mockResolveApiKey,
+  mockListModels,
+  mockIsInternalRequest,
+  mockGetAgentSessionId
+} = vi.hoisted(() => ({
   mockGetProvider: vi.fn<(providerId: string) => Provider>(),
+  mockGetAuthConfig: vi.fn<(providerId: string) => AuthConfig | null>(),
+  mockResolveApiKey: vi.fn(),
   mockListModels: vi.fn<() => Model[]>(),
   mockIsInternalRequest: vi.fn<(headers: Headers) => boolean>(),
   mockGetAgentSessionId: vi.fn<(headers: Headers) => string | undefined>()
@@ -33,7 +42,11 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 vi.mock('@data/services/ProviderService', () => ({
-  providerService: { getByProviderId: mockGetProvider }
+  providerService: {
+    getByProviderId: mockGetProvider,
+    getAuthConfig: mockGetAuthConfig,
+    resolveApiKey: mockResolveApiKey
+  }
 }))
 vi.mock('@data/services/ModelService', () => ({
   modelService: { list: mockListModels }
@@ -41,6 +54,8 @@ vi.mock('@data/services/ModelService', () => ({
 vi.mock('@logger', () => ({
   loggerService: { withContext: vi.fn(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() })) }
 }))
+
+import { providerToAiSdkConfig } from '@main/ai/provider/config'
 
 import { prepareGatewayMessage } from '../prepareGatewayMessage'
 
@@ -180,6 +195,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockIsInternalRequest.mockReturnValue(true)
   mockGetAgentSessionId.mockReturnValue(undefined)
+  mockGetAuthConfig.mockReturnValue(null)
+  mockResolveApiKey.mockReturnValue({
+    value: 'test-key',
+    apiKeySelection: { attribution: 'explicit', id: 'k', masked: 't***' }
+  })
 })
 
 describe('PDF history replay gateway serialization', () => {
@@ -193,6 +213,11 @@ describe('PDF history replay gateway serialization', () => {
       outputFormat: 'anthropic',
       requestHeaders: new Headers()
     })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+    expect(sdkConfig.providerId).toBe('openai-compatible')
     const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
     const { fetch, captured } = createDeepSeekContractFetch()
     const sdkModel = createOpenAICompatible({
@@ -522,5 +547,156 @@ describe('PDF history replay gateway serialization', () => {
       msg.parts.filter((part) => part.type === 'file' && part.mediaType === 'application/pdf')
     )
     expect(pdfParts).toHaveLength(1)
+  })
+
+  it('preserves native PDF for Azure Claude preset on openai-chat-completions matching providerToAiSdkConfig', async () => {
+    const provider = makeProvider({
+      id: 'azure-openai',
+      name: 'Azure OpenAI',
+      authType: 'iam-azure',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://myres.openai.azure.com',
+          adapterFamily: 'azure'
+        }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'claude-sonnet-4-5'),
+      providerId: provider.id,
+      apiModelId: 'claude-sonnet-4-5',
+      name: 'claude-sonnet-4-5',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    registerRoute(provider, model)
+
+    const prepared = await prepareGatewayMessage({
+      params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+
+    expect(sdkConfig.providerId).toBe('azure-anthropic')
+    const pdfParts = prepared.messages.flatMap((msg) =>
+      msg.parts.filter((part) => part.type === 'file' && part.mediaType === 'application/pdf')
+    )
+    expect(pdfParts).toHaveLength(1)
+    expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
+
+    const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAnthropic({
+      apiKey: 'test-key',
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return Response.json({
+          id: 'msg_azure_pdf_ok',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-sonnet-4-5',
+          content: [{ type: 'text', text: 'OK' }],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+    })('claude-sonnet-4-5')
+
+    await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
+
+    expect(JSON.stringify(body)).toContain('"type":"document"')
+    expect(JSON.stringify(body)).toContain('"media_type":"application/pdf"')
+    expect(JSON.stringify(body)).toContain(PDF_BASE64)
+  })
+
+  it('preserves native PDF for Vertex AI Claude on default google-generate-content matching providerToAiSdkConfig', async () => {
+    mockGetAuthConfig.mockImplementation((providerId) =>
+      providerId === 'vertexai' ? { type: 'iam-gcp', project: 'test-proj', location: 'us-east5' } : null
+    )
+    const provider = makeProvider({
+      id: 'vertexai',
+      name: 'VertexAI',
+      authType: 'iam-gcp',
+      defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google-vertex' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'google-vertex-anthropic' }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'claude-sonnet-4-5'),
+      providerId: provider.id,
+      apiModelId: 'claude-sonnet-4-5',
+      name: 'claude-sonnet-4-5',
+      endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+    })
+    registerRoute(provider, model)
+
+    const prepared = await prepareGatewayMessage({
+      params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+
+    expect(prepared.endpoint.endpointType).toBe(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    expect(sdkConfig.providerId).toBe('google-vertex-anthropic')
+    const pdfParts = prepared.messages.flatMap((msg) =>
+      msg.parts.filter((part) => part.type === 'file' && part.mediaType === 'application/pdf')
+    )
+    expect(pdfParts).toHaveLength(1)
+    expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
+  })
+
+  it('preserves native PDF for AWS Bedrock catalog Claude cross-region ID matching providerToAiSdkConfig', async () => {
+    mockGetAuthConfig.mockImplementation((providerId) =>
+      providerId === 'aws-bedrock'
+        ? { type: 'iam-aws', region: 'us-east-1', accessKeyId: 'AKIA', secretAccessKey: 'secret' }
+        : null
+    )
+    const provider = makeProvider({
+      id: 'aws-bedrock',
+      name: 'AWS Bedrock',
+      authType: 'iam-aws',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'bedrock' }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'global.anthropic.claude-sonnet-4-6'),
+      providerId: provider.id,
+      apiModelId: 'global.anthropic.claude-sonnet-4-6',
+      name: 'Claude Sonnet 4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    registerRoute(provider, model)
+
+    const prepared = await prepareGatewayMessage({
+      params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+
+    expect(sdkConfig.providerId).toBe('bedrock')
+    const pdfParts = prepared.messages.flatMap((msg) =>
+      msg.parts.filter((part) => part.type === 'file' && part.mediaType === 'application/pdf')
+    )
+    expect(pdfParts).toHaveLength(1)
+    expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
   })
 })

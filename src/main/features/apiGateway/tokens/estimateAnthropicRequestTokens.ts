@@ -7,10 +7,13 @@ import {
   resolveToolResultMediaCapabilities
 } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
+import { resolveAiSdkProviderId, resolveEffectiveEndpoint, resolveRuntimeProviderId } from '@main/ai/provider/endpoint'
+import { resolveNativeFileSupport } from '@main/ai/runtime/aiSdk'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { countToolDefs, estimateModelMessagesFootprint } from '@main/ai/tokens/footprint'
 import { getTextTokenizer } from '@main/ai/tokens/profiles'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory } from '../adapters'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from '../utils/models'
@@ -55,27 +58,48 @@ async function estimateConvertedRequest(
   signal: AbortSignal | undefined,
   internal: boolean
 ): Promise<number> {
-  const converter = MessageConverterFactory.create('anthropic')
-  const uiMessages = converter.toUIMessages(body)
-  const tools = converter.toAiSdkTools?.(body)
-  const wireTools = await toWireToolDefs(tools)
-
   let dialect: TokenDialect = 'anthropic'
   let caps = ALL_MEDIA
   let resolved: ResolvedGatewayModelAddress | undefined
+  let supportsPdfDocuments: boolean | undefined
   try {
     resolved = await resolveGatewayModelAddress(body.model, internal)
     dialect = resolveModelTokenDialect(resolved.provider, resolved.model)
     caps = resolveMediaCapabilities(resolved.model)
+    const endpoint = resolveEffectiveEndpoint(
+      resolved.provider,
+      resolved.model,
+      internal ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
+    )
+    const adapter = resolveAiSdkProviderId(resolved.provider, endpoint.endpointType)
+    const runtimeProviderId = resolveRuntimeProviderId(resolved.provider, resolved.model, endpoint.endpointType)
+    supportsPdfDocuments = resolveNativeFileSupport(resolved.provider, resolved.model, {
+      endpointType: endpoint.endpointType,
+      aiSdkProviderId: adapter,
+      runtimeProviderId
+    }).pdf
   } catch (error) {
     logger.warn('model resolve failed, using anthropic/all-media fallback', error as Error)
   }
 
+  const converter = MessageConverterFactory.create(
+    'anthropic',
+    supportsPdfDocuments !== undefined ? { supportsPdfDocuments } : undefined
+  )
+  const uiMessages = converter.toUIMessages(body)
+  const tools = converter.toAiSdkTools?.(body)
+  const wireTools = await toWireToolDefs(tools)
+
   // Anthropic: prefer the provider's authoritative count; fall through to local on failure.
+  // Skip remote counting when PDFs are downgraded to omission text so the estimate matches generation.
   // The remote request is the wire-converted one: historical `tool_use.name`s are rewritten
   // with the converter's mapping so they match the normalized definitions — else the endpoint
   // could reject the mismatch, or count an oversize raw name generation never transmits.
-  if (dialect === 'anthropic' && resolved) {
+  if (
+    dialect === 'anthropic' &&
+    resolved &&
+    !(supportsPdfDocuments === false && hasNonTextDocumentBlock(body.messages))
+  ) {
     const rename = converter.toProviderToolName?.bind(converter)
     const remote = await tryRemoteAnthropicCount(
       {
@@ -96,6 +120,29 @@ async function estimateConvertedRequest(
   const tokenizer = await getTextTokenizer(dialect)
   const messageTokens = await estimateModelMessagesFootprint(modelMessages, { dialect, tokenizer }, signal)
   return messageTokens + countToolDefs(wireTools, tokenizer)
+}
+
+function isNonTextDocumentBlock(block: unknown): boolean {
+  if (!block || typeof block !== 'object') return false
+  const record = block as { type?: unknown; source?: { type?: unknown } | null }
+  return record.type === 'document' && record.source?.type !== 'text'
+}
+
+function hasNonTextDocumentBlock(messages: MessageCreateParams['messages']): boolean {
+  if (!Array.isArray(messages)) return false
+  return messages.some((msg) => {
+    if (!Array.isArray(msg?.content)) return false
+    return msg.content.some((block) => {
+      if (isNonTextDocumentBlock(block)) return true
+      if (!block || typeof block !== 'object') return false
+      const toolResult = block as { type?: unknown; content?: unknown }
+      return (
+        toolResult.type === 'tool_result' &&
+        Array.isArray(toolResult.content) &&
+        toolResult.content.some(isNonTextDocumentBlock)
+      )
+    })
+  })
 }
 
 /** Rewrite historical `tool_use.name`s to the same wire-safe names the tool definitions use. */

@@ -33,8 +33,8 @@
  * by insertion order.
  */
 export const VENDOR_PATTERNS = {
-  /** Anthropic / Claude family. Also matches the AWS Bedrock `anthropic.claude-*` prefix. */
-  anthropic: /^(?:anthropic\.)?claude/i,
+  /** Anthropic / Claude family. Also matches AWS Bedrock `(region.)?anthropic.claude-*` prefixes. */
+  anthropic: /^(?:(?:(?:global|us|eu|apac|jp|au|ca|me|sa|af|us-gov)\.)?anthropic\.)?claude/i,
 
   /** Google Gemini family. */
   gemini: /^(?:gemini|palm|veo|imagen|learnlm|lyria)/i,

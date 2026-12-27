@@ -5,6 +5,7 @@ import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/
 import {
   getLowerBaseModelName,
   getRawModelId,
+  isAnthropicModel,
   isAudioModel,
   isClaude4SeriesModel,
   isClaude45ReasoningModel,
@@ -326,5 +327,21 @@ describe('getLowerBaseModelName', () => {
     ['local/kimi:cloud:archive:cloud', 'kimi:cloud:archive']
   ])('removes only the trailing listing suffix from %s', (id, expected) => {
     expect(getLowerBaseModelName(id)).toBe(expected)
+  })
+})
+
+describe('isAnthropicModel — AWS Bedrock cross-region Claude IDs', () => {
+  const modelWithId = (apiModelId: string): Model => ({ ...createModel(), apiModelId, name: apiModelId })
+
+  it.each([
+    ['global.anthropic.claude-sonnet-4-6', true],
+    ['us.anthropic.claude-sonnet-4-5-20250929-v1:0', true],
+    ['eu.anthropic.claude-haiku-4-5-20251001-v1:0', true],
+    ['arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-4-6', true],
+    ['amazon.nova-pro-v1:0', false],
+    ['deepseek.r1-v1:0', false],
+    ['global.meta.llama4-scout', false]
+  ])('classifies %s as %s', (apiModelId, expected) => {
+    expect(isAnthropicModel(modelWithId(apiModelId))).toBe(expected)
   })
 })

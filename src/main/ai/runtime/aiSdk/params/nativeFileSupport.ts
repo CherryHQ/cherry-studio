@@ -138,31 +138,31 @@ function resolveNativeAudioVideoSupport(
   return { audio: true, video: true }
 }
 
-function isFirstPartyFileProvider(provider: Provider, aiSdkProviderId: AppProviderId): boolean {
+function isFirstPartyFileProvider(provider: Provider, runtimeProviderId: AppProviderId): boolean {
   if (
     FORCE_TEXT_PROVIDER_IDS.has(provider.id) ||
     (provider.presetProviderId != null && FORCE_TEXT_PROVIDER_IDS.has(provider.presetProviderId))
   ) {
     return false
   }
-  return NATIVE_FILE_PROVIDER_IDS.has(aiSdkProviderId)
+  return NATIVE_FILE_PROVIDER_IDS.has(runtimeProviderId)
 }
 
-function supportsNativePdf(provider: Provider, model: Model, aiSdkProviderId: AppProviderId): boolean {
-  if (!isFirstPartyFileProvider(provider, aiSdkProviderId)) return false
-  if (aiSdkProviderId === 'openai' || aiSdkProviderId === 'azure' || aiSdkProviderId === 'azure-responses') {
+function supportsNativePdf(provider: Provider, model: Model, runtimeProviderId: AppProviderId): boolean {
+  if (!isFirstPartyFileProvider(provider, runtimeProviderId)) return false
+  if (runtimeProviderId === 'openai' || runtimeProviderId === 'azure' || runtimeProviderId === 'azure-responses') {
     return isOpenAILLMModel(model)
   }
   if (
-    aiSdkProviderId === 'anthropic' ||
-    aiSdkProviderId === 'anthropic-vertex' ||
-    aiSdkProviderId === 'azure-anthropic' ||
-    aiSdkProviderId === 'google-vertex-anthropic' ||
-    aiSdkProviderId === 'bedrock'
+    runtimeProviderId === 'anthropic' ||
+    runtimeProviderId === 'anthropic-vertex' ||
+    runtimeProviderId === 'azure-anthropic' ||
+    runtimeProviderId === 'google-vertex-anthropic' ||
+    runtimeProviderId === 'bedrock'
   ) {
     return isAnthropicModel(model)
   }
-  if (aiSdkProviderId === 'google' || aiSdkProviderId === 'google-vertex') {
+  if (runtimeProviderId === 'google' || runtimeProviderId === 'google-vertex') {
     return isGeminiModel(model)
   }
   return true
@@ -187,7 +187,7 @@ export function resolveNativeFileSupport(
   return {
     ...(openaiMedia || aihubmixAudio ? { audioInputPolicy: 'openai-responses' as const } : {}),
     image: isVisionModel(model),
-    pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
+    pdf: supportsNativePdf(provider, model, routing.runtimeProviderId),
     audio: mediaSupport.audio && isAudioModel(model),
     video: mediaSupport.video && isVideoModel(model)
   }
