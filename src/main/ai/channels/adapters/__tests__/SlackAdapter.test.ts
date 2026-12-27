@@ -152,13 +152,20 @@ describe('SlackAdapter', () => {
 
   // ─── Connection Lifecycle ─────────────────────────────────
 
-  it('stops before opening a socket when auth.test rejects the bot token', async () => {
+  it.each([
+    ['auth.test', 'invalid_auth'],
+    ['auth.test', 'not_allowed_token_type'],
+    ['apps.connections.open', 'not_allowed_token_type']
+  ])('stops before opening a socket when %s rejects the token with %s', async (method, error) => {
     vi.useFakeTimers()
-    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error: 'invalid_auth' }))
-    const adapter = createAdapter()
-    await connectWithRuntime(adapter)
+    if (method === 'apps.connections.open') {
+      mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, user_id: BOT_USER_ID }))
+    }
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error }))
+    const runtime = await connectWithRuntime(createAdapter())
+    runtime.retryNow()
     await vi.advanceTimersByTimeAsync(600_000)
-    expect(mockNetFetch).toHaveBeenCalledOnce()
+    expect(mockNetFetch).toHaveBeenCalledTimes(method === 'auth.test' ? 1 : 2)
     expect(mockWsInstances).toHaveLength(0)
   })
 

@@ -133,6 +133,8 @@ export class WeComAdapter extends ChannelAdapter {
     const client = new WSClient({
       botId: this.cfg.bot_id,
       secret: this.cfg.secret,
+      // Default auth retries take 31s, so the 30s handshake would restart a rejected subscription.
+      maxAuthFailureAttempts: 0,
       // SDK diagnostics can contain callback bodies and attachment decryption keys.
       logger: { debug() {}, info() {}, warn() {}, error() {} }
     })

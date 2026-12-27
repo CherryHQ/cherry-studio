@@ -345,7 +345,13 @@ describe('TelegramAdapter', () => {
     const request = phase === 'polling' ? mockBot.start : mockBot.api.setMyCommands
     request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { error_code: 401 }))
     const adapter = createAdapter()
-    await connectWithRuntime(adapter)
+    const connecting = connectWithRuntime(adapter)
+    if (phase === 'setMyCommands') {
+      await expect(connecting).rejects.toThrow('Unauthorized')
+      expect(mockBot.start).not.toHaveBeenCalled()
+    } else {
+      await connecting
+    }
     await vi.advanceTimersByTimeAsync(600_000)
     expect(mockBot.api.setMyCommands).toHaveBeenCalledOnce()
     expect(adapter.connected).toBe(false)

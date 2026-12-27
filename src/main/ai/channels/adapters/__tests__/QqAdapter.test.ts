@@ -242,9 +242,15 @@ describe('QqAdapter connection lifecycle', () => {
     await adapter.disconnect()
   })
 
-  it.each(['rejected', 'silent', 'ready'] as const)(
-    'immediately identifies once after a rejected RESUME when the new socket is %s',
-    async (outcome) => {
+  it.each([
+    { rejection: 'INVALID_SESSION', outcome: 'rejected' },
+    { rejection: 'INVALID_SESSION', outcome: 'silent' },
+    { rejection: 'INVALID_SESSION', outcome: 'ready' },
+    { rejection: 4006, outcome: 'ready' },
+    { rejection: 4007, outcome: 'silent' }
+  ])(
+    'identifies once after RESUME fails with $rejection when the new socket is $outcome',
+    async ({ rejection, outcome }) => {
       vi.useFakeTimers()
       mockGatewayStartupFetch()
       const sockets: FakeWebSocket[] = []
@@ -268,7 +274,7 @@ describe('QqAdapter connection lifecycle', () => {
       await connectWithRuntime(adapter)
       sockets[0].emit('message', ready('old'))
       mockNetFetch.mockRejectedValue(new Error('offline'))
-      sockets[0].emit('close', 1006, Buffer.from('dropped'))
+      sockets[0].emit('close', 4009, Buffer.from('connection expired'))
       await vi.advanceTimersByTimeAsync(5 * 60_000)
       mockGatewayStartupFetch()
       await vi.advanceTimersToNextTimerAsync()
@@ -277,8 +283,12 @@ describe('QqAdapter connection lifecycle', () => {
       await vi.advanceTimersByTimeAsync(25_000)
       expect(JSON.parse(resume.send.mock.calls[0][0]).op).toBe(6)
 
-      resume.emit('message', invalid)
-      resume.emit('close', 4009, Buffer.from('stale close'))
+      if (typeof rejection === 'number') {
+        resume.emit('close', rejection, Buffer.from('session rejected'))
+      } else {
+        resume.emit('message', invalid)
+        resume.emit('close', 4009, Buffer.from('stale close'))
+      }
       await vi.advanceTimersByTimeAsync(0)
       expect(sockets).toHaveLength(3)
       const fresh = sockets[2]

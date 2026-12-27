@@ -11,7 +11,12 @@ import {
   MAX_FILE_SIZE_BYTES
 } from '@main/utils/downloadAsBase64'
 
-import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
+import {
+  ChannelAdapter,
+  type ChannelAdapterConfig,
+  ChannelAuthError,
+  type SendMessageOptions
+} from '../../ChannelAdapter'
 import { formatChannelError, splitMessage } from '../../utils'
 
 const TELEGRAM_MAX_LENGTH = 4096
@@ -254,7 +259,7 @@ class TelegramAdapter extends ChannelAdapter {
       if (signal.aborted) return
       const details = formatChannelError(err)
       this.log.error('Telegram setMyCommands failed', { ...details })
-      if (details.statusCode === 401) return this.markDisconnected(details.error, 'manual')
+      if (details.statusCode === 401) throw new ChannelAuthError(details.error)
       throw err
     }
 

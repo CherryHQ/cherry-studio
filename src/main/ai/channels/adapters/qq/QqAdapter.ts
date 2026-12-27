@@ -299,6 +299,8 @@ class QqAdapter extends ChannelAdapter {
         code,
         reason: reason.toString()
       })
+      // The gateway can reject the session ID or sequence without sending INVALID_SESSION.
+      if (code === 4006 || code === 4007) return this.handleInvalidSession(handshake)
       this.handleConnectionLoss(`WebSocket closed: ${code}`)
     })
 
@@ -341,14 +343,21 @@ class QqAdapter extends ChannelAdapter {
         this.handleConnectionLoss('Gateway requested reconnect')
         break
       case OP_INVALID_SESSION:
-        this.log.warn('QQ invalid session')
-        this.sessionId = null
-        this.lastSeq = null
         this.closeActiveSocket()
-        // Only a rejected RESUME gets a fresh IDENTIFY within the original handshake deadline.
-        if (handshake.resuming && !this.connected) this.openGateway(handshake.url, handshake.signal)
-        else this.handleConnectionLoss('Invalid session')
+        this.handleInvalidSession(handshake)
         break
+    }
+  }
+
+  private handleInvalidSession(handshake: GatewayHandshake): void {
+    this.log.warn('QQ invalid session')
+    this.sessionId = null
+    this.lastSeq = null
+    // Only a rejected RESUME gets a fresh IDENTIFY within the original handshake deadline.
+    if (handshake.resuming && !this.connected && !handshake.signal.aborted) {
+      this.openGateway(handshake.url, handshake.signal)
+    } else {
+      this.handleConnectionLoss('Invalid session')
     }
   }
 

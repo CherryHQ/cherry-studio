@@ -30,6 +30,7 @@ const DEDUP_MAX_ENTRIES = 500
 const FATAL_SLACK_AUTH_ERRORS = new Set([
   'invalid_auth',
   'not_authed',
+  'not_allowed_token_type',
   'token_revoked',
   'token_expired',
   'account_inactive',
