@@ -131,6 +131,8 @@ export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
   retryInvalidOutput?: boolean
   /** Reuse the request's usage middleware so repair is its own invocation. */
   getUsagePlugins?: () => AiPlugin[]
+  /** Uses the actual repair target's redaction policy and the owning conversation's session. */
+  redaction?: AiPlugin
 }
 
 export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>): ToolCallRepairFunction<ToolSet> {
@@ -213,8 +215,10 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       `The previous tool call had invalid arguments. Produce a corrected JSON object that matches the schema, preserving the original intent.`,
       ``,
       `Tool: ${toolCall.toolName}`,
-      `Original arguments: ${inputStr}`,
-      `Validation error: ${error.message}`
+      // Validation errors can repeat the entire input, including escaped or unlabelled credentials.
+      ...(ctx.redaction
+        ? ['The user message contains the original arguments.']
+        : [`Original arguments: ${inputStr}`, `Validation error: ${error.message}`])
     ].join('\n')
     const prompt =
       prepared.mode === 'object'
@@ -240,14 +244,19 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       const executor = await createExecutor<AppProviderSettingsMap, T>(
         ctx.providerId,
         ctx.providerSettings,
-        ctx.getUsagePlugins?.()
+        ctx.redaction ? [ctx.redaction, ...(ctx.getUsagePlugins?.() ?? [])] : ctx.getUsagePlugins?.()
       )
       const generated = await executor.generateText(
         {
           model: ctx.modelId,
           headers: ctx.headers,
           abortSignal: ctx.signal,
-          prompt,
+          ...(ctx.redaction
+            ? {
+                system: prompt,
+                prompt: parsedInput.success && typeof parsedInput.value === 'string' ? parsedInput.value : inputStr
+              }
+            : { prompt }),
           // Strip `propertyNames` only when sound for strict grammar compilers like NVIDIA; otherwise fall back to
           // JSON mode with the raw schema in the prompt. Local `canonicalize` still enforces the original `schemaJson`.
           output: prepared.mode === 'object' ? Output.object({ schema: jsonSchema(prepared.schema) }) : Output.json()

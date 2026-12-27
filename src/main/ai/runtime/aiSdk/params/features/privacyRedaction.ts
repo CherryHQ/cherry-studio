@@ -38,9 +38,13 @@ export interface PrivacyRedactionContext {
   providerId: string
   providerName: string
   modelId: string
+  /** A repair request carries its arguments separately as the only user message. */
+  repairInput?: boolean
 }
 
-function resolveSourceAttribution(scope: RequestScope): Pick<PrivacyRedactionContext, 'sourceType' | 'sourceName'> {
+type RedactionScope = Pick<RequestScope, 'request' | 'assistant' | 'provider' | 'model' | 'sdkConfig'>
+
+function resolveSourceAttribution(scope: RedactionScope): Pick<PrivacyRedactionContext, 'sourceType' | 'sourceName'> {
   const conversation = scope.request.conversation
   if (scope.request.usageContext?.agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
     return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
@@ -109,14 +113,32 @@ function mapToolResult(output: LanguageModelV3ToolResultOutput, visit: TextVisit
   }
 }
 
+function mapRepairInput(text: string, visit: TextVisitor): string {
+  let input: unknown
+  try {
+    input = JSON.parse(text)
+  } catch {
+    // A malformed tool call may still contain detectable sensitive text.
+    return visit(text)
+  }
+  return JSON.stringify(mapJson(input, visit))
+}
+
 // Reuse one traversal for batched detection and replacement so slots cannot drift between fields.
-function mapReadableText(params: LanguageModelV3CallOptions, visit: TextVisitor): LanguageModelV3CallOptions {
+function mapReadableText(
+  params: LanguageModelV3CallOptions,
+  visit: TextVisitor,
+  repairInput = false
+): LanguageModelV3CallOptions {
   const prompt = params.prompt.map((message) => {
     if (message.role === 'system') return { ...message, content: visit(message.content) }
     if (message.role === 'user') {
       return {
         ...message,
-        content: message.content.map((part) => (part.type === 'text' ? { ...part, text: visit(part.text) } : part))
+        content: message.content.map((part) => {
+          if (part.type !== 'text') return part
+          return { ...part, text: repairInput ? mapRepairInput(part.text, visit) : visit(part.text) }
+        })
       }
     }
     if (message.role === 'assistant') {
@@ -156,22 +178,23 @@ interface CallState {
   degradedReason: string | null
 }
 
-async function maskCall(params: LanguageModelV3CallOptions, sessionId: string, settings: RedactionSettings) {
+async function maskCall(params: LanguageModelV3CallOptions, ctx: PrivacyRedactionContext, settings: RedactionSettings) {
+  const read = (visit: TextVisitor) => mapReadableText(params, visit, ctx.repairInput)
   const texts: string[] = []
   const fieldDetectors = new Map<number, RedactionDetector>()
-  mapReadableText(params, (text, field) => {
+  read((text, field) => {
     const detector = field && secretFieldDetector(field)
     if (detector) fieldDetectors.set(texts.length, detector)
     texts.push(text)
     return text
   })
-  const { results, degraded, degradedReason } = await redactionService.redactTextsSafe(texts, sessionId, settings, {
+  const { results, degraded, degradedReason } = await redactionService.redactTextsSafe(texts, ctx.sessionId, settings, {
     fieldDetectors
   })
   const hits = new Map<string, RedactionHitSummary>()
   for (const result of results) mergeHitSummary(hits, result.hits)
   let index = 0
-  const masked = mapReadableText(params, () => results[index++].redactedText)
+  const masked = read(() => results[index++].redactedText)
   return { masked, state: { hits: [...hits.values()], degraded, degradedReason } }
 }
 
@@ -422,7 +445,7 @@ export function createPrivacyRedactionMiddleware(
       const settings = getSettings()
       if (!settings.enabled) return params
       try {
-        const { masked, state } = await maskCall(params, ctx.sessionId, settings)
+        const { masked, state } = await maskCall(params, ctx, settings)
         calls.set(masked, state)
         return masked
       } catch (error) {
@@ -464,53 +487,57 @@ export function createPrivacyRedactionMiddleware(
   }
 }
 
+function shouldRedact(scope: RedactionScope): boolean {
+  // Fast zero-overhead path when disabled globally.
+  if (!redactionService.isEnabled()) return false
+
+  const settingsObj = scope.sdkConfig?.providerSettings
+  const baseUrl =
+    settingsObj && 'baseURL' in settingsObj && typeof settingsObj.baseURL === 'string' ? settingsObj.baseURL : undefined
+  return !redactionService.shouldExempt({
+    providerId: scope.provider.id,
+    providerType: scope.provider.presetProviderId,
+    modelId: scope.model.id,
+    baseUrl
+  })
+}
+
+function createPrivacyRedactionPlugin(scope: RedactionScope, options?: { repairInput?: boolean }) {
+  const requestId = `red-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const sessionId =
+    scope.request.usageContext?.agentSessionId ??
+    scope.request.conversation?.topicId ??
+    scope.request.conversation?.id ??
+    requestId
+  const { sourceType, sourceName } = resolveSourceAttribution(scope)
+  const ctx: PrivacyRedactionContext = {
+    ...options,
+    requestId,
+    sessionId,
+    sourceType,
+    sourceName,
+    providerId: scope.provider.id,
+    providerName: scope.provider.name || scope.provider.id,
+    modelId: formatAuditModelId(scope.model.id, scope.provider.id)
+  }
+
+  return definePlugin({
+    name: 'privacy-redaction',
+    enforce: 'pre',
+    configureContext: (context) => {
+      context.middlewares = context.middlewares || []
+      context.middlewares.push(createPrivacyRedactionMiddleware(ctx))
+    }
+  })
+}
+
+/** Apply the same destination policy when a secondary executor runs outside the regular feature pipeline. */
+export function maybeCreatePrivacyRedactionPlugin(scope: RedactionScope, options?: { repairInput?: boolean }) {
+  return shouldRedact(scope) ? createPrivacyRedactionPlugin(scope, options) : undefined
+}
+
 export const privacyRedactionFeature: RequestFeature = {
   name: 'privacy-redaction',
-
-  applies: (scope) => {
-    // Fast zero-overhead path when disabled globally.
-    if (!redactionService.isEnabled()) return false
-
-    const settingsObj = scope.sdkConfig?.providerSettings
-    const baseUrl =
-      settingsObj && 'baseURL' in settingsObj && typeof settingsObj.baseURL === 'string'
-        ? settingsObj.baseURL
-        : undefined
-    return !redactionService.shouldExempt({
-      providerId: scope.provider.id,
-      providerType: scope.provider.presetProviderId,
-      modelId: scope.model.id,
-      baseUrl
-    })
-  },
-
-  contributeModelAdapters: (scope) => {
-    const requestId = `red-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const sessionId =
-      scope.request.usageContext?.agentSessionId ??
-      scope.request.conversation?.topicId ??
-      scope.request.conversation?.id ??
-      requestId
-    const { sourceType, sourceName } = resolveSourceAttribution(scope)
-    const ctx: PrivacyRedactionContext = {
-      requestId,
-      sessionId,
-      sourceType,
-      sourceName,
-      providerId: scope.provider.id,
-      providerName: scope.provider.name || scope.provider.id,
-      modelId: formatAuditModelId(scope.model.id, scope.provider.id)
-    }
-
-    return [
-      definePlugin({
-        name: 'privacy-redaction',
-        enforce: 'pre',
-        configureContext: (context) => {
-          context.middlewares = context.middlewares || []
-          context.middlewares.push(createPrivacyRedactionMiddleware(ctx))
-        }
-      })
-    ]
-  }
+  applies: shouldRedact,
+  contributeModelAdapters: (scope) => [createPrivacyRedactionPlugin(scope)]
 }
