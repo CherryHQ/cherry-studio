@@ -2076,6 +2076,7 @@
   "error.diagnosis.go_to_settings": "Mergi la setări",
   "error.diagnosis.image_aspect_ratio": "O imagine atașată este prea lată sau prea înaltă pentru modelul selectat. Identificați imaginea în detaliile erorii, apoi decupați-o sau împărțiți-o înainte de a reîncerca.",
   "error.diagnosis.image_input_rejected": "Furnizorul a respins imaginea pentru acest model. Alegeți un model care acceptă imagini, eliminați imaginea sau trimiteți textul acesteia.",
+  "error.diagnosis.invalid_tool_schema": "Furnizorul a respins un cuvânt-cheie din schema unui instrument. Dezactivează instrumentele și încearcă din nou sau schimbă modelul.",
   "error.diagnosis.knowledge": "Vectorizarea bazei de cunoștințe a eșuat",
   "error.diagnosis.local_agent_auth": "Agentul local necesită autentificare sau configurarea accesului. Conectați-vă prin CLI sau verificați setările în Servicii pentru agenți și încercați din nou.",
   "error.diagnosis.local_agent_host_required": "Aplicația gazdă sau CLI necesară pentru agentul local nu este instalată. Instalați-o și încercați din nou.",

@@ -2073,6 +2073,7 @@
   "error.diagnosis.go_to_settings": "Vai alle impostazioni",
   "error.diagnosis.image_aspect_ratio": "Un’immagine allegata è troppo larga o troppo alta per il modello selezionato. Individua l’immagine nei dettagli dell’errore, quindi ritagliala o dividila prima di riprovare.",
   "error.diagnosis.image_input_rejected": "Il fornitore ha rifiutato le immagini per questo modello. Scegli un modello che supporta le immagini, rimuovi l’immagine o invia il suo testo.",
+  "error.diagnosis.invalid_tool_schema": "Il fornitore ha rifiutato una parola chiave nello schema di uno strumento. Disattiva gli strumenti e riprova oppure cambia modello.",
   "error.diagnosis.knowledge": "Vettorizzazione della base di conoscenza non riuscita",
   "error.diagnosis.local_agent_auth": "L’agente locale richiede l’accesso o la configurazione dell’autenticazione. Accedi tramite CLI o controlla le impostazioni in Servizi degli agenti e riprova.",
   "error.diagnosis.local_agent_host_required": "L'applicazione host o la CLI richiesta dall'agente locale non è installata. Installala e riprova.",
