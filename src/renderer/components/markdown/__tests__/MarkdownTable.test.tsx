@@ -209,3 +209,25 @@ it('keeps the final amount when column spans would push it beyond XFD', async ()
   await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
   expect(exportTableAsExcel).toHaveBeenCalledWith([[...Array(16).fill('Item'), 'Total', '42']])
 })
+
+it.each([999, 1000])('bounds the expanded worksheet for a %i-column span across 100 rows', async (span) => {
+  const user = userEvent.setup()
+  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+  const first = `<tr><td rowspan="0" colspan="${span}">Group</td><td>1</td></tr>`
+  const rest = '<tr><td>42</td></tr>'.repeat(99)
+  render(
+    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+      <AppMarkdown>{`<table><tbody>${first}${rest}</tbody></table>`}</AppMarkdown>
+    </MarkdownHostProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+  const [rows] = exportTableAsExcel.mock.calls[0]
+  expect(rows).toHaveLength(100)
+  if (span === 999) {
+    expect(rows[0]).toHaveLength(1000)
+    expect(rows[99][999]).toBe('42')
+  } else {
+    expect(rows[0]).toEqual(['Group', '1'])
+    expect(rows[99]).toEqual(['42'])
+  }
+})
