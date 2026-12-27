@@ -1562,12 +1562,16 @@ excerpts with 500/1,000 character budgets and an explicit omission marker. Faile
 retain at most 256 characters of error text. Persisted results reuse stored excerpts and
 structured identities without loading full blobs. Complete outputs remain in product
 history for display. Drivers use their ordinary input and attachment conversion.
-Pi Durable initializes reference text through a passive native write before dispatching the
-original input, so local commands and autonomous goal rounds retain the same model context.
-The native request ID deduplicates initialization across reopening. The reference entry starts
-no model run and is excluded from product projections and behavior-authorizing user history.
-Native admission still checks the original product message parts; reference context does
-not rewrite user messages or dispatch historical tools.
+Pi Durable initializes reference text through `seedReference(seedId, text)` — a passive native
+write keyed by the context ID — before dispatching the original input, so local commands and
+autonomous goal rounds retain the same model context. The runtime accepts a seed only while
+committed native user input, assistant output, compaction, or prior reference context is absent,
+returning `written`, `already-present`, or `history-exists`; any outcome settles `handoffStatus`
+to `delivered`, and a declined seed suppresses the `data-handoff` divider. Cross-agent delta
+updates use `syncDelta(deltaId, text)` with message-scoped request IDs and remain allowed after
+native history. The reference entry starts no model run and is excluded from product projections
+and behavior-authorizing user history. Native admission still checks the original product message
+parts; reference context does not rewrite user messages or dispatch historical tools.
 
 Fresh native bindings use the selected product position as their anchor, keeping sibling
 paths independent. Local commands route against the original input without reference-context
