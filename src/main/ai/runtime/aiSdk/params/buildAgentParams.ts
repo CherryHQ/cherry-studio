@@ -1058,7 +1058,7 @@ function parseReasoningEffortKind(value: unknown): ResolvedReasoningKind | undef
   if (typeof value !== 'string') return undefined
   const normalized = value.trim().toLowerCase()
   if (!normalized) return undefined
-  if (normalized === 'none' || normalized === 'disabled') return 'off'
+  if (normalized === 'none' || normalized === 'off' || normalized === 'disabled') return 'off'
   if (normalized === 'auto' || normalized === 'adaptive') return 'auto'
   return 'effort'
 }
