@@ -15,6 +15,7 @@ import {
   type VcsRemoteInfo
 } from '@cherrystudio/plugin-vcs/contract'
 
+import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
   AccountIssueDetail,
@@ -39,6 +40,7 @@ import type {
   MergePullRequestOutput,
   PrArtifact,
   PrArtifactsInput,
+  PrArtifactsResult,
   PrChangedFile,
   PrCommitSummary,
   PrDraftReviewComment,
@@ -339,7 +341,8 @@ export interface GitHubAdapter {
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
     signal?: AbortSignal
   ): Promise<AccountRepoList>
-  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifact[]>
+  getPrArtifactCredential(host: string, signal?: AbortSignal): Promise<string>
+  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifactsResult>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -1008,6 +1011,7 @@ const MAX_REVIEW_THREAD_PAGES = 5
 
 const PR_REVIEW_THREADS_QUERY = `
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     viewerPermission
     mergeCommitAllowed
@@ -3090,6 +3094,7 @@ export function createGhCliGitHubAdapter(
     args: readonly string[],
     runOpts?: {
       readonly cwd?: string
+      readonly env?: Readonly<Record<string, string>>
       readonly host?: string
       readonly signal?: AbortSignal
       readonly timeoutMs?: number
@@ -3117,6 +3122,31 @@ export function createGhCliGitHubAdapter(
 
   const getSettings = async (): Promise<GitHubPluginSettings> => {
     return (await opts.getSettings?.()) ?? DEFAULT_GITHUB_SETTINGS
+  }
+
+  // Keep the last observed credential per host. The renderer receives only its opaque ID.
+  const artifactCredentials = new Map<string, { token: string; id: string }>()
+  async function readArtifactCredential(host: string, signal?: AbortSignal) {
+    let token: string
+    try {
+      const { stdout } = await cli.runGh(['auth', 'token', '--hostname', host], { host, signal })
+      token = stdout.trim()
+    } catch {
+      // Never forward stdout or an error containing credential lookup output.
+      signal?.throwIfAborted()
+      artifactCredentials.delete(host)
+      throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'Cannot read the active GitHub CLI credential.')
+    }
+    signal?.throwIfAborted()
+    if (!token) {
+      artifactCredentials.delete(host)
+      throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'No active GitHub CLI credential.')
+    }
+    const current = artifactCredentials.get(host)
+    if (current?.token === token) return current
+    const credential = { token, id: randomUUID() }
+    artifactCredentials.set(host, credential)
+    return credential
   }
 
   const requireVcs = (): VcsProvider => {
@@ -3906,6 +3936,7 @@ export function createGhCliGitHubAdapter(
       let reviewThreadsTruncated: boolean | undefined
       let allowedMergeMethods: PrMergeMethod[] | undefined
       let viewerIsAdmin = false
+      let viewerLogin: string | null = null
       try {
         let afterCursor: string | null = null
         let page = 0
@@ -3930,6 +3961,7 @@ export function createGhCliGitHubAdapter(
           }
           const gqlRes = await cli.runGh(gqlArgs, { cwd: repo.root, host, signal })
           const gqlPayload = parseGraphqlPayload<{
+            readonly viewer?: { readonly login?: string } | null
             readonly repository?: {
               readonly viewerPermission?: string | null
               readonly mergeCommitAllowed?: boolean
@@ -3948,6 +3980,7 @@ export function createGhCliGitHubAdapter(
             const gqlError = extractGraphqlErrorMessage(gqlPayload.errors)
             throw new Error(gqlError ?? 'GitHub GraphQL review thread response was empty')
           }
+          viewerLogin = gqlPayload.data?.viewer?.login ?? null
           if (repoData.viewerPermission === 'ADMIN') viewerIsAdmin = true
           if (
             allowedMergeMethods === undefined &&
@@ -4007,19 +4040,29 @@ export function createGhCliGitHubAdapter(
         ...(reviewThreadsTruncated ? { reviewThreadsTruncated } : {}),
         ...(allowedMergeMethods !== undefined ? { allowedMergeMethods } : {}),
         viewerIsAdmin,
+        viewerLogin,
         comments
       }
     },
 
-    async listPrArtifacts({ host, owner, repo, number, headRefOid }, signal) {
+    async getPrArtifactCredential(host, signal) {
+      return (await readArtifactCredential(resolveNormalizedGitHubHost(host), signal)).id
+    },
+
+    async listPrArtifacts({ host, owner, repo, number, headRefOid, credential }, signal) {
       assertValidOwnerRepo(owner, repo)
       const hostname = resolveNormalizedGitHubHost(host)
-      // Keep reports aligned with cached PR details even if the remote head advances.
-      const revision = headRefOid ? `&commit_oid=${encodeURIComponent(headRefOid)}` : ''
-      const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100${revision}`
-      try {
+      const active = await readArtifactCredential(hostname, signal)
+      if (active.id !== credential) {
+        throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'The active GitHub CLI credential changed.')
+      }
+      // Both queries use the credential we checked, even if the CLI account changes during the read.
+      const env = { GH_TOKEN: active.token, GH_ENTERPRISE_TOKEN: active.token }
+      const listVersions = async (commitOid: string): Promise<PrArtifact[]> => {
+        const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100&commit_oid=${encodeURIComponent(commitOid)}`
         const { stdout } = await runGhWithRetry(['api', '--hostname', hostname, endpoint, '--paginate', '--slurp'], {
           host: hostname,
+          env,
           signal
         })
         const pages: Array<
@@ -4040,6 +4083,27 @@ export function createGhCliGitHubAdapter(
           commitOid: commit_oid ?? null,
           author: creator?.login ?? null
         }))
+      }
+
+      try {
+        // `all` returns one version per artifact, which may differ from the version for the displayed head.
+        const [revision, latest] = await Promise.allSettled([
+          listVersions(headRefOid ?? 'current'),
+          listVersions('all')
+        ])
+        const scoped = revision.status === 'fulfilled' ? revision.value : []
+        const all = latest.status === 'fulfilled' ? latest.value : []
+        if (revision.status === 'rejected' && !all.length) throw revision.reason
+        if (latest.status === 'rejected' && !scoped.length) throw latest.reason
+
+        // A commit-scoped read can include unlinked fallbacks. Prefer the latest version for those.
+        const preferred = scoped.filter((item) =>
+          headRefOid ? item.commitOid === headRefOid : item.commitOid !== null
+        )
+        return {
+          reports: selectPrArtifacts(headRefOid, preferred, all, scoped),
+          failedQuery: revision.status === 'rejected' ? 'revision' : latest.status === 'rejected' ? 'all' : undefined
+        }
       } catch (err) {
         mapAdapterError(err, 'Failed to fetch pull request artifacts')
       }

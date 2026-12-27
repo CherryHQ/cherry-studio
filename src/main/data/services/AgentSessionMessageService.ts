@@ -110,6 +110,7 @@ import {
   type DeliveryMessagePart,
   type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
+import type { AgentSessionEditReplacementScope } from '@shared/ai/agentSessionEdit'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
@@ -1925,12 +1926,56 @@ export class AgentSessionMessageService {
           anchor: prefixCheckpoints.checkpoints.get(previous.id) ?? snapshot.plan.resolution.boundary?.anchor
         }
       : snapshot.plan.resolution.boundary
+    // Compute the authoritative replacement scope inside the same tx as snapshot.version.
+    const excludedIds = new Set([messageId, ...snapshot.plan.prefixIds])
+    const replacedById = new Map<string, { id: string; role: string; status: string; parentId: string | null }>()
+    const descendants = tx
+      .select({
+        id: sessionMessagesTable.id,
+        role: sessionMessagesTable.role,
+        status: sessionMessagesTable.status,
+        parentId: sessionMessagesTable.parentId
+      })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, messageId))
+        )
+      )
+      .all()
+    for (const row of descendants) {
+      if (!excludedIds.has(row.id)) replacedById.set(row.id, row)
+    }
+    for (const row of snapshot.rows) {
+      if (!excludedIds.has(row.id) && !replacedById.has(row.id)) {
+        replacedById.set(row.id, {
+          id: row.id,
+          role: row.role,
+          status: row.status,
+          parentId: row.parentId
+        })
+      }
+    }
+    const replacedLater = [...replacedById.values()]
+    const only = replacedLater.length === 1 ? replacedLater[0] : undefined
+    const replacementScope: AgentSessionEditReplacementScope =
+      replacedLater.length === 0
+        ? { kind: 'none' }
+        : only &&
+            only.role === 'assistant' &&
+            only.status === 'error' &&
+            only.parentId === messageId &&
+            (!snapshot.user.replyId || only.id === snapshot.user.replyId)
+          ? { kind: 'failed_reply', messageId: only.id }
+          : { kind: 'other' }
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
       environment: snapshot.environment,
       user: snapshot.user,
       version: snapshot.version,
+      replacementScope,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
       prefix,
       checkpoints: prefixCheckpoints.checkpoints,

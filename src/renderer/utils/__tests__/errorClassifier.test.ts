@@ -1479,6 +1479,48 @@ required service tier.`
     expect(result.category).toBe('content')
   })
 
+  it.each([
+    'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+    'Summarization failed: Provider finish_reason: content_filter'
+  ])('classifies compaction content filter rejection specifically: %s', (message) => {
+    expect(classifyError(makeError({ message, providerId: 'openai' }), 'openai')).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('classifies tagged compaction_content_filtered errors specifically', () => {
+    expect(
+      classifyError(
+        makeError({
+          message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+          i18nKey: 'compaction_content_filtered'
+        })
+      )
+    ).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('keeps ordinary content_filter rejections on the generic content diagnosis', () => {
+    expect(classifyError(makeError({ message: 'Provider finish_reason: content_filter' }))).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.content',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    'Compaction failed: Summarization failed: context_length_exceeded',
+    'Compaction failed: Summarization failed: 400 Bad Request',
+    'Compaction failed: Summarization failed: 429 rate_limit_exceeded'
+  ])('does not misclassify non-content compaction errors as content filtered: %s', (message) => {
+    expect(classifyError(makeError({ message })).i18nKey).not.toBe('error.diagnosis.compaction_content_filtered')
+  })
+
   // Server
   it('classifies 500 as server', () => {
     const result = classifyError(makeError({ statusCode: 500 }))

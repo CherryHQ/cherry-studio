@@ -95,6 +95,7 @@ import {
   mergeCustomProviderParameters,
   resolveServiceTierWireValue
 } from '../../../utils/options'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
@@ -119,6 +120,7 @@ const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
   providerExchangeAttempt?: ProviderExchangeAttempt
+  promptProgressSink?: PromptProgressSink
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -164,7 +166,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     model,
     resolvedEndpoint,
     request.apiKeyOverride,
-    request.utilityTask
+    request.utilityTask,
+    input.promptProgressSink
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {

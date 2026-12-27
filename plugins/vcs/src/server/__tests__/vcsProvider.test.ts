@@ -317,6 +317,17 @@ describe('createGitVcsProvider', () => {
     expect((await provider.getFileDiff(repo, scope, 'a.txt')).patch).toContain('+a3')
   })
 
+  it('keeps patch lines parseable with forced Git color for tracked, recreated and untracked files', async () => {
+    sh(repo, 'config', 'color.diff', 'always')
+    sh(repo, 'rm', '--cached', 'b.txt')
+
+    for (const file of ['a.txt', 'b.txt', 'new.txt']) {
+      await writeFile(path.join(repo, file), 'revised\n')
+      const { patch } = await provider.getFileDiff(repo, { kind: 'working' }, file)
+      expect.soft(patch, file).toContain('\n+revised\n')
+    }
+  })
+
   it('diffs an untracked file only in scopes that include untracked paths', async () => {
     await writeFile(path.join(repo, 'new.txt'), 'n1\n')
 

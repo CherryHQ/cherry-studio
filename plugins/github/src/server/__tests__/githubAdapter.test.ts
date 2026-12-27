@@ -1548,10 +1548,12 @@ describe('createGhCliGitHubAdapter', () => {
       }
       if (args[0] === 'api' && args.includes('graphql')) {
         gqlPageCalls += 1
+        expect(getGraphqlField(args, 'query')).toContain('viewer { login }')
         const after = getGraphqlField(args, 'after')
         return {
           stdout: JSON.stringify({
             data: {
+              viewer: { login: 'alice' },
               repository: {
                 viewerPermission: 'ADMIN',
                 mergeCommitAllowed: false,
@@ -1588,6 +1590,7 @@ describe('createGhCliGitHubAdapter', () => {
     expect(gqlPageCalls).toBe(2)
     expect(detail?.allowedMergeMethods).toEqual(['squash', 'rebase'])
     expect(detail?.viewerIsAdmin).toBe(true)
+    expect(detail?.viewerLogin).toBe('alice')
     expect(detail?.reviewThreads.map((t) => t.id)).toEqual(['PRRT_1', 'PRRT_2'])
     expect(detail?.reviewThreads[0].commentsTruncated).toBe(true)
     expect(detail?.reviewThreads[1].commentsTruncated).toBeUndefined()
@@ -3618,7 +3621,7 @@ describe('review workflow mutations', () => {
     ])
   })
 
-  it('reads the selected PR’s revision reports across pages without a workspace or CLI extension', async () => {
+  it('prefers reports for the selected revision and includes other artifacts across pages', async () => {
     const report = {
       number: 2,
       name: 'verification',
@@ -3634,16 +3637,37 @@ describe('review workflow mutations', () => {
       commit_oid: null,
       creator: null
     }
-    const { runner, calls } = createMockGh(() => ({ stdout: JSON.stringify([[report], [html]]) }))
+    const oldOid = 'b'.repeat(40)
+    const olderReport = { ...report, commit_oid: oldOid, body: '# Older results' }
+    const demo = { ...html, commit_oid: oldOid }
+    const justPublished = { ...report, number: 5, name: 'checks' }
+    const unbound = { ...html, number: 4, name: 'unbound' }
+    const scopedOnly = { ...html, number: 6, name: 'recent unbound report' }
+    let token = 'fake-token-alice'
+    const { runner, calls } = createMockGh((args) =>
+      args[0] === 'auth'
+        ? { stdout: token }
+        : {
+            stdout: JSON.stringify(
+              args.some((arg) => arg.endsWith('&commit_oid=all'))
+                ? [
+                    [demo, olderReport],
+                    [unbound, justPublished]
+                  ]
+                : [[html, report, scopedOnly]]
+            )
+          }
+    )
     const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
     const target = {
       host: 'github.com',
       owner: 'CherryHQ',
       repo: 'cherry-studio',
       number: 28182,
-      headRefOid: report.commit_oid
+      headRefOid: report.commit_oid,
+      credential: await adapter.getPrArtifactCredential('github.com')
     }
-    expect(await adapter.listPrArtifacts(target)).toEqual([
+    const expected = [
       {
         number: 2,
         name: 'verification',
@@ -3652,14 +3676,78 @@ describe('review workflow mutations', () => {
         commitOid: report.commit_oid,
         author: 'reviewer'
       },
-      { number: 3, name: 'demo', type: 'embedded_html', body: '<p>Demo</p>', commitOid: null, author: null }
-    ])
-    expect(calls[0]).toContain(
-      `repos/CherryHQ/cherry-studio/pulls/28182/artifacts?per_page=100&commit_oid=${report.commit_oid}`
+      { number: 3, name: 'demo', type: 'embedded_html', body: '<p>Demo</p>', commitOid: oldOid, author: null },
+      { number: 4, name: 'unbound', type: 'embedded_html', body: '<p>Demo</p>', commitOid: null, author: null }
+    ]
+    const checks = { ...expected[0], number: 5, name: 'checks' }
+    const recent = { ...expected[2], number: 6, name: 'recent unbound report' }
+    expect(target.credential).not.toContain(token)
+    const cancelled = new AbortController()
+    vi.mocked(runner.runGh).mockImplementationOnce(async () => {
+      cancelled.abort()
+      throw new Error('Cancelled credential lookup')
+    })
+    await expect(adapter.getPrArtifactCredential(target.host, cancelled.signal)).rejects.toThrow('aborted')
+    expect(await adapter.getPrArtifactCredential(target.host)).toBe(target.credential)
+    expect(await adapter.getPrArtifactCredential('example.ghe.com')).not.toBe(target.credential)
+    expect(await adapter.listPrArtifacts(target)).toEqual({
+      reports: [expected[0], checks, ...expected.slice(1), recent]
+    })
+    expect(runner.runGh).toHaveBeenLastCalledWith(
+      expect.arrayContaining(['api']),
+      expect.objectContaining({ env: expect.objectContaining({ GH_TOKEN: 'fake-token-alice' }) })
     )
-    expect(calls[0]).toContain('--paginate')
+    for (const revision of [report.commit_oid, 'all']) {
+      expect(calls).toContainEqual(
+        expect.arrayContaining([
+          `repos/CherryHQ/cherry-studio/pulls/28182/artifacts?per_page=100&commit_oid=${revision}`,
+          '--paginate',
+          '--slurp'
+        ])
+      )
+    }
     await expect(adapter.listPrArtifacts({ ...target, repo: '../elsewhere' })).rejects.toThrow()
-    expect(calls).toHaveLength(1)
+    expect(calls.filter(([command]) => command === 'api')).toHaveLength(2)
+
+    expect(await adapter.listPrArtifacts({ ...target, headRefOid: undefined })).toEqual({
+      reports: [...expected, checks, recent]
+    })
+    token = 'fake-token-bob'
+    await expect(adapter.listPrArtifacts(target)).rejects.toThrow('The active GitHub CLI credential changed.')
+    expect(calls.filter(([command]) => command === 'api')).toHaveLength(4)
+    const bobCredential = await adapter.getPrArtifactCredential(target.host)
+    expect(bobCredential).not.toBe(target.credential)
+    token = 'fake-token-alice'
+    const resumedCredential = await adapter.getPrArtifactCredential(target.host)
+    expect(resumedCredential).not.toBe(target.credential)
+  })
+
+  it.each(['revision', 'all'])('preserves usable reports when the %s query fails', async (failedQuery) => {
+    const headRefOid = 'a'.repeat(40)
+    const report = { number: 1, name: 'verification', body: '# Results', commit_oid: headRefOid }
+    let available = [report]
+    const { runner } = createMockGh((args) => {
+      if (args[0] === 'auth') return { stdout: 'fake-token-alice' }
+      return args.some((arg) => arg.endsWith('&commit_oid=all')) === (failedQuery === 'all')
+        ? new Error('Could not load reports')
+        : { stdout: JSON.stringify([available]) }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
+    const target = {
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      number: 28182,
+      headRefOid,
+      credential: await adapter.getPrArtifactCredential('github.com')
+    }
+
+    expect(await adapter.listPrArtifacts(target)).toMatchObject({
+      failedQuery,
+      reports: [{ number: 1, commitOid: headRefOid }]
+    })
+    available = []
+    await expect(adapter.listPrArtifacts(target)).rejects.toThrow()
   })
 
   it('fetches check logs using explicit owner/repo when workspacePath is absent or points to another repo', async () => {

@@ -116,6 +116,7 @@ import {
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
@@ -601,7 +602,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!actions || actions.edit) throw new AgentSessionEditError(actions?.edit ?? 'checkpoint_unsupported')
     const parts = snapshot.user.data.parts ?? []
     await validateEditedInput(parts)
-    return { messageId, version: snapshot.version, parts }
+    return { messageId, version: snapshot.version, parts, replacementScope: snapshot.replacementScope }
   }
 
   async changeWorkspace<T>(sessionId: string, commit: () => Promise<T>): Promise<T> {
@@ -4464,7 +4465,9 @@ export class AgentSessionRuntimeService extends BaseService {
       case 'failed':
         return {
           severity: 'error',
-          title: t('common.agent_compaction_failed'),
+          title: isCompactionContentFilterError(error, true)
+            ? t('common.agent_compaction_content_filtered')
+            : t('common.agent_compaction_failed'),
           ...(error ? { description: error } : {})
         }
     }
@@ -5357,15 +5360,19 @@ export class AgentSessionRuntimeService extends BaseService {
       sanitizedParts.length !== (turn.userMessage.data?.parts?.length ?? 0)
         ? { ...turn.userMessage, data: { ...turn.userMessage.data, parts: sanitizedParts } }
         : turn.userMessage
-    await connection.send({
+    const receipt = await connection.send({
       message: outboundMessage,
       systemReminder: turn.systemReminder === true,
-      ...(context && { context })
+      ...(context && {
+        context,
+        contextMode: resolvedHandover?.history.kind === 'delta' ? ('delta' as const) : ('seed' as const)
+      })
     })
     if (
       resolvedHandover?.handoff &&
       turn.taskIds.includes(turn.userMessage.id) &&
-      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context))
+      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context)) &&
+      !(receipt && receipt.handoffSuppressed)
     ) {
       try {
         agentSessionMessageService.attachContextHandoffPart?.(
