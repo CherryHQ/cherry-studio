@@ -94,6 +94,8 @@ class CopilotService {
   // Memoized backing field for the lazy `tokenFilePath` getter below.
   // `undefined` until first access; resolved exactly once and cached.
   private _tokenFilePath: string | undefined
+  // A partial logout may leave a readable token belonging to a different account.
+  private tokenReadsBlocked = false
 
   // TODO(v2): Lazy + memoized getter is a workaround, not a fix.
   //
@@ -282,6 +284,7 @@ class CopilotService {
       // A plain writeFile truncates first: a crash in between leaves an empty
       // token file and forces the user through device authorization again.
       await atomicWriteFile(AbsoluteFilePathSchema.parse(this.tokenFilePath), encryptedToken, { mode: 0o600 })
+      this.tokenReadsBlocked = false
     } catch (error) {
       logger.error('Failed to save token:', error as Error)
       throw new CopilotServiceError('无法保存访问令牌', error)
@@ -295,6 +298,9 @@ class CopilotService {
     try {
       const requestHeaders = authHeaders(headers)
 
+      if (this.tokenReadsBlocked) {
+        throw new Error('Copilot logout incomplete')
+      }
       const encryptedToken = await fs.promises.readFile(this.tokenFilePath)
       const access_token = safeStorage.decryptString(Buffer.from(encryptedToken))
 
@@ -319,6 +325,7 @@ class CopilotService {
    */
   public logout = async (): Promise<void> => {
     try {
+      this.tokenReadsBlocked = true
       const paths = new Set([this.legacyTokenFilePath, application.getPath('feature.copilot.token_file')])
       const results = await Promise.allSettled(Array.from(paths, (file) => fs.promises.unlink(file)))
       for (const result of results) {
@@ -326,6 +333,7 @@ class CopilotService {
           throw result.reason
         }
       }
+      this.tokenReadsBlocked = false
       logger.debug('Successfully logged out from Copilot')
     } catch (error) {
       logger.error('Failed to logout:', error as Error)

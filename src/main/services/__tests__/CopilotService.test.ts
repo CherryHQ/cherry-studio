@@ -8,11 +8,14 @@ const { decryptStringMock, existsSyncMock, netFetchMock, readFileMock, unlinkMoc
   unlinkMock: vi.fn()
 }))
 
+const writeMock = vi.hoisted(() => vi.fn())
+vi.mock('@main/utils/file', () => ({ atomicWriteFile: writeMock }))
+
 vi.mock('electron', () => ({
   net: { fetch: netFetchMock },
   safeStorage: {
     decryptString: decryptStringMock,
-    encryptString: vi.fn()
+    encryptString: (value: string) => Buffer.from(value)
   }
 }))
 
@@ -25,6 +28,9 @@ vi.mock('fs', () => ({
     }
   }
 }))
+
+import { application } from '@application'
+import { copilotHandlers } from '@main/ipc/handlers/copilot'
 
 import { copilotService } from '../CopilotService'
 
@@ -243,6 +249,53 @@ describe('CopilotService headers', () => {
     unlinkMock.mockRejectedValueOnce(enoent)
 
     await expect(copilotService.logout()).resolves.toBeUndefined()
+  })
+
+  it.each(['EPERM', 'EACCES'])('blocks fallback to a different account after %s until recovery', async (code) => {
+    const ctx = { senderId: 'w1' }
+    const refresh = () => copilotHandlers['copilot.get_token']({}, ctx)
+    const logout = () => copilotHandlers['copilot.logout'](undefined, ctx)
+    await logout()
+    const canonicalPath = application.getPath('feature.copilot.token_file')
+    let legacyExists = true
+    let canonical: Buffer = Buffer.from('other-account')
+    existsSyncMock.mockImplementation((file: string) => !file.endsWith('.copilot_token') || legacyExists)
+    readFileMock.mockImplementation(async (file: string) =>
+      file !== canonicalPath ? Buffer.from('active-account') : canonical
+    )
+    decryptStringMock.mockImplementation((value: Buffer) => value.toString())
+    netFetchMock.mockResolvedValue(fetchResponse({ token: 'synthetic-token' }))
+    await refresh()
+    expect(getRequestHeaders(COPILOT_TOKEN_URL).authorization).toBe('token active-account')
+    netFetchMock.mockClear()
+
+    const denied = Object.assign(new Error('permission denied'), { code })
+    unlinkMock.mockImplementation(async (file: string) => {
+      if (file === canonicalPath) throw denied
+      legacyExists = false
+    })
+    await expect(logout()).rejects.toMatchObject({ cause: denied })
+    await expect(refresh()).rejects.toThrow()
+    expect(netFetchMock).not.toHaveBeenCalled()
+
+    if (code === 'EPERM') {
+      unlinkMock.mockResolvedValue(undefined)
+      await logout()
+      readFileMock.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }))
+      await expect(refresh()).rejects.toThrow()
+      expect(readFileMock).toHaveBeenLastCalledWith(canonicalPath)
+    } else {
+      writeMock.mockRejectedValueOnce(denied)
+      await expect(copilotHandlers['copilot.save_copilot_token']({ accessToken: 'failed-save' }, ctx)).rejects.toThrow()
+      await expect(refresh()).rejects.toThrow()
+      expect(netFetchMock).not.toHaveBeenCalled()
+    }
+    writeMock.mockImplementation(async (_file: string, value: Buffer) => {
+      canonical = value
+    })
+    await copilotHandlers['copilot.save_copilot_token']({ accessToken: 'new-account' }, ctx)
+    await refresh()
+    expect(getRequestHeaders(COPILOT_TOKEN_URL).authorization).toBe('token new-account')
   })
 
   it('re-resolves tokenFilePath after logout removes a legacy token file', async () => {
