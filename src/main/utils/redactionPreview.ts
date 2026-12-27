@@ -3,16 +3,23 @@ import type { RedactionCategory } from '@shared/data/types/redaction'
 /** Produces a safe display mask that never exposes full sensitive values in audit lists. */
 export function maskValuePreview(value: string, category: RedactionCategory): string {
   const trimmed = value.trim()
+  const preview = formatPreview(trimmed, category)
+  // A literal mask can be part of the original or even the entire value.
+  return trimmed && preview.includes(trimmed) ? '•••' : preview
+}
+
+function formatPreview(trimmed: string, category: RedactionCategory): string {
   if (trimmed.length <= 4) return '***'
 
   if (category === 'email') {
     const atIndex = trimmed.indexOf('@')
     if (atIndex > 0) {
-      return `${trimmed.slice(0, 1)}***${trimmed.slice(atIndex)}`
+      const [first] = trimmed
+      return `${atIndex > first.length ? first : ''}***${trimmed.slice(atIndex)}`
     }
   }
 
-  if (category === 'phone' && trimmed.length >= 7) {
+  if (category === 'phone' && trimmed.length > 7) {
     return `${trimmed.slice(0, 3)}****${trimmed.slice(-4)}`
   }
 

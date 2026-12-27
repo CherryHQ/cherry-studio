@@ -1,4 +1,4 @@
-import { and, between, desc, eq, gte, like, lt, sql } from 'drizzle-orm'
+import { and, asc, between, countDistinct, desc, eq, gte, inArray, like, lt, type SQL, sql } from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
@@ -27,6 +27,8 @@ import type {
   RedactionTimelineBucket,
   RedactionValueHitRecord
 } from '@shared/data/types/redaction'
+
+import { keysetOrdering } from './utils/keysetCursor'
 
 const logger = loggerService.withContext('RedactionAuditService')
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -118,6 +120,83 @@ function windowStart(days: RedactionRetentionDays, now: number): number {
   return Math.max((Math.floor(now / DAY_MS) - days + 1) * DAY_MS, retentionCutoff(now))
 }
 
+const SEARCH_BATCH_SIZE = 256
+
+// Search in display order. Only fetch ciphertext for eligible groups whose metadata did not match.
+function searchAuditPage<T>(
+  batches: Iterable<T[]>,
+  options: {
+    needle: string
+    limit: number
+    offset: number
+    key: (row: T) => string
+    column: 'requestAuditId' | 'valueHash'
+    conditions: SQL[]
+    matchesMetadata?: (row: T) => boolean
+  }
+): T[] {
+  const { needle, limit, key, column, conditions, matchesMetadata } = options
+  const db = application.get('DbService').getDb()
+  const hit = redactionValueHitTable
+  // Bind each batch as one parameter so SQLite can reuse the same statement for partial pages.
+  const findHits = db
+    .select({
+      requestAuditId: hit.requestAuditId,
+      valueHash: hit.valueHash,
+      maskedPreview: hit.maskedPreview,
+      encryptedOriginal: hit.encryptedOriginal
+    })
+    .from(hit)
+    .where(and(...conditions, sql`${hit[column]} in (select value from json_each(${sql.placeholder('keys')}))`))
+    .prepare()
+
+  // Only reuse a successful decryption's match result within this search. Previews may differ by layer.
+  const originalMatches = new Map<string, boolean>()
+  function matchesOriginal({
+    valueHash,
+    encryptedOriginal
+  }: Pick<InsertRedactionValueHitRow, 'valueHash' | 'encryptedOriginal'>) {
+    if (!encryptedOriginal) return false
+    const cached = originalMatches.get(valueHash)
+    if (cached !== undefined) return cached
+    const original = decryptRedactionOriginal(encryptedOriginal)
+    if (original === null) return false
+    const found = original.toLowerCase().includes(needle)
+    originalMatches.set(valueHash, found)
+    return found
+  }
+
+  const page: T[] = []
+  let skip = options.offset
+  for (const batch of batches) {
+    const matched = new Set<string>()
+    const pending: string[] = []
+    for (const row of batch) {
+      if (matchesMetadata?.(row)) matched.add(key(row))
+      else pending.push(key(row))
+    }
+    const hits = pending.length ? findHits.all({ keys: JSON.stringify(pending) }) : []
+    const byKey = Map.groupBy(hits, (row) => row[column])
+    for (const row of batch) {
+      const id = key(row)
+      const values = byKey.get(id)
+      if (
+        !matched.has(id) &&
+        !values?.some((value) => value.maskedPreview.toLowerCase().includes(needle)) &&
+        !values?.some(matchesOriginal)
+      )
+        continue
+      if (skip > 0) {
+        skip--
+        continue
+      }
+      page.push(row)
+      if (page.length === limit) return page
+    }
+  }
+  return page
+}
+
 export class RedactionAuditService {
   /** Persists one request audit summary and its hit rows atomically inside a single write tx. */
   recordRequestAudit(input: RecordRedactionRequestInput): RedactionAuditRecord {
@@ -136,8 +215,7 @@ export class RedactionAuditService {
       const { encryptedOriginal } = encryptRedactionOriginal(hit.original)
       return {
         valueHash: hit.valueHash,
-        maskedPreview:
-          hit.category === 'connection_string' ? maskValuePreview(hit.original, hit.category) : hit.maskedPreview,
+        maskedPreview: maskValuePreview(hit.original, hit.category),
         encryptedOriginal,
         placeholder: hit.placeholder,
         layer: hit.layer,
@@ -304,54 +382,68 @@ export class RedactionAuditService {
     const cutoff = windowStart(days, now)
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200)
     const offset = Math.max(filter.offset ?? 0, 0)
-    const conditions = [between(redactionRequestAuditTable.createdAt, cutoff, now)]
+    const request = redactionRequestAuditTable
+    const conditions = [between(request.createdAt, cutoff, now)]
 
-    if (filter.sourceType) conditions.push(eq(redactionRequestAuditTable.sourceType, filter.sourceType))
-    if (filter.providerId) conditions.push(eq(redactionRequestAuditTable.providerId, filter.providerId))
-    if (filter.layer === 'secret') conditions.push(sql`${redactionRequestAuditTable.secretHits} > 0`)
-    if (filter.layer === 'rule') conditions.push(sql`${redactionRequestAuditTable.ruleHits} > 0`)
-    if (filter.layer === 'local_model') conditions.push(sql`${redactionRequestAuditTable.localModelHits} > 0`)
+    if (filter.sourceType) conditions.push(eq(request.sourceType, filter.sourceType))
+    if (filter.providerId) conditions.push(eq(request.providerId, filter.providerId))
+    if (filter.layer === 'secret') conditions.push(sql`${request.secretHits} > 0`)
+    if (filter.layer === 'rule') conditions.push(sql`${request.ruleHits} > 0`)
+    if (filter.layer === 'local_model') conditions.push(sql`${request.localModelHits} > 0`)
 
     const db = application.get('DbService').getDb()
-    let rows = db
+    const ordering = keysetOrdering(request.createdAt, request.id, { major: 'desc', tie: 'desc' })
+    const requests = db
       .select()
-      .from(redactionRequestAuditTable)
-      .where(and(...conditions))
-      .orderBy(desc(redactionRequestAuditTable.createdAt), desc(redactionRequestAuditTable.id))
-      .all()
-
+      .from(request)
+      .orderBy(...ordering.orderBy)
     const needle = filter.search?.trim().toLowerCase()
-    if (needle) {
-      const matchingRequestIds = new Set<string>()
-      const hits = db
-        .select({
-          requestAuditId: redactionValueHitTable.requestAuditId,
-          maskedPreview: redactionValueHitTable.maskedPreview,
-          encryptedOriginal: redactionValueHitTable.encryptedOriginal
-        })
-        .from(redactionValueHitTable)
-        .where(between(redactionValueHitTable.createdAt, cutoff, now))
+    if (!needle)
+      return requests
+        .where(and(...conditions))
+        .limit(limit)
+        .offset(offset)
         .all()
-      for (const hit of hits) {
-        if (hit.maskedPreview.toLowerCase().includes(needle)) {
-          matchingRequestIds.add(hit.requestAuditId)
-          continue
-        }
-        const decrypted = decryptRedactionOriginal(hit.encryptedOriginal)
-        if (decrypted?.toLowerCase().includes(needle)) {
-          matchingRequestIds.add(hit.requestAuditId)
-        }
+        .map(toAuditRecord)
+
+    // Scan only search and ordering fields, then read full records for the matching page.
+    function* batches() {
+      let after: SQL | undefined
+      while (true) {
+        const rows = db
+          .select({
+            id: request.id,
+            createdAt: request.createdAt,
+            sourceName: request.sourceName,
+            providerName: request.providerName,
+            modelId: request.modelId
+          })
+          .from(request)
+          .where(and(...conditions, after))
+          .orderBy(...ordering.orderBy)
+          .limit(SEARCH_BATCH_SIZE)
+          .all()
+        if (!rows.length) return
+        yield rows
+        if (rows.length < SEARCH_BATCH_SIZE) return
+        const last = rows[rows.length - 1]
+        after = ordering.where({ key: last.createdAt, id: last.id })
       }
-      rows = rows.filter(
-        (row) =>
-          matchingRequestIds.has(row.id) ||
-          row.sourceName.toLowerCase().includes(needle) ||
-          row.providerName.toLowerCase().includes(needle) ||
-          row.modelId.toLowerCase().includes(needle)
-      )
     }
 
-    return rows.slice(offset, offset + limit).map(toAuditRecord)
+    const page = searchAuditPage(batches(), {
+      needle,
+      limit,
+      offset,
+      key: (row) => row.id,
+      column: 'requestAuditId',
+      conditions: [between(redactionValueHitTable.createdAt, cutoff, now)],
+      matchesMetadata: (row) =>
+        [row.sourceName, row.providerName, row.modelId].some((field) => field.toLowerCase().includes(needle))
+    })
+    if (!page.length) return []
+    const ids = page.map((row) => row.id)
+    return requests.where(inArray(request.id, ids)).all().map(toAuditRecord)
   }
 
   getRequestDetail(id: string): { request: RedactionAuditRecord; hits: RedactionValueHitRecord[] } | null {
@@ -397,98 +489,89 @@ export class RedactionAuditService {
     const offset = Math.max(filter.offset ?? 0, 0)
     const db = application.get('DbService').getDb()
 
-    const hitConditions = [between(redactionValueHitTable.createdAt, cutoff, now)]
-    if (filter.layer) hitConditions.push(eq(redactionValueHitTable.layer, filter.layer))
-
-    if (filter.sourceType) hitConditions.push(eq(redactionRequestAuditTable.sourceType, filter.sourceType))
-    if (filter.providerId) hitConditions.push(eq(redactionRequestAuditTable.providerId, filter.providerId))
-
-    const hits = db
-      .select({
-        hit: redactionValueHitTable,
-        req: {
-          sourceName: redactionRequestAuditTable.sourceName,
-          providerName: redactionRequestAuditTable.providerName
-        }
-      })
-      .from(redactionValueHitTable)
-      .innerJoin(redactionRequestAuditTable, eq(redactionValueHitTable.requestAuditId, redactionRequestAuditTable.id))
-      .where(and(...hitConditions))
-      .orderBy(desc(redactionValueHitTable.createdAt), desc(redactionValueHitTable.id))
-      .all()
-
-    const needle = filter.search?.trim().toLowerCase()
-    const groups = new Map<
-      string,
-      {
-        item: RedactionDistinctValueItem
-        requestIds: Set<string>
-        sources: Set<string>
-        providers: Set<string>
-        matchedSearch: boolean
-      }
-    >()
-
-    for (const { hit, req } of hits) {
-      let group = groups.get(hit.valueHash)
-      if (!group) {
-        group = {
-          item: {
-            valueHash: hit.valueHash,
-            maskedPreview: hit.maskedPreview,
-            canReveal: hit.encryptedOriginal !== null,
-            layer: hit.layer,
-            category: hit.category,
-            totalOccurrences: 0,
-            restoredOccurrences: 0,
-            requestCount: 0,
-            lastSeenAt: hit.createdAt,
-            sources: [],
-            providers: []
-          },
-          requestIds: new Set<string>(),
-          sources: new Set<string>(),
-          providers: new Set<string>(),
-          matchedSearch: !needle
-        }
-        groups.set(hit.valueHash, group)
-      }
-
-      group.item.totalOccurrences += hit.occurrences
-      group.item.restoredOccurrences += hit.restoredOccurrences
-      if (hit.encryptedOriginal !== null) group.item.canReveal = true
-      if (hit.createdAt > group.item.lastSeenAt) group.item.lastSeenAt = hit.createdAt
-      group.requestIds.add(hit.requestAuditId)
-      group.sources.add(req.sourceName)
-      group.providers.add(req.providerName)
-
-      if (needle && !group.matchedSearch) {
-        if (hit.maskedPreview.toLowerCase().includes(needle)) {
-          group.matchedSearch = true
-        } else {
-          const decrypted = decryptRedactionOriginal(hit.encryptedOriginal)
-          if (decrypted?.toLowerCase().includes(needle)) {
-            group.matchedSearch = true
-          }
-        }
-      }
+    const hit = redactionValueHitTable
+    const request = redactionRequestAuditTable
+    const hitConditions = [between(hit.createdAt, cutoff, now)]
+    if (filter.layer) hitConditions.push(eq(hit.layer, filter.layer))
+    if (filter.sourceType || filter.providerId) {
+      const requests = db
+        .select({ id: request.id })
+        .from(request)
+        .where(
+          and(
+            filter.sourceType ? eq(request.sourceType, filter.sourceType) : undefined,
+            filter.providerId ? eq(request.providerId, filter.providerId) : undefined
+          )
+        )
+      hitConditions.push(inArray(hit.requestAuditId, requests))
     }
 
-    return [...groups.values()]
-      .filter((group) => group.matchedSearch)
-      .map((group) => ({
-        ...group.item,
-        requestCount: group.requestIds.size,
-        sources: [...group.sources],
-        providers: [...group.providers]
-      }))
-      .sort(
-        (a, b) =>
-          b.totalOccurrences - a.totalOccurrences ||
-          b.lastSeenAt - a.lastSeenAt ||
-          a.valueHash.localeCompare(b.valueHash)
+    const totalOccurrences = sql<number>`sum(${hit.occurrences})`
+    const lastSeenAt = sql<number>`max(${hit.createdAt})`
+    const groups = db
+      .select({
+        valueHash: hit.valueHash,
+        totalOccurrences,
+        restoredOccurrences: sql<number>`sum(${hit.restoredOccurrences})`,
+        requestCount: countDistinct(hit.requestAuditId),
+        lastSeenAt
+      })
+      .from(hit)
+      .where(and(...hitConditions))
+      .groupBy(hit.valueHash)
+      .orderBy(desc(totalOccurrences), desc(lastSeenAt), asc(hit.valueHash))
+
+    const needle = filter.search?.trim().toLowerCase()
+    const page = needle
+      ? searchAuditPage(chunk(groups.all(), SEARCH_BATCH_SIZE), {
+          needle,
+          limit,
+          offset,
+          key: (row) => row.valueHash,
+          column: 'valueHash',
+          conditions: hitConditions
+        })
+      : groups.limit(limit).offset(offset).all()
+    if (!page.length) return []
+
+    // The latest matching hit supplies the preview and classification. Keep label order newest first.
+    const details = db
+      .select({
+        valueHash: hit.valueHash,
+        maskedPreview: hit.maskedPreview,
+        canReveal: sql<boolean>`${hit.encryptedOriginal} is not null`.mapWith(Boolean),
+        layer: hit.layer,
+        category: hit.category,
+        sourceName: request.sourceName,
+        providerName: request.providerName
+      })
+      .from(hit)
+      .innerJoin(request, eq(hit.requestAuditId, request.id))
+      .where(
+        and(
+          ...hitConditions,
+          inArray(
+            hit.valueHash,
+            page.map((group) => group.valueHash)
+          )
+        )
       )
-      .slice(offset, offset + limit)
+      .orderBy(desc(hit.createdAt), desc(hit.id))
+      .all()
+    const byHash = Map.groupBy(details, (row) => row.valueHash)
+    return page.map((group) => {
+      const rows = byHash.get(group.valueHash)!
+      const { maskedPreview, layer, category } = rows[0]
+      return {
+        ...group,
+        maskedPreview,
+        canReveal: rows.some((row) => row.canReveal),
+        layer,
+        category,
+        sources: [...new Set(rows.map((row) => row.sourceName))],
+        providers: [...new Set(rows.map((row) => row.providerName))]
+      }
+    })
   }
 
   /** Explicitly decrypts the original value for a given hash (never called by default list queries). */

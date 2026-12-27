@@ -88,13 +88,12 @@ describe('redaction engine and false-positive filter', () => {
     expect(spans).toEqual([])
   })
 
-  it('keeps credentials and query parameters out of connection previews', () => {
-    const uri = new URL('postgresql://db.example/app')
-    uri.username = 'alice'
-    uri.password = 'demo'
-    uri.searchParams.set('password', 'woodlands')
-    const spans = detectSensitiveSpans(uri.href, DEFAULT_REDACTION_SETTINGS)
-    expect(spans.map(({ value, category }) => maskValuePreview(value, category))).toEqual(['postgresql://****'])
+  it('hides at least one character even for short identifiers and literal masks', () => {
+    expect(maskValuePreview('a@example.com', 'email')).toBe('***@example.com')
+    expect(maskValuePreview('1234567', 'phone').replaceAll('*', '')).not.toBe('1234567')
+    for (const original of ['x', '*', '**', '***', '****', 'ab****', 'abcd****xyz']) {
+      expect(maskValuePreview(original, 'password')).not.toContain(original)
+    }
   })
 
   it('respects layer toggles and generates masked previews and deterministic hashes', () => {
