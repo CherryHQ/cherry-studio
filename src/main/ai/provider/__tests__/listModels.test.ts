@@ -19,7 +19,7 @@ import { isNonChatModel } from '@shared/utils/model'
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { resolveEffectiveEndpoint } from '../endpoint'
+import { resolveEffectiveEndpoint, resolveImageEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
 import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
@@ -1662,6 +1662,10 @@ describe('listModels — OpenAI-compatible output modalities', () => {
       endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
       baseUrl: 'https://api.sinogate.ai/v1'
     })
+    expect(resolveImageEndpoint(provider, makeModel(imageModel), 'edit')).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+      baseUrl: 'https://api.sinogate.ai/v1'
+    })
     expect(excludedModelIds).toBeUndefined()
   })
 
@@ -1688,6 +1692,10 @@ describe('listModels — OpenAI-compatible output modalities', () => {
     expect(resolveEffectiveEndpoint(provider, makeModel(imageModel))).toMatchObject({
       endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
       baseUrl: 'https://api.sinogate.ai/v1'
+    })
+    expect(resolveImageEndpoint(provider, makeModel(imageModel), 'edit')).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+      baseUrl: 'https://edit.example.com/v1'
     })
   })
 

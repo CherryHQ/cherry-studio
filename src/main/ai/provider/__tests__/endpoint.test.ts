@@ -9,6 +9,7 @@ import {
   resolveAiSdkProviderId,
   resolveEffectiveEndpoint,
   resolveEmbeddingEndpoint,
+  resolveImageEndpoint,
   resolveProviderOptionsKey,
   resolveProviderVariant,
   resolveWireModelId
@@ -732,5 +733,119 @@ describe('resolveEmbeddingEndpoint', () => {
     })
     const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
     expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject(resolveEffectiveEndpoint(provider, model))
+  })
+})
+
+describe('resolveImageEndpoint', () => {
+  const imageModel = makeModel({
+    id: 'custom::qwen-image-3.0',
+    providerId: 'custom',
+    apiModelId: 'qwen-image-3.0',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+  })
+
+  it('keeps prompt-only generation on the generation host', () => {
+    const provider = makeProvider({
+      id: 'custom',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.sinogate.ai/v1' },
+        [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://images.example.com/v1' }
+      }
+    })
+
+    expect(resolveImageEndpoint(provider, imageModel, 'generate')).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+      baseUrl: 'https://images.example.com/v1'
+    })
+  })
+
+  it('sends edits to the chat host when the edit override is blank', () => {
+    const provider = makeProvider({
+      id: 'custom',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.sinogate.ai/v1' },
+        [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://images.example.com/v1' }
+      }
+    })
+
+    expect(resolveEffectiveEndpoint(provider, imageModel)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+      baseUrl: 'https://images.example.com/v1'
+    })
+    expect(resolveImageEndpoint(provider, imageModel, 'edit')).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+      baseUrl: 'https://api.sinogate.ai/v1'
+    })
+  })
+
+  it('uses an explicit edit override independently of the generation host', () => {
+    const provider = makeProvider({
+      id: 'custom',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.sinogate.ai/v1' },
+        [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://images.example.com/v1' },
+        [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edits.example.com/v1' }
+      }
+    })
+
+    expect(resolveImageEndpoint(provider, imageModel, 'generate').baseUrl).toBe('https://images.example.com/v1')
+    expect(resolveImageEndpoint(provider, imageModel, 'edit').baseUrl).toBe('https://edits.example.com/v1')
+  })
+
+  it('falls back to the chat host for generation when the generation override is blank', () => {
+    const provider = makeProvider({
+      id: 'custom',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.sinogate.ai/v1' }
+      }
+    })
+
+    expect(resolveImageEndpoint(provider, imageModel, 'generate')).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+      baseUrl: 'https://api.sinogate.ai/v1'
+    })
+    expect(resolveImageEndpoint(provider, imageModel, 'edit')).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+      baseUrl: 'https://api.sinogate.ai/v1'
+    })
+  })
+
+  it('leaves non-OpenAI image routes unchanged', () => {
+    const provider = makeProvider({
+      id: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://open.cherryin.net' },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://open.cherryin.net' }
+      }
+    })
+    const model = makeModel({
+      endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+    })
+
+    expect(resolveImageEndpoint(provider, model, 'edit')).toMatchObject(resolveEffectiveEndpoint(provider, model))
+  })
+
+  it('inherits the generation adapter when the edit override is blank', () => {
+    const provider = makeProvider({
+      id: 'my-newapi',
+      presetProviderId: 'new-api',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://relay.example.com/v1',
+          adapterFamily: 'newapi'
+        },
+        [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { adapterFamily: 'newapi' }
+      }
+    })
+    const resolved = resolveImageEndpoint(provider, imageModel, 'edit')
+
+    expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
+    expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe('newapi')
   })
 })

@@ -78,6 +78,44 @@ export function resolveEmbeddingEndpoint(provider: Provider, model: Model): Reso
   return resolveEffectiveEndpoint(provider, model)
 }
 
+export type ImageRequestOperation = 'generate' | 'edit'
+
+function isOpenAiImageEndpoint(endpointType: EndpointType | undefined): boolean {
+  return endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION || endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+}
+
+/**
+ * Image generation and editing share one imported model, but the SDK keeps the
+ * already-selected Base URL and only switches `/images/generations` vs
+ * `/images/edits` from attached files. Pick the host from the actual operation:
+ * the matching override, otherwise the documented chat Base URL fallback.
+ *
+ * Discovery still stores generation first so prompt-only requests keep the
+ * generation host. Edit-only models that declare only `openai-image-edit` stay
+ * on the edit route.
+ */
+export function resolveImageEndpoint(
+  provider: Provider,
+  model: Model,
+  operation: ImageRequestOperation = 'generate'
+): ResolvedEndpoint {
+  const resolved = resolveEffectiveEndpoint(provider, model)
+  if (!isOpenAiImageEndpoint(resolved.endpointType)) {
+    return resolved
+  }
+
+  const editOnly =
+    model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) === true &&
+    model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) !== true
+  const endpointType =
+    operation === 'edit' || editOnly ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT : ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+  return {
+    endpointType,
+    baseUrl: getBaseUrl(provider, endpointType),
+    providerOptionsKey: resolved.providerOptionsKey
+  }
+}
+
 /** Maps base id → variant id (`openai` + `openai-chat-completions` → `openai-chat`). No-op when no variant exists. */
 export function resolveProviderVariant(
   baseProviderId: AppProviderId,
@@ -98,8 +136,20 @@ export function resolveProviderVariant(
   return baseProviderId
 }
 
+function resolveEndpointAdapterFamily(provider: Provider, endpointType: EndpointType | undefined): string | undefined {
+  if (!endpointType) return undefined
+  const own = provider.endpointConfigs?.[endpointType]?.adapterFamily
+  if (own) return own
+  // Blank image-edit overrides still need the generation/relay adapter so New API
+  // keeps its `/v1` prefix when an edit falls back to the chat host.
+  if (endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) {
+    return provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.adapterFamily
+  }
+  return undefined
+}
+
 export function resolveAiSdkProviderId(provider: Provider, endpointType: EndpointType | undefined): AppProviderId {
-  const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
+  const adapterFamily = resolveEndpointAdapterFamily(provider, endpointType)
   if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
