@@ -43,7 +43,7 @@ import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
-import { readChatDraftPresence } from '../chat/chatDraftCache'
+import { readChatDraftPresence, subscribeChatDraftPresence } from '../chat/chatDraftCache'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
 const followupQueue = createFollowupQueueHarness()
@@ -3396,6 +3396,75 @@ describe('ChatComposer', () => {
     } finally {
       view.unmount()
       clock.mockRestore()
+    }
+  })
+
+  it('does not treat an edited sent message as an unsent draft when the composer was empty', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const message = { id: 'edit-target', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
+    const view = render(
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'Sent message' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    try {
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+
+      fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+      expect(mocks.surfaceProps?.text).toBe('Sent message')
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+
+      act(() => mocks.surfaceProps?.onTextChange('Sent message edited'))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      expect(mocks.surfaceProps?.editingState).toBeUndefined()
+      expect(mocks.surfaceProps?.text).toBe('')
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('preserves unsent draft presence across edit cancel and notifies when cleared', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const message = { id: 'edit-target', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
+    const view = render(
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'Old message' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    const listener = vi.fn()
+    let unsubscribe: (() => void) | undefined
+    try {
+      act(() => mocks.surfaceProps?.onTextChange('Unsent draft'))
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      expect(mocks.surfaceProps?.text).toBe('Unsent draft')
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      unsubscribe = subscribeChatDraftPresence(topic.id, listener)
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(listener).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe?.()
+      view.unmount()
     }
   })
 

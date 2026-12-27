@@ -114,6 +114,7 @@ import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
   isSameChatDraftCache,
+  notifyChatDraftPresence,
   readChatDraftCache,
   registerChatDraftPresence,
   writeChatDraftCache
@@ -1212,29 +1213,48 @@ const ChatComposerInner = ({
 
   const readMountedDraftPresenceRef = useLatest(() => {
     const savedDraft = savedDraftBeforeEditingRef.current
-    return (
-      hasChatDraftContent({
-        text,
-        tokens: surfaceGetDraftRef.current().tokens,
-        files,
-        knowledgeBaseIds: knowledgeBaseIdsRef.current,
-        ...mentionedModelDraftRef.current
-      }) ||
-      Boolean(
-        savedDraft &&
-        hasChatDraftContent({
-          ...savedDraft,
-          tokens: savedDraft.draftTokens,
-          mentionedModelIds: savedDraft.mentionedModels.map((model) => model.id),
-          modelMultiSelectMode: savedDraft.mentionedModelMultiSelectMode
-        })
-      )
-    )
+    if (savedDraft) {
+      return hasChatDraftContent({
+        ...savedDraft,
+        tokens: savedDraft.draftTokens,
+        mentionedModelIds: savedDraft.mentionedModels.map((model) => model.id),
+        modelMultiSelectMode: savedDraft.mentionedModelMultiSelectMode
+      })
+    }
+    return hasChatDraftContent({
+      text,
+      tokens: surfaceGetDraftRef.current().tokens,
+      files,
+      knowledgeBaseIds: knowledgeBaseIdsRef.current,
+      ...mentionedModelDraftRef.current
+    })
   })
   useEffect(
     () => registerChatDraftPresence(draftCacheScopeKey, () => readMountedDraftPresenceRef.current()),
     [draftCacheScopeKey, readMountedDraftPresenceRef]
   )
+  const lastNotifiedDraftPresenceRef = useRef<{ scopeKey: string; present: boolean } | null>(null)
+  useEffect(() => {
+    if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
+    const present = readMountedDraftPresenceRef.current()
+    const previous = lastNotifiedDraftPresenceRef.current
+    if (previous && previous.scopeKey === draftCacheScopeKey && previous.present === present) return
+    lastNotifiedDraftPresenceRef.current = { scopeKey: draftCacheScopeKey, present }
+    notifyChatDraftPresence(draftCacheScopeKey)
+  }, [
+    draftCacheScopeKey,
+    draftSelection,
+    draftTokenRevision,
+    editingMessage,
+    files,
+    isKnowledgeBaseDraftHydrated,
+    isMentionedModelDraftHydrated,
+    mentionedModelMultiSelectMode,
+    mentionedModels,
+    readMountedDraftPresenceRef,
+    syncKnowledgeBaseIds,
+    text
+  ])
 
   const persistFinalDraft = useEffectEvent((targetScopeKey: string) => {
     if (isInputHistoryActive) return

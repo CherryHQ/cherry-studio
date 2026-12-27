@@ -534,7 +534,12 @@ import { MockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
-import { getChatDraftCacheKey, writeChatDraftCache } from '@renderer/components/composer/variants/chat/chatDraftCache'
+import {
+  getChatDraftCacheKey,
+  notifyChatDraftPresence,
+  registerChatDraftPresence,
+  writeChatDraftCache
+} from '@renderer/components/composer/variants/chat/chatDraftCache'
 import type * as TopicDataApiModule from '@renderer/hooks/useTopic'
 import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
@@ -2882,6 +2887,36 @@ describe('Topics', () => {
     act(() => setTopicDraft('topic-c', ''))
 
     expect(within(getTopicRow('Gamma topic')).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
+  })
+
+  it('shows and clears the draft prefix from mounted composer presence notifications without cache writes', () => {
+    renderTopicList()
+    let hasMountedDraft = false
+    let release: (() => void) | undefined
+    try {
+      act(() => {
+        release = registerChatDraftPresence('topic-c', () => hasMountedDraft)
+      })
+      expect(within(getTopicRow('Gamma topic')).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
+
+      hasMountedDraft = true
+      act(() => notifyChatDraftPresence('topic-c'))
+      expect(within(getTopicRow('Gamma topic')).getByTestId('topic-draft-prefix').textContent).toBe('Draft: ')
+
+      hasMountedDraft = false
+      act(() => notifyChatDraftPresence('topic-c'))
+      expect(within(getTopicRow('Gamma topic')).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
+
+      hasMountedDraft = true
+      act(() => notifyChatDraftPresence('topic-c'))
+      expect(within(getTopicRow('Gamma topic')).getByTestId('topic-draft-prefix')).toBeInTheDocument()
+
+      act(() => release?.())
+      release = undefined
+      expect(within(getTopicRow('Gamma topic')).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
+    } finally {
+      release?.()
+    }
   })
 
   it('shows the draft prefix on the active topic alongside a stream status', () => {

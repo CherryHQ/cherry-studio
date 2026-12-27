@@ -25,7 +25,7 @@ import { SessionHoverPreview } from '@renderer/components/chat/resourceList/Sess
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
 import {
   readChatDraftPresence,
-  subscribeChatDraftCache
+  subscribeChatDraftPresence
 } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import EditNameDialog from '@renderer/components/EditNameDialog'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
@@ -465,7 +465,7 @@ const TopicRow = memo(function TopicRow({
 })
 
 const TopicDraftPrefix = ({ topicId, label }: { topicId: string; label: string }) => {
-  const subscribe = useCallback((listener: () => void) => subscribeChatDraftCache(topicId, listener), [topicId])
+  const subscribe = useCallback((listener: () => void) => subscribeChatDraftPresence(topicId, listener), [topicId])
   const getSnapshot = useCallback(() => readChatDraftPresence(topicId), [topicId])
   const hasDraft = useSyncExternalStore(subscribe, getSnapshot, () => false)
 
