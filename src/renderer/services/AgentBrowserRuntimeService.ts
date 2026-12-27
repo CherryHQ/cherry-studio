@@ -35,6 +35,15 @@ interface BrowserPages {
 }
 const emptyPages: readonly AgentBrowserResource[] = []
 
+function normalizeComparableUrl(url: string): string {
+  if (url === 'about:blank') return url
+  try {
+    return normalizeBrowserEntryUrl(url)
+  } catch {
+    return url
+  }
+}
+
 /** Guests outlive presentation subscriptions and retain active Agent turns without an app tab. */
 export class AgentBrowserRuntimeService {
   private readonly owners = new Map<string, Set<string>>()
@@ -192,27 +201,32 @@ export class AgentBrowserRuntimeService {
     sessionId: string,
     patch: Partial<Omit<AgentBrowserResource, 'sessionId' | 'pageId'>>,
     pageId?: string,
-    options?: { inPage?: boolean }
+    options?: { inPage?: boolean; startedNavigationUrl?: string }
   ): void {
     const existing = this.get(sessionId, pageId)
     const session = this.sessions.get(sessionId)
     if (!existing || !session) return
     const isPendingEntry = this.pendingEntryNavigations.get(sessionId)?.has(existing.pageId) ?? false
     const inPage = options?.inPage ?? false
+    const normalizedStartedUrl =
+      options?.startedNavigationUrl !== undefined ? normalizeComparableUrl(options.startedNavigationUrl) : undefined
+    const supersededPendingEntry =
+      isPendingEntry && normalizedStartedUrl !== undefined && normalizedStartedUrl !== existing.entryUrl
     const committedPendingEntry =
       isPendingEntry &&
-      (!existing.ready
-        ? patch.ready === true
-        : patch.url !== undefined && (!inPage || patch.url === existing.entryUrl))
+      !supersededPendingEntry &&
+      (!existing.ready ? patch.ready === true : patch.url !== undefined && (!inPage || patch.url === existing.entryUrl))
     const uncommittedPendingEntry =
       existing.ready &&
       isPendingEntry &&
+      !supersededPendingEntry &&
       patch.url === undefined &&
       patch.entryUrl === undefined &&
       (patch.loading === false || patch.failed === true)
     const nextPatch =
       patch.entryUrl === undefined &&
-      (uncommittedPendingEntry ||
+      (supersededPendingEntry ||
+        uncommittedPendingEntry ||
         (existing.ready &&
           !isPendingEntry &&
           patch.url !== undefined &&
@@ -220,7 +234,7 @@ export class AgentBrowserRuntimeService {
           patch.url !== existing.entryUrl))
         ? { ...patch, entryUrl: undefined }
         : patch
-    if (committedPendingEntry || uncommittedPendingEntry) {
+    if (supersededPendingEntry || committedPendingEntry || uncommittedPendingEntry) {
       this.clearPendingEntry(sessionId, existing.pageId)
     }
     if (Object.entries(nextPatch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)) return

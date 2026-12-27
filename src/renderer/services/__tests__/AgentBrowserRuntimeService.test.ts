@@ -222,7 +222,30 @@ describe('conversation browser pages', () => {
     runtime.navigate('one', tab, 'https://example.com/a#section')
     runtime.update('one', { url: 'https://example.com/a#section' }, tab, { inPage: true })
     runtime.update('one', { loading: false }, tab)
+    expect(runtime.get('one', tab)?.entryUrl).toBe('https://example.com/a#section')
     expect(runtime.openPage('one', 'https://example.com/a#section')).toBe(tab)
+  })
+
+  it('clears pending entryUrl when a user-initiated navigation supersedes a pending navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // User enters slow URL D in the address bar; before D commits, user clicks link B on page A.
+    runtime.navigate('one', tab, 'https://example.com/slow-d')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { title: '', favicon: undefined }, tab, {
+      startedNavigationUrl: 'https://example.com/slow-d'
+    })
+    runtime.update('one', { title: '', favicon: undefined }, tab, {
+      startedNavigationUrl: 'https://example.com/b'
+    })
+    runtime.update('one', { url: 'https://example.com/b' }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
+    const reopened = runtime.openPage('one', 'https://example.com/slow-d')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
   })
 
   it('updates an identified preview without replacing or selecting the document', () => {
