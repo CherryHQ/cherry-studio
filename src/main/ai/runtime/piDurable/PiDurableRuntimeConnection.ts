@@ -1395,9 +1395,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'
+        // Recovery treats an absent headless flag as unattended, so persist an explicit false too.
         if (
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
-          nextInput.headless !== (this.input.headless === true)
+          nextInput.headless !== this.input.headless
         ) {
           await saveDurableRequest(this.runtime!, this.handle!.thread.id, nextInput)
           this.input.permissionModeOverride = nextInput.permissionModeOverride
