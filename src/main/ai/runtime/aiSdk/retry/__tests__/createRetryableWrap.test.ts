@@ -130,6 +130,120 @@ describe('createRetryableWrap', () => {
     prompt: [],
     tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
   }
+  describe('non-streaming tool repair', () => {
+    const message = '(streaming with tools is not supported; use stream=false)'
+    const wireTools = [{ type: 'function', function: { name: 'fs_read' } }]
+    const failure = (text = message, statusCode = 400, body: unknown = { stream: true, tools: wireTools }) =>
+      new APICallError({
+        message: text,
+        url: 'https://local.test/v1/chat/completions',
+        statusCode,
+        requestBodyValues: body
+      })
+    const repair = () =>
+      createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+
+    it('keeps the tools and streams the generated tool call only for the rejected request', async () => {
+      const bodies: Record<string, unknown>[] = []
+      const provider = createOpenAICompatible({
+        name: 'local',
+        baseURL: 'https://local.test/v1',
+        fetch: async (_url, init) => {
+          const body = JSON.parse(String(init?.body))
+          bodies.push(body)
+          if (body.stream) return Response.json({ error: { message } }, { status: 400 })
+          return Response.json({
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'fs_read', arguments: '{}' } }]
+                },
+                finish_reason: 'tool_calls'
+              }
+            ]
+          })
+        }
+      })
+      const model = repair()(provider.chatModel('qwen3.5'))
+      for (let turn = 0; turn < 2; turn++) {
+        const parts = await collectStream((await model.doStream(toolRequest)).stream)
+        expect(parts).toContainEqual(
+          expect.objectContaining({ type: 'tool-call', toolName: 'fs_read', toolCallId: 'call_1' })
+        )
+      }
+      expect(bodies.map((body) => Boolean(body.stream))).toEqual([true, false, true, false])
+      expect(bodies[0].tools).toHaveLength(1)
+      expect(bodies[1].tools).toEqual(bodies[0].tools)
+      expect(bodies[1].messages).toEqual(bodies[0].messages)
+    })
+
+    it.each([
+      ['another parameter', failure('stream_options is not supported')],
+      ['no tools', failure(message, 400, { stream: true })],
+      ['no streaming', failure(message, 400, { tools: wireTools })],
+      ['different status', failure(message, 403)]
+    ] as const)('does not switch modes for %s', async (_case, error) => {
+      const generate = vi.fn()
+      const model = repair()(makeFakeLanguageModel('test', generate, vi.fn().mockRejectedValue(error)))
+      await expect(model.doStream(toolRequest)).rejects.toBeDefined()
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('respects the request repair opt-out', async () => {
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 0
+      })
+      const generate = vi.fn()
+      const base = makeFakeLanguageModel('test', generate, vi.fn().mockRejectedValue(failure()))
+      await expect((wrap ? wrap(base) : base).doStream(toolRequest)).rejects.toBeDefined()
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('does not replay after partial output', async () => {
+      const generate = vi.fn()
+      const stream = vi.fn().mockResolvedValue(
+        streamResult([
+          { type: 'text-delta', id: '1', delta: 'partial' },
+          { type: 'error', error: failure() }
+        ])
+      )
+      const model = repair()(makeFakeLanguageModel('test', generate, stream))
+      const parts = await collectStream((await model.doStream(toolRequest)).stream)
+      expect(parts.at(-1)).toMatchObject({ type: 'error' })
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('does not repair an aborted call', async () => {
+      const controller = new AbortController()
+      const generate = vi.fn()
+      const stream = vi.fn().mockImplementation(async () => {
+        controller.abort()
+        throw failure()
+      })
+      const model = repair()(makeFakeLanguageModel('test', generate, stream))
+      await expect(model.doStream({ ...toolRequest, abortSignal: controller.signal })).rejects.toBeDefined()
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('stops after a rejected non-streaming attempt', async () => {
+      const generate = vi.fn().mockRejectedValue(failure())
+      const stream = vi.fn().mockRejectedValue(failure())
+      const model = repair()(makeFakeLanguageModel('test', generate, stream))
+      await expect(model.doStream(toolRequest)).rejects.toBeDefined()
+      expect(generate).toHaveBeenCalledOnce()
+      expect(stream).toHaveBeenCalledOnce()
+    })
+  })
+
   const rejection = new APICallError({
     message: toolChoiceMessage,
     url: 'https://api.test/v1/chat/completions?version=1',

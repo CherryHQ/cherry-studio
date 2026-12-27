@@ -47,6 +47,12 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
+Some Chat Completions providers reject streaming with function tools. When
+HTTP 400 explicitly directs the client to use `stream=false` for that
+combination, request repair retries once without streaming, within the same
+attempt budget. The retry keeps the tools. The SDK delivers the generated
+response as stream events. New calls still start in the configured mode.
+
 When a Chat Completions request includes function tools and a non-empty
 `reasoning_effort` other than `none`, some relays reject the combination with
 HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
