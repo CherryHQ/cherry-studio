@@ -42,7 +42,7 @@ const KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES = [
 
 type KnowledgeItemRow = typeof knowledgeItemTable.$inferSelect
 type KnowledgeItemRowLike = Omit<KnowledgeItemRow, 'data'> & {
-  data: KnowledgeItemData | string
+  data: KnowledgeItemData | string | null
 }
 
 type FailedKnowledgeItemStatusUpdate = {
@@ -118,6 +118,20 @@ function rowToKnowledgeItem(row: KnowledgeItemRowLike): KnowledgeItem {
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
   })
+}
+
+function tryRowToKnowledgeItem(row: KnowledgeItemRowLike): KnowledgeItem | null {
+  try {
+    return rowToKnowledgeItem(row)
+  } catch (error) {
+    logger.warn('Skipping knowledge item row with unparseable or invalid data', {
+      id: row.id,
+      baseId: row.baseId,
+      type: row.type,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
 }
 
 function encodeKnowledgeItemListCursor(cursor: KnowledgeItemListCursor | SortedKnowledgeItemCursor): string {
@@ -243,7 +257,10 @@ export class KnowledgeItemService {
     const pageRows = rows.slice(0, limit)
 
     return {
-      items: pageRows.map((row) => rowToKnowledgeItem(row.item)),
+      items: pageRows.flatMap((row) => {
+        const item = tryRowToKnowledgeItem(row.item)
+        return item ? [item] : []
+      }),
       total: count,
       nextCursor:
         rows.length > limit
@@ -286,7 +303,10 @@ export class KnowledgeItemService {
       .orderBy(knowledgeItemTable.createdAt, knowledgeItemTable.id)
       .all()
 
-    return rows.map((row) => rowToKnowledgeItem(row))
+    return rows.flatMap((row) => {
+      const item = tryRowToKnowledgeItem(row)
+      return item ? [item] : []
+    })
   }
 
   getRootItemsByBaseId(baseId: string): KnowledgeItem[] {
@@ -713,7 +733,10 @@ export class KnowledgeItemService {
         ${leafFilter}
     `)
 
-    return rows.map((row) => rowToKnowledgeItem(row))
+    return rows.flatMap((row) => {
+      const item = tryRowToKnowledgeItem(row)
+      return item ? [item] : []
+    })
   }
 
   updateStatus(id: string, status: Exclude<KnowledgeItemStatus, 'failed'>, update?: never): KnowledgeItem
