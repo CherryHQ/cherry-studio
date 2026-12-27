@@ -488,7 +488,6 @@ describe('RedactionAuditService', () => {
         {
           valueHash,
           original,
-          maskedPreview: `${original[0]}***@example.com`,
           placeholder: '[CS_EMAIL_1]',
           layer: 'rule',
           category: 'email',
