@@ -895,6 +895,7 @@ export class PluginRegistryService extends BaseService {
         const windows = application.get('WindowManager')
         const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
         session.store.add(windows.onWindowDestroyed(release))
+        session.store.add(windows.onWindowRendererReset(release))
         session.store.add(windows.onWindowReleasedToPool(release))
         session.surfaces = surfaces
         session.store.addCleanup(() => {

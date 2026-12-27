@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { discoverLocalPlugins } from '@main/features/plugins'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
@@ -49,7 +50,7 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     withSendingWindow(ctx.senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')
       const surfaces = registry.getSurfaces(pluginId, generation)
-      if (!surfaces) throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER)
+      if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(
         pluginId,
         (ctx) => surfaces.read({ windowId, instance }, scope, ctx.signal),

@@ -22,7 +22,8 @@ import {
   defineServerPlugin,
   implement,
   oc,
-  type ServerPluginContext
+  type ServerPluginContext,
+  type SurfaceProvider
 } from '@cherrystudio/plugin-sdk/server'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -107,6 +108,7 @@ describe('PluginRegistryService', () => {
   it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
     const id = 'cherry.demo'
     const destroyed = new Emitter<{ id: string }>()
+    const reset = new Emitter<{ id: string }>()
     const pooled = new Emitter<{ id: string }>()
     const baseGet = vi.mocked(application.get).getMockImplementation()!
     vi.spyOn(application, 'get').mockImplementation((name) => {
@@ -114,14 +116,16 @@ describe('PluginRegistryService', () => {
         return {
           getWindow: () => ({ isDestroyed: () => false }),
           onWindowDestroyed: destroyed.event,
+          onWindowRendererReset: reset.event,
           onWindowReleasedToPool: pooled.event
         } as never
       return baseGet(name)
     })
-    const read = vi.fn(async () => ({
+    const document = {
       summary: { elements: [{ type: 'Button' as const, id: 'first', props: { label: 'Open', actionRef: 'open' } }] },
       actions: [{ ref: 'open', route: 'detail', target: { number: 42 } }]
-    }))
+    }
+    const read = vi.fn<SurfaceProvider['read']>(async () => document)
     const mod = defineServerPlugin({
       id,
       setup(ctx) {
@@ -151,11 +155,28 @@ describe('PluginRegistryService', () => {
     const owner = { windowId: 'primary', instance: input.instance }
     const resolve = () => service.getSurfaces(id, 4)!.resolve(owner, view.revision, 'open', signal)
     await expect(resolve()).resolves.toMatchObject({ target: { number: 42 } })
-    pooled.fire({ id: 'primary' })
+    const gate = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<AbortSignal>()
+    read.mockImplementationOnce(async (_scope, signal) => {
+      entered.resolve(signal)
+      await gate.promise
+      return document
+    })
+    const pending = load('primary')
+    const inFlight = await entered.promise
+    reset.fire({ id: 'other' })
+    expect(inFlight.aborted).toBe(false)
+    reset.fire({ id: 'primary' })
+    gate.resolve()
+    await expect(pending).rejects.toThrow()
+    expect(inFlight.aborted).toBe(true)
     await expect(resolve()).rejects.toThrow()
+    const reloaded = await load('primary')
+    pooled.fire({ id: 'primary' })
+    await expect(service.getSurfaces(id, 4)!.resolve(owner, reloaded.revision, 'open', signal)).rejects.toThrow()
     await load('primary')
     await stage.dispose()
-    await expect(load('primary')).rejects.toThrow()
+    await expect(load('primary')).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
     const replacement = await service.preparePlugin(mod, 6, signal)
     replacement.publish()
     await expect(load('primary')).rejects.toThrow()

@@ -15,6 +15,7 @@ interface Owner {
 }
 interface View {
   controller: AbortController
+  pending?: AbortController
   owner: Owner
   scope: SurfaceScope
   revision: number
@@ -49,6 +50,10 @@ export class SurfacePublication {
     this.account = identity
     if (changed) {
       for (const view of this.views.values()) if (view !== starting) this.release(view.owner)
+      if (starting) {
+        starting.bindings.clear()
+        starting.revision = 0
+      }
       this.onReset()
     }
   }
@@ -65,29 +70,35 @@ export class SurfacePublication {
         previous.scope.locale !== scope.locale)
     )
       throw new Error('Wrong surface owner')
-    previous?.controller.abort()
-    const controller = new AbortController()
-    signal = AbortSignal.any([signal, this.lifetime.signal, controller.signal])
-    const view: View = {
-      controller,
+    const view: View = previous ?? {
+      controller: new AbortController(),
       owner,
       scope: Object.freeze({ ...scope }),
-      revision: ++this.sequence,
+      revision: 0,
       bindings: new Map()
     }
     this.views.set(instance, view)
-    const check = () => {
-      if (this.views.get(instance) !== view) throw new Error('Stale surface')
+    // A refresh supersedes the previous request, but the displayed revision is still interactive.
+    view.pending?.abort()
+    const request = new AbortController()
+    view.pending = request
+    signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, request.signal])
+    try {
+      await this.identify(signal, view)
+      signal.throwIfAborted()
+      const result = await this.provider.read(view.scope, signal)
+      await this.identify(signal)
+      signal.throwIfAborted()
+      const { actions, ...reading } = parseSurfaceSnapshot(this.declaration, result)
+      view.bindings = new Map(actions.map((action) => [action.ref, action]))
+      view.revision = ++this.sequence
+      return { ...reading, revision: view.revision, refs: [...view.bindings.keys()] }
+    } catch (error) {
+      if (this.views.get(instance) === view && view.pending === request) this.release(owner)
+      throw error
+    } finally {
+      if (view.pending === request) view.pending = undefined
     }
-    await this.identify(signal, view)
-    check()
-    const result = await this.provider.read(view.scope, signal)
-    check()
-    await this.identify(signal)
-    check()
-    const { actions, ...reading } = parseSurfaceSnapshot(this.declaration, result)
-    for (const action of actions) view.bindings.set(action.ref, action)
-    return { ...reading, revision: view.revision, refs: [...view.bindings.keys()] }
   }
 
   async resolve(owner: Owner, revision: number, ref: string, signal: AbortSignal) {
@@ -96,7 +107,7 @@ export class SurfacePublication {
     if (!action || !view || view.owner.windowId !== owner.windowId || view.revision !== revision)
       throw new Error('Unknown surface action')
     await this.identify(AbortSignal.any([signal, this.lifetime.signal, view.controller.signal]))
-    if (this.views.get(owner.instance) !== view) throw new Error('Stale action')
+    if (this.views.get(owner.instance) !== view || view.revision !== revision) throw new Error('Stale action')
     return action
   }
 
@@ -119,14 +130,24 @@ export class SurfacePublication {
 
 function parseSurfaceSnapshot(declaration: SurfaceDeclaration, source: unknown) {
   const snapshot: SurfaceSnapshot = surfaceSnapshot.parse(source)
-  const { summary, badge, actions } = snapshot
-  if ((summary && !declaration.summary) || (badge && !declaration.badge)) throw new Error('Undeclared contribution')
-  if (summary && collectGenUiIssues(summary, { localImages: false }).length) throw new Error('Invalid summary')
+  const { header, summary, summaryCount, badge, actions } = snapshot
+  if (
+    (header && (!declaration.header || declaration.header.route)) ||
+    (summary && !declaration.summary) ||
+    (summaryCount !== undefined && !summary) ||
+    (badge && !declaration.badge)
+  )
+    throw new Error('Undeclared contribution')
   const refs = new Set<string>()
-  for (const node of summary?.elements ?? []) {
-    if (node.type !== 'Button') continue
-    if (!node.props.actionRef) throw new Error('A summary cannot submit a chat message')
-    refs.add(node.props.actionRef)
+  for (const slot of ['header', 'summary'] as const) {
+    const document = snapshot[slot]
+    if (!document) continue
+    if (collectGenUiIssues(document, { localImages: false }).length) throw new Error('Invalid ' + slot)
+    for (const node of document.elements) {
+      if (node.type !== 'Button') continue
+      if (!node.props.actionRef) throw new Error('A plugin surface cannot submit a chat message')
+      refs.add(node.props.actionRef)
+    }
   }
   const bound = new Set<string>()
   for (const action of actions) {

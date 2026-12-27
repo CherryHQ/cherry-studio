@@ -1,10 +1,11 @@
 import * as z from 'zod'
 
-import { genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
-const contribution = z.strictObject({ id, label })
+const actionRef = z.string().min(1).max(256)
+const contribution = z.strictObject({ id, label, icon: z.enum(GEN_UI_ICON_NAMES).optional() })
 export const surfaceDeclaration = z
   .strictObject({
     routes: z
@@ -13,11 +14,11 @@ export const surfaceDeclaration = z
       .max(16),
     badge: contribution.optional(),
     summary: contribution.optional(),
-    header: contribution.extend({ route: id }).optional()
+    header: contribution.extend({ route: id.optional() }).optional()
   })
   .refine(({ routes, header }) => {
     const ids = new Set(routes.map((route) => route.id))
-    return ids.size === routes.length && (!header || ids.has(header.route))
+    return ids.size === routes.length && (!header?.route || ids.has(header.route))
   }, 'Ambiguous or missing route')
 
 export const surfaceScope = z.strictObject({
@@ -35,8 +36,10 @@ export const surfaceOwner = z.strictObject({
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
   badge: z.strictObject({ label, tone: z.enum(['success', 'warning', 'error', 'neutral']) }).optional(),
+  header: genUiInputSchema.optional(),
   summary: genUiInputSchema.optional(),
-  refs: z.array(label).max(1024)
+  summaryCount: z.int().nonnegative().optional(),
+  refs: z.array(actionRef).max(1024)
 })
 
 export const publishedSurfaces = z.strictObject({
@@ -50,7 +53,7 @@ export const surfaceSnapshot = surfaceReading.omit({ revision: true, refs: true 
   actions: z
     .array(
       z.strictObject({
-        ref: label,
+        ref: actionRef,
         route: id,
         target: z.record(id, z.union([z.string().max(4096), z.number()]))
       })

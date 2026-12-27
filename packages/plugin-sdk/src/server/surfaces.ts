@@ -1,4 +1,4 @@
-import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import type { GenUiIconName, GenUiInput } from '@cherrystudio/gen-ui-protocol'
 
 export interface SurfaceScope {
   readonly sessionId: string
@@ -9,6 +9,7 @@ export interface SurfaceScope {
 interface Contribution {
   readonly id: string
   readonly label: string
+  readonly icon?: GenUiIconName
 }
 
 /** A single activation publishes the entire set together. Page code belongs to an isolated guest. */
@@ -16,7 +17,8 @@ export interface SurfaceDeclaration {
   readonly routes: readonly (Contribution & { readonly launchpad?: boolean })[]
   readonly badge?: Contribution
   readonly summary?: Contribution
-  readonly header?: Contribution & { readonly route: string }
+  /** A fixed route renders a shortcut. Omit it to publish a GenUI header with the reading. */
+  readonly header?: Contribution & { readonly route?: string }
 }
 
 export interface SurfaceAction {
@@ -27,7 +29,9 @@ export interface SurfaceAction {
 
 export interface SurfaceSnapshot {
   readonly badge?: { readonly label: string; readonly tone: 'success' | 'warning' | 'error' | 'neutral' }
+  readonly header?: GenUiInput
   readonly summary?: GenUiInput
+  readonly summaryCount?: number
   readonly actions: readonly SurfaceAction[]
 }
 
