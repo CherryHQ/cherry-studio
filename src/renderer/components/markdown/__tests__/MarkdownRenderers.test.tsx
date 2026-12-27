@@ -9,7 +9,8 @@ import { MarkdownLinkRenderer, useMarkdownComponents } from '../MarkdownRenderer
 vi.mock('@cherrystudio/ui', () => ({
   HoverCard: ({ children }: PropsWithChildren) => children,
   HoverCardContent: ({ children }: PropsWithChildren) => children,
-  HoverCardTrigger: ({ children }: PropsWithChildren) => children
+  HoverCardTrigger: ({ children }: PropsWithChildren) => children,
+  useMarkdownCodeFenceIncomplete: () => undefined
 }))
 
 vi.mock('@renderer/components/CodeBlockView/CodeBlockView', () => ({
@@ -281,31 +282,10 @@ describe('bare image URLs', () => {
     expect(screen.queryByRole('link')).toBeNull()
   })
 
-  it('renders a bare image URL split into streaming animation spans as an image', () => {
+  it('renders a bare image URL split across text children as an image', () => {
     const A = MarkdownLinkRenderer
-    render(
-      <A href="https://example.com/%E5%9B%BE%E7%89%87.png">
-        <span data-sd-animate>https://example.com/</span>
-        <span data-sd-animate>图片</span>
-        <span data-sd-animate>.png</span>
-      </A>
-    )
+    render(<A href="https://example.com/%E5%9B%BE%E7%89%87.png">{['https://example.com/', '图片', '.png']}</A>)
     expect(screen.getByRole('button')).toHaveAttribute('src', 'https://example.com/%E5%9B%BE%E7%89%87.png')
-    expect(screen.queryByRole('link')).toBeNull()
-  })
-
-  it('reads labels through surface-mapped animation components', () => {
-    const A = MarkdownLinkRenderer
-    const ChatLikeSpan = ({ children, ...rest }: PropsWithChildren<Record<string, unknown>>) => (
-      <span {...rest}>{children}</span>
-    )
-    render(
-      <A href="https://example.com/pic.png?x=1">
-        <ChatLikeSpan data-sd-animate>https://example.com/</ChatLikeSpan>
-        <ChatLikeSpan data-sd-animate>pic.png?x=1</ChatLikeSpan>
-      </A>
-    )
-    expect(screen.getByRole('button')).toHaveAttribute('src', 'https://example.com/pic.png?x=1')
     expect(screen.queryByRole('link')).toBeNull()
   })
 

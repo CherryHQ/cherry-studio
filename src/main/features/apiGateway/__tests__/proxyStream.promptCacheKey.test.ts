@@ -10,17 +10,19 @@ import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
  * external requests must not.
  */
 
-const { mockStreamPrompt, mockGetProvider, mockListModels, mockGetAgentSessionId, captured } = vi.hoisted(() => ({
-  mockStreamPrompt: vi.fn(),
-  mockGetProvider: vi.fn(),
-  mockListModels: vi.fn(),
-  mockGetAgentSessionId: vi.fn(),
-  captured: {
-    opts: undefined as
-      | { listener?: StreamListener; callOverrides?: { providerOptions?: Record<string, Record<string, unknown>> } }
-      | undefined
-  }
-}))
+const { mockStreamPrompt, mockGetProvider, mockListModels, mockGetAgentSessionId, mockGetInteractionState, captured } =
+  vi.hoisted(() => ({
+    mockStreamPrompt: vi.fn(),
+    mockGetProvider: vi.fn(),
+    mockListModels: vi.fn(),
+    mockGetAgentSessionId: vi.fn(),
+    mockGetInteractionState: vi.fn(),
+    captured: {
+      opts: undefined as
+        | { listener?: StreamListener; callOverrides?: { providerOptions?: Record<string, Record<string, unknown>> } }
+        | undefined
+    }
+  }))
 
 vi.mock('@application', () => ({
   application: {
@@ -33,6 +35,7 @@ vi.mock('@application', () => ({
           getAgentSessionId: mockGetAgentSessionId,
           getCredentialScope: () => undefined
         }
+      if (name === 'AgentSessionRuntimeService') return { getInteractionState: mockGetInteractionState }
       return undefined
     })
   }
@@ -78,6 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   captured.opts = undefined
   mockGetAgentSessionId.mockReturnValue(undefined)
+  mockGetInteractionState.mockReturnValue({ currentTurn: 'none', userResponse: 'unavailable' })
   mockGetProvider.mockReturnValue({
     id: PROVIDER_ID,
     name: PROVIDER_ID,
@@ -116,6 +120,47 @@ async function resolveRequest(): Promise<Record<string, Record<string, unknown>>
 }
 
 describe('processMessage internal Agent prompt cache key', () => {
+  it.each(['local-llm', PROVIDER_ID])(
+    'passes the Agent session and branch only to the local provider (%s)',
+    async (id) => {
+      mockGetProvider.mockReturnValue({ ...mockGetProvider(), id })
+      mockListModels.mockReturnValue([
+        { ...mockListModels()[0], id: createUniqueModelId(id, MODEL_ID), providerId: id }
+      ])
+      const common = {
+        params: { model: id + ':' + MODEL_ID, messages: [] },
+        inputFormat: 'openai' as const,
+        outputFormat: 'openai' as const,
+        requestHeaders: new Headers()
+      }
+      mockGetInteractionState.mockReturnValue({
+        currentTurn: 'interactive',
+        userResponse: 'stream',
+        localToolRefusal: 'text-only'
+      })
+      const request = await prepareGatewayMessage({
+        ...common,
+        agentContext: {
+          agentSessionId: 'active',
+          agentContextId: 'recovered',
+          cacheSessionId: 'thread',
+          reasoningEffort: 'default',
+          fastMode: false,
+          resolveUsage: () => undefined
+        }
+      })
+      expect(request.callOverrides.providerOptions?.['local-llm']?.agentSessionId).toBe(
+        id === 'local-llm' ? 'active' : undefined
+      )
+      expect(request.callOverrides.providerOptions?.['local-llm']?.localToolRefusal).toBe(
+        id === 'local-llm' ? 'text-only' : undefined
+      )
+      expect(request.callOverrides.providerOptions?.['local-llm']?.agentContextId).toBeUndefined()
+      const external = await prepareGatewayMessage(common)
+      expect(external.callOverrides.providerOptions?.['local-llm']?.agentSessionId).toBeUndefined()
+    }
+  )
+
   it.each(['openai-codex', PROVIDER_ID])('isolates native threads only for Codex (%s)', async (id) => {
     const provider = { ...mockGetProvider(), id }
     mockGetProvider.mockReturnValue(provider)

@@ -1,18 +1,21 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
+import { useState } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { RightPanelProvider } from '@renderer/components/chat/panes/Shell'
-import type { InputFor } from '@shared/ipc/types'
+import type { InputFor, OutputFor } from '@shared/ipc/types'
 import type {
   TerminalBlockSummary,
   TerminalResourceState,
   TerminalSearchProjection,
   TerminalViewFrame
 } from '@shared/types/terminal'
+import { projectTerminalView, terminalBlockLayout, terminalVisibleSpans } from '@shared/utils/terminalBlockLayout'
 import { encodeTerminalRows } from '@shared/utils/terminalFrame'
 
 import { renderGhosttyCursor } from '../canvasRenderer'
@@ -20,7 +23,7 @@ import { ghosttyKeyForCode, ghosttyKeyForEvent, observeKeyboardLayout } from '..
 import { newTerminalPresentation } from '../terminalBlockLayout'
 import { TerminalCanvas } from '../TerminalCanvas'
 import { TerminalPane } from '../TerminalPane'
-import { TerminalResourcesProvider } from '../TerminalResourcesProvider'
+import { TerminalResourcesProvider, useTerminalResources } from '../TerminalResourcesProvider'
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
 
@@ -51,6 +54,7 @@ let agentConnected: boolean
 let focusReporting: boolean
 let rejectInput: boolean
 let current: TerminalResourceState
+let announceChange: (id?: string) => void
 const fonts = Object.getOwnPropertyDescriptor(document, 'fonts')
 const resizeObserver = globalThis.ResizeObserver
 beforeEach(() => {
@@ -91,7 +95,18 @@ beforeEach(() => {
       disconnect() {}
     }
   )
+  // jsdom has no layout; the scroller is as tall as its sized content.
+  vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+    return Number.parseFloat((this.firstElementChild as HTMLElement | null)?.style.height ?? '') || 0
+  })
   Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: Promise.resolve() } })
+  const listeners = new Set<(payload: unknown) => void>()
+  vi.spyOn(window.api.ipcApi, 'on').mockImplementation((event, listener) => {
+    if (event !== 'terminal.view.changed') return () => {}
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  })
+  announceChange = (id = viewId) => listeners.forEach((listener) => listener({ viewId: id }))
   window.api.ipcApi.request = vi.fn(async (route, payload) => {
     if (route === 'terminal.attach') return { ok: true, data: viewId }
     if (route === 'terminal.detach') return { ok: true, data: undefined }
@@ -105,10 +120,13 @@ beforeEach(() => {
       return { ok: true, data: { kind: 'resource', resource: current } }
     }
     if (route === 'terminal.frame') {
+      const { offset, layout } = payload as InputFor<'terminal.frame'>
+      const scrollOffset = layout?.offset ?? offset
       const frame: TerminalViewFrame = {
         controlling,
         agentConnected,
-        scrollOffset: (payload as InputFor<'terminal.frame'>).offset,
+        scrollOffset,
+        layoutRevision: layout?.revision,
         sourceTotal: 101,
         viewId,
         resource: current,
@@ -134,7 +152,7 @@ beforeEach(() => {
           dirtyRows: [0],
           rowData: [
             {
-              text: (payload as InputFor<'terminal.frame'>).offset > 0 ? 'OLDER_OUTPUT' : 'LIVE_OUTPUT',
+              text: scrollOffset > 0 ? 'OLDER_OUTPUT' : 'LIVE_OUTPUT',
               cells: [],
               isWrapContinuation: false,
               wrapsToNext: false
@@ -150,6 +168,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   MockCacheUtils.resetMocks()
+  MockUsePreferenceUtils.resetMocks()
   vi.restoreAllMocks()
   globalThis.ResizeObserver = resizeObserver
   Reflect.deleteProperty(HTMLElement.prototype, 'setPointerCapture')
@@ -157,6 +176,117 @@ afterEach(() => {
   if (fonts) Object.defineProperty(document, 'fonts', fonts)
   else Reflect.deleteProperty(document, 'fonts')
 })
+// The Host resolves a view request against its own rows; mocks answer the same way.
+const hostSpans = (
+  { layout }: InputFor<'terminal.frame'>,
+  source: Parameters<typeof projectTerminalView>[1]
+): ReturnType<typeof terminalVisibleSpans> => (layout ? terminalVisibleSpans(projectTerminalView(layout, source)) : [])
+
+/** One running command whose output grows by `step` lines inside every frame request. */
+function streamOutput() {
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  const block: TerminalBlockSummary = {
+    timing: null,
+    outputEmpty: false,
+    id: 'build',
+    contentRevision: 1,
+    command: 'build',
+    cwd: '/tmp',
+    status: 'running',
+    exitCode: null,
+    reliable: false,
+    prompt: { x: 0, y: 0 },
+    output: { x: 0, y: 1 },
+    end: null
+  }
+  const stream = { total: 40, step: 3, frames: 0, blocks: [block], indexRevision: 1, alternate: false }
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route === 'terminal.blocks.list')
+      return {
+        ok: true,
+        data: { kind: 'blocks', indexRevision: stream.indexRevision, blocks: stream.blocks, cursor: null }
+      }
+    const result = await request(route, payload)
+    if (route !== 'terminal.frame' || typeof result !== 'object' || result === null || !('data' in result))
+      return result
+    const frame = result.data as TerminalViewFrame
+    const input = payload as InputFor<'terminal.frame'>
+    stream.frames++
+    stream.total += stream.step
+    if (stream.step) announceChange()
+    const { foreground, background } = frame.snapshot
+    const style = { bold: false, italic: false, invisible: false, strikethrough: false, overline: false }
+    const row = (text: string) => ({
+      text,
+      isWrapContinuation: false,
+      wrapsToNext: false,
+      cells: Array.from(text, (text) => ({
+        ...style,
+        text,
+        wide: 0,
+        foreground,
+        background,
+        underline: false,
+        selected: false
+      }))
+    })
+    const rows = Array.from({ length: 20 }, () => row(''))
+    // A frame without a projection stays on the same history while output grows below it.
+    const scrollOffset = input.offset && input.offset + stream.step
+    const spans = input.layout
+      ? hostSpans(input, { blocks: stream.blocks, total: stream.total, rows: 20 })
+      : terminalVisibleSpans(terminalBlockLayout([], stream.total, 20, scrollOffset))
+    for (const span of spans)
+      for (let index = 0; index < span.count; index++)
+        rows[span.targetStart + index] = row(`LINE_${span.sourceStart + index}`)
+    const encoded = encodeTerminalRows(rows)
+    const indices = rows.map((_, index) => index)
+    return {
+      ok: true,
+      data: {
+        ...frame,
+        scrollOffset,
+        alternate: stream.alternate,
+        revision: stream.total,
+        sourceTotal: stream.total,
+        blockIndexRevision: stream.indexRevision,
+        // The Host leaves out text that exceeds the frame budget; the list has already delivered it.
+        blocks: stream.blocks
+          .slice(-1)
+          .map((block) => ({ ...block, command: null, cwd: null, end: { x: 0, y: stream.total } })),
+        layoutRevision: input.layout?.revision,
+        rowIndices: indices,
+        styles: encoded.styles,
+        snapshot: { ...frame.snapshot, cols: 12, rows: 20, rowData: encoded.rowData, dirtyRows: indices }
+      }
+    }
+  })
+  return stream
+}
+
+/** Keeps the program's answer to a wheel back until `answer` resolves. */
+function delayWheel(receipt: OutputFor<'terminal.action'>) {
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  const answer = Promise.withResolvers<void>()
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route !== 'terminal.action' || (payload as InputFor<'terminal.action'>).action.kind !== 'wheel')
+      return request(route, payload)
+    await answer.promise
+    return { ok: true, data: receipt }
+  })
+  return answer
+}
+
+async function readAgain(stream: { frames: number }) {
+  const { frames } = stream
+  announceChange()
+  await waitFor(() => expect(stream.frames).toBeGreaterThan(frames))
+}
+
+async function settle() {
+  for (let round = 0; round < 3; round++) await act(() => vi.advanceTimersByTimeAsync(100))
+}
+
 async function input() {
   const area = screen.getByRole('textbox')
   await waitFor(() => expect(area).not.toHaveAttribute('readonly'))
@@ -199,14 +329,12 @@ it('navigates retained blocks from their menu without writing input or resizing 
       isWrapContinuation: false,
       wrapsToNext: false
     }))
-    if (input.layout)
-      for (const span of input.layout.spans)
-        for (let i = 0; i < span.count; i++) rows[span.targetStart + i].text = `SOURCE_${span.sourceStart + i}`
+    for (const span of hostSpans(input, { blocks, total: 100, contentEnd: 95, rows: 10 }))
+      for (let i = 0; i < span.count; i++) rows[span.targetStart + i].text = `SOURCE_${span.sourceStart + i}`
     return {
       ok: true,
       data: {
         ...frame,
-        nativeRevision: 1,
         sourceTotal: 100,
         sourceContentEnd: 95,
         sourceOrigin: 90 - input.offset,
@@ -315,17 +443,15 @@ it('previews only completed output, expands without jumping, and reveals hidden 
       isWrapContinuation: false,
       wrapsToNext: false
     }))
-    if (input.layout)
-      for (const span of input.layout.spans)
-        for (let i = 0; i < span.count; i++) {
-          const source = span.sourceStart + i
-          rows[span.targetStart + i].text = `SOURCE_${source}${source === 5 || source === 94 ? ' TARGET' : ''}`
-        }
+    for (const span of hostSpans(input, { blocks: [block()], total: 100, contentEnd: 97, rows: 20 }))
+      for (let i = 0; i < span.count; i++) {
+        const source = span.sourceStart + i
+        rows[span.targetStart + i].text = `SOURCE_${source}${source === 5 || source === 94 ? ' TARGET' : ''}`
+      }
     return {
       ok: true,
       data: {
         ...frame,
-        nativeRevision: completed ? 2 : 1,
         blockIndexRevision: completed ? 2 : 1,
         sourceTotal: 100,
         sourceContentEnd: 97,
@@ -345,6 +471,7 @@ it('previews only completed output, expands without jumping, and reveals hidden 
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('SOURCE_94'))
   expect(screen.queryByRole('button', { name: t('terminal.blocks.show_more') })).not.toBeInTheDocument()
   completed = true
+  announceChange()
   const more = await screen.findByRole('button', { name: t('terminal.blocks.show_more') })
   expect(screen.getByRole('log')).toHaveTextContent('SOURCE_10')
   expect(screen.getByRole('log')).not.toHaveTextContent('SOURCE_11')
@@ -420,7 +547,7 @@ it('keeps unused observing-grid rows out of the scroll range and scrolls occupie
     }))
     const rows = source.map((row) => ({ ...row, text: '' }))
     if (input.layout && !alternate) {
-      for (const span of input.layout.spans)
+      for (const span of hostSpans(input, { blocks: [], total: 50, contentEnd, rows: 50 }))
         for (let index = 0; index < span.count; index++)
           rows[span.targetStart + index] = source[span.sourceStart + index]
     } else rows.splice(0, rows.length, ...source)
@@ -481,6 +608,7 @@ it('keeps unused observing-grid rows out of the scroll range and scrolls occupie
     expect(surfaces.map((surface) => surface.style.height)).toEqual(['734.5px', '734.5px'])
   })
   contentEnd = 50
+  announceChange()
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('SOURCE_49'))
   const viewport = container.querySelector('[data-slot="scroll-area-viewport"]')!
   fireEvent.scroll(viewport, { target: { scrollTop: 0 } })
@@ -492,12 +620,14 @@ it('keeps unused observing-grid rows out of the scroll range and scrolls occupie
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('SOURCE_49'))
   expect(surfaces.map((surface) => surface.style.height)).toEqual(['734.5px', '734.5px'])
   alternate = true
+  announceChange()
   await waitFor(() => expect(surfaces.map((surface) => surface.style.height)).toEqual(['966px', '966px']))
   fireEvent.wheel(screen.getByRole('region', { name: t('terminal.title') }), { deltaY: 95, shiftKey: true })
   await waitFor(() =>
     expect(surfaces.map((surface) => surface.style.transform)).toEqual(['translateY(-95px)', 'translateY(-95px)'])
   )
   alternate = false
+  announceChange()
   await waitFor(() => {
     expect(surfaces.map((surface) => surface.style.height)).toEqual(['734.5px', '734.5px'])
     expect(surfaces.map((surface) => surface.style.transform)).toEqual(['', ''])
@@ -577,6 +707,7 @@ it('removes the return action after the Agent disconnects without disabling user
   await userEvent.pointer({ target: area, keys: '[MouseRight]' })
   await screen.findByRole('menuitem', { name: /交还 Agent|Return to Agent/ })
   agentConnected = false
+  announceChange()
   await waitFor(() => expect(screen.queryByRole('menuitem', { name: /交还 Agent|Return to Agent/ })).toBeNull())
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('after disconnect')
@@ -1040,7 +1171,7 @@ it('coalesces wheel and scrollbar changes without the idle poll or rewinding to 
       const result = await request(route, payload)
       if (typeof result === 'object' && result !== null && 'ok' in result && result.ok && 'data' in result) {
         const frame = result.data as TerminalViewFrame
-        frame.snapshot.rowData[0].text = `HISTORY_${(payload as InputFor<'terminal.frame'>).offset}`
+        frame.snapshot.rowData[0].text = `HISTORY_${frame.scrollOffset}`
       }
       return result
     } finally {
@@ -1077,6 +1208,497 @@ it('coalesces wheel and scrollbar changes without the idle poll or rewinding to 
     cleanup()
     vi.useRealTimers()
   }
+})
+
+it('shows output that grows during every frame request on each animation frame, then waits to hear of more', async () => {
+  controlling = false
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await act(() => vi.advanceTimersByTimeAsync(48))
+    for (let step = 0; step < 5; step++) {
+      const { frames } = stream
+      await act(() => vi.advanceTimersByTimeAsync(16))
+      expect(stream.frames).toBe(frames + 1)
+      expect(screen.getByRole('log')).toHaveTextContent(new RegExp(`LINE_${stream.total - 1}$`))
+      expect(screen.getByTitle('/tmp')).toBeInTheDocument()
+    }
+    stream.step = 0
+    await act(() => vi.advanceTimersByTimeAsync(32))
+    const { frames, total } = stream
+    await act(() => vi.advanceTimersByTimeAsync(900))
+    expect(stream.frames).toBe(frames)
+    announceChange('44444444-4444-4444-8444-444444444444')
+    await act(() => vi.advanceTimersByTimeAsync(32))
+    expect(stream.frames).toBe(frames)
+    stream.total += 3
+    announceChange()
+    await act(() => vi.advanceTimersByTimeAsync(16))
+    expect(stream.frames).toBe(frames + 1)
+    expect(screen.getByRole('log')).toHaveTextContent(new RegExp(`LINE_${total + 2}$`))
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('catches up within a second when the announcement of a change gets lost', async () => {
+  controlling = false
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await settle()
+    stream.total += 3
+    await act(() => vi.advanceTimersByTimeAsync(200))
+    expect(screen.getByRole('log')).toHaveTextContent(/LINE_39$/)
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(screen.getByRole('log')).toHaveTextContent(/LINE_42$/)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('follows a search that is still running without hearing of a change, then waits again', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  const search: TerminalSearchProjection = {
+    queryRevision: 0,
+    resultRevision: 1,
+    status: 'searching',
+    count: 0,
+    selected: null,
+    matches: [],
+    highlightsLimited: false,
+    partial: false
+  }
+  let searching = false
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route === 'terminal.search.close') return { ok: true, data: undefined }
+    if (route === 'terminal.search.set') {
+      search.queryRevision = (payload as InputFor<'terminal.search.set'>).queryRevision
+      searching = true
+      return { ok: true, data: { ...search } }
+    }
+    const result = await request(route, payload)
+    if (route !== 'terminal.frame' || !searching) return result
+    const { data } = result as { ok: true; data: TerminalViewFrame }
+    return { ok: true, data: { ...data, search: { ...search } } }
+  })
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'f', code: 'KeyF', metaKey: true })
+    const bar = within(screen.getByRole('search'))
+    fireEvent.change(bar.getByRole('textbox'), { target: { value: 'LINE' } })
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect(bar.getByRole('status')).toHaveTextContent('0/0')
+    search.count = 20
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect(bar.getByRole('status')).toHaveTextContent('20')
+    Object.assign(search, { status: 'caught-up', count: 40 })
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect(bar.getByRole('status')).toHaveTextContent('40')
+    const { frames } = stream
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(stream.frames).toBe(frames)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps asking for a terminal nobody controls until the Host grants it, then waits again', async () => {
+  controlling = false
+  agentConnected = false
+  current = { ...current, control: { kind: 'unassigned' } }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  const Tab = () => {
+    const [resource, onResource] = useState(current)
+    return <TerminalCanvas onClose={() => {}} resource={resource} active onResource={onResource} />
+  }
+  try {
+    render(<Tab />)
+    await settle()
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+    controlling = true
+    current = { ...current, control: { kind: 'user' }, controlRevision: 1, revision: 2 }
+    await settle()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
+    const { frames } = stream
+    await act(() => vi.advanceTimersByTimeAsync(600))
+    expect(stream.frames).toBe(frames)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('accepts input again on the next frame when the Host refuses to take control back', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) =>
+    route === 'terminal.action' && (payload as InputFor<'terminal.action'>).action.kind === 'return-control'
+      ? { ok: true, data: { kind: 'rejected', reason: 'busy' } }
+      : request(route, payload)
+  )
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await settle()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
+    fireEvent.click(screen.getByRole('button', { name: t('terminal.return_control') }))
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+    await act(() => vi.advanceTimersByTimeAsync(16))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('shows a new cursor style on the next frame', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const canvas = () => <TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />
+  const requested = () =>
+    vi
+      .mocked(window.api.ipcApi.request)
+      .mock.calls.flatMap(([route, payload]) =>
+        route === 'terminal.frame' ? [(payload as InputFor<'terminal.frame'>).theme?.cursorStyle] : []
+      )
+      .at(-1)
+  try {
+    const { rerender } = render(canvas())
+    await settle()
+    expect(requested()).not.toBe('underline')
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.terminal.cursor_style', 'underline')
+    rerender(canvas())
+    await act(() => vi.advanceTimersByTimeAsync(16))
+    expect(requested()).toBe('underline')
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it.each([
+  { change: 'old blocks retire above', before: [0, 5], after: [5], row: 14 },
+  { change: 'the first block starts below', before: [], after: [100], row: 10 }
+])('keeps the first visible row and the selected text while output arrives and $change', async (scenario) => {
+  const user = userEvent.setup()
+  const stream = streamOutput()
+  stream.step = 0
+  const [build] = stream.blocks
+  const startingAt = (prompts: number[]) =>
+    prompts.map((y, index): TerminalBlockSummary => {
+      const block = { ...build, id: `block-${y}`, prompt: { x: 0, y }, output: { x: 0, y: y + 1 } }
+      const next = prompts[index + 1]
+      return next === undefined ? block : { ...block, status: 'completed', end: { x: 0, y: next } }
+    })
+  stream.blocks = startingAt(scenario.before)
+  Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, value() {} })
+  Object.defineProperty(HTMLElement.prototype, 'hasPointerCapture', { configurable: true, value: () => false })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await input()
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('LINE_39'))
+  const region = screen.getByRole('region')
+  stream.step = 3
+  fireEvent.scroll(region.closest('[data-slot="scroll-area-viewport"]')!, {
+    target: { scrollTop: scenario.row * 19 }
+  })
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent(/^LINE_10 .* LINE_29$/))
+  await user.pointer({ target: region, keys: '[MouseLeft>]', coords: { x: 8, y: 8 } })
+  await user.pointer({ target: region, coords: { x: 60, y: 8 } })
+  await user.pointer({ keys: '[/MouseLeft]' })
+  await waitFor(() => expect(stream.total).toBeGreaterThan(100))
+  stream.blocks = startingAt(scenario.after)
+  stream.indexRevision++
+  await waitFor(() => expect(stream.total).toBeGreaterThan(150))
+  expect(screen.getByRole('log')).toHaveTextContent(/^LINE_10 .* LINE_29$/)
+  await user.pointer({ target: region, keys: '[MouseRight]', coords: { x: 24, y: 8 } })
+  await user.click(screen.getByRole('menuitem', { name: t('terminal.blocks.find') }))
+  expect(within(await screen.findByRole('search')).getByRole('textbox')).toHaveValue('LINE_10')
+})
+
+it.each([
+  { wheel: 'up', deltaY: -190, handled: false, follows: false },
+  { wheel: 'up', deltaY: -190, handled: true, follows: true },
+  { wheel: 'down', deltaY: 190, handled: false, follows: true }
+])(
+  'turns the wheel $wheel from the rows on screen when output arrives before the program answers (handled: $handled)',
+  async ({ deltaY, handled, follows }) => {
+    const stream = streamOutput()
+    stream.step = 0
+    const answer = delayWheel({ kind: 'resource', resource: current, inputHandled: handled })
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await input()
+    const log = screen.getByRole('log')
+    await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
+    fireEvent.wheel(screen.getByRole('region'), { deltaY, clientX: 30, clientY: 80 })
+    stream.step = 3
+    announceChange()
+    await waitFor(() => expect(log).toHaveTextContent(/LINE_[6-9]\d$/))
+    answer.resolve()
+    const { total } = stream
+    await waitFor(() => expect(stream.total).toBeGreaterThan(total + 30))
+    if (!follows) expect(log).toHaveTextContent(/^LINE_10 .* LINE_29$/)
+    else expect(Number(/LINE_(\d+)$/.exec(log.textContent.trim())?.[1])).toBeGreaterThan(total)
+  }
+)
+
+it('stays at the live output when a full-screen program quits before it answers a wheel', async () => {
+  const stream = streamOutput()
+  Object.assign(stream, { total: 20, step: 0, blocks: [], alternate: true })
+  const answer = delayWheel({ kind: 'rejected', reason: 'stale_control' })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await input()
+  const log = screen.getByRole('log')
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_0 .* LINE_19$/))
+  fireEvent.wheel(screen.getByRole('region'), { deltaY: -19, clientX: 30, clientY: 80 })
+  current = { ...current, geometryEpoch: 1 }
+  Object.assign(stream, { total: 1000, alternate: false })
+  announceChange()
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_980 .* LINE_999$/))
+  answer.resolve()
+  for (let read = 0; read < 3; read++) await readAgain(stream)
+  expect(log).toHaveTextContent(/^LINE_980 .* LINE_999$/)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('ignores a stale_control wheel rejection before the next frame without alerting or scrolling', async () => {
+  const stream = streamOutput()
+  stream.step = 0
+  const answer = delayWheel({ kind: 'rejected', reason: 'stale_control' })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await input()
+  const log = screen.getByRole('log')
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
+  fireEvent.wheel(screen.getByRole('region'), { deltaY: -190, clientX: 30, clientY: 80 })
+  answer.resolve()
+  for (let read = 0; read < 3; read++) await readAgain(stream)
+  expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('repaints visible canvas rows when a discarded delta frame is followed by an unchanged-span delta', async () => {
+  const stream = streamOutput()
+  stream.step = 0
+  let staleOnce = false
+  let phase: 'initial' | 'discarded' | 'followup' = 'initial'
+  const painted: string[] = []
+  const origGetContext = vi.mocked(HTMLCanvasElement.prototype.getContext).getMockImplementation()!
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement, ...args) {
+    const ctx = origGetContext.apply(this, args)
+    if (!ctx) return ctx
+    return {
+      ...ctx,
+      fillText(text: string) {
+        painted.push(text)
+      }
+    }
+  })
+  const baseRequest = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route === 'terminal.blocks.list' && staleOnce) {
+      staleOnce = false
+      return { ok: true, data: { kind: 'stale', indexRevision: stream.indexRevision + 1 } }
+    }
+    const result = await baseRequest(route, payload)
+    if (route !== 'terminal.frame' || typeof result !== 'object' || result === null || !('data' in result))
+      return result
+    const frame = result.data as TerminalViewFrame
+    const input = payload as InputFor<'terminal.frame'>
+    if (phase === 'initial') return { ok: true, data: { ...frame, revision: 100, baseRevision: null } }
+    if (phase === 'discarded') {
+      phase = 'followup'
+      const style = { bold: false, italic: false, invisible: false, strikethrough: false, overline: false }
+      const { foreground, background } = frame.snapshot
+      const rowData = encodeTerminalRows([
+        {
+          text: 'UPDATED_ROW',
+          isWrapContinuation: false,
+          wrapsToNext: false,
+          cells: Array.from('UPDATED_ROW', (ch) => ({
+            ...style,
+            text: ch,
+            wide: 0,
+            foreground,
+            background,
+            underline: false,
+            selected: false
+          }))
+        }
+      ])
+      return {
+        ok: true,
+        data: {
+          ...frame,
+          revision: 101,
+          baseRevision: input.revision ?? 100,
+          blockIndexRevision: 2,
+          rowIndices: [0],
+          styles: rowData.styles,
+          snapshot: { ...frame.snapshot, dirtyRows: [0], rowData: rowData.rowData }
+        }
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        ...frame,
+        revision: 101,
+        baseRevision: 101,
+        blockIndexRevision: 2,
+        rowIndices: [],
+        styles: [],
+        snapshot: { ...frame.snapshot, dirtyRows: [], rowData: [] }
+      }
+    }
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await input()
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent(/^LINE_20/))
+  painted.length = 0
+  stream.indexRevision = 2
+  staleOnce = true
+  phase = 'discarded'
+  announceChange()
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent(/^UPDATED_ROW/))
+  await waitFor(() => expect(painted.join('')).toContain('UPDATED_ROW'))
+})
+
+it('resets the scroller position when typing before a scrolled-up frame commits', async () => {
+  const stream = streamOutput()
+  stream.step = 0
+  let holdFrame: (() => void) | null = null
+  const baseRequest = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route === 'terminal.frame' && holdFrame) {
+      await new Promise<void>((resolve) => {
+        const prev = holdFrame
+        holdFrame = () => {
+          prev?.()
+          resolve()
+        }
+      })
+    }
+    return baseRequest(route, payload)
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  const textarea = await input()
+  const log = screen.getByRole('log')
+  const region = screen.getByRole('region')
+  const viewport = region.closest('[data-slot="scroll-area-viewport"]')!
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
+  const bottomTop = viewport.scrollTop
+  expect(bottomTop).toBeGreaterThan(0)
+  holdFrame = () => {}
+  fireEvent.scroll(viewport, { target: { scrollTop: 5 * 19 } })
+  fireEvent.input(textarea, { target: { value: 'a' } })
+  const release = holdFrame
+  holdFrame = null
+  release()
+  await waitFor(() => expect(stdin).toContain('a'))
+  await waitFor(() => expect(viewport.scrollTop).toBe(bottomTop))
+  fireEvent.wheel(region, { deltaY: 19, clientX: 30, clientY: 80 })
+  await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
+  expect(viewport.scrollTop).toBe(bottomTop)
+})
+
+it('does not re-render TerminalCanvas for frames that leave the block layout unchanged', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  const renderHeader = vi.fn(() => null)
+  try {
+    render(
+      <TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} renderHeader={renderHeader} />
+    )
+    const read = async () => {
+      announceChange()
+      await act(() => vi.advanceTimersByTimeAsync(16))
+    }
+    await act(() => vi.advanceTimersByTimeAsync(110))
+    for (let warmup = 0; warmup < 3; warmup++) await read()
+    expect(screen.getByRole('log')).toHaveTextContent(/^LINE_20 .* LINE_39$/)
+    const renders = renderHeader.mock.calls.length
+    const { frames } = stream
+    for (let unchanged = 0; unchanged < 8; unchanged++) await read()
+    expect(stream.frames).toBe(frames + 8)
+    expect(renderHeader.mock.calls.length).toBe(renders)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('follows live output when only the browser moves the scroller after a resize or typed input', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  const nextFrames = () => act(() => vi.advanceTimersByTimeAsync(48))
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    const log = screen.getByRole('log')
+    const viewport = screen.getByRole('region').closest('[data-slot="scroll-area-viewport"]')!
+    const expectLive = async () => {
+      await nextFrames()
+      expect(log).toHaveTextContent(new RegExp(`LINE_${stream.total - 1}$`))
+    }
+    await expectLive()
+    // A viewport that grows by two rows leaves less to scroll, so the browser clamps it to its new end.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400 + 2 * 19)
+    fireEvent.scroll(viewport, { target: { scrollTop: viewport.scrollHeight - viewport.clientHeight } })
+    await expectLive()
+    fireEvent.scroll(viewport, { target: { scrollTop: 12 * 19 } })
+    await nextFrames()
+    expect(log).toHaveTextContent(/^LINE_10 .* LINE_29$/)
+    fireEvent.input(screen.getByRole('textbox'), { target: { value: 'b' } })
+    // Typing reveals the caret, which nudges the scroller by less than a row.
+    fireEvent.scroll(viewport, { target: { scrollTop: 12 * 19 - 1.5 } })
+    await expectLive()
+    expect(stdin).toBe('b')
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('publishes terminal list changes for new state but not for output progress alone', async () => {
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'terminal.list') return { ok: true, data: { resources: [current], truncated: false } }
+    if (route === 'terminal.cleanup.status') return { ok: true, data: { count: 0 } }
+    throw new Error(`Unexpected terminal request: ${route}`)
+  })
+  let terminals!: ReturnType<typeof useTerminalResources>
+  function Reader() {
+    terminals = useTerminalResources()
+    return null
+  }
+  const sessionId = current.host.conversationId
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <RightPanelProvider capabilities={[]} scope={null}>
+        <TerminalResourcesProvider sessionId={sessionId} active>
+          <Reader />
+        </TerminalResourcesProvider>
+      </RightPanelProvider>
+    </SWRConfig>
+  )
+  await waitFor(() => expect(terminals.resources).toHaveLength(1))
+  const listed = terminals.resources
+  await act(async () => terminals.update({ ...current, revision: 3, outputCursor: 4096 }))
+  expect(terminals.resources).toBe(listed)
+  await act(async () => terminals.update({ ...current, revision: 2, controlRevision: 1 }))
+  expect(terminals.resources).toBe(listed)
+  await act(async () => terminals.update({ ...current, revision: 4, outputCursor: 8192, controlRevision: 2 }))
+  expect(terminals.resources).toEqual([{ ...current, revision: 4, outputCursor: 8192, controlRevision: 2 }])
 })
 
 it('keeps committed takeover when an earlier observation arrives afterward', async () => {
@@ -1246,13 +1868,14 @@ it('keeps left matches in place and reveals only matches covered by the floating
       const frame = response.data as TerminalViewFrame
       const input = payload as InputFor<'terminal.frame'>
       const rows = Array.from({ length: 12 }, () => ({ ...frame.snapshot.rowData[0], text: '' }))
-      const first = input.layout?.spans.find((span) => span.sourceStart === 0)
+      const first = hostSpans(input, { blocks: [], total: 12, contentEnd: 1, rows: 12 }).find(
+        (span) => span.sourceStart === 0
+      )
       if (!input.layout || first) rows[first?.targetStart ?? 0].text = 'foo foo'
       return {
         ok: true,
         data: {
           ...frame,
-          nativeRevision: 1,
           sourceTotal: 12,
           sourceOrigin: 0,
           sourceContentEnd: 1,
@@ -1438,7 +2061,6 @@ it('retargets block find on a plain click, removes its metadata rows and keeps k
       ok: true,
       data: {
         ...frame,
-        nativeRevision: retired ? 2 : 1,
         sourceTotal: 12,
         sourceOrigin: 0,
         sourceContentEnd: 6,
@@ -1553,16 +2175,18 @@ it('keeps block controls and output coherent across source refresh, screen switc
     end: { x: 0, y: 9 }
   }
   let attachments = 0
+  const attached = (count: number) => `33333333-3333-4333-8333-${String(count).padStart(12, '0')}`
+  const announceAll = () => {
+    for (let count = 1; count <= attachments; count++) announceChange(attached(count))
+  }
   let resizes = 0
   let alternate = false
   let retired = false
-  let nativeRevision = 1
   let holdProjection = false
   let waitingForProjection = false
   const projection = Promise.withResolvers<void>()
   vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
-    if (route === 'terminal.attach')
-      return { ok: true, data: `33333333-3333-4333-8333-${String(++attachments).padStart(12, '0')}` }
+    if (route === 'terminal.attach') return { ok: true, data: attached(++attachments) }
     if (route === 'terminal.blocks.list')
       return {
         ok: true,
@@ -1585,7 +2209,7 @@ it('keeps block controls and output coherent across source refresh, screen switc
     )
       return result
     const input = payload as InputFor<'terminal.frame'>
-    const projected = input.layout && !alternate && input.layout.sourceRevision === nativeRevision
+    const projected = input.layout && !alternate
     if (projected && holdProjection) {
       waitingForProjection = true
       await projection.promise
@@ -1597,15 +2221,15 @@ it('keeps block controls and output coherent across source refresh, screen switc
       wrapsToNext: false
     }))
     const rows = projected ? Array.from({ length: 12 }, () => ({ ...source[0], text: '' })) : [...source]
-    for (const span of (projected && input.layout?.spans) || [])
-      for (let n = 0; n < span.count; n++) rows[span.targetStart + n] = source[span.sourceStart + n]
+    if (projected)
+      for (const span of hostSpans(input, { blocks: retired ? [] : [block], total: 12, rows: 12 }))
+        for (let n = 0; n < span.count; n++) rows[span.targetStart + n] = source[span.sourceStart + n]
     const frame = result.data as TerminalViewFrame
     return {
       ok: true,
       data: {
         ...frame,
         viewId: input.viewId,
-        nativeRevision,
         alternate,
         sourceTotal: 12,
         sourceOrigin: 0,
@@ -1643,7 +2267,7 @@ it('keeps block controls and output coherent across source refresh, screen switc
   await waitFor(() => expect(firstView.getByRole('log')).toHaveTextContent('row7'))
   expect(secondView.getByRole('log')).toHaveTextContent('row7')
   holdProjection = true
-  nativeRevision++
+  announceAll()
   try {
     await waitFor(() => expect(waitingForProjection).toBe(true))
     expect(controls).toBeInTheDocument()
@@ -1654,10 +2278,10 @@ it('keeps block controls and output coherent across source refresh, screen switc
     projection.resolve()
   }
   alternate = true
-  nativeRevision++
+  announceAll()
   await waitFor(() => expect(firstView.queryByRole('button', { name: /更多|More/ })).not.toBeInTheDocument())
   alternate = false
-  nativeRevision++
+  announceAll()
   await firstView.findByRole('button', { name: /更多|More/ })
   await waitFor(() => expect(firstView.getByRole('log')).toHaveTextContent('row7'))
   rendered.rerender(views(false))
@@ -1668,7 +2292,7 @@ it('keeps block controls and output coherent across source refresh, screen switc
   expect(resizes).toBe(0)
   expect(stdin).toBe('')
   retired = true
-  nativeRevision++
+  announceAll()
   await waitFor(() => expect(firstView.queryByRole('button', { name: /更多|More/ })).not.toBeInTheDocument())
   await waitFor(() => expect(firstView.getByRole('log')).toHaveTextContent('row7'))
 })
@@ -1723,6 +2347,7 @@ it('preserves a text selection through an unchanged frame and limits its menu to
   await user.pointer({ target: region, coords: { x: 40, y: 8 } })
   await user.pointer({ keys: '[/MouseLeft]' })
   observeRefresh = true
+  announceChange()
   await act(async () => refreshed.promise)
   await user.pointer({ target: region, keys: '[MouseRight]', coords: { x: 24, y: 8 } })
   expect(screen.getAllByRole('menuitem')).toHaveLength(2)

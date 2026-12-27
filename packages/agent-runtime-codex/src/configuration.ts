@@ -87,7 +87,9 @@ function codexEffortOptions(efforts: Array<{ reasoningEffort: string; descriptio
     seen.add(entry.reasoningEffort)
     options.push({
       value: entry.reasoningEffort,
-      name: CODEX_EFFORT_LABELS[entry.reasoningEffort] ?? entry.reasoningEffort,
+      name: Object.hasOwn(CODEX_EFFORT_LABELS, entry.reasoningEffort)
+        ? CODEX_EFFORT_LABELS[entry.reasoningEffort]
+        : entry.reasoningEffort,
       ...(entry.description ? { description: entry.description } : {})
     })
   }

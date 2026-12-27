@@ -224,7 +224,7 @@ retractions, late runs, delivery gaps and consumer failures. Neither is a real-m
 or Electron acceptance test.
 
 This is the C1 package layer of the
-[Claude migration Spec](../../.agents/notes/proposed/architecture/2026-10-27-agent-runtime-claude-code.md).
+[Claude migration Spec](../../.agents/notes/implemented/architecture/2026-10-27-agent-runtime-claude-code.md).
 The desktop driver uses this package for execution and observation. Cherry owns
 desktop contexts, approval/question callbacks, provider routes, prewarm ownership,
 billing, fork/edit, and shared message projections; child content has its own writer.

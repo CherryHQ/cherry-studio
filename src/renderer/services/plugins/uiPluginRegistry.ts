@@ -1,5 +1,5 @@
 import i18n, { type i18n as I18nInstance } from 'i18next'
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -367,46 +367,9 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
   }
 }
 
-/** Re-renders consumers when a plugin's lazy `plugin:<id>` bundle is added or removed. */
+/** Re-renders consumers when a plugin's bundle or the active language changes. */
 export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
-  const targetNs = getPluginI18nNamespace(pluginId)
-  const storeRef = i18nInstance.store as
-    | {
-        on?: (event: string, listener: (...args: unknown[]) => void) => void
-        off?: (event: string, listener: (...args: unknown[]) => void) => void
-      }
-    | undefined
-
-  const versionRef = useMemo(() => ({ current: 0 }), [])
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!storeRef?.on || !storeRef?.off) return () => {}
-      const handleAdded = (_lng: unknown, ns: unknown) => {
-        if (ns !== targetNs) return
-        versionRef.current += 1
-        onStoreChange()
-      }
-      const handleRemoved = (_lng: unknown, ns: unknown) => {
-        if (ns !== targetNs) return
-        versionRef.current += 1
-        onStoreChange()
-      }
-      storeRef.on('added', handleAdded)
-      storeRef.on('removed', handleRemoved)
-      return () => {
-        storeRef.off?.('added', handleAdded)
-        storeRef.off?.('removed', handleRemoved)
-      }
-    },
-    [storeRef, targetNs, versionRef]
-  )
-
-  return useSyncExternalStore(
-    subscribe,
-    () => versionRef.current,
-    () => 0
-  )
+  return usePluginsI18nVersion([pluginId], i18nInstance)
 }
 
 /** Translates a key within `[plugin:<id>, 'translation']` outside of React hook contexts. */
@@ -431,43 +394,56 @@ export function usePluginsI18nVersion(
     () => [...new Set(pluginIds.filter((id): id is string => Boolean(id)))].sort().join('\0'),
     [pluginIds]
   )
-  const storeRef = i18nInstance.store as
-    | {
-        on?: (event: string, listener: (...args: unknown[]) => void) => void
-        off?: (event: string, listener: (...args: unknown[]) => void) => void
+  const store = i18nInstance.store
+  const { subscribe, getSnapshot } = useMemo(() => {
+    const namespaces = namespaceKey ? namespaceKey.split('\0').map(getPluginI18nNamespace) : []
+    // Hidden Activities unsubscribe but keep their memos. Compare values, not references:
+    // i18next can deep-merge a lazy bundle into an existing namespace in place.
+    const readSnapshot = () => {
+      if (!namespaces.length) return undefined
+      const bundles = Object.entries(store?.data ?? {}).flatMap(([locale, resources]) =>
+        namespaces.filter((ns) => resources[ns] !== undefined).map((ns) => [locale, ns, resources[ns]])
+      )
+      return JSON.stringify([i18nInstance.language, bundles])
+    }
+    let detachedSnapshot = readSnapshot()
+    let version = 0
+    const getSnapshot = () => {
+      if (detachedSnapshot !== undefined) {
+        const next = readSnapshot()
+        if (next !== detachedSnapshot) {
+          detachedSnapshot = next
+          version++
+        }
       }
-    | undefined
-  const versionRef = useMemo(() => ({ current: 0 }), [])
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!namespaceKey) return () => {}
-      const targetNamespaces = new Set(namespaceKey.split('\0').map(getPluginI18nNamespace))
-      const bump = () => {
-        versionRef.current += 1
+      return version
+    }
+    const subscribe = (onStoreChange: () => void) => {
+      if (!namespaces.length) return () => {}
+      const handleChange = () => {
+        version++
         onStoreChange()
       }
-      const handleResourceChange = (_lng: unknown, ns: unknown) => {
-        if (typeof ns !== 'string' || !targetNamespaces.has(ns)) return
-        bump()
+      const handleResourceChange = (_lng: string, ns: string) => {
+        if (namespaces.includes(ns)) handleChange()
       }
-      storeRef?.on?.('added', handleResourceChange)
-      storeRef?.on?.('removed', handleResourceChange)
-      i18nInstance.on?.('languageChanged', bump)
+      store?.on?.('added', handleResourceChange)
+      store?.on?.('removed', handleResourceChange)
+      i18nInstance.on?.('languageChanged', handleChange)
+      // Close the render-to-subscribe gap, then rely on events while connected.
+      getSnapshot()
+      detachedSnapshot = undefined
       return () => {
-        storeRef?.off?.('added', handleResourceChange)
-        storeRef?.off?.('removed', handleResourceChange)
-        i18nInstance.off?.('languageChanged', bump)
+        detachedSnapshot = readSnapshot()
+        store?.off?.('added', handleResourceChange)
+        store?.off?.('removed', handleResourceChange)
+        i18nInstance.off?.('languageChanged', handleChange)
       }
-    },
-    [i18nInstance, namespaceKey, storeRef, versionRef]
-  )
+    }
+    return { subscribe, getSnapshot }
+  }, [i18nInstance, namespaceKey, store])
 
-  return useSyncExternalStore(
-    subscribe,
-    () => versionRef.current,
-    () => 0
-  )
+  return useSyncExternalStore(subscribe, getSnapshot, () => 0)
 }
 
 /**

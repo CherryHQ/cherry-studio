@@ -132,6 +132,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'opening'; pending: Promise<ClaudeChildResource | undefined> }
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
+  private readonly subagentParentToolCallIds = new Map<string, string>()
   private runActive = false
   private pendingSubmissions = 0
   private hasPendingBackgroundResults = false
@@ -837,13 +838,21 @@ export abstract class ClaudeSdkConnection<
     return undefined
   }
 
+  private rememberSubagentRelation(relation: Subagent | undefined): void {
+    if (relation?.origin?.toolCallId) {
+      this.subagentParentToolCallIds.set(relation.id, relation.origin.toolCallId)
+    }
+  }
+
   private discoverChild(relation: Subagent): void {
+    this.rememberSubagentRelation(relation)
     if (relation.child) void this.observeChild(relation.child)
   }
 
   private restoreChildren(parent: ReturnType<typeof contexts.context>): void {
     for (const context of contexts.children(parent.id)) {
       if (context.status !== 'active' || !context.nativeThreadId || !context.spawnToolCallId) continue
+      this.subagentParentToolCallIds.set(context.nativeThreadId, context.spawnToolCallId)
       void this.observeChild(
         { backendId: runtimeId(contextRuntimeBackendKey(context)), id: runtimeId(context.nativeThreadId) },
         undefined,
@@ -894,6 +903,7 @@ export abstract class ClaudeSdkConnection<
           handle = opened.value
         }
         const relation = handle.claude.relation()
+        this.rememberSubagentRelation(relation)
         let context = saved
         if (!context) {
           if (!relation) throw new Error('Native child parent is unavailable')
@@ -1003,6 +1013,7 @@ export abstract class ClaudeSdkConnection<
 
   private bindApprovalEmitter(): void {
     if (!this.approvalEmitter) return
+    this.approvalEmitter.resolveParentToolCallId = (agentId) => this.subagentParentToolCallIds.get(agentId)
     this.approvalEmitter.emit = (request) => this.eventQueue.push({ type: 'tool-approval-request', request })
     this.approvalEmitter.emitInput = (request) =>
       this.eventQueue.push({
@@ -1025,6 +1036,7 @@ export abstract class ClaudeSdkConnection<
   private async teardownSession(): Promise<void> {
     if (this.sessionTornDown) return
     this.sessionTornDown = true
+    this.subagentParentToolCallIds.clear()
     this.approvalEmitter?.dispose?.()
     await this.disposeSettings()
   }

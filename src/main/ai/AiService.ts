@@ -93,6 +93,7 @@ import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import {
   compactOutboundMedia,
+  declaredUpstreamBodyLimit,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   upstreamBodyLimit
@@ -119,6 +120,7 @@ import {
 import type {
   AgentLoopHooks,
   NativeFileSupport,
+  PromptProgressSink,
   RecoverableModelTransportFailure,
   RequestFeature
 } from './runtime/aiSdk'
@@ -229,6 +231,64 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
         icon: assistant.emoji
       }
     : undefined
+}
+
+interface PromptProgressSlot {
+  sink: PromptProgressSink
+  attach: (agent: Agent) => void
+  detach: () => void
+}
+
+// Keep at module scope so V8 does not retain streamSdkText's lexical context via a cached fetch sink.
+function createPromptProgressSlot(): PromptProgressSlot {
+  let target: WeakRef<Agent> | undefined
+  return {
+    sink: (data) => target?.deref()?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data }),
+    attach: (agent) => {
+      target = new WeakRef(agent)
+    },
+    detach: () => {
+      target = undefined
+    }
+  }
+}
+
+function createPromptProgressCleanupHook(detach: () => void): Partial<AgentLoopHooks> {
+  return {
+    onFinish: detach,
+    onAbort: detach,
+    onError: () => {
+      detach()
+      return 'abort'
+    }
+  }
+}
+
+function withStreamCleanup<T>(stream: ReadableStream<T>, onCleanup: () => void): ReadableStream<T> {
+  const reader = stream.getReader()
+  return new ReadableStream<T>(
+    {
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read()
+          if (done) {
+            onCleanup()
+            controller.close()
+          } else {
+            controller.enqueue(value)
+          }
+        } catch (error) {
+          onCleanup()
+          controller.error(error)
+        }
+      },
+      async cancel(reason) {
+        onCleanup()
+        await reader.cancel(reason)
+      }
+    },
+    { highWaterMark: 0 }
+  )
 }
 
 function createCallerRetryWrap(
@@ -960,6 +1020,11 @@ export class AiService extends BaseService {
   ): Promise<AiStreamSource> {
     const route = await this.routeTurn(request, { messages: request.messages })
     if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
+    const agentRef: { current?: Agent } = {}
+    const supportsPromptProgressUi =
+      Boolean(request.messageId) && !request.utilityTask && request.contextOwner !== 'caller'
+    const promptProgressSlot = supportsPromptProgressUi ? createPromptProgressSlot() : undefined
+    const promptProgressSink = promptProgressSlot?.sink
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
@@ -976,7 +1041,13 @@ export class AiService extends BaseService {
       hookParts,
       nativeFileSupport,
       fileAttachments
-    } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(
+      request,
+      signal,
+      extraFeatures,
+      () => repairUsagePlugins.current ?? [],
+      promptProgressSink
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -1025,12 +1096,15 @@ export class AiService extends BaseService {
     })
 
     let effectiveMessages = preparedMessages
-    let chatMediaBudget: { bodyLimit: number; budget: ReturnType<typeof outboundMediaBudgetFor> } | undefined
+    let chatMediaBudget:
+      | { bodyLimit: number; hardBodyLimit?: number; budget: ReturnType<typeof outboundMediaBudgetFor> }
+      | undefined
     if (request.contextOwner !== 'caller') {
+      const hardBodyLimit = declaredUpstreamBodyLimit(provider)
       const bodyLimit = upstreamBodyLimit(provider)
       const budget = outboundMediaBudgetFor(bodyLimit, model)
-      chatMediaBudget = { bodyLimit, budget }
-      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit })
+      chatMediaBudget = { bodyLimit, ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}), budget }
+      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit, hardBodyLimit })
       if (compacted.reencodedCount > 0) {
         logger.info('Compacted oversized outbound images for Chat request', {
           reencodedCount: compacted.reencodedCount,
@@ -1044,7 +1118,8 @@ export class AiService extends BaseService {
           ? new Map(fileAttachments.map((attachment) => [attachment.fileEntryId, attachment.handle]))
           : new Map<string, string>()
       const budgeted = pruneOutboundMedia(compacted.messages, budget, {
-        readFileHandles
+        readFileHandles,
+        bodyLimit: hardBodyLimit
       })
       if (budgeted.omittedCount > 0) {
         logger.info('Omitted historical outbound media over Chat request budget', {
@@ -1061,7 +1136,6 @@ export class AiService extends BaseService {
     if (request.resolvedModel?.replayRouteId && request.resolvedModel.replayRouteId !== primaryReplayRouteId) {
       throw new ToolContinuationRouteError()
     }
-    const agentRef: { current?: Agent } = {}
     const primaryErrorContext = { providerId: provider.id, modelId: model.apiModelId ?? model.id }
     let activeErrorContext = primaryErrorContext
     let activeRepairToolCall = options.repairToolCall
@@ -1137,6 +1211,7 @@ export class AiService extends BaseService {
         assistant,
         signal,
         extraFeatures,
+        promptProgressSink,
         primaryCredentialReceipt: credentialReceipt,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(
@@ -1178,6 +1253,7 @@ export class AiService extends BaseService {
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
           extraFeatures,
+          promptProgressSink,
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
@@ -1232,6 +1308,7 @@ export class AiService extends BaseService {
       options: wrapModel ? { ...options, maxRetries: sdkMaxRetries, repairToolCall } : options,
       hookParts: [
         this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'),
+        ...(promptProgressSlot ? [createPromptProgressCleanupHook(promptProgressSlot.detach)] : []),
         ...(reportTransportFailure
           ? [
               {
@@ -1260,8 +1337,10 @@ export class AiService extends BaseService {
       ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent
+    promptProgressSlot?.attach(agent)
 
-    const stream = agent.stream(effectiveMessages, signal)
+    const rawStream = agent.stream(effectiveMessages, signal)
+    const stream = promptProgressSlot ? withStreamCleanup(rawStream, promptProgressSlot.detach) : rawStream
     return { kind: 'chunks', stream: route ? withAnsweredModelMetadata(stream, route) : stream }
   }
 
@@ -1459,6 +1538,18 @@ export class AiService extends BaseService {
     // SDK as-is, so without these the structured tool-result media the converter produces would
     // be JSON/base64-encoded or rejected on OpenAI/Ollama, diverging from `stream`.
     const mediaCapabilities = resolveMediaCapabilities(model)
+    let textMediaBudget:
+      | { bodyLimit: number; hardBodyLimit?: number; budget: ReturnType<typeof outboundMediaBudgetFor> }
+      | undefined
+    if (request.contextOwner !== 'caller') {
+      const hardBodyLimit = declaredUpstreamBodyLimit(provider)
+      const bodyLimit = upstreamBodyLimit(provider)
+      textMediaBudget = {
+        bodyLimit,
+        ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}),
+        budget: outboundMediaBudgetFor(bodyLimit, model)
+      }
+    }
     const agent = new Agent({
       contextOwner: request.contextOwner,
       providerId: sdkConfig.providerId,
@@ -1474,7 +1565,8 @@ export class AiService extends BaseService {
       toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
         mediaCapabilities,
         resolveModelTokenDialect(provider, model)
-      )
+      ),
+      ...(textMediaBudget ? { mediaBudget: textMediaBudget } : {})
     })
 
     // prompt and messages are mutually exclusive in AI SDK; preserve that.
@@ -1718,6 +1810,11 @@ export class AiService extends BaseService {
         : {}),
       ...(Object.keys(callProviderOptions).length > 0 ? { providerOptions: callProviderOptions } : {}),
       ...(signal ? { abortSignal: signal } : {}),
+      /**
+       * @quirk gemini-relay-file-data-image-url: Download HTTP(S) fileData.fileUri image parts emitted by patched @ai-sdk/google
+       * @why Gemini-compatible relays return image URLs in fileData.fileUri instead of inlineData, which unpatched @ai-sdk/google drops as empty
+       * @revisit When upstream @ai-sdk/google natively extracts fileData.fileUri image parts
+       */
       experimental_download: async (downloads) => {
         return Promise.all(
           downloads.map(async ({ url }) => {
@@ -2227,7 +2324,11 @@ export class AiService extends BaseService {
           })
         }
       } else {
-        // Unregistered Chat Completions servers may reject an explicit reasoning-off value.
+        /**
+         * @quirk custom-chat-probe-omit-reasoning-effort: Omit reasoningEffort on unregistered Chat Completions health probes
+         * @why Some custom OpenAI-compatible servers reject explicit reasoning_effort='none' even though default-effort generation succeeds
+         * @revisit If OpenAI-compatible servers universally accept or ignore reasoning_effort='none'
+         */
         const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
         const useServerReasoningDefault =
           (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
@@ -2321,7 +2422,8 @@ export class AiService extends BaseService {
       Pick<AiGenerateRequest, 'system'>,
     signal: AbortSignal | undefined,
     extraFeatures: readonly RequestFeature[] = [],
-    getRepairUsagePlugins?: () => AiPlugin[]
+    getRepairUsagePlugins?: () => AiPlugin[],
+    promptProgressSink?: PromptProgressSink
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     if (model.supportsChat === false) {
@@ -2337,6 +2439,7 @@ export class AiService extends BaseService {
       assistant,
       extraFeatures,
       getRepairUsagePlugins,
+      promptProgressSink,
       compactionSink: request.compactionSink
     })
     return { ...built, provider, model, assistant }
