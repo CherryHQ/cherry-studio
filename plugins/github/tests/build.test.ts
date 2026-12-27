@@ -60,6 +60,11 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   for (const file of sources) {
     const resolved = declaration.i18n[file.slice(0, -5)]
     expect(resolved[declaration.header.label]).toBeTruthy()
+    expect(resolved['header.quick.create_pr']).toBeTruthy()
+    expect(resolved['header.quick.view_pr']).toBeTruthy()
+    expect(resolved['details.pr.show_all']).toBeTruthy()
+    expect(resolved['details.pr.show_less']).toBeTruthy()
+    expect(resolved['pr.state.closed']).toBeTruthy()
     expect(JSON.parse(readFileSync(join(locales, file), 'utf8'))).toMatchObject(resolved)
   }
 })

@@ -143,30 +143,56 @@
         if (cls) node.className = cls
         return node
       }
-      function list(route, { labels, items }) {
+      async function readModel(query = '', signal) {
+        const url = query ? '/model?' + new URLSearchParams({ query }) : '/model'
+        const response = await fetch(url, { cache: 'no-store', signal })
+        if (!response.ok) throw new Error()
+        return response.json()
+      }
+      function list(route, data, refresh) {
+        const { labels } = data
         const search = el('input')
         search.type = 'search'
+        search.maxLength = 256
         search.placeholder = labels[route + '.search_placeholder']
         search.setAttribute('aria-label', search.placeholder)
         const result = el('section')
-        function filter() {
-          const matches = items.filter((item) =>
-            (item.nameWithOwner + ' #' + item.number + ' ' + item.title)
-              .toLowerCase()
-              .includes(search.value.trim().toLowerCase())
-          )
-          result.replaceChildren(
-            ...matches.map((item) => {
-              const row = el('article')
-              row.append(el('small', item.nameWithOwner + ' · #' + item.number), el('strong', item.title))
-              return row
-            })
-          )
-          if (!matches.length) result.append(el('p', labels[route + '.empty']))
+        function show({ items, failedCategories }) {
+          result.replaceChildren()
+          if (failedCategories?.length) {
+            const categories = failedCategories.map((category) => labels['inbox.category.' + category]).join(', ')
+            result.append(el('p', labels['inbox.partial_load_warning'].replace('{{categories}}', categories)))
+          } else if (!items.length) result.append(el('p', labels[route + '.empty']))
+          for (const item of items) {
+            const row = el('article')
+            row.append(el('small', item.nameWithOwner + ' · #' + item.number), el('strong', item.title))
+            result.append(row)
+          }
         }
-        search.oninput = filter
+        let pending
+        let timer
+        function update(delay = 0) {
+          clearTimeout(timer)
+          pending?.abort()
+          pending = new AbortController()
+          const { signal } = pending
+          result.replaceChildren(el('progress'))
+          timer = setTimeout(async () => {
+            try {
+              const model = await readModel(search.value.trim(), signal)
+              if (!signal.aborted) show(model.data)
+            } catch {
+              if (signal.aborted) return
+              const retry = el('button', labels['common.retry'])
+              retry.onclick = () => update()
+              result.replaceChildren(retry)
+            }
+          }, delay)
+        }
+        search.oninput = () => update(300)
+        refresh.onclick = () => update()
         root.append(search, result)
-        filter()
+        show(data)
       }
       function detail(data) {
         root.append(el('code', data.baseRefOid.slice(0, 8) + ' … ' + data.headRefOid.slice(0, 8)))
@@ -189,16 +215,15 @@
         root.append(diff)
       }
       async function load() {
+        root.replaceChildren(el('progress'))
         try {
-          const response = await fetch('/model', { cache: 'no-store' })
-          if (!response.ok) throw new Error()
-          const { route, locale, dark, data } = await response.json()
+          const { route, locale, dark, data } = await readModel()
           document.documentElement.lang = locale
           document.documentElement.classList.toggle('dark', dark)
           const { labels } = data
           const header = el('header')
           const refresh = el('button', labels['common.refresh'])
-          refresh.onclick = () => location.reload()
+          refresh.onclick = load
           header.append(el('small', data.repo ? data.owner + '/' + data.repo : 'GitHub'), refresh)
           root.replaceChildren(
             header,
@@ -210,11 +235,12 @@
             )
           )
           if (route === 'detail') detail(data)
-          else if (route === 'create') root.append(el('code', data.branch + ' → ' + data.targetBranch))
-          else list(route, data)
+          else if (route === 'create')
+            root.append(el('code', (data.branch ?? '—') + ' → ' + (data.targetBranch ?? '—')))
+          else list(route, data, refresh)
         } catch {
           const retry = el('button', '↻ GitHub')
-          retry.onclick = () => location.reload()
+          retry.onclick = load
           root.replaceChildren(retry)
         }
         root.setAttribute('aria-busy', 'false')

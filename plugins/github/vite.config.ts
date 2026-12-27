@@ -15,7 +15,7 @@ const languages = Object.fromEntries(
     .map((file) => {
       const catalog = JSON.parse(readFileSync('src/locales/' + file, 'utf8'))
       const labels = Object.entries(catalog).filter(([key]) =>
-        /^(common\.|details\.pr\.|dialog\.|header\.menu\.|inbox\.|issues\.|panel\.title|plugin\.title|pr\.checks\.|settings\.|sidebar\.|workspace\.)/.test(
+        /^(common\.|details\.pr\.|dialog\.|header\.(menu\.|quick\.(create_pr|view_pr)$)|inbox\.|issues\.|panel\.title|plugin\.title|pr\.(checks|state)\.|settings\.|sidebar\.|workspace\.)/.test(
           key
         )
       )

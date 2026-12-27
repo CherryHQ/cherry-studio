@@ -47,6 +47,8 @@ export interface SurfacePageRequest {
   readonly target: SurfaceAction['target']
   readonly scope?: SurfaceScope
   readonly locale: string
+  /** Optional guest search text for a launchpad model read, limited to 256 UTF-16 code units. */
+  readonly query?: string
 }
 
 export interface SurfaceProvider {

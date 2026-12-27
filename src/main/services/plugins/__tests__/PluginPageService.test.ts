@@ -134,6 +134,20 @@ it('grants one sandboxed attachment to the issuing window and serves only the pa
   expect(await model.json()).toEqual({ locale: 'en-us', dark: true, route: 'list', data: { count: 42 } })
   await expect(pluginHandlers['plugin.page.open']({ ...input, generation: 3 }, caller)).rejects.toThrow()
 })
+it('forwards a bounded launchpad search without letting the guest select a different route or target', async () => {
+  const { page, attach, serve, readPage } = await fixture()
+  attach()
+  for (const suffix of ['?route=other', '?query=a&target=other', '?query=a&query=b', '?query=' + 'x'.repeat(257)])
+    expect((await serve(new Request(page.src + 'model' + suffix))).status).toBe(403)
+  expect(readPage).not.toHaveBeenCalled()
+  const search = await serve(new Request(page.src + 'model?query=a%2Bb+%26+%23%F0%9F%90%88'))
+  expect(search.status).toBe(200)
+  expect(readPage).toHaveBeenCalledWith(
+    { route: 'list', locale: 'en-us', target: {}, query: 'a+b & #🐈' },
+    expect.any(AbortSignal)
+  )
+})
+
 it.each(['pool', 'destroyed', 'retire', 'crash', 'owner reset', 'close'])(
   'releases the guest and page reader on %s',
   async (reason) => {

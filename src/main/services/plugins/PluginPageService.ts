@@ -141,7 +141,13 @@ export class PluginPageService extends BaseService {
     isolated.setPermissionCheckHandler(() => false)
     isolated.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
     isolated.on('will-download', deny)
-    isolated.webRequest.onBeforeRequest(({ url }, answer) => answer({ cancel: url !== src && url !== src + 'model' }))
+    const isModel = (url: string) => {
+      if (url === src + 'model') return true
+      if (route.kind !== 'launchpad' || !url.startsWith(src + 'model?query=')) return false
+      const params = new URL(url).searchParams
+      return params.size === 1 && params.get('query')!.length <= 256
+    }
+    isolated.webRequest.onBeforeRequest(({ url }, answer) => answer({ cancel: url !== src && !isModel(url) }))
     isolated.protocol.handle('https', async (request) => {
       if (!guest || lifetime.aborted || request.method !== 'GET') return new Response(null, { status: 403 })
       if (request.url === src)
@@ -152,12 +158,13 @@ export class PluginPageService extends BaseService {
             'Cache-Control': 'no-store'
           }
         })
-      if (request.url !== src + 'model' || registry.getSurfaces(pluginId, generation) !== publication)
+      if (!isModel(request.url) || registry.getSurfaces(pluginId, generation) !== publication)
         return new Response(null, { status: 403 })
       try {
+        const query = new URL(request.url).searchParams.get('query') ?? undefined
         const data = await registry.runPluginOperation(
           pluginId,
-          (ctx) => page.read(ctx.signal),
+          (ctx) => page.read(ctx.signal, query),
           AbortSignal.any([lifetime, request.signal])
         )
         lifetime.throwIfAborted()
