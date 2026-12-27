@@ -390,11 +390,11 @@ const ToastItem = ({ labels, store, toast }: { labels: ToastLabels; store: Toast
       style={toast.style}
       onClick={toast.onClick}>
       <div className="flex min-h-7 shrink-0 items-center justify-center">{icon}</div>
-      <div className="min-w-0 flex-1">
+      <div className="max-h-[calc(100dvh-6rem)] min-w-0 flex-1 overflow-y-auto">
         {toast.title && (
           <div
             title={typeof toast.title === 'string' ? toast.title : undefined}
-            className={cn('min-h-7 py-1 text-sm leading-5 font-medium', toast.details ? 'break-words' : 'truncate')}>
+            className="min-h-7 py-1 text-sm leading-5 font-medium break-words">
             {toast.title}
           </div>
         )}
@@ -500,7 +500,9 @@ export const ToastViewport = ({
       aria-label="notifications"
       className={cn(
         'pointer-events-auto fixed top-5 left-1/2 z-[10000] -translate-x-1/2 [-webkit-app-region:no-drag]',
-        expanded ? 'flex max-h-[calc(100vh-2.5rem)] flex-col items-center gap-2 overflow-y-auto p-2' : 'grid pb-4'
+        expanded
+          ? 'flex max-h-[calc(100vh-2.5rem)] flex-col items-center gap-2 overflow-y-auto px-4 pt-2 pb-6'
+          : 'grid pb-4'
       )}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}

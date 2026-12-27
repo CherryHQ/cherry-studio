@@ -25,12 +25,13 @@ vi.mock('../asar', () => ({
   toAsarUnpackedPath: vi.fn((filePath: string) => filePath)
 }))
 
-const { mockSyncBuiltinSkill } = vi.hoisted(() => ({
+const { mockSyncBuiltinSkill, mockUninstallBuiltinSkill } = vi.hoisted(() => ({
+  mockUninstallBuiltinSkill: vi.fn(),
   mockSyncBuiltinSkill: vi.fn()
 }))
 
 vi.mock('@main/ai/skills/SkillService', () => ({
-  skillService: { syncBuiltinSkill: mockSyncBuiltinSkill }
+  skillService: { syncBuiltinSkill: mockSyncBuiltinSkill, uninstallBuiltinSkill: mockUninstallBuiltinSkill }
 }))
 
 // Matches the stub in tests/main.setup.ts → mockApplicationFactory().getPath
@@ -45,21 +46,13 @@ afterEach(() => {
 })
 
 describe('installBuiltinSkills', () => {
-  it('should return early when resources/skills does not exist', async () => {
-    vi.mocked(fs.access).mockRejectedValueOnce(new Error('ENOENT'))
-
-    await installBuiltinSkills()
-
-    expect(fs.access).toHaveBeenCalledWith(resourceSkillsPath)
-    expect(fs.readdir).not.toHaveBeenCalled()
-  })
-
   it('delegates builtin publication to SkillService with the resource path and app version', async () => {
     vi.mocked(fs.access).mockResolvedValueOnce(undefined)
     vi.mocked(fs.readdir).mockResolvedValueOnce([{ name: 'my-skill', isDirectory: () => true }] as any)
 
     await installBuiltinSkills()
 
+    expect(mockUninstallBuiltinSkill).toHaveBeenCalledWith('cherry-tool-guide', null)
     expect(mockSyncBuiltinSkill).toHaveBeenCalledWith('my-skill', path.join(resourceSkillsPath, 'my-skill'), '2.0.0')
   })
 

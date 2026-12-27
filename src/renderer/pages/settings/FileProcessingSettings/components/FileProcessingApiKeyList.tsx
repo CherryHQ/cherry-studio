@@ -3,7 +3,7 @@ import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ScrollArea } from '@cherrystudio/ui'
+import { ScrollArea, HelpTooltip } from '@cherrystudio/ui'
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import EditIcon from '@renderer/components/icons/EditIcon'
@@ -236,9 +236,7 @@ export const FileProcessingApiKeyList: FC<FileProcessingApiKeyListProps> = ({ pr
       </div>
 
       <div className="mt-3.5 flex items-center justify-between gap-3">
-        <span className="min-w-0 text-xs leading-tight text-muted-foreground">
-          {t('settings.provider.api_key.tip')}
-        </span>
+        <HelpTooltip content={t('settings.provider.api_key.tip')} />
         <Button
           type="button"
           size="sm"
@@ -265,9 +263,11 @@ const PopupContainer: FC<PopupProps> = ({ processorId, apiKeys, onSetApiKeys, ti
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && resolve(null)}>
-      <DialogContent closeOnOverlayClick={false} className="sm:max-w-150">
+      <DialogContent
+        closeOnOverlayClick={false}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-150">
         <DialogHeader>
-          <DialogTitle className="text-sm">{title || t('settings.provider.api.key.list.title')}</DialogTitle>
+          <DialogTitle>{title || t('settings.provider.api.key.list.title')}</DialogTitle>
         </DialogHeader>
         <FileProcessingApiKeyList processorId={processorId} apiKeys={apiKeys} onSetApiKeys={onSetApiKeys} />
       </DialogContent>

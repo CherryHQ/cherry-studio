@@ -3,7 +3,7 @@ import type { FC } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Input, Label, RadioGroup, RadioGroupItem, RowFlex } from '@cherrystudio/ui'
+import { ControlRow, Input, Label, RadioGroup, RadioGroupItem, RowFlex, HelpTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useProvider, useProviderAuthConfig } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
@@ -11,7 +11,6 @@ import { toast } from '@renderer/services/toast'
 import { useAuthenticationApiKey } from '../hooks/providerSetting/useAuthenticationApiKey'
 import {
   ProviderHelpLink,
-  ProviderHelpText,
   ProviderHelpTextRow,
   ProviderSettingsSubtitle
 } from '../primitives/ProviderSettingsPrimitives'
@@ -140,9 +139,9 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
         <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
         <span>{t('settings.provider.aws-bedrock.description')}</span>
       </div>
-
-      <ProviderSettingsSubtitle className="mt-4">
+      <ProviderSettingsSubtitle className="mt-4 flex items-center gap-1.5">
         {t('settings.provider.aws-bedrock.auth_type')}
+        <HelpTooltip content={t('settings.provider.aws-bedrock.auth_type_help')} />
       </ProviderSettingsSubtitle>
       <RadioGroup
         className="mt-1.5 flex flex-col gap-2"
@@ -150,27 +149,28 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
         onValueChange={(v) => {
           void handleAuthTypeChange(v)
         }}>
-        <div className="flex items-start gap-2">
-          <RadioGroupItem value="iam" id="aws-bedrock-auth-iam" className="mt-0.5" />
-          <Label htmlFor="aws-bedrock-auth-iam" className="cursor-pointer leading-snug font-normal">
+        <ControlRow
+          as="div"
+          className="leading-snug"
+          control={<RadioGroupItem value="iam" id="aws-bedrock-auth-iam" />}>
+          <Label htmlFor="aws-bedrock-auth-iam" className="cursor-pointer font-normal">
             {t('settings.provider.aws-bedrock.auth_type_iam')}
           </Label>
-        </div>
-        <div className="flex items-start gap-2">
-          <RadioGroupItem value="apiKey" id="aws-bedrock-auth-apikey" className="mt-0.5" />
-          <Label htmlFor="aws-bedrock-auth-apikey" className="cursor-pointer leading-snug font-normal">
+        </ControlRow>
+        <ControlRow
+          as="div"
+          className="leading-snug"
+          control={<RadioGroupItem value="apiKey" id="aws-bedrock-auth-apikey" />}>
+          <Label htmlFor="aws-bedrock-auth-apikey" className="cursor-pointer font-normal">
             {t('settings.provider.aws-bedrock.auth_type_api_key')}
           </Label>
-        </div>
+        </ControlRow>
       </RadioGroup>
-      <ProviderHelpTextRow>
-        <ProviderHelpText>{t('settings.provider.aws-bedrock.auth_type_help')}</ProviderHelpText>
-      </ProviderHelpTextRow>
-
       {isIamMode && (
         <>
-          <ProviderSettingsSubtitle className="mt-4">
+          <ProviderSettingsSubtitle className="mt-4 flex items-center gap-1.5">
             {t('settings.provider.aws-bedrock.access_key_id')}
+            <HelpTooltip content={t('settings.provider.aws-bedrock.access_key_id_help')} />
           </ProviderSettingsSubtitle>
           <Input
             className="mt-1.5 w-full"
@@ -182,12 +182,9 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
             }}
             onBlur={saveIamConfig}
           />
-          <ProviderHelpTextRow>
-            <ProviderHelpText>{t('settings.provider.aws-bedrock.access_key_id_help')}</ProviderHelpText>
-          </ProviderHelpTextRow>
-
-          <ProviderSettingsSubtitle className="mt-4">
+          <ProviderSettingsSubtitle className="mt-4 flex items-center gap-1.5">
             {t('settings.provider.aws-bedrock.secret_access_key')}
+            <HelpTooltip content={t('settings.provider.aws-bedrock.secret_access_key_help')} />
           </ProviderSettingsSubtitle>
           <Input
             className="mt-1.5 w-full"
@@ -208,7 +205,6 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
                   {t('settings.provider.get_api_key')}
                 </ProviderHelpLink>
               </RowFlex>
-              <ProviderHelpText>{t('settings.provider.aws-bedrock.secret_access_key_help')}</ProviderHelpText>
             </ProviderHelpTextRow>
           )}
         </>
@@ -216,8 +212,9 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
 
       {!isIamMode && (
         <>
-          <ProviderSettingsSubtitle className="mt-4">
+          <ProviderSettingsSubtitle className="mt-4 flex items-center gap-1.5">
             {t('settings.provider.aws-bedrock.api_key')}
+            <HelpTooltip content={t('settings.provider.aws-bedrock.api_key_help')} />
           </ProviderSettingsSubtitle>
           <Input
             className="mt-1.5 w-full"
@@ -228,13 +225,13 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
             onBlur={() => void commitInputApiKeyNow()}
             spellCheck={false}
           />
-          <ProviderHelpTextRow>
-            <ProviderHelpText>{t('settings.provider.aws-bedrock.api_key_help')}</ProviderHelpText>
-          </ProviderHelpTextRow>
         </>
       )}
 
-      <ProviderSettingsSubtitle className="mt-4">{t('settings.provider.aws-bedrock.region')}</ProviderSettingsSubtitle>
+      <ProviderSettingsSubtitle className="mt-4 flex items-center gap-1.5">
+        {t('settings.provider.aws-bedrock.region')}{' '}
+        <HelpTooltip content={t('settings.provider.aws-bedrock.region_help')} />
+      </ProviderSettingsSubtitle>
       <Input
         className="mt-1.5 w-full"
         value={localRegion}
@@ -245,9 +242,6 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
         }}
         onBlur={saveRegion}
       />
-      <ProviderHelpTextRow>
-        <ProviderHelpText>{t('settings.provider.aws-bedrock.region_help')}</ProviderHelpText>
-      </ProviderHelpTextRow>
     </>
   )
 }

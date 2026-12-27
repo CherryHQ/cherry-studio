@@ -1,0 +1,135 @@
+diff --git a/lib/index.js b/lib/index.js
+index b4a8a1f..186ecc5 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -453,6 +453,9 @@ a), x = e => h(e.t(), e.o()), I = (e, t, o, n) => {
+             }
+             return o;
+         },
++        $cancel: () => {
++            c && c();
++        },
+         N: (o, n, r = v) => {
+             let s, l, i;
+             c && c();
+@@ -478,7 +481,7 @@ a), x = e => h(e.t(), e.o()), I = (e, t, o, n) => {
+         }
+     };
+ }, G = (e, t, o) => {
+-    let n, r, s = v(), l = 0;
++    let n, r, s = v(), l = 0, $scrollGen = 0;
+     const i = /* @__PURE__ */ new Map, c = /* @__PURE__ */ new WeakMap, f = J(s => {
+         const l = [], f = [];
+         for (const {target: a, contentRect: {width: u, height: d}} of s) if (a === n) (u || d) && (r.F(), 
+@@ -500,12 +503,16 @@ a), x = e => h(e.t(), e.o()), I = (e, t, o, n) => {
+             }), s[1](!0);
+         },
+         R() {
+-            f.D(), r && r.D(), s[1](!1), s = v();
++            ++$scrollGen, r && r.$cancel(), f.D(), r && r.D(), s[1](!1), s = v();
+         },
+         Z: (e, t) => (i.set(e, t), f.j(e), () => {
+             i.delete(e), f.G(e);
+         }),
++        $cancelScroll() {
++            ++$scrollGen, r && r.$cancel();
++        },
+         async ee(o, {align: n, smooth: l, offset: i = 0} = {}) {
++            const $gen = ++$scrollGen;
+             if (null != o && (o = p(o, 0, t._() - 1), "nearest" === n)) {
+                 const r = e.i(o), s = e.k() - e.C();
+                 if (r < s) n = "start"; else {
+@@ -513,7 +520,7 @@ a), x = e => h(e.t(), e.o()), I = (e, t, o, n) => {
+                     n = "end";
+                 }
+             }
+-            await s[0] && r.N(() => null == o ? i : i + e.C() + e.i(o) + ("end" === n ? t.m(o) - e.o() : "center" === n ? (t.m(o) - e.o()) / 2 : 0), l);
++            await s[0] && $gen === $scrollGen && r.N(() => null == o ? i : i + e.C() + e.i(o) + ("end" === n ? t.m(o) - e.o() : "center" === n ? (t.m(o) - e.o()) / 2 : 0), l);
+         },
+         te() {
+             const e = r && r.K();
+@@ -715,7 +722,8 @@ a), x = e => h(e.t(), e.o()), I = (e, t, o, n) => {
+         }),
+         scrollBy: e => H.ee(void 0, {
+             offset: e + L.k()
+-        })
++        }),
++        cancelScroll: H.$cancelScroll
+     }), []);
+     const X = [];
+     if (u) {
+diff --git a/lib/index.cjs b/lib/index.cjs
+index f1c3341..a3d4e2b 100644
+--- a/lib/index.cjs
++++ b/lib/index.cjs
+@@ -453,6 +453,9 @@ n), w = e => l(e.t(), e.o()), m = (e, t, o, n) => {
+             }
+             return o;
+         },
++        $cancel: () => {
++            c && c();
++        },
+         N: (o, n, r = z) => {
+             let s, l, i;
+             c && c();
+@@ -478,7 +481,7 @@ n), w = e => l(e.t(), e.o()), m = (e, t, o, n) => {
+         }
+     };
+ }, P = (e, t, o) => {
+-    let n, r, s = g(), l = 0;
++    let n, r, s = g(), l = 0, $scrollGen = 0;
+     const i = /* @__PURE__ */ new Map, c = /* @__PURE__ */ new WeakMap, a = H(s => {
+         const l = [], f = [];
+         for (const {target: a, contentRect: {width: u, height: d}} of s) if (a === n) (u || d) && (r.F(), 
+@@ -500,12 +503,16 @@ n), w = e => l(e.t(), e.o()), m = (e, t, o, n) => {
+             }), s[1](!0);
+         },
+         R() {
+-            a.D(), r && r.D(), s[1](!1), s = g();
++            ++$scrollGen, r && r.$cancel(), a.D(), r && r.D(), s[1](!1), s = g();
+         },
+         Z: (e, t) => (i.set(e, t), a.J(e), () => {
+             i.delete(e), a.G(e);
+         }),
++        $cancelScroll() {
++            ++$scrollGen, r && r.$cancel();
++        },
+         async ee(o, {align: n, smooth: l, offset: i = 0} = {}) {
++            const $gen = ++$scrollGen;
+             if (null != o && (o = f(o, 0, t._() - 1), "nearest" === n)) {
+                 const r = e.i(o), s = e.k() - e.C();
+                 if (r < s) n = "start"; else {
+@@ -513,7 +520,7 @@ n), w = e => l(e.t(), e.o()), m = (e, t, o, n) => {
+                     n = "end";
+                 }
+             }
+-            await s[0] && r.N(() => null == o ? i : i + e.C() + e.i(o) + ("end" === n ? t.m(o) - e.o() : "center" === n ? (t.m(o) - e.o()) / 2 : 0), l);
++            await s[0] && $gen === $scrollGen && r.N(() => null == o ? i : i + e.C() + e.i(o) + ("end" === n ? t.m(o) - e.o() : "center" === n ? (t.m(o) - e.o()) / 2 : 0), l);
+         },
+         te() {
+             const e = r && r.K();
+@@ -714,7 +721,8 @@ n), w = e => l(e.t(), e.o()), m = (e, t, o, n) => {
+         }),
+         scrollBy: e => L.ee(void 0, {
+             offset: e + M.k()
+-        })
++        }),
++        cancelScroll: L.$cancelScroll
+     }), []);
+     const X = [];
+     if (f) {
+diff --git a/lib/react/Virtualizer.d.ts b/lib/react/Virtualizer.d.ts
+index f4267ae..874b9eb 100644
+--- a/lib/react/Virtualizer.d.ts
++++ b/lib/react/Virtualizer.d.ts
+@@ -52,6 +52,10 @@ export interface VirtualizerHandle {
+      * @param offset offset from current position
+      */
+     scrollBy(offset: number): void;
++    /**
++     * Cancel any pending programmatic scroll measurement retry.
++     */
++    cancelScroll?(): void;
+ }
+ /**
+  * Props of {@link Virtualizer}.

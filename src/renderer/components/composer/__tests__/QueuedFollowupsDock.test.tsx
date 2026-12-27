@@ -1,8 +1,8 @@
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { installDndDomStubs } from '@cherrystudio/ui/components/composites/sortable/__tests__/dnd-dom-stubs'
 import i18n from '@renderer/i18n/resolver'
 
 vi.unmock('@cherrystudio/ui')
@@ -279,10 +279,22 @@ describe('QueuedFollowupsDock', () => {
     expect(screen.getByRole('link', { name: 'https://example.com/docs' })).toBeInTheDocument()
   })
 
-  it('renders nothing when the queue is empty', () => {
-    const { container } = render(
+  it('lists accepted Session deliveries in the same queue and opens their sender', async () => {
+    const user = userEvent.setup()
+    const onOpenDelivery = vi.fn()
+    render(
       <QueuedFollowupsDock
-        items={[]}
+        items={items}
+        deliveries={[
+          {
+            id: 'delivery-1',
+            senderAgentName: 'Worker',
+            senderSessionName: 'shell probe',
+            senderSessionId: 'session-1',
+            previewText: 'Run the check'
+          }
+        ]}
+        onOpenDelivery={onOpenDelivery}
         paused={false}
         onTogglePause={vi.fn()}
         onSteer={vi.fn()}
@@ -291,7 +303,38 @@ describe('QueuedFollowupsDock', () => {
         onReorder={vi.fn()}
       />
     )
-    expect(container).toBeEmptyDOMElement()
+
+    await user.click(screen.getByRole('button', { name: 'Queued (3)' }))
+    const sender = screen.getByRole('button', { name: 'From Worker / shell probe' })
+    expect(screen.getByText('Run the check')).toBeVisible()
+    await user.click(sender)
+    expect(onOpenDelivery).toHaveBeenCalledWith(expect.objectContaining({ id: 'delivery-1' }))
+  })
+
+  it('renders a delivery-only queue without local follow-up controls', async () => {
+    const user = userEvent.setup()
+    render(
+      <QueuedFollowupsDock
+        items={[]}
+        deliveries={[
+          {
+            id: 'delivery-1',
+            senderAgentName: 'Worker',
+            senderSessionName: 'shell probe',
+            senderSessionId: 'session-1',
+            previewText: 'Run the check'
+          }
+        ]}
+        onSteer={vi.fn()}
+        onEdit={vi.fn()}
+        onRemove={vi.fn()}
+        onReorder={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Queued (1)' }))
+    expect(screen.getByText('Run the check')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Pause auto-send' })).not.toBeInTheDocument()
   })
 
   it('hides a knowledge token prompt while keeping the user text and chip', async () => {

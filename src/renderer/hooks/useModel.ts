@@ -6,6 +6,7 @@ import { useMutation, useQuery } from '@data/hooks/useDataApi'
 import { useDataChange } from '@data/hooks/useDataChange'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type {
   BulkUpdateModelsDto,
   CreateModelDto,
@@ -13,12 +14,14 @@ import type {
   ListModelsQuery,
   UpdateModelDto
 } from '@shared/data/api/schemas/models'
+import type { ConcreteApiPaths } from '@shared/data/api/types'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { createUniqueModelId } from '@shared/data/types/model'
 
 const logger = loggerService.withContext('useModels')
 
 const EMPTY_MODELS: readonly Model[] = Object.freeze([])
+const MODEL_REFRESH_PATHS: ConcreteApiPaths[] = ['/models', '/models/*']
 
 /**
  * Reactive read of the user's default / quick / translate / painting models.
@@ -35,7 +38,9 @@ export function useDefaultModel(options: { enabled?: boolean } = {}) {
   const [translateModelId, setTranslateModelId] = usePreference('feature.translate.model_id')
   const [paintingModelId, setPaintingModelId] = usePreference('feature.paintings.default_model_id')
 
-  const { model: defaultModel } = useModelById(enabled ? (defaultModelId as UniqueModelId) : null)
+  const { model: defaultModel, isLoading: isDefaultModelLoading } = useModelById(
+    enabled ? (defaultModelId as UniqueModelId) : null
+  )
   const { model: quickModel } = useModelById(enabled ? ((quickModelId as UniqueModelId) ?? defaultModelId) : null)
   const { model: translateModel } = useModelById(
     enabled ? ((translateModelId as UniqueModelId) ?? defaultModelId) : null
@@ -44,6 +49,9 @@ export function useDefaultModel(options: { enabled?: boolean } = {}) {
 
   return {
     defaultModel,
+    // True only while the default-model record query is in flight. Undefined data during that
+    // window is not the same as a settled miss.
+    isDefaultModelLoading,
     quickModel,
     translateModel,
     paintingModel,
@@ -97,32 +105,32 @@ export function useModelMutations() {
     isLoading: isCreating,
     error: createError
   } = useMutation('POST', '/models', {
-    refresh: ['/models']
+    refresh: MODEL_REFRESH_PATHS
   })
 
   const {
     trigger: deleteTrigger,
     isLoading: isDeleting,
     error: deleteError
-  } = useMutation('DELETE', '/models/:uniqueModelId*', { refresh: ['/models'] })
+  } = useMutation('DELETE', '/models/:uniqueModelId*', { refresh: MODEL_REFRESH_PATHS })
 
   const {
     trigger: bulkDeleteTrigger,
     isLoading: isBulkDeleting,
     error: bulkDeleteError
-  } = useMutation('DELETE', '/models', { refresh: ['/models'] })
+  } = useMutation('DELETE', '/models', { refresh: MODEL_REFRESH_PATHS })
 
   const {
     trigger: updateTrigger,
     isLoading: isUpdating,
     error: updateError
-  } = useMutation('PATCH', '/models/:uniqueModelId*', { refresh: ['/models'] })
+  } = useMutation('PATCH', '/models/:uniqueModelId*', { refresh: MODEL_REFRESH_PATHS })
 
   const {
     trigger: bulkUpdateTrigger,
     isLoading: isBulkUpdating,
     error: bulkUpdateError
-  } = useMutation('PATCH', '/models', { refresh: ['/models'] })
+  } = useMutation('PATCH', '/models', { refresh: MODEL_REFRESH_PATHS })
 
   const createModel = useCallback(
     async (dto: CreateModelDto) => {
@@ -243,10 +251,14 @@ export function useModelById(uniqueModelId: UniqueModelId | null | undefined) {
     enabled: !!modelKey,
     swrOptions: { keepPreviousData: false }
   })
-  useDataChange('/models/:uniqueModelId*', () => void refetch())
+  useDataChange(['/models', '/models/:uniqueModelId*'], (effects) => {
+    if (modelKey && effects.some((effect) => !effect.entityIds || effect.entityIds.includes(modelKey))) {
+      void refetch()
+    }
+  })
 
   return {
-    model: data,
+    model: isDataApiNotFoundError(error) ? undefined : data,
     isLoading,
     error,
     refetch,

@@ -66,6 +66,8 @@ git commit --signoff -m "Your commit message"
 
 ### Getting Code Reviewed/Merged
 
+If maintainers find a problem during review, they will push a fix directly to your PR branch.
+
 Maintainers are here to help you implement your use case within a reasonable timeframe. They will do their best to review your code and provide constructive feedback promptly. However, if you get stuck during the review process or feel your Pull Request is not receiving the attention it deserves, please contact us via comments in the Issue or through the [Community](README.md#-community).
 
 ### Participating in the Test Plan

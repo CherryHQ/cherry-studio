@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { cacheService } from '@data/CacheService'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useAgentTabIconChangeSync } from '@renderer/hooks/agent/useAgentTabIconChangeSync'
 import { useAgentSessionAutoRenameSync } from '@renderer/hooks/agent/useSession'
 import { useCommandHandler } from '@renderer/hooks/command'
 import { useConversationTabTitleChangeSync } from '@renderer/hooks/tab'
@@ -11,8 +12,10 @@ import { useCustomCss } from '@renderer/hooks/useCustomCss'
 import { useLanguageSync } from '@renderer/hooks/useLanguageSync'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useMiniAppListSync } from '@renderer/hooks/useMiniApps'
+import { usePluginAccessSync } from '@renderer/hooks/usePluginAccess'
 import { useTopicAutoRenameSync } from '@renderer/hooks/useTopic'
 import { useWebSearchFallbackNotice } from '@renderer/hooks/useWebSearchFallbackNotice'
+import { useWheelZoom } from '@renderer/hooks/useWheelZoom'
 import { setDayjsLocale } from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -78,6 +81,7 @@ export function useWindowRuntime(): void {
   useCustomCss()
   useDayjsLocaleSync()
   useAppPathSnapshot()
+  useWheelZoom()
 
   // Root background (macOS vibrancy / transparent-window aware).
   useEffect(() => {
@@ -96,6 +100,16 @@ export function useWindowRuntime(): void {
     }
   })
 
+  useIpcOn('ai.local_agents.notice', ({ sessionId, notice }) => {
+    toast[notice.severity]({
+      key: JSON.stringify(['local-agent-notice', sessionId, notice.severity, notice.title, notice.description]),
+      title: notice.title,
+      description: notice.description,
+      timeout: 6000
+    })
+  })
+
+  // ESC exits fullscreen (all platforms), gated by the shortcut preference.
   useEffect(() => {
     let active = true
     const revision = fullscreenRevision.current
@@ -121,8 +135,10 @@ export function useWindowRuntime(): void {
   useAgentSessionAutoRenameSync()
   // Relabels tabs bound to a renamed conversation, whichever window renamed it.
   useConversationTabTitleChangeSync()
+  useAgentTabIconChangeSync()
 
   // Launcher-list convergence after IPC-side writes: exactly once per window,
   // and outside every `<Activity>`.
   useMiniAppListSync()
+  usePluginAccessSync()
 }

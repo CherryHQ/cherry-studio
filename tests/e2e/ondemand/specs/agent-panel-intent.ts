@@ -22,10 +22,11 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
   }))
   const providerId = `panel-intent-${Date.now()}`
   const server = await startMockChatServer()
-  const directory = await mkdtemp(join(tmpdir(), 'cherry-panel-intent-'))
+  let directory: string | undefined
   let agentId: string | undefined
   let workspaceId: string | undefined
   try {
+    directory = await mkdtemp(join(tmpdir(), 'cherry-panel-intent-'))
     await page.evaluate(() =>
       window.api.preference.setMultiple({
         'agent.session.display_mode': 'time',
@@ -74,7 +75,7 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
     const created = await page.evaluate(
       ({ name, model }) =>
         window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name,
           model,
           instructions: 'Do not call tools.'
@@ -123,12 +124,26 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
       const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
       await view.getByText(name, { exact: true }).first().click()
       const pane = view.locator('[data-right-pane]')
-      const shortcut = view.getByRole('button', {
-        name: zh[scenario === 'browser' ? 'agent.right_pane.tabs.browser' : 'agent.right_pane.tabs.files'],
-        exact: true
-      })
-      await expect(shortcut).toBeVisible()
-      if ((await shortcut.getAttribute('aria-pressed')) !== 'true') await shortcut.click()
+      const workbenchToggle = view.getByTestId('agent-workbench-toggle')
+      await expect(workbenchToggle).toBeVisible()
+      const tileId = scenario === 'browser' ? 'workbench-tool-tile-browser' : 'workbench-tool-tile-files'
+      const existingPin = view.getByTestId(scenario === 'browser' ? 'workbench-pin-browser' : 'workbench-pin-files')
+      if (await existingPin.isVisible().catch(() => false)) {
+        if ((await existingPin.getAttribute('aria-pressed')) !== 'true') await existingPin.click()
+      } else {
+        if ((await workbenchToggle.getAttribute('aria-pressed')) !== 'true') await workbenchToggle.click()
+        const plusBtn = pane.getByTestId('agent-resources-plus')
+        if (
+          !(await pane
+            .getByTestId(tileId)
+            .isVisible()
+            .catch(() => false)) &&
+          (await plusBtn.isVisible().catch(() => false))
+        ) {
+          await plusBtn.click()
+        }
+        await pane.getByTestId(tileId).click()
+      }
       await expect(pane).toHaveAttribute('data-right-pane-mode', 'docked')
       if (scenario !== 'browser') await expect(pane.getByText('panel-intent.txt', { exact: true })).toBeVisible()
 
@@ -174,9 +189,10 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
         })
         .toBe(true)
       await expect(pane).toHaveAttribute('data-right-pane-mode', scenario === 'same-workspace' ? 'docked' : 'closed')
-      await expect(
-        view.getByRole('button', { name: zh['agent.right_pane.tabs.browser'], exact: true })
-      ).toHaveAttribute('aria-pressed', 'false')
+      await expect(view.getByTestId('agent-workbench-toggle')).toHaveAttribute(
+        'aria-pressed',
+        scenario === 'same-workspace' ? 'true' : 'false'
+      )
       if (scenario === 'same-workspace') await expect(pane.getByText('panel-intent.txt', { exact: true })).toBeVisible()
       await context.screenshot(`agent-panel-${scenario}`)
       // Keep the next scenario from reusing this empty task.
@@ -194,31 +210,33 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
     }
     await context.runSteps([{ verb: 'expectVisible', selector: '[data-ui~="agent.view"]' }])
   } finally {
-    if (agentId)
+    try {
+      if (agentId)
+        await page.evaluate(
+          (agentId) =>
+            window.api.ipcApi.request('ai.agent.delete_permanently', {
+              agentId,
+              deleteSessions: true
+            }),
+          agentId
+        )
+      if (workspaceId)
+        await page.evaluate(
+          (workspaceId) => window.api.ipcApi.request('ai.agent.workspace.delete', { workspaceId }),
+          workspaceId
+        )
       await page.evaluate(
-        (agentId) =>
-          window.api.ipcApi.request('ai.agent.delete_permanently', {
-            agentId,
-            deleteSessions: true
+        (providerId) =>
+          window.api.dataApi.request({
+            id: crypto.randomUUID(),
+            method: 'DELETE',
+            path: `/providers/${providerId}`
           }),
-        agentId
+        providerId
       )
-    if (workspaceId)
-      await page.evaluate(
-        (workspaceId) => window.api.ipcApi.request('ai.agent.workspace.delete', { workspaceId }),
-        workspaceId
-      )
-    await page.evaluate(
-      (providerId) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'DELETE',
-          path: `/providers/${providerId}`
-        }),
-      providerId
-    )
-    await page.evaluate((values) => window.api.preference.setMultiple(values), preferences)
-    await server.close()
-    await rm(directory, { recursive: true, force: true })
+      await page.evaluate((values) => window.api.preference.setMultiple(values), preferences)
+    } finally {
+      await Promise.all([server.close(), directory && rm(directory, { recursive: true, force: true })])
+    }
   }
 }

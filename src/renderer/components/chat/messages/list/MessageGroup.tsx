@@ -7,11 +7,13 @@ import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { classNames } from '@renderer/utils/style'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
+import { MessageCaptureModeProvider } from '../blocks/MessageCaptureModeContext'
 import MessageItem from '../frame/MessageFrame'
 import {
   useMessageListActions,
@@ -41,13 +43,19 @@ function normalizeWheelDelta(delta: number, deltaMode: number, pageSize: number)
 
 interface Props {
   messages: MessageListItem[]
-  partsByMessageId?: Record<string, CherryMessagePart[]> | null
+  partsByMessageId?: MessagePartRows | null
+  quoteTopicId?: string
   captureMode?: boolean
   registerMessageElement?: (id: string, element: HTMLElement | null) => void
   isLatestAssistantGroup?: boolean
+  aiDisclaimer?: string
   directAssistantModelsByUserId?: ReadonlyMap<string, Model[]>
   onMultiModelMessageStyleChange?: (style: MultiModelMessageStyle) => void
   messageTail?: {
+    messageId: string
+    content: ReactNode
+  }
+  messageFooter?: {
     messageId: string
     content: ReactNode
   }
@@ -71,17 +79,20 @@ function pickPreferredSelectedMessage(
 const MessageGroup = ({
   messages,
   partsByMessageId,
+  quoteTopicId,
   captureMode = false,
   registerMessageElement,
   isLatestAssistantGroup = false,
+  aiDisclaimer,
   directAssistantModelsByUserId,
   onMultiModelMessageStyleChange,
-  messageTail
+  messageTail,
+  messageFooter
 }: Props) => {
   const messageLength = messages.length
 
   // Hooks
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()
@@ -105,6 +116,16 @@ const MessageGroup = ({
 
   const isMultiModelGroup = isAssistantMultiModelGroup(messages)
   const isGrouped = isMultiSelectMode ? false : isMultiModelGroup
+  const isHistoricalProcessGroup =
+    !!messages[0]?.historicalProcessGroupId &&
+    messages.every((message) => message.historicalProcessGroupId === messages[0].historicalProcessGroupId)
+  const historicalParts = useMemo(
+    () =>
+      isHistoricalProcessGroup
+        ? messages.flatMap((message) => messagePartsAt(partsByMessageId, message.id) ?? EMPTY_MESSAGE_PARTS)
+        : EMPTY_MESSAGE_PARTS,
+    [isHistoricalProcessGroup, messages, partsByMessageId]
+  )
 
   // States — initialize from Cache, then tracked in React state
   const [_multiModelMessageStyle, setMultiModelMessageStyle] = useState<MultiModelMessageStyle>(() =>
@@ -125,6 +146,12 @@ const MessageGroup = ({
       registerMessageElement?.(messageId, element)
     },
     [registerMessageElement]
+  )
+  const registerHistoricalElement = useCallback(
+    (_messageId: string, element: HTMLElement | null) => {
+      for (const message of messages) registerRenderedMessageElement(message.id, element)
+    },
+    [messages, registerRenderedMessageElement]
   )
 
   const multiModelMessageStyle = useMemo(
@@ -284,13 +311,38 @@ const MessageGroup = ({
         : Math.abs(horizontalWheelDelta) > Math.abs(verticalWheelDelta)
           ? horizontalWheelDelta
           : 0
+      if (horizontalDelta !== 0) {
+        for (let scroller = target; scroller && scroller !== groupContainer; scroller = scroller.parentElement) {
+          const limit = scroller.scrollWidth - scroller.clientWidth
+          if (limit <= 0) continue
+          const { overflowX, overscrollBehaviorX, direction } = getComputedStyle(scroller)
+          if (!/^(auto|scroll|overlay)$/.test(overflowX)) continue
+          const position = direction === 'rtl' ? limit + scroller.scrollLeft : scroller.scrollLeft
+          const canScroll = horizontalDelta < 0 ? position > 0 : Math.ceil(position) < limit
+          if (!canScroll && overscrollBehaviorX !== 'contain' && overscrollBehaviorX !== 'none') continue
+
+          // A shifted vertical wheel is not translated to horizontal scrolling on every platform.
+          if (event.shiftKey && horizontalWheelDelta === 0) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (canScroll)
+              scroller.scrollLeft += normalizeWheelDelta(event.deltaY, event.deltaMode, scroller.clientWidth)
+          }
+          return
+        }
+      }
+
       const inMessageColumn = Boolean(target?.closest('.message-content-container'))
 
       // Column owns vertical while it can scroll. At its boundary the group's
       // overflow-y:hidden blocks chaining, so forward vertical-dominant wheels
       // to the list runtime — but keep dominant-horizontal pans on the row.
       if (inMessageColumn) {
-        if (verticalWheelDelta !== 0 && findVerticalWheelConsumer(target, verticalWheelDelta, groupContainer)) {
+        if (
+          !event.shiftKey &&
+          verticalWheelDelta !== 0 &&
+          findVerticalWheelConsumer(target, verticalWheelDelta, groupContainer)
+        ) {
           return
         }
         if (horizontalDelta === 0) {
@@ -341,8 +393,11 @@ const MessageGroup = ({
         showModelIdentity: !isMultiModelGroup || multiModelMessageStyle !== 'fold',
         lockedMentionedModels: directAssistantModelsByUserId?.get(message.id),
         messageTail: messageTail?.messageId === message.id ? messageTail.content : undefined,
+        messageFooter: messageFooter?.messageId === message.id ? messageFooter.content : undefined,
         message,
-        messageParts: partsByMessageId ? (partsByMessageId[message.id] ?? EMPTY_MESSAGE_PARTS) : undefined,
+        messageParts: partsByMessageId
+          ? (messagePartsAt(partsByMessageId, message.id) ?? EMPTY_MESSAGE_PARTS)
+          : undefined,
         index
       } satisfies ComponentProps<typeof MessageItem>
 
@@ -361,7 +416,8 @@ const MessageGroup = ({
           ])}>
           <MessageItem
             onSelectContext={onSelectContext}
-            isGroupContextMessage={isGrouped && message.id === groupContextMessageId}
+            isGroupContextMessage={isMultiModelGroup && message.id === groupContextMessageId}
+            aiDisclaimer={message.id === selectedMessageId ? aiDisclaimer : undefined}
             {...messageProps}
           />
         </MessageWrapper>
@@ -373,9 +429,13 @@ const MessageGroup = ({
             key={message.id}
             trigger={gridPopoverTrigger}
             content={
-              <SelectionContextMenu openBrowserUrl={actions.openBrowserUrl}>
+              <SelectionContextMenu
+                openBrowserUrl={actions.openBrowserUrl}
+                quoteTopicId={quoteTopicId}
+                replyDisabled={isMultiSelectMode}>
                 <MessageWrapper
                   tabIndex={0}
+                  data-message-id={message.id}
                   className={classNames([
                     'in-popover',
                     {
@@ -396,6 +456,9 @@ const MessageGroup = ({
     },
     [
       actions.openBrowserUrl,
+      aiDisclaimer,
+      isMultiSelectMode,
+      quoteTopicId,
       isGrid,
       isGrouped,
       isMultiModelGroup,
@@ -409,38 +472,61 @@ const MessageGroup = ({
       gridPopoverTrigger,
       partsByMessageId,
       messageTail,
+      messageFooter,
       captureMode,
       currentTabId,
       registerRenderedMessageElement
     ]
   )
 
+  if (isHistoricalProcessGroup && messages.length > 1 && !isMultiSelectMode && !captureMode) {
+    const anchor = messages[messages.length - 1]
+    return (
+      <GroupContainer>
+        <MessageWrapper
+          id={`message-${currentTabId ? `${currentTabId}-` : ''}${anchor.id}`}
+          data-message-id={anchor.id}
+          messageId={anchor.id}
+          onElementChange={registerHistoricalElement}>
+          <MessageItem
+            message={anchor}
+            messageParts={historicalParts}
+            isLatestAssistantMessage={isLatestAssistantGroup}
+            aiDisclaimer={aiDisclaimer}
+          />
+        </MessageWrapper>
+      </GroupContainer>
+    )
+  }
+
   return (
-    <GroupContainer
-      id={messages[0].parentId ? `message-group-${messages[0].parentId}` : undefined}
-      className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
-      <GridContainer
-        ref={horizontalGroupRef}
-        $count={messageLength}
+    <MessageCaptureModeProvider captureMode={captureMode}>
+      <GroupContainer
+        id={messages[0].parentId ? `message-group-${messages[0].parentId}` : undefined}
         className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
-        {messages.map(renderMessage)}
-      </GridContainer>
-      {isGrouped && (
-        <MessageGroupMenuBar
-          multiModelMessageStyle={multiModelMessageStyle}
-          setMultiModelMessageStyle={(style) => {
-            setMultiModelMessageStyle(style)
-            onMultiModelMessageStyleChange?.(style)
-            messages.forEach((message) => {
-              updateMessageUiState(message.id, { multiModelMessageStyle: style })
-            })
-          }}
-          messages={messages}
-          selectMessageId={selectedMessageId}
-          setSelectedMessage={setSelectedMessage}
-        />
-      )}
-    </GroupContainer>
+        <GridContainer
+          ref={horizontalGroupRef}
+          $count={messageLength}
+          className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
+          {messages.map(renderMessage)}
+        </GridContainer>
+        {isGrouped && (
+          <MessageGroupMenuBar
+            multiModelMessageStyle={multiModelMessageStyle}
+            setMultiModelMessageStyle={(style) => {
+              setMultiModelMessageStyle(style)
+              onMultiModelMessageStyleChange?.(style)
+              messages.forEach((message) => {
+                updateMessageUiState(message.id, { multiModelMessageStyle: style })
+              })
+            }}
+            messages={messages}
+            selectMessageId={selectedMessageId}
+            setSelectedMessage={setSelectedMessage}
+          />
+        )}
+      </GroupContainer>
+    </MessageCaptureModeProvider>
   )
 }
 
@@ -489,8 +575,8 @@ const GridContainer = ({
       style={style}
       type="hover"
       orientation="horizontal"
-      viewportProps={{ ref, onWheel, className: 'pb-1', style: { overflowX: 'auto', overflowY: 'hidden' } }}
-      contentProps={{ className: gridClassName, style: { display: 'grid', gridTemplateColumns } }}>
+      viewportProps={{ ref, onWheel, style: { overflowX: 'auto', overflowY: 'hidden' } }}
+      contentProps={{ className: classNames(gridClassName, 'pb-1'), style: { display: 'grid', gridTemplateColumns } }}>
       {children}
     </ScrollArea>
   )
@@ -509,7 +595,6 @@ const MessageWrapper = ({
   onElementChange,
   ...props
 }: Omit<ComponentProps<'div'>, 'ref'> & MessageWrapperProps) => {
-  void $isInPopover
   const isHorizontal = className?.includes('horizontal')
   const isGridCard = className?.includes('grid') && !className?.includes('in-popover')
   const setElementRef = useCallback(
@@ -578,12 +663,12 @@ function messageArrayShallowEqual(a: MessageListItem[], b: MessageListItem[]): b
 }
 
 function messagePartsShallowEqual(
-  previous: Record<string, CherryMessagePart[]> | null | undefined,
-  next: Record<string, CherryMessagePart[]> | null | undefined,
+  previous: MessagePartRows | null | undefined,
+  next: MessagePartRows | null | undefined,
   messages: MessageListItem[]
 ): boolean {
   if (previous === next) return true
-  return messages.every((message) => previous?.[message.id] === next?.[message.id])
+  return messages.every((message) => messagePartsAt(previous, message.id) === messagePartsAt(next, message.id))
 }
 
 // Custom comparator: bail out only when latest flag / derived model map /
@@ -600,6 +685,7 @@ export default memo(MessageGroup, (prev, next) => {
   return (
     prev.captureMode === next.captureMode &&
     prev.isLatestAssistantGroup === next.isLatestAssistantGroup &&
+    prev.aiDisclaimer === next.aiDisclaimer &&
     prev.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
     prev.messageTail === next.messageTail &&
     messageArrayShallowEqual(prev.messages, next.messages) &&

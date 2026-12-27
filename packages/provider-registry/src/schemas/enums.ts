@@ -32,6 +32,20 @@ export const ENDPOINT_TYPE = {
 export type EndpointType = (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE]
 
 // ─────────────────────────────────────────────────────────────────────────────
+// ModelTask
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The primary job a bundle runs. ModelCapability lists features a model supports.
+export const MODEL_TASK = {
+  LLM: 'llm',
+  EMBEDDING: 'embedding',
+  OCR: 'ocr',
+  ASR: 'asr',
+  TTS: 'tts'
+} as const
+export type ModelTask = (typeof MODEL_TASK)[keyof typeof MODEL_TASK]
+
+// ─────────────────────────────────────────────────────────────────────────────
 // ModelCapability
 // ─────────────────────────────────────────────────────────────────────────────
 

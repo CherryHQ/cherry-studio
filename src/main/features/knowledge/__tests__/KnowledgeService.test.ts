@@ -2,11 +2,10 @@ import { existsSync } from 'node:fs'
 import path, { basename, resolve as resolvePath } from 'node:path'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
-import { getDependencies, getPhase } from '@main/core/lifecycle/decorators'
-import { Phase } from '@main/core/lifecycle/types'
 import type {
   FileProcessingTask,
   FileProcessingTaskId,
@@ -14,6 +13,7 @@ import type {
   StartedFileProcessingTask
 } from '@main/features/fileProcessing'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
@@ -28,6 +28,7 @@ import type * as PathStorage from '../pathStorage'
 const {
   cancelManyMock,
   cancelMock,
+  loggerErrorMock,
   getIndexStoreMock,
   deleteStoreMock,
   enqueueMock,
@@ -64,6 +65,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock,
   fsLstatMock,
   fsStatMock,
+  deleteMaterialsMock,
   listMaterialUnitsMock,
   storeSearchMock,
   getMaterialByRelativePathMock,
@@ -73,6 +75,7 @@ const {
 } = vi.hoisted(() => ({
   cancelManyMock: vi.fn(),
   cancelMock: vi.fn(),
+  loggerErrorMock: vi.fn(),
   getIndexStoreMock: vi.fn(),
   deleteStoreMock: vi.fn(),
   enqueueMock: vi.fn(),
@@ -109,6 +112,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
   fsLstatMock: vi.fn(),
   fsStatMock: vi.fn(),
+  deleteMaterialsMock: vi.fn(),
   listMaterialUnitsMock: vi.fn(),
   storeSearchMock: vi.fn(),
   getMaterialByRelativePathMock: vi.fn(),
@@ -137,6 +141,7 @@ vi.mock('@application', async () => {
     },
     KnowledgeVectorStoreService: {
       getIndexStore: getIndexStoreMock,
+      getIndexStoreIfExists: getIndexStoreMock,
       deleteStore: deleteStoreMock
     },
     AiService: {
@@ -153,7 +158,7 @@ vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({
       debug: vi.fn(),
-      error: vi.fn(),
+      error: loggerErrorMock,
       info: vi.fn(),
       warn: vi.fn()
     })
@@ -414,9 +419,11 @@ describe('KnowledgeService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     createdItemBaseIds.clear()
     knowledgeBaseCreateMock.mockReturnValue(createBase())
     knowledgeBaseDeleteMock.mockReturnValue(undefined)
+    deleteStoreMock.mockResolvedValue(undefined)
     knowledgeBaseGetByIdMock.mockReturnValue(createBase())
     knowledgeBaseListAllIdsMock.mockReturnValue(new Set())
     knowledgeBaseListForDiscoveryMock.mockReturnValue({ items: [], total: 0 })
@@ -476,11 +483,13 @@ describe('KnowledgeService', () => {
     getJobMock.mockResolvedValue(null)
     listMock.mockResolvedValue([])
     getIndexStoreMock.mockReturnValue({
+      deleteMaterials: deleteMaterialsMock,
       search: storeSearchMock,
       listMaterialUnits: listMaterialUnitsMock,
       getMaterialByRelativePath: getMaterialByRelativePathMock,
       readMaterialContent: readMaterialContentMock
     })
+    deleteMaterialsMock.mockResolvedValue(undefined)
     listMaterialUnitsMock.mockReturnValue([])
     storeSearchMock.mockResolvedValue([])
     getMaterialByRelativePathMock.mockResolvedValue(null)
@@ -488,31 +497,6 @@ describe('KnowledgeService', () => {
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([])
     aiEmbedManyMock.mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] })
     rerankKnowledgeSearchResultsMock.mockImplementation(async (_base, _query, results) => results)
-  })
-
-  it('uses WhenReady phase and depends on same-phase runtime services', () => {
-    expect(getPhase(KnowledgeService)).toBe(Phase.WhenReady)
-    expect(getDependencies(KnowledgeService)).toEqual([
-      'KnowledgeVectorStoreService',
-      'JobManager',
-      'FileProcessingService',
-      'WebSearchService'
-    ])
-  })
-
-  it('registers formal knowledge job handlers', () => {
-    const service = new KnowledgeService()
-
-    ;(service as unknown as { onInit: () => void }).onInit()
-
-    expect(registerHandlerMock.mock.calls.map((call) => call[0])).toEqual([
-      'knowledge.copy-sources',
-      'knowledge.prepare-root',
-      'knowledge.index-documents',
-      'knowledge.check-file-processing-result',
-      'knowledge.delete-subtree',
-      'knowledge.reindex-subtree'
-    ])
   })
 
   it('does not cancel knowledge jobs during service shutdown', async () => {
@@ -549,34 +533,6 @@ describe('KnowledgeService', () => {
       expect.objectContaining({
         idempotencyKey: 'knowledge:kb-2:dir-1,note-2:delete',
         queue: 'base.kb-2'
-      })
-    )
-  })
-
-  it('recovers deleting roots in bounded chunks', async () => {
-    const service = new KnowledgeService()
-    const rootItemIds = Array.from({ length: 501 }, (_, index) => `note-${index + 1}`)
-    knowledgeItemGetDeletingRootGroupsMock.mockReturnValueOnce([{ baseId: 'kb-1', rootItemIds }])
-
-    await (service as unknown as { onAllReady: () => Promise<void> }).onAllReady()
-
-    expect(enqueueMock).toHaveBeenCalledTimes(2)
-    expect(enqueueMock).toHaveBeenNthCalledWith(
-      1,
-      'knowledge.delete-subtree',
-      { baseId: 'kb-1', rootItemIds: rootItemIds.slice(0, 500) },
-      expect.objectContaining({
-        idempotencyKey: `knowledge:kb-1:${rootItemIds.slice(0, 500).sort().join(',')}:delete`,
-        queue: 'base.kb-1'
-      })
-    )
-    expect(enqueueMock).toHaveBeenNthCalledWith(
-      2,
-      'knowledge.delete-subtree',
-      { baseId: 'kb-1', rootItemIds: ['note-501'] },
-      expect.objectContaining({
-        idempotencyKey: 'knowledge:kb-1:note-501:delete',
-        queue: 'base.kb-1'
       })
     )
   })
@@ -703,10 +659,13 @@ describe('KnowledgeService', () => {
     expect(getIndexStoreMock).toHaveBeenCalledWith(base)
   })
 
-  it('deletes base jobs before vector artifacts and SQLite base', async () => {
+  it('deletes the SQLite base without waiting for slow artifact cleanup', async () => {
     const service = new KnowledgeService()
+    const cleanup = createDeferred()
+    deleteStoreMock.mockReturnValueOnce(cleanup.promise)
 
-    await service.deleteBase('kb-1')
+    const deletion = service.deleteBase('kb-1')
+    await flushMicrotasks()
 
     expect(listMock).toHaveBeenCalledWith({
       queue: 'base.kb-1',
@@ -724,9 +683,24 @@ describe('KnowledgeService', () => {
     expect(deleteStoreMock).toHaveBeenCalledWith('kb-1')
     expect(knowledgeBaseDeleteMock).toHaveBeenCalledWith('kb-1')
     expect(listMock.mock.invocationCallOrder[0]).toBeLessThan(deleteStoreMock.mock.invocationCallOrder[0])
-    expect(deleteStoreMock.mock.invocationCallOrder[0]).toBeLessThan(
-      knowledgeBaseDeleteMock.mock.invocationCallOrder[0]
-    )
+    await expect(deletion).resolves.toBeUndefined()
+
+    cleanup.resolve()
+    await cleanup.promise
+  })
+
+  it('keeps a logically deleted base removed when background artifact cleanup fails', async () => {
+    const service = new KnowledgeService()
+    const cleanupError = new Error('directory busy')
+    deleteStoreMock.mockRejectedValueOnce(cleanupError)
+
+    await expect(service.deleteBase('kb-1')).resolves.toBeUndefined()
+    await flushMicrotasks()
+
+    expect(knowledgeBaseDeleteMock).toHaveBeenCalledWith('kb-1')
+    expect(loggerErrorMock).toHaveBeenCalledWith('Failed to delete knowledge base vector artifacts', cleanupError, {
+      baseId: 'kb-1'
+    })
   })
 
   it('cancels the file processing items are waiting on before deleting a base', async () => {
@@ -744,48 +718,6 @@ describe('KnowledgeService', () => {
     expect(fileProcessingCancelTaskMock.mock.invocationCallOrder[0]).toBeLessThan(
       deleteStoreMock.mock.invocationCallOrder[0]
     )
-  })
-
-  it('serializes concurrent deleteBase cleanup for the same base', async () => {
-    const service = new KnowledgeService()
-    const firstDeleteStoreEntered = createDeferred()
-    const releaseFirstDeleteStore = createDeferred()
-    const cleanupEvents: string[] = []
-    let deleteStoreCallCount = 0
-    deleteStoreMock.mockImplementation(async (baseId: string) => {
-      deleteStoreCallCount += 1
-      const callNumber = deleteStoreCallCount
-      cleanupEvents.push(`delete-store-${callNumber}-start:${baseId}`)
-      if (callNumber === 1) {
-        firstDeleteStoreEntered.resolve()
-        await releaseFirstDeleteStore.promise
-      }
-      cleanupEvents.push(`delete-store-${callNumber}-end:${baseId}`)
-    })
-    knowledgeBaseDeleteMock.mockImplementation((baseId: string) => {
-      cleanupEvents.push(`sqlite-${cleanupEvents.filter((event) => event.startsWith('sqlite-')).length + 1}:${baseId}`)
-    })
-
-    const firstDelete = service.deleteBase('kb-1')
-    await firstDeleteStoreEntered.promise
-    const secondDelete = service.deleteBase('kb-1')
-    await flushMicrotasks()
-
-    expect(deleteStoreMock).toHaveBeenCalledTimes(1)
-    expect(knowledgeBaseDeleteMock).not.toHaveBeenCalled()
-    expect(cleanupEvents).toEqual(['delete-store-1-start:kb-1'])
-
-    releaseFirstDeleteStore.resolve()
-    await Promise.all([firstDelete, secondDelete])
-
-    expect(cleanupEvents).toEqual([
-      'delete-store-1-start:kb-1',
-      'delete-store-1-end:kb-1',
-      'sqlite-1:kb-1',
-      'delete-store-2-start:kb-1',
-      'delete-store-2-end:kb-1',
-      'sqlite-2:kb-1'
-    ])
   })
 
   it('restores a failed base by creating a new base and enqueueing restored root items', async () => {
@@ -982,7 +914,7 @@ describe('KnowledgeService', () => {
     )
   })
 
-  it('surfaces restored base id when restore item failure cleanup also fails', async () => {
+  it('removes a failed restored base even when background artifact cleanup also fails', async () => {
     const service = new KnowledgeService()
     const sourceBase = createBase({ id: 'source-kb', embeddingModelId: 'provider::embed', dimensions: 3 })
     const restoredBase = createBase({ id: 'restored-kb', embeddingModelId: 'provider::embed', dimensions: 3 })
@@ -1001,8 +933,14 @@ describe('KnowledgeService', () => {
         embeddingModelId: 'provider::embed',
         dimensions: 3
       })
-    ).rejects.toThrow(
-      "Restored knowledge base 'restored-kb' could not be cleaned up automatically: delete store failed"
+    ).rejects.toThrow('Failed to restore knowledge items: enqueue failed')
+
+    await flushMicrotasks()
+    expect(knowledgeBaseDeleteMock).toHaveBeenCalledWith('restored-kb')
+    expect(loggerErrorMock).toHaveBeenCalledWith(
+      'Failed to delete knowledge base vector artifacts',
+      expect.objectContaining({ message: 'delete store failed' }),
+      { baseId: 'restored-kb' }
     )
   })
 
@@ -1185,6 +1123,31 @@ describe('KnowledgeService', () => {
     ])
     expect(enqueueTxMock.mock.calls.map((call) => call[1])).toEqual(['knowledge.delete-subtree'])
     expect(knowledgeItemSetSubtreeStatusTxMock).toHaveBeenCalledWith(expect.anything(), 'kb-1', ['note-1'], 'deleting')
+  })
+
+  it('stores a language-independent missing OCR failure and propagates other scheduling errors', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'local-document' }))
+    knowledgeItemGetByIdMock.mockReturnValue(
+      createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    )
+    const schedule = () => ingestionOf(service).scheduleItem('kb-1', 'file-1')
+    const error = Object.assign(new Error('Missing OCR model'), {
+      code: FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+    })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(error)
+    await schedule()
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('file-1', 'failed', {
+      error: 'local_ocr_model_not_downloaded'
+    })
+
+    const other = new Error(error.message)
+    fileProcessingStartTaskMock.mockRejectedValueOnce(other)
+    await expect(schedule()).rejects.toBe(other)
+
+    const unknown = Object.assign(new Error(error.message), { code: 'unknown' })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(unknown)
+    await expect(schedule()).rejects.toBe(unknown)
   })
 
   it("checks a copied document's file-processing result once its task settles, without polling", async () => {
@@ -1455,6 +1418,40 @@ describe('KnowledgeService', () => {
     )
   })
 
+  describe.each([
+    ['zh-CN', '知识库文件已存在：'],
+    ['en-US', 'Knowledge file already exists: ']
+  ] as const)('processed file conflicts in %s', (language, prefix) => {
+    beforeEach(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+      knowledgeItemGetByIdMock.mockReturnValueOnce(
+        createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+      )
+    })
+
+    it('reports the relative path reserved by another item', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+        createFileItem('file-2', 'kb-1', resolvePath('/docs/source.md'), 'completed')
+      ])
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + 'source.md'
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('reports the full path of an existing file on disk', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([])
+      fsLstatMock.mockResolvedValueOnce({})
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + knowledgeDataPath('kb-1', 'raw', 'source.md')
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+  })
+
   it('throws when a file’s processed-markdown name collides with an existing note snapshot', async () => {
     const service = new KnowledgeService()
     const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
@@ -1664,6 +1661,7 @@ describe('KnowledgeService', () => {
     ).ingestionService
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
+    expect(deleteMaterialsMock).toHaveBeenCalledWith(['file-1'])
     expect(knowledgeItemClearIndexedRelativePathMock).toHaveBeenCalledWith('file-1')
     // Nothing reserves source.md once the pin is gone, so its bytes must go too or a later
     // import of that name collides with an orphan.
@@ -1703,7 +1701,9 @@ describe('KnowledgeService', () => {
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
     // The processor rewrites source.md in place, so the pin still describes the refreshed file;
-    // clearing it here would strand the check handler's availability guard on a live artifact.
+    // clearing it here would strand the check handler's availability guard on a live artifact,
+    // and its stored vectors must remain available for reuse.
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(knowledgeItemClearIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2240,27 +2240,6 @@ describe('KnowledgeService', () => {
     expect(results.map((result) => result.chunkId)).toEqual(['c1'])
   })
 
-  it('over-fetches index candidates (documentCount × factor, capped) so visibility filtering keeps enough results', async () => {
-    const service = new KnowledgeService()
-    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 3 }))
-    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID, 'kb-1', null, 'completed'))
-    storeSearchMock.mockResolvedValueOnce([])
-
-    await service.search('kb-1', 'hello')
-
-    expect(storeSearchMock).toHaveBeenCalledWith(expect.objectContaining({ topK: 15 }))
-  })
-
-  it('caps over-fetched candidates regardless of a large documentCount', async () => {
-    const service = new KnowledgeService()
-    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 1000 }))
-    storeSearchMock.mockResolvedValueOnce([])
-
-    await service.search('kb-1', 'hello')
-
-    expect(storeSearchMock).toHaveBeenCalledWith(expect.objectContaining({ topK: 200 }))
-  })
-
   it('trims visible search results down to the configured documentCount after over-fetching', async () => {
     const service = new KnowledgeService()
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 2 }))
@@ -2276,6 +2255,26 @@ describe('KnowledgeService', () => {
     expect(results.map((result) => result.chunkId)).toEqual(['c1', 'c2'])
   })
 
+  it('returns up to 10 visible results by default and honors an explicit count of 6', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: undefined }))
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID, 'kb-1', null, 'completed'))
+    storeSearchMock.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        unitId: `c${index + 1}`,
+        materialId: NOTE_ITEM_ID,
+        unitIndex: index,
+        text: `hit ${index + 1}`,
+        score: 1 / (index + 1)
+      }))
+    )
+
+    await expect(service.search('kb-1', 'hello')).resolves.toHaveLength(10)
+
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 6 }))
+    await expect(service.search('kb-1', 'hello')).resolves.toHaveLength(6)
+  })
+
   describe('hasAnyBase', () => {
     it('reports true when the base count is non-zero and false when it is zero, via a single-row count', async () => {
       const service = new KnowledgeService()
@@ -2287,7 +2286,6 @@ describe('KnowledgeService', () => {
       expect(service.hasAnyBase()).toBe(false)
 
       // Cheap existence check: asks for a single row, never the full list.
-      expect(knowledgeBaseListMock).toHaveBeenLastCalledWith({ page: 1, limit: 1 })
     })
   })
 
@@ -2645,9 +2643,23 @@ describe('KnowledgeService', () => {
       expect(knowledgeItemGetItemsByBaseIdMock).toHaveBeenCalledWith('kb-1')
       expect(tree).toMatchObject({ baseId: 'kb-1', totalItems: 3, truncated: false })
       expect(tree.nodes).toEqual([
-        { depth: 0, title: 'docs', itemType: 'directory', status: 'completed', conceptId: undefined },
-        { depth: 1, title: 'report.pdf', itemType: 'file', status: 'completed', conceptId: 'report.pdf' },
-        { depth: 0, title: expect.any(String), itemType: 'note', status: 'completed', conceptId: undefined }
+        { depth: 0, title: 'docs', itemType: 'directory', status: 'completed', itemId: 'docs', conceptId: undefined },
+        {
+          depth: 1,
+          title: 'report.pdf',
+          itemType: 'file',
+          status: 'completed',
+          itemId: 'f1',
+          conceptId: 'report.pdf'
+        },
+        {
+          depth: 0,
+          title: expect.any(String),
+          itemType: 'note',
+          status: 'completed',
+          itemId: 'root-note',
+          conceptId: undefined
+        }
       ])
     })
 

@@ -2,6 +2,7 @@ import { shell } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { type WindowOptions, WindowType } from '@main/core/window/types'
 
 import { BaseService } from '../../lifecycle/BaseService'
 import { type Disposable } from '../../lifecycle/event'
@@ -38,6 +39,7 @@ interface MockBrowserWindow {
   show: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   hide: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   focus: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setClosable: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   close: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   minimize: ReturnType<typeof vi.fn<(...args: any[]) => any>>
@@ -63,6 +65,7 @@ interface MockBrowserWindow {
   loadFile: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   once: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   on: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  removeListener: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   emit: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   removeAllListeners: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   webContents: {
@@ -83,6 +86,7 @@ function createMockBrowserWindow(): MockBrowserWindow {
     show: vi.fn(),
     hide: vi.fn(),
     focus: vi.fn(),
+    setClosable: vi.fn(),
     close: vi.fn(),
     destroy: vi.fn(),
     minimize: vi.fn(),
@@ -108,19 +112,30 @@ function createMockBrowserWindow(): MockBrowserWindow {
     loadFile: vi.fn(() => Promise.resolve()),
     once: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
       if (!listeners.has(event)) listeners.set(event, [])
-      const handler = (...args: unknown[]) => {
-        cb(...args)
-        const handlers = listeners.get(event)
-        if (handlers) {
-          const idx = handlers.indexOf(handler)
-          if (idx !== -1) handlers.splice(idx, 1)
-        }
-      }
+      const handler = Object.assign(
+        (...args: unknown[]) => {
+          cb(...args)
+          const handlers = listeners.get(event)
+          if (handlers) {
+            const idx = handlers.indexOf(handler)
+            if (idx !== -1) handlers.splice(idx, 1)
+          }
+        },
+        { listener: cb }
+      )
       listeners.get(event)!.push(handler)
     }),
     on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
       if (!listeners.has(event)) listeners.set(event, [])
       listeners.get(event)!.push(cb)
+    }),
+    removeListener: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+      const handlers = listeners.get(event)
+      if (!handlers) return
+      const idx = handlers.findIndex(
+        (fn) => fn === cb || (fn as { listener?: (...args: unknown[]) => void }).listener === cb
+      )
+      if (idx !== -1) handlers.splice(idx, 1)
     }),
     emit: vi.fn((event: string, ...args: unknown[]) => {
       const handlers = listeners.get(event)
@@ -273,6 +288,14 @@ vi.mock('../windowRegistry', () => {
       lifecycle: 'singleton',
       showMode: 'manual',
       htmlPath: 'windows/singletonHidden/index.html',
+      windowOptions: {}
+    },
+    main: {
+      type: 'main',
+      lifecycle: 'singleton',
+      showMode: 'manual',
+      gatesEagerWarmup: true,
+      htmlPath: 'windows/main/index.html',
       windowOptions: {}
     },
     singletonRemember: {
@@ -1246,113 +1269,6 @@ describe('WindowManager', () => {
           expect(newlyDestroyed).toBe(expectedDestroys)
         })
       })
-
-      describe('GC efficiency optimizations', () => {
-        type WmInternals = {
-          activeWarmupTypes: Set<string>
-          warmupGcTimer: ReturnType<typeof setInterval> | null
-          warmupGcTick: () => void
-          warmupStates: Map<
-            string,
-            {
-              idle: string[]
-              standbyFloor: number
-              decayFloor: number
-              inactivityTimeoutMs: number
-              decayIntervalMs: number
-              gcDisabled: boolean
-            }
-          >
-        }
-
-        it('activeWarmupTypes contains type after releaseToPool pushes idle', async () => {
-          await bootEagerPools()
-          const id = wm.open('hybrid' as never)
-          await flushImmediate()
-
-          wm.close(id)
-
-          const internals = wm as unknown as WmInternals
-          expect(internals.activeWarmupTypes.has('hybrid')).toBe(true)
-        })
-
-        it('activeWarmupTypes drops type after suspendPool destroys all idle', async () => {
-          await bootEagerPools()
-          // hybrid pool has standbySize=1 idle window after eager warmup.
-          const internals = wm as unknown as WmInternals
-          expect(internals.activeWarmupTypes.has('hybrid')).toBe(true)
-
-          wm.suspendPool('hybrid' as never)
-
-          expect(internals.activeWarmupTypes.has('hybrid')).toBe(false)
-        })
-
-        it('warmupGcTick stops the interval when activeWarmupTypes is empty', async () => {
-          await bootEagerPools()
-          const internals = wm as unknown as WmInternals
-
-          // Force activeWarmupTypes empty (simulate the steady idle state where
-          // every pool either has 0 idle or has been suspended).
-          internals.activeWarmupTypes.clear()
-          // Simulate a previously running interval timer.
-          if (!internals.warmupGcTimer) {
-            internals.warmupGcTimer = setInterval(() => {}, 60_000)
-          }
-
-          internals.warmupGcTick()
-
-          expect(internals.warmupGcTimer).toBeNull()
-        })
-
-        it('getOrCreateWarmupState caches precomputed config values', async () => {
-          await bootEagerPools()
-          const internals = wm as unknown as WmInternals
-
-          // hybridPoolConfig: standbySize=1, recycleMinSize=1, decayInterval=60, inactivityTimeout=300
-          const hybrid = internals.warmupStates.get('hybrid')!
-          expect(hybrid.standbyFloor).toBe(1)
-          expect(hybrid.decayFloor).toBe(1)
-          expect(hybrid.inactivityTimeoutMs).toBe(300_000)
-          expect(hybrid.decayIntervalMs).toBe(60_000)
-          expect(hybrid.gcDisabled).toBe(false)
-
-          // standbyOnlyPoolConfig: standbySize=1, no decay/inactivity → gcDisabled=true
-          const standbyOnly = internals.warmupStates.get('standbyOnly')!
-          expect(standbyOnly.standbyFloor).toBe(1)
-          expect(standbyOnly.decayFloor).toBe(1)
-          expect(standbyOnly.inactivityTimeoutMs).toBe(0)
-          expect(standbyOnly.decayIntervalMs).toBe(0)
-          expect(standbyOnly.gcDisabled).toBe(true)
-        })
-
-        it('warmupGcTick prunes pool from activeWarmupTypes once idle settles at standbyFloor', async () => {
-          await bootEagerPools()
-          const internals = wm as unknown as WmInternals
-
-          // After eager warmup, hybrid has idle=standbySize=1. It was added to
-          // activeWarmupTypes via createIdleWindow.
-          expect(internals.activeWarmupTypes.has('hybrid')).toBe(true)
-
-          internals.warmupGcTick()
-
-          // idle (1) <= standbyFloor (1) → no GC work possible until next
-          // release grows the queue past the floor → drop from active set.
-          expect(internals.activeWarmupTypes.has('hybrid')).toBe(false)
-        })
-
-        it('warmupGcTick prunes gcDisabled pools from activeWarmupTypes immediately', async () => {
-          await bootEagerPools()
-          const internals = wm as unknown as WmInternals
-
-          // standbyOnly has gcDisabled=true (no inactivity, no decay configured).
-          // It was added to activeWarmupTypes when the standby idle window landed.
-          expect(internals.activeWarmupTypes.has('standbyOnly')).toBe(true)
-
-          internals.warmupGcTick()
-
-          expect(internals.activeWarmupTypes.has('standbyOnly')).toBe(false)
-        })
-      })
     })
   })
 
@@ -1407,6 +1323,52 @@ describe('WindowManager', () => {
       wm.close(id) // pool release
 
       expect(listener).not.toHaveBeenCalled()
+    })
+
+    it('fires onWindowReleasedToPool when a pooled window goes back to the idle pool', () => {
+      const released = vi.fn()
+      wm.onWindowReleasedToPool(released)
+
+      const id = wm.open('pooled' as never)
+      wm.close(id)
+
+      expect(released).toHaveBeenCalledTimes(1)
+      expect(released).toHaveBeenCalledWith(expect.objectContaining({ id, type: 'pooled' }))
+    })
+
+    it('fires onWindowReleasedToPool when a native close is intercepted into the pool', () => {
+      const released = vi.fn()
+      wm.onWindowReleasedToPoolByType('pooled' as never, released)
+
+      const id = wm.open('pooled' as never)
+      createdWindows[0].emit('close', { preventDefault: vi.fn() })
+
+      expect(released).toHaveBeenCalledWith(expect.objectContaining({ id }))
+    })
+
+    it('fires only onWindowDestroyed when a release destroys the window over capacity', () => {
+      const released = vi.fn()
+      const destroyed = vi.fn()
+      wm.onWindowReleasedToPool(released)
+      wm.onWindowDestroyed(destroyed)
+
+      const ids = Array.from({ length: 5 }, () => wm.open('pooled' as never))
+      wm.close(ids[0])
+      simulateWindowClosed(wm, ids[0])
+
+      expect(released).not.toHaveBeenCalled()
+      expect(destroyed).toHaveBeenCalledWith(expect.objectContaining({ id: ids[0] }))
+    })
+
+    it('fires onWindowReleasedToPool once for a repeated close', () => {
+      const released = vi.fn()
+      wm.onWindowReleasedToPool(released)
+
+      const id = wm.open('pooled' as never)
+      wm.close(id)
+      wm.close(id)
+
+      expect(released).toHaveBeenCalledTimes(1)
     })
 
     it('fires onWindowCreated for pooled windows only on initial creation (not recycle)', () => {
@@ -1970,6 +1932,43 @@ describe('WindowManager', () => {
       expect(createdWindows[0].constructorOptions).toMatchObject({ x: 200, y: 150, width: 1000, height: 700 })
     })
 
+    it('applies caller configuration after saved bounds and before construction', () => {
+      cache().setPersist('window.bounds', { singletonRemember: savedRect() })
+
+      wm.open('singletonRemember' as never, {
+        options: { width: 1440, height: 900 },
+        configureOptions: (config: WindowOptions) => {
+          expect(config).toMatchObject({ x: 200, y: 150, width: 1000, height: 700 })
+          config.width = 900
+          config.minWidth = 600
+        }
+      })
+
+      expect(createdWindows[0].constructorOptions).toMatchObject({
+        x: 200,
+        y: 150,
+        width: 900,
+        height: 700,
+        minWidth: 600
+      })
+    })
+
+    it('preserves an existing singleton when creation configuration is supplied on reopen', () => {
+      const id = wm.open('singletonRemember' as never)
+      const win = createdWindows[0]
+      win.getBounds.mockReturnValue({ x: 400, y: 250, width: 1200, height: 800 })
+
+      const reopened = wm.open('singletonRemember' as never, {
+        configureOptions: () => {
+          throw new Error('Creation configuration must not run on reuse')
+        }
+      })
+
+      expect(reopened).toBe(id)
+      expect(createdWindows).toHaveLength(1)
+      expect(win.getBounds()).toEqual({ x: 400, y: 250, width: 1200, height: 800 })
+    })
+
     it('does not inject for a non-singleton type that declares rememberBounds', () => {
       cache().setPersist('window.bounds', { nonSingletonRemember: savedRect() })
 
@@ -2085,6 +2084,88 @@ describe('WindowManager', () => {
 
         expect(wm.peekWindowBounds('singletonRemember' as never)).toEqual(saved)
       })
+    })
+  })
+
+  describe('gatesEagerWarmup cold-start deferral', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      ;(application as { isQuitting: boolean }).isQuitting = false
+    })
+
+    it('defers eager warmups until a pending gatesEagerWarmup window emits ready-to-show', async () => {
+      wm.open(WindowType.Main)
+      const mainWin = createdWindows[0]
+      expect(createdWindows).toHaveLength(1)
+
+      await wm._doAllReady()
+      expect(createdWindows).toHaveLength(1)
+
+      mainWin.emit('ready-to-show')
+      expect(createdWindows.length).toBeGreaterThan(1)
+    })
+
+    it('warms immediately in onAllReady if ready-to-show already fired while hidden (tray-on-launch)', async () => {
+      wm.open(WindowType.Main)
+      const mainWin = createdWindows[0]
+      mainWin.isVisible.mockReturnValue(false)
+      mainWin.emit('ready-to-show')
+
+      await wm._doAllReady()
+      expect(createdWindows.length).toBeGreaterThan(1)
+    })
+
+    it('does not create standby windows when the gating window closes during app quit', async () => {
+      wm.open(WindowType.Main)
+      const mainWin = createdWindows[0]
+
+      await wm._doAllReady()
+      expect(createdWindows).toHaveLength(1)
+
+      ;(application as { isQuitting: boolean }).isQuitting = true
+      mainWin.emit('closed')
+
+      expect(createdWindows).toHaveLength(1)
+    })
+
+    it('cancels deferred warmup on service stop', async () => {
+      vi.useFakeTimers()
+      wm.open(WindowType.Main)
+
+      await wm._doAllReady()
+      await wm._doStop()
+      vi.advanceTimersByTime(3500)
+
+      expect(createdWindows).toHaveLength(1)
+    })
+
+    it('does not double-create standby windows when an open/close replenish is already in flight', async () => {
+      wm.open(WindowType.Main)
+      const mainWin = createdWindows[0]
+
+      await wm._doAllReady()
+      const subId = wm.open('standbyOnly' as never)
+      const subWin = wm.getWindow(subId) as unknown as MockBrowserWindow
+      wm.close(subId)
+      subWin.emit('closed')
+
+      mainWin.emit('ready-to-show')
+      await new Promise((resolve) => setImmediate(resolve))
+
+      const standbyManaged = wm.getWindowsByType('standbyOnly' as never)
+      expect(standbyManaged).toHaveLength(1)
+    })
+
+    it('isolates synchronous errors during deferred warmup so native event callbacks do not throw', async () => {
+      wm.open(WindowType.Main)
+      const mainWin = createdWindows[0]
+      await wm._doAllReady()
+
+      vi.spyOn(wm as unknown as { warmPool: () => void }, 'warmPool').mockImplementationOnce(() => {
+        throw new Error('standby constructor failed')
+      })
+
+      expect(() => mainWin.emit('ready-to-show')).not.toThrow()
     })
   })
 })

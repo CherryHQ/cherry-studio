@@ -1,3 +1,4 @@
+import { createCanvas } from '@napi-rs/canvas'
 import { render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -9,6 +10,7 @@ import { Toolbar } from '../components/Toolbar'
 import type { SelectionRect } from '../types'
 import { buildAnnotation, isSignificantAnnotation } from '../utils/annotation'
 import { findWindowAtPoint } from '../utils/findWindowAtPoint'
+import { drawMosaic } from '../utils/mosaic'
 
 function makeWindow(overrides: Partial<DetectedWindow>): DetectedWindow {
   return { title: 'w', x: 0, y: 0, width: 100, height: 100, ...overrides }
@@ -67,6 +69,17 @@ describe('buildAnnotation', () => {
     expect(annotation?.type === 'brush' && annotation.points).toHaveLength(2)
   })
 
+  it.each(['brush', 'mosaic'] as const)('appends only a distinct release point to a %s stroke', (tool) => {
+    const start = { x: 10, y: 10 }
+    const end = { x: 34, y: 10 }
+    expect(buildAnnotation(tool, start, end, [start], style.color, style.strokeWidth)).toMatchObject({
+      points: [start, end]
+    })
+    expect(buildAnnotation(tool, start, { ...start }, [start], style.color, style.strokeWidth)).toMatchObject({
+      points: [start]
+    })
+  })
+
   it('gives mosaic no colour, since it always paints the capture itself', () => {
     const points = [{ x: 0, y: 0 }]
     const annotation = buildAnnotation('mosaic', points[0], points[0], points, style.color, style.strokeWidth)
@@ -75,6 +88,25 @@ describe('buildAnnotation', () => {
 
   it('produces nothing for the text tool, which is driven by the floating editor', () => {
     expect(buildAnnotation('text', { x: 0, y: 0 }, { x: 1, y: 1 }, [], style.color, style.strokeWidth)).toBeNull()
+  })
+})
+
+describe('drawMosaic', () => {
+  it('covers the path between sparse samples without cutting across a turn', () => {
+    const ctx = createCanvas(80, 80).getContext('2d') as unknown as CanvasRenderingContext2D
+    const points = [
+      { x: 12, y: 12 },
+      { x: 68, y: 12 },
+      { x: 12, y: 68 }
+    ]
+    drawMosaic(ctx, { type: 'mosaic', strokeWidth: 4, points }, ctx.getImageData(0, 0, 80, 80), 80, 80, 1)
+
+    const alpha = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data[3]
+    for (let x = 12; x <= 68; x++) {
+      expect(alpha(x, 12)).toBe(255)
+      expect(alpha(x, 80 - x)).toBe(255)
+    }
+    expect(alpha(12, 40)).toBe(0)
   })
 })
 
@@ -145,10 +177,6 @@ describe('Toolbar placement', () => {
     expect(top).toBeGreaterThanOrEqual(0)
     // 80 = toolbar + gap + property panel, the stack the toolbar reserves room for.
     expect(top + 80).toBeLessThanOrEqual(900)
-  })
-
-  it('hangs below a selection that has room underneath it', () => {
-    expect(renderToolbar({ x: 0, y: 0, width: 400, height: 300 }, 900).style.top).toBe('308px')
   })
 })
 

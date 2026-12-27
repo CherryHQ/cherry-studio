@@ -1,7 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import { getSensitiveConfigValues } from './config'
@@ -782,6 +781,8 @@ export function openExternalText(platform: Platform, paths: RunPaths, candidateP
     )
   } else {
     const script = [
+      '$ErrorActionPreference = "Stop"',
+      `$null = New-Item -ItemType Directory -Force -Path '${escapePowerShell(join(paths.evidence, 'native-diagnostics'))}'`,
       `$fixture = Start-Process -FilePath notepad.exe -ArgumentList '"${escapePowerShell(filePath)}"' -PassThru`,
       '$deadline = [DateTime]::UtcNow.AddSeconds(20)',
       'do {',
@@ -790,10 +791,54 @@ export function openExternalText(platform: Platform, paths: RunPaths, candidateP
       '  if ($fixture.MainWindowHandle -eq 0) { Start-Sleep -Milliseconds 200 }',
       '} while ($fixture.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)',
       'if ($fixture.MainWindowHandle -eq 0) { throw "External editor window was not found" }',
-      '$shell = New-Object -ComObject WScript.Shell',
-      'if (-not $shell.AppActivate($fixture.Id)) { throw "External editor could not be activated" }',
-      'Start-Sleep -Milliseconds 500',
-      '$shell.SendKeys("^a")',
+      '$attempts = @(); $selectedLength = 0; $selected = $false; $uiaAttempts = 3',
+      'for ($attempt = 1; $attempt -le $uiaAttempts + 1; $attempt++) {',
+      '  $fallback = $attempt -gt $uiaAttempts',
+      '  $selectedLength = 0; $documentLength = 0; $selectionError = $null; $errorMessage = $null; $stage = "activate"',
+      '  if ($attempt -gt 1) { Start-Sleep -Milliseconds 200 }',
+      '  try {',
+      '    $shell = New-Object -ComObject WScript.Shell',
+      '    if (-not $shell.AppActivate($fixture.Id)) { throw "External editor could not be activated" }',
+      '    Start-Sleep -Milliseconds 500',
+      '    if ($fallback) {',
+      '      $stage = "sendkeys-select"',
+      '      $shell.SendKeys("^a")',
+      '      Start-Sleep -Milliseconds 200',
+      '    } else {',
+      '      $stage = "uia-initialize"',
+      '      Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
+      '      $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $fixture.Id)',
+      '      $textCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty, $true)',
+      '      $editorCondition = [Windows.Automation.AndCondition]::new($condition, $textCondition)',
+      '      $stage = "uia-window"',
+      '      $fixture.Refresh()',
+      '      $window = [Windows.Automation.AutomationElement]::FromHandle($fixture.MainWindowHandle)',
+      '      $stage = "uia-editor"',
+      '      $editor = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $editorCondition)',
+      '      if (-not $editor) { throw "Owned external editor has no text control" }',
+      '      $stage = "uia-text-pattern"',
+      '      $text = $editor.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)',
+      '      $stage = "uia-focus"',
+      '      $editor.SetFocus()',
+      '      $stage = "uia-select"',
+      '      $text.DocumentRange.Select()',
+      '      $stage = "uia-read-document"',
+      '      $documentText = $text.DocumentRange.GetText(-1)',
+      '      $stage = "uia-read-selection"',
+      '      $selectedText = (($text.GetSelection() | ForEach-Object { $_.GetText(-1) }) -join "")',
+      '      $documentLength = $documentText.Length',
+      '      $selectedLength = $selectedText.Length',
+      '      $selected = ($documentLength -gt 0 -and $selectedText -eq $documentText)',
+      '      if (-not $selected) { throw "Selected text does not cover the document (selected=$selectedLength, document=$documentLength)" }',
+      '    }',
+      '  } catch {',
+      '    $selectionError = $_.Exception.GetType().Name',
+      '    $errorMessage = $_.Exception.Message.Substring(0, [Math]::Min(200, $_.Exception.Message.Length))',
+      '  }',
+      '  $attempts += @{ attempt = $attempt; fallback = $fallback; stage = $stage; selectedLength = $selectedLength; documentLength = $documentLength; errorType = $selectionError; errorMessage = $errorMessage }',
+      `  [IO.File]::WriteAllText('${escapePowerShell(join(paths.evidence, 'native-diagnostics', 'native-external-text.json'))}', (@{ processId = $fixture.Id; selectionAttempts = $attempts } | ConvertTo-Json -Depth 6 -Compress))`,
+      '  if ($selected) { break }',
+      '}',
       '$fixture.Id'
     ].join('\n')
     const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -887,35 +932,6 @@ export function readWindowsExternalText(): {
   return JSON.parse(output)
 }
 
-export async function inspectImageInExternalBrowser(
-  paths: RunPaths,
-  candidatePath: string
-): Promise<{ width: number; height: number; screenshot: string }> {
-  const filePath = resolveAllowedPath(candidatePath, [paths.evidence])
-  const resource = registerExternalResource(paths, 'windows', { kind: 'browser', title: basename(filePath) })
-  const { chromium } = await import('@playwright/test')
-  const browser = await chromium.launchPersistentContext(join(paths.private, 'external-image-viewer'), {
-    channel: 'msedge',
-    headless: false
-  })
-  try {
-    const page = await browser.newPage()
-    await page.goto(pathToFileURL(filePath).href)
-    const image = page.locator('img')
-    await image.waitFor({ state: 'visible' })
-    const dimensions = await image.evaluate((element) => ({
-      width: (element as HTMLImageElement).naturalWidth,
-      height: (element as HTMLImageElement).naturalHeight
-    }))
-    const screenshot = join(paths.evidence, 'external-image-viewer.png')
-    await page.screenshot({ path: screenshot })
-    observeExternalResource(paths, resource)
-    return { ...dimensions, screenshot }
-  } finally {
-    await browser.close()
-  }
-}
-
 export function readWindowsPrintDialog(paths: RunPaths): string[] {
   const record = readAppRecord(paths)
   if (record.platform !== 'windows') throw new Error('Native Windows print inspection requires Windows')
@@ -986,148 +1002,139 @@ function chooseNativeSelection(
   const electronPid = record.electronPid
   assertOwnedProcess(record, electronPid, 'electron')
   if (platform === 'macos') {
-    const legacyScript = [
-      'on run argv',
-      'tell application "System Events"',
-      'tell (first application process whose unix id is (item 2 of argv as integer))',
-      'set frontmost to true',
-      'repeat 100 times',
-      'if exists button "Open" of splitter group 1 of window 1 then exit repeat',
-      'delay 0.1',
-      'end repeat',
-      'if not (exists button "Open" of splitter group 1 of window 1) then error "Native file dialog was not found"',
-      'keystroke "g" using {command down, shift down}',
-      'repeat 100 times',
-      'if exists text field 1 of sheet 1 of window 1 then exit repeat',
-      'delay 0.1',
-      'end repeat',
-      'if not (exists text field 1 of sheet 1 of window 1) then error "Go to Folder input was not found"',
-      'set value of text field 1 of sheet 1 of window 1 to item 1 of argv',
-      'key code 36',
-      'repeat 100 times',
-      'if not (exists sheet 1 of window 1) then exit repeat',
-      'delay 0.1',
-      'if exists text field 1 of sheet 1 of window 1 then key code 36',
-      'end repeat',
-      'if exists sheet 1 of window 1 then error "Go to Folder did not finish"',
-      ...(selectAll ? ['key code 124', 'keystroke "a" using command down'] : []),
-      'repeat 100 times',
-      'if enabled of button "Open" of splitter group 1 of window 1 then exit repeat',
-      'delay 0.1',
-      'end repeat',
-      'if not (enabled of button "Open" of splitter group 1 of window 1) then error "Selected path cannot be opened"',
-      'click button "Open" of splitter group 1 of window 1',
-      'end tell',
-      'end tell',
-      'end run'
-    ].join('\n')
     macProductMajor ??= Number.parseInt(
       execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8', timeout: 5_000 }).trim(),
       10
     )
     if (!Number.isInteger(macProductMajor)) throw new Error('Could not determine macOS product version')
-    // macOS 27 measurements show an app-owned panel whose localized accept button must be identified positionally.
-    const script =
-      macProductMajor >= 27
-        ? [
-            'on run argv',
-            'set startedAt to current date',
-            'set deadline to startedAt + 35',
-            'set stage to "panel"',
-            'set observed to "process or panel unavailable"',
+    const script = [
+      'on focusedOpenPanel(ownedProcess)',
+      'tell application "System Events"',
+      'set focusedWindow to value of attribute "AXFocusedWindow" of ownedProcess',
+      'if focusedWindow is not missing value then',
+      'if exists attribute "AXIdentifier" of focusedWindow then',
+      'if value of attribute "AXIdentifier" of focusedWindow is "open-panel" and not (exists sheet 1 of focusedWindow) then return focusedWindow',
+      'end if',
+      'end if',
+      'return missing value',
+      'end tell',
+      'end focusedOpenPanel',
+      // Search panel chrome by identifier because navigation can change the accessibility hierarchy.
+      'on openButtonEnabled(panelElement, depth)',
+      'if panelElement is missing value then return false',
+      'tell application "System Events"',
+      'repeat with candidateButton in buttons of panelElement',
+      'if exists attribute "AXIdentifier" of candidateButton then',
+      'if value of attribute "AXIdentifier" of candidateButton is "OKButton" then return enabled of candidateButton',
+      'end if',
+      'end repeat',
+      'if depth > 0 then',
+      'repeat with childGroup in ((groups of panelElement) & (splitter groups of panelElement))',
+      'if my openButtonEnabled(contents of childGroup, depth - 1) then return true',
+      'end repeat',
+      'end if',
+      'return false',
+      'end tell',
+      'end openButtonEnabled',
+      'on run argv',
+      'set startedAt to current date',
+      'set deadline to startedAt + 35',
+      'set stage to "panel"',
+      'set observed to "process or panel unavailable"',
+      'try',
+      'tell application "System Events"',
+      'set ownedProcess to first application process whose unix id is (item 2 of argv as integer)',
+      'tell ownedProcess',
+      'set frontmost to true',
+      ...[
+        {
+          stage: 'panel',
+          cap: 10,
+          action: [],
+          condition: 'my focusedOpenPanel(ownedProcess) is not missing value',
+          extra: 'set previousWindowCount to count of windows\nif previousWindowCount > 0 then set reached to true',
+          detail: 'owned Open panel is not focused'
+        },
+        {
+          stage: 'go-to-folder',
+          cap: 5,
+          action: ['keystroke "g" using {command down, shift down}'],
+          condition: 'exists text field 1 of sheet 1 of window 1',
+          detail: 'path text field missing'
+        },
+        {
+          stage: 'path-entry',
+          cap: 5,
+          action: [
+            'set fallbackAt to (current date) + 2',
+            'set typedFallback to false',
             'try',
-            'tell application "System Events"',
-            'tell (first application process whose unix id is (item 2 of argv as integer))',
-            'set frontmost to true',
-            ...[
-              {
-                stage: 'panel',
-                cap: 10,
-                action: [],
-                condition: '(exists splitter group 1 of window 1)',
-                extra: 'if (count of buttons of splitter group 1 of window 1) ≥ 2 then set reached to true',
-                detail: 'panel splitter group missing or fewer than two direct buttons'
-              },
-              {
-                stage: 'go-to-folder',
-                cap: 5,
-                action: ['keystroke "g" using {command down, shift down}'],
-                condition: 'exists text field 1 of sheet 1 of window 1',
-                detail: 'path text field missing'
-              },
-              {
-                stage: 'path-entry',
-                cap: 5,
-                action: [
-                  'set fallbackAt to (current date) + 2',
-                  'set typedFallback to false',
-                  'try',
-                  'set value of text field 1 of sheet 1 of window 1 to (item 1 of argv)',
-                  'end try'
-                ],
-                condition: '(value of text field 1 of sheet 1 of window 1 as text) equals (item 1 of argv)',
-                poll: [
-                  'if not typedFallback and (current date) ≥ fallbackAt then',
-                  'keystroke "a" using command down',
-                  'keystroke (item 1 of argv)',
-                  'set typedFallback to true',
-                  'end if'
-                ],
-                detail: 'path readback did not equal requested path'
-              },
-              {
-                stage: 'commit',
-                cap: 5,
-                action: ['key code 36'],
-                condition: 'not (exists sheet 1 of window 1)',
-                detail: 'Go to Folder sheet still present'
-              },
-              {
-                stage: 'accept-disabled',
-                cap: 5,
-                action: selectAll ? ['keystroke "a" using command down'] : [],
-                condition: 'enabled of last button of splitter group 1 of window 1',
-                detail: 'last direct button is not enabled'
-              },
-              {
-                stage: 'completion',
-                cap: 5,
-                action: [
-                  'set previousWindowCount to count of windows',
-                  'click last button of splitter group 1 of window 1'
-                ],
-                condition: '(count of windows) < previousWindowCount',
-                detail: 'panel window count did not decrease'
-              }
-            ].flatMap(({ stage, cap, action, condition, extra, poll, detail }) => [
-              `set stage to "${stage}"`,
-              `set observed to "${detail}"`,
-              `set stageDeadline to (current date) + ${cap}`,
-              'if (current date) ≥ deadline then error observed',
-              ...action,
-              'set reached to false',
-              'repeat',
-              'if (current date) ≥ deadline or (current date) ≥ stageDeadline then error observed',
-              'try',
-              `if ${condition} then`,
-              extra ?? 'set reached to true',
-              'end if',
-              'on error observationError',
-              'set observed to observationError',
-              'end try',
-              'if reached then exit repeat',
-              ...(poll ?? []),
-              'delay 0.1',
-              'end repeat'
-            ]),
-            'end tell',
-            'end tell',
-            'on error failureDetail',
-            'error "macOS 27 native file panel did not reach stage " & stage & " for pid " & (item 2 of argv) & " after " & ((current date) - startedAt) & "s: " & failureDetail',
-            'end try',
-            'end run'
-          ].join('\n')
-        : legacyScript
+            'set value of text field 1 of sheet 1 of window 1 to (item 1 of argv)',
+            'end try'
+          ],
+          condition: '(value of text field 1 of sheet 1 of window 1 as text) equals (item 1 of argv)',
+          poll: [
+            'if not typedFallback and (current date) ≥ fallbackAt then',
+            'keystroke "a" using command down',
+            'keystroke (item 1 of argv)',
+            'set typedFallback to true',
+            'end if'
+          ],
+          detail: 'path readback did not equal requested path'
+        },
+        {
+          stage: 'commit',
+          cap: 5,
+          action: ['key code 36'],
+          condition: 'not (exists sheet 1 of window 1)',
+          detail: 'Go to Folder sheet still present'
+        },
+        {
+          stage: 'accept-disabled',
+          cap: 5,
+          // In column view, Right moves focus from the directory to its contents.
+          action: selectAll ? ['key code 124', 'keystroke "a" using command down'] : [],
+          condition: 'my openButtonEnabled(my focusedOpenPanel(ownedProcess), 3)',
+          detail: 'accept button is not enabled'
+        },
+        {
+          stage: 'completion',
+          cap: 5,
+          action: [
+            'if not frontmost or my focusedOpenPanel(ownedProcess) is missing value then error "Owned native file panel is not frontmost"',
+            'key code 36'
+          ],
+          condition: '(count of windows) < previousWindowCount',
+          detail: 'panel window count did not decrease'
+        }
+      ].flatMap(({ stage, cap, action, condition, extra, poll, detail }) => [
+        `set stage to "${stage}"`,
+        `set observed to "${detail}"`,
+        `set stageDeadline to (current date) + ${cap}`,
+        'if (current date) ≥ deadline then error observed',
+        ...action,
+        'set reached to false',
+        'repeat',
+        'if (current date) ≥ deadline or (current date) ≥ stageDeadline then error observed',
+        'try',
+        `if ${condition} then`,
+        extra ?? 'set reached to true',
+        'end if',
+        'on error observationError',
+        'set observed to observationError',
+        'end try',
+        'if reached then exit repeat',
+        ...(poll ?? []),
+        'delay 0.1',
+        'end repeat'
+      ]),
+      'end tell',
+      'end tell',
+      'on error failureDetail',
+      `error "macOS ${macProductMajor} native file panel did not reach stage " & stage & " for pid " & (item 2 of argv) & " after " & ((current date) - startedAt) & "s: " & failureDetail`,
+      'end try',
+      'end run'
+    ].join('\n')
     try {
       execFileSync('osascript', ['-e', script, '--', selectAll ? `${filePath}/` : filePath, String(electronPid)], {
         stdio: ['ignore', 'ignore', 'pipe'],

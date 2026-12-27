@@ -38,7 +38,7 @@ Rules:
 
 - The `references/` top level is a **closed set** of domain directories — no loose files (gate-enforced, mirroring the closed-set rule the code tree already has in naming-conventions §4.8).
 - Every domain directory has a `README.md` that owns the domain: full detail about its own subject, children summarized with links. One fact, one home.
-- Files inside a domain directory do not repeat the domain prefix (`window-manager-usage.md` → `usage.md`); existing prefixed files are renamed during their domain's Phase 0b move, when inbound links are being rewritten anyway. **Superseded for Phase 0b:** the [implemented audit outcomes](./2026-08-19-phase-0b-doc-audit-outcomes.md) preserve existing basenames unless a move or ambiguity requires a rename.
+- Files inside a domain directory do not repeat the domain prefix (`window-manager-usage.md` → `usage.md`); existing prefixed files are renamed during their domain's Phase 0b move, when inbound links are being rewritten anyway. **Superseded for Phase 0b:** the [implemented audit outcomes](../../archived/process/2026-08-19-phase-0b-doc-audit-outcomes.md) preserve existing basenames unless a move or ambiguity requires a rename.
 - Division of labor with code-adjacent READMEs (`src/main/core/paths/README.md`, `tests/__mocks__/README.md`, …): cross-cutting or multi-module material lives in `docs/`; module-private facts live next to the module.
 - `docs/dev/README.md` becomes a generated thin index; the hand-maintained table is retired.
 
@@ -57,7 +57,7 @@ Disposition of current files (decided here; executed in Phase 0b):
 | `guides/{logging,i18n}.md` | Move → their subject domains under `references/`. |
 | `guides/diagnostics.md` | Placement (contrib vs reference) decided during its Phase 0b audit. |
 | `docs/dev/sponsor.md` | **Stays at the `docs/` root** — a user-facing page linked from the root README, not a developer doc; outside the reference tree, the gates, and bilingual pairing. |
-| `references/chat/{adapters,conventions}.md` | **Keep in place** — explicitly marked target-architecture design docs; their home is re-decided when the adapters code lands. Out of Phase 0b scope. **Superseded by the [implemented audit outcomes](./2026-08-19-phase-0b-doc-audit-outcomes.md).** |
+| `references/chat/{adapters,conventions}.md` | **Keep in place** — explicitly marked target-architecture design docs; their home is re-decided when the adapters code lands. Out of Phase 0b scope. **Superseded by the [implemented audit outcomes](../../archived/process/2026-08-19-phase-0b-doc-audit-outcomes.md).** |
 | `references/file/architecture.md` + `file-manager-architecture.md` | **Keep both** — deliberately layered with mutual SoT-scope declarations, not rot. |
 
 ### P2 — Frontmatter
@@ -94,12 +94,12 @@ A follow-up consumer of `sources`: intersecting a PR's diff paths with all `sour
 
 Decision records live in `.agents/notes/{lifecycle}/{class}/yyyy-mm-dd-topic.md`:
 
-- **Lifecycle**: `proposed/` (an approved target whose implementation is incomplete) → `implemented/` (shipped, kept current with reality) or `rejected/` (explicitly declined by a human; kept while its rationale prevents a tempting mistake). The dsh `archived/` tier is deferred until volume warrants it.
+- **Lifecycle**: `proposed/` (a target whose implementation or verification is incomplete) → `implemented/` (shipped, kept current with reality) or `rejected/` (explicitly declined by a human; kept while its rationale prevents a tempting mistake). The dsh `archived/` tier is deferred until volume warrants it.
 - **Class**: `feature`, `bug-fix`, `simplification`, `architecture`, `process`, `testing`. There is deliberately no `refactor` class — `simplification` covers it, discriminated by "does observable behavior change?".
 - **Format**: header block, `Problem`, lifecycle-specific decision sections, mandatory `Alternatives considered`, and actual `Verification` for implemented notes. Proposed acceptance criteria use contiguous `AC` IDs and observable results rather than implementation tasks.
 - A decision is never edited into a different decision: supersede with a new note and cross-link.
 - **Threshold**: every human-authored PR declares an Agent Note or explicit `N/A`; automation-authored PRs (repository workflows and Dependabot) are exempt from this metadata requirement, not from normal validation. A note is required only for a decision a maintainer may reasonably revisit. A simple bug fix that restores an existing contract uses `N/A`; a repair with durable failure, compatibility, concurrency, ownership, or alternative-selection rationale writes an implemented `bug-fix` note in the same PR.
-- **Spec-first stack**: substantial feature, architecture, process, and simplification work begins with a bottom Spec PR. Its current head needs explicit human Approval before implementation branches stack above it; a material Spec edit requires re-approval. Agents inspect stack topology and actual downstack evidence; intermediate layers keep the note proposed, while only the final layer with cumulative coverage of every AC rewrites it as implemented.
+- **Spec-first stack**: substantial feature, architecture, process, and simplification work begins with a bottom Spec PR. Implementation branches may stack above it using `gh-stack` without waiting for Approval or merge; a material Spec edit requires stack synchronization and affected verification. Spec and implementation remain reviewable together, and existing merge requirements still apply. Agents inspect stack topology and actual downstack evidence; intermediate layers keep the note proposed, while only the final layer with cumulative coverage of every AC rewrites it as implemented.
 - **Rejection**: discussion and `CHANGES_REQUESTED` do not trigger rejection. Only an explicit human decision may move a Spec to `rejected/`; a low-value abandoned exploration is closed without merging repository noise.
 
 The full rules live in `.agents/notes/README.md`; subtree `AGENTS.md` files load lifecycle instructions automatically, while `verify-agent-note-format` gates the machine-checkable skeleton and `agent-notes:check-transition` validates triplet moves and complete AC mapping against an explicit Spec ref.
@@ -152,7 +152,7 @@ Quality precedes translation throughout: a doc is audited current before it is p
 
 ## Verification
 
-- AC1 — [Phase 0b audit outcomes](./2026-08-19-phase-0b-doc-audit-outcomes.md) plus `pnpm docs:check`: preserves the domain audit record and rejects structural or link regressions.
+- AC1 — [Phase 0b audit outcomes](../../archived/process/2026-08-19-phase-0b-doc-audit-outcomes.md) plus `pnpm docs:check`: preserves the domain audit record and rejects structural or link regressions.
 - AC2 — `pnpm exec vitest run --project scripts scripts/docsGovernance/__tests__/verify-doc-frontmatter.test.ts scripts/docsGovernance/__tests__/gen-doc-index.test.ts scripts/docsGovernance/__tests__/find-affected-docs.test.ts` plus `pnpm docs:check`: catches missing source ownership and stale generated indexes.
 - AC3 — `pnpm exec vitest run --project scripts scripts/docsGovernance/__tests__/verify-agent-note-format.test.ts scripts/docsGovernance/__tests__/verify-agent-note-transitions.test.ts` plus `pnpm docs:check`: catches invalid lifecycle structure, unsupported AC syntax, code/HTML impostors, illegal moves, and incomplete AC evidence.
 - AC4 — `pnpm exec vitest run --project scripts scripts/docsGovernance/__tests__/translation-pairing.test.ts` plus `pnpm docs:check`: catches incomplete triplets, mismatched paired structure, stale hashes, and index/worktree inconsistencies used by the staged hook.

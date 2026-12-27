@@ -84,6 +84,18 @@ describe('skillAdapter mutations', () => {
     expect(invalidateMock).toHaveBeenCalledWith('/skills')
   })
 
+  it('uninstalls skills including standalone wrappers through skill.uninstall', async () => {
+    const { result } = renderHook(() => useSkillMutationsById('skill-1'))
+
+    await act(async () => {
+      await result.current.uninstallSkill()
+    })
+
+    expect(skillMocks.request).toHaveBeenCalledWith('skill.uninstall', { skillId: 'skill-1' })
+    expect(skillMocks.request).not.toHaveBeenCalledWith('plugin.uninstall', expect.anything())
+    expect(invalidateMock).toHaveBeenCalledWith('/skills')
+  })
+
   it('resolves uninstall when DataApi cache invalidation fails after IPC success', async () => {
     invalidateMock.mockRejectedValueOnce(new Error('refresh failed'))
     const { result } = renderHook(() => useSkillMutationsById('skill-1'))

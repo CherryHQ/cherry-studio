@@ -3,13 +3,17 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
 import type * as Lark from '@larksuiteoapi/node-sdk'
 
+export type CreateFeishuHttpInstanceOptions = {
+  signal?: AbortSignal
+}
+
 /**
  * A lightweight HttpInstance adapter for the Lark SDK using Node.js native fetch.
  * We use fetch instead of Electron's net.fetch because Lark SDK
  * sometimes sends GET requests with a body and non-ASCII header values,
  * both of which Electron's net.fetch rejects.
  */
-export function createFeishuHttpInstance(): Lark.HttpInstance {
+export function createFeishuHttpInstance(options?: CreateFeishuHttpInstanceOptions): Lark.HttpInstance {
   async function doRequest(method: string, url: string, data?: unknown, opts?: Record<string, any>): Promise<any> {
     const headers: Record<string, string> = { ...opts?.headers }
     let body: string | FormData | undefined
@@ -56,6 +60,11 @@ export function createFeishuHttpInstance(): Lark.HttpInstance {
     }
 
     const upperMethod = method.toUpperCase()
+    const requestSignal = opts?.signal as AbortSignal | undefined
+    const signal =
+      options?.signal && requestSignal
+        ? AbortSignal.any([options.signal, requestSignal])
+        : (options?.signal ?? requestSignal)
 
     // Use Node.js native fetch instead of Electron's net.fetch here because:
     // 1. net.fetch rejects GET requests with a body (Lark SDK sends payload on GET)
@@ -63,7 +72,8 @@ export function createFeishuHttpInstance(): Lark.HttpInstance {
     const res = await fetch(fetchUrl.toString(), {
       method: upperMethod,
       headers,
-      ...(upperMethod !== 'GET' && upperMethod !== 'HEAD' && body ? { body } : {})
+      ...(upperMethod !== 'GET' && upperMethod !== 'HEAD' && body ? { body } : {}),
+      ...(signal ? { signal } : {})
     })
 
     const isStream = opts?.responseType === 'stream'

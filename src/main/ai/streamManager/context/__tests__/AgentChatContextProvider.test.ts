@@ -6,9 +6,12 @@ import type { StreamListener } from '../../types'
 import type { MainDispatchRequest } from '../dispatch'
 
 const mocks = vi.hoisted(() => ({
+  broadcast: vi.fn(),
   getSession: vi.fn(),
   ensureTraceIdTx: vi.fn(),
   getAgent: vi.fn(),
+  getProvider: vi.fn(() => ({ isEnabled: true })),
+  getModel: vi.fn(() => ({ isEnabled: true })),
   captureHead: vi.fn(),
   branchTip: vi.fn(),
   saveMessage: vi.fn(),
@@ -21,12 +24,21 @@ const mocks = vi.hoisted(() => ({
   runtimeEnqueueUserMessage: vi.fn(),
   runtimeIsSessionBusy: vi.fn(),
   runtimeAssertWritable: vi.fn(),
-  runtimeValidateSession: vi.fn()
+  runtimeAssertSessionEditable: vi.fn(),
+  runtimeEditSession: vi.fn(),
+  runtimeValidateSession: vi.fn(),
+  stampMessageContextTx: vi.fn(),
+  reserveDurableBranchTx: vi.fn(),
+  getModelNames: vi.fn(() => new Map<string, string>())
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: mocks.getSession, ensureTraceIdTx: mocks.ensureTraceIdTx }
 }))
+
+vi.mock('@data/services/agentSessionMessageTree', () => ({ getAgentSessionHead: () => mocks.captureHead() }))
+vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: vi.fn() }))
+vi.mock('@main/ai/runtime/piDurable/durableContext', () => ({ reserveDurableBranchTx: mocks.reserveDurableBranchTx }))
 
 vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: mocks.getAgent }
@@ -46,7 +58,8 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     branchTip: mocks.branchTip,
     saveMessage: mocks.saveMessage,
     saveMessagesTx: mocks.saveMessagesTx,
-    hasSessionMessages: mocks.hasSessionMessages
+    hasSessionMessages: mocks.hasSessionMessages,
+    stampMessageContextTx: mocks.stampMessageContextTx
   }
 }))
 
@@ -57,8 +70,13 @@ vi.mock('@main/services/TopicNamingService', () => ({
   }
 }))
 
+vi.mock('@data/services/ModelService', () => ({
+  modelService: { getNamesByUniqueIdsTx: () => mocks.getModelNames(), getByKey: mocks.getModel }
+}))
+vi.mock('@data/services/ProviderService', () => ({ providerService: { getByProviderId: mocks.getProvider } }))
+
 vi.mock('@application', () => ({
-  application: { get: mocks.applicationGet }
+  application: { get: mocks.applicationGet, isReady: () => true }
 }))
 
 const { AgentChatContextProvider } = await import('../AgentChatContextProvider')
@@ -140,16 +158,24 @@ describe('AgentChatContextProvider', () => {
     mocks.captureHead.mockReturnValue('branch-head')
     mocks.branchTip.mockImplementation((_sessionId, messageId) => messageId)
     mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'WindowManager') return { broadcast: mocks.broadcast }
       if (name === 'AgentSessionRuntimeService') {
         return {
           prepareBranch: async () => {},
+          isSlashCommandPending: () => false,
           beginTurn: mocks.runtimeBeginTurn,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
+          getSessionBusyState: (sessionId: string) =>
+            mocks.runtimeIsSessionBusy(sessionId)
+              ? { busy: true, reason: 'foreground_busy' as const }
+              : { busy: false as const },
           isSessionBusy: mocks.runtimeIsSessionBusy,
-          assertSessionWritable: mocks.runtimeAssertWritable
+          assertSessionWritable: mocks.runtimeAssertWritable,
+          assertSessionEditable: mocks.runtimeAssertSessionEditable,
+          editSession: mocks.runtimeEditSession
         }
       }
-      if (name === 'DbService') return { withWriteTx: (fn: (tx: object) => unknown) => fn({}) }
+      if (name === 'DbService') return { getDb: () => ({}), withWriteTx: (fn) => fn({}) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     mocks.runtimeBeginTurn.mockReturnValue({
@@ -158,6 +184,10 @@ describe('AgentChatContextProvider', () => {
     })
     mocks.runtimeValidateSession.mockResolvedValue(undefined)
     mocks.runtimeIsSessionBusy.mockReturnValue(false)
+    mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) => fn({}, 'native-session'))
+    // clearAllMocks preserves return values: re-seed the name map so override
+    // tests can't leak state into later cases.
+    mocks.getModelNames.mockReturnValue(new Map())
   })
 
   it('keeps the captured branch when the user changes selection during validation', async () => {
@@ -195,6 +225,24 @@ describe('AgentChatContextProvider', () => {
     }
   )
 
+  it('snapshots the agent avatar identity instead of its URL', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      name: 'My Agent',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      modelName: 'Claude Sonnet',
+      configuration: { avatar: '🌟' },
+      avatarFileId: 'file-1',
+      avatarSrc: 'file:///avatar.webp'
+    })
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq())
+    const snapshot = prepared.reservedMessages?.find((message) => message.role === 'assistant')?.metadata
+      ?.messageSnapshot
+    expect(snapshot).toMatchObject({ emoji: '🌟', avatarFileId: 'file-1' })
+    expect(JSON.stringify(snapshot)).not.toContain('file:///avatar.webp')
+  })
+
   it('prepares fresh agent-session dispatch through the long-lived runtime service', async () => {
     const subscriber = makeSubscriber()
     mocks.runtimeIsSessionBusy.mockReturnValue(false)
@@ -202,8 +250,15 @@ describe('AgentChatContextProvider', () => {
     const prepared = await provider.prepareDispatch(subscriber, openReq())
 
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'session-1', workspace: { path: '/tmp' } })
+      expect.objectContaining({ id: 'session-1', workspace: { path: '/tmp' } }),
+      { useAgentDefaultModel: false }
     )
+    expect(mocks.broadcast.mock.calls.flatMap(([, effects]) => effects)).toContainEqual({
+      endpoint: '/agent-sessions/:sessionId/messages',
+      kind: 'membership',
+      routeParams: { sessionId: 'session-1' },
+      entityIds: prepared.reservedMessages!.map(({ id }) => id)
+    })
     expect(mocks.saveMessagesTx).toHaveBeenCalledOnce()
     expect(mocks.saveMessage).not.toHaveBeenCalled()
     expect(provider.isPersistentConversation).toBe(true)
@@ -335,6 +390,22 @@ describe('AgentChatContextProvider', () => {
     expect(mocks.runtimeEnqueueUserMessage).not.toHaveBeenCalled()
   })
 
+  it('limits task authority to headless dispatches, including busy follow-ups', async () => {
+    const authority = { autoApproveHeadlessTools: true, trustedNotifyChannels: [] }
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), openReq(), authority)
+    expect(mocks.runtimeBeginTurn.mock.calls[0][0]).not.toHaveProperty('autoApproveHeadlessTools')
+    const req = openReq({ headless: true })
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), req, authority)
+    expect(mocks.runtimeBeginTurn).toHaveBeenLastCalledWith(expect.objectContaining({ autoApproveHeadlessTools: true }))
+    mocks.runtimeIsSessionBusy.mockReturnValue(true)
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), req, authority)
+    expect(mocks.runtimeEnqueueUserMessage).toHaveBeenCalledWith(
+      'session-1',
+      expect.anything(),
+      expect.objectContaining({ autoApproveHeadlessTools: true })
+    )
+  })
+
   it('forwards headless to the runtime when busy dispatch enqueues a follow-up', async () => {
     const subscriber = makeSubscriber()
     mocks.runtimeIsSessionBusy.mockReturnValue(true)
@@ -355,6 +426,19 @@ describe('AgentChatContextProvider', () => {
         reasoningEffort: 'default',
         serviceTier: 'standard'
       }
+    )
+  })
+
+  // Without it, a busy Enter in a Pi Durable session would steer the running turn.
+  it('forwards the follow-up intent when busy dispatch enqueues a message', async () => {
+    mocks.runtimeIsSessionBusy.mockReturnValue(true)
+
+    await provider.prepareDispatch(makeSubscriber(), openReq({ followUp: true }))
+
+    expect(mocks.runtimeEnqueueUserMessage).toHaveBeenCalledWith(
+      'session-1',
+      expect.anything(),
+      expect.objectContaining({ followUp: true })
     )
   })
 
@@ -414,31 +498,210 @@ describe('AgentChatContextProvider', () => {
     )
   })
 
-  it('triggers first-user-message session rename after submit-message persists the user row', async () => {
-    const subscriber = makeSubscriber()
-    mocks.runtimeIsSessionBusy.mockReturnValue(false)
-
-    await provider.prepareDispatch(subscriber, openReq({ userMessageParts: [{ type: 'text', text: 'hello session' }] }))
-
-    expect(mocks.maybeRenameAgentSessionFromFirstUserMessage).toHaveBeenCalledWith('session-1', {
-      parts: [{ type: 'text', text: 'hello session' }]
+  it.each([false, true])('rejects disabled Pi selections before reserving a turn (headless: %s)', async (headless) => {
+    runtimeDriverRegistry.register({
+      type: 'pi-durable',
+      connect: vi.fn(),
+      validateSession: mocks.runtimeValidateSession
     })
-    expect(mocks.hasSessionMessages).toHaveBeenCalledWith('session-1')
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), type: 'pi-durable', model: 'ollama::gemma3:27b' })
+    mocks.getSession.mockReturnValue({ ...mocks.getSession(), model: 'anthropic::claude-opus' })
+    mocks.getProvider.mockReturnValueOnce({ isEnabled: headless })
+    if (headless) mocks.getModel.mockReturnValueOnce({ isEnabled: false })
+
+    await expect(provider.prepareDispatch(makeSubscriber(), openReq({ headless }))).rejects.toMatchObject({
+      reason: headless ? 'AGENT_MODEL_DISABLED' : 'AGENT_PROVIDER_DISABLED'
+    })
+    expect(mocks.getProvider).toHaveBeenCalledWith(headless ? 'ollama' : 'anthropic')
+    if (headless) expect(mocks.getModel).toHaveBeenCalledWith('ollama', 'gemma3:27b')
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
   })
 
-  it('ignores a new Session delivery row when deciding whether to auto-name its first turn', async () => {
-    const deliveryMessage = {
-      id: 'delivery-1',
-      sessionId: 'session-1',
-      role: 'user',
-      data: { parts: [{ type: 'text', text: 'delegated work' }] },
-      delivery: { status: 'accepted' }
+  it('prefers a per-session model override for interactive turns', async () => {
+    mocks.getSession.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'anthropic::claude-opus',
+      workspace: { path: '/tmp' }
+    })
+    mocks.getModelNames.mockReturnValue(new Map([['anthropic::claude-opus', 'Claude Opus']]))
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq())
+
+    expect(prepared.models[0].modelId).toBe('anthropic::claude-opus')
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'anthropic::claude-opus' }))
+    expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
+      useAgentDefaultModel: false
+    })
+  })
+
+  it('checks the agent default model when editing with a per-session override', async () => {
+    mocks.getSession.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'anthropic::claude-opus',
+      workspace: { path: '/tmp' }
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      name: 'My Agent',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      modelName: 'Claude Sonnet',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    })
+    mocks.getModelNames.mockReturnValue(new Map([['anthropic::claude-opus', 'Claude Opus']]))
+
+    await provider.prepareDispatch(makeSubscriber(), {
+      ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] }),
+      trigger: 'edit-agent-message',
+      editTarget: { messageId: 'msg-1', version: 'v1' }
+    } as MainDispatchRequest)
+
+    expect(mocks.saveMessagesTx).toHaveBeenCalledWith({}, expect.anything(), {
+      id: 'agent-1',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      model: 'anthropic::claude-sonnet',
+      type: 'claude-code'
+    })
+  })
+
+  it('strips stale data-handoff parts before persisting an edited or retried message', async () => {
+    await provider.prepareDispatch(makeSubscriber(), {
+      ...openReq({
+        userMessageParts: [
+          {
+            type: 'data-handoff',
+            data: { mode: 'full', fromAgent: { name: 'Agent A' }, toAgent: { id: 'agent-1', name: 'My Agent' } }
+          },
+          { type: 'text', text: 'retried after handoff' }
+        ]
+      }),
+      trigger: 'edit-agent-message',
+      editTarget: { messageId: 'msg-1', version: 'v1' }
+    } as MainDispatchRequest)
+
+    const savedMessages = mocks.saveMessagesTx.mock.calls[0][1].messages
+    expect(savedMessages[0].data.parts).toEqual([{ type: 'text', text: 'retried after handoff' }])
+  })
+
+  it.each([undefined, 'context-1'])(
+    'preserves durable edit reservation and model-default guard (context: %s)',
+    async (nativeContextId) => {
+      runtimeDriverRegistry.register({
+        type: 'pi-durable',
+        connect: vi.fn(),
+        validateSession: mocks.runtimeValidateSession
+      })
+      mocks.getSession.mockReturnValue({
+        id: 'session-1',
+        agentId: 'agent-1',
+        model: 'anthropic::claude-opus',
+        workspace: { path: '/tmp' }
+      })
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-1',
+        name: 'My Agent',
+        type: 'pi-durable',
+        model: 'anthropic::claude-sonnet',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      })
+      mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) =>
+        fn({}, 'native-session', nativeContextId)
+      )
+      if (nativeContextId) mocks.reserveDurableBranchTx.mockReturnValueOnce({ id: 'reserved-durable-ctx' })
+      await provider.prepareDispatch(makeSubscriber(), {
+        ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] }),
+        trigger: 'edit-agent-message',
+        editTarget: { messageId: 'msg-1', version: 'v1' }
+      } as MainDispatchRequest)
+      expect(mocks.saveMessagesTx).toHaveBeenCalledWith(
+        {},
+        expect.anything(),
+        expect.objectContaining({ model: 'anthropic::claude-sonnet', type: 'pi-durable' })
+      )
+      expect(mocks.reserveDurableBranchTx).toHaveBeenCalledWith(
+        {},
+        'session-1',
+        expect.any(String),
+        'native-session',
+        nativeContextId
+      )
+      if (nativeContextId)
+        expect(mocks.stampMessageContextTx).toHaveBeenCalledWith(
+          {},
+          'session-1',
+          [expect.any(String)],
+          'reserved-durable-ctx'
+        )
+      else expect(mocks.stampMessageContextTx).not.toHaveBeenCalled()
     }
+  )
 
-    await provider.prepareDispatch(makeSubscriber(), openReq({ agentDeliveryMessage: deliveryMessage as never }))
+  it.each([
+    ['anthropic::claude-opus', 'anthropic::claude-sonnet', 'anthropic::claude-opus'],
+    ['anthropic::claude-opus', null, 'anthropic::claude-opus'],
+    [null, 'anthropic::claude-sonnet', 'anthropic::claude-sonnet']
+  ])('uses session model %s or Agent default %s for a delivery', async (sessionModel, agentModel, expected) => {
+    mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: sessionModel })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', name: 'My Agent', type: 'claude-code', model: agentModel })
+    const timestamp = '2026-01-01T00:00:00.000Z'
 
-    expect(mocks.hasSessionMessages).toHaveBeenCalledWith('session-1', 'delivery-1')
-    expect(mocks.maybeRenameAgentSessionFromFirstUserMessage).toHaveBeenCalledWith('session-1', deliveryMessage.data)
+    const validated = await provider.validateDispatch(
+      openReq({
+        headless: true,
+        agentDeliveryMessage: {
+          id: 'delivery-1',
+          sessionId: 'session-1',
+          role: 'user',
+          data: { parts: [{ type: 'text', text: 'Delivered task' }] },
+          status: 'success',
+          modelId: null,
+          messageSnapshot: null,
+          stats: null,
+          searchableText: 'Delivered task',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          delivery: {
+            version: 1,
+            sender: { agentId: 'agent-1', sessionId: 'source-session' },
+            receiver: { agentId: 'agent-1', sessionId: 'session-1' },
+            replyPolicy: 'none',
+            sourceMessageId: null,
+            outcome: null,
+            error: null,
+            statusAt: timestamp,
+            status: 'accepted',
+            inReplyTo: null,
+            turnRef: null
+          }
+        }
+      })
+    )
+
+    expect(validated).toMatchObject({ uniqueModelId: expected, headless: true, autoApproveHeadlessTools: true })
+    expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
+      useAgentDefaultModel: false
+    })
+  })
+
+  it('keeps headless scheduled runs on the agent default model', async () => {
+    mocks.getSession.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'anthropic::claude-opus',
+      workspace: { path: '/tmp' }
+    })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ headless: true }))
+
+    expect(prepared.models[0].modelId).toBe('anthropic::claude-sonnet')
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: 'anthropic::claude-sonnet' })
+    )
+    expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
+      useAgentDefaultModel: true
+    })
   })
 
   it('does not auto-name a busy follow-up turn', async () => {
@@ -451,6 +714,24 @@ describe('AgentChatContextProvider', () => {
     expect(mocks.hasSessionMessages).toHaveBeenCalledWith('session-1')
   })
 
+  it.each([false, true])('repairs technical OpenClaw titles only when not manually named: %s', async (manual) => {
+    mocks.hasSessionMessages.mockReturnValue(true)
+    mocks.getSession.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      name: 'agent:main:acp-bridge:uuid',
+      isNameManuallyEdited: manual
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      localRuntime: { presetId: 'openclaw', providerId: 'provider-openclaw', enabled: true, args: [], env: {} }
+    })
+    const validated = await provider.validateDispatch(openReq())
+    expect(validated.shouldAutoNameInitialTurn).toBe(!manual)
+  })
+
   it('does not auto-name a later idle turn in a session with messages', async () => {
     mocks.hasSessionMessages.mockReturnValue(true)
 
@@ -458,6 +739,24 @@ describe('AgentChatContextProvider', () => {
 
     expect(mocks.maybeRenameAgentSessionFromFirstUserMessage).not.toHaveBeenCalled()
     expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining({ shouldAutoName: false }))
+  })
+
+  it('rejects a local turn with a Cherry knowledge scope before saving messages', async () => {
+    runtimeDriverRegistry.register({ type: 'local', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'local', model: null, configuration: {} })
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        openReq({
+          userMessageParts: [
+            { type: 'text', text: 'search the selected base' },
+            { type: 'data-knowledge-scope', data: { baseIds: ['base-1'] } }
+          ]
+        })
+      )
+    ).rejects.toThrow('knowledge bases are not supported by the agent runtime')
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
   })
 
   it('rejects agent sessions without a registered runtime driver', async () => {

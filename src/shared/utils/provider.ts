@@ -1,4 +1,5 @@
 import {
+  hasServerToolDeclarations,
   isServerToolModelEligible as isRegistryServerToolModelEligible,
   isWebSearchEffortUnsupported,
   matchVendor,
@@ -126,8 +127,17 @@ export function isSystemProvider(provider: Provider): boolean {
   return provider.presetProviderId != null
 }
 
-export function matchesPreset(provider: Pick<Provider, 'id' | 'presetProviderId'>, presetId: string): boolean {
+type ProviderIdentity = { id: string; presetProviderId?: string | null }
+
+export function matchesPreset(provider: ProviderIdentity, presetId: string): boolean {
   return provider.id === presetId || provider.presetProviderId === presetId
+}
+
+// Jev Router supports chat, but these IDs require the Decisions API (#20806).
+const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
+
+export function isSupportedOpenRouterChatModel(provider: ProviderIdentity, modelId: string): boolean {
+  return !matchesPreset(provider, 'openrouter') || !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
 }
 
 /**
@@ -144,7 +154,7 @@ export function canManageProvider(provider: Provider): boolean {
  * supplies one handler per id (a missing handler is a compile error there), and
  * `isProviderSupportAuth` gates whether the button renders.
  */
-export const API_KEY_OAUTH_PROVIDER_IDS = ['302ai', 'silicon', 'aihubmix', 'ppio', 'aionly', 'tokendance'] as const
+export const API_KEY_OAUTH_PROVIDER_IDS = ['302ai', 'aihubmix', 'ppio', 'aionly', 'tokendance'] as const
 
 export function isProviderSupportAuth(provider: Pick<Provider, 'id'>): boolean {
   return (API_KEY_OAUTH_PROVIDER_IDS as readonly string[]).includes(provider.id)
@@ -253,12 +263,14 @@ export function isServerToolModelEligible(
 ): boolean {
   if (isNonChatModel(model)) return false
 
-  return isRegistryServerToolModelEligible(
-    getRawModelId(model),
-    provider.presetProviderId ?? provider.id,
-    tool,
-    endpointType
-  )
+  const rawId = getRawModelId(model)
+  // Prefer the runtime id when it owns generated declarations (e.g. zai
+  // keeps its own GLM list while grouping under its preset zhipu);
+  // otherwise fall back to the preset so user-copied providers without
+  // their own entry still resolve through their preset's list.
+  if (isRegistryServerToolModelEligible(rawId, provider.id, tool, endpointType)) return true
+  if (hasServerToolDeclarations(provider.id, tool)) return false
+  return isRegistryServerToolModelEligible(rawId, provider.presetProviderId ?? provider.id, tool, endpointType)
 }
 
 /**
@@ -492,7 +504,7 @@ export function finalizeWebToolRoutes(
 const NOT_SUPPORT_QWEN3_ENABLE_THINKING_PROVIDERS = ['ollama', 'lmstudio', 'nvidia', 'gpustack'] as const
 
 export function isSupportEnableThinkingProvider(provider: Provider): boolean {
-  return !NOT_SUPPORT_QWEN3_ENABLE_THINKING_PROVIDERS.some((id) => id === provider.id)
+  return !NOT_SUPPORT_QWEN3_ENABLE_THINKING_PROVIDERS.some((id) => matchesPreset(provider, id))
 }
 
 export function hasApiKeys(provider: Provider): boolean {

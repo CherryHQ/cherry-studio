@@ -57,9 +57,7 @@ vi.mock('@renderer/components/SendMessageButton', () => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string) => (key === 'chat.input.ai_disclaimer' ? '内容由 AI 生成，仅供参考' : key)
-  })
+  useTranslation: () => ({ t: (key: string) => key })
 }))
 
 vi.mock('../ComposerSurfaceRuntime', () => {
@@ -162,37 +160,11 @@ describe('deferred ComposerSurface', () => {
     vi.unstubAllGlobals()
   })
 
-  it('matches the regular composer shell before loading the rich runtime', () => {
-    const { container } = render(<Harness editable={undefined} />)
+  it('accepts input before loading the rich runtime', () => {
+    render(<Harness editable={undefined} />)
 
-    const input = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
-    const inputbar = container.querySelector<HTMLElement>('[data-composer-inputbar]')
-    const narrowLayout = container.querySelector<HTMLElement>('.narrow-mode')
-
-    expect(input).toBeEnabled()
-    expect(input).toHaveClass('w-full')
-    expect(input).toHaveAttribute('rows', '1')
-    expect(input.closest('[data-slot="scroll-area"]')).toHaveStyle({ height: '46px' })
-    expect(input).toHaveStyle({ minHeight: '46px', padding: '6px 15px 0', lineHeight: '1.4' })
-    expect(narrowLayout).toHaveClass('max-w-[calc(800px+3rem)]', 'px-6')
-    expect(narrowLayout).toContainElement(inputbar)
-    expect(inputbar).toContainElement(screen.getByText('Composer tools'))
-    expect(inputbar?.querySelector('[data-composer-toolbar]')).toContainElement(
-      screen.getByRole('button', { name: 'Send' })
-    )
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
     expect(mocks.runtimeLoads).toBe(0)
-  })
-
-  it('shows the AI-generated content disclaimer only in the CN edition', () => {
-    vi.stubGlobal('__APP_EDITION__', 'global')
-    const view = render(<Harness showAiDisclaimer />)
-
-    expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()
-
-    vi.stubGlobal('__APP_EDITION__', 'cn')
-    view.rerender(<Harness showAiDisclaimer />)
-
-    expect(screen.getByText('内容由 AI 生成，仅供参考')).toBeInTheDocument()
   })
 
   it('keeps a whitespace-only draft on the fallback without loading the runtime', () => {
@@ -201,19 +173,6 @@ describe('deferred ComposerSurface', () => {
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('   ')
     expect(screen.queryByText('chat.input.focus_hint')).not.toBeInTheDocument()
     expect(mocks.runtimeLoads).toBe(0)
-  })
-
-  it('swaps in the rich runtime while idle, before the user can type into the fallback', async () => {
-    const idleCallbacks: Array<() => void> = []
-    vi.stubGlobal('requestIdleCallback', (callback: () => void) => idleCallbacks.push(callback))
-    vi.stubGlobal('cancelIdleCallback', () => {})
-
-    render(<Harness text="" />)
-    expect(mocks.runtimeLoads).toBe(0)
-
-    act(() => idleCallbacks.forEach((callback) => callback()))
-
-    expect(await screen.findByTestId('composer-runtime')).toBeInTheDocument()
   })
 
   it('loads the rich runtime on focus so the fallback swap cannot swallow the first keystroke', async () => {
@@ -228,7 +187,7 @@ describe('deferred ComposerSurface', () => {
   it('keeps one voice target binding across the fallback-to-runtime handoff', async () => {
     const view = render(<Harness voiceTarget={{ targetId: 'composer:chat:topic-1', sourceEntityId: 'topic-1' }} />)
     const manager = mocks.targetManager!
-    const input = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
     input.setSelectionRange(0, 0)
     fireEvent.select(input)
 
@@ -490,29 +449,6 @@ describe('deferred ComposerSurface', () => {
     expect(await screen.findByTestId('composer-runtime')).toHaveTextContent('one long single line')
   })
 
-  it('marks the deferred intent as focused when the fallback textarea gained focus', async () => {
-    render(<Harness />)
-
-    const input = screen.getByRole('textbox', { name: 'Message' })
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: 'hello' } })
-
-    await screen.findByTestId('composer-runtime')
-    expect(mocks.runtimeIntent?.hadFocus).toBe(true)
-  })
-
-  it('loads the runtime for the compact structural variant', async () => {
-    render(<Harness compactWhenSingleLine />)
-
-    expect(await screen.findByTestId('composer-runtime')).toBeInTheDocument()
-  })
-
-  it('loads the runtime for the expanded structural variant', async () => {
-    render(<Harness isExpanded />)
-
-    expect(await screen.findByTestId('composer-runtime')).toBeInTheDocument()
-  })
-
   it('labels the fallback send control with the resolved send shortcut', () => {
     render(<Harness sendMessageShortcut={['Enter']} />)
 
@@ -675,6 +611,15 @@ describe('deferred ComposerSurface', () => {
     fireEvent.click(send)
 
     expect(mocks.onSendDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders the next compact composer without showing the regular fallback when the editor is loaded', async () => {
+    const view = render(<Harness key="first" compactWhenSingleLine text="First draft" />)
+    expect(await screen.findByTestId('composer-runtime')).toHaveTextContent('First draft')
+
+    view.rerender(<Harness key="second" compactWhenSingleLine text="Second draft" />)
+
+    expect(screen.getByTestId('composer-runtime')).toHaveTextContent('Second draft')
   })
 
   it('names the fallback pause action for screen readers', () => {

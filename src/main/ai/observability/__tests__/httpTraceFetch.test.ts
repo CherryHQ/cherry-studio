@@ -1,9 +1,26 @@
+import { setImmediate } from 'node:timers/promises'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { gzipSync } from 'node:zlib'
+
 import type { Span, Tracer } from '@opentelemetry/api'
 import { SpanStatusCode } from '@opentelemetry/api'
 import { describe, expect, it, vi } from 'vitest'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../../utils/customFetch'
+import { withSseKeepaliveFilter } from '../../utils/sseKeepaliveFilter'
 import { createHttpTraceFetch } from '../httpTraceFetch'
+
+setFlagsFromString('--expose_gc')
+const collectGarbage = runInNewContext('gc') as () => void
+
+async function retainedHeap(): Promise<number> {
+  await setImmediate()
+  collectGarbage()
+  await setImmediate()
+  collectGarbage()
+  return process.memoryUsage().heapUsed
+}
 
 /** A fake tracer that records the single span's attributes, status, and end. */
 function fakeTracer() {
@@ -26,6 +43,61 @@ function fakeTracer() {
 }
 
 describe('createHttpTraceFetch', () => {
+  it('releases sent request bodies while diagnostic response streams remain open', async () => {
+    const controllers: ReadableStreamDefaultController<Uint8Array>[] = []
+    const responses: Response[] = []
+    const before = await retainedHeap()
+    try {
+      for (let index = 0; index < 20; index++) {
+        const { tracer } = fakeTracer()
+        const fetch = createHttpTraceFetch(
+          async () =>
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controllers.push(controller)
+                }
+              })
+            ),
+          { tracer, maxBodyBytes: 32 * 1024 }
+        )
+        responses.push(
+          await fetch('https://api.example.com', {
+            method: 'POST',
+            body: JSON.stringify({ index, content: '漢'.repeat(2 * 1024 * 1024) })
+          })
+        )
+      }
+      expect((await retainedHeap()) - before).toBeLessThan(16 * 1024 * 1024)
+    } finally {
+      controllers.forEach((controller) => controller.close())
+      await Promise.all(responses.map((response) => response.text()))
+    }
+  })
+
+  it.each([false, true])('releases backing request strings (already bounded: %s)', async (alreadyBounded) => {
+    const previews: unknown[] = []
+    const before = await retainedHeap()
+    for (let index = 0; index < 20; index++) {
+      const { tracer, attributes } = fakeTracer()
+      const fetch = createHttpTraceFetch(async () => new Response(null, { status: 204 }), {
+        tracer,
+        maxBodyBytes: 32 * 1024
+      })
+      const body = JSON.stringify({ index, content: '漢'.repeat(2 * 1024 * 1024) })
+      await fetch('https://api.example.com', {
+        method: 'POST',
+        body: alreadyBounded ? body.slice(0, 16 * 1024) : body
+      })
+      previews.push(attributes.inputs)
+    }
+
+    const retained = (await retainedHeap()) - before
+    expect(previews).toHaveLength(20)
+    expect(previews.every((preview) => typeof preview === 'string' && preview.length < 33 * 1024)).toBe(true)
+    expect(retained).toBeLessThan(16 * 1024 * 1024)
+  })
+
   it('records url/method/status + redacted headers as dedicated attributes, body-only inputs/outputs', async () => {
     const { tracer, attributes, state } = fakeTracer()
     const innerFetch = vi.fn(
@@ -125,6 +197,17 @@ describe('createHttpTraceFetch', () => {
     await vi.waitFor(() => expect(state.ended).toBe(true))
 
     expect(attributes.inputs).toBe('xxxxxxxxxx…[truncated 90 chars]')
+  })
+
+  it('preserves UTF-16 code units when the capture limit splits a surrogate pair', async () => {
+    const { tracer, attributes } = fakeTracer()
+    const fetch = createHttpTraceFetch(async () => new Response(null, { status: 204 }), {
+      tracer,
+      maxBodyBytes: 10
+    })
+    await fetch('https://api.example.com', { method: 'POST', body: '123456789😀tail' })
+
+    expect(attributes.inputs).toBe('123456789\ud83d…[truncated 5 chars]')
   })
 
   it('truncates a response body larger than maxBodyBytes while keeping the SDK copy whole', async () => {
@@ -299,5 +382,86 @@ describe('createHttpTraceFetch', () => {
     await vi.waitFor(() => expect(state.ended).toBe(true))
 
     expect(state.status?.code).toBe(SpanStatusCode.ERROR)
+  })
+})
+
+describe('SSE trace headers', () => {
+  it.each([
+    [200, 'text/event-stream', 'data: 你好\n\n', false],
+    [200, 'text/event-stream', 'data:: keepalive\n\n', true],
+    [200, 'application/json', '{"value":1}', false],
+    [400, 'text/event-stream', 'data: : keepalive\n\n', false],
+    [500, 'text/event-stream', 'data: : keepalive\n\n', false]
+  ] as const)('captures %i %s %j', async (status, type, body, rewritten) => {
+    const { tracer, attributes, state } = fakeTracer()
+    const length = String(Buffer.byteLength(body))
+    const headers = {
+      'content-type': type,
+      'content-length': length,
+      'content-encoding': 'identity',
+      'x-test-header': 'ok',
+      'set-cookie': 'private'
+    }
+    const fetch = createHttpTraceFetch(
+      withSseKeepaliveFilter(async () => new Response(body, { status, headers })),
+      { tracer }
+    )
+    const response = await fetch('https://provider.test/chat')
+    const expected = rewritten ? ': <omitted keepalive>\n' : body
+    expect(await response.text()).toBe(expected)
+    await vi.waitFor(() => expect(state.ended).toBe(true))
+    expect(attributes.outputs).toBe(expected)
+    const captured = JSON.parse(String(attributes['http.response.headers']))
+    expect(captured).toMatchObject({ 'x-test-header': 'ok', 'set-cookie': '<redacted>' })
+    expect(captured['content-length']).toBe(rewritten ? undefined : length)
+    expect(captured['content-encoding']).toBe(rewritten ? undefined : 'identity')
+  })
+
+  it.each([
+    ['truncated UTF-8', [0xf0, 0x9f, 0x92], true],
+    ['literal replacement character', [0xef, 0xbf, 0xbd], false]
+  ] as const)('handles equal-length SSE comments with %s', async (_, bytes, rewritten) => {
+    const { tracer, attributes, state } = fakeTracer()
+    const body = Buffer.concat([Buffer.from(': '), Buffer.from(bytes), Buffer.from('\n\ndata: OK\n\n')])
+    const length = String(gzipSync(body).byteLength)
+    const headers = { 'content-type': 'text/event-stream', 'content-length': length, 'content-encoding': 'gzip' }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of body) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      }
+    })
+    const fetch = createHttpTraceFetch(
+      withSseKeepaliveFilter(async () => new Response(stream, { headers })),
+      { tracer }
+    )
+    const response = await fetch('https://provider.test/chat')
+    expect(await response.text()).toBe(': \uFFFD\n\ndata: OK\n\n')
+    await vi.waitFor(() => expect(state.ended).toBe(true))
+    expect(attributes.outputs).toBe(': \uFFFD\n\ndata: OK\n\n')
+    const captured = JSON.parse(String(attributes['http.response.headers']))
+    expect(captured['content-encoding']).toBe(rewritten ? undefined : 'gzip')
+    expect(captured['content-length']).toBe(rewritten ? undefined : length)
+  })
+
+  it('omits length when capture stops before a trailing heartbeat', async () => {
+    const { tracer, attributes, state } = fakeTracer()
+    const stream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = stream.writable.getWriter()
+    const first = 'data: OK\n\n'
+    const last = 'data: : keepalive\n\n'
+    const headers = { 'content-type': 'text/event-stream', 'content-length': String((first + last).length) }
+    const fetch = createHttpTraceFetch(
+      withSseKeepaliveFilter(async () => new Response(stream.readable, { headers })),
+      { tracer, maxBodyBytes: 4 }
+    )
+    const response = await fetch('https://provider.test/chat')
+    await writer.write(new TextEncoder().encode(first))
+    await vi.waitFor(() => expect(state.ended).toBe(true))
+    expect(JSON.parse(String(attributes['http.response.headers']))).not.toHaveProperty('content-length')
+    const text = response.text()
+    await writer.write(new TextEncoder().encode(last))
+    await writer.close()
+    expect(await text).toBe(first + ': <omitted keepalive>\n')
   })
 })

@@ -57,6 +57,18 @@ export const PoeModelsResponseSchema = z
     return { ...response, data, skippedModelCount: response.data.length - data.length }
   })
 
+// === OpenAI Codex (/models?client_version=) ===
+export const CodexModelsResponseSchema = z.object({
+  models: z.array(
+    z.looseObject({
+      slug: z.string(),
+      display_name: z.string().nullish(),
+      visibility: z.string().nullish(),
+      context_window: z.number().nullish()
+    })
+  )
+})
+
 // === GitHub Copilot (/models) ===
 export const CopilotModelsResponseSchema = z.object({
   data: z.array(
@@ -183,6 +195,14 @@ export const LMStudioModelsResponseSchema = z.object({
   models: z.array(
     z.looseObject({
       key: z.string(),
+      loaded_instances: z
+        .array(
+          z.looseObject({
+            id: z.string(),
+            config: z.looseObject({ context_length: z.number().int().positive().nullish() }).nullish()
+          })
+        )
+        .nullish(),
       display_name: z.string().nullish(),
       capabilities: z
         .looseObject({ vision: z.boolean().nullish(), trained_for_tool_use: z.boolean().nullish() })
@@ -236,6 +256,25 @@ export const TokenDanceModelsResponseSchema = z.object({
       description: z.string().optional(),
       context_length: z.number().optional(),
       supported_protocols: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .transform((v) => v ?? undefined)
+    })
+  )
+})
+
+// === Command Code (OpenAI-compatible with advertised endpoint routes) ===
+
+export const CommandCodeModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      created: z.number().optional(),
+      owned_by: z.string().optional(),
+      context_length: z.number().optional(),
+      supported_endpoints: z
         .array(z.string())
         .nullable()
         .optional()

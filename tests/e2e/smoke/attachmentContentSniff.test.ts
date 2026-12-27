@@ -162,7 +162,7 @@ test('normal Chat content-sniffs unknown text attachments and rejects unknown bi
             await page.getByRole('button', { name: /^Upload attachment\b/ }).click()
           }
           if (fixture.text === null) {
-            await expect(page.getByText('1 files are not supported', { exact: true })).toBeVisible()
+            await expect(page.getByText('1 file is not supported', { exact: true })).toBeVisible()
             await expect(composer.getByText(fixture.name, { exact: true })).toHaveCount(0)
             await expect(editor).toHaveText(prompt)
             return
@@ -401,7 +401,15 @@ test('normal Chat pads a thin image before provider dispatch', async ({ electron
     ).data.parts
     const fileEntryId = parts.find((part) => part.type === 'file')?.providerMetadata?.cherry?.fileEntryId
     expect(fileEntryId).toBeTruthy()
-    const managedPath = await page.evaluate((id) => window.api.file.getPhysicalPath({ id }), fileEntryId!)
+    const managedPath = await page.evaluate(async (id) => {
+      const response = (await window.api.ipcApi.request('file.get_physical_path', { id })) as {
+        ok: boolean
+        data?: string
+        error?: unknown
+      }
+      if (!response.ok || !response.data) throw new Error(JSON.stringify(response.error ?? response))
+      return response.data
+    }, fileEntryId!)
     expect(await readFile(managedPath)).toEqual(original)
   } finally {
     try {

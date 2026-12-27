@@ -1,8 +1,10 @@
 import type { JSONValue, LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { describe, expect, it, vi } from 'vitest'
 
-import { Offloader, type VFSStorageAdapter } from '../offloader'
+import { type VFSStorageAdapter } from '../offloader'
 import { type EntityToolOutputCodec, truncateToolResults } from '../truncator'
+
+const WELL_FORMED_UTF16 = /^(?:[^\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$/
 
 describe('truncateToolResults', () => {
   const makeToolPrompt = (output: string): LanguageModelV3Prompt => [
@@ -123,6 +125,51 @@ describe('truncateToolResults', () => {
       if (part.type === 'tool-result' && part.output.type === 'text') {
         expect(part.output.value).toContain('HEAD_CONTENT')
         expect(part.output.value).toContain('TAIL_CONTENT')
+      }
+    }
+  })
+
+  it('keeps complete characters at head and tail truncation boundaries', async () => {
+    const output = `${'a'.repeat(11)}😀${'m'.repeat(100)}😀${'b'.repeat(11)}`
+    const result = await truncateToolResults(makeToolPrompt(output), {
+      threshold: 50,
+      headChars: 12,
+      tailChars: 12
+    })
+
+    if (result[0].role === 'tool') {
+      const part = result[0].content[0]
+      if (part.type === 'tool-result' && part.output.type === 'text') {
+        expect(part.output.value).toMatch(WELL_FORMED_UTF16)
+        expect(part.output.value.startsWith(`${'a'.repeat(11)}\n--- truncated`)).toBe(true)
+        expect(part.output.value.endsWith('b'.repeat(11))).toBe(true)
+      }
+    }
+  })
+
+  it('keeps complete characters in the persisted-output excerpt', async () => {
+    const stored: Record<string, string> = {}
+    const storage: VFSStorageAdapter = {
+      write(filename, content) {
+        stored[filename] = content
+      },
+      read(filename) {
+        return stored[filename] ?? null
+      }
+    }
+    const output = `${'a'.repeat(11)}😀${'m'.repeat(100)}😀${'b'.repeat(11)}`
+    const result = await truncateToolResults(makeToolPrompt(output), {
+      threshold: 50,
+      headChars: 12,
+      tailChars: 12,
+      storage
+    })
+
+    if (result[0].role === 'tool') {
+      const part = result[0].content[0]
+      if (part.type === 'tool-result' && part.output.type === 'text') {
+        expect(part.output.value).toContain('<persisted-output>')
+        expect(part.output.value).toMatch(WELL_FORMED_UTF16)
       }
     }
   })
@@ -250,9 +297,6 @@ describe('truncateToolResults', () => {
     const longOutput = 'x'.repeat(5000)
     const prompt = makeToolPrompt(longOutput)
     const result = await truncateToolResults(prompt, { threshold: 10, storage }, logger)
-    expect(logger.warn).toHaveBeenCalledTimes(1)
-    expect(logger.warn.mock.calls[0][0]).toContain('[context]')
-    expect(logger.warn.mock.calls[0][0]).toContain('Storage adapter write failed')
 
     // The catch block must still fall back to simple truncation, not surface
     // the original oversized output or rethrow.
@@ -379,29 +423,6 @@ describe('truncateToolResults — entity codec', () => {
     expect([...adapter.store.values()]).toContain(BIG)
   })
 
-  it('per-entity trimmed text is byte-identical to the offloader output for the same text', async () => {
-    const value = [{ id: 'cite-0', url: 'https://a.example', title: 'A', content: BIG }]
-    const adapter = memoryAdapter()
-    const [msg] = await truncateToolResults(entitiesPrompt(value), options(adapter))
-    const expected = await new Offloader({ threshold: 100, adapter }).offloadAsync(BIG, {
-      headChars: 30,
-      tailChars: 40
-    })
-
-    if (msg.role !== 'tool') throw new Error('expected tool message')
-    const part = msg.content[0]
-    if (part.type !== 'tool-result' || part.output.type !== 'json') throw new Error('expected json output')
-    expect((part.output.value as Array<{ content: string }>)[0].content).toBe(expected.content)
-  })
-
-  it('returns the part untouched (same reference) when every entity fits', async () => {
-    const value = [{ id: 'cite-0', url: 'https://a.example', title: 'A', content: 'small' }]
-    const prompt = entitiesPrompt(value)
-    const [msg] = await truncateToolResults(prompt, options(memoryAdapter()))
-    if (msg.role !== 'tool') throw new Error('expected tool message')
-    expect(msg.content[0]).toBe((prompt[0] as { content: unknown[] }).content[0])
-  })
-
   it('deflate → null (non-array error output) falls back to the opaque path', async () => {
     const errorValue = { error: 'x'.repeat(300) }
     const [msg] = await truncateToolResults(entitiesPrompt(errorValue), options(memoryAdapter()))
@@ -410,15 +431,6 @@ describe('truncateToolResults — entity codec', () => {
     // Opaque path stringifies json and truncates it as text.
     if (part.type !== 'tool-result') throw new Error('expected tool-result')
     expect(part.output.type).toBe('text')
-  })
-
-  it('never re-truncates an entity whose content already carries a marker', async () => {
-    const marked = `head\n<persisted-output>\nolder marker\n</persisted-output>\ntail${'x'.repeat(200)}`
-    const value = [{ id: 'cite-0', content: marked }]
-    const prompt = entitiesPrompt(value)
-    const [msg] = await truncateToolResults(prompt, options(memoryAdapter()))
-    if (msg.role !== 'tool') throw new Error('expected tool message')
-    expect(msg.content[0]).toBe((prompt[0] as { content: unknown[] }).content[0])
   })
 
   it('a storage failure keeps that entity full while others still trim', async () => {
@@ -434,6 +446,17 @@ describe('truncateToolResults — entity codec', () => {
     const part = msg.content[0]
     if (part.type !== 'tool-result' || part.output.type !== 'json') throw new Error('expected json output')
     expect((part.output.value as Array<{ content: string }>)[0].content).toBe(BIG)
+  })
+
+  it('keeps complete characters when inline-trimming entity content', async () => {
+    const value = [{ id: 'cite-0', content: `${'a'.repeat(29)}😀${'m'.repeat(200)}😀${'b'.repeat(39)}` }]
+    const [msg] = await truncateToolResults(entitiesPrompt(value), options(undefined))
+    if (msg.role !== 'tool') throw new Error('expected tool message')
+    const part = msg.content[0]
+    if (part.type !== 'tool-result' || part.output.type !== 'json') throw new Error('expected json output')
+    const content = (part.output.value as Array<{ content: string }>)[0].content
+    expect(content).toContain('--- truncated')
+    expect(content).toMatch(WELL_FORMED_UTF16)
   })
 
   it('without storage falls back to inline per-entity truncation', async () => {

@@ -14,8 +14,11 @@ import {
   type Model,
   MODEL_CAPABILITY,
   objectValues,
+  CustomParametersSchema,
   ParameterSupportDbSchema,
+  ReasoningConfigSchema,
   RuntimeModelPricingSchema,
+  ThinkingTokenLimitsSchema,
   type UniqueModelId,
   UniqueModelIdSchema
 } from '../../types/model'
@@ -30,6 +33,13 @@ export const ListModelsQuerySchema = z.object({
   enabled: z.boolean().optional()
 })
 export type ListModelsQuery = z.infer<typeof ListModelsQuerySchema>
+
+/** Intrinsic provider-declared reasoning controls only; excludes user-owned defaultEffort overrides. */
+export const ProviderReasoningSchema = z.strictObject({
+  controls: ReasoningConfigSchema.shape.controls.unwrap().min(1),
+  thinkingTokenLimits: ThinkingTokenLimitsSchema.optional()
+})
+export type ProviderReasoningDto = z.infer<typeof ProviderReasoningSchema>
 
 /** DTO for creating a new model */
 const PositiveModelTokenLimitSchema = z.number().int().positive()
@@ -65,8 +75,15 @@ export const CreateModelSchema = z.strictObject({
   supportsStreaming: z.boolean().optional(),
   /** Parameter support (DB form) */
   parameterSupport: ParameterSupportDbSchema.optional(),
+  /** User default only; intrinsic controls remain catalog-owned. */
+  reasoning: z
+    .strictObject({ defaultEffort: ReasoningConfigSchema.shape.defaultEffort.unwrap().nullable().optional() })
+    .optional(),
+  /** Provider-declared intrinsic controls used only when the registry has no match. */
+  providerReasoning: ProviderReasoningSchema.optional(),
   /** Pricing configuration */
-  pricing: RuntimeModelPricingSchema.optional()
+  pricing: RuntimeModelPricingSchema.optional(),
+  customParameters: CustomParametersSchema.optional()
 })
 export type CreateModelDto = z.infer<typeof CreateModelSchema>
 
@@ -89,7 +106,9 @@ export type CreateModelsDto = z.infer<typeof CreateModelsSchema>
 export const UpdateModelSchema = CreateModelSchema.omit({
   providerId: true,
   modelId: true,
-  presetModelId: true
+  presetModelId: true,
+  // Create-time provider metadata; a PATCH must not accept and drop it.
+  providerReasoning: true
 })
   .partial()
   .extend({

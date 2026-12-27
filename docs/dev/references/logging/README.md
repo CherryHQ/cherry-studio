@@ -1,246 +1,84 @@
 ---
-description: How to log through the unified LoggerService in main and renderer, with levels, contexts, and env filtering
+description: Logging and error-reporting domain contract — ownership, FailureFacts/LogLevel model, compiled invariants, anti-patterns, and navigation
 sources:
   - src/main/core/logger/LoggerService.ts
+  - src/main/core/logger/logFailure.ts
+  - src/main/core/preboot/legacyUpgradeGate.ts
+  - src/main/data/failureFacts.ts
+  - src/main/services/file/failureFacts.ts
+  - src/main/services/file/FileEditService.ts
+  - src/main/services/file/system.ts
+  - src/main/services/file/internal/content
+  - src/main/services/file/internal/entry/rename.ts
+  - src/main/ipc/handlers/file.ts
+  - src/main/services/remoteStorage/failureFacts.ts
   - src/renderer/services/LoggerService.ts
-  - src/main/services/sentry.ts
-  - src/main/services/SentryLogService.ts
+  - src/main/services/errorReporting/sentry.ts
+  - src/main/services/errorReporting/ErrorReportingService.ts
   - src/renderer/services/sentry.ts
   - src/shared/utils/sentry.ts
+  - src/main/ai/errorReporting.ts
+  - src/main/ai/runtime/aiSdk/failureFacts.ts
+  - src/main/ai/utils/customFetch.ts
+  - src/main/ai/mcp/failureFacts.ts
 ---
 
-# How to use the LoggerService
+# Logging & Error Reporting Reference
 
-This is a developer document on how to use the logger.
+English | [中文](README.zh.md)
 
-CherryStudio uses a unified logging service to print and record logs. **Unless there is a special reason, do not use `console.xxx` to print logs**.
+Cherry Studio routes all structured logging through the preboot `LoggerService` singleton (`@logger`) in main and renderer, and governs production Sentry error and native-minidump reporting through `ErrorReportingService`.
 
-## Error reporting
+## Ownership & ACL
 
-Production Sentry uploads require data collection to be enabled and the current
-privacy policy to be accepted. Disabling collection blocks outbound reporting;
-local logging continues.
+- **Unified logger (`@ref src/main/core/logger/LoggerService.ts#LoggerService`, `src/renderer/services/LoggerService.ts`)**: Owns `withContext(moduleName, context?)`, credential redaction, Error payload bounding, file rotation, dev/diagnostics env filters (`CSLOGGER_*`, `CS_DIAGNOSTICS`), and renderer→main log forwarding (`warn`/`error` by default).
+- **Sensitive boundary helper (`@ref src/main/core/logger/logFailure.ts#logFailure`)**: Keeps full errors in local diagnostics while projecting only verified stack frames and stable `FailureFacts` for reporting; has zero dependency on Sentry or the lifecycle container.
+- **Error reporting & Sentry policy (`@ref src/main/services/errorReporting/ErrorReportingService.ts#ErrorReportingService`, `@ref src/main/services/errorReporting/sentry.ts#initSentry`)**: `initSentry()` installs preboot hooks; `ErrorReportingService` starts in `BeforeReady` after `PreferenceService`, owns the logger error observer, consent gate, native minidump scanning, signature deduplication, and hourly budgets. Business services must never depend on reporting.
+- **Domain classifiers**: Each domain (AI SDK, Claude/Pi, MCP, DataApi, File/Edit/Clipboard, Backup/Remote Storage, Agent memory) classifies its own failures at its boundary; shared policy decides reportability from `FailureFacts` without importing domain runtimes.
 
-The main-process SDK initializes during preboot in `sentry.ts`, so automatic
-exception capture is installed before lifecycle services start. Reporting stays
-blocked until `PreferenceService` is ready and consent is valid; the same check
-runs before sending each envelope, including after preferences stop.
+## Domain model
 
-`SentryLogService` owns the main logger's Sentry transport. It starts in
-`BeforeReady`, after `PreferenceService`, and removes the transport on stop or
-destroy. Restarting the service attaches a fresh transport. `AnalyticsService`
-owns only its analytics client; stopping it does not remove the Sentry bridge.
-Stopping `SentryLogService` leaves the SDK's automatic exception capture installed.
-Logged errors before the bridge starts or after it stops remain local.
+Logging levels and structured failure classifications are closed contracts (`@ref src/shared/types/logger.ts#LogLevel`, `@ref src/shared/types/errorReporting.ts#FailureFacts`):
 
-Pass the original `Error` as the first data argument and use a fixed operation identifier:
-
-```typescript
-logger.error('Save failed', error, { operation: 'translate.history.save' })
+```ts type-equiv from="src/shared/types/logger.ts#LogLevel"
+type UnifiedLogLevel = 'error' | 'warn' | 'info' | 'debug' | 'verbose' | 'silly' | 'none'
 ```
 
-For logged errors, only `error` entries with stacks are reported; cancellation and
-telemetry diagnostic errors are excluded. Reports include module/window/process, operation, string error code,
-and React component stack when available. Arbitrary log context is excluded and
-credentials are redacted. Never derive operation identifiers from user input;
-use letters, digits, dots, underscores or hyphens, starting with a letter (max 80 characters).
-
-Renderer errors are captured in their originating process to retain causes and source-map
-Debug IDs. Both processes share the package-based release and `app.version`,
-`app.edition` (`global` / `cn`), and `app.channel` (prerelease identifier or `stable`).
-
-The following are detailed instructions.
-
-## Usage in the `main` process
-
-### Importing
-
-```typescript
-import { loggerService } from '@logger'
+```ts type-equiv from="src/shared/types/errorReporting.ts#FailureFacts"
+interface ClassifiedFailureFacts {
+  source: 'application' | 'sdk' | 'provider' | 'tool' | 'environment'
+  kind: 'defect' | 'reliability' | 'expected' | 'unknown'
+  reason: string
+  outcome: 'retrying' | 'recovered' | 'failed' | 'cancelled'
+  runtime?: 'claude-code' | 'pi' | 'ai-sdk'
+}
 ```
 
-### Setting module information (Required by convention)
+- **Window source resolution**: Renderer windows declare `<meta name="logger-window-source" content="..." />` in `index.html`; documentless workers call `loggerService.initWindowSource(...)` once. Missing sources fall back to `UNKNOWN` with a `console.error`.
+- **Two-bucket reporting budgets**: Main enforces two independent hourly limits of 10 events each (critical stability vs. other unexpected failures) plus a 10-minute signature deduplication window (256-entry LRU); accepted reports log `reportId` (`event_id`) locally for diagnostic-bundle matching.
+- **Allowed report fields**: Only module/window/process, fixed `operation` identifier (max 80 chars, `[A-Za-z][A-Za-z0-9._-]*`), string error code, `FailureFacts`, and React component stack are forwarded; arbitrary business context, SQL, prompts, and credentials are excluded.
 
-After the import statements, set it up as follows:
+## Invariants
 
-```typescript
-const logger = loggerService.withContext('moduleName')
-```
+- `INV-LOGGING-01` — File and error logs mask credential-shaped strings (including Basic/Bearer auth headers and URLs) and bound oversized Error messages and nested SDK payloads before writing. (Enforced by: `src/main/core/logger/__tests__/LoggerService.test.ts`)
+- `INV-LOGGING-02` — Production Sentry uploads (events and native minidumps) remain blocked before `PreferenceService` is ready, after `ErrorReportingService` stops, or when data collection and privacy-policy consent are not both valid; no offline retry queue is maintained. (Enforced by: `src/main/services/errorReporting/__tests__/sentry.test.ts`, `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
+- `INV-LOGGING-03` — Handled error logs require explicit domain `FailureFacts` classification to become eligible for reporting; unclassified errors, expected failures, cancellations, and already-owned remote errors stay local. (Enforced by: `src/main/services/errorReporting/__tests__/sentryLog.test.ts`, `src/renderer/services/__tests__/sentry.test.ts`)
+- `INV-LOGGING-04` — Main enforces a 10-minute per-signature deduplication window (256-entry LRU keyed on budget class, module, operation, classification, and frames — never session IDs or messages) plus independent 10-critical and 10-other hourly budgets; native minidumps bypass signature deduplication while consuming the critical budget. (Enforced by: `src/main/services/errorReporting/__tests__/sentry.test.ts`, `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
+- `INV-LOGGING-05` — Renderer windows resolve their source at construction from `<meta name="logger-window-source">` (overridable once via `initWindowSource` for workers), and renderer errors are captured in their originating process without main recapturing forwarded renderer logs. (Enforced by: `src/renderer/services/__tests__/LoggerService.test.ts`, `src/renderer/services/__tests__/sentry.test.ts`, `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
+- `INV-LOGGING-06` — `ErrorReportingService` initializes in `BeforeReady` after `PreferenceService` with zero business-service dependents and releases its logger observer, signatures, and counters cleanly on stop and restart. (Enforced by: `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
 
-- `moduleName` is the name of the current file's module. It can be named after the filename, main class name, main function name, etc. The principle is to be clear and understandable.
-- `moduleName` will be printed in the terminal and will also be present in the file log, making it easier to filter.
+## Deprecated & Anti-patterns
 
-### Setting `CONTEXT` information (Optional)
+- **No `console.*` logging**: Always log through `loggerService.withContext('moduleName')` from `@logger`.
+- **No secrets or user content in logs**: Never log credentials, authorization headers, SQL parameters, full prompts, or user file contents at any level; never derive `operation` or `failure.reason` from user input.
+- **No Sentry `Dedupe` integration**: Both SDKs deliberately omit `Dedupe`; only main's 10-minute signature window deduplicates events so distinct or recurring classified faults are not dropped silently.
+- **No business dependency on telemetry**: Never inject `ErrorReportingService` into business services, and never scan minidumps before `PreferenceService` is ready.
 
-In `withContext`, you can also set other `CONTEXT` information:
+## Documentation map
 
-```typescript
-const logger = loggerService.withContext('moduleName', CONTEXT)
-```
-
-- `CONTEXT` is an object of the form `{ key: value, ... }`.
-- `CONTEXT` information will not be printed in the terminal, but it will be recorded in the file log, making it easier to filter.
-
-### Logging
-
-In your code, you can call `logger` at any time to record logs. The supported levels are: `error`, `warn`, `info`, `verbose`, `debug`, and `silly`.
-For the meaning of each level, please refer to the subsequent sections.
-
-Logging methods take a string message followed by optional `Error` and/or object context values (using `logger.LEVEL` as an example):
-
-```typescript
-logger.LEVEL(message)
-logger.LEVEL(message, CONTEXT)
-logger.LEVEL(message, error)
-logger.LEVEL(message, error, CONTEXT)
-logger.LEVEL(message, CONTEXT, MORE_CONTEXT)
-```
-
-| Parameter | Type     | Description                                                                                                                                                                                                                                                                                                                   |
-| --------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `message` | `string` | Required. This is the core field of the log, containing the main content to be recorded.                                                                                                                                                                                                                                      |
-| `CONTEXT` | `object` | Optional. Additional information to be recorded in the log file. It is recommended to use the `{ key: value, ...}` format.                                                                                                                                                                                                    |
-| `error`   | `Error`  | Optional. The error stack trace will also be printed.<br />Note that the `error` caught by `catch(error)` is of the `unknown` type. According to TypeScript best practices, you should first use `instanceof` for type checking. If you are certain it is an `Error` type, you can also use a type assertion like `as Error`. |
-
-#### Recording non-`object` type context information
-
-```typescript
-const foo = getFoo()
-logger.debug(`foo ${foo}`)
-```
-
-### Log Levels
-
-- In the development environment, all log levels are printed to the terminal and recorded in the file log.
-- In the production environment, the default log level is `info`. Logs are only recorded to the file and are not printed to the terminal.
-
-Changing the log level:
-
-- You can change the log level with `logger.setLevel('newLevel')`.
-- `logger.resetLevel()` resets it to the default level.
-- `logger.getLevel()` gets the current log level.
-
-**Note:** Changing the log level has a global effect. Please do not change it arbitrarily in your code unless you are very clear about what you are doing.
-
-## Usage in the `renderer` process
-
-Usage in the `renderer` process for _importing_, _setting module information_, and _setting context information_ is **exactly the same** as in the `main` process.
-The following section focuses on the differences.
-
-### Window source
-
-In the `renderer` process there are different `window`s, so each log records which window it came from. Every window declares its source declaratively in its `index.html`:
-
-```html
-<meta name="logger-window-source" content="mainWindow" />
-```
-
-`LoggerService` reads this meta tag when it is constructed. Because the `<meta>` is parsed before any module script runs, the source is available before any import-time log — there are no ordering rules to follow in `entryPoint.tsx`.
-
-- The `content` value is recorded in the `main` process terminal and the file log; it is not printed in the `devTool`'s `console`.
-- If a window has no meta tag (and no explicit override), early logs fall back to `UNKNOWN` and a `console.error` is printed.
-
-#### `initWindowSource` (explicit override)
-
-Documentless contexts such as workers — and any special case — set the source explicitly. An explicit source overrides the meta-derived one:
-
-```typescript
-loggerService.initWindowSource('Worker')
-```
-
-- It can only be set once; subsequent attempts have no effect.
-- It returns the LoggerService instance, allowing for method chaining.
-
-### Log Levels
-
-- In the development environment, all log levels are printed to the `devTool`'s `console` by default.
-- In the production environment, the default log level is `info`, and logs are printed to the `devTool`'s `console`.
-- In both development and production environments, `warn` and `error` level logs are, by default, transmitted to the `main` process and recorded in the file log.
-  - In the development environment, the `main` process terminal will also print the logs transmitted from the renderer.
-
-#### Changing the Log Level
-
-Same as in the `main` process, you can manage the log level using `setLevel('level')`, `resetLevel()`, and `getLevel()`.
-Similarly, changing the log level is a global adjustment.
-
-#### Changing the Level Transmitted to `main`
-
-Logs from the `renderer` are sent to `main` to be managed and recorded to a file centrally (according to `main`'s file logging level). By default, only `warn` and `error` level logs are transmitted to `main`.
-
-There are two ways to change the log level for transmission to `main`:
-
-##### Global Change
-
-The following methods can be used to set, reset, and get the log level for transmission to `main`, respectively.
-
-```typescript
-logger.setLogToMainLevel('newLevel')
-logger.resetLogToMainLevel()
-logger.getLogToMainLevel()
-```
-
-**Note:** This method has a global effect. Please do not change it arbitrarily in your code unless you are very clear about what you are doing.
-
-##### Per-log Change
-
-By adding `{ logToMain: true }` at the end of the log call, you can force a single log entry to be transmitted to `main` (bypassing the global log level restriction), for example:
-
-```typescript
-logger.info('message', { logToMain: true })
-```
-
-## About `worker` Threads
-
-- Currently, logging is not supported for workers in the `main` process.
-- Logging is supported for workers started in the `renderer` process, but currently these logs are not sent to `main` for recording.
-
-### How to Use Logging in `renderer` Workers
-
-Since worker threads are independent, using LoggerService in them is equivalent to using it in a new `renderer` window. Therefore, you must first call `initWindowSource`.
-
-If the worker is relatively simple (just one file), you can also use method chaining directly:
-
-```typescript
-const logger = loggerService.initWindowSource('Worker').withContext('LetsWork')
-```
-
-## Filtering Logs with Environment Variables
-
-In a development environment, you can define environment variables to filter displayed logs by level and module. This helps developers focus on their specific logs and improves development efficiency.
-
-Environment variables can be set in the terminal or defined in the `.env` file in the project's root directory. The available variables are as follows:
-
-| Variable Name                    | Description                                                                                                                                                                 |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CSLOGGER_MAIN_LEVEL`            | Log level for the `main` process. Logs below this level will not be displayed.                                                                                              |
-| `CSLOGGER_MAIN_SHOW_MODULES`     | Filters log modules for the `main` process. Use a comma (`,`) to separate modules. The filter is case-sensitive. Only logs from modules in this list will be displayed.     |
-| `CSLOGGER_RENDERER_LEVEL`        | Log level for the `renderer` process. Logs below this level will not be displayed.                                                                                          |
-| `CSLOGGER_RENDERER_SHOW_MODULES` | Filters log modules for the `renderer` process. Use a comma (`,`) to separate modules. The filter is case-sensitive. Only logs from modules in this list will be displayed. |
-
-Example:
-
-```bash
-CSLOGGER_MAIN_LEVEL=verbose
-CSLOGGER_MAIN_SHOW_MODULES=McpService,SelectionService
-```
-
-Note:
-
-- By default these variables are only effective in the development environment. To enable them in a packaged build, launch it with `CS_DIAGNOSTICS` set — the logger then behaves exactly as in dev (verbose file level, console output, and these overrides all turn on). See [Performance Diagnostics](../diagnostics/README.md).
-- These variables only affect the logs displayed in the terminal or DevTools. They do not affect file logging or the `logToMain` recording logic.
-
-## Log Level Usage Guidelines
-
-There are many log levels. The following are the guidelines that should be followed in CherryStudio for when to use each level:
-(Arranged from highest to lowest log level)
-
-| Log Level     | Core Definition & Use case                                                                                                                                                                          | Example                                                                                                                                                                                                            |
-| :------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`error`**   | **Critical error causing the program to crash or core functionality to become unusable.** <br> This is the highest-priority log, usually requiring immediate reporting or user notification.        | - Main or renderer process crash. <br> - Failure to read/write critical user data files (e.g., database, configuration files), preventing the application from running. <br> - All unhandled exceptions.           |
-| **`warn`**    | **Potential issue or unexpected situation that does not affect the program's core functionality.** <br> The program can recover or use a fallback.                                                  | - Configuration file `settings.json` is missing; started with default settings. <br> - Auto-update check failed, but does not affect the use of the current version. <br> - A non-essential plugin failed to load. |
-| **`info`**    | **Records application lifecycle events and key user actions.** <br> This is the default level that should be recorded in a production release to trace the user's main operational path.            | - Application start, exit. <br> - User successfully opens/saves a file. <br> - Main window created/closed. <br> - Starting an important task (e.g., "Start video export").                                         |
-| **`debug`**   | **Diagnostic information useful during ordinary development and debugging.** <br> It is below the production `info` threshold by default. | - A selected execution branch. <br> - Safe identifiers and timing details. <br> - A cache hit/miss. |
-| **`verbose`** | **More detailed execution-flow tracing than `debug`.** <br> Use it for noisy step-by-step diagnostics that are normally hidden. | - Loading a UI module. <br> - An IPC route being invoked. <br> - Individual stages in a multi-step operation. |
-| **`silly`**   | **The most detailed, low-level information, used only for extreme debugging.** <br> Rarely used in regular development; only for solving very difficult problems.                                   | - Real-time mouse coordinates `(x: 150, y: 320)`. <br> - Size of each data chunk when reading a file. <br> - Time taken for each rendered frame.                                                                   |
-
-Never log secrets, authorization headers, full prompts, or user file contents at any level. Lower levels are still written to files in development and when diagnostics is enabled.
+| Document | Scope |
+| --- | --- |
+| [LoggerService Usage and Error Reporting Policy](./usage-and-error-reporting.md) | Domain-by-domain classification rules (AI/MCP/DataApi/File/Backup), main/renderer/worker usage, `CSLOGGER_*` env filters, and log-level guidelines |
+| [Performance Diagnostics](../diagnostics/README.md) | `CS_DIAGNOSTICS` packaged-build logging behavior and diagnostic bundles |
+| [Service Lifecycle](../lifecycle/README.md) | Preboot singletons (`@logger`) vs. `BeforeReady` lifecycle services (`ErrorReportingService`) |
+| [Data Layer](../data/README.md) | `PreferenceService` consent gate and `DataApiError` classification ownership |

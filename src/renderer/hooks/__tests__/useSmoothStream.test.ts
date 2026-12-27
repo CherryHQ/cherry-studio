@@ -1,6 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { graphemes } from '@renderer/utils/streamUnits'
+
 import { useSmoothStream } from '../useSmoothStream'
 
 /**
@@ -27,9 +29,6 @@ function tick(ms = 16, frames = 1): void {
 const lastText = (fn: ReturnType<typeof vi.fn<(...args: any[]) => any>>): string =>
   (fn.mock.calls.at(-1)?.[0] as string) ?? ''
 
-/** Mirrors the hook's internal MAX_BACKLOG (not exported). */
-const MAX_BACKLOG = 400
-
 beforeEach(() => {
   clock = 0
   rafCallbacks = new Map()
@@ -46,44 +45,61 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
 describe('useSmoothStream', () => {
-  // A burst can accumulate before the first frame; that frame must not dump
-  // it. With no reference dt / rate sample yet it reveals exactly MIN_STEP.
-  it('reveals only MIN_STEP on the first frame, never a dump', () => {
-    const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
-
-    act(() => result.current.addChunk('a'.repeat(100)))
-    act(() => tick(16))
-
-    expect(lastText(onUpdate).length).toBe(1)
+  it('shares a frame across simultaneous answers and cancels it after both unmount', () => {
+    const first = renderHook(() => useSmoothStream({ onUpdate: vi.fn() }))
+    const second = renderHook(() => useSmoothStream({ onUpdate: vi.fn() }))
+    act(() => {
+      first.result.current.update('A'.repeat(500), false)
+      second.result.current.update('B'.repeat(200), false)
+    })
+    expect(rafCallbacks.size).toBe(1)
+    act(() => tick())
+    first.unmount()
+    expect(rafCallbacks.size).toBe(1)
+    second.unmount()
+    expect(rafCallbacks.size).toBe(0)
   })
 
   it('reveals progressively and eventually shows the full text', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false }))
 
-    act(() => result.current.addChunk('abcdefghij'))
+    act(() => result.current.update('abcdefghij', false))
     act(() => tick(16, 60))
 
     expect(onUpdate).toHaveBeenLastCalledWith('abcdefghij')
   })
 
-  // Regression: the loop must stay alive after the queue drains to exactly 0
-  // mid-stream so a later addChunk is still revealed.
-  it('keeps revealing after the queue drains to zero mid-stream', () => {
+  it('does not schedule frames before input or replace an existing idle result', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { rerender } = renderHook(({ done }) => useSmoothStream({ onUpdate, streamDone: done }), {
+      initialProps: { done: true }
+    })
 
-    act(() => result.current.addChunk('abc'))
+    expect(rafCallbacks.size).toBe(0)
+    act(() => tick(16, 60))
+    expect(onUpdate).not.toHaveBeenCalled()
+
+    rerender({ done: false })
+    expect(rafCallbacks.size).toBe(0)
+  })
+
+  it('stops scheduling frames after draining the queue and resumes for the next chunk', () => {
+    const onUpdate = vi.fn()
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false }))
+
+    act(() => result.current.update('abc', false))
     act(() => tick(16, 80)) // generous: this asserts liveness, not speed
     expect(lastText(onUpdate)).toBe('abc')
+    expect(rafCallbacks.size).toBe(0)
 
     act(() => tick(16, 5)) // backend gap, queue empty, still streaming
-    act(() => result.current.addChunk('def'))
+    act(() => result.current.update('abcdef', false))
     act(() => tick(16, 80))
 
     expect(onUpdate).toHaveBeenLastCalledWith('abcdef')
@@ -92,11 +108,11 @@ describe('useSmoothStream', () => {
   it('stops and shows final text once streamDone with an empty queue', () => {
     const onUpdate = vi.fn()
     const { result, rerender } = renderHook(
-      ({ done }: { done: boolean }) => useSmoothStream({ onUpdate, streamDone: done, minDelay: 0 }),
+      ({ done }: { done: boolean }) => useSmoothStream({ onUpdate, streamDone: done }),
       { initialProps: { done: false } }
     )
 
-    act(() => result.current.addChunk('hi'))
+    act(() => result.current.update('hi', false))
     act(() => tick(16, 80))
     expect(lastText(onUpdate)).toBe('hi')
 
@@ -108,101 +124,135 @@ describe('useSmoothStream', () => {
     expect(onUpdate).toHaveBeenLastCalledWith('hi')
   })
 
-  // Hard latency ceiling while streaming: with a 1000-grapheme backlog the
-  // catch-up frame drains down to exactly MAX_BACKLOG (400). Frame 1 reveals
-  // MIN_STEP (1); frame 2 catches up: 999 - 400 = 599 → displayed 600.
-  it('caps backlog to MAX_BACKLOG while streaming', () => {
+  it('keeps a partially displayed answer moving after a stalled final frame', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const advance = (elapsed: number) => {
+      clock += elapsed
+      vi.advanceTimersByTime(25)
+    }
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'word', markdown: true }))
+    const text = '问答'.repeat(130)
+    act(() => result.current.update(text, false))
+    act(() => {
+      for (let i = 0; i < 8; i++) advance(25)
+    })
+    const before = lastText(onUpdate).length
+    expect(before).toBeGreaterThan(0)
+    expect(text.length - before).toBeGreaterThan(180)
 
-    act(() => result.current.addChunk('a'.repeat(1000)))
-    act(() => tick(16)) // frame 1: MIN_STEP → 1
-    act(() => tick(16)) // frame 2: catch-up → 600
-
-    expect(lastText(onUpdate).length).toBe(600)
+    act(() => result.current.update(text, true))
+    act(() => advance(350))
+    const advanced = lastText(onUpdate).length - before
+    expect(advanced).toBeGreaterThan(0)
+    expect(advanced).toBeLessThanOrEqual(32)
+    act(() => {
+      for (let i = 0; i < 40; i++) advance(25)
+    })
+    expect(lastText(onUpdate)).toBe(text)
+    expect(rafCallbacks.size).toBe(0)
   })
 
-  // Once the source is done, every queued grapheme is already final. Keeping
-  // it buffered would expose a completed state whose copyable text is partial.
-  it('flushes the queued tail on the first frame after streamDone', () => {
+  it('paces a large final burst without a last-frame jump or a long wait', () => {
     const onUpdate = vi.fn()
-    const { result, rerender } = renderHook(
-      ({ done }: { done: boolean }) => useSmoothStream({ onUpdate, streamDone: done, minDelay: 0 }),
-      { initialProps: { done: false } }
-    )
-
-    act(() => result.current.addChunk('a'.repeat(1000)))
-    rerender({ done: true })
-    act(() => tick(16))
-
-    expect(onUpdate).toHaveBeenLastCalledWith('a'.repeat(1000))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate }))
+    const text = 'a'.repeat(1000)
+    act(() => result.current.update(text, true))
+    act(() => tick(16, 60))
+    const sizes = onUpdate.mock.calls.map(([value]) => value.length)
+    expect(Math.max(...sizes.map((size, i) => size - (sizes[i - 1] ?? 0)))).toBeLessThanOrEqual(64)
+    expect(lastText(onUpdate)).toBe(text)
+    expect(rafCallbacks.size).toBe(0)
   })
 
-  // After a long background gap (rAF frozen) the resume frame must not dump
-  // the whole queue — dt is clamped and MAX_BACKLOG bounds the catch-up.
-  it('bounds the queue after a long background gap instead of dumping it', () => {
+  it('waits for a phrase boundary and releases the final unpunctuated phrase', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'phrase' }))
+    act(() => result.current.update('Part of', false))
+    act(() => tick(16, 90))
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(rafCallbacks.size).toBe(0)
+    act(() => result.current.update('Part of it, then', false))
+    act(() => tick(16, 90))
+    expect(lastText(onUpdate).trim()).toBe('Part of it,')
+    act(() => result.current.update('Part of it, then', true))
+    act(() => tick(16, 19))
+    expect(lastText(onUpdate)).toBe('Part of it, then')
+  })
 
-    act(() => result.current.addChunk('a'.repeat(1000)))
-    act(() => tick(16)) // frame 1: MIN_STEP → 1
-    act(() => tick(100_000)) // tab hidden ~100s, then one resume frame
+  it.each(['؟', '،', '؛'])('reveals a live Arabic phrase at %s and keeps the unfinished tail', (mark) => {
+    const onUpdate = vi.fn()
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'phrase' }))
+    const first = `كيف حالك${mark}`
+    const full = `${first} هل أنت بخير؟ نعم`
 
-    expect(lastText(onUpdate).length).toBe(600)
-    expect(lastText(onUpdate).length).toBeLessThan(1000)
+    act(() => result.current.update(first, false))
+    act(() => tick(16, 30))
+    expect(lastText(onUpdate)).toBe(first)
+
+    act(() => result.current.update(full, false))
+    act(() => tick(16, 30))
+    expect(lastText(onUpdate)).toBe(`${first} هل أنت بخير؟`)
+
+    act(() => result.current.update(full, true))
+    act(() => tick(16, 30))
+    expect(lastText(onUpdate)).toBe(full)
+  })
+
+  it('defers segmentation of an unfinished phrase across small arrivals', () => {
+    const segments = vi.spyOn(graphemes, 'segment')
+    const onUpdate = vi.fn()
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'phrase' }))
+    const phrase = 'word '.repeat(700)
+    act(() => {
+      for (let i = 1; i <= 700; i++) result.current.update('word '.repeat(i), false)
+    })
+    expect(onUpdate).not.toHaveBeenCalled()
+    const work = segments.mock.calls.reduce((sum, [text]) => sum + text.length, 0)
+    segments.mockRestore()
+    expect(work).toBeLessThanOrEqual(phrase.length * 2)
+    act(() => result.current.update(phrase + 'end!', true))
+    act(() => tick(16, 20))
+    expect(lastText(onUpdate)).toBe(phrase + 'end!')
   })
 
   it('reset clears the queue and does not resurrect old text', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false }))
 
-    act(() => result.current.addChunk('hello world'))
+    act(() => result.current.update('hello world', false))
     act(() => tick(16))
     act(() => result.current.reset('X'))
     expect(lastText(onUpdate)).toBe('X')
+    expect(rafCallbacks.size).toBe(0)
 
     act(() => tick(16, 5))
     expect(lastText(onUpdate)).toBe('X')
   })
 
-  // Regression: the startup/TTFT wait (idle, queue empty, pre-first-token)
-  // is measured as the first arrival's gap and arms the cushion. The first
-  // burst is then HELD back as buffer instead of being dumped in ~2 frames —
-  // which is what lets the *first* mid-stream stall play out continuously
-  // instead of dump-then-freeze. Without the startup arming (control: a chunk
-  // that arrives immediately, no idle to stamp/measure) the burst is dumped.
-  it('arms the cushion from the startup gap so the first burst is held, not dumped', () => {
+  it.each([0, 3000])('paces the first burst after a %i ms wait', (delay) => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false }))
+    act(() => tick(delay))
+    act(() => result.current.update('a'.repeat(200), false))
+    act(() => tick(16, 11))
+    expect(lastText(onUpdate).length).toBeGreaterThan(0)
+    expect(lastText(onUpdate).length).toBeLessThan(90)
+  })
 
-    // ~3s startup wait: idle frames stamp stream-start on the first one.
-    act(() => tick(1000, 3))
-    // First token after the long TTFT → gap ≫ ARM → cushion armed to CAP.
-    act(() => result.current.addChunk('a'.repeat(200)))
-    act(() => tick(16)) // first content frame: MIN_STEP only
-    act(() => tick(16, 10)) // 10 streaming frames
+  it('uses a fresh startup delay after resetting an internally controlled stream', () => {
+    const onUpdate = vi.fn()
+    const { result } = renderHook(() => useSmoothStream({ onUpdate }))
 
-    const held = lastText(onUpdate).length
-    // Cushion armed → played near the sustained rate, burst largely retained
-    // (not dumped): progressing, but the bulk still queued for the imminent
-    // first stall.
-    expect(held).toBeGreaterThan(0)
-    expect(held).toBeLessThan(90)
-    expect(200 - held).toBeGreaterThan(100)
+    act(() => tick(3000))
+    act(() => result.current.reset())
+    expect(rafCallbacks.size).toBe(0)
+    act(() => tick(3000))
+    act(() => result.current.update('a'.repeat(200), false))
+    act(() => tick(16, 11))
 
-    // Control: same burst with NO startup idle → no gap to measure → cushion
-    // stays at FLOOR → restoring force dumps the burst within those frames.
-    const onUpdate2 = vi.fn()
-    const { result: r2 } = renderHook(() => useSmoothStream({ onUpdate: onUpdate2, streamDone: false, minDelay: 0 }))
-    act(() => r2.current.addChunk('a'.repeat(200)))
-    act(() => tick(16))
-    act(() => tick(16, 10))
-    const dumped = lastText(onUpdate2).length
-    expect(dumped).toBeGreaterThan(100)
-
-    // The armed stream reveals far less than the unarmed one over the same
-    // frames — proof the startup gap built (and retained) the cushion.
-    expect(held * 2).toBeLessThan(dumped)
+    expect(lastText(onUpdate).length).toBeGreaterThan(0)
+    expect(lastText(onUpdate).length).toBeLessThan(90)
   })
 
   // Bursty but high average rate (dense token then inter-chunk gap): the
@@ -211,7 +261,7 @@ describe('useSmoothStream', () => {
   // (not drifting to 0, not growing unbounded), and everything completes.
   it('keeps a cushion so a bursty-high-average stream never underruns', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false }))
 
     const BURST = 20
     const FRAMES_PER_CYCLE = 8 // 128ms gap between bursts → ~156 graphemes/s
@@ -220,8 +270,8 @@ describe('useSmoothStream', () => {
     let maxBacklogAfterWarmup = 0
 
     for (let cycle = 0; cycle < 40; cycle++) {
-      act(() => result.current.addChunk('a'.repeat(BURST)))
       received += BURST
+      act(() => result.current.update('a'.repeat(received), false))
       for (let f = 0; f < FRAMES_PER_CYCLE; f++) act(() => tick(16))
 
       const shown = lastText(onUpdate).length
@@ -235,50 +285,34 @@ describe('useSmoothStream', () => {
 
     // Cushion held: queue never emptied between bursts.
     expect(minBacklogAfterWarmup).toBeGreaterThan(0)
-    // Regulated near target, not drifting up toward the MAX_BACKLOG ceiling.
-    expect(maxBacklogAfterWarmup).toBeLessThan(MAX_BACKLOG)
+    expect(maxBacklogAfterWarmup).toBeLessThan(400)
 
     // Stops feeding: the restoring term drains the cushion and completes.
     act(() => tick(16, 300))
     expect(lastText(onUpdate)).toBe('a'.repeat(received))
   })
 
-  // P1 regression: reset() cancels the in-flight rAF; when streamDone does
-  // not change value nothing used to reschedule it, so a post-reset addChunk
-  // was stranded (frozen until stream end). The loop must revive.
-  it('keeps playing after reset() followed by addChunk', () => {
+  it('resumes after reset when the stream remains open', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false }))
 
-    act(() => result.current.addChunk('first'))
+    act(() => result.current.update('first', false))
     act(() => tick(16, 40))
     act(() => result.current.reset(''))
     expect(lastText(onUpdate)).toBe('')
 
-    act(() => result.current.addChunk('hello'))
+    act(() => result.current.update('hello', false))
     act(() => tick(16, 200))
     expect(onUpdate).toHaveBeenLastCalledWith('hello')
-  })
-
-  // P3 regression: dt was clamped to MAX_FRAME_DT_MS *before* the minDelay
-  // throttle, so any minDelay > 100 made `dt < minDelay` always true and
-  // nothing ever played. Throttling on unclamped elapsed fixes it.
-  it('still outputs when minDelay exceeds MAX_FRAME_DT_MS', () => {
-    const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 200 }))
-
-    act(() => result.current.addChunk('abcde'))
-    act(() => tick(250, 40)) // 250ms/frame ≥ minDelay → frames proceed
-    expect(onUpdate).toHaveBeenLastCalledWith('abcde')
   })
 
   // P2 regression: MIN_STEP used to force ≥1 grapheme/frame (~60/s at 60fps),
   // dumping a slow stream then stalling. Fractional credit plays sub-1/frame.
   it('does not dump a slow stream at the MIN_STEP floor', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, streamDone: false }))
 
-    act(() => result.current.addChunk('abc'))
+    act(() => result.current.update('abc', false))
     act(() => tick(16, 10))
     // Old behaviour: 1/frame → 'abc' fully shown within 3 frames. New: the
     // sustained rate is low, so it is still mid-reveal after 10 frames.
@@ -295,7 +329,7 @@ describe('useSmoothStream', () => {
   // equal the resolved/saved value, not keep the untrimmed whitespace.
   it('reconciles a trimmed completion so UI matches the resolved text', () => {
     const onUpdate = vi.fn()
-    const { result } = renderHook(() => useSmoothStream({ onUpdate, minDelay: 0 }))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate }))
 
     act(() => result.current.update('hello   ', false))
     act(() => tick(16, 60))

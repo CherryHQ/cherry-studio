@@ -20,7 +20,8 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcApiRequest }
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
+vi.mock('@cherrystudio/ui', async () => ({
+  ErrorBoundary: (await import('@cherrystudio/ui/components/primitives/error-boundary')).ErrorBoundary,
   EmptyState: ({
     icon: Icon,
     title,
@@ -197,6 +198,33 @@ describe('FilePreview', () => {
     expect(screen.queryByRole('button', { name: 'file_preview.unsupported.action' })).not.toBeInTheDocument()
   })
 
+  it.each(['absent', 'rejected'])('shows the in-app description when internal metadata is %s', async (result) => {
+    if (result === 'absent') {
+      mocks.ipcApiRequest.mockResolvedValueOnce(null)
+    } else {
+      mocks.ipcApiRequest.mockRejectedValueOnce(new Error('EACCES'))
+    }
+
+    render(<FilePreview filePath={'/data/Files/id.pdf' as AbsoluteFilePath} origin="internal" />)
+
+    expect(await screen.findByText('file_preview.unavailable.title')).toBeInTheDocument()
+    expect(screen.getByText('file_preview.unavailable.internal_description')).toBeInTheDocument()
+    expect(screen.queryByText('file_preview.unavailable.description')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'file_preview.unsupported.action' })).not.toBeInTheDocument()
+  })
+
+  it.each(['external', undefined] as const)(
+    'keeps the generic unavailable description for origin %s',
+    async (origin) => {
+      mocks.ipcApiRequest.mockResolvedValueOnce(null)
+
+      render(<FilePreview filePath={'/tmp/missing.txt' as AbsoluteFilePath} {...(origin ? { origin } : {})} />)
+
+      expect(await screen.findByText('file_preview.unavailable.title')).toBeInTheDocument()
+      expect(screen.getByText('file_preview.unavailable.description')).toBeInTheDocument()
+    }
+  )
+
   it('falls back to text preview for text content with an unknown extension', async () => {
     mocks.ipcApiRequest.mockResolvedValueOnce({
       kind: 'file',
@@ -230,4 +258,9 @@ describe('FilePreview', () => {
 
     expect(onSelectionReference).toHaveBeenCalledWith(SELECTION_REFERENCE_FIXTURE)
   })
+})
+
+vi.mock('@renderer/services/fileObservation', async () => {
+  const { mockFileObservationService } = await import('@test-mocks/renderer/FileObservationService')
+  return { fileObservationService: mockFileObservationService }
 })
