@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { isWorkspaceIconPath } from '@shared/utils/workspaceIcon'
 
 import type { OrderEndpoints } from './_endpointHelpers'
 
@@ -37,12 +38,14 @@ export const WORKSPACE_ICON_IDS = [
 
 export type WorkspaceIconId = (typeof WORKSPACE_ICON_IDS)[number]
 
+const MAX_WORKSPACE_ICON_LENGTH = 512
 const WORKSPACE_ICON_ID_SET: ReadonlySet<string> = new Set(WORKSPACE_ICON_IDS)
 
 export type ParsedWorkspaceIcon =
   | { readonly kind: 'lucide'; readonly id: WorkspaceIconId }
   | { readonly kind: 'emoji'; readonly value: string }
   | { readonly kind: 'url'; readonly url: string }
+  | { readonly kind: 'project'; readonly path: string }
 
 const WINDOWS_RESERVED_DEVICE_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
 const WINDOWS_FORBIDDEN_FILENAME_CHAR_RE = /[<>:"|?*]/
@@ -67,7 +70,11 @@ export function isValidWorkspaceFolderName(rawName: string): boolean {
 export function parseWorkspaceIcon(value: string | null | undefined): ParsedWorkspaceIcon | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
-  if (!trimmed) return null
+  if (!trimmed || trimmed.length > MAX_WORKSPACE_ICON_LENGTH) return null
+  if (trimmed.startsWith('project:')) {
+    const path = trimmed.slice('project:'.length)
+    return isWorkspaceIconPath(path) ? { kind: 'project', path } : null
+  }
   if (trimmed.startsWith('lucide:')) {
     const id = trimmed.slice('lucide:'.length)
     return WORKSPACE_ICON_ID_SET.has(id) ? { kind: 'lucide', id: id as WorkspaceIconId } : null
@@ -101,7 +108,7 @@ export const AgentWorkspaceIconSchema = z
   .string()
   .trim()
   .min(1)
-  .max(512)
+  .max(MAX_WORKSPACE_ICON_LENGTH)
   .refine((v) => parseWorkspaceIcon(v) !== null, { message: 'Invalid workspace icon' })
 
 export const AgentWorkspaceNameSchema = z.string().trim().min(1)

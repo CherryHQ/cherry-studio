@@ -24,6 +24,51 @@ describe('AgentWorkspaceEntitySchema', () => {
     expect(AgentWorkspaceEntitySchema.parse(workspace)).toEqual(workspace)
   })
 
+  it('preserves project-relative image choices in workspace records and updates', () => {
+    for (const path of ['build/icon.png', 'assets/测试 图标.JPG', 'Resources/App.icon/icon.json']) {
+      const icon = 'project:' + path
+      expect(parseWorkspaceIcon(icon)).toEqual({ kind: 'project', path })
+      expect(UpdateAgentWorkspaceSchema.parse({ icon })).toEqual({ icon })
+      expect(AgentWorkspaceEntitySchema.parse({ ...workspace, icon }).icon).toBe(icon)
+    }
+    for (const path of ['a.b.jpeg', 'brand.WebP', 'logo.SVG', 'App.ico', 'build/icon.icns']) {
+      expect(parseWorkspaceIcon('project:' + path)).toEqual({ kind: 'project', path })
+    }
+  })
+
+  it('rejects unsafe, unsupported or oversized project icon choices', () => {
+    for (const path of [
+      '',
+      '/icon.png',
+      'C:/icon.png',
+      'C:icon.png',
+      'assets\\icon.png',
+      '../icon.png',
+      'assets/../icon.png',
+      'assets//icon.png',
+      './icon.png',
+      '.git/icon.png',
+      'app.asar/icon.png',
+      'NUL.png',
+      'file:stream.png',
+      'assets./icon.png',
+      'bad\0icon.png',
+      'https://host/icon.png',
+      'assets/.png',
+      'icon.gif',
+      'icon.json',
+      'logo.icon/file.json',
+      'folder/icon.json',
+      '.icon/icon.json',
+      '../Demo.icon/icon.json',
+      'a'.repeat(501) + '.png'
+    ]) {
+      const icon = 'project:' + path
+      expect(parseWorkspaceIcon(icon), path).toBeNull()
+      expect(UpdateAgentWorkspaceSchema.safeParse({ icon }).success, path).toBe(false)
+    }
+  })
+
   it('accepts workspace display-name and icon updates', () => {
     expect(UpdateAgentWorkspaceSchema.parse({ name: 'Renamed workspace' })).toEqual({ name: 'Renamed workspace' })
     expect(UpdateAgentWorkspaceSchema.parse({ icon: 'lucide:rocket' })).toEqual({ icon: 'lucide:rocket' })
