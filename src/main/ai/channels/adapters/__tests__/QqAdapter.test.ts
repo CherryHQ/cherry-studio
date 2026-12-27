@@ -929,6 +929,35 @@ describe('QqAdapter passive reply', () => {
     expect(bodies[5].msg_id).toBeUndefined()
     expect(adapter.passiveReplies.has('group:g1:inbound-1')).toBe(false)
   })
+
+  it('keeps passive replies back from partial replies so the final answer stays passive', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const bodies = capturePostBodies()
+    const opts = { replyToMessageId: 'inbound-1' }
+    await adapter.handleGroupMessage(groupMessage('inbound-1'))
+
+    const sent: boolean[] = []
+    for (const text of ['one', 'two', 'three']) sent.push(await adapter.sendPartialReply('group:g1', text, opts))
+    expect(sent).toEqual([true, true, false])
+
+    await adapter.sendMessage('group:g1', 'x'.repeat(6000), opts)
+    expect(bodies.map((body) => body.msg_seq)).toEqual([1, 2, 3, 4, 5])
+    expect(bodies.every((body) => body.msg_id === 'inbound-1')).toBe(true)
+  })
+
+  it('withholds a partial reply that would need active push or too many chunks', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const bodies = capturePostBodies()
+    await adapter.handleGroupMessage(groupMessage('inbound-1'))
+
+    expect(await adapter.sendPartialReply('group:g1', 'no inbound id')).toBe(false)
+    expect(await adapter.sendPartialReply('group:g1', 'x'.repeat(6000), { replyToMessageId: 'inbound-1' })).toBe(false)
+    adapter.passiveReplies.get('group:g1:inbound-1').receivedAt = Date.now() - 6 * 60 * 1000
+    expect(await adapter.sendPartialReply('group:g1', 'late', { replyToMessageId: 'inbound-1' })).toBe(false)
+    expect(bodies).toEqual([])
+  })
 })
 
 describe('ChannelAdapter.sendFile default', () => {

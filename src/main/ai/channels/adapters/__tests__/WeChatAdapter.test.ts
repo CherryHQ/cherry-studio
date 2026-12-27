@@ -118,6 +118,14 @@ describe('WeChatAdapter', () => {
     expect(mockBot.send).toHaveBeenCalledWith('user-123', 'Hello')
   })
 
+  it('sendPartialReply() delivers a finished part as its own message', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    await expect(adapter.sendPartialReply('user-123', 'Looking into it')).resolves.toBe(true)
+    expect(mockBot.send).toHaveBeenCalledWith('user-123', 'Looking into it')
+  })
+
   it('sendFile() delegates image routing to the protocol', async () => {
     const adapter = createAdapter()
     await adapter.connect()

@@ -15,6 +15,10 @@ const logger = loggerService.withContext('ChannelAdapterListener')
 const INCOMPLETE_CITATION_MARKER_PATTERN = /[ \t]?\[(?:c(?:i(?:t(?:e(?::[\w-]*)?)?)?)?)?$/
 // Sanitizing re-scans the whole reply, so coalesce deltas instead of paying that per chunk.
 const LIVE_UPDATE_INTERVAL_MS = 250
+// Coalesces short adjacent parts, and leaves a reply's last part to the terminal delivery.
+const PARTIAL_REPLY_DELAY_MS = 1000
+// Each partial is a permanent message, so a tool-heavy turn must not flood the chat.
+const MAX_PARTIAL_REPLIES = 4
 
 /** IM-channel sink (Discord / Slack / Feishu / Telegram / etc). */
 export class ChannelAdapterListener implements StreamListener {
@@ -23,13 +27,23 @@ export class ChannelAdapterListener implements StreamListener {
   private lastLiveText = ''
   private liveUpdateTimer: ReturnType<typeof setTimeout> | undefined
   private settled = false
+  /** Raw reply prefix already delivered through `sendPartialReply`. */
+  private sentText = ''
+  private partialReplyCount = 0
+  private partialReplyTimer: ReturnType<typeof setTimeout> | undefined
+  private partialReplyInFlight: Promise<void> | undefined
+  private partialRepliesEnabled: boolean
 
   constructor(
     private readonly adapter: ChannelAdapter,
     private readonly platformChatId: string,
     /** Response context for the inbound message, including thread placement where supported. */
-    private readonly responseOptions?: SendMessageOptions
+    private readonly responseOptions?: SendMessageOptions,
+    /** Send finished text parts as they arrive, on platforms that cannot show a live preview. */
+    options: { partialReplies?: boolean } = {}
   ) {
+    this.partialRepliesEnabled =
+      options.partialReplies === true && !adapter.onTextUpdate && adapter.sendPartialReply !== undefined
     const responseKey = this.responseOptions?.replyToMessageId ?? 'unthreaded'
     this.id = `channel:${adapter.channelId}:${this.platformChatId}:${responseKey}`
   }
@@ -49,14 +63,15 @@ export class ChannelAdapterListener implements StreamListener {
     snapshot: (message) => {
       if (this.settled) return
       this.reply.reset(message)
-      this.scheduleLiveUpdate()
+      this.scheduleUpdate()
     },
     part: (change) => {
-      if (!this.settled && this.reply.apply(change)) this.scheduleLiveUpdate()
+      if (!this.settled && this.reply.apply(change)) this.scheduleUpdate()
     }
   }
 
-  private scheduleLiveUpdate(): void {
+  private scheduleUpdate(): void {
+    this.schedulePartialReply()
     if (this.adapter.onTextUpdate && !this.liveUpdateTimer) {
       this.liveUpdateTimer = setTimeout(() => this.pushLiveUpdate(), LIVE_UPDATE_INTERVAL_MS)
     }
@@ -75,9 +90,54 @@ export class ChannelAdapterListener implements StreamListener {
     void this.adapter.onTextUpdate?.(this.platformChatId, text, this.responseOptions)?.catch(() => {})
   }
 
+  private schedulePartialReply(): void {
+    if (!this.partialRepliesEnabled || this.partialReplyTimer || this.partialReplyInFlight) return
+    if (this.reply.readFinished().length <= this.sentText.length) return
+    this.partialReplyTimer = setTimeout(() => this.sendPartialReply(), PARTIAL_REPLY_DELAY_MS)
+  }
+
+  private sendPartialReply(): void {
+    this.partialReplyTimer = undefined
+    if (!this.isAlive()) return
+    const finished = this.reply.readFinished()
+    if (!finished.startsWith(this.sentText)) return
+    const text = sanitizeChannelOutput(finished.slice(this.sentText.length)).text.trim()
+    if (!text) return
+    this.partialReplyInFlight = this.deliverPartialReply(text, finished).finally(() => {
+      this.partialReplyInFlight = undefined
+      if (!this.settled) this.schedulePartialReply()
+    })
+  }
+
+  /** An undelivered part stays out of `sentText`, so the terminal delivery still carries it. */
+  private async deliverPartialReply(text: string, finished: string): Promise<void> {
+    try {
+      const sent = await this.adapter.sendPartialReply?.(this.platformChatId, text, this.responseOptions)
+      if (sent) {
+        this.sentText = finished
+        this.partialReplyCount += 1
+      }
+      if (!sent || this.partialReplyCount >= MAX_PARTIAL_REPLIES) this.partialRepliesEnabled = false
+    } catch (err) {
+      this.partialRepliesEnabled = false
+      logger.warn('Failed to deliver partial reply to channel', {
+        channelId: this.adapter.channelId,
+        chatId: this.platformChatId,
+        err
+      })
+    }
+  }
+
+  /** The reply text the chat has not received; all of it when delivered text was later corrected. */
+  private readUnsent(): string {
+    const text = this.reply.read()
+    return text.startsWith(this.sentText) ? text.slice(this.sentText.length) : text
+  }
+
   private settle(): void {
     this.settled = true
     clearTimeout(this.liveUpdateTimer)
+    clearTimeout(this.partialReplyTimer)
   }
 
   async onDone(result: StreamDoneResult): Promise<void> {
@@ -92,13 +152,16 @@ export class ChannelAdapterListener implements StreamListener {
     if (this.settled) return
     this.settle()
     if (message) this.reply.reset(message)
-    const text = sanitizeChannelOutput(this.reply.read()).text.trim()
+    // Keeps message order, and decides what is still unsent only once the last partial landed.
+    await this.partialReplyInFlight
+    const text = sanitizeChannelOutput(this.readUnsent()).text.trim()
 
     try {
       const handled = await this.completeStream(text, status)
-      if (!handled && text) {
-        await this.deliver(status === 'paused' ? `${text}\n\n_(${t('common.channel_stopped')})_` : text)
-      }
+      if (handled) return
+      const stopped = status === 'paused' && (text || this.sentText) ? `_(${t('common.channel_stopped')})_` : ''
+      const finalText = [text, stopped].filter(Boolean).join('\n\n')
+      if (finalText) await this.deliver(finalText)
     } catch (err) {
       logger.error('Failed to deliver terminal message to channel', {
         channelId: this.adapter.channelId,
@@ -111,6 +174,7 @@ export class ChannelAdapterListener implements StreamListener {
   async onError(result: StreamErrorResult): Promise<void> {
     if (this.settled) return
     this.settle()
+    await this.partialReplyInFlight
     try {
       const error = sanitizeChannelOutput(result.error.message ?? t('common.channel_message_processing_error')).text
       const handled = await this.adapter.onStreamError(this.platformChatId, error, this.responseOptions)

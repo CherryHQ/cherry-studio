@@ -233,6 +233,13 @@ continuations.
 | **ChannelAdapterListener** | text → IM platform | `channel:${channelId}:${chatId}` | `adapter.connected` |
 | **SseListener** | API-server SSE passthrough | `sse:${uuid}` | `!res.writableEnded` |
 
+Channel replies show progress in one of two ways. An adapter that implements `onTextUpdate` edits a live
+preview. Adapters without editable messages (QQ, WeChat) implement `sendPartialReply`: for replies to
+an inbound channel message, the listener sends each finished text part as its own message, at most
+four per turn, and the terminal delivery carries only the text that was not sent. A part the adapter
+withholds or fails to send stays in the terminal delivery. QQ withholds parts that would leave fewer
+than three of its five passive replies for the final answer.
+
 ### Unified liveness policy
 
 `AiStreamManager.dispatchToListeners` is the single funnel for terminal

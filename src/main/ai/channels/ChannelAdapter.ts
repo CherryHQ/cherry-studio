@@ -253,6 +253,13 @@ export abstract class ChannelAdapter extends EventEmitter {
    */
   onTextUpdate?(chatId: string, fullText: string, opts?: SendMessageOptions): Promise<void>
 
+  /**
+   * Deliver one finished part of a reply that is still running, as its own message. For adapters
+   * without `onTextUpdate`, whose users would otherwise see nothing until the turn ends.
+   * @returns false when the adapter withheld the part; the caller then keeps it for the final message.
+   */
+  sendPartialReply?(chatId: string, text: string, opts?: SendMessageOptions): Promise<boolean>
+
   /** Release an inbound response superseded by batching without sending a reply. */
   // oxlint-disable-next-line no-unused-vars
   discardResponse(_chatId: string, _opts?: SendMessageOptions): void {}

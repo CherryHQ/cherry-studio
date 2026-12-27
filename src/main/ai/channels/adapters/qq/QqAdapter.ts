@@ -35,6 +35,8 @@ const QQ_PASSIVE_REPLY_TTL: Record<string, number> = {
 const QQ_PASSIVE_REPLY_TTL_DEFAULT = 5 * 60 * 1000
 /** QQ accepts at most 5 passive replies per inbound msg_id; the 6th is rejected. */
 const QQ_MAX_PASSIVE_REPLIES = 5
+/** Passive replies kept back from partial replies, so the final answer never depends on active push. */
+const QQ_RESERVED_FINAL_REPLIES = 3
 /** Cap on tracked inbound ids; evict oldest beyond this so the map can't grow unbounded. */
 const QQ_MAX_PASSIVE_ENTRIES = 1000
 
@@ -707,6 +709,21 @@ class QqAdapter extends ChannelAdapter {
     }
   }
 
+  /** Spends only spare passive replies: active push is rate-limited and may be off for a group. */
+  async sendPartialReply(chatId: string, text: string, opts?: SendMessageOptions): Promise<boolean> {
+    const msgId = opts?.replyToMessageId
+    const entry = typeof msgId === 'string' ? this.passiveReplies.get(`${chatId}:${msgId}`) : undefined
+    if (!entry || Date.now() - entry.receivedAt > this.passiveReplyTtl(chatId)) return false
+    const remaining = QQ_MAX_PASSIVE_REPLIES - entry.seq - splitMessage(text, QQ_MAX_LENGTH).length
+    if (remaining < QQ_RESERVED_FINAL_REPLIES) return false
+    await this.sendMessage(chatId, text, opts)
+    return true
+  }
+
+  private passiveReplyTtl(chatId: string): number {
+    return QQ_PASSIVE_REPLY_TTL[chatId.split(':')[0]] ?? QQ_PASSIVE_REPLY_TTL_DEFAULT
+  }
+
   private async sendToChat(chatId: string, text: string, replyToMsgId?: string): Promise<void> {
     const [type, id] = chatId.split(':')
 
@@ -730,7 +747,7 @@ class QqAdapter extends ChannelAdapter {
         throw new Error(`Unknown chat type: ${type}`)
     }
 
-    const seq = replyToMsgId ? this.nextPassiveSeq(chatId, type, replyToMsgId) : undefined
+    const seq = replyToMsgId ? this.nextPassiveSeq(chatId, replyToMsgId) : undefined
     if (seq !== undefined) {
       body.msg_id = replyToMsgId
       // v2 group/C2C dedupe repeat replies sharing one msg_id; a unique seq keeps every chunk.
@@ -747,11 +764,11 @@ class QqAdapter extends ChannelAdapter {
    * to fall back to active push once the reply window has lapsed or the per-msg_id cap (5) is hit.
    * Advancing the seq keeps chunked replies from being deduped by QQ (same msg_id + msg_seq fails).
    */
-  private nextPassiveSeq(chatId: string, type: string, msgId: string): number | undefined {
+  private nextPassiveSeq(chatId: string, msgId: string): number | undefined {
     const key = `${chatId}:${msgId}`
     const entry = this.passiveReplies.get(key)
     if (!entry) return undefined
-    const ttl = QQ_PASSIVE_REPLY_TTL[type] ?? QQ_PASSIVE_REPLY_TTL_DEFAULT
+    const ttl = this.passiveReplyTtl(chatId)
     if (Date.now() - entry.receivedAt > ttl) {
       this.passiveReplies.delete(key)
       // The inbound msg_id has expired, so this reply degrades to an active push, which QQ

@@ -122,6 +122,11 @@ class WeChatAdapter extends ChannelAdapter {
     }
   }
 
+  async sendPartialReply(chatId: string, text: string): Promise<boolean> {
+    await this.sendMessage(chatId, text)
+    return true
+  }
+
   override async sendFile(chatId: string, file: FileAttachment): Promise<void> {
     const bot = this.getConnectedBot()
     await bot.sendFile(chatId, file.filename, Buffer.from(file.data, 'base64'), file.media_type)
