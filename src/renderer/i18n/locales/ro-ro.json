@@ -6748,6 +6748,7 @@
   "settings.models.context_management.compress_model": "Model de comprimare",
   "settings.models.context_management.compress_model_follow": "Urmează modelul curent",
   "settings.models.context_management.compress_model_unavailable": "Acest model nu poate comprima conversațiile. Alegeți alt model.",
+  "settings.models.context_management.compress_scope": "Acest model și acest prag se aplică discuțiilor cu asistenții. În sesiunile agenților, mediul de execuție gestionează comprimarea.",
   "settings.models.context_management.compress_threshold": "Prag de declanșare a compresiei",
   "settings.models.context_management.compress_threshold_description": "Comprimă atunci când conversația depășește acest procent din contextul de intrare disponibil (fereastra de context a modelului minus ieșirea rezervată). Asistenții pot suprascrie această setare",
   "settings.models.context_management.enabled": "Activează gestionarea contextului",

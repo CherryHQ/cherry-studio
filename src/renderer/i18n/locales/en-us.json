@@ -6743,6 +6743,7 @@
   "settings.models.context_management.compress_model": "Compression model",
   "settings.models.context_management.compress_model_follow": "Follow current model",
   "settings.models.context_management.compress_model_unavailable": "This model can’t compress conversations. Choose another model.",
+  "settings.models.context_management.compress_scope": "This model and threshold apply to assistant chats. Agent sessions use the runtime’s own compression rules.",
   "settings.models.context_management.compress_threshold": "Compression trigger threshold",
   "settings.models.context_management.compress_threshold_description": "Compress once the conversation passes this percentage of the available input context (the model context window minus the reserved output). Assistants can override this",
   "settings.models.context_management.enabled": "Enable context management",
