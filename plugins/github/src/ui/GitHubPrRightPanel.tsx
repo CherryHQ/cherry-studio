@@ -126,6 +126,11 @@ function getPrTargetKey(
   return `${repoKey}\0${prNumber}`
 }
 
+function getDraftHostFromKey(draftKey: string): string | null {
+  const sep = draftKey.indexOf('\0')
+  return sep > 0 ? draftKey.slice(0, sep).toLowerCase() : null
+}
+
 function getExpectedRepoFromView(
   detail: PullRequestDetail | null,
   status: WorkspaceGitHubStatus | null
@@ -349,8 +354,31 @@ export function GitHubPrRightPanel({
 
   const handleAuthChanged = useCallback(
     (payload?: { readonly host?: string }) => {
-      if (payload?.host && payload.host.toLowerCase() !== activeHostRef.current) return
-      resetWritableUiState()
+      const changedHost = payload?.host?.trim().toLowerCase()
+      if (!changedHost) {
+        resetWritableUiState()
+        return
+      }
+      setDraftsByPrKey((prev) => {
+        let changed = false
+        const next: Record<string, PrRightPanelDraft> = {}
+        for (const [key, draft] of Object.entries(prev)) {
+          if ((getDraftHostFromKey(key) ?? activeHostRef.current) === changedHost) {
+            changed = true
+            continue
+          }
+          next[key] = draft
+        }
+        return changed ? next : prev
+      })
+      setPendingMerge((prev) => {
+        if (!prev) return null
+        return (getDraftHostFromKey(prev.targetKey) ?? activeHostRef.current) === changedHost ? null : prev
+      })
+      if (activeHostRef.current === changedHost) {
+        setReviewPopoverOpen(false)
+        setExpandedLogs({})
+      }
     },
     [resetWritableUiState]
   )

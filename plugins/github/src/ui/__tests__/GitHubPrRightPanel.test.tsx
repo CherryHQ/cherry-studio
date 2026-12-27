@@ -15,7 +15,7 @@ import { vcsTargetBranchChangedEvent } from '@cherrystudio/plugin-vcs/contract'
 
 import { githubEvents } from '../../events'
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
-import { dispatchGitHubWorkspaceRefresh } from '../events'
+import { dispatchGitHubWorkspaceRefresh, setSelectedGitHubPr } from '../events'
 import { clearAllGitHubUiCaches, syncGitHubIdentity } from '../githubDataCache'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
 import { useWorkspaceGitHubStatusQuery } from '../githubQueries'
@@ -32,6 +32,9 @@ const persistMockState = new Map<string, unknown>()
 const mockRpcClient = {
   workspace: {
     status: (...args: unknown[]) => mockWorkspaceStatus(...args)
+  },
+  inbox: {
+    detail: vi.fn()
   },
   pr: {
     artifacts: vi.fn(),
@@ -1150,16 +1153,30 @@ describe('GitHubPrRightPanel', () => {
     expect(mockWorkspaceStatus).not.toHaveBeenCalled()
     localView.unmount()
 
-    // 2. Session bound to an enterprise PR on a github.com workspace displaying its own branch PR:
-    //    displayed host is github.com, so ghe.corp.com auth change MUST NOT clear the github.com draft.
+    // 2. Session bound to an enterprise PR (production NUL-delimited identity key format) on a github.com
+    //    workspace displaying its own branch PR:
+    //    - ghe.corp.com auth change MUST NOT clear the displayed github.com draft;
+    //    - writing a draft on the enterprise PR, switching back to github.com branch PR, and receiving
+    //      github.com auth change MUST preserve the unsent enterprise draft when returning to it.
     persistMockState.set('pr_agent_sessions', {
-      'ghe.corp.com/corp/app#7': ['s-mixed']
+      'ghe.corp.com::ent-alice\0corp/app#7': ['s-mixed']
     })
     try {
       mockWorkspaceStatus.mockResolvedValue(
         makeStatus({ host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' })
       )
       mockPrDetail.mockResolvedValue(makeDetail({ host: 'github.com', title: 'Workspace Branch PR' }))
+      mockRpcClient.inbox.detail.mockResolvedValue({
+        ...makeDetail({
+          host: 'ghe.corp.com',
+          owner: 'corp',
+          repo: 'app',
+          number: 7,
+          title: 'Enterprise Bound PR',
+          viewerLogin: 'ent-alice'
+        }),
+        isCrossRepository: false
+      })
 
       render(
         <GitHubPrRightPanel
@@ -1170,9 +1187,10 @@ describe('GitHubPrRightPanel', () => {
       )
       await waitFor(() => expect(screen.getByText('Workspace Branch PR')).toBeTruthy())
 
-      const commentBox = screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder')
-      fireEvent.change(commentBox, { target: { value: 'Draft on displayed github.com PR' } })
-
+      // Draft on displayed github.com PR survives ghe.corp.com auth change.
+      fireEvent.change(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder'), {
+        target: { value: 'Draft on displayed github.com PR' }
+      })
       act(() => {
         emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
           host: 'ghe.corp.com',
@@ -1183,7 +1201,52 @@ describe('GitHubPrRightPanel', () => {
       expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe(
         'Draft on displayed github.com PR'
       )
+
+      // Select enterprise PR, write an enterprise draft, switch Back to Branch (github.com),
+      // then switch accounts on github.com -> enterprise draft MUST survive when returning!
+      act(() => {
+        setSelectedGitHubPr({
+          workspacePath: '/ws-mixed',
+          host: 'ghe.corp.com',
+          owner: 'corp',
+          repo: 'app',
+          number: 7
+        })
+      })
+      await waitFor(() => expect(screen.getByText('Enterprise Bound PR')).toBeTruthy())
+      fireEvent.change(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder'), {
+        target: { value: 'Unsent enterprise draft' }
+      })
+
+      act(() => {
+        setSelectedGitHubPr(null)
+      })
+      await waitFor(() => expect(screen.getByText('Workspace Branch PR')).toBeTruthy())
+
+      act(() => {
+        emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+          host: 'github.com',
+          authenticated: true,
+          username: 'gh-bob'
+        })
+      })
+      expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe('')
+
+      act(() => {
+        setSelectedGitHubPr({
+          workspacePath: '/ws-mixed',
+          host: 'ghe.corp.com',
+          owner: 'corp',
+          repo: 'app',
+          number: 7
+        })
+      })
+      await waitFor(() => expect(screen.getByText('Enterprise Bound PR')).toBeTruthy())
+      expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe(
+        'Unsent enterprise draft'
+      )
     } finally {
+      setSelectedGitHubPr(null)
       persistMockState.clear()
     }
   })

@@ -1697,4 +1697,54 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await waitFor(() => expect(screen.getByText('Bob body')).toBeTruthy())
     expect(mockInboxDetail).not.toHaveBeenCalledWith(expect.objectContaining({ number: 401 }))
   })
+
+  it('keeps the previous account fenced across KeepAlive Activity tab re-entry without any intervening PR event', async () => {
+    const aliceViewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValueOnce({
+      ...aliceViewer,
+      items: [makePrItem(501, { title: 'Alice KeepAlive PR', author: 'alice' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValueOnce(makePrDetail(501, { title: 'Alice KeepAlive PR', body: 'Alice KA body' }))
+
+    function KeepAliveInbox({ visible }: { readonly visible: boolean }) {
+      return (
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <GitHubPrInboxPage />
+        </Activity>
+      )
+    }
+
+    const view = render(<KeepAliveInbox visible />)
+    await waitFor(() => expect(screen.getByText('Alice KA body')).toBeTruthy())
+    mockInboxDetail.mockClear()
+
+    // Switch to Bob with NO intervening github.pr.updated (so prInboxCache is ONLY cleared by auth-change fencing).
+    const pendingBobAuth = Promise.withResolvers<GhAuthStatus>()
+    mockAuthStatus.mockReturnValue(pendingBobAuth.promise)
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+        host: 'github.com',
+        authenticated: true,
+        username: 'bob'
+      })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('Alice KeepAlive PR')).toBeNull()
+
+    // Hide and re-show the Activity tab (retaining component state just like TabRouter/KeepAliveActivity):
+    // Alice's cached preview and identity MUST NOT resurrect while Bob's auth.status is still pending.
+    view.rerender(<KeepAliveInbox visible={false} />)
+    view.rerender(<KeepAliveInbox visible />)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('Alice KeepAlive PR')).toBeNull()
+    expect(mockInboxDetail).not.toHaveBeenCalled()
+  })
 })
