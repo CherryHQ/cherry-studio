@@ -55,6 +55,19 @@ describe('registrationBegin', () => {
     await expect(pending).rejects.toThrow(/aborted/i)
     expect(vi.mocked(net.fetch)).toHaveBeenCalledOnce()
   })
+
+  it('keeps a surrogate pair intact when truncating a long non-JSON body', async () => {
+    const body = 'a'.repeat(199) + '😀' + 'tail'
+    vi.mocked(net.fetch).mockResolvedValueOnce({ text: async () => body } as Response)
+
+    const error = await registrationBegin('feishu').catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(Error)
+    const message = (error as Error).message
+    expect(message).toBe(`Invalid JSON from Feishu registration API: ${'a'.repeat(199)}`)
+    const lastCodeUnit = message.charCodeAt(message.length - 1)
+    expect(lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff).toBe(false)
+  })
 })
 
 describe('registrationPoll', () => {

@@ -219,9 +219,6 @@ export function localContext(
       ...(handoffCutoff && {
         handoffCutoffMessageId: handoffCutoff,
         handoffStatus: 'pending' as const
-      }),
-      ...(detached && {
-        projectionState: { referenceHistory: true }
       })
     })
     return reserved

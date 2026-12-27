@@ -45,6 +45,7 @@ import PermissionRequestComposer, {
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
+import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
@@ -436,6 +437,13 @@ const AgentChat = ({
     (nextModel?: Model) => handleAgentModelChange(nextModel, true),
     [handleAgentModelChange]
   )
+  const handleSessionModelSelect = useCallback(
+    (nextModel?: Model) => {
+      if (runtime.editing) return
+      return handleAgentModelChange(nextModel, false)
+    },
+    [handleAgentModelChange, runtime.editing]
+  )
   const handleSessionWorkspaceChange = useCallback(
     (workspaceId: string | null) => {
       if (environmentBusy) return
@@ -782,6 +790,8 @@ const AgentChat = ({
         onAgentChange={handleSessionAgentChange}
         agentChanging={sessionAgentChanging}
         onModelSelect={handleAgentModelSelect}
+        onSessionModelSelect={activeAgent?.type !== 'local' ? handleSessionModelSelect : undefined}
+        modelFilter={agentModelFilter}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onCreateEmptySession={sessionAgentId && onCreateEmptySession ? handleCreateEmptySession : undefined}
         onStartNewTaskConversation={onStartNewTaskConversation}
@@ -866,6 +876,8 @@ interface AgentChatSessionCenterProps {
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
   onModelSelect?: (model: Model | undefined) => void | Promise<void>
+  onSessionModelSelect?: (model: Model | undefined) => void | Promise<void>
+  modelFilter?: ModelSelectorFilter
   onOpenCitationsPanel: (payload: { citations: Citation[] }) => void
   onCreateEmptySession?: () => void | Promise<unknown>
   onStartNewTaskConversation?: (agentId: string) => void
@@ -900,6 +912,8 @@ const AgentChatSessionCenter = ({
   onAgentChange,
   agentChanging,
   onModelSelect,
+  onSessionModelSelect,
+  modelFilter,
   onOpenCitationsPanel,
   onCreateEmptySession,
   onStartNewTaskConversation,
@@ -1194,7 +1208,12 @@ const AgentChatSessionCenter = ({
       setActiveBranch={runtime.setActiveBranch}
       deleteMessage={runtime.deleteMessage}
       startEditing={runtime.startEditing}
+      retryMessage={runtime.retryMessage}
+      activeModel={activeModel}
+      onModelSelect={onSessionModelSelect}
+      modelFilter={modelFilter}
       editBusy={runtime.editBusy}
+      isEditing={Boolean(runtime.editing)}
       respondToolApproval={runtime.respondToolApproval}
       readOnly={checkingRestore || historyOnly}
       onLocalRestoreChecked={checkLocalRestore ? setLocalRestoreUnavailable : undefined}

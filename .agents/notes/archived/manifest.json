@@ -72,6 +72,20 @@
       "successor": "src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetails.tsx"
     },
     {
+      "path": ".agents/notes/archived/architecture/2026-12-25-plugin-cache-events-query.md",
+      "sha256": "b09d5081a1ed304fd6bc2d69db70b5a591f5fc49726127f779c94b4e0ec905d2",
+      "archivedAt": "2026-12-26",
+      "disposition": "superseded",
+      "successor": ".agents/notes/implemented/architecture/2026-12-26-plugin-cache-consistency-model.md"
+    },
+    {
+      "path": ".agents/notes/archived/architecture/2026-12-25-plugin-cache-events-query.zh.md",
+      "sha256": "2e33915cb48dade2abe095ebb682ba071704e681848b87734a5cf0e9736c3ea4",
+      "archivedAt": "2026-12-26",
+      "disposition": "superseded",
+      "successor": ".agents/notes/implemented/architecture/2026-12-26-plugin-cache-consistency-model.md"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-10-18-webdav-upload-size-errors.md",
       "sha256": "3a37e57c48d90bdc8ae6d837d46b92e84cad76345fa30bf40134676b8ee485ec",
       "archivedAt": "2026-12-25",

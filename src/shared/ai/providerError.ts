@@ -280,6 +280,45 @@ export function isAutoToolChoiceUnsupported(message: string): boolean {
   )
 }
 
+const COMPACTION_SUMMARIZATION_PREFIX = /^(?:Compaction failed:\s*)?Summarization failed:\s*([\s\S]+)$/i
+
+/**
+ * Matches an automatic context-compaction summarization request stopped by the provider's content filter.
+ */
+export function isCompactionContentFilterError(error: unknown, compactionError = false): boolean {
+  if (typeof error === 'string') {
+    const trimmed = error.trim()
+    const match = COMPACTION_SUMMARIZATION_PREFIX.exec(trimmed)
+    if (!match && !compactionError) return false
+    return classifyErrorCategory({ text: match ? match[1] : trimmed }) === 'content'
+  }
+  if (!error || typeof error !== 'object') return false
+  const record = error as Record<string, unknown>
+  if (record.i18nKey === 'compaction_content_filtered') return true
+  const message = typeof record.message === 'string' ? record.message.trim() : ''
+  const match = COMPACTION_SUMMARIZATION_PREFIX.exec(message)
+  if (!match && !compactionError && record.compactionError !== true) return false
+  const innerText = match ? match[1] : message
+  const responseBodyText = typeof record.responseBody === 'string' ? record.responseBody : ''
+  let dataText = ''
+  if (record.data !== undefined && record.data !== null) {
+    try {
+      dataText = typeof record.data === 'string' ? record.data : JSON.stringify(record.data)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const finishReason = typeof record.finishReason === 'string' ? record.finishReason : undefined
+  const codes = getProviderErrorCodes(record)
+  return (
+    classifyErrorCategory({
+      text: [innerText, responseBodyText, dataText].filter(Boolean).join('\n'),
+      codes,
+      finishReason
+    }) === 'content'
+  )
+}
+
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
   const text =
     payloadText(source.responseBody) ||

@@ -78,6 +78,11 @@ export const validRegistry = {
       }
     }
   },
+  minicpm: {
+    runtime: 'remote',
+    isSupported: () => true,
+    capabilities: {}
+  },
   mistral: {
     runtime: 'remote',
     isSupported: () => true,
@@ -88,6 +93,7 @@ export const validRegistry = {
     isSupported: () => true,
     capabilities: {}
   },
+  jina: { runtime: 'remote', isSupported: () => true, capabilities: {} },
   'open-mineru': {
     runtime: 'remote',
     isSupported: () => true,

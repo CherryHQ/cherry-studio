@@ -151,7 +151,9 @@ const fileProcessorKeyMap = {
   'local-document': 'settings.tool.file_processing.processors.local_document.name',
   system: 'provider.system',
   tesseract: 'provider.tesseract',
+  minicpm: 'settings.tool.file_processing.processors.minicpm.name',
   mistral: 'provider.mistral',
+  jina: 'provider.jina',
   'open-mineru': 'provider.open-mineru'
 } as const
 
@@ -363,6 +365,7 @@ const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.empiriolabs]: 'settings.mcp.builtinServersDescriptions.empiriolabs',
   [BuiltinMcpServerNames.kling]: 'settings.mcp.builtinServersDescriptions.kling',
   [BuiltinMcpServerNames.klingCn]: 'settings.mcp.builtinServersDescriptions.kling_cn',
+  [BuiltinMcpServerNames.hypepaper]: 'settings.mcp.builtinServersDescriptions.hypepaper',
   [BuiltinMcpServerNames.mcpAutoInstall]: 'settings.mcp.builtinServersDescriptions.mcp_auto_install',
   [BuiltinMcpServerNames.memory]: 'settings.mcp.builtinServersDescriptions.memory',
   [BuiltinMcpServerNames.sequentialThinking]: 'settings.mcp.builtinServersDescriptions.sequentialthinking',

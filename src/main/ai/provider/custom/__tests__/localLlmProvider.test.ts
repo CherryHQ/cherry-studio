@@ -224,6 +224,34 @@ describe('local-llm language model', () => {
     ])
   })
 
+  it('decodes inline data URL attachments regardless of scheme case', async () => {
+    generate.mockResolvedValue(RESULT)
+    await createLocalLlmProvider()
+      .languageModel('qwen3.5-4b-q4_k_m')
+      .doGenerate(
+        callOptions({
+          prompt: [
+            {
+              role: 'user',
+              content: [
+                { type: 'file', data: 'data:image/png;base64,AQI=', mediaType: 'image/png' },
+                { type: 'file', data: 'DATA:image/png;base64,AQI=', mediaType: 'image/png' }
+              ]
+            }
+          ]
+        })
+      )
+    expect(generate.mock.calls[0][1].prompt).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'file', mediaType: 'image/png', data: 'AQI=' },
+          { type: 'file', mediaType: 'image/png', data: 'AQI=' }
+        ]
+      }
+    ])
+  })
+
   it('rejects images on a text-only model and file URLs on a vision model', async () => {
     for (const [modelId, data] of [
       ['gpt-oss-20b-mxfp4', 'AQI='],

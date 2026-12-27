@@ -82,6 +82,8 @@ interface ScrollerEventHandlers {
   /** Wired into virtua's `onScroll(offset)` callback. */
   onScroll(offset: number): void
   onScrollEnd(): void
+  /** Wired into virtua's `onResize()` callback so freeze slack updates before paint. */
+  onResize(): void
 }
 
 /** Data item enriched with stable identity for virtua and DOM navigation. */
@@ -207,10 +209,17 @@ export function useChatVirtualizerRuntime<T>({
   const smoothScroll = useSmoothScrollAnimation(scrollerRef)
   const bottomScrollAnimatingRef = useRef(false)
   const cancelBottomScroll = useCallback(() => {
-    if (!bottomScrollAnimatingRef.current) return
+    const wasAnimating = bottomScrollAnimatingRef.current
     bottomScrollAnimatingRef.current = false
+    /**
+     * @quirk virtua-cancel-scroll-on-reading: Cancel Virtua's 150ms scrollToIndex retry loop via patched VirtualizerHandle.cancelScroll()
+     * @why Virtua's scrollToIndex stays subscribed to UPDATE_SIZE_EVENT for 150ms (resetting on each resize) and scrollTo(scrollTop) starts a new 150ms loop instead of cancelling
+     * @revisit When upstream virtua exposes VirtualizerHandle.cancelScroll()
+     */
+    vlistHandleRef.current?.cancelScroll?.()
+    if (!wasAnimating) return
     const scroller = scrollerRef.current
-    if (scroller) vlistHandleRef.current?.scrollTo(scroller.scrollTop)
+    if (scroller) scroller.scrollTo?.({ top: scroller.scrollTop, behavior: 'instant' })
   }, [])
   const [isScrollToBottomButtonVisible, setIsScrollToBottomButtonVisible] = useState(false)
   const isScrollToBottomButtonVisibleRef = useRef(false)
@@ -564,12 +573,13 @@ export function useChatVirtualizerRuntime<T>({
   const beginUserScrollGesture = useCallback(() => {
     if (userScrollGestureRef.current) return
     explicitNavigationBaseRef.current = null
+    cancelBottomScroll()
     // Any slack belongs to the old resting position. Once the user moves the
     // native thumb, its live scroll range must be the only range in play.
     setFreezeSpacerHeight(0)
     freezeBaselineScrollHeightRef.current = getNaturalScrollHeight()
     userScrollGestureRef.current = true
-  }, [getNaturalScrollHeight, setFreezeSpacerHeight])
+  }, [cancelBottomScroll, getNaturalScrollHeight, setFreezeSpacerHeight])
 
   const settleUserScrollGesture = useCallback(() => {
     // Native wheel/key input can produce several scroll frames before settling.
@@ -787,43 +797,31 @@ export function useChatVirtualizerRuntime<T>({
 
   // ---- ResizeObserver: viewport freeze + auto-stick --------------------
 
-  useLayoutEffect(() => {
-    const content = contentRef.current
-    const scroller = scrollerRef.current
-    if (!content || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      const isReading = !viewportFollow.isFollowing()
-      const shouldHoldRestingViewport =
-        isReading && !userScrollGestureRef.current && !scrollbarDragActiveRef.current && !autoscrollActiveRef.current
-      if (shouldHoldRestingViewport) {
-        // Restore range from the currently committed DOM before re-asserting
-        // scrollTop. Disclosure collapse may already have let the browser clamp
-        // the frozen viewport.
-        maintainFreezeScrollRange()
+  const handleContentResize = useCallback(() => {
+    const isReading = !viewportFollow.isFollowing()
+    const shouldHoldRestingViewport =
+      isReading && !userScrollGestureRef.current && !scrollbarDragActiveRef.current && !autoscrollActiveRef.current
+    if (shouldHoldRestingViewport) {
+      // Restore range from the currently committed DOM before re-asserting
+      // scrollTop. Disclosure collapse may already have let the browser clamp
+      // the frozen viewport.
+      maintainFreezeScrollRange()
+    }
+    flushAutoStick()
+    if (shouldHoldRestingViewport) {
+      // The single writer while the user drives: hold the frozen viewport
+      // against whatever just resized (streaming growth, block toggles,
+      // composer/viewport changes, async renders).
+      maintainFreezeScrollRange()
+      // A fresh keyboard/pointer intent means a native scroll is in flight
+      // but the gesture latch is not set yet (onScroll hasn't fired).
+      // Suppress the snap-back so the native scroll can land; onScroll will
+      // call beginUserScrollGesture() once it observes the real offset.
+      if (!isUserScrollIntentPending()) {
+        reassertFreeze()
       }
-      flushAutoStick()
-      if (shouldHoldRestingViewport) {
-        // The single writer while the user drives: hold the frozen viewport
-        // against whatever just resized (streaming growth, block toggles,
-        // composer/viewport changes, async renders).
-        maintainFreezeScrollRange()
-        // A fresh keyboard/pointer intent means a native scroll is in flight
-        // but the gesture latch is not set yet (onScroll hasn't fired).
-        // Suppress the snap-back so the native scroll can land; onScroll will
-        // call beginUserScrollGesture() once it observes the real offset.
-        if (!isUserScrollIntentPending()) {
-          reassertFreeze()
-        }
-      }
-      if (!viewportFollow.isFollowing()) updateScrollToBottomButtonVisibility()
-    })
-    observer.observe(content)
-    // Also observe the scroller — the composer can expand (long paste) and
-    // shrink the viewport without changing content height. Without this, the
-    // freeze range stays sized for the old viewport and turns into phantom scroll
-    // room below the messages.
-    if (scroller) observer.observe(scroller)
-    return () => observer.disconnect()
+    }
+    if (!viewportFollow.isFollowing()) updateScrollToBottomButtonVisibility()
   }, [
     flushAutoStick,
     isUserScrollIntentPending,
@@ -832,6 +830,20 @@ export function useChatVirtualizerRuntime<T>({
     updateScrollToBottomButtonVisibility,
     viewportFollow
   ])
+
+  useLayoutEffect(() => {
+    const content = contentRef.current
+    const scroller = scrollerRef.current
+    if (!content || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(handleContentResize)
+    observer.observe(content)
+    // Also observe the scroller — the composer can expand (long paste) and
+    // shrink the viewport without changing content height. Without this, the
+    // freeze range stays sized for the old viewport and turns into phantom scroll
+    // room below the messages.
+    if (scroller) observer.observe(scroller)
+    return () => observer.disconnect()
+  }, [handleContentResize])
 
   useLayoutEffect(() => {
     const content = contentRef.current
@@ -1035,7 +1047,10 @@ export function useChatVirtualizerRuntime<T>({
     // throttle that paces the in-flight `onScroll` saves.
     saveScrollPosition(true)
   }, [captureFreezeAnchor, saveScrollPosition, settleUserScrollGesture, stickToEffectiveBottom, viewportFollow])
-  const scrollerProps = useMemo(() => ({ onWheel, onScroll, onScrollEnd }), [onScroll, onScrollEnd, onWheel])
+  const scrollerProps = useMemo(
+    () => ({ onWheel, onScroll, onScrollEnd, onResize: handleContentResize }),
+    [handleContentResize, onScroll, onScrollEnd, onWheel]
+  )
 
   // ---- selection-survival keepMounted --------------------------------
 
