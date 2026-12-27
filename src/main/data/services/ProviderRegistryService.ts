@@ -76,6 +76,9 @@ import { describeRegistryLoadFailure } from './utils/registryLoadFailure'
 const logger = loggerService.withContext('DataApi:ProviderRegistryService')
 const REGISTRY_IDLE_TTL_MS = 30_000
 const FALLBACK_LOG_INTERVAL_MS = 10 * 60_000
+const bundledRealtimeModelIds = new Set(
+  bundledCatalog.models.models.filter((model) => model.realtimeOnly).map((model) => model.id)
+)
 
 interface RegistryFallback {
   file: RegistryFileName
@@ -512,6 +515,8 @@ export function mergePresetModel(
   } = applyPresetAndOverride(presetModel, catalogOverride)
 
   const reasoning = resolveReasoning(reasoningSupport ?? presetModel.reasoning, profile)
+  // Compatible snapshots published before realtimeOnly omit this transport restriction.
+  const realtimeOnly = presetModel.realtimeOnly ?? bundledRealtimeModelIds.has(presetModel.id)
   const resolvedCapabilities = reasoningSupport
     ? Array.from(new Set([...capabilities, MODEL_CAPABILITY.REASONING]))
     : capabilities
@@ -533,7 +538,7 @@ export function mergePresetModel(
     endpointTypes,
     supportsStreaming: true,
     reasoning,
-    ...(presetModel.realtimeOnly ? { supportsChat: false } : {}),
+    ...(realtimeOnly ? { supportsChat: false } : {}),
     ...(catalogOverride?.supportsFastMode ? { supportsFastMode: true } : {}),
     ...(serviceTierControl ? { requestControls: { serviceTier: projectServiceTierControl(serviceTierControl) } } : {}),
     parameterSupport: projectModelParameterSupport(parameterSupport),
