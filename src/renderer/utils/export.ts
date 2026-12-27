@@ -1,3 +1,7 @@
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { visit } from 'unist-util-visit'
+
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { readTextFile } from '@renderer/utils/file'
 import { markdownToPlainText } from '@renderer/utils/markdown'
@@ -38,69 +42,57 @@ export function getTitleFromString(str: string, length: number = 80): string {
   return title
 }
 
-interface MarkdownSegment {
+export interface MarkdownSegment {
   text: string
   isCode: boolean
 }
 
-const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
-const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+const FLOW_HTML_PARENTS = new Set(['root', 'blockquote', 'listItem'])
+const PRE_BLOCK_START_REGEX = /^[ \t]*<pre(?=[\s>]|$)/i
+const markdownParser = unified().use(remarkParse).freeze()
 
-/**
- * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
- * so nested, empty, and unclosed code fences keep their exact contents untouched.
- */
-function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
-  const lines = content.match(/[^\n]*\n|[^\n]+$/g)
-  if (!lines) return [{ text: content, isCode: false }]
-
+function splitMarkdownCodeBlocks(content: string): MarkdownSegment[] {
   const segments: MarkdownSegment[] = []
-  let buffer = ''
-  let openFence: { char: '`' | '~'; length: number } | null = null
+  let cursor = 0
 
-  const flush = (isCode: boolean) => {
-    if (!buffer) return
-    segments.push({ text: buffer, isCode })
-    buffer = ''
-  }
+  visit(markdownParser.parse(content), ['code', 'html'], (node, _index, parent) => {
+    if (
+      node.type === 'html' &&
+      (!parent || !FLOW_HTML_PARENTS.has(parent.type) || !PRE_BLOCK_START_REGEX.test(node.value))
+    )
+      return
+    const { position } = node
+    if (!position) return
+    const { start, end } = position
+    if (typeof start.offset !== 'number' || typeof end.offset !== 'number') return
 
-  for (const line of lines) {
-    const lineBreakIndex = line.endsWith('\r\n') ? line.length - 2 : line.endsWith('\n') ? line.length - 1 : line.length
-    const lineBody = line.slice(0, lineBreakIndex)
-    const lineBreak = line.slice(lineBreakIndex)
-
-    if (!openFence) {
-      const match = FENCE_OPEN_REGEX.exec(lineBody)
-      if (match) {
-        const [, fence, info] = match
-        const char = fence[0] as '`' | '~'
-        // Backtick fence info strings cannot contain backticks (keeps line-leading inline code intact).
-        if (char === '~' || !info.includes('`')) {
-          flush(false)
-          openFence = { char, length: fence.length }
-          buffer = line
-          continue
-        }
-      }
-      buffer += line
-      continue
+    // Keep indentation and container prefixes on the opening line with the original code.
+    const lineStart = start.offset - start.column + 1
+    if (cursor < lineStart) {
+      segments.push({ text: content.slice(cursor, lineStart), isCode: false })
     }
+    segments.push({ text: content.slice(lineStart, end.offset), isCode: true })
+    cursor = end.offset
+  })
 
-    const closeMatch = FENCE_CLOSE_REGEX.exec(lineBody)
-    if (closeMatch && closeMatch[1][0] === openFence.char && closeMatch[1].length >= openFence.length) {
-      buffer += lineBody
-      flush(true)
-      openFence = null
-      // Keep the trailing line break in prose so adjacent lines normalize unchanged.
-      buffer = lineBreak
-      continue
-    }
-
-    buffer += line
+  if (cursor < content.length) {
+    segments.push({ text: content.slice(cursor), isCode: false })
   }
-
-  flush(openFence !== null)
   return segments
+}
+
+export function mapMarkdownProseBlocks<T extends { contents: string[] }>(
+  content: string,
+  transform: (proseParts: string[]) => T
+): Omit<T, 'contents'> & { content: string; segments: MarkdownSegment[] } {
+  const segments = splitMarkdownCodeBlocks(content)
+  const proseParts = segments.filter((segment) => !segment.isCode).map((segment) => segment.text)
+  const { contents: resolvedProse, ...rest } = transform(proseParts)
+  let proseIndex = 0
+  const resolvedSegments: MarkdownSegment[] = segments.map((segment) =>
+    segment.isCode ? segment : { text: resolvedProse[proseIndex++] ?? '', isCode: false }
+  )
+  return { ...rest, content: resolvedSegments.map((segment) => segment.text).join(''), segments: resolvedSegments }
 }
 
 /**
@@ -114,7 +106,15 @@ export const processCitations = (
   mode: 'remove' | 'normalize' = 'remove',
   formatFootnoteLabel: (num: string) => string = (num) => num
 ): string => {
-  const processedParts = splitMarkdownCodeFences(content).map(({ text: part, isCode }) => {
+  return processCitationSegments(splitMarkdownCodeBlocks(content), mode, formatFootnoteLabel)
+}
+
+export const processCitationSegments = (
+  segments: readonly MarkdownSegment[],
+  mode: 'remove' | 'normalize' = 'remove',
+  formatFootnoteLabel: (num: string) => string = (num) => num
+): string => {
+  const processedParts = segments.map(({ text: part, isCode }) => {
     if (isCode) {
       return part
     }
@@ -163,7 +163,10 @@ export const processCitations = (
     return restored.replace(new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'), (_, idx) => inlineCode[Number(idx)])
   })
 
-  return processedParts.join('').trim()
+  const last = segments.length - 1
+  if (segments[0]?.isCode === false) processedParts[0] = processedParts[0].trimStart()
+  if (segments[last]?.isCode === false) processedParts[last] = processedParts[last].trimEnd()
+  return processedParts.join('')
 }
 
 /**
