@@ -2,6 +2,8 @@
 description: buildAgentParams and the RequestFeature model composing plugins, tools, hooks, and provider quirks per request
 sources:
   - src/main/ai/utils/modelParameters.ts
+  - src/main/ai/contextBuild/resolveCompressionModel.ts
+  - src/main/ai/tools/adapters/aiSdk/repair.ts
   - src/main/ai/replay
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
@@ -140,6 +142,12 @@ defines the order of model adapters. Reasoning extraction runs before simulated 
 After `contextBuildFeature` prepares the prompt, `privacyRedactionFeature` masks readable
 content before cache markers and text flattening. See [Privacy Redaction](./privacy-redaction.md)
 for exemptions, failure handling and response restoration.
+
+Compression and tool argument repair create separate executors. Both use
+`maybeCreatePrivacyRedactionPlugin` to check the destination provider and
+model. The compression resolver uses the executor's plugin chain for a
+protected request. Repair sends the original arguments as the user message
+through that chain and omits validation text that could repeat a secret.
 
 Callers can append per-request `extraFeatures`; those run after the
 internal set. (AiService's analytics is *not* one of these — it is injected
