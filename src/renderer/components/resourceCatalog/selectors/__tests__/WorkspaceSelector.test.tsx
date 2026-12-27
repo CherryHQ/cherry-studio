@@ -410,16 +410,6 @@ describe('WorkspaceSelector', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(null))
   })
 
-  it('filters workspaces by name or path', () => {
-    renderSelector()
-    openPopover()
-
-    fireEvent.change(screen.getByPlaceholderText('Search work directories'), { target: { value: 'projects' } })
-
-    expect(screen.queryByRole('option', { name: /\/Users\/jd\/cherry-studio/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /cherry-studio-1/ })).toBeInTheDocument()
-  })
-
   it('scrolls the selected workspace to the start when opened', async () => {
     const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
     const onChange = vi.fn()
@@ -438,6 +428,27 @@ describe('WorkspaceSelector', () => {
     scrollIntoView.mockRestore()
   })
 
+  it('reveals the active row on Home and when a filter replaces it at the same index', async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderSelector()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const revealed = (name: string) => {
+      const option = screen.getByRole('option', { name })
+      return scroll.mock.contexts.some((row) => row instanceof HTMLElement && row.contains(option))
+    }
+    try {
+      await user.keyboard('{Home}')
+      expect(revealed('cherry-studio')).toBe(true)
+      scroll.mockClear()
+      await user.keyboard('p')
+      expect(revealed('cherry-studio-1')).toBe(true)
+      expect(onChange).not.toHaveBeenCalled()
+    } finally {
+      scroll.mockRestore()
+    }
+  })
+
   it('selects the clicked project by id', async () => {
     const user = userEvent.setup()
     const { onChange } = renderSelector()
@@ -451,16 +462,16 @@ describe('WorkspaceSelector', () => {
     const { onChange } = renderSelector()
     await user.click(screen.getByRole('button', { name: 'Open' }))
     const search = screen.getByRole('textbox', { name: 'Search work directories' })
-    const target = screen.getByRole('option', { name: 'cherry-studio-1' })
+    const getTarget = () => screen.getByRole('option', { name: 'cherry-studio-1' })
     await user.keyboard('{ArrowDown}')
-    expect(search).toHaveAttribute('aria-activedescendant', target.id)
+    expect(search).toHaveAttribute('aria-activedescendant', getTarget().id)
     await user.type(search, 'projects')
     await user.keyboard('{ArrowDown}')
     expect(search).toHaveFocus()
     const list = screen.getByRole('listbox')
     expect(search).toHaveAttribute('aria-controls', list.id)
-    expect(list).toContainElement(target)
-    expect(search).toHaveAttribute('aria-activedescendant', target.id)
+    expect(screen.queryByRole('option', { name: 'cherry-studio' })).not.toBeInTheDocument()
+    expect(search).toHaveAttribute('aria-activedescendant', getTarget().id)
     fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
     fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 })
     expect(onChange).not.toHaveBeenCalled()
@@ -866,7 +877,7 @@ describe('WorkspaceSelector', () => {
   it('previews capped affected resource summaries before deleting a workspace', async () => {
     const user = userEvent.setup()
     const { onChange } = renderSelector()
-    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
 
     screen.getAllByRole('button', { name: 'Delete work directory' })[0].focus()
     await user.keyboard('{Enter}')
@@ -1089,7 +1100,7 @@ describe('WorkspaceSelector', () => {
       )
 
       // 1. Submit background source -> modal closes right away and dock appears with progress & logs.
-      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Open' }))
       await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
       await user.click(await screen.findByRole('tab', { name: /bg-async/ }))
       await user.click(screen.getByRole('button', { name: 'Configure async repo' }))
@@ -1117,7 +1128,7 @@ describe('WorkspaceSelector', () => {
       )
 
       // Selector also displays the in-progress task section
-      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Open' }))
       expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('In progress')
       expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('async-repo')
       const search = screen.getByRole('textbox', { name: 'Search work directories' })

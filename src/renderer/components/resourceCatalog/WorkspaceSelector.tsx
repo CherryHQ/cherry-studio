@@ -367,7 +367,8 @@ export function WorkspaceSelector({
           rootProps={{ 'data-option-row': workspace.id, className: 'pr-1' }}
           optionProps={{
             id: getOptionId(index),
-            onMouseEnter: () => !disabled && setActiveIndex(index),
+            // Scrolling with the keyboard can move a row under a stationary pointer.
+            onMouseMove: () => !disabled && !active && setActiveIndex(index),
             'aria-selected': selected,
             'data-active': active || undefined,
             'data-option-id': workspace.id
