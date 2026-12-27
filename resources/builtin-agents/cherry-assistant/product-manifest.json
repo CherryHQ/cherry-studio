@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "16fb83e44bcadf48",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1087,6 +1087,10 @@
       {
         "id": "tokendance",
         "name": "TokenDance"
+      },
+      {
+        "id": "steadyrouter",
+        "name": "SteadyRouter"
       },
       {
         "id": "new-api",
