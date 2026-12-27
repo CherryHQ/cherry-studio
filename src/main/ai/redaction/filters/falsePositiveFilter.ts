@@ -16,8 +16,15 @@ function collectPlaceholderRanges(text: string): Array<[number, number]> {
   return ranges
 }
 
-function overlapsAny(start: number, end: number, ranges: ReadonlyArray<[number, number]>): boolean {
-  return ranges.some(([rStart, rEnd]) => start < rEnd && end > rStart)
+function conflictsWithPlaceholder(start: number, end: number, ranges: ReadonlyArray<[number, number]>): boolean {
+  let covered = 0
+  for (const [tokenStart, tokenEnd] of ranges) {
+    if (tokenStart >= end) break
+    if (tokenEnd <= start) continue
+    if (tokenStart < start || tokenEnd > end) return true
+    covered += tokenEnd - tokenStart
+  }
+  return covered === end - start
 }
 
 function isLineRangeInCode(text: string, span: DetectedSpan): boolean {
@@ -44,8 +51,8 @@ export function filterFalsePositives(
   return spans.filter((span) => {
     if (span.start < 0 || span.end <= span.start || span.end > text.length) return false
 
-    // Never double-redact an existing placeholder token.
-    if (overlapsAny(span.start, span.end, placeholderRanges)) return false
+    // Preserve whole tokens and reject cuts through them, but still mask a larger secret containing a token.
+    if (conflictsWithPlaceholder(span.start, span.end, placeholderRanges)) return false
 
     // Exact whitelist match suppresses false positives across all layers.
     if (whitelistSet.has(span.value.trim())) return false

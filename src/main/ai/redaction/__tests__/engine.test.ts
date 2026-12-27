@@ -35,6 +35,31 @@ describe('redaction engine and false-positive filter', () => {
     expect(spans[0].value).toBe(apiKey)
   })
 
+  it('masks complete passwords and custom values containing literal placeholders', () => {
+    const password = 'demo-[CS_EMAIL_1]-private'
+    const custom = '[CS_EMAIL_2]-private'
+    const text = `PASSWORD="${password}"\n${custom}`
+    const spans = detectSensitiveSpans(text, {
+      ...DEFAULT_REDACTION_SETTINGS,
+      customRules: [{ id: 'c1', name: 'Private', pattern: custom, isRegex: false, category: 'custom', enabled: true }]
+    })
+
+    expect(spans.map((span) => text.slice(span.start, span.end))).toEqual([password, custom])
+  })
+
+  it('leaves placeholder-only values intact and rejects matches cutting through either edge of a token', () => {
+    const text = 'PASSWORD="[CS_PASSWORD_1]"\nPASSWORD="[CS_EMAIL_1][CS_PHONE_1]"\nleft[CS_EMAIL_2]right'
+    const spans = detectSensitiveSpans(text, {
+      ...DEFAULT_REDACTION_SETTINGS,
+      customRules: [
+        { id: 'c1', name: 'Left', pattern: 'left[CS_', isRegex: false, category: 'custom', enabled: true },
+        { id: 'c2', name: 'Right', pattern: 'EMAIL_2]right', isRegex: false, category: 'custom', enabled: true }
+      ]
+    })
+
+    expect(spans).toEqual([])
+  })
+
   it('respects layer toggles and generates masked previews and deterministic hashes', () => {
     const offSettings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,
