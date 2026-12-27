@@ -46,10 +46,10 @@ import { isPendingApprovalReadiness } from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
-import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AssistantIconType, TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
 import { useForkTargets } from '../../contributions/forkTargets'
+import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
 import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
 const SESSION_AGENT_ICON_SIZE = 16
@@ -297,39 +297,19 @@ const SessionItem = ({
   const hasBuiltinMeta = showProjectChip || showTimeChip || showModelChip
   const hasPluginBadges = sidebarBadgeEntries.length > 0
   const shouldRenderMetaRow = !rowState.renaming && (hasBuiltinMeta || hasPluginBadges)
-  const sessionWorkingDir = useMemo(
-    () => (isSystemSession ? null : getSessionWorkingDirectory(session)),
-    [isSystemSession, session]
-  )
   const pluginSessionScope = useMemo<AgentSessionScope | null>(() => {
     if (!hasPluginBadges) return null
-    const isSystem = session.workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM
-    const activeEnvironment =
-      !isSystem && session.environment && !session.environment.releasedAt ? session.environment : null
     return {
       sessionId: session.id,
-      workspaceId: isSystem ? null : (session.workspaceId ?? null),
-      workspacePath: isSystem ? null : sessionWorkingDir,
-      environment: activeEnvironment
-        ? {
-            id: activeEnvironment.id,
-            name: activeEnvironment.name,
-            path: activeEnvironment.path,
-            pluginId: activeEnvironment.pluginId,
-            provisionerId: activeEnvironment.provisionerId
-          }
-        : null,
+      ...resolvePluginWorkspaceScope({
+        workspaceType: session.workspace?.type,
+        workspaceId: session.workspaceId,
+        workspacePath: isSystemSession ? undefined : getSessionWorkingDirectory(session),
+        environment: session.environment
+      }),
       isStreaming: isStreamPending
     }
-  }, [
-    hasPluginBadges,
-    isStreamPending,
-    session.environment,
-    session.id,
-    session.workspace?.type,
-    session.workspaceId,
-    sessionWorkingDir
-  ])
+  }, [hasPluginBadges, isStreamPending, isSystemSession, session])
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
   const handleTogglePin = useCallback(() => {
     void onTogglePin?.(session.id)

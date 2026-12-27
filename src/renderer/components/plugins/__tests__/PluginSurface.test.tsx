@@ -5,14 +5,26 @@ import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { SurfaceViews } from '@renderer/services/plugins/surfaceViews'
 import type { OutputFor } from '@shared/ipc/types'
 
-import { SurfaceBadge, SurfaceSummary } from '../PluginSurface'
+import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
 
 const scope = { sessionId: 'session', workspaceId: 'work', workspacePath: '/repo', isStreaming: false }
-const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn(() => () => {}) }))
+const { request, on, resets } = vi.hoisted(() => {
+  const resets = new Set<(event: { pluginId: string; generation: number }) => void>()
+  return {
+    request: vi.fn(),
+    resets,
+    on: (name: string, listener: Parameters<typeof resets.add>[0]) => {
+      if (name === 'plugin.surface.reset') resets.add(listener)
+      return () => resets.delete(listener)
+    }
+  }
+})
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on } }))
 afterEach(() => {
   cleanup()
-  vi.clearAllMocks()
+  resets.clear()
+  vi.useRealTimers()
+  request.mockReset()
 })
 
 function reading(count: number, revision: number): OutputFor<'plugin.surface.read'> {
@@ -37,7 +49,7 @@ it('shares one reading between slots, preserves historical data and disconnects 
   const live = render(
     <>
       <SurfaceBadge scope={scope} views={views} />
-      <SurfaceSummary scope={scope} views={views} open={open} />
+      <SurfaceContent scope={scope} views={views} open={open} />
     </>
   )
   const pane = within(live.container)
@@ -94,8 +106,8 @@ it('keeps view filters local across windows and never rolls a live reading back'
   const left = new SurfaceViews('cherry.demo', 3)
   const right = new SurfaceViews('cherry.demo', 3)
   const open = vi.fn(async () => {})
-  const first = within(render(<SurfaceSummary scope={scope} views={left} open={open} />).container)
-  const other = within(render(<SurfaceSummary scope={scope} views={right} open={open} />).container)
+  const first = within(render(<SurfaceContent scope={scope} views={left} open={open} />).container)
+  const other = within(render(<SurfaceContent scope={scope} views={right} open={open} />).container)
   fireEvent.click(await first.findByRole('radio', { name: 'Failed' }))
   expect(first.getAllByRole('row')).toHaveLength(2)
   expect(other.getAllByRole('row')).toHaveLength(3)
@@ -109,4 +121,80 @@ it('keeps view filters local across windows and never rolls a live reading back'
     left.dispose()
     right.dispose()
   })
+})
+
+it('polls shared slots once per minute and replaces a reset owner even with a read in flight', async () => {
+  vi.useFakeTimers()
+  const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  const next = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  request
+    .mockResolvedValueOnce(reading(3, 1))
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(next.promise)
+  const views = new SurfaceViews('cherry.demo', 3)
+  const environment = { id: 'env', pluginId: 'builtin.vcs', provisionerId: 'worktree', path: '/repo', name: 'Review' }
+  const live = render(
+    <>
+      <SurfaceBadge scope={{ ...scope, environment }} views={views} />
+      <SurfaceContent scope={{ ...scope, environment: { ...environment } }} views={views} open={vi.fn()} />
+    </>
+  )
+  const pane = within(live.container)
+  await act(async () => vi.advanceTimersByTimeAsync(59_999))
+  expect(pane.getByText('3 failed')).toBeTruthy()
+  expect(pane.getByText('3')).toBeTruthy()
+  act(() => {
+    for (const reset of resets) {
+      reset({ pluginId: 'cherry.other', generation: 3 })
+      reset({ pluginId: 'cherry.demo', generation: 2 })
+    }
+  })
+  expect(request).toHaveBeenCalledTimes(1)
+  const { instance, scope: source } = request.mock.calls[0][1]
+  expect(source.environmentId).toBe('env')
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(request.mock.calls[1][1].instance).toBe(instance)
+  act(() => {
+    for (const reset of resets) reset({ pluginId: 'cherry.demo', generation: 3 })
+  })
+  expect(live.container.textContent).toBe('')
+  expect(request).toHaveBeenNthCalledWith(3, 'plugin.surface.release', expect.objectContaining({ instance }))
+  expect(request).toHaveBeenNthCalledWith(4, 'plugin.surface.read', expect.objectContaining({ scope: source }))
+  expect(request.mock.calls[3][1].instance).not.toBe(instance)
+  await act(async () => next.resolve(reading(1, 1)))
+  await act(async () => pending.resolve(reading(9, 99)))
+  expect(pane.getByText('1 failed')).toBeTruthy()
+  expect(pane.getByText('1')).toBeTruthy()
+  live.unmount()
+  views.dispose()
+  expect(resets.size).toBe(0)
+  await act(async () => vi.advanceTimersByTimeAsync(60_000))
+  expect(request).toHaveBeenCalledTimes(5)
+})
+
+it('recovers a rejected selection only for the reading that initiated it', async () => {
+  const views = new SurfaceViews('cherry.demo', 1)
+  const delayed = Promise.withResolvers<void>()
+  const open = vi.fn().mockRejectedValueOnce(new Error('retired')).mockReturnValueOnce(delayed.promise)
+  request.mockResolvedValueOnce(reading(4, 1)).mockResolvedValueOnce(reading(2, 1)).mockResolvedValue(reading(1, 2))
+  const live = render(
+    <>
+      <SurfaceContent scope={scope} views={views} open={open} />
+      <SurfaceBadge scope={{ ...scope, sessionId: 'other' }} views={views} />
+    </>
+  )
+  const pane = within(live.container)
+  fireEvent.click(await pane.findByRole('button', { name: 'Inspect' }))
+  await pane.findByText('1 failed')
+  expect(pane.getByText('2')).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(request.mock.calls[2]).toEqual(request.mock.calls[0])
+  fireEvent.click(pane.getByRole('button', { name: 'Inspect' }))
+  request.mockResolvedValue(reading(3, 3))
+  await act(() => views.refresh())
+  await act(async () => delayed.reject(new Error('late rejection')))
+  expect(request).toHaveBeenCalledTimes(5)
+  act(() => views.dispose())
 })

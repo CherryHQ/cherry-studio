@@ -87,6 +87,11 @@ export class SurfaceViews {
     return source.loading
   }
 
+  retry(scope: Scope, reading: Reading) {
+    const source = this.sources.get(JSON.stringify(scope))
+    if (source?.reading === reading) void this.load(source)
+  }
+
   readonly refresh = async () => {
     await Promise.all([...this.sources.values()].map((source) => this.load(source)))
   }

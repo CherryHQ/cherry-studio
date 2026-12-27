@@ -18,7 +18,11 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import type { AgentSessionActions, AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  type AgentSessionActions,
+  type AgentSessionScope,
+  formatWorkspaceEnvironmentName
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
   Breadcrumb,
@@ -123,6 +127,7 @@ import { openFileTarget } from '@renderer/utils/openFileTarget'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDeferredToolOutput } from '@shared/ai/transport'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -136,6 +141,7 @@ import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
 import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
+import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
 import { AgentBackgroundTaskSegment } from '../AgentSessionBackgroundTasks'
 import { AgentStatusCapsulePopover } from '../AgentStatusCapsulePopover'
 import { AgentBrowserView } from './AgentBrowserView'
@@ -284,26 +290,13 @@ interface AgentRightPaneMeta {
   workspaceId?: string
   workspacePath?: string
   workspaceName?: string
-  environmentName?: string
+  environment?: AgentSessionEntity['environment']
   workspaceType?: AgentWorkspaceType
   browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
   model?: Model
   /** Switches the session's model, asking first when the session already has messages. */
   onModelChange?: (model: Model) => void
-}
-
-function resolvePluginWorkspaceScope(
-  meta: Pick<AgentRightPaneMeta, 'workspaceId' | 'workspacePath' | 'workspaceType'>
-): Pick<AgentSessionScope, 'workspaceId' | 'workspacePath'> {
-  // System sessions are private sandboxes, not user projects; hide workspace identity from project plugins.
-  if (meta.workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM) {
-    return { workspaceId: null, workspacePath: null }
-  }
-  return {
-    workspaceId: meta.workspaceId ?? null,
-    workspacePath: meta.workspacePath ?? null
-  }
 }
 
 interface AgentRightPaneRuntime {
@@ -902,7 +895,7 @@ function AgentRightPaneStateProvider({
   workspaceId,
   workspacePath,
   workspaceName,
-  environmentName,
+  environment,
   workspaceType,
   messages,
   hasOlder,
@@ -1591,7 +1584,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
-      environmentName,
+      environment,
       workspaceType,
       browserEnabled,
       model,
@@ -1613,7 +1606,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
-      environmentName,
+      environment,
       workspaceType
     ]
   )
@@ -2217,12 +2210,20 @@ function AgentChangesRightPanel({
       sessionId: sessionId ?? '',
       ...resolvePluginWorkspaceScope({
         workspaceId: scope.meta.workspaceId,
+        environment: scope.meta.environment,
         workspacePath,
         workspaceType: scope.meta.workspaceType
       }),
       isStreaming: scope.isStreaming
     }),
-    [scope.isStreaming, scope.meta.workspaceId, scope.meta.workspaceType, sessionId, workspacePath]
+    [
+      scope.isStreaming,
+      scope.meta.environment,
+      scope.meta.workspaceId,
+      scope.meta.workspaceType,
+      sessionId,
+      workspacePath
+    ]
   )
 
   const insertDiffLineComment = useCallback(
@@ -2998,7 +2999,7 @@ function AgentDetailsContent() {
         sessionId={meta.sessionId}
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
-        environmentName={meta.environmentName}
+        environmentName={meta.environment ? formatWorkspaceEnvironmentName(meta.environment.name) : undefined}
         workspaceType={meta.workspaceType}
         navigation={navigation}
         subscription={

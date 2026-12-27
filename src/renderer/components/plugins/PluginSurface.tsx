@@ -22,7 +22,7 @@ function useReading({ views, scope }: Props) {
   const subscribe = useCallback((notify: () => void) => views.subscribe(source, notify), [views, source])
   const current = () => views.current(source)
   const reading = useSyncExternalStore(subscribe, current)
-  return { reading, current }
+  return { reading, current, source }
 }
 
 export function SurfaceBadge(props: Props) {
@@ -38,25 +38,28 @@ export function SurfaceBadge(props: Props) {
   )
 }
 
-export function SurfaceSummary({
+export function SurfaceContent({
   views,
   scope,
   open,
+  slot = 'summary',
   renderSection
 }: Props & {
   open: (gesture: SurfaceGesture) => Promise<void>
-  renderSection?: (content: ReactNode) => ReactNode
+  slot?: 'header' | 'summary'
+  renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
 }) {
-  const { reading, current } = useReading({ views, scope })
-  if (!reading?.summary) return null
+  const { reading, current, source } = useReading({ views, scope })
+  if (!reading?.[slot]) return null
   const actions = new Map(
     reading.refs.map((ref) => [
       ref,
       () => {
-        if (current() === reading) void open({ ...reading.owner, revision: reading.revision, ref }).catch(views.refresh)
+        if (current() === reading)
+          void open({ ...reading.owner, revision: reading.revision, ref }).catch(() => views.retry(source, reading))
       }
     ])
   )
-  const body = <GenUiRenderer key={reading.owner.instance} input={reading.summary} interactive actions={actions} />
-  return renderSection ? renderSection(body) : body
+  const body = <GenUiRenderer key={reading.owner.instance} input={reading[slot]} interactive actions={actions} />
+  return renderSection ? renderSection(body, reading.summaryCount) : body
 }
