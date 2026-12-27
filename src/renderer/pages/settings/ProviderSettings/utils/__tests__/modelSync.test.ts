@@ -37,6 +37,43 @@ beforeEach(() => {
 })
 
 describe('fetchResolvedProviderModels', () => {
+  // A guessed registry row must not replace the advertised metadata of a newly listed model.
+  it('carries unregistered Vercel limits and capabilities through model creation', async () => {
+    const apiModelId = 'subquadratic/subq-savant-1.5'
+    const controls = [{ kind: 'effort', values: ['low', 'high', 'max'] }]
+    const metadata = {
+      contextWindow: 4194304,
+      maxOutputTokens: 8192,
+      capabilities: ['function-call', 'reasoning'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      pricing: { input: { perMillionTokens: 0.05 }, output: { perMillionTokens: 0.25 } }
+    }
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          ...metadata,
+          id: 'gateway::' + apiModelId,
+          apiModelId,
+          providerId: 'gateway',
+          name: 'Savant',
+          reasoning: { controls, selectableEfforts: ['low', 'high', 'max'] }
+        }
+      ]
+    })
+    dataApiGetMock.mockResolvedValueOnce([
+      { apiModelId, capabilities: ['function-call'], contextWindow: 4096, inputModalities: ['text'] }
+    ])
+    const {
+      models: [model]
+    } = await fetchResolvedProviderModels('gateway')
+    expect(toCreateModelDto('gateway', model)).toMatchObject({ ...metadata, providerReasoning: { controls } })
+    const preset = toCreateModelDto('gateway', { ...model, presetModelId: 'preset' })
+    expect(preset.pricing).toBeUndefined()
+    expect(preset.providerReasoning).toBeUndefined()
+    expect(toCreateModelDto('another', model).pricing).toBeUndefined()
+  })
+
   it('prefers provider reasoning over an id-heuristic guess for an unregistered model', async () => {
     const providerReasoning = {
       controls: [{ kind: 'effort' as const, values: ['max', 'high'] as const }],

@@ -88,6 +88,14 @@ export function toCreateModelDto(
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+    // For uncatalogued Vercel models these are discovered limits, modalities and per-token rates.
+    ...(providerId === SystemProviderIds.gateway &&
+      !model.presetModelId && {
+        ...(model.maxOutputTokens && { maxOutputTokens: model.maxOutputTokens }),
+        ...(model.inputModalities?.length && { inputModalities: model.inputModalities }),
+        ...(model.outputModalities?.length && { outputModalities: model.outputModalities }),
+        ...(model.pricing && { pricing: model.pricing })
+      }),
     ...(providerReasoning ? { providerReasoning } : {})
   }
 }
@@ -227,6 +235,15 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     const keepFetchedName = !!base.name && base.name !== base.apiModelId
 
     for (const field of REGISTRY_FIELDS) {
+      if (
+        providerId === SystemProviderIds.gateway &&
+        !registry.presetModelId &&
+        ['contextWindow', 'maxOutputTokens', 'inputModalities', 'outputModalities', 'pricing', 'capabilities'].includes(
+          field
+        ) &&
+        (Array.isArray(base[field]) ? base[field].length > 0 : base[field] !== undefined)
+      )
+        continue
       if (field === 'endpointTypes' && base.endpointTypes?.length) {
         continue
       }

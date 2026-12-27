@@ -1694,6 +1694,109 @@ describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () =
     })
   }
 
+  // The SDK catalog determines which models can be used. The public catalog only enriches matching IDs.
+  it('keeps Vercel language limits, modalities, prices and declared reasoning controls by exact ID', async () => {
+    const id = 'subquadratic/subq-savant-1.5'
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({
+        value: { models: [{ id, name: 'Savant', specification: { provider: 'subquadratic' } }, { id: 'other/model' }] }
+      })
+      .mockResolvedValueOnce({
+        value: {
+          data: [
+            { id: 'subquadratic/unlisted', context_window: 4 },
+            {
+              id,
+              type: 'language',
+              context_window: 4194304,
+              max_tokens: 8192,
+              tags: ['vision', 'tool-use', 'file-input', 'structured-output', 'future'],
+              modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+              reasoning_options: [{ type: 'effort', values: ['low', 'high', 'max', 'future', 'high'] }],
+              pricing: { input: '0.00000005', output: '0.00000025', input_cache_read: '0.000000005' }
+            },
+            {
+              id: 'other/model',
+              type: 'language',
+              context_window: -2,
+              max_tokens: 'broken',
+              pricing: { input: '', output: 'n/a' },
+              modalities: { input: ['unknown'] }
+            }
+          ]
+        }
+      })
+    const { models } = await listModels(makeGatewayProvider())
+    expect(models.map((m) => m.apiModelId)).toEqual([id, 'other/model'])
+    expect(models[0]).toMatchObject({
+      name: 'Savant',
+      ownedBy: 'subquadratic',
+      contextWindow: 4194304,
+      maxOutputTokens: 8192,
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      capabilities: expect.arrayContaining([
+        'reasoning',
+        'image-recognition',
+        'function-call',
+        'file-input',
+        'structured-output'
+      ]),
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }],
+        selectableEfforts: expect.arrayContaining(['low', 'high', 'max'])
+      },
+      pricing: {
+        input: { perMillionTokens: 0.05 },
+        output: { perMillionTokens: 0.25 },
+        cacheRead: { perMillionTokens: 0.005 }
+      }
+    })
+    expect(models[1].contextWindow).toBeUndefined()
+    expect(models[1].pricing).toBeUndefined()
+    expect(models[1].inputModalities).toBeUndefined()
+    expect(aiSdkGetFromApiMock.mock.calls[1][0]).toMatchObject({ url: 'https://ai-gateway.vercel.sh/v1/models' })
+    expect(aiSdkGetFromApiMock.mock.calls[1][0].headers).toBeUndefined()
+  })
+
+  // A deliberate cancellation differs from an optional metadata timeout.
+  it('propagates caller cancellation while waiting for Vercel metadata', async () => {
+    const controller = new AbortController()
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: { models: [{ id: 'subquadratic/test' }] } })
+      .mockImplementationOnce(async () => {
+        controller.abort()
+        throw controller.signal.reason
+      })
+    await expect(listModels(makeGatewayProvider(), controller.signal, { throwOnError: true })).rejects.toMatchObject({
+      name: 'AbortError'
+    })
+  })
+
+  // A base rate is not sufficient to price tiered or provider-dependent models.
+  it('does not flatten variable Vercel rates into a custom price', async () => {
+    const id = 'test/tiered'
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { models: [{ id }] } }).mockResolvedValueOnce({
+      value: {
+        data: [
+          { id, type: 'language', context_window: 8192, pricing: { input: '0.1', output: '0.2', input_tiers: [{}] } }
+        ]
+      }
+    })
+    const { models } = await listModels(makeGatewayProvider())
+    expect(models[0].contextWindow).toBe(8192)
+    expect(models[0].pricing).toBeUndefined()
+  })
+
+  // A failure in optional enrichment must leave the existing SDK listing usable.
+  it('keeps the SDK catalog when the public metadata request fails', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: { models: [{ id: 'subquadratic/test' }] } })
+      .mockRejectedValueOnce(new Error('unavailable'))
+    const { models } = await listModels(makeGatewayProvider(), undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual(['subquadratic/test'])
+  })
+
   it('hits /v3/ai/config with the protocol-version header (not the @ai-sdk/gateway path)', async () => {
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
@@ -1703,7 +1806,7 @@ describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () =
 
     const { models } = await listModels(makeGatewayProvider())
 
-    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(2)
     const call = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers: Record<string, string> }
     expect(call.url).toBe('https://ai-gateway.vercel.sh/v3/ai/config')
     expect(call.headers['ai-gateway-protocol-version']).toBe('0.0.1')

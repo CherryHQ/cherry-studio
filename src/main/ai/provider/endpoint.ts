@@ -65,8 +65,17 @@ export function resolveEffectiveEndpoint(
       : undefined
   const endpointType =
     preferred ?? model.endpointTypes?.[0] ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
+  // Vercel's gateway namespace controls routing. SubQ consumes effort in its own namespace.
+  const subquadratic =
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    provider.endpointConfigs?.[endpointType]?.adapterFamily === SystemProviderIds.gateway &&
+    getRawModelId(model).startsWith('subquadratic/')
   const providerOptionsKey =
-    gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
+    gatewayRoute && endpointType === gatewayRoute.endpointType
+      ? gatewayRoute.providerOptionsKey
+      : subquadratic
+        ? 'subquadratic'
+        : undefined
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
