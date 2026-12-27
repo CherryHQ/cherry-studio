@@ -282,7 +282,7 @@ async function readCodexSession(
           const reference =
             typeof block.file_id === 'string'
               ? block.file_id
-              : typeof block.image_url === 'string' && !block.image_url.startsWith('data:')
+              : typeof block.image_url === 'string' && !/^data:/i.test(block.image_url)
                 ? block.image_url
                 : ''
           parts.push({
