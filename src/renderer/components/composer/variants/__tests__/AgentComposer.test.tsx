@@ -30,6 +30,7 @@ import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
@@ -7880,6 +7881,27 @@ describe('AgentComposer', () => {
       expect(mocks.surfaceProps?.text).toBe('unsent')
     })
 
+    it('consumes only the edited row when a paused queue slash command succeeds on retry', async () => {
+      const { originals, edit, dock, view, component, send } = await setup()
+      await act(async () => dock().onTogglePause())
+      view.rerender(component(false))
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      await edit(originals[0].id)
+      const command = { text: '/context', tokens: [] }
+      act(() => mocks.surfaceProps?.onTextChange(command.text))
+
+      mocks.ipcApiRequest.mockResolvedValueOnce({ accepted: false })
+      await act(async () => mocks.surfaceProps?.onSendDraft(command))
+      expect(dock().items[0]).toMatchObject({ id: originals[0].id, editing: true })
+      expect(mocks.surfaceProps?.text).toBe(command.text)
+
+      mocks.ipcApiRequest.mockResolvedValueOnce({ accepted: true })
+      await act(async () => mocks.surfaceProps?.onSendDraft(command))
+      expect(dock().items).toEqual([originals[1]])
+      expect(mocks.surfaceProps?.text).toBe('unsent')
+      expect(send).not.toHaveBeenCalled()
+    })
+
     it('submits a retained edit only once when Enter repeats before the enqueue resolves', async () => {
       const { originals, edit, dock } = await setup(['queued'])
       act(() => mocks.surfaceProps?.onTextChange('unsent'))
@@ -7967,6 +7989,21 @@ describe('AgentComposer', () => {
       await act(async () => dock().onRemove(originals[0].id))
       expect(mocks.surfaceProps?.text).toBe('Look this up')
       expect(mocks.surfaceProps?.tokens).toMatchObject([{ id: `knowledge:${knowledgeBaseOne.id}` }])
+    })
+
+    it('asks before a prefill replaces a handoff behind an empty queue edit', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      await edit(originals[0].id)
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      act(() => handOffAgentDraft('session-1', { text: 'from selection', tokens: [], files: [], knowledgeBaseIds: [] }))
+      vi.mocked(popup.confirm).mockClear().mockResolvedValueOnce(false)
+      await prefillSuggestion()
+
+      expect(popup.confirm).toHaveBeenCalledOnce()
+      expect(dock().items[0].editing).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      await act(async () => dock().onRemove(originals[0].id))
+      expect(mocks.surfaceProps?.text).toBe('from selection')
     })
 
     it.each(['idle', 'rejected'])('keeps a confirmed prefill after releasing a queued edit (%s)', async (mode) => {

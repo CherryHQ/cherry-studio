@@ -1680,6 +1680,7 @@ const ChatComposerInner = ({
   useComposerQuoteInsertion(actionsRef, topicId, !editingMessageForCurrentTopic)
   useComposerPrefill(actionsRef, {
     revision: temporaryDraft ?? revision,
+    hiddenDraft: queuedEditId ? ordinaryDraft : undefined,
     topicId: streamScopeKey,
     enabled: !editingMessageForCurrentTopic,
     replaceDraft: (nextText) => {

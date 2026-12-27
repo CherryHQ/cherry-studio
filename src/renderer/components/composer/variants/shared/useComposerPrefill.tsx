@@ -6,6 +6,7 @@ import { Checkbox, ControlRow } from '@cherrystudio/ui'
 import { cacheService } from '@renderer/data/CacheService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
+import type { CacheComposerDraftBase } from '@shared/data/cache/cacheValueTypes'
 
 import { useComposerLayerActive } from '../../ComposerContext'
 import type { ComposerSurfaceActions } from '../../ComposerSurfaceRuntime'
@@ -16,6 +17,7 @@ type ComposerPrefillOptions = {
   topicId: string
   enabled: boolean
   revision?: object
+  hiddenDraft?: CacheComposerDraftBase
   replaceDraft: (text: string) => void
 }
 
@@ -38,7 +40,7 @@ const pendingPrefills = new Map<string, string>()
  */
 export function useComposerPrefill(
   actionsRef: RefObject<PrefillActions>,
-  { topicId, enabled, revision, replaceDraft }: ComposerPrefillOptions
+  { topicId, enabled, revision, hiddenDraft, replaceDraft }: ComposerPrefillOptions
 ): void {
   const { t } = useTranslation()
   const layerActive = useComposerLayerActive()
@@ -49,7 +51,7 @@ export function useComposerPrefill(
     () => () => {
       generation.current++
     },
-    [enabled, layerActive, revision, topicId]
+    [enabled, hiddenDraft, layerActive, revision, topicId]
   )
 
   const prefill = useEffectEvent(async (text: string) => {
@@ -58,7 +60,13 @@ export function useComposerPrefill(
     const focusComposer = () => {
       if (generation.current === target) actionsRef.current.focus('end')
     }
-    const hasDraft = draft.text.trim() || draft.tokens.length > 0
+    const hasDraft =
+      draft.text.trim() ||
+      draft.tokens.length ||
+      hiddenDraft?.text.trim() ||
+      hiddenDraft?.tokens.length ||
+      hiddenDraft?.files.length ||
+      hiddenDraft?.knowledgeBaseIds.length
     if (hasDraft && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
       let hideNextTime = false
       const confirmed = await popup.confirm({

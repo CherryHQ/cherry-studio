@@ -1697,6 +1697,7 @@ const AgentComposerInner = ({
   useComposerSelectionReferenceInsertion(actionsRef, sessionTopicId)
   useComposerPrefill(actionsRef, {
     revision: temporaryDraft ?? revision,
+    hiddenDraft: queuedEdit && draftPersistenceEnabled ? ordinaryDraft : undefined,
     topicId: sessionTopicId,
     enabled: !launchOptions?.editing,
     replaceDraft: (nextText) => {
@@ -2355,6 +2356,17 @@ const AgentComposerInner = ({
           })
         })
 
+      // Slash commands can finish before the message path or fall through to it. Both own the same row.
+      const retainedEdit = retainFollowupEdit()
+      const acceptDirect = () => {
+        if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
+        accept()
+      }
+      const reject = () => {
+        settleTemporary?.(false)
+        settleFailedRetainedEdit(retainedEdit)
+      }
+
       const invocation = parseAgentSlashCommand(payload.text)
       if (invocation && !isAgentSkillName(invocation.name) && !payload.attachments?.length && !launchOptions?.editing) {
         const command = commandIntentFor(payload.text)
@@ -2379,15 +2391,15 @@ const AgentComposerInner = ({
               const { severity, title, description } = result.notice
               toast[severity]({ title, description })
             }
-            if (result.accepted) accept()
+            if (result.accepted) acceptDirect()
             else {
-              settleTemporary?.(false)
+              reject()
               if (!result.notice) toast.error(t('error.unknown'))
             }
             return
           }
         } catch (error) {
-          settleTemporary?.(false)
+          reject()
           toast.errorFromException(error)
           return
         } finally {
@@ -2402,7 +2414,6 @@ const AgentComposerInner = ({
       // A runtime with a durable native queue receives the follow-up at once so it survives a crash.
       const followUp = isStreaming && !options?.steer && !steerWhileBusy
       if (followUp && !hasDurableFollowUp) {
-        const retainedEdit = retainFollowupEdit()
         const queued = await enqueueFollowup(draft, payload, { retainedEdit })
         if (queued) {
           if (launchOnSent) {
@@ -2411,13 +2422,11 @@ const AgentComposerInner = ({
           }
           accept()
         } else {
-          settleTemporary?.(false)
-          settleFailedRetainedEdit(retainedEdit)
+          reject()
         }
         return
       }
 
-      const retainedEdit = retainFollowupEdit()
       const preparing =
         agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision && !launchOptions?.editing
       const backup =
@@ -2431,11 +2440,7 @@ const AgentComposerInner = ({
       setIsDirectSending(!backup)
       try {
         sent = await sendQueuedPayload(payload, followUp)
-        if (sent) {
-          if (backup) return
-          if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
-          accept()
-        }
+        if (sent && !backup) acceptDirect()
       } finally {
         if (!sent && backup)
           composerDraftService.afterComposition(draftCacheKey, () => {
@@ -2445,10 +2450,7 @@ const AgentComposerInner = ({
               composerDraftService.read(draftCacheKey) === cleared ? backup : appendAgentDraft(current, backup)
             )
           })
-        if (!sent) {
-          settleTemporary?.(false)
-          settleFailedRetainedEdit(retainedEdit)
-        }
+        if (!sent) reject()
         directSendInFlightRef.current = false
         if (composerMountedRef.current) setIsDirectSending(false)
       }

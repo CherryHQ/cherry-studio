@@ -27,6 +27,7 @@ import type * as ChatWriteContextModule from '@renderer/hooks/chat/ChatWriteCont
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import {
@@ -7123,6 +7124,21 @@ describe('ChatComposer', () => {
       act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
       await act(async () => pending)
       expect(mocks.surfaceProps?.text).toBe('second')
+      expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('unsent')
+    })
+
+    it('asks before a prefill replaces a topic draft behind an empty queue edit', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      await edit(originals[0].id)
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      vi.mocked(popup.confirm).mockClear().mockResolvedValueOnce(false)
+      await act(async () => {
+        mocks.eventListeners.get('PREFILL_COMPOSER')?.({ topicId: topic.id, text: 'suggestion' })
+      })
+
+      expect(popup.confirm).toHaveBeenCalledOnce()
+      expect(dock().items[0].editing).toBe(true)
       expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('unsent')
     })
 
