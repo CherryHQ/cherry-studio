@@ -187,8 +187,8 @@ export function SessionListOptionsMenu({
   const language = i18n.language
   const showMenu = useMemo<ConversationListShowMenu | undefined>(() => {
     // Hidden Activities miss language events, so refresh when their language changes.
-    void language
-    void pluginI18nVersion
+    language
+    pluginI18nVersion
     if (placement === 'agent-rail') return undefined
     const suppressedField = getSuppressedShowFieldForDisplayMode(mode)
     const groupedHint = t('agent.session.show.grouped_hint')

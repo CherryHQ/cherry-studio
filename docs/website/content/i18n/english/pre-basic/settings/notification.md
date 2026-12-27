@@ -21,6 +21,8 @@ Open `Settings → Notifications`, where you will find these independent toggles
 These notifications use the operating system's notification center. If you do not receive any alerts, check whether your system allows Cherry Studio to send notifications (macOS "Notifications", Windows "Notifications and Actions").
 {% endhint %}
 
+The **Notification center** and **System popups** groups under `Settings → Notifications` are independent: notification-center categories only control which events are saved in the notification center, while system-popup switches only control operating-system notifications. Assistant and Agent conversation turns, including completions and failures, never write notification-center records or add to the unread badge; when the app is in the foreground and that conversation is not being viewed, they show an in-app toast, and while the app is in the background the **Assistant** switch controls operating-system notifications.
+
 ***
 
 ### Get Help and Submit Feedback

@@ -1,6 +1,17 @@
 import type { RuntimeAccountResult, RuntimeLoginRequest } from './account'
 import type { PermissionModeCatalog } from './permissionMode'
 
+export type {
+  McpResumeBehavior,
+  McpToolsListChanged,
+  McpTransport,
+  RefusedRuntimeOptions,
+  ResumedRuntimeOptions,
+  ResumeOptionSemantics,
+  RuntimeCapabilities,
+  RuntimeSessionOptionKey
+} from './capabilities'
+
 export interface RuntimeAccountDeclaration {
   readonly canReadAccount?: true
   readonly methods?: readonly RuntimeLoginMethod[]

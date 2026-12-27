@@ -102,6 +102,10 @@ function ensureBuiltinPresetTx(
  * Holds no in-memory snapshot or business policy; callers pass declarative preset records.
  */
 export class PluginService {
+  existsTx(tx: DbOrTx, id: string): boolean {
+    return !!tx.select({ id: pluginTable.id }).from(pluginTable).where(eq(pluginTable.id, id)).get()
+  }
+
   isBuiltinTx(tx: DbOrTx, id: string): boolean {
     return (
       tx.select({ source: pluginTable.source }).from(pluginTable).where(eq(pluginTable.id, id)).get()?.source ===

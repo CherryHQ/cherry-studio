@@ -39,7 +39,7 @@ describe('portable registry', () => {
         website: {
           apiKey: 'https://app.clod.io',
           docs: 'https://clod.io/docs',
-          models: 'https://clod.io/models',
+          models: 'https://app.clod.io/models',
           official: 'https://clod.io'
         }
       }
@@ -280,6 +280,24 @@ describe('portable registry', () => {
     expect(agent?.pricing?.input?.perMillionTokens).toBe(0.86)
     expect(standard?.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
     expect(registry.findOverride('cherryin', 'unknown/glm-5')).toBeNull()
+  })
+})
+
+describe('prototype-safe lookups and AI Studio alias resolution', () => {
+  it('does not throw when a model or override id collides with Object.prototype keys', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(() => registry.findModel('constructor')).not.toThrow()
+    expect(registry.findModel('constructor')).toBeNull()
+    expect(registry.findModel('org/constructor')).toBeNull()
+    expect(registry.findOverride('gateway', 'constructor')).toBeNull()
+  })
+
+  it('resolves the AI Studio gemini-4-helium alias to gemini-helium', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(registry.findModel('gemini-4-helium')?.id).toBe('gemini-helium')
+    expect(registry.findOverride('gemini', 'gemini-4-helium')?.modelId).toBe('gemini-helium')
   })
 })
 

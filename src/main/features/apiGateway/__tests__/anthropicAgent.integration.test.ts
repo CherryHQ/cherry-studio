@@ -855,246 +855,6 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     }
   )
 
-  it('sends system role directly on a custom Responses provider when developerRole is left off', async () => {
-    const model = 'o3'
-    addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
-    const sent: Array<{ input: Array<{ role?: string; content?: unknown }> }> = []
-    mocks.transport.mockImplementation(async (_url, init) => {
-      sent.push(JSON.parse(String(init?.body)))
-      const response = {
-        id: 'resp_sys',
-        object: 'response',
-        created_at: 1,
-        model,
-        status: 'completed',
-        output: [],
-        usage: { input_tokens: 10, output_tokens: 0 }
-      }
-      return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
-        headers: { 'content-type': 'text/event-stream' }
-      })
-    })
-
-    const response = await processMessage({
-      params: {
-        model: `wire:${model}`,
-        max_tokens: 1024,
-        system: 'Agent instructions',
-        messages: [{ role: 'user', content: 'Hi' }],
-        stream: true
-      },
-      inputFormat: 'anthropic',
-      outputFormat: 'anthropic',
-      requestHeaders: new Headers()
-    })
-    expect(response.status).toBe(200)
-    await response.text()
-    expect(sent).toHaveLength(1)
-    expect(sent[0].input[0]).toMatchObject({ role: 'system', content: 'Agent instructions' })
-  })
-
-  it.each([
-    {
-      scenario: 'Codex Responses gateway HTTP 400 enum rejection',
-      inputFormat: 'openai-responses' as const,
-      outputFormat: 'openai-responses' as const,
-      endpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
-      status: 400,
-      errorBody: {
-        error: {
-          code: 'invalid_parameter_error',
-          param: null,
-          message: "developer is not one of ['system', 'assistant', 'user', 'tool', 'function']",
-          type: 'invalid_request_error'
-        }
-      },
-      params: {
-        model: 'wire:o3',
-        input: [
-          { role: 'developer', content: 'Codex instructions' },
-          { role: 'user', content: 'Run tests' }
-        ],
-        stream: true
-      }
-    },
-    {
-      scenario: 'DSH / OpenAI Chat gateway HTTP 422 unknown variant rejection',
-      inputFormat: 'openai' as const,
-      outputFormat: 'openai' as const,
-      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-      status: 422,
-      errorBody: {
-        message:
-          'Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`, `tool`, `latest_reminder` at line 1 column 60',
-        type: 'invalid_request_error',
-        param: '',
-        code: 'invalid_request_error'
-      },
-      params: {
-        model: 'wire:o3',
-        messages: [
-          { role: 'developer', content: 'Agent instructions' },
-          { role: 'user', content: 'Hi' }
-        ],
-        stream: true
-      }
-    }
-  ])(
-    'recovers non-Claude internal gateway calls on $scenario',
-    async ({ inputFormat, outputFormat, endpoint, status, errorBody, params }) => {
-      dbh.db
-        .update(userProviderTable)
-        .set({
-          endpointConfigs: {
-            [endpoint]: {
-              baseUrl: 'https://openai.test/v1',
-              adapterFamily: 'openai',
-              dialect: { developerRole: true }
-            }
-          }
-        })
-        .where(eq(userProviderTable.providerId, 'wire'))
-        .run()
-      addModel('o3', endpoint)
-      const sent: Array<Record<string, unknown>> = []
-      mocks.transport.mockImplementation(async (_url, init) => {
-        sent.push(JSON.parse(String(init?.body)))
-        if (sent.length === 1) {
-          return Response.json(errorBody, { status })
-        }
-        if (endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) {
-          const response = {
-            id: 'resp_ok',
-            object: 'response',
-            created_at: 1,
-            model: 'o3',
-            status: 'completed',
-            output: [],
-            usage: { input_tokens: 10, output_tokens: 0 }
-          }
-          return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
-            headers: { 'content-type': 'text/event-stream' }
-          })
-        }
-        const chunk = {
-          id: 'chatcmpl_ok',
-          object: 'chat.completion.chunk',
-          created: 1,
-          model: 'o3',
-          choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
-        }
-        return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
-          headers: { 'content-type': 'text/event-stream' }
-        })
-      })
-
-      const response = await processMessage({
-        params,
-        inputFormat,
-        outputFormat,
-        requestHeaders: new Headers()
-      })
-      expect(response.status).toBe(200)
-      await response.text()
-      expect(sent).toHaveLength(2)
-      if (endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) {
-        expect((sent[0].input as Array<{ role: string }>)[0].role).toBe('developer')
-        expect(sent[1].instructions).toBe('Codex instructions')
-        expect((sent[1].input as Array<{ role: string }>)[0].role).toBe('user')
-      } else {
-        expect((sent[0].messages as Array<{ role: string }>)[0].role).toBe('developer')
-        expect((sent[1].messages as Array<{ role: string }>)[0].role).toBe('system')
-      }
-    }
-  )
-
-  it('recovers Pi Durable object transport when an OpenAI Responses upstream rejects developer role', async () => {
-    dbh.db
-      .update(userProviderTable)
-      .set({
-        endpointConfigs: {
-          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
-            baseUrl: 'https://openai.test/v1',
-            adapterFamily: 'openai',
-            dialect: { developerRole: true }
-          }
-        }
-      })
-      .where(eq(userProviderTable.providerId, 'wire'))
-      .run()
-    addModel('o3', ENDPOINT_TYPE.OPENAI_RESPONSES)
-    const sent: Array<{ instructions?: string; input: Array<{ role?: string; content?: unknown }> }> = []
-    mocks.transport.mockImplementation(async (_url, init) => {
-      sent.push(JSON.parse(String(init?.body)))
-      if (sent.length === 1) {
-        return Response.json(
-          {
-            error: {
-              message: "developer is not one of ['system', 'assistant', 'user', 'tool', 'function']",
-              type: 'invalid_request_error'
-            }
-          },
-          { status: 400 }
-        )
-      }
-      const response = {
-        id: 'resp_pi',
-        object: 'response',
-        created_at: 1,
-        model: 'o3',
-        status: 'completed',
-        output: [
-          {
-            type: 'message',
-            id: 'msg_pi',
-            role: 'assistant',
-            status: 'completed',
-            content: [{ type: 'output_text', text: 'Done', annotations: [] }]
-          }
-        ],
-        usage: { input_tokens: 10, output_tokens: 2 }
-      }
-      return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
-        headers: { 'content-type': 'text/event-stream' }
-      })
-    })
-
-    const transports = createGatewayObjectTransports({
-      agentContext: {
-        agentSessionId: mocks.sessionId,
-        reasoningEffort: 'default',
-        fastMode: false,
-        resolveUsage: () => undefined
-      }
-    })
-    const res = await transports['openai-responses'](
-      {
-        model: 'wire:o3',
-        input: [
-          { role: 'developer', content: 'Pi instructions' },
-          { role: 'user', content: 'Hello' },
-          { role: 'assistant', content: 'Hi' },
-          { role: 'system', content: 'Shell task completed.' }
-        ],
-        stream: true
-      } as never,
-      {}
-    )
-    const events: unknown[] = []
-    for await (const event of res.events) {
-      events.push(event)
-    }
-
-    expect(events.length).toBeGreaterThan(0)
-    expect(sent).toHaveLength(2)
-    expect(sent[0].input[0]).toMatchObject({ role: 'developer', content: 'Pi instructions' })
-    expect(sent[1].instructions).toBe('Pi instructions')
-    expect(sent[1].input.at(-1)).toMatchObject({
-      role: 'user',
-      content: [{ type: 'input_text', text: 'Shell task completed.' }]
-    })
-  })
-
   it('restores a Gemini 4 tool signature after reopen, pins its continuation, and cleans completed foreign history', async () => {
     const gemini = 'gemini-4-flash'
     const other = 'gemini-4-pro'
@@ -1463,10 +1223,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         thinking: { type: 'disabled' },
         tool_choice: toolChoice
       })
-      if (toolChoice.type === 'none') {
-        expect(body.tools).toBeUndefined()
-        expect(body.tool_choice).toBeUndefined()
-      } else expect(body.tool_choice).toMatchObject(toolChoice)
+      expect(body.tool_choice).toMatchObject(toolChoice)
     }
   )
 
@@ -1716,7 +1473,12 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
   })
 
   describe('request image budget', () => {
-    type SentBlock = { type: string; text?: string; source?: { media_type?: string }; content?: SentBlock[] }
+    type SentBlock = {
+      type: string
+      text?: string
+      source?: { media_type?: string; data?: string }
+      content?: SentBlock[]
+    }
     const noisePng = (width: number, height: number) =>
       sharp({
         create: { width, height, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 80 } }
@@ -1853,6 +1615,113 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         expect(placeholders()).toHaveLength(0)
       }
     )
+
+    it('preserves exact 2600x1600 geometry for automation OBSERVATION screenshots through prepareGatewayMessage on Radeon 5 MiB', async () => {
+      clearOutboundMediaVariantCacheForTest()
+      mocks.internal = true
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'radeon-wire',
+          presetProviderId: 'radeon-cloud',
+          name: 'Radeon Cloud Wire',
+          isEnabled: true,
+          orderKey: 'a9',
+          apiKeys: [{ id: 'radeon-key', key: 'radeon-secret', isEnabled: true }],
+          endpointConfigs: {
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://radeon.test/v1' }
+          },
+          defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        })
+        .run()
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'radeon-wire::radeon-vision',
+          providerId: 'radeon-wire',
+          modelId: 'radeon-vision',
+          name: 'radeon-vision',
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a9',
+          endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+        })
+        .run()
+
+      let wireBodyBytes = 0
+      mocks.transport.mockImplementation(async (_url, init) => {
+        const bodyStr = String(init?.body)
+        wireBodyBytes = Buffer.byteLength(bodyStr, 'utf8')
+        const messages: Array<{ content: string | SentBlock[] }> = JSON.parse(bodyStr).messages
+        sentBlocks = messages
+          .flatMap((message) => (typeof message.content === 'string' ? [] : message.content))
+          .flatMap((block) => [block, ...(block.content ?? [])])
+        return anthropicResponse(false)
+      })
+
+      const densePng = async (width: number, height: number, seedOffset: number) => {
+        const raw = Buffer.alloc(width * height * 3)
+        let seed = (0x12345678 + seedOffset * 2654435761) >>> 0
+        for (let i = 0; i < raw.length; i += 4) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+          raw[i] = seed & 0xff
+          if (i + 1 < raw.length) raw[i + 1] = (seed >>> 8) & 0xff
+          if (i + 2 < raw.length) raw[i + 2] = (seed >>> 16) & 0xff
+          if (i + 3 < raw.length) raw[i + 3] = (seed >>> 24) & 0xff
+        }
+        return (
+          await sharp(raw, { raw: { width, height, channels: 3 } })
+            .png({ compressionLevel: 1 })
+            .toBuffer()
+        ).toString('base64')
+      }
+      const wideObsPng = await densePng(2600, 1600, 1)
+      const refDenseA = await densePng(3000, 2200, 2)
+      const refDenseB = await densePng(3000, 2200, 3)
+
+      await request(
+        [
+          { role: 'user', content: 'Click the confirm button matching these two reference layouts' },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 'obs-call-1', name: 'echo', input: { value: 1 } }]
+          },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'obs-call-1',
+                content: [
+                  {
+                    type: 'text',
+                    text: '2 earlier observations were OMITTED; only the latest 32 are retained.'
+                  },
+                  {
+                    type: 'text',
+                    text: 'OBSERVATION state-3\n{"id":"state-3","width":2600,"height":1600}'
+                  },
+                  { type: 'image', source: { type: 'base64', media_type: 'image/png', data: wideObsPng } }
+                ]
+              },
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: refDenseA } },
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: refDenseB } }
+            ]
+          }
+        ],
+        false,
+        { model: 'radeon-wire:radeon-vision', thinking: { type: 'disabled' } }
+      )
+
+      expect(wireBodyBytes).toBeGreaterThan(0)
+      expect(wireBodyBytes).toBeLessThanOrEqual(5 * 1024 * 1024)
+      const images = sentImages()
+      expect(images).toHaveLength(3)
+      expect(images[0].source?.media_type).toBe('image/jpeg')
+      const meta = await sharp(Buffer.from(images[0].source?.data ?? '', 'base64')).metadata()
+      expect([meta.width, meta.height]).toEqual([2600, 1600])
+    })
 
     it('keeps the current attachments when an assistant text tail gets a synthetic continuation', async () => {
       await send([

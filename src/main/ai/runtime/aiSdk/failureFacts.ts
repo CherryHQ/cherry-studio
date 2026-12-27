@@ -11,6 +11,7 @@ import {
 
 import { providerFailureFacts } from '@main/ai/errorReporting'
 import { ProviderTransportError } from '@main/ai/utils/customFetch'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
@@ -109,6 +110,14 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   }
   if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError) {
     return { ...facts, kind: 'defect', reason: 'runtime_exception' }
+  }
+  // A provider can reject a request inside a successful stream with a plain object.
+  // Use the same validated status and category that the renderer receives.
+  if (error && typeof error === 'object' && !(error instanceof Error) && 'message' in error) {
+    const { statusCode, providerErrorCategory } = serializeError(error)
+    if (statusCode === 413 && providerErrorCategory === 'payload') {
+      return { ...facts, source: 'provider', kind: 'expected', reason: 'payload' }
+    }
   }
   return facts
 }

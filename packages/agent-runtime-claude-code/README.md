@@ -6,6 +6,15 @@ backend and one Query per native root session. Each Query has one event reader;
 root and child accesses subscribe to its independently normalized threads.
 This package contains no Electron, product database, rendering, or tool policy.
 
+## CLI installation
+
+The npm distribution bundles the patched Claude Agent SDK JavaScript and includes
+its upstream notice in `dist/LICENSE-claude-agent-sdk.md`. The host installs
+Claude Code separately and supplies its path through `localClaudeOptions` or
+`pathToClaudeCodeExecutable`. Keep the SDK chunk and `archiveWorker.mjs` beside
+the entry point. Hosts using the SDK directly for prewarming still own that
+separate dependency and its platform packages.
+
 ## Access and ownership
 
 For a local CLI, desktop chat and Settings pass the resolved installation, workspace,
@@ -215,7 +224,14 @@ retractions, late runs, delivery gaps and consumer failures. Neither is a real-m
 or Electron acceptance test.
 
 This is the C1 package layer of the
-[Claude migration Spec](../../.agents/notes/proposed/architecture/2026-10-27-agent-runtime-claude-code.md).
+[Claude migration Spec](../../.agents/notes/implemented/architecture/2026-10-27-agent-runtime-claude-code.md).
 The desktop driver uses this package for execution and observation. Cherry owns
 desktop contexts, approval/question callbacks, provider routes, prewarm ownership,
 billing, fork/edit, and shared message projections; child content has its own writer.
+
+Local launches and model or usage probes use the common Node launcher by default.
+Hosts can pass a custom spawn callback and its matching join callback to probes.
+The Claude SDK retains control of its protocol and shutdown sequence.
+
+The runtime accepts `placement: 'auto'` or `'isolated'`. Each query has a separate
+lease. Shutdown releases the query and still waits for process exit and SDK stream drain.

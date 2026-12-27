@@ -8,7 +8,7 @@ export default openaiCompatible({
   website: {
     apiKey: 'https://app.clod.io',
     docs: 'https://clod.io/docs',
-    models: 'https://clod.io/models',
+    models: 'https://app.clod.io/models',
     official: 'https://clod.io'
   }
 })

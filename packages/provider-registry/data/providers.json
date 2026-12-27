@@ -2888,7 +2888,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "gateway",
-          "baseUrl": "https://ai-gateway.vercel.sh/v1/ai"
+          "baseUrl": "https://ai-gateway.vercel.sh/v3/ai"
         }
       },
       "id": "gateway",
@@ -3090,6 +3090,45 @@
           "baseUrl": "https://api.commandcode.ai/provider/v1",
           "modelsApiUrls": {
             "default": "https://api.commandcode.ai/provider/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat",
+            "wire": {
+              "auto": {
+                "effortMap": {
+                  "auto": "medium"
+                },
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "effort": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "off": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "literal",
+                      "value": "off"
+                    }
+                  }
+                ]
+              }
+            }
           }
         },
         "openai-responses": {
@@ -3123,12 +3162,12 @@
         "website": {
           "apiKey": "https://app.clod.io",
           "docs": "https://clod.io/docs",
-          "models": "https://clod.io/models",
+          "models": "https://app.clod.io/models",
           "official": "https://clod.io"
         }
       },
       "name": "CLōD"
     }
   ],
-  "version": "4db3a5f826050b10"
+  "version": "73f410e3f510887c"
 }

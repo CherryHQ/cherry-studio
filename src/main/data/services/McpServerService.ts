@@ -38,24 +38,36 @@ import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:McpServerService')
 
+// Fail closed when any execution or policy JSON column holds unparseable text (including
+// values with embedded NUL bytes that SQLite json_valid() truncates at the C-string terminator
+// while JS JSON.parse() rejects) so a row cannot activate with silently dropped config.
+const hasValidJsonConfig = sql`(
+  (${mcpServerTable.args} is null or (typeof(${mcpServerTable.args}) = 'text' and instr(cast(${mcpServerTable.args} as blob), x'00') = 0 and json_valid(${mcpServerTable.args})))
+  and (${mcpServerTable.env} is null or (typeof(${mcpServerTable.env}) = 'text' and instr(cast(${mcpServerTable.env} as blob), x'00') = 0 and json_valid(${mcpServerTable.env})))
+  and (${mcpServerTable.headers} is null or (typeof(${mcpServerTable.headers}) = 'text' and instr(cast(${mcpServerTable.headers} as blob), x'00') = 0 and json_valid(${mcpServerTable.headers})))
+  and (${mcpServerTable.skillPermissions} is null or (typeof(${mcpServerTable.skillPermissions}) = 'text' and instr(cast(${mcpServerTable.skillPermissions} as blob), x'00') = 0 and json_valid(${mcpServerTable.skillPermissions})))
+)`
+
 // Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
 const ownerId = pluginComponentTable.pluginId
 const effectiveActive = sql`(coalesce(${pluginComponentTable.enabled},${mcpServerTable.isActive}) and (
   (${ownerId} is null and ${mcpServerTable.installSource} is not 'plugin')
   or ${pluginTable.enabled} is 1
-))`.mapWith(mcpServerTable.isActive)
+) and ${hasValidJsonConfig})`.mapWith(mcpServerTable.isActive)
 
 /**
  * Convert database row to McpServer entity
  */
 function rowToMcpServer(
   row: typeof mcpServerTable.$inferSelect,
-  component: PluginComponentRow | null = null
+  component: PluginComponentRow | null = null,
+  sourcePluginEnabled: boolean | null = null
 ): McpServer {
   const clean = nullsToUndefined(omit(row, ['isSession']))
   return {
     ...clean,
     sourcePluginId: component?.pluginId,
+    sourcePluginEnabled: component || clean.installSource === 'plugin' ? sourcePluginEnabled === true : undefined,
     type: clean.type as McpServer['type'],
     installSource: clean.installSource as McpServer['installSource'],
     createdAt: timestampToISO(row.createdAt),
@@ -65,11 +77,15 @@ function rowToMcpServer(
 
 function serversFromRowsTx(
   tx: DbOrTx,
-  rows: { server: typeof mcpServerTable.$inferSelect; component: PluginComponentRow | null }[]
+  rows: {
+    server: typeof mcpServerTable.$inferSelect
+    component: PluginComponentRow | null
+    sourcePluginEnabled: boolean | null
+  }[]
 ) {
   return mcpToolService.hydrateTx(
     tx,
-    rows.map(({ server, component }) => rowToMcpServer(server, component))
+    rows.map(({ server, component, sourcePluginEnabled }) => rowToMcpServer(server, component, sourcePluginEnabled))
   )
 }
 
@@ -91,9 +107,11 @@ export interface PluginProjectedMcpServerInput {
   readonly reference?: string | null
 }
 
-function sanitizeClientServerDto<T extends Record<string, unknown>>(dto: T): Omit<T, 'sourcePluginId'> {
-  if (!('sourcePluginId' in dto)) return dto
+function sanitizeClientServerDto<T extends Record<string, unknown>>(
+  dto: T
+): Omit<T, 'sourcePluginId' | 'sourcePluginEnabled'> {
   const copy = { ...dto }
+  delete copy.sourcePluginEnabled
   delete copy.sourcePluginId
   return copy
 }
@@ -216,7 +234,8 @@ export class McpServerService {
           ...getTableColumns(mcpServerTable),
           isActive: effectiveActive
         },
-        component: pluginComponentTable
+        component: pluginComponentTable,
+        sourcePluginEnabled: pluginTable.enabled
       })
       .from(mcpServerTable)
       .leftJoin(

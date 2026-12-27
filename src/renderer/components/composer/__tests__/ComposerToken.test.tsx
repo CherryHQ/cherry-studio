@@ -6,7 +6,7 @@ import type { Editor } from '@tiptap/core'
 import { AllSelection, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { Folder } from 'lucide-react'
-import { type HTMLAttributes, type ReactNode, useEffect } from 'react'
+import { type HTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUI from '@cherrystudio/ui'
@@ -101,22 +101,23 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       align: _align,
       side: _side,
       sideOffset: _sideOffset,
+      collisionPadding: _collisionPadding,
       onOpenAutoFocus,
       onCloseAutoFocus,
+      onEscapeKeyDown: _onEscapeKeyDown,
       ...props
     }: HTMLAttributes<HTMLDivElement> & {
       align?: string
       side?: string
       sideOffset?: number
+      collisionPadding?: number
       onOpenAutoFocus?: (event: { preventDefault: () => void }) => void
       onCloseAutoFocus?: (event: { preventDefault: () => void }) => void
+      onEscapeKeyDown?: () => void
     } & { ref?: { current: HTMLDivElement | null } }) => {
       const { open, triggerRef } = React.use(PopoverContext)
       const contentRef = React.useRef<HTMLDivElement | null>(null)
       const previousOpenRef = React.useRef(open)
-      void _align
-      void _side
-      void _sideOffset
 
       React.useEffect(() => {
         if (!open) return
@@ -166,9 +167,17 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </div>
       )
     },
+    PopoverAnchor: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Textarea: {
+      Input: ({
+        ref,
+        ...props
+      }: TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: React.Ref<HTMLTextAreaElement> }) => (
+        <textarea ref={ref} {...props} />
+      )
+    },
     PopoverTrigger: ({ children, asChild: _asChild }: { children: ReactNode; asChild?: boolean }) => {
       const { triggerRef } = React.use(PopoverContext)
-      void _asChild
 
       if (!React.isValidElement(children)) return children
 
@@ -1068,8 +1077,8 @@ describe('ComposerToken', () => {
     expect(screen.queryByTestId('composer-token-tooltip')).toBeNull()
   })
 
-  it('unwraps prompt text before showing a quote tooltip fallback', () => {
-    render(
+  it('shows the truncated quoted text inline and unwraps it for the tooltip fallback', () => {
+    const { container } = render(
       <ComposerToken
         token={{
           id: 'quote:1',
@@ -1080,6 +1089,10 @@ describe('ComposerToken', () => {
       />
     )
 
+    const preview = container.querySelector('[data-composer-token-preview="quote"]')
+    expect(preview).toHaveTextContent('Selected message text')
+    expect(preview).toHaveClass('truncate')
+    expect(container).not.toHaveTextContent('Quote')
     expect(screen.getByTestId('composer-token-tooltip-content')).toHaveTextContent('Selected message text')
     expect(screen.getByTestId('composer-token-tooltip-content')).not.toHaveTextContent('<blockquote>')
   })
@@ -1526,6 +1539,53 @@ describe('ComposerToken', () => {
     expect(serializeComposerDocument(editor!).text).toBe('<blockquote>\n\nSelected message text\n</blockquote>')
   })
 
+  it('previews a reply token and reopens its draft to edit in place', async () => {
+    const replyToken: ComposerDraftToken = {
+      id: 'reply:1',
+      kind: 'reply',
+      label: 'Reply',
+      description: 'Selected message text',
+      sourceMessageId: 'source-message',
+      promptText: '<blockquote>\n\nSelected message text\n</blockquote>\nFirst reply'
+    }
+    let editor: Editor | null = null
+    const { container } = render(<ComposerEditorHarness text="" onEditor={(nextEditor) => (editor = nextEditor)} />)
+
+    await waitFor(() => expect(editor).not.toBeNull())
+
+    act(() => {
+      editor!.chain().focus().insertComposerToken(replyToken).run()
+    })
+
+    const chip = container.querySelector('[data-composer-token-kind="reply"]') as HTMLElement
+    expect(chip).not.toHaveTextContent('Reply')
+    expect(chip).not.toHaveTextContent('Selected message text')
+    expect(chip.querySelector('[data-composer-token-preview="quote"]')).toBeNull()
+    expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveTextContent('First reply')
+    expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveClass('truncate')
+    expect(screen.getByTestId('composer-token-tooltip')).toHaveAttribute(
+      'data-content-class-name',
+      expect.stringContaining('bg-popover')
+    )
+    const preview = screen.getByTestId('composer-token-tooltip-content')
+    expect(preview).toHaveTextContent('Selected message text')
+    expect(preview).toHaveTextContent('First reply')
+
+    fireEvent.click(chip)
+    const input = await screen.findByRole('textbox', { name: 'chat.message.reply' })
+    expect(input).toHaveValue('First reply')
+
+    fireEvent.change(input, { target: { value: 'Updated reply' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() =>
+      expect(serializeComposerDocument(editor!).text).toBe(
+        '<blockquote>\n\nSelected message text\n</blockquote>\nUpdated reply'
+      )
+    )
+    expect(screen.queryByRole('textbox', { name: 'chat.message.reply' })).not.toBeInTheDocument()
+  })
+
   it('removes a quote token with Backspace when the cursor is after the token', async () => {
     const quoteToken: ComposerDraftToken = {
       id: 'quote:1',
@@ -1626,4 +1686,39 @@ describe('ComposerToken', () => {
       expect(editor!.state.selection.empty).toBe(true)
     }
   )
+
+  it('locates a line-comment reference token on click, Enter, and Space when callback is provided', () => {
+    const onLocateFileRange = vi.fn()
+    const lineCommentToken = {
+      id: 'line-comment:/workspace/demo.md:1',
+      kind: 'reference',
+      icon: 'comment',
+      label: 'demo.md · L4–8',
+      description: 'Tighten this paragraph',
+      promptText: '`/workspace/demo.md:4-8`\n```\nline 4\n```\nTighten this paragraph'
+    } as const
+
+    const { rerender } = render(
+      <ComposerToken token={lineCommentToken} readOnly onLocateFileRange={onLocateFileRange} />
+    )
+    const chip = screen.getByRole('link', { name: 'demo.md · L4–8' })
+
+    fireEvent.click(chip)
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    fireEvent.keyDown(chip, { key: ' ' })
+    expect(onLocateFileRange).toHaveBeenCalledTimes(3)
+    expect(onLocateFileRange).toHaveBeenLastCalledWith('/workspace/demo.md', { line: 4, endLine: 8 })
+
+    rerender(<ComposerToken token={lineCommentToken} readOnly />)
+    expect(screen.queryByRole('link', { name: 'demo.md · L4–8' })).toBeNull()
+
+    rerender(
+      <ComposerToken
+        token={{ ...lineCommentToken, id: 'excerpt-comment:/workspace/demo.md:1', promptText: '`/workspace/demo.md`' }}
+        readOnly
+        onLocateFileRange={onLocateFileRange}
+      />
+    )
+    expect(screen.queryByRole('link', { name: 'demo.md · L4–8' })).toBeNull()
+  })
 })

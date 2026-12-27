@@ -97,7 +97,7 @@ const TRANSPORTS: Record<string, TransportRegistration> = {
 }
 
 export function hasImageTransport(providerId: string, modelId: string): boolean {
-  return TRANSPORTS[providerId]?.supports(modelId) ?? false
+  return Object.hasOwn(TRANSPORTS, providerId) ? TRANSPORTS[providerId].supports(modelId) : false
 }
 
 export function resolveImageTransport(
@@ -105,6 +105,6 @@ export function resolveImageTransport(
   modelId: string,
   providerSettings: unknown
 ): ImageGenerationTransport | null {
-  const registration = TRANSPORTS[aiSdkProviderId]
+  const registration = Object.hasOwn(TRANSPORTS, aiSdkProviderId) ? TRANSPORTS[aiSdkProviderId] : undefined
   return registration?.supports(modelId) ? createLazyTransport(registration, providerSettings) : null
 }

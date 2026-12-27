@@ -7,13 +7,11 @@ import {
   PanelBottomClose,
   PanelRight,
   RotateCcw,
-  SlidersHorizontal,
-  TriangleAlert
+  SlidersHorizontal
 } from 'lucide-react'
 import { use, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
 import {
   Button,
@@ -25,9 +23,7 @@ import {
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import NavbarIcon from '@renderer/components/NavbarIcon'
-import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
-import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 
 import { HeaderSlotContext } from './AgentResourceHeaderSlot'
@@ -47,11 +43,9 @@ export function WorkbenchHeaderTrailing({
 }) {
   const { t } = useTranslation()
   const {
-    hasCleanupWarning,
     dockState,
     feasibility,
     moveTabToGroup,
-    activateTabInGroup,
     setCustomizeOpen,
     restoreDefaults,
     toggleGroupMaximized,
@@ -77,10 +71,6 @@ export function WorkbenchHeaderTrailing({
   const skipResourceCloseFocusRef = useRef(false)
   const resourceCloseFocusRef = useRef<((event: Event) => void) | undefined>(undefined)
   const extraMenu = menuOpen && !showingLauncher ? (slot?.getActiveMoreMenu() ?? null) : null
-  const cleanupWarning = Boolean(terminal?.cleanupWarning || hasCleanupWarning)
-  const cleanup = useSWR(menuOpen && cleanupWarning ? 'terminal-cleanup-list' : null, () =>
-    ipcApi.request('terminal.cleanup.list', {})
-  )
 
   const maximizeLabel = t(isMaximized ? 'common.minimize' : 'common.maximize')
   const MaximizeIcon = isMaximized ? Minimize2 : Maximize2
@@ -105,13 +95,6 @@ export function WorkbenchHeaderTrailing({
             data-workbench-more-button={group}
             className="relative size-6.5 shrink-0 text-muted-foreground [-webkit-app-region:no-drag] hover:text-foreground">
             <MoreHorizontal className="size-3.5" />
-            {cleanupWarning && (
-              <span
-                data-testid={group === 'bottom' ? 'workbench-bottom-more-warning' : 'workbench-more-warning'}
-                aria-hidden="true"
-                className="pointer-events-none absolute end-0.5 top-0.5 size-1.5 rounded-full bg-warning"
-              />
-            )}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -177,33 +160,6 @@ export function WorkbenchHeaderTrailing({
             <RotateCcw className="size-3.5" />
             {t('agent.workbench.restore_defaults')}
           </DropdownMenuItem>
-          {cleanupWarning && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-xs font-medium text-warning">
-                {t('terminal.cleanup.unconfirmed')}
-              </DropdownMenuLabel>
-              {cleanup.data?.map((record) => (
-                <DropdownMenuItem
-                  key={record.id}
-                  onSelect={() => {
-                    skipResourceCloseFocusRef.current = true
-                    terminal?.openCleanup(record, { openPanel: false })
-                    activateTabInGroup(group, `cleanup:${record.id}`)
-                  }}>
-                  <TriangleAlert className="size-3.5 shrink-0 text-warning" />
-                  <OverflowTitle title={record.cwd}>
-                    <span className="truncate">{record.cwd}</span>
-                  </OverflowTitle>
-                </DropdownMenuItem>
-              ))}
-              {cleanup.error && (
-                <p role="alert" className="px-2 py-1.5 text-xs text-warning">
-                  {t('terminal.cleanup.protected')}
-                </p>
-              )}
-            </>
-          )}
           {terminal?.truncated && (
             <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('terminal.history_limited')}</p>
           )}

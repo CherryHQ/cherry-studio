@@ -509,4 +509,36 @@ describe('Agent prompt onboarding', () => {
       expect(res.append).toContain('Current branch: feat/secret')
     }
   })
+
+  it('includes editable progress commentary guidance in append even with native MCP instructions', async () => {
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    const agent = agentService.createAgentWithId(id, {
+      type: 'pi-durable',
+      name: 'Agent',
+      model,
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true }
+    })
+
+    const defaultPrompt = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent,
+      nativeMcpInstructions: true
+    })
+    expect(defaultPrompt.blocks.find((block) => block.key === 'progress_commentary')?.text).toContain(
+      '## Progress Commentary'
+    )
+    expect(defaultPrompt.append).toContain('## Progress Commentary')
+    expect(defaultPrompt.append).toContain('Self-contained final answer')
+
+    const suppressed = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent,
+      overrides: { progress_commentary: '' }
+    })
+    expect(suppressed.append).not.toContain('## Progress Commentary')
+  })
 })

@@ -1,10 +1,9 @@
 // Kept apart from presets.ts so consumers of the default presets never reference the Merman runtime;
 // the WASM itself loads only when the first diagram renders.
-import type { PluginConfig } from 'streamdown'
-
 import { renderMermaidSvg } from '../../../lib/mermaid/runtime'
 import { resolveMermaidTheme } from '../../../lib/mermaid/theme'
 import { defaultMarkdownPlugins, withMath } from './presets'
+import type { PluginConfig } from './types'
 
 export interface WithFullMarkdownOptions {
   singleDollarMath?: boolean

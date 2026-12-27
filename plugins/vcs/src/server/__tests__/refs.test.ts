@@ -98,7 +98,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     sh(repo, 'init', '-b', 'main')
     await writeFile(path.join(repo, 'a.txt'), 'a')
     sh(repo, 'add', '.')
-    sh(repo, 'commit', '-m', 'init')
+    shWithEnv(repo, { GIT_COMMITTER_DATE: '2019-01-01T00:00:00Z' }, 'commit', '-m', 'init')
     sh(repo, 'remote', 'add', 'origin', remote)
     sh(repo, 'push', '-u', 'origin', 'main')
 
@@ -158,6 +158,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       {
         ref: 'refs/remotes/origin/origin-only',
         name: 'origin/origin-only',
+        upstream: { remote: 'origin', ref: 'refs/heads/origin-only' },
         kind: 'remote',
         isCurrent: false,
         isDefault: false,
@@ -166,6 +167,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       {
         ref: 'refs/remotes/origin/main',
         name: 'origin/main',
+        upstream: { remote: 'origin', ref: 'refs/heads/main' },
         kind: 'remote',
         isCurrent: false,
         isDefault: false,
@@ -173,6 +175,17 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       }
     ])
     expect(res.totalCount).toBe(res.items.length)
+  })
+
+  it('marks the local default branch when a tag shares its remote-tracking ref name', async () => {
+    sh(repo, 'branch', 'release', 'main')
+    sh(repo, 'push', 'origin', 'release')
+    sh(repo, 'remote', 'set-head', 'origin', 'release')
+    sh(repo, 'tag', 'origin/release')
+
+    const { items } = await listGitRefs(git, repo)
+    expect(items.find((item) => item.ref === 'refs/heads/release')?.isDefault).toBe(true)
+    expect(items.find((item) => item.ref === 'refs/heads/main')?.isDefault).toBe(false)
   })
 
   it('reports a differently named tracked branch without guessing by local name', async () => {
@@ -191,6 +204,53 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(next.items.map((row) => row.name)).toEqual(['feat/worktree-a', 'origin-only'])
     const match = await listBranchPage(git, { ...input, query: 'ONLY' })
     expect(match.items.map((row) => row.name)).toEqual(['origin-only'])
+  })
+
+  it('pins the default branch after the current branch and sorts remaining locals by newest commit', async () => {
+    for (const [name, date] of [
+      ['topic-older', '2020-01-01T00:00:00Z'],
+      ['topic-newer', '2021-01-01T00:00:00Z']
+    ]) {
+      const commit = shWithEnv(
+        repo,
+        { GIT_COMMITTER_DATE: date },
+        'commit-tree',
+        'HEAD^{tree}',
+        '-p',
+        'HEAD',
+        '-m',
+        name
+      )
+      sh(repo, 'branch', name, commit)
+    }
+    sh(repo, 'update-ref', 'refs/remotes/origin/topic-remote', 'refs/remotes/origin/origin-only')
+    sh(repo, 'update-ref', 'refs/remotes/origin/topic-older', 'refs/remotes/origin/origin-only')
+
+    const { call } = await setupPlugin()
+    const listInput = { parentPath: repo, activeRef: 'refs/heads/feat/current', limit: 3 }
+    await call(['worktree', 'getCurrentBranch'], {
+      workspacePath: repo,
+      readMode: 'prefer-cache',
+      preloadLimit: listInput.limit
+    })
+    const expectedPage = { items: [{ name: 'feat/current' }, { name: 'main' }, { name: 'topic-newer' }] }
+    expect(await call(['worktree', 'listRefs'], listInput)).toMatchObject(expectedPage)
+    expect(await call(['worktree', 'getCachedRefs'], listInput)).toMatchObject(expectedPage)
+    expect(await call(['worktree', 'listRefs'], { ...listInput, offset: listInput.limit })).toMatchObject({
+      items: [{ name: 'topic-older' }, { name: 'feat/worktree-a' }, { name: 'origin-only' }]
+    })
+
+    const input = { parentPath: repo, query: 'topic-', limit: 2 }
+    const first = await listBranchPage(git, input)
+    expect(first.items.map((row) => row.name)).toEqual(['topic-newer', 'topic-older'])
+    expect(first.items[1].remotes.map((item) => item.ref)).toEqual(['refs/remotes/origin/topic-older'])
+    expect(first.totalCount).toBe(3)
+    const next = await listBranchPage(git, { ...input, offset: 2 })
+    expect(next.items.map((row) => row.name)).toEqual(['topic-remote'])
+
+    sh(repo, 'checkout', 'main')
+    const onDefault = await listBranchPage(git, { parentPath: repo, limit: 2 })
+    expect(onDefault.items.map((row) => row.name)).toEqual(['main', 'topic-newer'])
   })
 
   it('filters refs case-insensitively and reports totalCount when truncated by limit', async () => {
@@ -730,10 +790,12 @@ describe('groupGitRefs', () => {
     const local = ref('feat/topic')
     const origin = ref('origin/feat/topic', { kind: 'remote' })
     const upstream = ref('upstream/feat/topic', { kind: 'remote' })
-    const current = ref('main', { isDefault: true, isCurrent: true })
+    const current = ref('feat/current', { isCurrent: true })
+    const defaultBranch = ref('main', { isDefault: true })
     const other = ref('origin/topic', { kind: 'remote' })
-    expect(groupGitRefs([current, other, origin, local, upstream], upstream.ref)).toEqual([
-      { name: 'main', local: current, remotes: [] },
+    expect(groupGitRefs([current, defaultBranch, other, origin, local, upstream], upstream.ref)).toEqual([
+      { name: 'feat/current', local: current, remotes: [] },
+      { name: 'main', local: defaultBranch, remotes: [] },
       { name: 'feat/topic', local, remotes: [origin, upstream] },
       { name: 'topic', remotes: [other] }
     ])
