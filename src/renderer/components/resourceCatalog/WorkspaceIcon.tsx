@@ -35,7 +35,7 @@ import { useCallback, useState } from 'react'
 import { useWorkspaceIcon } from '@renderer/hooks/agent/useWorkspaceIcon'
 import { workspaceIconService } from '@renderer/services/WorkspaceIconService'
 import { cn } from '@renderer/utils/style'
-import { parseWorkspaceIcon, type WorkspaceIconId } from '@shared/data/api/schemas/agentWorkspaces'
+import { parseWorkspaceIcon, PROJECT_ICON_MARKER, type WorkspaceIconId } from '@shared/data/api/schemas/agentWorkspaces'
 
 export const WORKSPACE_LUCIDE_ICONS: Record<WorkspaceIconId, LucideIcon> = {
   folder: Folder,
@@ -115,7 +115,7 @@ function ProjectFileIcon({ icon, workspaceId, current, size, open, className }: 
 export function WorkspaceIcon({ icon, workspaceId, current, open = false, size = 16, className }: WorkspaceIconProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const parsed = parseWorkspaceIcon(icon)
-  if (workspaceId && (!icon || parsed?.kind === 'project')) {
+  if (workspaceId && (!icon || icon === PROJECT_ICON_MARKER)) {
     return (
       <ProjectFileIcon
         icon={icon}

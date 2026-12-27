@@ -28,6 +28,7 @@ import { getRelativePath } from '@renderer/utils/path'
 import {
   AgentWorkspaceIconSchema,
   parseWorkspaceIcon,
+  PROJECT_ICON_MARKER,
   WORKSPACE_ICON_IDS
 } from '@shared/data/api/schemas/agentWorkspaces'
 import type { WorkspaceIconPreview } from '@shared/ipc/schemas/workspaceIcon'
@@ -87,7 +88,7 @@ function ProjectFilesTab({
   const inputRef = useRef<HTMLInputElement>(null)
   const folder = AbsoluteFilePathSchema.safeParse(workspacePath).data
   const automatic = value === null
-  const manual = manualPath !== undefined
+  const manual = value === PROJECT_ICON_MARKER || manualPath !== undefined
   const savedId = automatic || manual ? workspaceId : undefined
   const saved = useWorkspaceIcon(savedId, { current: true, includeSource: true, icon: value })
   const snapshot = detection ?? saved
@@ -288,7 +289,12 @@ export function WorkspaceIconPicker({
   // Only the saved choice may subscribe to the workspace-wide sidebar cache.
   const savedId = detection || preview ? undefined : workspaceId
   const parsed = parseWorkspaceIcon(value)
-  const defaultTab = !value || parsed?.kind === 'project' ? 'files' : parsed?.kind === 'emoji' ? 'emoji' : 'icons'
+  const defaultTab =
+    !value || value === PROJECT_ICON_MARKER || parsed?.kind === 'project'
+      ? 'files'
+      : parsed?.kind === 'emoji'
+        ? 'emoji'
+        : 'icons'
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   // The popover can close while a file decodes. Its draft lives as long as the form does.

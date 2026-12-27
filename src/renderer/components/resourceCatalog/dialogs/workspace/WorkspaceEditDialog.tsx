@@ -25,10 +25,14 @@ import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/Worksp
 import { ipcApi } from '@renderer/ipc'
 import { uiPluginRegistry, useUiPluginRegistrySnapshot } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
-import { isWorkspaceIconReselection, workspaceIconService } from '@renderer/services/WorkspaceIconService'
+import { prepareWorkspaceIconEdit, workspaceIconService } from '@renderer/services/WorkspaceIconService'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
-import { parseWorkspaceIcon, type UpdateAgentWorkspaceDto } from '@shared/data/api/schemas/agentWorkspaces'
+import {
+  parseWorkspaceIcon,
+  PROJECT_ICON_MARKER,
+  type UpdateAgentWorkspaceDto
+} from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('WorkspaceEditDialog')
 const COPY_FEEDBACK_DURATION_MS = 1800
@@ -102,14 +106,14 @@ export function WorkspaceEditDialog({
   }, [])
 
   const normalizedInitialName = initialName.trim()
-  const normalizedInitialIcon = normalizeWorkspaceIcon(initialIcon)
+  const normalizedInitialIcon = initialIcon === PROJECT_ICON_MARKER ? initialIcon : normalizeWorkspaceIcon(initialIcon)
   const trimmedName = name.trim()
   const normalizedIcon = editedIcon === undefined ? normalizedInitialIcon : normalizeWorkspaceIcon(editedIcon)
   const trimmedPath = workspacePath.trim()
 
   const nameChanged = trimmedName !== normalizedInitialName
   const iconChanged = normalizedIcon !== normalizedInitialIcon
-  const reselectedImage = !!workspaceId && isWorkspaceIconReselection(editedIcon, normalizedInitialIcon)
+  const reselectedImage = !!workspaceId && editedIcon === null && normalizedInitialIcon === null
   const isDirty = nameChanged || iconChanged || reselectedImage || pendingSaves.length > 0
   const fieldError = hasAttemptedSubmit && !trimmedName ? t('common.required_field') : undefined
 
@@ -129,15 +133,15 @@ export function WorkspaceEditDialog({
 
     const patch: UpdateAgentWorkspaceDto = {}
     if (nameChanged) patch.name = trimmedName
-    if (iconChanged) patch.icon = normalizedIcon
-
     setIsSubmitting(true)
     try {
-      if ((nameChanged || iconChanged) && (await onSubmit(patch)) === false) return
+      const edit = await prepareWorkspaceIconEdit(workspaceId, editedIcon, normalizedInitialIcon)
+      if (edit.icon !== undefined) patch.icon = edit.icon
+      if ((nameChanged || patch.icon !== undefined) && (await onSubmit(patch)) === false) return
+      if (edit.refresh && workspaceId) workspaceIconService.invalidate(workspaceId)
       for (const save of pendingSaves) {
         if (!(await save())) return
       }
-      if (reselectedImage && workspaceId) workspaceIconService.invalidate(workspaceId)
       onOpenChange(false)
     } finally {
       setIsSubmitting(false)

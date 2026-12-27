@@ -65,7 +65,7 @@ describe('WorkspaceIcon', () => {
 
     const pending = Promise.withResolvers<unknown[]>()
     request.mockReturnValueOnce(pending.promise)
-    view.rerender(icon('project:build/icon.png'))
+    view.rerender(icon('project'))
     expect(view.queryByAltText('')).not.toBeInTheDocument()
     pending.resolve([{ ...found, revision: 3 }])
     const image = await view.findByAltText('')
@@ -86,7 +86,7 @@ describe('WorkspaceIcon', () => {
           : undefined
       )
       const ids = Array.from({ length: count }, (_, i) => `project-${i}`)
-      const choices = [null, 'project:icon.png', null, 'lucide:folder', 'lucide:code', 'emoji:🍎']
+      const choices = [null, 'project', null, 'lucide:folder', 'lucide:code', 'emoji:🍎']
       const extra = render(<WorkspaceIcon workspaceId="removed" />)
       const view = render(
         <ul>

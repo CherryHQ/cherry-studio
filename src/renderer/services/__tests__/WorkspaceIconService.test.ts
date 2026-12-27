@@ -116,7 +116,7 @@ describe('visible workspace icons', () => {
     const stale = pendingReply()
     focus()
     await Promise.resolve()
-    const icon = 'project:build/icon.png'
+    const icon = 'project'
     const updated = { ...found, thumbnail: 'data:image/webp;base64,Ag==' }
     host.request.mockResolvedValueOnce([updated])
     mount('w', { icon })
@@ -131,9 +131,8 @@ describe('visible workspace icons', () => {
   })
 
   it.each([
-    ['project:new.png', 'project:old.png'],
-    ['project:new.png', null],
-    [null, 'project:old.png']
+    ['project', null],
+    [null, 'project']
   ])('keeps the saved %s visible when a stale editor asks for %s', async (icon, staleIcon) => {
     mount('w', { icon })
     await vi.waitFor(() => expect(icons.get('w', icon)).toEqual(found))

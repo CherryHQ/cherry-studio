@@ -1,15 +1,27 @@
 import { chunk } from 'es-toolkit'
 
 import { ipcApi } from '@renderer/ipc'
-import { parseWorkspaceIcon } from '@shared/data/api/schemas/agentWorkspaces'
+import { parseWorkspaceIcon, PROJECT_ICON_MARKER } from '@shared/data/api/schemas/agentWorkspaces'
 import type { WorkspaceIconQuery, WorkspaceIconSnapshot } from '@shared/ipc/schemas/workspaceIcon'
 import { WORKSPACE_ICON_BATCH_SIZE } from '@shared/utils/workspaceIcon'
 
 export type WorkspaceIconSubscription = WorkspaceIconQuery & { icon?: string | null }
 
-/** An untouched field is undefined. An explicit null requests automatic discovery again. */
-export function isWorkspaceIconReselection(edited: string | null | undefined, saved: string | null | undefined) {
-  return edited === (saved ?? null) && (edited === null || parseWorkspaceIcon(edited)?.kind === 'project')
+/** Compare pins only on save. A replacement and a reselection share the same public marker. */
+export async function prepareWorkspaceIconEdit(
+  workspaceId: string | undefined,
+  edited: string | null | undefined,
+  saved: string | null | undefined
+) {
+  if (workspaceId && saved === PROJECT_ICON_MARKER && edited && parseWorkspaceIcon(edited)?.kind === 'project') {
+    // If comparison fails, submit the explicit choice normally.
+    const same = await ipcApi
+      .request('ai.agent.workspace.icon.matches_pin', { workspaceId, icon: edited })
+      .catch(() => false)
+    return { icon: same ? undefined : edited, refresh: true }
+  }
+  const same = edited === (saved ?? null)
+  return { icon: same ? undefined : edited, refresh: same && edited === null }
 }
 
 type Listener = () => void
@@ -167,7 +179,7 @@ export class WorkspaceIconService {
 
   private publish(entry: Entry, snapshot: WorkspaceIconSnapshot) {
     entry.revision = snapshot.revision
-    if (snapshot.source) entry.icon = snapshot.pinned ? 'project:' + snapshot.source : null
+    if (snapshot.source) entry.icon = snapshot.pinned ? PROJECT_ICON_MARKER : null
     entry.snapshot =
       snapshot.source && !wantsSource(entry) ? { ...snapshot, source: undefined, pinned: undefined } : snapshot
     for (const listener of entry.listeners.keys()) listener()

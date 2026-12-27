@@ -104,6 +104,7 @@ describe('WorkspaceEditDialog', () => {
       if (route === 'ai.agent.workspace.icon.preview') return detect(input)
       if (route === 'ai.agent.workspace.icon.cancel_preview') return cancel(input.requestId)
       if (route === 'ai.agent.workspace.icon.can_pin') return canPin(input)
+      if (route === 'ai.agent.workspace.icon.matches_pin') return input.icon === 'project:build/icon.png'
       if (route === 'ai.agent.workspace.icon.refresh') return refreshSaved(input)
     })
     createPreview.mockReset().mockResolvedValue(draftThumbnail)
@@ -282,7 +283,7 @@ describe('WorkspaceEditDialog', () => {
     async (mode) => {
       query.mockResolvedValue([{ ...saved, pinned: true }])
       const { user, openFiles, onSubmit, onOpenChange, update } = renderEditor({
-        initialIcon: 'project:build/icon.png'
+        initialIcon: 'project'
       })
       const panel = await openFiles()
       await waitFor(() => expectThumbnail(panel, savedThumbnail))
@@ -456,7 +457,21 @@ describe('WorkspaceEditDialog', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ icon: 'project:assets/my icon.webp' })
   })
 
-  it.each(['project:build/icon.png', null])(
+  it('saves a different pinned image and refreshes views that still have the same marker', async () => {
+    query.mockResolvedValue([{ ...saved, pinned: true }])
+    const { user, openFiles, onSubmit } = renderEditor({ initialIcon: 'project' })
+    await openFiles()
+    expect(await screen.findByText(saved.source)).toBeVisible()
+    expect(automatic()).not.toBeChecked()
+    await user.upload(imageInput(), png('other.png'))
+    await waitFor(() => expectThumbnail(trigger(), draftThumbnail))
+    expect(onSubmit).not.toHaveBeenCalled()
+    await user.click(button('Save'))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ icon: 'project:other.png' })
+    expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.icon.invalidate', { workspaceId: 'project' })
+  })
+
+  it.each(['project', null])(
     'publishes a new preview of %s only on save without rewriting the same choice',
     async (initialIcon) => {
       query.mockResolvedValue([{ ...saved, pinned: initialIcon ? true : undefined }])
@@ -524,7 +539,7 @@ describe('WorkspaceEditDialog', () => {
     expect(createPreview).toHaveBeenCalledWith(file)
     update({ open: false })
     query.mockResolvedValue([{ ...saved, workspaceId: 'other', source: 'current.png', pinned: true }])
-    update({ workspaceId: 'other', workspacePath: '/other', initialIcon: 'project:current.png' })
+    update({ workspaceId: 'other', workspacePath: '/other', initialIcon: 'project' })
     const panel = await openFiles()
     expect(await screen.findByText('current.png')).toBeVisible()
     await act(async () => pending.resolve(draftThumbnail))

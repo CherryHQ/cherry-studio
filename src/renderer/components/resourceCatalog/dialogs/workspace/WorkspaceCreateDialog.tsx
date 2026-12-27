@@ -44,7 +44,7 @@ import {
   workspaceCreationTaskService,
   type WorkspaceCreationTaskService
 } from '@renderer/services/WorkspaceCreationTaskService'
-import { isWorkspaceIconReselection, workspaceIconService } from '@renderer/services/WorkspaceIconService'
+import { prepareWorkspaceIconEdit, workspaceIconService } from '@renderer/services/WorkspaceIconService'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import {
   type AgentWorkspaceEntity,
@@ -459,12 +459,11 @@ export function WorkspaceCreateDialog({
         icon: finalIcon
       })
 
-      const reselectedImage =
-        activeSourceKey === HOST_LOCAL_SOURCE_KEY && isWorkspaceIconReselection(finalIcon, workspace.icon)
+      const edit = await prepareWorkspaceIconEdit(workspace.id, finalIcon, workspace.icon)
       const patch = workspaceRegistrationEdits(
         workspace,
         isNameManuallyEditedRef.current ? trimmedName : undefined,
-        editedIcon
+        editedIcon === undefined ? undefined : edit.icon
       )
       if (Object.keys(patch).length > 0) {
         workspace = await updateWorkspace({
@@ -473,7 +472,7 @@ export function WorkspaceCreateDialog({
         })
       }
 
-      if (reselectedImage) workspaceIconService.invalidate(workspace.id)
+      if (activeSourceKey === HOST_LOCAL_SOURCE_KEY && edit.refresh) workspaceIconService.invalidate(workspace.id)
 
       if (initialDraft?.replaceTaskId) {
         taskService.dismissTask(initialDraft.replaceTaskId)

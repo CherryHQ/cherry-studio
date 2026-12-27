@@ -58,6 +58,7 @@ async function openCreation(icon: string | null = savedWorkspace.icon, registry 
     if (route === 'ai.agent.workspace.select_folder') return folders.shift() ?? null
     if (route === 'ai.agent.workspace.icon.preview') return detect(input)
     if (route === 'ai.agent.workspace.icon.can_pin') return canPin(input)
+    if (route === 'ai.agent.workspace.icon.matches_pin') return true
     if (route === 'file.select_folder') return '/tmp/projects'
     if (route === 'ai.agent.workspace.get_create_defaults') return { defaultProjectsDir: '/tmp', gitAvailable: false }
     if (route === 'ai.agent.workspace.register' || route === 'ai.agent.workspace.create_empty')
@@ -70,7 +71,7 @@ async function openCreation(icon: string | null = savedWorkspace.icon, registry 
       return
     throw new Error('Unexpected IPC route: ' + route)
   })
-  const patch = vi.fn().mockResolvedValue({ ...savedWorkspace, icon: localIcon })
+  const patch = vi.fn().mockResolvedValue({ ...savedWorkspace, icon: 'project' })
   MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/agent-workspaces/:workspaceId', patch)
   const form = <WorkspaceCreateDialog open onOpenChange={vi.fn()} onCreated={created} registry={registry} />
   const view = (mode: 'visible' | 'hidden') => <KeepAliveActivity mode={mode}>{form}</KeepAliveActivity>
@@ -80,7 +81,7 @@ async function openCreation(icon: string | null = savedWorkspace.icon, registry 
   return { user, selectFolder, show, unmount, request, detect, canPin, patch, created }
 }
 
-it.each([savedWorkspace.icon, null])(
+it.each([savedWorkspace.icon, 'project', null])(
   'previews a local folder before opening the picker and preserves the registered choice %s',
   async (icon) => {
     const { user, selectFolder, request, detect, patch, created } = await openCreation(icon)
@@ -192,9 +193,13 @@ it('waits for the preview and keeps the relative path when a replacement is canc
 })
 
 it('invalidates a replacement at the same path only after registration', async () => {
-  const { user, request, patch } = await chooseLocalImage(localIcon)
+  const { user, request, patch } = await chooseLocalImage('project')
   expect(request).not.toHaveBeenCalledWith('ai.agent.workspace.icon.invalidate', expect.anything())
   await user.click(button('Create'))
+  expect(request).toHaveBeenCalledWith('ai.agent.workspace.icon.matches_pin', {
+    workspaceId: savedWorkspace.id,
+    icon: localIcon
+  })
   expect(request).toHaveBeenCalledWith('ai.agent.workspace.icon.invalidate', { workspaceId: savedWorkspace.id })
   expect(patch).not.toHaveBeenCalled()
 })
