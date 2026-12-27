@@ -7,7 +7,7 @@
  */
 
 import { modelService } from '@data/services/ModelService'
-import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { providerRegistryService, type ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { CreateModelDto } from '@shared/data/api/schemas/models'
@@ -47,40 +47,46 @@ const parseOrValidationError = (uniqueModelId: string) => {
 }
 
 async function enrichCreateItems(dtos: CreateModelDto[]) {
-  return await Promise.all(
-    dtos.map(async (dto) => {
-      try {
-        return {
-          dto,
-          registryData: providerRegistryService.lookupModel(dto.providerId, dto.modelId)
-        }
-      } catch (error) {
-        if (!(isDataApiError(error) && error.code === ErrorCode.NOT_FOUND)) {
-          logger.error('Registry lookup failed during create', {
-            providerId: dto.providerId,
-            modelId: dto.modelId,
-            error
-          })
-          throw error
-        }
+  const providerContextCache = new Map<string, ReasoningProviderContext>()
 
-        logger.warn(
-          dtos.length === 1
-            ? 'Registry lookup missed during create, falling back to custom'
-            : 'Registry lookup missed during batch create, falling back to custom',
-          {
-            providerId: dto.providerId,
-            modelId: dto.modelId,
-            error
-          }
-        )
-        return {
-          dto,
-          registryData: undefined
-        }
+  return dtos.map((dto) => {
+    try {
+      let providerContext = providerContextCache.get(dto.providerId)
+      if (!providerContext) {
+        providerContext = providerRegistryService.getEffectiveProviderContext(dto.providerId)
+        providerContextCache.set(dto.providerId, providerContext)
       }
-    })
-  )
+      const registryData = providerRegistryService.resolveModel(providerContext, dto.modelId)
+      return {
+        dto,
+        registryData
+      }
+    } catch (error) {
+      if (!(isDataApiError(error) && error.code === ErrorCode.NOT_FOUND)) {
+        logger.error('Registry lookup failed during create', {
+          providerId: dto.providerId,
+          modelId: dto.modelId,
+          error
+        })
+        throw error
+      }
+
+      logger.warn(
+        dtos.length === 1
+          ? 'Registry lookup missed during create, falling back to custom'
+          : 'Registry lookup missed during batch create, falling back to custom',
+        {
+          providerId: dto.providerId,
+          modelId: dto.modelId,
+          error
+        }
+      )
+      return {
+        dto,
+        registryData: undefined
+      }
+    }
+  })
 }
 
 export const modelHandlers: HandlersFor<ModelSchemas> = {

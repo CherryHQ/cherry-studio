@@ -1,5 +1,5 @@
 import type { UpdateInfo } from 'builder-util-runtime'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button } from '@cherrystudio/ui'
@@ -8,11 +8,13 @@ import { localizeReleaseNotes } from '@shared/utils/releaseNotes'
 
 import { ReleaseNotes } from './ReleaseNotes'
 
-export function UpgradeReleaseNotes({ releaseInfo }: { releaseInfo: UpdateInfo }) {
-  return <UpgradeNotesContent key={releaseInfo.version} releaseInfo={releaseInfo} />
+type UpgradeReleaseNotesProps = { releaseInfo: UpdateInfo; showVersion?: boolean }
+
+export function UpgradeReleaseNotes({ releaseInfo, showVersion }: UpgradeReleaseNotesProps) {
+  return <UpgradeNotesContent key={releaseInfo.version} releaseInfo={releaseInfo} showVersion={showVersion} />
 }
 
-function UpgradeNotesContent({ releaseInfo }: { releaseInfo: UpdateInfo }) {
+function UpgradeNotesContent({ releaseInfo, showVersion }: UpgradeReleaseNotesProps) {
   const { t, i18n } = useTranslation()
   const [expanded, setExpanded] = useState<string[]>([])
   const language = i18n.resolvedLanguage ?? i18n.language
@@ -27,7 +29,12 @@ function UpgradeNotesContent({ releaseInfo }: { releaseInfo: UpdateInfo }) {
             ?.map(({ note }) => note && localizeReleaseNotes(note, language))
             .filter(Boolean)
             .join('\n\n')
-    return <ReleaseNotes content={content || t('update.noReleaseNotes')} />
+    return (
+      <>
+        {showVersion && <p className="mb-2 text-sm font-medium">v{releaseInfo.version}</p>}
+        <ReleaseNotes content={content || t('update.noReleaseNotes')} />
+      </>
+    )
   }
 
   const showTimeline = releases.length > 1
@@ -78,7 +85,10 @@ function UpgradeNotesContent({ releaseInfo }: { releaseInfo: UpdateInfo }) {
         </div>
       ) : (
         releases.map(({ version, releaseNotes }) => (
-          <ReleaseNotes key={version} content={localizeReleaseNotes(releaseNotes, language)} />
+          <Fragment key={version}>
+            {showVersion && <p className="text-sm font-medium">v{version}</p>}
+            <ReleaseNotes content={localizeReleaseNotes(releaseNotes, language)} />
+          </Fragment>
         ))
       )}
     </div>

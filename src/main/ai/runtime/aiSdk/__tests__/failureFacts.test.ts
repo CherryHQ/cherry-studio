@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { customFetch } from '@main/ai/utils/customFetch'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { classifyAiSdkFailure } from '../failureFacts'
+import { classifyAiSdkFailure, recoverableModelTransportFailure } from '../failureFacts'
 import { createRetryableWrap } from '../retry/createRetryableWrap'
 
 describe('AI SDK failure classification', () => {
@@ -25,6 +25,30 @@ describe('AI SDK failure classification', () => {
     })
     expect(shouldReportFailure(classifyAiSdkFailure(error))).toBe(false)
   })
+
+  it.each([
+    ['net::ERR_HTTP2_PROTOCOL_ERROR', 'stream'],
+    ['net::ERR_HTTP2_PING_FAILED', 'stream'],
+    ['net::ERR_HTTP2_SERVER_REFUSED_STREAM', 'stream'],
+    ['net::ERR_INCOMPLETE_CHUNKED_ENCODING', 'network'],
+    ['net::ERR_EMPTY_RESPONSE', 'network']
+  ] as const)(
+    'classifies %s as an interrupted recoverable transport failure and wraps via customFetch (%s)',
+    async (message, expectedReason) => {
+      const original = new Error(message)
+      expect(recoverableModelTransportFailure(original)).toBe('interrupted')
+
+      vi.mocked(net.fetch).mockRejectedValueOnce(original)
+      const wrapped = await customFetch('https://provider.invalid').catch((error: unknown) => error)
+      expect(wrapped).toMatchObject({ name: 'ProviderTransportError', reason: expectedReason, cause: original })
+      expect(recoverableModelTransportFailure(wrapped)).toBe('interrupted')
+      expect(classifyAiSdkFailure(wrapped)).toMatchObject({
+        source: 'environment',
+        kind: 'expected',
+        reason: expectedReason
+      })
+    }
+  )
 
   it.each([
     'net::ERR_CONNECTION_REFUSED',

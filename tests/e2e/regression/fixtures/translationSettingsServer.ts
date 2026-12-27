@@ -1,4 +1,6 @@
-import { LLMock, type ChatCompletionRequest } from '@copilotkit/aimock'
+import type { ChatCompletionRequest } from '@copilotkit/aimock'
+
+import { startAimockServer } from '../../../helpers/ai/aimockServer'
 
 export async function startTranslationSettingsServer() {
   const inputs = [
@@ -11,26 +13,30 @@ export async function startTranslationSettingsServer() {
     'The weather will be fine tomorrow. We plan to read interesting books at the library.',
     'This weekend we plan to visit the museum and learn about the long history of this city.'
   ]
-  const mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
+  const server = await startAimockServer()
   for (const [index, input] of inputs.entries()) {
-    for (const detection of [true, false]) {
-      mock.addFixture({
-        match: detection ? { systemMessage: [input, 'precisely identify the language'] } : { userMessage: input },
-        response: {
-          content: detection ? 'zh-cn' : answers[index],
-          usage: detection ? { prompt_tokens: 17, completion_tokens: 3 } : { prompt_tokens: 29, completion_tokens: 11 }
-        }
-      })
-    }
+    const detection = { content: 'zh-cn', usage: { prompt_tokens: 17, completion_tokens: 3 } }
+    server.addFixture({
+      match: { systemMessage: 'Detect the language in the user message.', userMessage: input },
+      response: detection
+    })
+    // The regression controller can also run against released builds.
+    server.addFixture({
+      match: { systemMessage: [input, 'precisely identify the language'], userMessage: 'follow system prompt' },
+      response: detection
+    })
+    server.addFixture({
+      match: { userMessage: input },
+      response: { content: answers[index], usage: { prompt_tokens: 29, completion_tokens: 11 } }
+    })
   }
-  await mock.start()
   return {
-    baseUrl: `${mock.url}/v1`,
+    baseUrl: server.baseUrl,
     get requests() {
-      return mock.journal.getAll().map(({ body }) => body as ChatCompletionRequest)
+      return server.requests.map(({ body }) => body as ChatCompletionRequest)
     },
     inputs,
     answers,
-    close: () => mock.stop()
+    close: () => server.close()
   }
 }

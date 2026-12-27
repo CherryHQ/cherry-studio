@@ -17,6 +17,11 @@ const toastErrorMock = vi.fn()
 const { ipcRequest } = vi.hoisted(() => ({ ipcRequest: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequest }, useIpcOn: vi.fn() }))
 
+const { dataApiGetMock } = vi.hoisted(() => ({ dataApiGetMock: vi.fn() }))
+vi.mock('@data/DataApiService', () => ({
+  dataApiService: { get: dataApiGetMock, post: vi.fn() }
+}))
+
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn()
 })
@@ -116,6 +121,43 @@ describe('Model drawers', () => {
     )
 
     useModelsMock.mockReturnValue({ models: [] })
+    dataApiGetMock.mockResolvedValue([])
+  })
+
+  it('supplies intrinsic providerReasoning controls on OpenRouter manual add without calling listModels for other providers', async () => {
+    const controls = [{ kind: 'effort' as const, values: ['max', 'xhigh', 'high'], default: 'max' as const }]
+    useProviderMock.mockReturnValue({
+      provider: { id: 'openrouter', presetProviderId: 'openrouter', name: 'OpenRouter' }
+    })
+    ipcRequest.mockImplementation((route: string) =>
+      route === 'ai.provider.model.list'
+        ? Promise.resolve({
+            models: [
+              {
+                apiModelId: 'stealth/crouton-alpha',
+                reasoning: { controls, selectableEfforts: ['max', 'xhigh', 'high'], defaultEffort: 'max' }
+              }
+            ]
+          })
+        : Promise.resolve(undefined)
+    )
+
+    render(<AddModelDrawer providerId="openrouter" open prefill={null} onClose={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
+      target: { value: 'stealth/crouton-alpha' }
+    })
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+    })
+
+    expect(createModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'openrouter',
+        modelId: 'stealth/crouton-alpha',
+        providerReasoning: { controls }
+      })
+    )
   })
 
   it('renders the legacy add drawer without the inner panel shell and submits through the local drawer form', async () => {
@@ -156,6 +198,47 @@ describe('Model drawers', () => {
     expect(createModelMock.mock.calls[0][0]).not.toHaveProperty('inputModalities')
     expect(onSuccess).toHaveBeenCalledWith(['openai::alpha-model'])
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['nvidia/nvclip', 'nvidia/embed-qa-4', 'nvidia/nvclip, nvidia/embed-qa-4'])(
+    'leaves catalog classification to the registry for manually typed %s',
+    async (input) => {
+      useProviderMock.mockReturnValue({ provider: { id: 'nvidia', name: 'NVIDIA' } })
+      render(<AddModelDrawer providerId="nvidia" open prefill={null} onClose={vi.fn()} />)
+
+      fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), { target: { value: input } })
+      await act(async () => {
+        fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+      })
+
+      expect(createModelMock.mock.calls.map(([dto]) => dto.modelId)).toEqual(input.split(', '))
+      for (const [dto] of createModelMock.mock.calls) {
+        expect(dto).not.toHaveProperty('capabilities')
+        expect(dto).not.toHaveProperty('inputModalities')
+        expect(dto).not.toHaveProperty('outputModalities')
+      }
+    }
+  )
+
+  it.each([
+    { action: 'selecting Text', choices: ['text'] },
+    { action: 'turning Reasoning on and off', choices: ['reasoning', 'reasoning'] }
+  ])('submits an explicit empty capability override after $action', async ({ choices }) => {
+    useProviderMock.mockReturnValue({ provider: { id: 'nvidia', name: 'NVIDIA' } })
+    render(<AddModelDrawer providerId="nvidia" open prefill={null} onClose={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
+      target: { value: 'nvidia/nvclip' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    for (const choice of choices) {
+      fireEvent.click(screen.getByRole('button', { name: `models.type.${choice}` }))
+    }
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+    })
+
+    expect(createModelMock.mock.calls[0][0]).toHaveProperty('capabilities', [])
   })
 
   it('marks only the model ID as required and blocks empty submission', () => {
@@ -317,6 +400,7 @@ describe('Model drawers', () => {
     })
 
     expect(createModelMock).toHaveBeenCalledWith(expect.objectContaining({ inputModalities: [] }))
+    expect(createModelMock.mock.calls[0][0]).not.toHaveProperty('capabilities')
   })
 
   it('keeps the add-model submit disabled while creating and shows one inline error on failure', async () => {

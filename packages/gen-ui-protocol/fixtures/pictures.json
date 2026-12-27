@@ -1,0 +1,87 @@
+{
+  "elements": [
+    {
+      "id": "root",
+      "type": "Stack",
+      "props": { "gap": "lg" },
+      "children": ["places", "cafe", "plan"]
+    },
+    {
+      "id": "places",
+      "type": "Grid",
+      "props": { "columns": 2 },
+      "children": ["garden", "market"]
+    },
+    {
+      "id": "garden",
+      "type": "Card",
+      "props": { "title": "Moss garden", "padding": "sm" },
+      "children": ["garden-photo", "garden-note"]
+    },
+    {
+      "id": "garden-photo",
+      "type": "Image",
+      "props": {
+        "src": "https://example.com/photos/moss-garden.jpg",
+        "alt": "A stone path through a moss garden",
+        "aspect": "landscape",
+        "size": "full"
+      }
+    },
+    {
+      "id": "garden-note",
+      "type": "Text",
+      "props": { "text": "Quiet before 9 am.", "variant": "caption" }
+    },
+    {
+      "id": "market",
+      "type": "Card",
+      "props": { "title": "Covered market", "padding": "sm" },
+      "children": ["market-photo", "market-note"]
+    },
+    {
+      "id": "market-photo",
+      "type": "Image",
+      "props": {
+        "src": "photos/market.png",
+        "alt": "Food stalls under a glass roof",
+        "aspect": "landscape"
+      }
+    },
+    {
+      "id": "market-note",
+      "type": "Text",
+      "props": { "text": "Best for lunch.", "variant": "caption" }
+    },
+    {
+      "id": "cafe",
+      "type": "Stack",
+      "props": { "direction": "horizontal", "align": "center" },
+      "children": ["cafe-photo", "cafe-name"]
+    },
+    {
+      "id": "cafe-photo",
+      "type": "Image",
+      "props": {
+        "src": "/Users/me/trip/photos/cafe.png",
+        "alt": "A cafe counter",
+        "aspect": "square",
+        "size": "thumbnail"
+      }
+    },
+    {
+      "id": "cafe-name",
+      "type": "Text",
+      "props": { "text": "Corner cafe, two minutes from the station" }
+    },
+    {
+      "id": "plan",
+      "type": "Image",
+      "props": {
+        "src": "C:\\trip\\route.png",
+        "alt": "The walking route between the three stops",
+        "aspect": "auto"
+      }
+    }
+  ]
+}

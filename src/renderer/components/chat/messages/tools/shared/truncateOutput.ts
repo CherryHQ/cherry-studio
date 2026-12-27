@@ -1,4 +1,6 @@
-const MAX_OUTPUT_LENGTH = 50000
+import { DEFAULT_TOOL_TEXT_BUDGET } from '../model/textBudget'
+
+const MAX_OUTPUT_LENGTH = DEFAULT_TOOL_TEXT_BUDGET
 
 type TextOutputItem = { type: 'text'; text: string }
 
@@ -13,7 +15,7 @@ const getTextItems = (value: unknown): TextOutputItem[] => {
   return value.filter(isTextOutputItem)
 }
 
-const toOutputText = (output: unknown): string => {
+export const toOutputText = (output: unknown): string => {
   if (output === undefined || output === null || output === '') return ''
   if (typeof output === 'string') return output
 
