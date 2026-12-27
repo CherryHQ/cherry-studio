@@ -850,6 +850,26 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(overlay).toHaveFocus()
   })
 
+  it('focuses the bottom launcher while the right terminal dock hint stays open', async ({ onTestFinished }) => {
+    onTestFinished(() => browserRuntime.close('session-wb'))
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-bottom-toggle'))
+    await user.click(within(screen.getByTestId('bottom-pane')).getByTestId('workbench-tool-tile-browser'))
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+    const hint = await screen.findByTestId('workbench-terminal-dock-hint')
+
+    screen.getByTestId('agent-bottom-resources-plus').focus()
+    await user.keyboard('{Enter}')
+    const launcher = within(screen.getByTestId('bottom-pane')).getByTestId('agent-workbench-launcher')
+    expect(hint).toBeVisible()
+    expect(launcher).toHaveFocus()
+    await user.keyboard('b')
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent(/^browser:/)
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent(/^terminal:/)
+  })
+
   it('hands focus to New tab when leaving the terminal dock hint', async () => {
     const user = userEvent.setup()
     render(<TestWorkbenchHarness />)
