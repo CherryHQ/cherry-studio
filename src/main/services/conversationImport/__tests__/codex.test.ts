@@ -209,14 +209,19 @@ describe('Codex raw rollout contract', () => {
     expect(results.map((r) => r.originalSessionId).sort()).toEqual(['a', 'b'])
     expect(results.every((r) => r.messages.length === 1)).toBe(true)
   })
-  it('changes the fingerprint if a missing index appears or a title changes', async () => {
+  it('tracks the selected title and index warnings but ignores updates to other threads', async () => {
     await file('rollout-a.jsonl', [meta(), message('text')])
     const [ref] = await discover()
     const before = await codexAdapter.read(ref, signal())
-    await file('session_index.jsonl', [{ id: 'thread', thread_name: 'new' }])
+    const title = { id: 'thread', thread_name: 'new' }
+    await file('session_index.jsonl', [title])
     const after = await codexAdapter.read(ref, signal())
     expect(after.sourceFingerprint).not.toBe(before.sourceFingerprint)
     expect(after.title).toBe('new')
+    await file('session_index.jsonl', [title, { id: 'other', thread_name: 'Other' }])
+    expect((await codexAdapter.read(ref, signal())).sourceFingerprint).toBe(after.sourceFingerprint)
+    await file('session_index.jsonl', [title, '{'])
+    expect((await codexAdapter.read(ref, signal())).sourceFingerprint).not.toBe(after.sourceFingerprint)
   })
   it.each([
     [meta('thread', { history_mode: 'paginated' }), message('partial')],
