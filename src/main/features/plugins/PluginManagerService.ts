@@ -17,6 +17,7 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import {
   codeMatePlugin,
   builtinAgentPlugins,
@@ -1050,10 +1051,7 @@ export class PluginManagerService extends BaseService {
       const previousRow = pluginInstallationService.getById(pluginId)
       if (previousRow) {
         if (params.isUpgrade === false) {
-          throw new IpcError(
-            IpcErrorCode.VALIDATION_FAILED,
-            `Plugin "${pluginId}" was installed after preview; please preview again to confirm upgrade`
-          )
+          throw new IpcError(IpcErrorCode.VALIDATION_FAILED, t('plugins.installed_after_preview', { pluginId }))
         }
         if (params.allowUpgrade !== true) {
           throw new IpcError(
