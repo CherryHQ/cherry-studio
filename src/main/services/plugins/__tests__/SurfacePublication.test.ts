@@ -262,3 +262,21 @@ it('refuses the entire declaration when a referenced page is missing from the ve
   const { provider } = fixture()
   expect(() => new SurfacePublication(provider, new Map())).toThrow(/Missing packaged page/)
 })
+
+it('keeps the last selection across locale changes even if an older request finishes later', async () => {
+  const { publication, provider } = fixture()
+  const localized = { ...scope, locale: 'zh-cn' }
+  const second = { ...windowA, instance: 'translated' }
+  const en = await publication.read(windowA, scope, signal)
+  const zh = await publication.read(second, localized, signal)
+  const first = await publication.select(windowA, en.revision, 'pr-42', signal)
+  const delay = Promise.withResolvers<string>()
+  vi.spyOn(provider, 'identity').mockImplementationOnce(() => delay.promise)
+  const late = publication.select(windowA, en.revision, 'pr-42', signal)
+  const latest = await publication.select(second, zh.revision, 'pr-13', signal)
+  delay.resolve('alice')
+  await expect(late).rejects.toThrow()
+  await expect(publication.openPage('a', { kind: 'selection', token: first, scope }, signal)).rejects.toThrow()
+  const page = await publication.openPage('a', { kind: 'selection', token: latest, scope }, signal)
+  expect(page.request).toMatchObject({ locale: 'en-us', target: { number: 13 } })
+})

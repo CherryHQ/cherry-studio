@@ -10,7 +10,7 @@ import type {
   SurfaceSnapshot
 } from '@cherrystudio/plugin-sdk/server'
 import type { WindowId } from '@shared/ipc/types'
-import { type PageRoute, surfaceSnapshot, surfaceDeclaration } from '@shared/utils/pluginSurfaces'
+import { type PageRoute, surfaceSnapshot, surfaceDeclaration, surfaceSelectionKey } from '@shared/utils/pluginSurfaces'
 
 interface Owner {
   windowId: WindowId
@@ -25,16 +25,13 @@ interface View {
   bindings: Map<string, SurfaceAction>
 }
 
-function scopeKey(windowId: WindowId, scope: SurfaceScope) {
-  return JSON.stringify([windowId, scope.sessionId, scope.workspaceId, scope.workspacePath, scope.environmentId])
-}
-
 /** Owned by one plugin activation. Neither targets nor account identities cross the renderer boundary. */
 export class SurfacePublication {
   readonly declaration
   private readonly views = new Map<string, View>()
   private readonly lifetime = new AbortController()
   private accountLifetime = new AbortController()
+  private readonly selecting = new Map<string, AbortController>()
   private readonly selections = new Map<string, { token: string; windowId: WindowId; action: SurfaceAction }>()
   private account?: string
   private sequence = 0
@@ -128,12 +125,23 @@ export class SurfacePublication {
   }
 
   async select(owner: Owner, revision: number, ref: string, signal: AbortSignal) {
-    const action = await this.resolve(owner, revision, ref, signal)
     const view = this.views.get(owner.instance)
     if (!view || view.revision !== revision || view.owner.windowId !== owner.windowId) throw new Error('Stale action')
-    const token = randomUUID()
-    this.selections.set(scopeKey(owner.windowId, view.scope), { token, windowId: owner.windowId, action })
-    return token
+    const key = surfaceSelectionKey(view.scope, owner.windowId)
+    this.selecting.get(key)?.abort()
+    const pending = new AbortController()
+    this.selecting.set(key, pending)
+    signal = AbortSignal.any([signal, pending.signal])
+    try {
+      const action = await this.resolve(owner, revision, ref, signal)
+      signal.throwIfAborted()
+      if (this.views.get(owner.instance) !== view || view.revision !== revision) throw new Error('Stale action')
+      const token = randomUUID()
+      this.selections.set(key, { token, windowId: owner.windowId, action })
+      return token
+    } finally {
+      if (this.selecting.get(key) === pending) this.selecting.delete(key)
+    }
   }
 
   async openPage(windowId: WindowId, source: PageRoute, signal: AbortSignal) {
@@ -141,13 +149,13 @@ export class SurfacePublication {
     let request: SurfacePageRequest
     if (source.kind === 'selection') {
       const { scope, token } = source
-      const selection = this.selections.get(scopeKey(windowId, scope))
+      const selection = this.selections.get(surfaceSelectionKey(scope, windowId))
       if (!selection || selection.token !== token) throw new Error('Unknown selection')
       const { route, target } = selection.action
       request = { route, target, scope, locale: scope.locale }
     } else if (source.kind === 'header') {
       const header = this.declaration.header
-      if (!header) throw new Error('Missing header')
+      if (!header?.route) throw new Error('Missing header')
       request = { route: header.route, scope: source.scope, locale: source.scope.locale, target: {} }
     } else {
       if (!this.declaration.routes.some((item) => item.id === source.route && item.launchpad))

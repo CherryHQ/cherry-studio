@@ -35,6 +35,8 @@ async function fixture() {
   const primary = owner()
   const secondary = owner()
   const release = new Emitter<{ id: string }>()
+  const destroyed = new Emitter<{ id: string }>()
+  const reset = new Emitter<{ id: string }>()
   const send = vi.fn()
   const readPage = vi.fn(async () => ({ count: 42 }))
   const publication = new SurfacePublication(
@@ -60,7 +62,8 @@ async function fixture() {
     if (name === 'WindowManager')
       return {
         getWindow: (id: string) => ({ isDestroyed: () => false, webContents: id === 'one' ? primary : secondary }),
-        onWindowDestroyed: release.event,
+        onWindowDestroyed: destroyed.event,
+        onWindowRendererReset: reset.event,
         onWindowReleasedToPool: release.event
       } as never
     throw new Error(name)
@@ -82,8 +85,22 @@ async function fixture() {
     if (!event.preventDefault.mock.calls.length) host.emit('did-attach-webview', {}, guest)
     return { blocked: event.preventDefault.mock.calls.length > 0, prefs }
   }
-  const serve = vi.mocked(scope.protocol.handle).mock.calls[0][1]
-  return { page, primary, secondary, attach, guest, send, publication, readPage, release, serve, scope }
+  const serve = vi.mocked(scope.protocol.handle).mock.calls.at(-1)![1]
+  return {
+    page,
+    primary,
+    secondary,
+    attach,
+    guest,
+    send,
+    publication,
+    readPage,
+    release,
+    destroyed,
+    reset,
+    serve,
+    scope
+  }
 }
 
 it('grants one sandboxed attachment to the issuing window and serves only the packaged document and model', async () => {
@@ -117,17 +134,107 @@ it('grants one sandboxed attachment to the issuing window and serves only the pa
   expect(await model.json()).toEqual({ locale: 'en-us', dark: true, route: 'list', data: { count: 42 } })
   await expect(pluginHandlers['plugin.page.open']({ ...input, generation: 3 }, caller)).rejects.toThrow()
 })
-it.each(['pool', 'retire', 'crash', 'close'])('releases the guest and page reader on %s', async (reason) => {
-  const { page, attach, guest, send, publication, release, scope } = await fixture()
-  attach()
-  await pluginHandlers['plugin.page.close']({ id: page.id }, { senderId: 'two' })
-  expect(guest.close).not.toHaveBeenCalled()
-  if (reason === 'pool') release.fire({ id: 'one' })
-  if (reason === 'retire') publication.dispose()
-  if (reason === 'crash') guest.emit('render-process-gone')
-  if (reason === 'close') await pluginHandlers['plugin.page.close']({ id: page.id }, caller)
-  expect(guest.close).toHaveBeenCalledOnce()
-  expect(scope.protocol.unhandle).toHaveBeenCalledWith('https')
-  expect(send).toHaveBeenCalledWith('one', 'plugin.page.closed', { id: page.id })
+it.each(['pool', 'destroyed', 'retire', 'crash', 'owner reset', 'close'])(
+  'releases the guest and page reader on %s',
+  async (reason) => {
+    const { page, attach, guest, send, publication, release, destroyed, reset, scope } = await fixture()
+    attach()
+    await pluginHandlers['plugin.page.close']({ id: page.id }, { senderId: 'two' })
+    expect(guest.close).not.toHaveBeenCalled()
+    if (reason === 'owner reset') {
+      reset.fire({ id: 'two' })
+      expect(guest.close).not.toHaveBeenCalled()
+      reset.fire({ id: 'one' })
+    }
+    if (reason === 'destroyed') destroyed.fire({ id: 'one' })
+    if (reason === 'pool') release.fire({ id: 'one' })
+    if (reason === 'retire') publication.dispose()
+    if (reason === 'crash') guest.emit('render-process-gone')
+    if (reason === 'close') await pluginHandlers['plugin.page.close']({ id: page.id }, caller)
+    expect(guest.close).toHaveBeenCalledOnce()
+    expect(scope.protocol.unhandle).toHaveBeenCalledWith('https')
+    expect(send).toHaveBeenCalledWith('one', 'plugin.page.closed', { id: page.id })
+    expect(attach().blocked).toBe(true)
+  }
+)
+
+it.each(['renderer replacement', 'service restart'])('cancels pending page creation on %s', async (reason) => {
+  const { publication, reset } = await fixture()
+  const wait = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<AbortSignal>()
+  const original = publication.openPage.bind(publication)
+  vi.spyOn(publication, 'openPage').mockImplementationOnce(async (windowId, route, signal) => {
+    entered.resolve(signal)
+    await wait.promise
+    return original(windowId, route, signal)
+  })
+  const pending = open()
+  const signal = await entered.promise
+  if (reason === 'renderer replacement') reset.fire({ id: 'one' })
+  else {
+    await service._doStop()
+    await service._doInit()
+  }
+  wait.resolve()
+  await expect(pending).rejects.toThrow()
+  expect(signal.aborted).toBe(true)
+  await expect(open()).resolves.toHaveProperty('id')
+})
+
+it('reuses cleared contexts with a fresh origin and rejects an earlier attachment', async () => {
+  const { page, primary, attach, scope, guest, serve } = await fixture()
+  expect(attach().blocked).toBe(false)
+  const clean = Promise.withResolvers<void>()
+  vi.mocked(scope.clearData).mockClear().mockReturnValueOnce(clean.promise)
+  await pluginHandlers['plugin.page.close']({ id: page.id }, caller)
+  const next = open()
+  expect(scope.clearData).not.toHaveBeenCalled()
+  guest.emit('destroyed')
+  await vi.waitFor(() => expect(scope.clearData).toHaveBeenCalledOnce())
   expect(attach().blocked).toBe(true)
+  clean.resolve()
+  const reopened = await next
+  expect(reopened.partition).toBe(page.partition)
+  expect(new URL(reopened.src).origin).not.toBe(new URL(page.src).origin)
+  expect(attach().blocked).toBe(true)
+  expect(attach(primary, reopened).blocked).toBe(false)
+  expect((await serve(new Request(page.src + 'model'))).status).toBe(403)
+  const current = vi.mocked(scope.protocol.handle).mock.calls.at(-1)![1]
+  expect((await current(new Request(page.src + 'model'))).status).toBe(403)
+  expect((await current(new Request(reopened.src + 'model'))).status).toBe(200)
+})
+
+it('limits concurrent opens before allocating contexts and recycles unused grants', async () => {
+  const { page } = await fixture()
+  const get = vi.mocked(session.fromPartition).mockClear()
+  const rest = await Promise.allSettled(Array.from({ length: 12 }, open))
+  expect(rest.filter((result) => result.status === 'fulfilled')).toHaveLength(7)
+  expect(get).toHaveBeenCalledTimes(7)
+  expect(new Set([page.partition, ...get.mock.calls.map(([partition]) => partition)]).size).toBe(8)
+  let current = page
+  for (let i = 0; i < 12; i++) {
+    await pluginHandlers['plugin.page.close']({ id: current.id }, caller)
+    current = await open()
+    expect(current.partition).toBe(page.partition)
+    expect(current.src).not.toBe(page.src)
+  }
+})
+
+it('refuses a dirty partition until its data can be cleared', async () => {
+  const { page, scope } = await fixture()
+  vi.mocked(scope.clearData).mockRejectedValueOnce(new Error('busy'))
+  await pluginHandlers['plugin.page.close']({ id: page.id }, caller)
+  await expect(open()).rejects.toThrow()
+  await expect(open()).resolves.toMatchObject({ partition: page.partition })
+})
+
+it('revokes grants while stopped and issues a working page after the same service restarts', async () => {
+  const { page, primary, attach } = await fixture()
+  await service._doStop()
+  await expect(open()).rejects.toThrow()
+  await service._doInit()
+  const fresh = await open()
+  expect(fresh.id).not.toBe(page.id)
+  expect(attach().blocked).toBe(true)
+  expect(attach(primary, fresh).blocked).toBe(false)
 })

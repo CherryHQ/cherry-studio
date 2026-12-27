@@ -29,6 +29,11 @@ export const surfaceScope = z.strictObject({
   locale: z.string().min(1).max(64)
 })
 
+// Locale changes the reading, not which review is selected in this window.
+export function surfaceSelectionKey(scope: z.infer<typeof surfaceScope>, windowId?: string): string {
+  return JSON.stringify([windowId, scope.sessionId, scope.workspaceId, scope.workspacePath, scope.environmentId])
+}
+
 export const surfaceOwner = z.strictObject({
   pluginId: z.string().min(1).max(128),
   generation: z.int().nonnegative(),

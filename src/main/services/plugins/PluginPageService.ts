@@ -8,10 +8,18 @@ import { denyGuestNetwork } from '@main/core/security/guestNetwork'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import { pluginPagePartition } from '@shared/utils/pluginSurfaces'
 
-const src = 'https://plugin.invalid/'
+interface Slot {
+  partition: string
+  session: Electron.Session
+  owner?: WebContents
+  closed?: Promise<void>
+}
+
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 interface View {
+  src: string
+  partition: string
   owner: WebContents
   windowId: WindowId
   claimed: boolean
@@ -24,18 +32,34 @@ interface View {
 @DependsOn(['WindowManager', 'PluginRegistryService'])
 export class PluginPageService extends BaseService {
   private readonly views = new Map<string, View>()
-  private readonly lifetime = new AbortController()
+  private readonly slots: Slot[] = []
+  private lifetime!: AbortController
+
+  // Electron retains partition contexts. Reserve synchronously so concurrent opens count towards the window limit.
+  private reserve(owner: WebContents) {
+    if (this.slots.filter((slot) => slot.owner === owner).length >= 8) throw new Error('Too many plugin pages')
+    let slot = this.slots.find((item) => !item.owner)
+    if (!slot) {
+      const partition = pluginPagePartition + this.slots.length
+      slot = { partition, session: session.fromPartition(partition, { cache: false }) }
+      this.slots.push(slot)
+    }
+    slot.owner = owner
+    return slot
+  }
 
   protected onInit() {
+    const lifetime = new AbortController()
+    this.lifetime = lifetime
     const views = this.views
     function gate(this: WebContents, event: Electron.Event, prefs: WebPreferences, params: Record<string, string>) {
       if (!params.partition?.startsWith(pluginPagePartition)) return
-      const view = views.get(params.partition.slice(pluginPagePartition.length))
+      const view = [...views.values()].find((candidate) => candidate.partition === params.partition)
       if (
         !view ||
         view.claimed ||
         view.owner !== this ||
-        params.src !== src ||
+        params.src !== view.src ||
         params.preload ||
         params.webpreferences ||
         params.allowpopups ||
@@ -66,9 +90,10 @@ export class PluginPageService extends BaseService {
     }
     const windows = application.get('WindowManager')
     this.registerDisposable(windows.onWindowDestroyed(release))
+    this.registerDisposable(windows.onWindowRendererReset(release))
     this.registerDisposable(windows.onWindowReleasedToPool(release))
     this.registerDisposable(() => {
-      this.lifetime.abort()
+      lifetime.abort()
       app.removeListener('web-contents-created', onCreated)
       for (const host of webContents.getAllWebContents()) host.removeListener('will-attach-webview', gate)
     })
@@ -79,6 +104,9 @@ export class PluginPageService extends BaseService {
     { pluginId, generation, route, dark }: InputFor<'plugin.page.open'>,
     signal: AbortSignal
   ) {
+    if (!this.isReady) throw new Error('Unavailable plugin page')
+    const service = this.lifetime.signal
+    signal = AbortSignal.any([signal, service])
     const owner = application.get('WindowManager').getWindow(windowId)?.webContents
     const registry = application.get('PluginRegistryService')
     const publication = registry.getSurfaces(pluginId, generation)
@@ -89,17 +117,25 @@ export class PluginPageService extends BaseService {
       signal
     )
     const id = randomUUID()
-    const partition = pluginPagePartition + id
-    const isolated = session.fromPartition(partition, { cache: false })
-    await denyGuestNetwork(isolated)
+    const src = 'https://' + id + '.plugin.invalid/'
     const controller = new AbortController()
-    const lifetime = AbortSignal.any([this.lifetime.signal, page.lifetime, controller.signal])
+    const lifetime = AbortSignal.any([service, page.lifetime, controller.signal])
     signal.throwIfAborted()
     lifetime.throwIfAborted()
-    if (owner.isDestroyed() || registry.getSurfaces(pluginId, generation) !== publication)
-      throw new Error('Retired plugin page')
-    if ([...this.views.values()].filter((view) => view.owner === owner).length >= 8)
-      throw new Error('Too many plugin pages')
+    const slot = this.reserve(owner)
+    const { partition, session: isolated } = slot
+    try {
+      await slot.closed
+      await isolated.clearData()
+      await denyGuestNetwork(isolated)
+      signal.throwIfAborted()
+      lifetime.throwIfAborted()
+      if (owner.isDestroyed() || registry.getSurfaces(pluginId, generation) !== publication)
+        throw new Error('Retired plugin page')
+    } catch (error) {
+      slot.owner = undefined
+      throw error
+    }
     let guest: WebContents | undefined
     const deny = (event: Electron.Event) => event.preventDefault()
     isolated.setPermissionCheckHandler(() => false)
@@ -139,10 +175,15 @@ export class PluginPageService extends BaseService {
       controller.abort()
       owner.removeListener('did-attach-webview', attach)
       owner.removeListener('destroyed', close)
-      if (guest && !guest.isDestroyed()) guest.close()
       isolated.removeListener('will-download', deny)
       isolated.protocol.unhandle('https')
-      isolated.webRequest.onBeforeRequest(null)
+      isolated.webRequest.onBeforeRequest((_details, answer) => answer({ cancel: true }))
+      if (guest && !guest.isDestroyed()) {
+        const previous = guest
+        slot.closed = new Promise<void>((resolve) => previous.once('destroyed', resolve))
+        previous.close()
+      }
+      slot.owner = undefined
       application.get('IpcApiService').send(windowId, 'plugin.page.closed', { id })
     }
     const timer = setTimeout(close, 15000).unref()
@@ -166,7 +207,7 @@ export class PluginPageService extends BaseService {
         if (main && code !== -3) close()
       })
     }
-    this.views.set(id, { windowId, owner, claimed: false, close })
+    this.views.set(id, { src, partition, windowId, owner, claimed: false, close })
     lifetime.addEventListener('abort', close, { once: true })
     owner.once('destroyed', close)
     owner.on('did-attach-webview', attach)

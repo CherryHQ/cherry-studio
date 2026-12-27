@@ -184,6 +184,9 @@ describe('PluginRegistryService', () => {
     await load('primary')
     await stage.dispose()
     await expect(load('primary')).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
     const replacement = await service.preparePlugin(mod, 6, signal, new Map([['detail', 'test']]))
     replacement.publish()
     await expect(load('primary')).rejects.toThrow()
@@ -678,6 +681,7 @@ describe('PluginRegistryService', () => {
           return {
             getWindow: () => ({ isDestroyed: () => false }),
             onWindowDestroyed: destroyed.event,
+            onWindowRendererReset: new Emitter<{ id: string }>().event,
             onWindowReleasedToPool: pooled.event
           } as never
         return baseGet(name)

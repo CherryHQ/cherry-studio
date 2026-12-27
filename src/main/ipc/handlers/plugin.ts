@@ -17,11 +17,13 @@ async function withSendingWindow<T>(
     if (id === senderId) controller.abort()
   }
   const destroyed = windows.onWindowDestroyed(onClose)
+  const reset = windows.onWindowRendererReset(onClose)
   const released = windows.onWindowReleasedToPool(onClose)
   try {
     return await run(senderId, controller.signal)
   } finally {
     destroyed.dispose()
+    reset.dispose()
     released.dispose()
   }
 }
@@ -61,7 +63,7 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     withSendingWindow(senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')
       const surfaces = registry.getSurfaces(pluginId, generation)
-      if (!surfaces) throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER)
+      if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(
         pluginId,
         (ctx) => surfaces.select({ windowId, instance }, revision, ref, ctx.signal),

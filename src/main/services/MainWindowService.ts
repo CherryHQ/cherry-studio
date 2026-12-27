@@ -441,9 +441,12 @@ export class MainWindowService extends BaseService {
     const agentArtifactSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentHtmlArtifact))
 
     mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-      // Both services enforce one-shot attachment on every host.
-      if (params.partition?.startsWith(MCP_APP_PARTITION_PREFIX) || params.partition?.startsWith(pluginPagePartition))
+      if (params.partition?.startsWith(MCP_APP_PARTITION_PREFIX)) return
+      if (params.partition?.startsWith(pluginPagePartition)) {
+        // Only a running page service has a listener to verify the one-shot grant.
+        if (!application.get('PluginPageService').isReady) event.preventDefault()
         return
+      }
       const securityProfile = getWebviewSecurityProfile(params.partition ?? '')
       // Mini app partitions carry their own gate (installMiniAppWebviewHost) and the
       // shared `persist:webview` lockdown lives in WebviewService.attachWebviewPreload.
