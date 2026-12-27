@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  alignTokenOffsets,
-  decodeBioLogits,
-  mapNerLabelToRedactionCategory,
-  mergeWindowEntities,
-  splitTextIntoWindows
-} from '../bioDecoder'
+import { alignTokenOffsets, decodeBioLogits, mapNerLabelToRedactionCategory, mergeWindowEntities } from '../bioDecoder'
 
 const ID2LABEL: Record<string, string> = {
   '0': 'O',
@@ -84,23 +78,56 @@ describe('bioDecoder', () => {
     expect(decodeBioLogits(text, offsets, logits, 2, 5, ID2LABEL, 0.5)).toHaveLength(1)
   })
 
-  it('splits long text into bounded overlapping windows and deduplicates merged entities', () => {
-    const longText = 'line one\n'.repeat(300)
-    const windows = splitTextIntoWindows(longText, 500, 100, 4)
-    expect(windows).toHaveLength(4)
-    expect(windows[0].offset).toBe(0)
-    expect(windows[1].offset).toBeLessThan(windows[0].offset + windows[0].text.length)
-
+  it('retains overlapping names for post-filtering even when the shorter match scores higher', () => {
+    const john = { start: 0, end: 4, value: 'John', label: 'private_person', score: 0.99 }
+    const fullName = { ...john, end: 10, value: 'John Smith', score: 0.95 }
+    const surname = { ...john, start: 11, end: 12, value: '李' }
+    const name = { ...surname, end: 13, value: '李明', score: 0.95 }
     const merged = mergeWindowEntities([
-      [{ start: 10, end: 20, value: 'John Smith', label: 'private_person', score: 0.9 }],
-      [
-        { start: 12, end: 20, value: 'hn Smith', label: 'private_person', score: 0.7 },
-        { start: 100, end: 110, value: '1234567890', label: 'phone', score: 0.85 }
-      ]
+      [john, surname],
+      [fullName, name, { ...fullName, score: 0.6 }]
     ])
-    expect(merged).toHaveLength(2)
-    expect(merged[0].value).toBe('John Smith')
-    expect(merged[1].value).toBe('1234567890')
+
+    expect(merged).toHaveLength(4)
+    expect(merged).toEqual(expect.arrayContaining([john, fullName, surname, name]))
+  })
+
+  it('preserves source offsets for case-sensitive tokens and normalized punctuation', () => {
+    const text = 'Alice alice，张三'
+    const tokens = ['<s>', 'Alice', 'a', 'lice', ',', '张', '三', '</s>']
+    const offsets = alignTokenOffsets(text, tokens)
+    expect(offsets.map((span) => span && text.slice(...span))).toEqual([
+      null,
+      'Alice',
+      'a',
+      'lice',
+      '，',
+      '张',
+      '三',
+      null
+    ])
+  })
+
+  it.each([
+    {
+      text: '## TODO: 我叫张三。',
+      tokens: ['##', 'TO', 'DO', ':', '我', '叫', '张', '三', '。'],
+      source: ['##', 'TO', 'DO', ':', '我', '叫', '张', '三', '。']
+    },
+    {
+      text: 'size≥128… My name is Sarah Miller.',
+      tokens: ['size', '≥', '128', '...', 'My', 'name', 'is', 'Sarah', 'Miller', '.'],
+      source: ['size', '≥', '128', '…', 'My', 'name', 'is', 'Sarah', 'Miller', '.']
+    },
+    { text: 'ɖ\u0301e\u0301', tokens: ['', 'ɖ', '\u0301', 'é'], source: [null, 'ɖ', '\u0301', 'e\u0301'] },
+    {
+      text: 'I called <unk> and <s> yesterday.',
+      tokens: ['I', 'called', '<unk>', 'and', '<s>', 'yesterday', '.'],
+      source: ['I', 'called', '<unk>', 'and', '<s>', 'yesterday', '.']
+    }
+  ])('maps AstrLink Guard tokens to the original UTF-16 spans in $text', ({ text, tokens, source }) => {
+    const offsets = alignTokenOffsets(text, ['<s>', ...tokens, '</s>'])
+    expect(offsets.map((span) => span && text.slice(...span))).toEqual([null, ...source, null])
   })
 
   it('maps astrlink-guard labels to RedactionCategory values', () => {

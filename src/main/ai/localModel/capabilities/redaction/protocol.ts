@@ -11,8 +11,6 @@ export interface RedactionNerEntity {
 export interface RedactionDetectPayload {
   modelDir: RedactionModelDir
   texts: string[]
-  maxWindows?: number
-  minScore?: number
 }
 
 export interface RedactionDetectResult {
