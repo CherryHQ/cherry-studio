@@ -6,6 +6,7 @@ sources:
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
   - src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts
+  - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
   - src/main/ai/runtime/aiSdk/params/features/conversationStateReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/geminiHistorySignatureReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/anthropicThinkingBinding.ts
@@ -134,29 +135,11 @@ interface RequestFeature {
 (default `true`), then collects its model adapters and hook parts. The
 result feeds `plugins` and `hookParts` in `BuiltAgentParams`.
 
-Order matters because AI SDK plugin order is significant. The list lives
-in `src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts`:
-
-```ts
-export const INTERNAL_FEATURES = [
-  devtoolsFeature,
-  gatewayUsageNormalizeFeature,
-  deepseekDsmlParserFeature,
-  reasoningExtractionFeature,     // must run before simulateStreamingFeature
-  simulateStreamingFeature,
-  anthropicCacheFeature,
-  anthropicHeadersFeature,
-  openrouterReasoningFeature,
-  noThinkFeature,
-  qwenThinkingFeature,
-  skipGeminiThoughtSignatureFeature,
-  providerWebSearchFeature,
-  providerUrlContextFeature,
-  qwenAnthropicWebToolsFeature,
-  terminalToolFailureFeature,
-  steerYieldFeature
-]
-```
+The [internal feature list](../../../../src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts)
+defines the order of model adapters. Reasoning extraction runs before simulated streaming.
+After `contextBuildFeature` prepares the prompt, `privacyRedactionFeature` masks readable
+content before cache markers and text flattening. See [Privacy Redaction](./privacy-redaction.md)
+for exemptions, failure handling and response restoration.
 
 Callers can append per-request `extraFeatures`; those run after the
 internal set. (AiService's analytics is *not* one of these — it is injected

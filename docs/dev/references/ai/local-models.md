@@ -15,10 +15,11 @@ sources:
 
 # Local Models
 
-Cherry Studio can run five model tasks on the user's own machine: knowledge-base
-embedding, PaddleOCR text recognition, speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid Bridge (Windows and Linux x64). Their model
-bundles and required native runtimes are fetched on demand rather than shipped in the installer.
+Cherry Studio runs six model tasks locally. These include knowledge-base embedding,
+PaddleOCR text recognition, [privacy redaction](./privacy-redaction.md) with AstrLink Guard,
+speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
+and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
+Bridge (Windows and Linux x64). The app downloads model bundles and required native runtimes on demand.
 
 ## Where local inference fits
 
@@ -43,7 +44,7 @@ The provider extension in `src/main/ai/provider/extensions.ts` registers `provid
 
 Each executor translates the SDK prompt to its native format. Streaming uses `LanguageModelV3StreamPart` with stable part IDs. Non-streaming calls collect ordered content in a `LanguageModelV3GenerateResult` without sending token events. Executors preserve native tool IDs when available and generate IDs for calls from runtimes that supply none. A local engine can use stdio without exposing an HTTP endpoint to the Agent.
 
-Settings use a separate management path through IpcApi and `LocalModelService`. The service combines Provider Registry candidates with installed and pending records, coordinates `BundleInstaller` and `RuntimeArtifactManager`, and synchronizes model registration. Both management and inference consult the installed files and runtime dependencies. Embedding, OCR, ASR and TTS use their own task contracts and workers.
+Settings use a separate management path through IpcApi and `LocalModelService`. The service combines Provider Registry candidates with installed and pending records, coordinates `BundleInstaller` and `RuntimeArtifactManager`, and synchronizes model registration. Both management and inference consult the installed files and runtime dependencies. Embedding, OCR, redaction, ASR and TTS use their own task contracts and workers.
 
 ## From a chat model ID to a running model
 
@@ -99,6 +100,7 @@ src/main/ai/localModel/
     ├── taskHooks.ts         ← removal behavior keyed by task
     ├── embedding/                 ← facade, protocol, pooling, model paths, limits
     ├── ocr/                       ← facade, protocol, model paths
+    ├── redaction/                 ← facade, protocol, token offsets and BIO decoding
     ├── asr/                       ← facade, discriminated engine requests, selected model paths
     ├── tts/                       ← facade, complete WAV and bounded PCM contracts
     └── llm/                       ← chat facade, protocol, hardware recommendations and memory estimates
@@ -118,7 +120,7 @@ The downloader verifies each file before Storage records its filesystem identity
 
 The manifest records the release, required runtime versions and verified file identities. Loading checks the installed version, file sizes and identities, and runtime availability. A changed file needs repair even when its size matches. Listing models does not hash the weights again.
 
-Provider Registry ships the embedding, OCR, ASR and TTS file lists in `bundledModelAssets` from its data entry. Desktop binds each asset to an installation path and an engine in `installation/modelBundles.ts`. The runtime module defines which engines support each task and which parameters they need. Two models for the same task can use different engines.
+Provider Registry ships the embedding, OCR, redaction, ASR and TTS file lists in `bundledModelAssets` from its data entry. Desktop binds each asset to an installation path and an engine in `installation/modelBundles.ts`. The runtime module defines which engines support each task and which parameters they need. Two models for the same task can use different engines.
 
 ### Bundles
 
@@ -153,7 +155,7 @@ This metadata is for auditability; `repo` or `sources` still own the actual down
 ### Tasks, capabilities and bundles
 
 - A **task** (`ModelTask` in Provider Registry) selects the model's job and runtime hooks.
-  Each bundle has one task among `embedding`, `ocr`, `asr`, `tts` and `llm`.
+  Each bundle has one task among `embedding`, `ocr`, `redaction`, `asr`, `tts` and `llm`.
 - A **capability** (`ModelCapability` in Provider Registry) describes a supported feature.
   The list and model registration derive capabilities from the same release fields.
   Input modalities determine media support, `functionCall` enables the tool tag and
@@ -205,8 +207,8 @@ Publish through the existing catalog generator. Update the engine bindings in `p
 
 ### Shared artifacts
 
-A **shared artifact** is a pinned native runtime. Embedding and OCR use
-`onnxruntime-node`; FunASR and Kokoro use `sherpa-onnx`; Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
+A **shared artifact** is a pinned native runtime. Embedding, OCR and redaction (`onnx-ner`) use
+`onnxruntime-node`. FunASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
 Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
 `pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
@@ -439,7 +441,7 @@ its weights — also evicts the 600MB embedding pipeline an unrelated knowledge-
 mid-way through. Separate processes isolate native runtimes, pending requests and termination.
 
 Each host is a lifecycle service (`EmbeddingInferenceService`, `OcrInferenceService`,
-`AsrInferenceService`, `TtsInferenceService`) over `InferenceServiceBase`. The host serializes calls and selects the
+`RedactionInferenceService`, `AsrInferenceService`, `TtsInferenceService`) over `InferenceServiceBase`. The host serializes calls and selects the
 runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle release and teardown:
 
 - **Lazy spawn** on the first request, and respawn when the acceleration profile changes —
@@ -450,7 +452,7 @@ runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle relea
   including cancellation cleanup; returning its handle does not release the queue.
 - **Terminate cancellation** for inference, so aborting a native call cannot leave it running.
 - **Idle release** after 10 minutes for ASR so successive dictations can reuse the recognizer.
-  Embedding, OCR and TTS processes exit after 60 seconds of inactivity. All four processes
+  Embedding, OCR, redaction and TTS processes exit after 60 seconds of inactivity. All five processes
   stop during application shutdown.
 
 ### Protocol
@@ -482,7 +484,7 @@ provider that failed once will fail again on the next cache miss, and re-discove
 per request would pay the fallback cost every time. If CPU fails too, the error names both
 failures, since "CoreML crashed" and "the model is corrupt" need different fixes.
 
-This fallback applies to embedding and OCR. FunASR and Kokoro are CPU-only and do not consult the
+This fallback applies to embedding, OCR and redaction. FunASR and Kokoro are CPU-only and do not consult the
 hardware-acceleration preference.
 
 ### Kokoro Chinese-English speech
@@ -561,7 +563,7 @@ come from the catalog. Search uses the same localized text as the row. The task 
 speech recognition and synthesis under audio. Installed bundles sort first. Search includes
 incompatible and vendor-specific chat models that the default view hides. Users can also
 reveal incompatible models in the current category. The header button shows the host and available resources. Advanced details include detected
-hardware, chat backends and the embedding/OCR acceleration switch. Expanding them reads
+hardware, chat backends and the acceleration switch for embedding, OCR and redaction. Expanding them reads
 runtime installations independently of model downloads. An installation does not imply active inference. Shipping a new task therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
 described below.
@@ -686,7 +688,7 @@ model and provider to be enabled. Membership changes invalidate both list and de
 
 - Adding a native runtime or a new model format requires a desktop release.
 - No streaming download resume. A failed download restarts that file from zero.
-- ASR, embedding and OCR still return complete results. Qwen3-TTS also supports bounded PCM
+- ASR, embedding, OCR and redaction return complete results. Qwen3-TTS also supports bounded PCM
   output; continuous ASR input and transcription revisions are separate capabilities.
 - Qwen3.5, Qwen3.6 and Qwen3.8 accept images and video. Gemma 4 E4B also accepts audio. LFM2.5 Instruct and gpt-oss accept text.
 - Switching to another conversation re-reads its whole prompt. An agent's prompt is about 35k
