@@ -107,17 +107,19 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   ) {
     return { ...facts, source: 'provider', kind: 'reliability', reason: 'invalid_response' }
   }
-  if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError) {
-    return { ...facts, kind: 'defect', reason: 'runtime_exception' }
-  }
+  const runtimeException = error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError
   // Pi Durable uses model_error for unanswered submissions and model-error for assistant message failures.
   if (
+    !runtimeException &&
     error instanceof Error &&
     'reason' in error &&
     (error.reason === 'model_error' || error.reason === 'model-error')
   ) {
     const provider = providerFailureFacts(error)
     if (provider?.reason === 'model') return { ...facts, ...provider }
+  }
+  if (runtimeException) {
+    return { ...facts, kind: 'defect', reason: 'runtime_exception' }
   }
   return facts
 }
