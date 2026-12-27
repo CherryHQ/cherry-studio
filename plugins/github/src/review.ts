@@ -1,10 +1,16 @@
-import type { GhAuthStatus, PullRequestCheck } from './server/rpcContract'
+import type { AccountPullRequestDetail, GhAuthStatus, PullRequestCheck } from './server/rpcContract'
 
-export function countPullRequestChecksByState(checks: readonly PullRequestCheck[]): {
+export function countPullRequestChecksByState(
+  checks: readonly PullRequestCheck[],
+  summary?: AccountPullRequestDetail['checksSummary']
+): {
   readonly checksFailed: number
   readonly checksPending: number
   readonly checksPassed: number
 } {
+  if (summary && (summary.truncated || summary.total > checks.length)) {
+    return { checksFailed: summary.failed, checksPending: summary.pending, checksPassed: summary.passed }
+  }
   let checksFailed = 0
   let checksPending = 0
   let checksPassed = 0

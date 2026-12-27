@@ -9,6 +9,7 @@ import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { createPluginCache, type PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
+import en from '../../locales/en-us.json'
 import { createGitHubAgentContextProvider } from '../agentContext'
 import { CliBinaryUnavailableError, CliCommandError, type CliRunResult, type GhCliRunner } from '../cli'
 import {
@@ -23,6 +24,7 @@ import {
 } from '../githubAdapter'
 import { AccountPullRequestDetailSchema } from '../rpcContract'
 import { DEFAULT_GITHUB_SETTINGS } from '../settings'
+import { createReviewSurfaces } from '../surfaces'
 
 function getArgValue(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
@@ -331,6 +333,85 @@ describe('PR check & review thread mappers', () => {
 })
 
 describe('createGhCliGitHubAdapter', () => {
+  function reviewWorkspace(host: string) {
+    const { provider } = createMockVcs()
+    provider.detectRepository = vi.fn(async () => ({
+      root: '/repo',
+      commonDir: '/repo/.git',
+      isLinkedWorktree: false,
+      remotes: [{ name: 'origin', url: 'https://' + host + '/CherryHQ/studio.git' }]
+    }))
+    let viewer = 'alice'
+    let switchViewer = false
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0' }
+      const hostname = args.at(-1)
+      if (args[0] === 'auth') {
+        const login = hostname === host ? viewer : 'public-user'
+        if (args[1] === 'token') return { stdout: 'fixture-' + login }
+        return { stdout: 'Logged in to ' + hostname + ' account ' + login }
+      }
+      const row = {
+        number: 42,
+        title: viewer + ' review',
+        state: 'OPEN',
+        url: 'https://' + host + '/CherryHQ/studio/pull/42',
+        headRefName: 'feat/test-pr',
+        baseRefName: 'main',
+        headRepositoryOwner: { login: 'CherryHQ' }
+      }
+      if (switchViewer) viewer = 'bob'
+      return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [row] } } } }) }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const bindings = vi.fn(async () => [])
+    const surfaces = createReviewSurfaces(adapter, bindings, { 'en-us': en })
+    const scope = { workspacePath: '/repo', sessionId: 's', workspaceId: 'w', environmentId: null, locale: 'en-us' }
+    const signal = new AbortController().signal
+    return {
+      bindings,
+      identify: () => surfaces.identity(signal),
+      read: () => surfaces.read(scope, signal),
+      switchDuringQuery: () => {
+        switchViewer = true
+      }
+    }
+  }
+
+  it.each(['github.com', 'tenant.ghe.com'])(
+    'invalidates a pending %s reading when the CLI switches accounts inside the auth TTL',
+    async (host) => {
+      const workspace = reviewWorkspace(host)
+      const first = await workspace.identify()
+      workspace.switchDuringQuery()
+      const pending = await workspace.read()
+      expect(pending.actions[0]?.target.account).toBe(host + '::alice')
+      expect(await workspace.identify()).not.toBe(first)
+      const fresh = await workspace.read()
+      expect(JSON.stringify(fresh.summary)).toContain('bob review')
+      expect(workspace.bindings).toHaveBeenLastCalledWith('s', host + '::bob')
+    }
+  )
+
+  it('uses the enterprise viewer for a workspace without making it the configured account', async () => {
+    const workspace = reviewWorkspace('tenant.ghe.com')
+    const before = await workspace.identify()
+    const reading = await workspace.read()
+    expect(reading.actions).toMatchObject([
+      {
+        target: {
+          host: 'tenant.ghe.com',
+          owner: 'CherryHQ',
+          repo: 'studio',
+          number: 42,
+          account: 'tenant.ghe.com::alice'
+        }
+      }
+    ])
+    expect(workspace.bindings).toHaveBeenCalledWith('s', 'tenant.ghe.com::alice')
+    expect(await workspace.identify()).toBe(before)
+  })
+
   it('consumes VcsProvider for Git status and enriches with open PR summary', async () => {
     const { provider } = createMockVcs()
     const { runner, calls } = createMockGh((args) => {
