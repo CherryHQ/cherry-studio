@@ -142,31 +142,37 @@ export function buildPptdChartOption(element: PptdChart, context: PptdStyleConte
 
   const needsCartesian = seriesList.some((s) => s.type !== 'pie')
   if (needsCartesian) {
-    // ECharts defaults an axis without a type to 'value', which gives string
-    // categories no valid coordinate. Infer 'category' from the encoded column
-    // when the config does not set a type; an explicit type always wins.
-    const xColumn = seriesList.find((s) => s.type !== 'pie')?.encode?.x ?? data.cols[0]
-    const xIndex = data.cols.indexOf(xColumn ?? '')
-    const xIsCategorical = xIndex >= 0 && data.rows.some((row) => typeof row[xIndex] === 'string')
-    const mapAxis = (axis: unknown, inferredType?: 'category'): Option => {
+    // Horizontal bars put categories on y. Each axis gets its data from the series bound to it.
+    const inferAxisType = (dimension: 'x' | 'y', index: number) => {
+      const series = seriesList.find((s) => s.type !== 'pie' && (s[`${dimension}AxisIndex`] ?? 0) === index)
+      if (!series) return undefined
+      const column = series.encode?.[dimension] ?? (dimension === 'x' ? data.cols[0] : undefined)
+      const columnIndex = data.cols.indexOf(column ?? '')
+      return columnIndex >= 0 && data.rows.some((row) => typeof row[columnIndex] === 'string') ? 'category' : undefined
+    }
+    const mapAxis = (axis: unknown, dimension: 'x' | 'y', index = 0): Option => {
       if (Array.isArray(axis)) axis = axis[0]
       const config = (!axis || typeof axis !== 'object' ? {} : axis) as {
         type?: string
         label?: { fontSize?: number; color?: string }
       }
       return {
-        type: config.type ?? inferredType,
+        type: config.type ?? inferAxisType(dimension, index),
+        // An explicit undefined hides the tick labels. An empty object keeps the ECharts defaults.
         axisLabel: config.label
           ? {
               fontSize: config.label.fontSize,
               color: config.label.color ? resolvePptdColor(config.label.color, context) : undefined
             }
-          : undefined
+          : {}
       }
     }
-    const mapX = (axis: unknown): Option => mapAxis(axis, xIsCategorical ? 'category' : undefined)
-    option.xAxis = Array.isArray(raw.xAxis) ? raw.xAxis.map(mapX) : mapX(raw.xAxis)
-    option.yAxis = Array.isArray(raw.yAxis) ? raw.yAxis.map((a) => mapAxis(a)) : mapAxis(raw.yAxis)
+    option.xAxis = Array.isArray(raw.xAxis)
+      ? raw.xAxis.map((axis, i) => mapAxis(axis, 'x', i))
+      : mapAxis(raw.xAxis, 'x')
+    option.yAxis = Array.isArray(raw.yAxis)
+      ? raw.yAxis.map((axis, i) => mapAxis(axis, 'y', i))
+      : mapAxis(raw.yAxis, 'y')
     option.grid = { containLabel: true, left: 8, right: 8, top: 24, bottom: 8 }
   }
 

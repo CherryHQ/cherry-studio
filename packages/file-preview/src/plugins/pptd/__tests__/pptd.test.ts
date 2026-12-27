@@ -399,6 +399,29 @@ describe('chart option building', () => {
     expect(explicit?.xAxis).toMatchObject({ type: 'time' })
   })
 
+  it('infers the category axis for horizontal bars from the encoded column', async () => {
+    const { buildPptdChartOption } = await import('../pptdChart')
+    const chart = {
+      ...elementBase,
+      elementType: 'chart' as const,
+      data: {
+        cols: ['orders', 'region'],
+        rows: [
+          [32, 'North'],
+          [64, 'East']
+        ]
+      },
+      series: [{ type: 'bar', encode: { x: 'orders', y: 'region' } }]
+    }
+    const option = buildPptdChartOption(chart, {})
+    expect(option?.yAxis).toMatchObject({ type: 'category', axisLabel: expect.any(Object) })
+    expect(option?.xAxis.axisLabel).toBeDefined()
+    expect(option?.xAxis.type).not.toBe('category')
+    expect(buildPptdChartOption({ ...chart, yAxis: [{ label: { fontSize: 14 } }] }, {})?.yAxis).toMatchObject([
+      { type: 'category', axisLabel: { fontSize: 14 } }
+    ])
+  })
+
   it('shows the legend for multiple series and hides it when disabled', async () => {
     const { buildPptdChartOption } = await import('../pptdChart')
     const data = { cols: ['x', 'a', 'b'], rows: [[1, 2, 3]] }
