@@ -2,11 +2,13 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { ProviderDoc, type Tx } from '@earendil-works/pi-durable'
 import { describe, expect, it } from 'vitest'
 
-import type { ChildSpec, ContractHarness, Key, Step } from '@cherrystudio/agent-behavior'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
+import type { ChildSpec, Step } from '../src/behavior/core/decisions'
+import type { Key } from '../src/behavior/core/keys'
 import { conversationId, threadId } from '../src/behavior/history'
 import { openDurableHarness } from './behaviorHarness'
+import type { ContractHarness } from './contract/harness'
 
 const childSpec = (
   boundary: 'foreground' | 'background',
@@ -39,11 +41,11 @@ function spawnChild(harness: ContractHarness, parent: ThreadId, key: string) {
 
 describe('Durable behavior providerThread cache', () => {
   it('resolves fresh and forked children without full-store conversation scans and attributes child quota', async () => {
-    const meterCalls: Array<{ thread: ThreadId; requests: number; role: 'root' | 'child' }> = []
+    const meterCalls: Array<{ requests: number; role: 'root' | 'child' }> = []
     const h = await openDurableHarness((ports) => {
       ports.requestMeter.register({
-        allow: (thread, requests, role) => {
-          meterCalls.push({ thread, requests, role })
+        allow: (requests, role) => {
+          meterCalls.push({ requests, role })
           return { ok: true }
         }
       })
@@ -139,8 +141,10 @@ describe('Durable behavior providerThread cache', () => {
     measuring = false
 
     expect(scanConversationsCalls).toBe(0)
-    expect(meterCalls).toContainEqual({ thread: freshChild, requests: 0, role: 'child' })
-    expect(meterCalls).toContainEqual({ thread: forkedChild, requests: 0, role: 'child' })
+    expect(meterCalls).toEqual([
+      { requests: 0, role: 'child' },
+      { requests: 0, role: 'child' }
+    ])
 
     const freshFacts = await h.harness.withCall(freshChild, (ports) => ports.ledger.read(freshChild))
     const forkedFacts = await h.harness.withCall(forkedChild, (ports) => ports.ledger.read(forkedChild))
@@ -282,6 +286,8 @@ describe('Durable behavior providerThread cache', () => {
         options as never
       )) as typeof native.commit
 
+    const readParent = () => h.harness.withCall(parent, (ports) => ports.ledger.read(parent))
+    const before = await readParent()
     failChildConfig = true
     await expect(
       h.harness.withCall(parent, (ports) =>
@@ -296,6 +302,7 @@ describe('Durable behavior providerThread cache', () => {
       )
     ).rejects.toThrow('configure child failed')
 
+    expect(await readParent()).toEqual(before)
     expect(stagedChildSessionId).toBeTruthy()
     await expect(h.behavior().providerThread(stagedChildSessionId!)).rejects.toThrow('Unknown Durable provider session')
   })

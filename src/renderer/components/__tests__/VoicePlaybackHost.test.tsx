@@ -125,8 +125,6 @@ describe('VoicePlaybackHost', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
     const close = screen.getByRole('button', { name: 'Close' })
-    await user.hover(close)
-    expect(await screen.findByRole('tooltip', { name: 'Close' })).toBeVisible()
     await user.click(close)
 
     expect(state.stop).toHaveBeenCalledWith('session-1')

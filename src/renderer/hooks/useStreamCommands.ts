@@ -1,54 +1,22 @@
 import type { ChatRequestOptions, FileUIPart } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
+import { useLatest } from '@renderer/hooks/useLatest'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService, streamDispatchService } from '@renderer/services/aiTransport'
 import type { AiChatRequestBody, AiStreamOpenRequest } from '@shared/ai/transport'
 
 export function useStreamCommands(topicId: string, onError?: (error: Error) => void) {
-  const errorHandler = useRef(onError)
-  errorHandler.current = onError
+  const errorHandler = useLatest(onError)
   const owner = useMemo(() => ({ topicId }), [topicId])
-  const currentOwner = useRef(owner)
-  currentOwner.current = owner
-  const target = useMemo(() => ({ kind: 'topic' as const, topicId }), [topicId])
-  const projection = useSyncExternalStore(
-    useCallback(
-      (listener) => (topicId ? messageProjectionService.subscribe(target, listener) : () => {}),
-      [target, topicId]
-    ),
-    useCallback(() => messageProjectionService.getSnapshot(target), [target])
-  )
-  const reported = useRef(new Set<number>())
-  useEffect(() => {
-    reported.current.clear()
-  }, [topicId])
-
-  useEffect(() => {
-    const view = projection.view
-    if (!errorHandler.current || view?.kind !== 'topic') return
-    for (const execution of view.executions) {
-      if (
-        (execution.status !== 'error' && execution.status !== 'unresolved') ||
-        reported.current.has(execution.attemptId)
-      )
-        continue
-      reported.current.add(execution.attemptId)
-      const message = view.messages.find((item) => item.id === execution.messageId)
-      const part = message?.parts.find((item) => item.type === 'data-error')
-      if (part?.type !== 'data-error') continue
-      const failure = new Error(part.data.message ?? 'Stream error')
-      errorHandler.current?.(failure)
-    }
-  }, [projection])
-
+  const currentOwner = useLatest(owner)
   const dispatch = useCallback(
     async (request: AiStreamOpenRequest) => {
       const result = await streamDispatchService.dispatch(topicId, request)
       if (currentOwner.current !== owner || result.ok) return
       errorHandler.current?.(result.error)
     },
-    [owner, topicId]
+    [owner, topicId, errorHandler, currentOwner]
   )
   const sendMessage = useCallback(
     async (message?: { text: string; files?: FileUIPart[] }, options?: ChatRequestOptions) => {
@@ -66,7 +34,8 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
         reasoningEffort: body.reasoningEffort,
         serviceTier: body.serviceTier,
         ...(body.fastMode ? { fastMode: true } : {}),
-        ...(body.followUp ? { followUp: true } : {})
+        ...(body.followUp ? { followUp: true } : {}),
+        ...(body.oneShot ? { oneShot: true } : {})
       })
     },
     [dispatch, topicId]
@@ -89,10 +58,41 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
   const stop = useCallback(async () => {
     if (topicId) await ipcApi.request('ai.stream.abort', { topicId })
   }, [topicId])
-  return {
-    projection: projection.view?.kind === 'topic' ? projection.view : null,
-    sendMessage,
-    regenerate,
-    stop
-  }
+  return useMemo(() => ({ sendMessage, regenerate, stop }), [sendMessage, regenerate, stop])
+}
+
+export function useProjectedStream(topicId: string, onError?: (error: Error) => void) {
+  const commands = useStreamCommands(topicId, onError)
+  const errorHandler = useLatest(onError)
+  const target = useMemo(() => ({ kind: 'topic' as const, topicId }), [topicId])
+  const view = useSyncExternalStore(
+    useCallback(
+      (listener) => (topicId ? messageProjectionService.subscribe(target, listener) : () => {}),
+      [target, topicId]
+    ),
+    useCallback(() => messageProjectionService.getSnapshot(target).view, [target])
+  )
+  const reported = useRef(new Set<number>())
+  useEffect(() => {
+    reported.current.clear()
+  }, [topicId])
+
+  useEffect(() => {
+    if (!errorHandler.current || view?.kind !== 'topic') return
+    for (const execution of view.executions) {
+      if (
+        (execution.status !== 'error' && execution.status !== 'unresolved') ||
+        reported.current.has(execution.attemptId)
+      )
+        continue
+      reported.current.add(execution.attemptId)
+      const message = view.messages.find((item) => item.id === execution.messageId)
+      const part = message?.parts.find((item) => item.type === 'data-error')
+      if (part?.type !== 'data-error') continue
+      const failure = new Error(part.data.message ?? 'Stream error')
+      errorHandler.current?.(failure)
+    }
+  }, [view, errorHandler])
+
+  return { ...commands, projection: view?.kind === 'topic' ? view : null }
 }

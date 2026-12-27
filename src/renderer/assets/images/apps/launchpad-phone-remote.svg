@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <style>
+    @media (prefers-color-scheme: dark) { .icon-background { fill: #282240; } }
+  </style>
+  <defs>
+    <linearGradient id="monitor" x1="8" y1="12" x2="40" y2="41" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a38dff"/>
+      <stop offset="1" stop-color="#6a4ce6"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="11" y1="15" x2="37" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f7f4ff"/>
+      <stop offset="1" stop-color="#dcd2ff"/>
+    </linearGradient>
+    <linearGradient id="phone" x1="33" y1="23" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8366ff"/>
+      <stop offset="1" stop-color="#4a2fc4"/>
+    </linearGradient>
+  </defs>
+  <path class="icon-background" fill="#efeaff" d="M0 0h56v56H0z"/>
+  <g transform="translate(28 28) scale(.88) translate(-28 -28)">
+    <rect x="8" y="12" width="32" height="22" rx="4" fill="url(#monitor)"/>
+    <rect x="11" y="15" width="26" height="16" rx="2" fill="url(#screen)"/>
+    <rect x="21" y="34" width="6" height="4" fill="#6a4ce6" fill-opacity=".8"/>
+    <rect x="16" y="38" width="16" height="3" rx="1.5" fill="url(#monitor)"/>
+    <rect class="icon-background" x="31" y="21" width="19" height="29" rx="5.5" fill="#efeaff"/>
+    <rect x="33" y="23" width="15" height="25" rx="3.5" fill="url(#phone)"/>
+    <rect x="35" y="26" width="11" height="17" rx="1.5" fill="#fff" fill-opacity=".94"/>
+    <path d="M37.5 34.5a4.2 4.2 0 0 1 6 0M39 36.2a2 2 0 0 1 3 0" fill="none" stroke="#6a4ce6" stroke-width="1.4" stroke-linecap="round"/>
+    <circle cx="40.5" cy="38.3" r=".9" fill="#6a4ce6"/>
+    <rect x="38.5" y="44.6" width="4" height="1.4" rx=".7" fill="#fff" fill-opacity=".7"/>
+  </g>
+</svg>

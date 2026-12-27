@@ -6,7 +6,9 @@ import * as htmlToImage from 'html-to-image'
 import type { ReactNode, RefObject } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createMessageSearchNodeFilter } from '@renderer/components/chat/messages/list/messageSearchDom'
 import { ScrollViewportOwnershipProvider } from '@renderer/components/ScrollViewportOwnershipProvider'
+import { findRangesInScope } from '@renderer/utils/contentSearch'
 
 import { captureScrollableAsBlob, captureScrollableAsDataUrl } from '../../utils/image'
 import CodeViewer from '../CodeViewer'
@@ -141,6 +143,27 @@ function firstVisibleLine(container: HTMLElement, offset: number) {
 }
 
 describe('CodeViewer', () => {
+  it('allows Chat Find to target the code literal when line numbers are visible', () => {
+    const { container, getByText } = render(
+      <CodeViewer
+        value={'const alpha = true\n  // beta\nconst value = 2'}
+        language="javascript"
+        options={{ lineNumbers: true }}
+        expanded={false}
+      />
+    )
+    expect(getByText('2')).toBeVisible()
+    const matches = findRangesInScope(
+      container,
+      '2',
+      { wholeWord: true, caseSensitive: false },
+      createMessageSearchNodeFilter()
+    )
+    expect(matches).toHaveLength(1)
+    expect(matches[0].startContainer).toBe(getByText('const value = 2').firstChild)
+    expect(matches[0].toString()).toBe('2')
+  })
+
   it('folds JSON objects and arrays independently and copies the original source across a fold', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const value = JSON.stringify(
@@ -929,5 +952,24 @@ describe('CodeViewer', () => {
       restore()
       clientWidth = 640
     }
+  })
+
+  it('selects a closer overflow-auto container inside an outer scroll-area-viewport and skips horizontal-only viewports', async () => {
+    const lines = Array.from({ length: 200 }, (_, index) => `line ${index}`)
+    const { getByTestId, getByText } = render(
+      <div data-slot="scroll-area-viewport" style={{ overflowY: 'auto', height: 600 }}>
+        <div data-testid="outer" style={{ overflowY: 'auto', height: 300 }}>
+          <div data-slot="scroll-area-viewport" style={{ overflowX: 'scroll', overflowY: 'hidden' }}>
+            <CodeViewer value={lines.join('\n')} language="text" expanded wrapped={false} />
+          </div>
+        </div>
+      </div>
+    )
+
+    const innerScroller = getByTestId('outer')
+    innerScroller.scrollTop = 1050
+    fireEvent.scroll(innerScroller)
+
+    await waitFor(() => expect(getByText('line 50')).toBeInTheDocument())
   })
 })

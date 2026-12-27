@@ -178,3 +178,43 @@ it.each([false, true])(
     await expect(f.peer.read()).rejects.toThrow('Client closed before writing the expected frame')
   }
 )
+
+it('queries ChatGPT account even when shell OPENAI_API_KEY exists unless explicitly overridden in Cherry', async () => {
+  const f = fixture()
+  const read = readCodexAccount(
+    { ...f.target, env: { ...f.target.env, OPENAI_API_KEY: 'sk-shell' }, hasExplicitOpenAiEnvOverride: false },
+    f.host,
+    new AbortController().signal
+  )
+  await f.peer.handshake()
+  const config = await f.peer.read()
+  expect(config.method).toBe('config/read')
+  f.peer.send({ id: config.id, result: { config: { model_provider: 'openai' } } })
+  const account = await f.peer.read()
+  f.peer.send({
+    id: account.id,
+    result: {
+      requiresOpenaiAuth: true,
+      account: { type: 'chatgpt', email: 'chatgpt@example.test' }
+    }
+  })
+  await expect(read).resolves.toEqual({
+    status: 'signed-in',
+    account: { email: 'chatgpt@example.test', id: undefined, workspace: undefined }
+  })
+  await f.reaped
+
+  const explicit = fixture()
+  await expect(
+    readCodexAccount(
+      {
+        ...explicit.target,
+        env: { ...explicit.target.env, OPENAI_API_KEY: 'sk-explicit' },
+        hasExplicitOpenAiEnvOverride: true
+      },
+      explicit.host,
+      new AbortController().signal
+    )
+  ).resolves.toEqual({ status: 'unknown' })
+  expect(explicit.command()).toBeUndefined()
+})

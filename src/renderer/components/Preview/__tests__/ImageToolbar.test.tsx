@@ -10,14 +10,6 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-vi.mock('../ImageToolButton', () => ({
-  default: ({ tooltip, onClick }: { tooltip: string; onClick: () => void }) => (
-    <button type="button" onClick={onClick}>
-      {tooltip}
-    </button>
-  )
-}))
-
 describe('ImageToolbar', () => {
   const pan = vi.fn()
   const zoom = vi.fn()
@@ -25,6 +17,30 @@ describe('ImageToolbar', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('uses one Tab stop and moves between controls with the arrow keys', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <ImageToolbar pan={pan} zoom={zoom} dialog={openDialog} />
+        <button type="button">After toolbar</button>
+      </>
+    )
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'preview.pan_up' })).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    const dialog = screen.getByRole('button', { name: 'preview.dialog' })
+    expect(dialog).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(openDialog).toHaveBeenCalledOnce()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'After toolbar' })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(dialog).toHaveFocus()
+    await user.keyboard('{End}{ArrowDown}')
+    expect(screen.getByRole('button', { name: 'preview.pan_up' })).toHaveFocus()
   })
 
   it('maps the directional controls to pan offsets', async () => {

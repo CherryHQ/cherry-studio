@@ -218,10 +218,19 @@ describe('markdown', () => {
       expect(updateCodeBlock('Run npm i once.\n\n```sh\nnpm  i\n```', 'npm i', 'pnpm i')).toBeNull()
     })
 
-    it('still updates a block nested in a blockquote', () => {
-      const result = updateCodeBlock('> ```js\n> const a = 1\n> ```', 'const a = 1', 'const a = 2')
+    it.each([
+      ['> ```sh\n> old\n> ```', '> ```sh\n> one\n>\n> two\n> ```'],
+      ['> 1. ```sh\n>    old\n>    ```', '> 1. ```sh\n>    one\n>\n>    two\n>    ```'],
+      ['    old', '```\none\n\ntwo\n```']
+    ])('edits %j without rewriting the surrounding message', (block, edited) => {
+      const message = (code: string) => `Formula: \\(a_i\\)\n\n${code}\n\n- [x] Checked`
+      expect(updateCodeBlock(message(block), 'old', 'one\n\ntwo')).toBe(message(edited))
+    })
 
-      expect(result).toBe('> ```js\n> const a = 2\n> ```\n')
+    it('keeps code indentation after a compact quote marker in a CRLF message', () => {
+      expect(updateCodeBlock('Intro\n\n>```py\r\n>pass\r\n>```', 'pass', 'if ready:\n    run()')).toBe(
+        'Intro\n\n>```py\r\n> if ready:\r\n>     run()\r\n> ```'
+      )
     })
   })
 

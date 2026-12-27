@@ -7,22 +7,26 @@
  *   4. multiple markers on path → deepest wins
  */
 
+import { EventEmitter } from 'node:events'
+
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import type { UIMessageChunk } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { estimateTokenCount } from 'tokenx'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as AiCore from '@cherrystudio/ai-core'
 import type * as MessageServiceModule from '@data/services/MessageService'
+import type { AiService } from '@main/ai/AiService'
+import { BaseService } from '@main/core/lifecycle/BaseService'
+import { applyMessageProjectionUpdate, type MessageProjectionView } from '@shared/ai/messageProjection'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
 import { makeProvider } from '../../../__tests__/fixtures'
 import type * as RequestContextSettingsModule from '../../../contextBuild/resolveRequestContextSettings'
-import type * as AttachmentTextExtractionModule from '../../../messages/attachmentTextExtraction'
-import type * as AttachmentWorkerClientModule from '../../../messages/attachmentWorkerClient'
-import type * as ProviderEndpointModule from '../../../provider/endpoint'
+import type * as Observability from '../../../observability'
 import type { RequestScope } from '../../../runtime/aiSdk/params/scope'
 import { ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 
@@ -66,25 +70,9 @@ vi.mock('@data/services/AssistantService', () => ({
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getByProviderId: mockGetProviderById }
 }))
-vi.mock('@main/ai/provider/endpoint', async (importOriginal) => ({
-  ...(await importOriginal<typeof ProviderEndpointModule>()),
+vi.mock('@main/ai/provider/endpoint', () => ({
   resolveEffectiveEndpoint: mockResolveEffectiveEndpoint
 }))
-
-vi.mock('../../../messages/attachmentTextExtraction', async (importOriginal) => ({
-  ...(await importOriginal<typeof AttachmentTextExtractionModule>()),
-  extractDocumentText: (entryId: string) => (entryId === 'long-text' ? 'replayed attachment words '.repeat(850) : null)
-}))
-
-vi.mock('../../../messages/attachmentWorkerClient', async (importOriginal) => {
-  const { allocateInlineCaps } = await import('../../../messages/attachmentInlineBudget')
-  const actual = await importOriginal<typeof AttachmentWorkerClientModule>()
-  return {
-    ...actual,
-    runAttachmentWorker: (type: string, input: { bodies: string[]; tokens: number }) =>
-      type === 'allocate' ? Promise.resolve(allocateInlineCaps(input.bodies, input.tokens)) : undefined
-  }
-})
 
 vi.mock('@data/services/FileEntryService', () => ({
   fileEntryService: { findById: mockFindFileEntryById }
@@ -96,6 +84,8 @@ vi.mock('@data/services/FileEntryService', () => ({
 vi.mock('@main/data/services/MessageService', async (importOriginal) => ({
   ...(await importOriginal<typeof MessageServiceModule>()),
   messageService: {
+    findPendingAssistantMessageIds: () => [],
+    finalizeAssistantMessage: vi.fn((id: string) => ({ id })),
     getPathToNode: mockGetPathToNode,
     setCompactionSummary: mockSetCompactionSummary,
     getById: vi.fn(),
@@ -110,6 +100,7 @@ vi.mock('@main/data/services/MessageService', async (importOriginal) => ({
 // Mock resolveRequestContextSettings — controls whether compression is on.
 // Path relative to this test file: __tests__ → context → streamManager → ai → contextBuild
 vi.mock('../../../contextBuild/resolveRequestContextSettings', () => ({
+  resolveGlobalContextSettings: () => DEFAULT_CONTEXT_SETTINGS,
   resolveRequestContextSettings: mockResolveRequestContextSettings
 }))
 
@@ -131,11 +122,13 @@ vi.mock('@application', async () => {
   const base = mockApplicationFactory()
   const originalGet = base.application.get
   base.application.get = vi.fn((name: string) => {
+    if (name === 'AiService') return { streamText }
+    if (name === 'TraceStorageService') return { saveSpans: async () => {} }
     if (name === 'AiStreamManager') {
       return { broadcastTopicError: vi.fn() }
     }
     if (name === 'FileManager') {
-      return { getPhysicalPath: (id: string) => `/blobs/${id}.txt`, getById: () => ({ ext: 'txt' }) }
+      return { getPhysicalPath: (id: string) => `/blobs/${id}.txt` }
     }
     return originalGet(name)
   })
@@ -171,7 +164,8 @@ vi.mock('../modelResolution', () => ({
   resolvePersistentSiblingsGroupId: vi.fn(() => 1)
 }))
 
-vi.mock('../../../observability', () => ({
+vi.mock('../../../observability', async (importOriginal) => ({
+  ...(await importOriginal<typeof Observability>()),
   startAiChildTurnSpan: vi.fn(() => ({ rootSpan: { end: vi.fn(), setStatus: vi.fn() } })),
   applyTurnInputAttributes: vi.fn()
 }))
@@ -190,6 +184,7 @@ vi.mock('@main/services/TopicNamingService', () => ({
   }
 }))
 
+const streamText = vi.fn<AiService['streamText']>()
 // Import provider after all mocks are in place.
 const { PersistentChatContextProvider } = await import('../PersistentChatContextProvider')
 
@@ -228,7 +223,7 @@ function fakeMsg(
   }
 }
 
-/** Like fakeMsg but carries stats.contextTokens to simulate legacy context counts. */
+/** Like fakeMsg but carries stats.contextTokens for anchor-based trigger tests. */
 function fakeMsgWithContextTokens(
   id: string,
   role: 'user' | 'assistant',
@@ -320,6 +315,24 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     mockFindFileEntryById.mockReturnValue({ origin: 'internal', cleanupPolicy: 'delete_when_unreferenced', ext: 'txt' })
   })
 
+  it('keeps the topic and latest clear marker separate for either primary provider', async () => {
+    compressionOn()
+    for (const marker of ['first', 'second']) {
+      mockGetPathToNode.mockReturnValue([
+        { id: marker, data: { parts: [{ type: 'data-clear' }] } },
+        fakeMsg('u', 'user', 'hello')
+      ])
+      const { prepared } = await makeHistory('u', [
+        createUniqueModelId('openai-codex', 'gpt-6.3-astra'),
+        DEFAULT_MODEL_ID
+      ])
+      expect(prepared.models.map((m) => m.request.conversation)).toEqual([
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker },
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker }
+      ])
+    }
+  })
+
   it('1. under budget, no marker → full history served, no summarization', async () => {
     // 3 tiny messages — well under 4000 * 0.8 = 3200 token trigger threshold
     const path = [
@@ -338,31 +351,6 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(ids).toContain('u1')
     expect(ids).toContain('a1')
     expect(ids).toContain('u2')
-  })
-
-  it('counts inlined attachment text when deciding whether to fold the older history', async () => {
-    const attached = fakeMsg('u1', 'user', 'read the notes')
-    ;(attached.data as { parts: unknown[] }).parts.push({
-      type: 'file',
-      mediaType: 'text/plain',
-      url: 'file:///tmp/notes.txt',
-      filename: 'notes.txt',
-      providerMetadata: { cherry: { fileEntryId: 'long-text' } }
-    })
-    const text = 'word '.repeat(700)
-    mockGetPathToNode.mockReturnValue([
-      attached,
-      fakeMsg('a1', 'assistant', text),
-      fakeMsg('u2', 'user', text),
-      fakeMsg('a2', 'assistant', text),
-      fakeMsg('u3', 'user', 'continue')
-    ])
-    compressionOn(undefined, 60)
-
-    const { messages } = await makeHistory('u3')
-
-    expect(messages[0].id).toMatch(/^compaction:/)
-    expect(messages.at(-1)?.id).toBe('u3')
   })
 
   it('1b. maxMessages set → serves the last-N window and skips turn-start folding even over budget', async () => {
@@ -763,6 +751,74 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     ])
   }
 
+  it.each(['reply', 'error'])('projects and archives a failed turn-start fold on desktop %s', async (outcome) => {
+    const { AiStreamManager } = await import('../../AiStreamManager')
+    const { messageService } = await import('@main/data/services/MessageService')
+    BaseService.resetInstances()
+    const manager = new AiStreamManager()
+    await manager._doInit()
+    onTestFinished(() => manager._doDestroy())
+    fiveBigTurns()
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('summary unavailable'))
+    vi.mocked(messageService.createUserMessageWithPlaceholders).mockReturnValueOnce({
+      userMessage: fakeMsg('u3', 'user', 'q'),
+      placeholders: [fakeMsg('ph0', 'assistant', '')]
+    } as ReturnType<typeof messageService.createUserMessageWithPlaceholders>)
+    let feed!: ReadableStreamDefaultController<UIMessageChunk>
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        feed = controller
+      }
+    })
+    const source = Promise.withResolvers<Awaited<ReturnType<AiService['streamText']>>>()
+    streamText.mockReturnValueOnce(source.promise)
+    const topicId = 'topic-1'
+    const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as Electron.WebContents
+    let view: MessageProjectionView | null = null
+    view = await manager.attachProjection(sender, topicId, 'desktop', (update) => {
+      if (view && update.type !== 'parts') view = applyMessageProjectionUpdate(view, update) ?? null
+    })
+    const warning = {
+      type: 'data-compaction-anchor',
+      data: { status: 'failed', phase: 'turn-start', reason: 'summary-failed' }
+    }
+    const reply = [
+      warning,
+      { toolCallId: 'read' },
+      { type: 'data-compaction-anchor', data: { phase: 'in-loop', status: 'failed' } },
+      { text: 'Answer' }
+    ]
+    await manager.dispatchCommand({
+      topicId,
+      trigger: 'submit-message',
+      parentAnchorId: 'a2',
+      userMessageParts: [{ type: 'text', text: 'q' }]
+    })
+    await vi.waitFor(() => expect(view?.messages[0]?.parts).toMatchObject([warning]))
+    if (outcome === 'error') source.reject(new Error('main request failed'))
+    else {
+      source.resolve({ kind: 'chunks', stream })
+      feed.enqueue({ type: 'start', messageId: 'ph0' })
+      feed.enqueue({ type: 'tool-input-available', toolCallId: 'read', toolName: 'Read', input: {} })
+      feed.enqueue({ type: 'tool-output-available', toolCallId: 'read', output: 'ok' })
+      await vi.waitFor(() => expect(view?.messages[0]?.parts.at(-1)).toMatchObject({ state: 'output-available' }))
+      const sink = streamText.mock.calls[0][0].compactionSink!
+      sink('loop', { phase: 'in-loop', status: 'compacting' })
+      sink('loop', { phase: 'in-loop', status: 'failed', reason: 'rate-limited' })
+      feed.enqueue({ type: 'text-start', id: 'reply' })
+      feed.enqueue({ type: 'text-delta', id: 'reply', delta: 'Answer' })
+      await vi.waitFor(() => expect(view?.messages[0]?.parts).toMatchObject(reply))
+      feed.enqueue({ type: 'text-end', id: 'reply' })
+      feed.enqueue({ type: 'finish' })
+      feed.close()
+    }
+    await vi.waitFor(() => expect(messageService.finalizeAssistantMessage).toHaveBeenCalledOnce())
+    const saved = vi.mocked(messageService.finalizeAssistantMessage).mock.calls[0][1]
+    expect(saved.status).toBe(outcome === 'error' ? 'error' : 'success')
+    expect(saved.data.parts).toMatchObject(outcome === 'error' ? [warning, { type: 'data-error' }] : reply)
+  })
+
   it.each(['success', 'empty', 'error'] as const)(
     'publishes progress before summarization settles and clears it after %s',
     async (outcome) => {
@@ -790,8 +846,9 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
       const anchors = capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')
       expect(anchors.map((chunk) => chunk.data.status)).toEqual([
         'compacting',
-        outcome === 'success' ? 'done' : 'skipped'
+        outcome === 'success' ? 'done' : outcome === 'error' ? 'failed' : 'skipped'
       ])
+      if (outcome === 'error') expect(anchors[1].data).toMatchObject({ reason: 'summary-failed' })
       expect(new Set(anchors.map((chunk) => chunk.id)).size).toBe(1)
     }
   )
@@ -991,22 +1048,134 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(ids).not.toContain('a3')
   })
 
-  it.each([12, 640_208])('replays the same history for legacy context count %i', async (contextTokens) => {
-    const text = 'word '.repeat(700)
+  it('5. over-budget by anchor → contextTokens base tips total over threshold', async () => {
+    // Context window = 4000; trigger = floor(4000 * 0.8) = 3200.
+    // a1 carries contextTokens = 3150 (just below 3200). The new user row u2 has
+    // a tiny text (~5 tokens), so anchor+tail = 3150 + ~5 = ~3155... wait, that
+    // is still under. Use contextTokens = 3190 so tail from u2 (~5 tokens) tips
+    // it to ~3195, still under. Use 3195 + a bigger tail.
+    //
+    // Actually: contextTokens = 3180, u2 text = 'hi there how are you doing today' (~8 tokens)
+    // → estimate = 3180 + 8 = 3188 < 3200. Not enough.
+    //
+    // Use contextTokens = 3195, u2 = 'question '.repeat(10) ≈ 10 tokens → 3205 > 3200. Triggers.
+    // Full-tokenx on these tiny parts alone: a1 text = 'ok' (~1 tok) + u2 (~10 tok) = ~11 tok < 3200 → would NOT trigger.
+    //
+    // keepBudget = floor(4000 * 0.5) = 2000. planKeepBoundary over [a1(~1), u2(~10)] with budget=2000
+    // → all fit (acc=11≤2000), keepStart=1 (u2 is user at idx 1), keepIdx=1 → boundary = recent[0] = a1 → null (keepStart===0 would be null but here keepIdx=1 is fine).
+    // Wait: recent = rows after marker (no marker, d=-1) = [u1_row? No — no marker]. Let me recalculate:
+    // rows = [u1, a1, u2]. effective = same (no marker). d = -1. recent = rows.slice(0) = [u1, a1, u2].
+    // planKeepBoundary([u1,a1,u2], 2000): walk from tail: u2(~10)≤2000→keepStart=2; a1(~1)→11; u1(~10)→21≤2000→keepStart=0 (u1 is user).
+    // keepStart=0 → returns null → no compaction. Hmm, keepStart===0 returns null.
+    //
+    // Fix: add more rows so the kept portion doesn't reach index 0.
+    // [u1, a1(contextTokens=3195), u2, a2, u3]. effective = all 5.
+    // estimateContext: find rightmost assistant with contextTokens → a1 at idx 1.
+    // base=3195, tail = estimate(u2)+estimate(a2)+estimate(u3) = ~10+~5+~5 = ~20 → 3215 > 3200. Triggers.
+    // Full-tokenx: ~10+~5+~10+~5+~5 = ~35 < 3200. Would NOT trigger. ✓
+    //
+    // planKeepBoundary([u1,a1,u2,a2,u3], 2000): walk from tail:
+    //   u3(~5)→5, keepStart=4; a2(~5)→10; u2(~10)→20, keepStart=2; a1(~5)→25; u1(~10)→35 ≤2000, keepStart=0.
+    //   keepStart=0 → null → no compaction via boundary. Hmm.
+    //
+    // Need bigger tail tokens so budget is exceeded before reaching idx 0.
+    // Use MED = 'word '.repeat(300) ≈ 300 tokens. [u1, a1(ctx=3195), u2(MED), a2(MED), u3(MED)].
+    // Full-tokenx: a1_text=~5, u1=~5, u2=300, a2=300, u3=300 → ~910 < 3200. Would NOT trigger.
+    // estimateContext: anchor=a1(idx=1), base=3195, tail=u2(300)+a2(300)+u3(300)=900 → 4095 > 3200. Triggers. ✓
+    // keepBudget=2000. planKeepBoundary: walk from tail: u3(300)→300,ks=4; a2(300)→600; u2(300)→900,ks=2; a1(~5)→905; u1(~5)→910 ≤2000 → ks=0 → null.
+    //
+    // Still null. Use window=10000. trigger=8000, keep=5000.
+    // a1 ctx=7900, u2=MED(300), a2=MED(300), u3=MED(300). tail=900→8800>8000. Triggers.
+    // Full-tokenx: ~5+5+300+300+300=910 < 8000. Would NOT trigger. ✓
+    // keepBudget=5000. walk: u3(300)→300,ks=4; a2(300)→600; u2(300)→900,ks=2; a1(5)→905; u1(5)→910 ≤5000 → ks=0→null. Still null.
+    //
+    // The issue is all rows fit in budget. Need the tail alone to exceed keepBudget.
+    // Use LARGE = 'word '.repeat(2000) ≈ 2000 tokens. window=10000, keep=5000.
+    // [u1(LARGE), a1(ctx=7900), u2(LARGE), a2(LARGE), u3(LARGE)].
+    // estimateContext: base=7900, tail=u2(2000)+a2(2000)+u3(2000)=6000 → 13900>8000. Triggers.
+    // Full-tokenx: u1(2000)+a1(~5)+u2(2000)+a2(2000)+u3(2000)=~8005 > 8000 too. Would also trigger! Bad.
+    //
+    // The requirement: full-tokenx alone would NOT cross threshold, but anchor+delta does.
+    // So: anchor brings in historical real usage that tokenx would never see.
+    // Use a1 small text ('ok'), contextTokens=7900, u2=tiny, a2=tiny, u3=tiny.
+    // Full-tokenx: all tiny = ~15 tok < 8000. Would NOT trigger. ✓
+    // estimateContext: 7900 + ~10 = ~7910 > 8000? No 7910 < 8000.
+    // Use contextTokens=8100 directly? No, that alone exceeds threshold with empty tail.
+    // threshold=8000. contextTokens=7990, tail=u2(20tok)+a2(5tok)+u3(5tok)=30 → 8020>8000. Triggers!
+    // Full-tokenx: a1(~1)+u1(~1)+u2(~20)+a2(~5)+u3(~5)=~32 < 8000. Would NOT. ✓
+    // keepBudget=5000. walk: u3(5)→5,ks=4; a2(5)→10; u2(20)→30,ks=2; a1(1)→31; u1(1)→32 ≤5000 → ks=0→null.
+    //
+    // Still null! The problem is with only tiny messages, keep boundary always includes everything.
+    // I need keepIdx !== null, which requires the budget to be exceeded before reaching index 0.
+    // Use [u1(BIG=500), a1(ctx=7990,text=tiny), u2(tiny=20tok), a2(tiny), u3(tiny)].
+    // keepBudget=5000. walk: u3(5)+a2(5)+u2(20)+a1(1)→31+u1(500)=531 ≤5000 → ks=0→null. Still null.
+    //
+    // Use window=1000. trigger=800, keep=500.
+    // [u1(BIG=300tok), a1(ctx=790,text=tiny=1), u2(BIG=300), a2(BIG=300), u3(BIG=300)].
+    // Full-tokenx: 300+1+300+300+300=1201 > 800. Would also trigger!
+    //
+    // The cleanest approach: use small text for u1 and a1 (so full-tokenx misses), but
+    // LARGE text for u2/a2/u3 (so keepBudget is exceeded and boundary is found at u2).
+    // window=10000, trigger=8000, keep=5000.
+    // a1 contextTokens=7900 (real prior usage, huge), text=tiny.
+    // u1=tiny. u2='word '.repeat(2000)=2000tok. a2='word '.repeat(2000). u3='word '.repeat(1000).
+    // estimateContext: base=7900, tail=u2(2000)+a2(2000)+u3(1000)=5000 → 12900>8000. Triggers.
+    // Full-tokenx: u1(~1)+a1(~1)+u2(2000)+a2(2000)+u3(1000)=~5002 < 8000. Would NOT. ✓
+    // keepBudget=floor(10000*0.3)=3000. walk from tail: u3(1000)→1000,ks=4; a2(2000)→3000; u2(2000)→5000>3000 → stop.
+    // keepStart=4, keepIdx=4 (not null, not 0). boundary=recent[3]=a2. ✓ (test asserts only that it triggered)
+    // NOTE: the derivation lines above predate KEEP_BUDGET_RATIO=0.3 (they show the old 0.5 math); the fixture still
+    // triggers under 0.3 — only the boundary moved a1→a2, which this test does not assert.
+
+    const MED = 'word '.repeat(2000)
+    const TRAIL = 'word '.repeat(1000)
+
     const path = [
-      fakeMsg('u1', 'user', text),
-      fakeMsgWithContextTokens('a1', 'assistant', 'ok', contextTokens),
-      fakeMsg('u2', 'user', text),
-      fakeMsg('a2', 'assistant', text),
-      fakeMsg('u3', 'user', 'continue')
+      fakeMsg('u1', 'user', 'tiny question'),
+      fakeMsgWithContextTokens('a1', 'assistant', 'ok', 7900),
+      fakeMsg('u2', 'user', MED),
+      fakeMsg('a2', 'assistant', MED),
+      fakeMsg('u3', 'user', TRAIL)
     ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn({})
+
+    // Use a model with contextWindow=10000
+    const { resolveModels } = await import('../modelResolution')
+    const MODEL_ID_10K = createUniqueModelId('openai', 'gpt-4o-10k')
+    vi.mocked(resolveModels).mockReturnValueOnce([makeModel(MODEL_ID_10K, 10_000)])
+    // Also patch createUserMessageWithPlaceholders for this one-off model id
+    const { messageService } = await import('@main/data/services/MessageService')
+    vi.mocked(messageService.createUserMessageWithPlaceholders).mockReturnValueOnce({
+      userMessage: fakeMsg('anchor', 'user', 'q') as any,
+      placeholders: [fakeMsg('ph0', 'assistant', '') as any]
+    })
+
+    const provider = new PersistentChatContextProvider()
+    await provider.prepareDispatch(
+      makeSubscriber(),
+      { trigger: 'submit-message', topicId: 'topic-1', parentAnchorId: 'u3', userMessageParts: [] } as any,
+      { hasLiveStream: false }
+    )
+
+    // Anchor+tail exceeded threshold → compaction must have triggered
+    expect(mockSummarizeModelMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('6. no anchor → fallback to full tokenx; under budget → no compaction', async () => {
+    // No row carries contextTokens → estimateContext falls back to estimateTotal (full tokenx).
+    // Tiny messages → full tokenx well under threshold → no compaction.
+    const path = [fakeMsg('u1', 'user', 'hello'), fakeMsg('a1', 'assistant', 'hi'), fakeMsg('u2', 'user', 'goodbye')]
     mockGetPathToNode.mockReturnValue(path)
     compressionOn()
 
-    const { messages } = await makeHistory('u3')
+    const { messages } = await makeHistory('u2')
 
-    expect(messages.map((message) => message.id)).toEqual(path.map((message) => message.id))
+    expect(mockSummarizeModelMessages).not.toHaveBeenCalled()
     expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    const ids = messages.map((m) => m.id)
+    expect(ids).toContain('u1')
+    expect(ids).toContain('a1')
+    expect(ids).toContain('u2')
   })
 })
 

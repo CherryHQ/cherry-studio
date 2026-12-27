@@ -26,8 +26,8 @@ const mocks = vi.hoisted(() => ({
     'settings.about.diagnostics.inspecting': 'Inspecting diagnostic data…',
     'settings.about.diagnostics.report.acknowledgement':
       'Upload logs for troubleshooting only. They may contain device information and other data.',
-    'settings.about.diagnostics.report.include_chat_history':
-      'Include chat history from this conversation (last 24 hours) to help us diagnose and fix the issue.',
+    'settings.about.diagnostics.report.include_incident_context':
+      'Include this conversation’s history and the failed turn’s model requests and responses, if available.',
     'settings.about.diagnostics.report.copy_id': 'Copy feedback ID',
     'settings.about.diagnostics.report.copy_url': 'Copy status link',
     'settings.about.diagnostics.report.description_label': 'Problem description',
@@ -137,19 +137,19 @@ async function closeResultDialog(user: ReturnType<typeof userEvent.setup>) {
 
 function TestDiagnosticUploadPanel({
   initialDescription = '',
-  chatTopicId,
+  incident,
   onBusyChange,
   onClose = () => undefined
 }: {
   readonly initialDescription?: string
-  readonly chatTopicId?: string
+  readonly incident?: { topicId: string; messageId: string }
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose?: () => void
 }) {
   const [description, setDescription] = useState(initialDescription)
   return (
     <DiagnosticUploadPanel
-      chatTopicId={chatTopicId}
+      incident={incident}
       description={description}
       onBusyChange={onBusyChange}
       onClose={onClose}
@@ -277,10 +277,15 @@ describe('DiagnosticUploadPanel', () => {
 
   it.each([false, true])('attaches the errored conversation only with opt-in (%s)', async (optIn) => {
     const user = userEvent.setup()
-    render(<TestDiagnosticUploadPanel initialDescription="A model request failed" chatTopicId="errored-conversation" />)
+    render(
+      <TestDiagnosticUploadPanel
+        initialDescription="A model request failed"
+        incident={{ topicId: 'errored-conversation', messageId: 'failed-message' }}
+      />
+    )
 
     const chatHistory = screen.getByRole('checkbox', {
-      name: 'Include chat history from this conversation (last 24 hours) to help us diagnose and fix the issue.'
+      name: 'Include this conversation’s history and the failed turn’s model requests and responses, if available.'
     })
     expect(chatHistory).not.toBeChecked()
     if (optIn) await user.click(chatHistory)
@@ -289,9 +294,10 @@ describe('DiagnosticUploadPanel', () => {
     expect(await screen.findByText(reportId)).toBeInTheDocument()
     expect(mocks.request).toHaveBeenCalledWith('diagnostics.bundle.upload', {
       description: 'A model request failed',
-      ...(optIn ? { chatTopicId: 'errored-conversation' } : {}),
+      incident: { topicId: 'errored-conversation', messageId: 'failed-message' },
+      includeIncidentContext: optIn,
       includeLogs: true,
-      includeTraces: true,
+      includeTraces: false,
       range: '24h'
     })
   })

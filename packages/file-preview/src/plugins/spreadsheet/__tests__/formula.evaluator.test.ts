@@ -9,7 +9,7 @@ import {
 } from '../worker/formulaEvaluator'
 import { CUSTOM_FORMULA_FUNCTIONS } from '../worker/formulaFunctions'
 
-type StubCellValue = string | number | boolean | null
+type StubCellValue = ReturnType<EvalContext['getCellValue']>
 interface StubCell {
   /** Raw formula without the leading '='. Cells with formula recursively call evaluator.evaluate. */
   formula?: string
@@ -206,7 +206,10 @@ describe('createFormulaEvaluator — custom aggregate functions (library stubs)'
 
   it('LARGE with out-of-range k returns #NUM! as an evaluated error', () => {
     const { evaluator } = setup(statSheet)
-    expect(evaluator.evaluate('LARGE(C3:C8,99)', at(22))).toEqual({ state: 'evaluated', value: '#NUM!' })
+    expect(evaluator.evaluate('LARGE(C3:C8,99)', at(22))).toMatchObject({
+      state: 'evaluated',
+      value: { error: '#NUM!' }
+    })
   })
 
   it('MAX over an all-empty range returns 0', () => {
@@ -218,12 +221,15 @@ describe('createFormulaEvaluator — custom aggregate functions (library stubs)'
     const { evaluator } = setup({
       Sheet1: {
         '1:1': { value: 10 },
-        '2:1': { value: '#DIV/0!' }
+        '2:1': { value: FormulaParser.FormulaError.DIV0 }
       }
     })
 
-    expect(evaluator.evaluate('MAX(A1:A2)', at(24))).toEqual({ state: 'evaluated', value: '#DIV/0!' })
-    expect(evaluator.evaluate('MEDIAN(A1:A2)', at(25))).toEqual({ state: 'evaluated', value: '#DIV/0!' })
+    expect(evaluator.evaluate('MAX(A1:A2)', at(24))).toMatchObject({ state: 'evaluated', value: { error: '#DIV/0!' } })
+    expect(evaluator.evaluate('MEDIAN(A1:A2)', at(25))).toMatchObject({
+      state: 'evaluated',
+      value: { error: '#DIV/0!' }
+    })
   })
 
   it('MAX/MIN scan large combined inputs without spreading them into function arguments', () => {
@@ -248,7 +254,10 @@ describe('createFormulaEvaluator — custom aggregate functions (library stubs)'
   it('MODE.SNGL returns #N/A when every value is unique', () => {
     const { evaluator } = setup(statSheet)
     // C3:C8 has no repeated values.
-    expect(evaluator.evaluate('MODE.SNGL(C3:C8)', at(26))).toEqual({ state: 'evaluated', value: '#N/A' })
+    expect(evaluator.evaluate('MODE.SNGL(C3:C8)', at(26))).toMatchObject({
+      state: 'evaluated',
+      value: { error: '#N/A' }
+    })
   })
 })
 
@@ -347,7 +356,7 @@ describe('createFormulaEvaluator — result classification (contract §2 table)'
     const { evaluator } = setup({})
     const outcome = evaluator.evaluate(formula, POS)
     expect(outcome.state).toBe('evaluated')
-    expect(outcome.value).toBe(code)
+    expect(outcome.value).toMatchObject({ error: code })
   })
 
   it('classifies #REF! (e.g. VLOOKUP out-of-range column) as evaluated', () => {
@@ -359,7 +368,7 @@ describe('createFormulaEvaluator — result classification (contract §2 table)'
     }
     const { evaluator } = setup(sheets)
     const outcome = evaluator.evaluate('VLOOKUP(1,A1:B1,5)', { sheet: 'Sheet1', row: 10, col: 1 })
-    expect(outcome).toEqual({ state: 'evaluated', value: '#REF!' })
+    expect(outcome).toMatchObject({ state: 'evaluated', value: { error: '#REF!' } })
   })
 
   it('classifies #NAME? (undefined name/range) as unevaluated', () => {

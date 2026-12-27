@@ -63,6 +63,20 @@ const readBlobBytes = (blob: Blob) =>
     reader.readAsArrayBuffer(blob)
   })
 
+// jsdom never decodes images, so the settle wait would ride its timeout cap;
+// settle each swapped-in src on the next macrotask the way a browser decode would.
+const armJsdomImageSettle = (root: HTMLElement) => {
+  for (const img of root.querySelectorAll('img')) {
+    const observer = new MutationObserver(() => {
+      if ((img.getAttribute('src') ?? '').startsWith('data:')) {
+        observer.disconnect()
+        setTimeout(() => img.dispatchEvent(new Event('load')), 0)
+      }
+    })
+    observer.observe(img, { attributes: true, attributeFilter: ['src'] })
+  }
+}
+
 describe('utils/image', () => {
   describe('transformImageToPng', () => {
     const sourcePixels = [
@@ -165,24 +179,27 @@ describe('utils/image', () => {
   })
 
   describe('prepareEntityImageBytes', () => {
+    beforeEach(() => {
+      vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 400, height: 200, close: vi.fn() }))
+    })
+
     afterEach(() => {
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
     })
 
     it('throws a localized retry error when the canvas cannot decode the input', async () => {
-      // No raw fallback: a decode failure (SVG / corrupt / odd format) surfaces so the
-      // user can retry — raw bytes are never sent to main, which could not decode them.
-      vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('cannot decode')))
-      const file = new File(['x'], 'logo.svg', { type: 'image/svg+xml' })
+      vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('cannot decode'))
+      const file = new File(['x'], 'logo.png', { type: 'image/png' })
 
       await expect(prepareEntityImageBytes(file)).rejects.toThrow('message.error.image_process_failed')
     })
 
     // A 400×200 image: the centered square starts at x 100; a framed square is used as given.
-    function drawnRegion(area?: Parameters<typeof prepareEntityImageBytes>[1]) {
-      const bitmap = { width: 400, height: 200, close: vi.fn() }
-      vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+    function drawnRegion(
+      area?: Parameters<typeof prepareEntityImageBytes>[1],
+      file = new File(['x'], 'a.png', { type: 'image/png' })
+    ) {
       const drawImage = vi.fn()
       const canvas = document.createElement('canvas')
       vi.spyOn(canvas, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
@@ -192,10 +209,26 @@ describe('utils/image', () => {
       const createElement = document.createElement.bind(document)
       vi.spyOn(document, 'createElement').mockImplementation(((tag: string) =>
         tag === 'canvas' ? canvas : createElement(tag)) as typeof document.createElement)
-      return prepareEntityImageBytes(new File(['x'], 'a.png', { type: 'image/png' }), area).then(() =>
-        drawImage.mock.calls[0].slice(1)
-      )
+      return prepareEntityImageBytes(file, area).then(() => drawImage.mock.calls[0].slice(1))
     }
+
+    it('crops a previewable SVG logo even when the bitmap decoder rejects SVG files', async () => {
+      vi.mocked(createImageBitmap).mockRejectedValueOnce(new DOMException('Cannot decode SVG', 'InvalidStateError'))
+      const image = new Image(400, 200)
+      image.decode = vi.fn().mockResolvedValue(undefined)
+      vi.stubGlobal('Image', function () {
+        return image
+      })
+      const revokeObjectURL = vi.fn()
+      vi.stubGlobal('URL', { createObjectURL: () => 'blob:logo', revokeObjectURL })
+      const file = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"/>'], 'logo.svg', {
+        type: 'image/svg+xml'
+      })
+
+      expect(await drawnRegion(undefined, file)).toEqual([100, 0, 200, 200, 0, 0, 128, 128])
+      expect(image.decode).toHaveBeenCalledOnce()
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:logo')
+    })
 
     it('keeps the largest centered square when nothing is framed', async () => {
       expect(await drawnRegion()).toEqual([100, 0, 200, 200, 0, 0, 128, 128])
@@ -364,6 +397,7 @@ describe('utils/image', () => {
       Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
       Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
       const ref = { current: div } as React.RefObject<HTMLDivElement>
+      armJsdomImageSettle(div)
 
       await expect(captureScrollable(ref)).resolves.toBe(finalCanvas)
 
@@ -392,6 +426,7 @@ describe('utils/image', () => {
       Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
       Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
       const ref = { current: div } as React.RefObject<HTMLDivElement>
+      armJsdomImageSettle(div)
 
       await captureScrollable(ref)
 
@@ -445,6 +480,7 @@ describe('utils/image', () => {
       Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
       Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
       const ref = { current: div } as React.RefObject<HTMLDivElement>
+      armJsdomImageSettle(div)
 
       await expect(captureScrollable(ref)).rejects.toThrow('capture failed')
 
@@ -569,21 +605,11 @@ describe('utils/image', () => {
       return div
     }
 
-    // jsdom never decodes images, so the settle wait would ride its timeout cap;
-    // settle each swapped-in src on the next macrotask the way a browser decode would.
-    const armJsdomImageSettle = (root: HTMLElement) => {
-      for (const img of root.querySelectorAll('img')) {
-        const observer = new MutationObserver(() => {
-          if ((img.getAttribute('src') ?? '').startsWith('data:')) {
-            observer.disconnect()
-            setTimeout(() => img.dispatchEvent(new Event('load')), 0)
-          }
-        })
-        observer.observe(img, { attributes: true, attributeFilter: ['src'] })
-      }
-    }
-
     const captureWithRasterSpy = async (root: HTMLDivElement) => {
+      // These fixtures start with loaded sources. The swapped data URLs still emit load events.
+      for (const img of root.querySelectorAll('img')) {
+        Object.defineProperty(img, 'complete', { value: true, configurable: true })
+      }
       armJsdomImageSettle(root)
       let srcAtRaster: string | undefined
       vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
@@ -637,6 +663,7 @@ describe('utils/image', () => {
       Array.from({ length: 3 }).forEach(() => {
         const img = document.createElement('img')
         img.setAttribute('src', 'https://icon.horse/icon/same.example')
+        Object.defineProperty(img, 'complete', { value: true, configurable: true })
         root.appendChild(img)
       })
       armJsdomImageSettle(root)
@@ -901,7 +928,6 @@ describe('utils/image', () => {
       visible.setAttribute('src', 'https://icon.horse/icon/visible.example')
       root.appendChild(hiddenWrapper)
       root.appendChild(visible)
-      armJsdomImageSettle(root)
 
       await captureWithRasterSpy(root)
 
@@ -1490,9 +1516,9 @@ describe('utils/image', () => {
       }
     }
 
-    const makeSvg = () => {
+    const makeSvg = (viewBox = '0 0 20 10') => {
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-      svg.setAttribute('viewBox', '0 0 20 10')
+      svg.setAttribute('viewBox', viewBox)
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
       text.textContent = '中文 🌸 # & %'
       svg.append(text)
@@ -1513,8 +1539,9 @@ describe('utils/image', () => {
       vi.restoreAllMocks()
     })
 
-    it('preserves Unicode labels and SVG dimensions when rasterizing', async () => {
-      const pending = svgToCanvas(makeSvg(), 2)
+    const viewBoxes = ['0 0 20 10', '0,0,20,10', '-2.5, 4, 20, 10', '0  0  20  10']
+    it.each(viewBoxes)('preserves Unicode labels and raster size for viewBox %s', async (viewBox) => {
+      const pending = svgToCanvas(makeSvg(viewBox), 2)
       await vi.waitFor(() => expect(FakeImage.latest?.src).toBeTruthy())
       const response = dataUrlToBlob(FakeImage.latest!.src)
       const xml = new TextDecoder().decode(await readBlobBytes(response))

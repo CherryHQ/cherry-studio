@@ -1,10 +1,12 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PlantUmlRenderResponse } from '@renderer/workers/plantUml.worker'
 
 import PlantUmlPreview from '../PlantUmlPreview'
+import { usePreviewImageReady } from '../usePreviewImageReady'
 
 vi.mock('@renderer/components/ActionTools', () => ({
   useImageTools: () => ({ pan: vi.fn(), zoom: vi.fn(), copy: vi.fn(), download: vi.fn(), dialog: vi.fn() })
@@ -60,6 +62,64 @@ describe('PlantUmlPreview', () => {
     const diagram = getHost(container).shadowRoot?.querySelector('svg')
     expect(diagram).toHaveTextContent('Alice to Bob')
     expect(diagram?.querySelector('image, style')).toBeNull()
+  })
+
+  it('reports image readiness through onImageReadyChange', async () => {
+    const onImageReadyChange = vi.fn()
+    const { rerender } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
+
+    await advance()
+    await reply({ svgs: [svg('<text>Alice to Bob</text>')] })
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(true)
+
+    rerender(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{nextSource}</PlantUmlPreview>)
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
+
+    await advance()
+    await reply({ error: 'Cannot include diagram' })
+    expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it.each([undefined, '', '   '])('does not report ready when the engine supplies no SVG: %j', async (missingSvg) => {
+    const onImageReadyChange = vi.fn()
+    const { container } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
+    await advance()
+    await reply({ svgs: missingSvg === undefined ? [] : [missingSvg] })
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
+    expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
+    expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
+  })
+
+  it('keeps the attached diagram and render job stable across preview layout switches', async () => {
+    const PreviewHost = ({ layout }: { layout: 'special' | 'split' | 'source' }) => {
+      const mounted = layout !== 'source'
+      const { onImageReadyChange, previewImageReady } = usePreviewImageReady(
+        JSON.stringify(['plantuml', source, false, mounted]),
+        true
+      )
+      return (
+        <div data-ready={String(previewImageReady)}>
+          {mounted && <PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>}
+        </div>
+      )
+    }
+    const { container, rerender } = render(<PreviewHost layout="special" />)
+    await advance()
+    await reply({ svgs: [svg('<text>Preserved</text>')] })
+    const attached = getHost(container).shadowRoot?.querySelector('svg')
+    const worker = FakeWorker.current
+    expect(attached).toBeTruthy()
+    rerender(<PreviewHost layout="split" />)
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBe(attached)
+    expect(container.firstElementChild).toHaveAttribute('data-ready', 'true')
+    await advance()
+    expect(FakeWorker.current).toBe(worker)
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBe(attached)
+    rerender(<PreviewHost layout="source" />)
+    rerender(<PreviewHost layout="special" />)
+    expect(container.firstElementChild).toHaveAttribute('data-ready', 'false')
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
   })
 
   it('preserves the rendered diagram background when mounting the preview', async () => {
@@ -140,6 +200,40 @@ describe('PlantUmlPreview', () => {
       obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
     )
     expect(host.shadowRoot?.querySelector('svg')).toBeFalsy()
+  })
+
+  it('renders again after Activity hides a pending job and ignores its late result', async () => {
+    const { container, rerender } = render(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    const obsoleteReply = FakeWorker.current?.onmessage
+
+    rerender(
+      <Activity mode="hidden">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+    expect(Boolean(getHost(container).shadowRoot?.querySelector('svg'))).toBe(false)
+
+    rerender(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    await reply({ svgs: [svg('<text>Current diagram</text>')] })
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('Current diagram')
+    expect(getHost(container).shadowRoot?.textContent).not.toContain('Obsolete')
   })
 
   it('releases a timed-out worker so the next diagram can render', async () => {

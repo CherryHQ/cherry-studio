@@ -10,9 +10,14 @@ import { createPlan } from '../validation/plan.mjs'
 
 const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
 const repairWorkflow = parse(readFileSync('.github/workflows/nightly-ci-repair.yml', 'utf8'))
-const verify = (gate: string, jobs: unknown, steps?: unknown) =>
+const verify = (gate: string, jobs: unknown, steps?: unknown, event = 'push') =>
   spawnSync(process.execPath, ['scripts/validation/verify.mjs', gate], {
-    env: { ...process.env, VALIDATION_JOBS: JSON.stringify(jobs), VALIDATION_STEPS: JSON.stringify(steps) }
+    env: {
+      ...process.env,
+      GITHUB_EVENT_NAME: event,
+      VALIDATION_JOBS: JSON.stringify(jobs),
+      VALIDATION_STEPS: JSON.stringify(steps)
+    }
   }).status
 const directories: string[] = []
 afterEach(() => {
@@ -91,14 +96,16 @@ describe('Nightly CI repair', () => {
   })
 })
 
-describe('nine-runner full validation', () => {
-  it('uses seven Linux runners and one runner per native platform', () => {
-    const jobs = Object.values<{
+describe('full CI validation', () => {
+  it('uses eight Linux runners and two dedicated Windows sandbox runners', () => {
+    const jobs = Object.entries<{
       'runs-on': string
       steps: { uses?: string }[]
       strategy?: { matrix: { os?: string[]; shard?: number[] } }
     }>(workflow.jobs)
     const runners = jobs
+      .filter(([id]) => id !== 'affected-test-shard')
+      .map(([, job]) => job)
       .filter((job) => job.steps.some((step) => step.uses === './.github/actions/setup-validation'))
       .flatMap((job) => {
         const matrix = job.strategy?.matrix
@@ -106,7 +113,6 @@ describe('nine-runner full validation', () => {
       })
 
     expect(runners.sort()).toEqual([
-      'macos-latest',
       'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
@@ -114,7 +120,9 @@ describe('nine-runner full validation', () => {
       'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
-      'windows-2022'
+      'ubuntu-latest',
+      'windows-11-arm',
+      'windows-2025'
     ])
   })
 
@@ -218,10 +226,152 @@ describe('CI preparation and preflight', () => {
     expect(ci.stdout).not.toContain('["format:check"]')
     expect(ci.stdout).toContain('["docs:check"]')
   })
+
+  it('downloads and verifies the actionlint release binary without pulling from Docker Hub', () => {
+    for (const job of Object.values<{ steps?: { uses?: string }[] }>(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        expect(step.uses?.startsWith('docker://')).not.toBe(true)
+      }
+    }
+
+    const lint = workflow.jobs.changes.steps.find(
+      (step: { name?: string }) => step.name === 'Lint GitHub Actions workflows'
+    )
+    expect(lint).toMatchObject({
+      if: "steps.plan.outputs.repository == 'true'",
+      shell: 'bash',
+      env: { SHELLCHECK_OPTS: '--severity=error' }
+    })
+    expect(lint.uses).toBeUndefined()
+
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-actionlint-'))
+    directories.push(cwd)
+    const curlLog = join(cwd, 'curl.log')
+    const checksumLog = join(cwd, 'checksum.log')
+    const actionlintLog = join(cwd, 'actionlint.log')
+
+    writeFileSync(join(cwd, 'uname'), '#!/bin/sh\nif [ "$1" = "-m" ]; then printf "%s\\n" "$STUB_ARCH"; fi\n', {
+      mode: 0o755
+    })
+    writeFileSync(
+      join(cwd, 'curl'),
+      [
+        '#!/bin/sh',
+        'while [ "$#" -gt 0 ]; do',
+        '  case "$1" in',
+        '    -o) out="$2"; shift 2 ;;',
+        '    https://*) printf "%s\\n" "$1" > "$CURL_LOG"; shift ;;',
+        '    *) shift ;;',
+        '  esac',
+        'done',
+        'printf "stub-archive" > "$out"'
+      ].join('\n') + '\n',
+      { mode: 0o755 }
+    )
+    writeFileSync(join(cwd, 'sha256sum'), '#!/bin/sh\ncat > "$CHECKSUM_LOG"\nexit "${STUB_SHA256_EXIT:-0}"\n', {
+      mode: 0o755
+    })
+    writeFileSync(
+      join(cwd, 'tar'),
+      [
+        '#!/bin/sh',
+        'dir=""',
+        'while [ "$#" -gt 0 ]; do',
+        '  if [ "$1" = "-C" ]; then dir="$2"; shift 2; continue; fi',
+        '  shift',
+        'done',
+        'cat <<\'EOF\' > "$dir/actionlint"',
+        '#!/bin/sh',
+        'printf "%s\\n" "$@" > "$ACTIONLINT_LOG"',
+        'EOF',
+        'chmod +x "$dir/actionlint"'
+      ].join('\n') + '\n',
+      { mode: 0o755 }
+    )
+
+    const runLint = (arch: string, sha256Exit = 0) =>
+      spawnSync('bash', ['-e', '-o', 'pipefail', '-c', lint.run], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${cwd}:${process.env.PATH}`,
+          STUB_ARCH: arch,
+          STUB_SHA256_EXIT: String(sha256Exit),
+          CURL_LOG: curlLog,
+          CHECKSUM_LOG: checksumLog,
+          ACTIONLINT_LOG: actionlintLog
+        }
+      })
+
+    for (const [machine, arch, digest] of [
+      ['x86_64', 'amd64', '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'],
+      ['aarch64', 'arm64', '325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6']
+    ] as const) {
+      const result = runLint(machine)
+      expect(result.status).toBe(0)
+      expect(readFileSync(curlLog, 'utf8').trim()).toBe(
+        `https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${arch}.tar.gz`
+      )
+      expect(readFileSync(checksumLog, 'utf8').trim()).toMatch(
+        new RegExp(`^${digest}  .+/actionlint_1\\.7\\.12_linux_${arch}\\.tar\\.gz$`)
+      )
+      expect(readFileSync(actionlintLog, 'utf8').trim().split('\n')).toEqual(['-color'])
+    }
+
+    expect(runLint('x86_64', 1).status).not.toBe(0)
+    expect(runLint('s390x').status).not.toBe(0)
+  })
 })
 
 describe('CI validation planning', () => {
-  it('runs full validation for release pushes, nightly and manual runs while scoping PR and main checks', () => {
+  it('requires Linux namespace preflight and native sandbox acceptance', () => {
+    const job = workflow.jobs['platform-test']
+    expect(job.strategy.matrix.os).toContain('ubuntu-latest')
+    const steps = job.steps.filter(
+      (step: { if?: string }) =>
+        !step.if || new Function('matrix', 'runner', `return (${step.if})`)({ os: 'ubuntu-latest' }, { os: 'Linux' })
+    )
+    const commands = steps.map((step: { run?: string }) => step.run ?? '').join('\n')
+    expect(commands).toContain('bwrap --unshare-user --unshare-pid --unshare-net')
+    expect(commands).toContain('tests/acceptance/linux.test.ts')
+    expect(commands).toContain('tests/acceptance/cli.test.ts')
+    expect(
+      steps.find((step: { name?: string }) => step.name === 'Linux sandbox contracts and RPC').env.SANDBOX_LINUX_TESTS
+    ).toBe('1')
+    expect(workflow.jobs['general-test'].needs).toContain('platform-test')
+  })
+
+  it('keeps Windows native acceptance required on Windows 11 and off the Server contract runner', () => {
+    const job = workflow.jobs['platform-test']
+    expect(job.strategy.matrix.os).toEqual(['ubuntu-latest', 'windows-2025', 'windows-11-arm'])
+    expect(job.steps.some((step: { run?: string }) => step.run?.includes('pnpm check --group platform'))).toBe(false)
+    expect(workflow.jobs['general-test'].needs).toContain('platform-test')
+    const commands = (os: string) =>
+      job.steps
+        .filter(
+          (step: { if?: string }) =>
+            !step.if || new Function('matrix', 'runner', `return (${step.if})`)({ os }, { os: 'Windows' })
+        )
+        .map((step: { run?: string }) => step.run ?? '')
+        .join('\n')
+    const server = commands('windows-2025')
+    expect(server).toContain('pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/contracts/')
+    expect(server).not.toMatch(/setup:windows|host-prep|tests\/acceptance|tests\/windows\.test/)
+    const native = commands('windows-11-arm')
+    for (const file of [
+      'tests/cli.test.ts',
+      'tests/rpc.test.ts',
+      'tests/windows.test.ts',
+      'tests/acceptance/cli.test.ts',
+      'tests/acceptance/windowsHost.test.ts'
+    ])
+      expect(native).toContain(file)
+    expect(native).not.toMatch(/setup:windows|host-prep/)
+    expect(job['continue-on-error']).toBeUndefined()
+    expect(job.steps.some((step: Record<string, unknown>) => step['continue-on-error'])).toBe(false)
+  })
+
+  it('runs every Linux test project and sandbox acceptance for release, nightly and manual CI', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-plan-'))
     directories.push(cwd)
     const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -295,10 +445,12 @@ describe('CI validation planning', () => {
       ['render-test', 'renderer']
     ]) {
       const job = workflow.jobs[name]
-      const jobs = Object.fromEntries(job.needs.map((dependency: string) => [dependency, { result: 'success' }]))
+      const dependencies = job.needs.filter((id: string) => id !== 'affected-test-shard')
+      const jobs = Object.fromEntries(dependencies.map((dependency: string) => [dependency, { result: 'success' }]))
+      if (gate === 'general') jobs['affected-test-shard'] = { result: 'skipped' }
       jobs.changes = { result: 'success', outputs: { plan: JSON.stringify(createPlan(['package.json'])) } }
       expect(verify(gate, jobs)).toBe(0)
-      for (const dependency of job.needs) {
+      for (const dependency of dependencies) {
         for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
           jobs[dependency].result = result
           expect(verify(gate, jobs)).not.toBe(0)
@@ -320,6 +472,7 @@ describe('CI validation planning', () => {
       outputs: { plan: JSON.stringify(createPlan(['packages/web-search/src/providers/tavily.ts'])) }
     }
     jobs['platform-test'].result = 'skipped'
+    jobs['affected-test-shard'].result = 'skipped'
     expect(verify('general', jobs)).toBe(0)
     for (const dependency of ['main-test-shard', 'package-test']) {
       jobs[dependency].result = 'skipped'
@@ -363,6 +516,76 @@ describe('CI validation planning', () => {
     steps['repository-result'].outcome = 'skipped'
     steps['type-checks'].outcome = 'success'
     expect(verify('basic', jobs, steps)).toBe(0)
+  })
+})
+
+describe('affected PR test shards', () => {
+  it('starts the matrix only for pull requests that select lint', () => {
+    const job = workflow.jobs['affected-test-shard']
+    const selected = new Function('github', 'needs', `return (${job.if})`)
+    const runsOn = (event_name: string, lint: boolean) =>
+      selected({ event_name }, { changes: { outputs: { lint: String(lint) } } })
+    expect(runsOn('pull_request', true)).toBe(true)
+    expect(runsOn('pull_request', false)).toBe(false)
+    for (const event of ['push', 'schedule', 'workflow_dispatch']) expect(runsOn(event, true)).toBe(false)
+  })
+
+  it('chooses the matrix from inserted and deleted lines relative to the checked-out commit’s first parent', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-shards-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+    const commit = () => {
+      git('add', '.')
+      git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+    }
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    const source = join(cwd, 'source.ts')
+    const output = join(cwd, '.git', 'output')
+    writeFileSync(source, '// old line\n')
+    commit()
+    const base = git('rev-parse', 'HEAD').trim()
+    const script = workflow.jobs.changes.steps.find((step: { id?: string }) => step.id === 'affected-test-shards').run
+
+    for (const [lines, shards] of [
+      [499, '[1]'],
+      [500, '[1,2]'],
+      [1999, '[1,2]'],
+      [2000, '[1,2,3]']
+    ] as const) {
+      git('checkout', '--detach', '--quiet', base)
+      writeFileSync(source, '// new line\n'.repeat(lines - 1))
+      commit()
+      writeFileSync(output, '')
+      execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+        cwd,
+        env: { ...process.env, GITHUB_OUTPUT: output }
+      })
+      expect(readFileSync(output, 'utf8').trim()).toBe(`shards=${shards}`)
+    }
+  })
+
+  it('requires affected tests for PRs with lint selected even when the full test plan is empty', () => {
+    const jobs = {
+      changes: {
+        result: 'success',
+        outputs: { plan: JSON.stringify({ tasks: ['lint'], projects: [], platform: false }) }
+      },
+      'affected-test-shard': { result: 'success' as string | undefined },
+      'main-test-shard': { result: 'skipped' },
+      'package-test': { result: 'skipped' },
+      'platform-test': { result: 'skipped' }
+    }
+    expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
+    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+      jobs['affected-test-shard'].result = result
+      expect(verify('general', jobs, undefined, 'pull_request')).not.toBe(0)
+    }
+    jobs['affected-test-shard'].result = 'skipped'
+    expect(verify('general', jobs)).toBe(0)
+    jobs.changes.outputs.plan = JSON.stringify(createPlan(['README.md']))
+    expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
   })
 })
 

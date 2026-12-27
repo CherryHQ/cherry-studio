@@ -15,9 +15,9 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
+import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
 import { readSessionHistory } from '../sessionHistory'
@@ -259,8 +259,8 @@ it('reuses persisted text excerpts without cutting their line boundaries a secon
 })
 
 it('keeps history available after warming a fresh native identity and stops rebuilding after native input', async () => {
-  const context = preparePiBranch('session', head)
-  contexts.bindContext(context.id, context.nativeThreadId!)
+  const context = prepareDurableBranch('session', head)
+  contexts.bindContext(context.id, 'durable-thread-1')
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const history = await readSessionHistory('session', current.id, context.id)
   expect(history?.length).toBeGreaterThan(0)
@@ -289,11 +289,6 @@ it('retains history across a local command whose reply owns the fresh context an
     message: { id: local.id, role: local.role, status: local.status, data: local.data }
   })
   expect(messages.getSessionMessage('session', local.id).data).not.toHaveProperty('locallyHandled')
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'local-native-root' })
-    .where(eq(agentSessionMessageTable.id, notice.id))
-    .run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const content = buildAgentUserContent(current, await readSessionHistory('session', current.id, context.id))
   expect(content).toContain('Mango recorded')
@@ -335,29 +330,24 @@ it('retains attachment metadata through the existing runtime input conversion wi
 })
 
 it('preserves native recovery when existing product history has a resume token', async () => {
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'missing-native-store' })
-    .where(eq(agentSessionMessageTable.id, head))
-    .run()
+  const ctx = prepareDurableBranch('session', head, 'missing-native-store')
+  dbh.db.update(agentSessionMessageTable).set({ contextId: ctx.id }).where(eq(agentSessionMessageTable.id, head)).run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   expect(await readSessionHistory('session', current.id)).toBeUndefined()
 })
 
-it.each(['pi', 'pi-durable', 'claude-code'] as const)(
+it.each(['pi-durable', 'claude-code'] as const)(
   'isolates unbound %s branches without changing their source messages or creating history checkpoints',
   (runtime) => {
     const prepare = (id: string) =>
-      runtime === 'pi'
-        ? preparePiBranch('session', id)
-        : runtime === 'pi-durable'
-          ? prepareDurableBranch('session', id)
-          : prepareClaudeBranch('session', '/test/claude', undefined, id)
+      runtime === 'pi-durable'
+        ? prepareDurableBranch('session', id)
+        : prepareClaudeBranch('session', '/test/claude', undefined, id)
     const selected = prepare(head)
     const other = prepare(sibling)
     expect(selected.id).not.toBe(other.id)
-    expect(selected.anchorMessageId).toBe(head)
-    expect(other.anchorMessageId).toBe(sibling)
+    expect(selected.handoffCutoffMessageId).toBe(head)
+    expect(other.handoffCutoffMessageId).toBe(sibling)
     expect(prepare(head).id).toBe(selected.id)
     expect(prepare(sibling).id).toBe(other.id)
     const historical = dbh.db
@@ -368,3 +358,180 @@ it.each(['pi', 'pi-durable', 'claude-code'] as const)(
     expect(historical.map((row) => row.data.runtimeAnchor)).toEqual([undefined, undefined])
   }
 )
+
+it('reads delta updates after afterMessageId, bypassing native-input early returns and stripping data-handoff', async () => {
+  const hClaude = contexts.activateContext(
+    prepareClaudeBranch('session', '/test/cc', 'cc-delta-1', head).id,
+    'cc-delta-1'
+  ).activated
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ contextId: hClaude.id })
+    .where(eq(agentSessionMessageTable.id, head))
+    .run()
+
+  // Another agent handles turns after `head`, including a data-handoff part, locallyHandled turn, and pending reply.
+  save('user', [
+    { type: 'text', text: 'Delta question 1' },
+    createContextHandoffPart({
+      mode: 'full',
+      fromAgent: { name: 'Claude' },
+      toAgent: { id: 'ag-dur', name: 'Durable' }
+    })
+  ])
+  const aDelta1 = save('assistant', [{ type: 'text', text: 'Delta answer 1' }])
+  const uLocal = save('user', [{ type: 'text', text: '/goal' }])
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ data: { locallyHandled: true } })
+    .where(eq(agentSessionMessageTable.id, uLocal.id))
+    .run()
+  save('assistant', [{ type: 'text', text: 'Local goal notice' }])
+  const uPending = messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'pending', data: { parts: [{ type: 'text', text: 'Unsettled prompt' }] } }
+  })
+  expect(uLocal).toBeDefined()
+  expect(uPending).toBeDefined()
+
+  const nextUser = save('user', [{ type: 'text', text: 'Back to Claude' }])
+  const delta = await readSessionHistory('session', nextUser.id, hClaude.id, false, { afterMessageId: head })
+  expect(delta).toHaveLength(1)
+  const text = delta![0].type === 'text' ? delta![0].text : ''
+  expect(text).toContain('Conversation updates handled by another agent since your last turn')
+  expect(text).toContain('End of conversation updates. Continue with the new user message below.')
+  expect(text).toContain('Delta question 1')
+  expect(text).toContain('Delta answer 1')
+  expect(text).not.toContain('Remember mango')
+  expect(text).not.toContain('Mango recorded')
+  expect(text).not.toContain('data-handoff')
+  expect(text).not.toContain('/goal')
+  expect(text).not.toContain('Local goal notice')
+  expect(text).not.toContain('Unsettled prompt')
+  expect(text).not.toContain('Back to Claude')
+  expect(aDelta1).toBeDefined()
+
+  // Missing afterMessageId or afterMessageId before data-clear returns undefined.
+  expect(
+    await readSessionHistory('session', nextUser.id, hClaude.id, false, { afterMessageId: randomUUID() })
+  ).toBeUndefined()
+  const clearMsg = messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  const afterClearUser = save('user', [{ type: 'text', text: 'Fresh after clear' }])
+  expect(clearMsg).toBeDefined()
+  expect(
+    await readSessionHistory('session', afterClearUser.id, hClaude.id, false, { afterMessageId: head })
+  ).toBeUndefined()
+})
+
+it('strips data-handoff in full mode and trims oversized history within maxTokens while keeping first user and newest turns', async () => {
+  const firstUser = save('user', [
+    { type: 'text', text: 'FIRST_USER_ANCHOR' },
+    createContextHandoffPart({
+      mode: 'full',
+      fromAgent: { name: 'Old' },
+      toAgent: { id: 'ag-2', name: 'New' }
+    })
+  ])
+  expect(firstUser).toBeDefined()
+  for (let i = 0; i < 6; i += 1) {
+    save('user', [{ type: 'text', text: `TURN_${i}_USER_${'u'.repeat(180)}` }])
+    save('assistant', [{ type: 'text', text: `TURN_${i}_ASSISTANT_${'a'.repeat(180)}` }])
+  }
+  const current = save('user', [{ type: 'text', text: 'CURRENT_UNTRUNCATED_PROMPT' }])
+
+  // Full mode budget trim: keeps Remember mango (first user turn in session) + newest turns + omission marker.
+  const fullHistory = await readSessionHistory('session', current.id, undefined, false, { maxTokens: 300 })
+  const fullText = fullHistory?.[0].type === 'text' ? fullHistory[0].text : ''
+  expect(fullText.length).toBeLessThanOrEqual(300 * 4)
+  expect(fullText).toContain('Remember mango')
+  expect(fullText).toContain('[Earlier turns omitted due to handoff context budget]')
+  expect(fullText).toContain('TURN_5_ASSISTANT_')
+  expect(fullText).not.toContain('TURN_0_USER_')
+  expect(fullText).not.toContain('data-handoff')
+
+  const content = buildAgentUserContent(current, fullHistory)
+  expect(content).toContain('CURRENT_UNTRUNCATED_PROMPT')
+
+  // Delta mode budget trim: keeps newest turns + omission marker without duplicating earlier anchor.
+  const deltaHistory = await readSessionHistory('session', current.id, undefined, false, {
+    afterMessageId: head,
+    maxTokens: 250
+  })
+  const deltaText = deltaHistory?.[0].type === 'text' ? deltaHistory[0].text : ''
+  expect(deltaText.length).toBeLessThanOrEqual(250 * 4)
+  expect(deltaText).toContain('[Earlier turns omitted due to handoff context budget]')
+  expect(deltaText).toContain('TURN_5_ASSISTANT_')
+  expect(deltaText).not.toContain('FIRST_USER_ANCHOR')
+})
+
+it('does not replay product history into a fresh Pi Durable branch whose only input is locally handled (#30257)', async () => {
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'fresh-goal-session', agentId: 'agent', workspaceId: 'work', name: 'Fresh Goal', orderKey: 'a1' })
+    .run()
+
+  // Brand-new session with no prior history carries no reference-history flag or pending handoff.
+  const ctx = prepareDurableBranch('fresh-goal-session')
+  expect(ctx.handoffStatus).toBe('none')
+  expect(ctx.handoffCutoffMessageId).toBeNull()
+  expect(ctx.projectionState).toBeNull()
+
+  const sessionId = 'fresh-goal-session'
+  // Visible unbound product rows (no context binding, so hasContextModelInput stays false) reproduce
+  // the stale full-history replay that previously followed auto-compaction.
+  messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Earlier imported question' }] } }
+  })
+  messages.saveMessage({
+    sessionId,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Earlier imported answer' }] }
+    }
+  })
+
+  // Goal Mode starts with a locally-handled /goal command bound to this fresh context, then native
+  // assistant rounds owned by ctx.id; no ordinary user row binds to ctx, so hasContextModelInput is false.
+  const goalCmd = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '/goal Ship the fix' }] } }
+  })
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ inputContextId: ctx.id, data: { locallyHandled: true } })
+    .where(eq(agentSessionMessageTable.id, goalCmd.id))
+    .run()
+  // The goal resume notice is a visible user row that is not locally handled; autonomous assistant
+  // rows after it survive the local-command filter and carry the native context id.
+  messages.saveMessage({
+    sessionId,
+    message: {
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Goal resumed.' }] }
+    }
+  })
+  const goalReply = messages.saveMessage({
+    sessionId,
+    nativeContextId: ctx.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Completed goal round 1.' }] }
+    }
+  })
+  expect(messages.hasContextModelInput(sessionId, ctx.id)).toBe(false)
+
+  // A following slash command or ordinary user prompt must not serialize visible product history into N.
+  expect(await readSessionHistory(sessionId, goalReply.id, ctx.id, true)).toBeUndefined()
+  const followup = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hi' }] } }
+  })
+  expect(await readSessionHistory(sessionId, followup.id, ctx.id)).toBeUndefined()
+})

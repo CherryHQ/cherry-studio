@@ -3,7 +3,7 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
-import { applyTableRules } from '@main/utils/htmlToMarkdown'
+import { applyPageRules } from '@main/utils/htmlToMarkdown'
 import { fetchRemoteText } from '@main/utils/remoteFetch'
 
 const requestPayloadSchema = (urlDescription: string) =>
@@ -51,7 +51,7 @@ async function htmlToText(html: string): Promise<string> {
 
 async function htmlToMarkdown(html: string): Promise<string> {
   const { default: TurndownService } = await import('turndown')
-  const turndownService = applyTableRules(new TurndownService())
+  const turndownService = applyPageRules(new TurndownService())
   return turndownService.turndown(html)
 }
 
@@ -63,33 +63,41 @@ export function createFetchServer(): McpServer {
 
   const register = (
     name: string,
+    title: string,
     description: string,
     urlDescription: string,
     transform: (text: string) => string | Promise<string>
   ) =>
-    server.registerTool(name, { description, inputSchema: requestPayloadSchema(urlDescription) }, async (args) => ({
-      content: [{ type: 'text', text: await transform(await fetchText(args)) }]
-    }))
+    server.registerTool(
+      name,
+      { title, description, inputSchema: requestPayloadSchema(urlDescription) },
+      async (args) => ({
+        content: [{ type: 'text', text: await transform(await fetchText(args)) }]
+      })
+    )
 
   register(
     'fetch_html',
+    'Fetch HTML',
     'Fetch a website and return the content as HTML',
     'URL of the website to fetch',
     (html) => html
   )
   register(
     'fetch_markdown',
+    'Fetch Markdown',
     'Fetch a website and return the content as Markdown',
     'URL of the website to fetch',
     htmlToMarkdown
   )
   register(
     'fetch_txt',
+    'Fetch plain text',
     'Fetch a website, return the content as plain text (no HTML)',
     'URL of the website to fetch',
     htmlToText
   )
-  register('fetch_json', 'Fetch a JSON file from a URL', 'URL of the JSON to fetch', (text) =>
+  register('fetch_json', 'Fetch JSON', 'Fetch a JSON file from a URL', 'URL of the JSON to fetch', (text) =>
     JSON.stringify(JSON.parse(text))
   )
 

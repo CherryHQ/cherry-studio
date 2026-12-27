@@ -12,7 +12,8 @@ import type { AgentSessionBackgroundTasks, AgentSessionTaskEvents } from '../../
 import type { AgentSessionCompactionState } from '../../ai/agentSessionCompaction'
 import type { AgentSessionContextUsage } from '../../ai/agentSessionContextUsage'
 import type { AgentSessionCostSnapshot } from '../../ai/agentSessionCost'
-import type { AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
+import type { AgentSessionReadinessSnapshot } from '../../ai/agentSessionReadiness'
+import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
 import type { UniqueModelId } from '../types/model'
@@ -46,6 +47,8 @@ export type McpRuntimeStatus = {
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
   authorizing?: boolean
+  /** Set when `error` requires explicit user OAuth sign-in. */
+  authRequired?: boolean
 }
 
 /**
@@ -182,6 +185,7 @@ export interface CacheChatComposerDraft extends CacheComposerDraftBase {
 }
 
 export interface CacheAgentComposerDraft extends CacheComposerDraftBase {
+  commandIntent?: AgentCommandIntent
   workspaceKey: string
   agentId: string
   shouldValidateSkills?: boolean
@@ -223,6 +227,7 @@ export type CacheAgentSessionCompactionState = AgentSessionCompactionState | nul
 export type CacheAgentSessionApiRetryState = AgentSessionApiRetryState | null
 export type CacheAgentSessionSlashCommands = AgentSessionSlashCommand[] | null
 export type CacheAgentSessionBackgroundTasks = AgentSessionBackgroundTasks
+export type CacheAgentSessionReadiness = AgentSessionReadinessSnapshot
 export type CacheAgentSessionTaskEvents = AgentSessionTaskEvents
 export type CacheAgentSessionTurnOrigin = AutonomousTurnOrigin | null
 
@@ -271,3 +276,19 @@ export interface LocalAgentModelCacheEntry {
 }
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */
 export type CacheDoctorAgentState = DoctorAgentState
+
+/** Restorable layout and active keys per Agent session workbench. */
+export interface AgentWorkbenchSessionTabGroups {
+  rightKeys?: string[]
+  bottomKeys?: string[]
+  rightActiveKey?: string | null
+  bottomActiveKey?: string | null
+  rightOpen?: boolean
+  bottomOpen?: boolean
+}
+
+/** Session-scoped workbench maximized state cached in renderer memory (discarded on restart). */
+export interface AgentWorkbenchSessionMaximizedState {
+  maximizedGroup: 'right' | 'bottom' | null
+  conversationSelected: boolean
+}
