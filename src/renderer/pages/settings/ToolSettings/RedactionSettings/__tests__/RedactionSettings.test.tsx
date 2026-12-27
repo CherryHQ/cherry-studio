@@ -1,14 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
-import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
+import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
 import { RedactionSettings as RedactionSettingsPage } from '../RedactionSettings'
 
@@ -124,15 +124,17 @@ describe('RedactionSettings', () => {
     ).toBeChecked()
   })
 
-  it('handles local NER model download, progress cancel, ready toggle, and remove lifecycle', async () => {
+  it('handles local NER download, cancellation and activation, preserving concurrent edits on removal', async () => {
     const user = userEvent.setup()
     const download = vi.fn(async () => true)
     const cancel = vi.fn(async () => {})
-    const remove = vi.fn(async () => ({ removed: true }))
+    const removal = Promise.withResolvers<{ removed: boolean }>()
+    const remove = () => removal.promise
 
     MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
       ...DEFAULT_REDACTION_SETTINGS,
       enabled: true,
+      retentionDays: 30,
       layers: { ...DEFAULT_REDACTION_SETTINGS.layers, localModel: false }
     })
     mockUseLocalModel.mockReturnValue({ status: 'not_downloaded', percent: 0, download, cancel, remove })
@@ -165,14 +167,31 @@ describe('RedactionSettings', () => {
       layers: { ...DEFAULT_REDACTION_SETTINGS.layers, localModel: true }
     })
 
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.layers.local_model.remove_model'] }))
-    await waitFor(() => {
-      expect(remove).toHaveBeenCalledTimes(1)
-      expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
-        action: 'setLayer',
-        layer: 'localModel',
-        enabled: false
-      })
+    rerender(page())
+    const removeButton = screen.getByRole('button', { name: en['settings.redaction.layers.local_model.remove_model'] })
+    await user.click(removeButton)
+    expect(removeButton).toBeDisabled()
+
+    // Main disables the layer using the latest settings, including another window's retention change.
+    const current = MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings') as RedactionSettings
+    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
+      ...current,
+      retentionDays: 7,
+      layers: { ...current.layers, localModel: false }
+    })
+    await act(async () => removal.resolve({ removed: true }))
+
+    await waitFor(() =>
+      expect(mockToastSuccess).toHaveBeenCalledWith(en['settings.redaction.layers.local_model.model_removed'])
+    )
+    expect(mockIpcRequest).not.toHaveBeenCalledWith('redaction.update_settings', {
+      action: 'setLayer',
+      layer: 'localModel',
+      enabled: false
+    })
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.redaction.settings')).toMatchObject({
+      retentionDays: 7,
+      layers: { localModel: false }
     })
   })
 
