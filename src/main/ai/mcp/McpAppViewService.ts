@@ -1,6 +1,6 @@
 import type { Transport } from '@modelcontextprotocol/client'
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core'
-import { AppBridge } from '@modelcontextprotocol/ext-apps/app-bridge'
+import { AppBridge, type McpUiHostContext } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { app, nativeTheme, session, webContents, type WebContents, type WebPreferences } from 'electron'
 
 import { application } from '@application'
@@ -22,6 +22,15 @@ const shell = `<!doctype html><meta charset="utf-8">
 <style>:root{color-scheme:light dark}html,body,iframe{width:100%;height:100%;margin:0;border:0;display:block;overflow:hidden}iframe{background:Canvas}</style>
 <iframe title="MCP App" sandbox="allow-scripts allow-forms" src="${MCP_APP_VIEW_URL}"></iframe>`
 
+function hostContext(): McpUiHostContext {
+  return {
+    displayMode: 'inline',
+    availableDisplayModes: ['inline'],
+    locale: getAppLanguage(),
+    theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+  }
+}
+
 type View = {
   windowId: WindowId
   owner: WebContents
@@ -31,6 +40,7 @@ type View = {
   guest?: WebContents
   transport?: Transport
   bridge?: AppBridge
+  initialized?: boolean
   removeOwnerListeners: () => void
   removeNetworkPolicy: () => void
   payload: Awaited<ReturnType<typeof loadMcpApp>>
@@ -44,6 +54,13 @@ export class McpAppViewService extends BaseService {
 
   protected onInit() {
     this.registerAttachmentGate()
+    const onThemeUpdated = () => {
+      for (const view of this.views.values()) {
+        if (view.initialized) view.bridge?.setHostContext(hostContext())
+      }
+    }
+    nativeTheme.on('updated', onThemeUpdated)
+    this.registerDisposable(() => nativeTheme.removeListener('updated', onThemeUpdated))
     this.registerDisposable(
       assistantDataService.onChanged((ids) => {
         for (const [id, view] of this.views) {
@@ -239,19 +256,7 @@ export class McpAppViewService extends BaseService {
       if (isMainFrame && errorCode !== -3) void this.dispose(id, 'error')
     })
 
-    const bridge = new AppBridge(
-      null,
-      { name: 'Cherry Studio', version: '1' },
-      {},
-      {
-        hostContext: {
-          displayMode: 'inline',
-          availableDisplayModes: ['inline'],
-          locale: getAppLanguage(),
-          theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
-        }
-      }
-    )
+    const bridge = new AppBridge(null, { name: 'Cherry Studio', version: '1' }, {}, { hostContext: hostContext() })
     const transport: Transport = {
       async start() {},
       async send(message) {
@@ -270,6 +275,9 @@ export class McpAppViewService extends BaseService {
     bridge.oninitialized = () => {
       void (async () => {
         if (!this.canUseView(id, view)) return
+        view.initialized = true
+        // The theme may have changed since the app read it in ui/initialize.
+        bridge.setHostContext(hostContext())
         await bridge.sendToolInput({ arguments: view.payload.args })
         if (!this.canUseView(id, view)) return
         await bridge.sendToolResult(view.payload.result)

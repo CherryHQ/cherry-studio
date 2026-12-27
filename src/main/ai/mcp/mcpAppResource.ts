@@ -1,6 +1,7 @@
 import { isIP } from 'node:net'
 
 import { McpUiResourceMetaSchema, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
+import { Parser } from 'htmlparser2'
 
 import type { McpResource } from '@shared/types/mcp'
 
@@ -37,6 +38,29 @@ function exactHttpsOrigins(domains: string[] = []): string[] {
   })
 }
 
+/** Chromium paints an opaque white canvas behind a framed page that declares no color scheme in a dark host. */
+function withDefaultColorScheme(html: string): string {
+  let insertAt = 0
+  let inPreamble = true
+  let declared = false
+  const parser = new Parser({
+    onprocessinginstruction() {
+      if (inPreamble) insertAt = parser.endIndex + 1
+    },
+    ontext(text) {
+      if (text.trim()) inPreamble = false
+    },
+    onopentag(name, attributes) {
+      if (inPreamble && (name === 'html' || name === 'head')) insertAt = parser.endIndex + 1
+      else inPreamble = false
+      if (name === 'meta' && attributes.name?.toLowerCase() === 'color-scheme') declared = true
+    }
+  })
+  parser.end(html)
+  if (declared) return html
+  return `${html.slice(0, insertAt)}<meta name="color-scheme" content="light dark">${html.slice(insertAt)}`
+}
+
 export function prepareMcpAppResource(contents: McpResource[], uri: string) {
   const matching = contents.filter((item) => item.uri === uri)
   const item = matching[0]
@@ -54,7 +78,7 @@ export function prepareMcpAppResource(contents: McpResource[], uri: string) {
   const connect = exactHttpsOrigins(meta.csp?.connectDomains)
   const assetSources = assets.join(' ')
   return {
-    html: item.text,
+    html: withDefaultColorScheme(item.text),
     origins: [...new Set([...assets, ...connect])],
     csp: [
       "default-src 'none'",
