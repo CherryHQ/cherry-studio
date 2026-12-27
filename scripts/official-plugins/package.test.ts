@@ -74,10 +74,6 @@ describe('package directory', () => {
 
   it.each([
     ['import fs from "node:fs"; export default fs', 'Unexpected external import'],
-    ['import { act } from "react"; export default act', 'Missing host export'],
-    ['import { captureOwnerStack } from "react"; export default captureOwnerStack', 'Missing host export'],
-    ['import { absent } from "react"; export default absent', 'Missing host export'],
-    ['import { absent } from "@cherrystudio/ui"; export default absent', 'Missing host export'],
     ['export default import("./lazy.mjs")', 'Unexpected dynamic import'],
     ['await (Promise.resolve()); export default {}', 'Unsupported top-level await'],
     ['const x = 1; export {x}', 'Missing default plugin export']
@@ -89,6 +85,19 @@ describe('package directory', () => {
 
     const path = independentArchive()
     expect(() => verifyPackage(path)).toThrow(reason)
+  })
+
+  it('rejects missing server SDK exports at both package boundaries', async () => {
+    const { build, out, root, independentArchive } = fixture()
+    writeFileSync(
+      join(root, 'server/index.mjs'),
+      'import { absent } from "@cherrystudio/plugin-sdk/server"; export default absent'
+    )
+    await expect(packageDirectory(build, out)).rejects.toThrow('Missing host export')
+    expect(existsSync(out)).toBe(false)
+
+    const path = independentArchive()
+    expect(() => verifyPackage(path)).toThrow('Missing host export')
   })
 
   const scope = '@scope ([data-cherry-plugin="cherry.github"])'

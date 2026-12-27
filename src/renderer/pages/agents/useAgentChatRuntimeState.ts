@@ -6,7 +6,8 @@ import type { ToastConfig } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
   isAskUserQuestionToolName,
-  parseAskUserQuestionToolInput
+  parseAskUserQuestionToolInput,
+  parseAskUserQuestionToolOutput
 } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import type {
   MessageListSelectAllPagination,
@@ -40,6 +41,7 @@ import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { ipcApi } from '@renderer/ipc'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -67,8 +69,9 @@ import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurn
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
-import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import { aiErrorCodes, agentSessionForkFailureReason, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
@@ -119,12 +122,13 @@ export type AgentSendOptions = AgentComposerSendOptions
 
 export interface AgentTurnInput {
   text: string
+  parts?: CherryMessagePart[]
   editTarget?: AgentSessionEditTarget
   options?: AgentSendOptions
 }
 
 export function getAgentTurnParts(input: AgentTurnInput): CherryMessagePart[] {
-  const parts = input.options?.body?.userMessageParts
+  const parts = input.parts ?? input.options?.body?.userMessageParts
   return parts ?? (input.text ? [{ type: 'text', text: input.text }] : [])
 }
 
@@ -203,7 +207,7 @@ function isAskUserQuestionApprovalResponse(input: MessageToolApprovalInput): inp
 }
 
 function getAskUserQuestionAnswers(value: unknown): Record<string, string> | undefined {
-  const answers = parseAskUserQuestionToolInput(value)?.answers
+  const answers = parseAskUserQuestionToolOutput(value)?.answers
   return answers && Object.keys(answers).length > 0 ? answers : undefined
 }
 
@@ -283,6 +287,7 @@ export interface AgentChatRuntimeState {
   startEditing: (messageId: string) => Promise<void>
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
+  retryMessage: (messageId: string, failedAssistantMessageId?: string) => Promise<boolean>
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted: boolean
   /** The latest reply failed at another provider in a way a subscription model can get past. */
@@ -434,10 +439,29 @@ export function useAgentChatRuntimeState({
       if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
       else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
     },
-    onError: (error, input) =>
-      input.editTarget
-        ? reportEditError(error, input.editTarget.messageId)
-        : errorToastsRef.current?.report(error, modelId),
+    onError: (error, input) => {
+      const reason = aiStreamAdmissionReason(error)
+      if (reason === 'AGENT_PROVIDER_DISABLED' || reason === 'AGENT_MODEL_DISABLED') {
+        const selected = modelId && parseUniqueModelId(modelId)
+        toast.warning({
+          title:
+            reason === 'AGENT_PROVIDER_DISABLED'
+              ? t('error.provider_disabled')
+              : t('settings.doctor.error_category.model'),
+          description: selected?.modelId,
+          action: {
+            label: t('toast.error.configure'),
+            onClick: () =>
+              openSettingsTab(
+                selected ? `/settings/provider?id=${encodeURIComponent(selected.providerId)}` : '/settings/provider'
+              )
+          }
+        })
+        return
+      }
+      if (input.editTarget) reportEditError(error, input.editTarget.messageId)
+      else void errorToastsRef.current?.report(error, modelId)
+    },
     openStream: async (request, input) => {
       if (!input.editTarget || request.trigger !== 'submit-message') return ipcApi.request('ai.stream.open', request)
       return ipcApi.request('ai.agent.session.edit_resend', {
@@ -643,17 +667,21 @@ export function useAgentChatRuntimeState({
     toolApprovalComposerOverrides.length > 0 ||
     isAgentSessionReadinessBlockingScope(readiness, 'runtime')
   const editBusyRef = useLatest(editBusy)
+  const editingRef = useLatest(editing)
+  const getMessageSiblingsRef = useLatest(getMessageSiblings)
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
   }, [])
   const startEditing = useCallback(
     async (messageId: string) => {
-      if (editBusyRef.current || editRequestRef.current) return
+      if (editBusyRef.current || editRequestRef.current || editingRef.current) return
       editRequestRef.current = true
       setEditPending(true)
       try {
         const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
-        if (currentSessionRef.current === sessionId) setEditDraft({ ...draft, sessionId })
+        if (currentSessionRef.current === sessionId && !editingRef.current) {
+          setEditDraft({ ...draft, parts: stripContextHandoffPart(draft.parts), sessionId })
+        }
       } catch (error) {
         if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
       } finally {
@@ -661,7 +689,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusyRef, reportEditError, sessionId]
+    [editBusyRef, editingRef, reportEditError, sessionId]
   )
   const resendEditedMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
     async (message, options) => {
@@ -704,6 +732,77 @@ export function useAgentChatRuntimeState({
       }
     },
     [editBusy, editing, reportEditError, send, sessionId, t]
+  )
+
+  const retryMessage = useCallback(
+    async (messageId: string, failedAssistantMessageId?: string) => {
+      if (editBusyRef.current || editRequestRef.current || editingRef.current) return false
+      editRequestRef.current = true
+      setEditPending(true)
+      const activation = editActivationRef.current
+      try {
+        const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
+        if (editActivationRef.current !== activation || currentSessionRef.current !== sessionId || editingRef.current)
+          return false
+        const historyMessages = latestUiMessagesRef.current
+        const index = historyMessages.findIndex((item) => item.id === draft.messageId)
+        const targetMessage = index >= 0 ? historyMessages[index] : undefined
+        const laterMessages = index >= 0 ? historyMessages.slice(index + 1) : []
+        const onlyLater = laterMessages.length === 1 ? laterMessages[0] : undefined
+        const replacementScope = draft.replacementScope
+        const dbAllowsSkipConfirm =
+          replacementScope?.kind === 'none' ||
+          (replacementScope?.kind === 'failed_reply' &&
+            (!failedAssistantMessageId || replacementScope.messageId === failedAssistantMessageId))
+        const isOnlyCurrentFailedReply =
+          dbAllowsSkipConfirm &&
+          index >= 0 &&
+          (laterMessages.length === 0 ||
+            (onlyLater !== undefined &&
+              onlyLater.role === 'assistant' &&
+              onlyLater.metadata?.status === 'error' &&
+              (!failedAssistantMessageId || onlyLater.id === failedAssistantMessageId) &&
+              (!targetMessage?.timeline?.replyId || onlyLater.id === targetMessage.timeline.replyId) &&
+              (!onlyLater.metadata?.parentId || onlyLater.metadata.parentId === draft.messageId) &&
+              !getMessageSiblingsRef.current?.(onlyLater.id)))
+        if (!isOnlyCurrentFailedReply) {
+          const confirmed = await popup.confirm({
+            title: t('agent.edit_resend.save'),
+            content: t('agent.edit_resend.warning'),
+            okText: t('agent.edit_resend.save'),
+            cancelText: t('common.cancel'),
+            okButtonProps: { danger: true }
+          })
+          if (
+            !confirmed ||
+            editActivationRef.current !== activation ||
+            currentSessionRef.current !== sessionId ||
+            editingRef.current
+          )
+            return false
+        }
+        const retryParts = stripContextHandoffPart(draft.parts)
+        if (index >= 0) {
+          setResendingHistory({
+            sessionId,
+            messages: [...historyMessages.slice(0, index), { ...historyMessages[index], parts: retryParts }]
+          })
+        }
+        return await send({
+          text: '',
+          parts: retryParts,
+          editTarget: { messageId: draft.messageId, version: draft.version }
+        })
+      } catch (error) {
+        if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
+        return false
+      } finally {
+        setResendingHistory(undefined)
+        editRequestRef.current = false
+        setEditPending(false)
+      }
+    },
+    [editBusyRef, editingRef, getMessageSiblingsRef, reportEditError, send, sessionId, t]
   )
 
   const composerContext = useMemo<ComposerContextValue>(
@@ -757,6 +856,7 @@ export function useAgentChatRuntimeState({
     startEditing,
     cancelEditing,
     resendEditedMessage,
+    retryMessage,
     providerQuotaExhausted,
     suggestSubscriptionModel,
     queuedSessionDeliveries,

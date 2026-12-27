@@ -300,6 +300,37 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     return Object.keys(aiSdkTools).length > 0 ? aiSdkTools : undefined
   }
 
+  private extractToolChoice(
+    choice: ExtendedChatCompletionCreateParams['tool_choice']
+  ): Pick<StreamTextOptions, 'toolChoice' | 'activeTools'> {
+    if (choice === 'auto' || choice === 'none' || choice === 'required') return { toolChoice: choice }
+    if (!choice || typeof choice !== 'object') return {}
+    if (
+      choice.type === 'function' &&
+      typeof choice.function?.name === 'string' &&
+      !isBlankToolName(choice.function.name)
+    ) {
+      return { toolChoice: { type: 'tool', toolName: choice.function.name } }
+    }
+    if (choice.type !== 'allowed_tools') return {}
+
+    const { mode, tools } = choice.allowed_tools ?? {}
+    const names = new Set<string>()
+    if (Array.isArray(tools)) {
+      for (const entry of tools) {
+        const fn = entry?.function
+        if (entry?.type !== 'function' || !fn || typeof fn !== 'object' || !('name' in fn)) continue
+        if (typeof fn.name === 'string' && !isBlankToolName(fn.name)) names.add(fn.name)
+      }
+    }
+    if (names.size === 0 || (mode !== 'auto' && mode !== 'required')) {
+      throw new UnsupportedFunctionalityError({
+        functionality: 'Chat allowed_tools without a supported mode and named functions'
+      })
+    }
+    return { toolChoice: mode, activeTools: [...names] }
+  }
+
   /**
    * Extract stream/generation options from OpenAI params
    */
@@ -308,7 +339,6 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     // so a single-string stop isn't passed through as a bogus array downstream.
     const stop = params.stop
     const stopSequences = typeof stop === 'string' ? [stop] : Array.isArray(stop) ? stop : undefined
-    const choice = params.tool_choice
 
     return {
       // Prefer max_completion_tokens (current param for newer/o-series models); fall back to legacy
@@ -325,14 +355,7 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
             : params.response_format
         )
       }),
-      ...(choice === 'auto' || choice === 'none' || choice === 'required'
-        ? { toolChoice: choice }
-        : typeof choice === 'object' &&
-            choice?.type === 'function' &&
-            typeof choice.function?.name === 'string' &&
-            !isBlankToolName(choice.function.name)
-          ? { toolChoice: { type: 'tool', toolName: choice.function.name } }
-          : {})
+      ...this.extractToolChoice(params.tool_choice)
     }
   }
 

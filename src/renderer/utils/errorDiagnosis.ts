@@ -5,6 +5,7 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { SerializedError } from '@renderer/types/error'
 import { readDefaultModel } from '@renderer/utils/model'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { DiagnosisResult } from '@shared/data/types/uiParts'
 import {
   classifyErrorCategory,
@@ -86,6 +87,10 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   const status = Number(errorInfo.status) || 0
   const finishReason = String(errorInfo.finishReason ?? '').toLowerCase()
   const source = context?.errorSource || String(errorInfo.source || '')
+
+  if (isCompactionContentFilterError(errorInfo)) {
+    return `## Context\nThe provider's content filter blocked the automatic context compaction summarization request, NOT necessarily the user's message itself. Suggest retrying, editing and trimming the triggering message, switching to another model, or using /clear to start a fresh context. DO NOT suggest checking the API key or billing.\n`
+  }
 
   if (['content-filter', 'content_filter', 'safety', 'recitation'].includes(finishReason)) {
     return `## Context\nThe provider's safety system blocked this response (finishReason=${finishReason}). Suggest rephrasing the prompt or removing sensitive content. DO NOT suggest checking the API key or billing.\n`

@@ -1047,6 +1047,10 @@ function renderPart(
       // Context boundaries render at the message-frame level as a divider.
       return null
 
+    case 'data-handoff':
+      // Context handoff dividers render at the message-frame level above the triggering user message.
+      return null
+
     case 'data-scheduled-run-report':
       // Scheduled run reports render at the message-frame level via ScheduledRunReportCard.
       return null
@@ -1889,6 +1893,22 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     () => (hideProcessDetails ? 'preparing' : (liveLayout?.status ?? getProcessingPlaceholderStatus(partEntries))),
     [hideProcessDetails, liveLayout?.status, partEntries]
   )
+  const promptProgress = useMemo(() => {
+    if (liveLayout) return undefined
+    const progressPart = messageParts.findLast((part) => part.type === 'data-prompt-progress')
+    const hasSemanticOutput = messageParts.some((part) => {
+      if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim())
+      return (
+        part.type === 'file' ||
+        part.type === 'data-video' ||
+        part.type.startsWith('tool-') ||
+        part.type === 'dynamic-tool'
+      )
+    })
+    return !hasSemanticOutput && progressPart?.type === 'data-prompt-progress'
+      ? (progressPart.data ?? undefined)
+      : undefined
+  }, [liveLayout, messageParts])
   const nextReportArtifactToolResponses = useMemo(
     () => getReportArtifactToolViews(partEntries, message.id),
     [partEntries, message.id]
@@ -2089,9 +2109,24 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const placeholder = isActiveTurnProcessing ? (
     <AnimatedBlockWrapper key="message-loading-placeholder" enableAnimation={true}>
       {activeRetry ? (
-        <RetryStatusBlock data={activeRetry} />
+        <>
+          <RetryStatusBlock data={activeRetry} />
+          {promptProgress && (
+            <PlaceholderBlock
+              isProcessing={true}
+              createdAt={message.createdAt}
+              status={placeholderStatus}
+              progress={promptProgress}
+            />
+          )}
+        </>
       ) : (
-        <PlaceholderBlock isProcessing={true} createdAt={message.createdAt} status={placeholderStatus} />
+        <PlaceholderBlock
+          isProcessing={true}
+          createdAt={message.createdAt}
+          status={placeholderStatus}
+          progress={promptProgress}
+        />
       )}
     </AnimatedBlockWrapper>
   ) : null

@@ -128,6 +128,30 @@ describe('RichEditor toolbar focus', () => {
     }
   )
 
+  it.each([
+    ['author:\n  name: Lee\n  team: Design', '[object Object]', '{Tab}'],
+    ['summary: |-\n  Plan day one\n  Review day two', /Plan day one/, '{Enter}']
+  ])('leaves an unchanged YAML value intact when exiting the input: %s', async (yaml, label, key) => {
+    const user = userEvent.setup()
+    const ref: RefObject<RichEditorRef | null> = { current: null }
+    const onChange = vi.fn()
+    const note = `---\n${yaml}\nstatus: draft # keep\n---\n\nBody`
+    render(<RichEditor ref={ref} initialContent={note} autoFocus={false} onMarkdownChange={onChange} />)
+    const value = await screen.findByRole('button', { name: label })
+    const original = ref.current!.getMarkdown()
+
+    await user.click(value)
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    await user.keyboard(key)
+
+    expect(ref.current!.getMarkdown()).toBe(original)
+    expect(onChange).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'draft' }))
+    await user.keyboard('{End}ed' + key)
+    expect(onChange).toHaveBeenCalledWith(expect.stringContaining('status: drafted'))
+  })
+
   it('persists a checkbox-only YAML front-matter edit without focusing the body', async () => {
     const user = userEvent.setup()
     let savedMarkdown = '---\npublished: false\n---\n\nBody'

@@ -59,6 +59,7 @@ import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
+import { parseOpenRouterReasoningMetadata } from './listModels/openRouterReasoning'
 import {
   createVertexModelListRequest,
   DEFAULT_VERTEX_MODEL_PUBLISHERS,
@@ -810,9 +811,13 @@ const openRouterFetcher: ModelFetcher = {
         // A different OpenRouter endpoint may still list this ID as usable.
         excluded.delete(m.id.trim())
         const imageModel = imageModelsById.get(m.id)
+        // Keep OpenRouter's inline reasoning declaration so registry-missed models retain controls.
+        const openRouterReasoning = imageModel ? undefined : parseOpenRouterReasoningMetadata(m)
         const model = toModel(m.id, provider, {
           name: imageModel?.name ?? m.name,
           ownedBy: m.owned_by,
+          ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+          ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {}),
           ...(imageModel
             ? {
                 capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
@@ -1093,13 +1098,17 @@ async function listOpenAICompatibleModels(
     provider,
     dedup(response.data, (m) => m.id)
   )
+  const isOpenRouterPreset = matchesPreset(provider, SystemProviderIds.openrouter)
   return listing(
-    supported.map((m) =>
-      toModel(m.id, provider, {
+    supported.map((m) => {
+      const openRouterReasoning = isOpenRouterPreset ? parseOpenRouterReasoningMetadata(m) : undefined
+      return toModel(m.id, provider, {
         name: m.name || m.id,
-        ownedBy: m.owned_by
+        ownedBy: m.owned_by,
+        ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {})
       })
-    ),
+    }),
     excluded
   )
 }

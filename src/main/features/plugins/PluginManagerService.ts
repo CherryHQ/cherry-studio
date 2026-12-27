@@ -511,7 +511,12 @@ export class PluginManagerService extends BaseService {
   listPlugins(): PluginDescriptorSummary[] {
     const builtins = availableBuiltins().map(builtinSummary)
     const installed = pluginInstallationService.listAll().map((row) => this.installedSummary(row))
-    return [...builtins, ...installed].map((summary) => ({ ...summary, revision: this.catalogRevision }))
+    const registry = application.get('PluginRegistryService')
+    return [...builtins, ...installed].map((summary) => ({
+      ...summary,
+      cacheEpoch: summary.cacheEpoch ?? registry.getPluginCacheEpoch(summary.id),
+      revision: this.catalogRevision
+    }))
   }
 
   /** External packages supply only static data in the Cherry extension of the canonical manifest. */
@@ -1284,34 +1289,40 @@ export class PluginManagerService extends BaseService {
     })
   }
 
-  clearCache(pluginId: string): void {
+  clearCache(pluginId: string): { readonly bootId: string; readonly cacheEpoch: number } {
     this.assertAcceptingChanges()
     const registry = application.get('PluginRegistryService')
     if (findBuiltin(pluginId)) {
-      registry.clearPluginCache(pluginId)
-      return
+      return registry.clearPluginCache(pluginId)
     }
     const existing = pluginInstallationService.getById(pluginId)
     if (!existing) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
     if (existing.source === 'official' && registry.getRuntime(pluginId).runtimeState === 'active') {
-      registry.clearPluginCache(pluginId)
-      return
+      return registry.clearPluginCache(pluginId)
     }
-    this.clearPersistedCacheEntries(pluginId)
-    registry.purgePluginCacheDirectory(pluginId)
-    registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
+    const cacheEpoch = registry.clearPluginCacheStorage(pluginId)
+    try {
+      registry.purgePluginCacheDirectory(pluginId)
+    } finally {
+      registry.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
+    }
+    return { bootId: registry.getClearToken(pluginId).bootId, cacheEpoch }
   }
 
-  async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
-    await this.getPluginLock(pluginId).runExclusive(async () => {
+  async clearData(
+    pluginId: string,
+    options?: { readonly includeSecrets?: boolean }
+  ): Promise<{ readonly bootId: string; readonly cacheEpoch: number }> {
+    return await this.getPluginLock(pluginId).runExclusive(async () => {
       const registry = application.get('PluginRegistryService')
       registry.assertProtectedDataPathsReady()
       const builtin = findBuiltin(pluginId)
       if (builtin) {
+        let token!: { readonly bootId: string; readonly cacheEpoch: number }
         try {
-          await registry.clearPluginData(pluginId, options)
+          token = await registry.clearPluginData(pluginId, options)
         } finally {
           try {
             if (isBuiltinEnabled(pluginId)) await registry.activatePlugin(pluginId)
@@ -1319,7 +1330,7 @@ export class PluginManagerService extends BaseService {
             this.broadcastStateChanged(builtinSummary(builtin))
           }
         }
-        return
+        return token
       }
       const existing = pluginInstallationService.getById(pluginId)
       if (!existing) {
@@ -1328,10 +1339,11 @@ export class PluginManagerService extends BaseService {
       if (existing.source === 'official' && this.activation?.state(pluginId).runtimeState === 'active') {
         await this.activation.disable(pluginId)
         this.broadcastOfficial(pluginId)
+        let cacheEpoch!: number
         try {
           const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
-          this.clearPersistedCacheEntries(pluginId)
-          registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
+          cacheEpoch = registry.clearPluginCacheStorage(pluginId)
+          registry.broadcastStorageCleared({ pluginId, scope: 'data', generation, cacheEpoch })
           registry.purgePluginCacheDirectory(pluginId)
           await registry.purgePluginDataDirectory(pluginId)
         } finally {
@@ -1341,14 +1353,14 @@ export class PluginManagerService extends BaseService {
             this.broadcastOfficial(pluginId)
           }
         }
-        return
+        return { bootId: registry.getClearToken(pluginId).bootId, cacheEpoch }
       }
       if (existing.source === 'official') await registry.retrySetupCleanup(pluginId)
       // A pending rollback may still own the only copy of the data being cleared.
       if (await this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
       const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
 
-      this.clearPersistedCacheEntries(pluginId)
+      const cacheEpoch = registry.clearPluginCacheStorage(pluginId)
       const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
       try {
         registry.purgePluginCacheDirectory(pluginId)
@@ -1356,8 +1368,9 @@ export class PluginManagerService extends BaseService {
 
         if (stdioCwds.length > 0) await this.ensurePluginStdioWorkingDirs(pluginId, stdioCwds)
       } finally {
-        registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
+        registry.broadcastStorageCleared({ pluginId, scope: 'data', generation, cacheEpoch })
       }
+      return { bootId: registry.getClearToken(pluginId).bootId, cacheEpoch }
     })
   }
 
@@ -1585,7 +1598,7 @@ export class PluginManagerService extends BaseService {
 
   private commitUninstall(pluginId: string, skills: readonly InstalledSkill[]): PluginMcpChanges {
     const registry = application.get('PluginRegistryService')
-    this.clearPersistedCacheEntries(pluginId)
+    registry.clearPluginCacheStorage(pluginId)
     registry.purgePluginCacheDirectory(pluginId)
     const dir = this.uninstallDir(pluginId)
     const paths = this.uninstallPaths(dir, pluginId, skills)
@@ -1947,16 +1960,9 @@ export class PluginManagerService extends BaseService {
     }
   }
 
-  private clearPersistedCacheEntries(pluginId: string): void {
-    const cacheService = application.get('CacheService')
-    const all = { ...cacheService.getPersist('plugin.persist_cache') }
-    if (!(pluginId in all)) return
-    delete all[pluginId]
-    cacheService.setPersist('plugin.persist_cache', all)
-  }
-
   private broadcastStateChanged(summary: PluginDescriptorSummary): PluginDescriptorSummary {
-    const update = { ...summary, revision: ++this.catalogRevision }
+    const cacheEpoch = summary.cacheEpoch ?? application.get('PluginRegistryService').getPluginCacheEpoch(summary.id)
+    const update = { ...summary, cacheEpoch, revision: ++this.catalogRevision }
     application.get('IpcApiService').broadcast('plugin.state_changed', update)
     return update
   }
