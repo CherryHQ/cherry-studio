@@ -12,6 +12,7 @@ vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataA
 import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { ErrorCode } from '@shared/data/api/errors'
 
@@ -312,6 +313,23 @@ describe('AgentWorkspaceService', () => {
 
     const withoutIcon = await findOrCreateWorkspace(workspacePath('without-icon'))
     expect(withoutIcon.icon).toBeNull()
+  })
+
+  it('keeps the saved icon path out of workspace and session responses', async () => {
+    const icon = 'project:assets/private.png'
+    const created = await findOrCreateWorkspace(workspacePath('pinned'), { icon })
+    await dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'pinned', name: 'Session', workspaceId: created.id, orderKey: 'a0' })
+
+    const renamed = agentWorkspaceService.update(created.id, { name: 'Renamed' })
+    expect(agentWorkspaceService.getRowById(created.id).icon).toBe(icon)
+    expect(agentWorkspaceService.list()).toMatchObject([{ id: created.id, icon: 'project' }])
+    expect(agentSessionService.getById('pinned').workspace.icon).toBe('project')
+    expect(created.icon).toBe('project')
+    expect(renamed.icon).toBe('project')
+    expect(agentWorkspaceService.getById(created.id).icon).toBe('project')
+    expect(agentWorkspaceService.update(created.id, { icon: null }).icon).toBeNull()
   })
 
   it('updates workspace name and icon independently, clears icon, and notifies referencing sessions', async () => {

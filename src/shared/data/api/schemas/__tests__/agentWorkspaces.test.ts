@@ -24,12 +24,14 @@ describe('AgentWorkspaceEntitySchema', () => {
     expect(AgentWorkspaceEntitySchema.parse(workspace)).toEqual(workspace)
   })
 
-  it('preserves project-relative image choices in workspace records and updates', () => {
+  it('accepts project paths only on writes and a path-free marker only on reads', () => {
+    expect(AgentWorkspaceEntitySchema.parse({ ...workspace, icon: 'project' }).icon).toBe('project')
+    expect(UpdateAgentWorkspaceSchema.safeParse({ icon: 'project' }).success).toBe(false)
     for (const path of ['build/icon.png', 'assets/测试 图标.JPG', 'Resources/App.icon/icon.json']) {
       const icon = 'project:' + path
       expect(parseWorkspaceIcon(icon)).toEqual({ kind: 'project', path })
       expect(UpdateAgentWorkspaceSchema.parse({ icon })).toEqual({ icon })
-      expect(AgentWorkspaceEntitySchema.parse({ ...workspace, icon }).icon).toBe(icon)
+      expect(AgentWorkspaceEntitySchema.safeParse({ ...workspace, icon }).success).toBe(false)
     }
     for (const path of ['a.b.jpeg', 'brand.WebP', 'logo.SVG', 'App.ico', 'build/icon.icns']) {
       expect(parseWorkspaceIcon('project:' + path)).toEqual({ kind: 'project', path })

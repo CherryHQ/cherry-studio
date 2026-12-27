@@ -151,11 +151,22 @@ export const AgentSessionWorkspaceSourceSchema = z.discriminatedUnion('type', [
 ])
 export type AgentSessionWorkspaceSource = z.infer<typeof AgentSessionWorkspaceSourceSchema>
 
+// Public workspace and session records identify a pin without disclosing its relative path.
+export const PROJECT_ICON_MARKER = 'project'
+
+export function workspaceIconForDisplay(icon: string | null) {
+  return icon?.trimStart().startsWith('project:') ? PROJECT_ICON_MARKER : icon
+}
+
+const DisplayIconSchema = z
+  .literal(PROJECT_ICON_MARKER)
+  .or(AgentWorkspaceIconSchema.refine((icon) => workspaceIconForDisplay(icon) === icon))
+
 export const AgentWorkspaceEntitySchema = z.strictObject({
   id: z.string(),
   name: AgentWorkspaceNameSchema,
   path: AgentWorkspacePathSchema,
-  icon: AgentWorkspaceIconSchema.nullable().optional(),
+  icon: DisplayIconSchema.nullable().optional(),
   type: AgentWorkspaceTypeSchema,
   orderKey: z.string(),
   createdAt: z.string(),
