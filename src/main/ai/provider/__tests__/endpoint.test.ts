@@ -40,6 +40,13 @@ describe('Vercel AI Gateway options', () => {
     })
     const resolved = resolveEffectiveEndpoint(provider, model)
     expect(resolveEndpointProviderOptionsKey(provider, resolved)).toBe('subquadratic')
+    expect(resolveEffectiveEndpoint(provider, { ...model, endpointTypes: [] }).providerOptionsKey).toBe('subquadratic')
+    expect(
+      resolveEffectiveEndpoint(
+        { ...provider, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES },
+        { ...model, endpointTypes: [] }
+      )
+    ).toMatchObject({ endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES, providerOptionsKey: undefined })
     expect(
       resolveEffectiveEndpoint(provider, { ...model, apiModelId: 'other/subquadratic/test' }).providerOptionsKey
     ).toBeUndefined()
