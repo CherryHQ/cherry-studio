@@ -29,26 +29,38 @@ function parseJson(value: string): unknown {
   }
 }
 
+function errorSegments(value: string): string[] {
+  if (value.length <= MAX_ERROR_LENGTH) return [value]
+  // Drop partial tokens/numbers cut by the window boundary so regexes never parse a digit prefix.
+  const head = /[\w.]/.test(value[MAX_ERROR_LENGTH])
+    ? value.slice(0, MAX_ERROR_LENGTH).replace(/\w+$/, '')
+    : value.slice(0, MAX_ERROR_LENGTH)
+  const tailStart = value.length - MAX_ERROR_LENGTH
+  const tail = /[\w.]/.test(value[tailStart - 1]) ? value.slice(tailStart).replace(/^\w+/, '') : value.slice(tailStart)
+  return [head, tail]
+}
+
 function lowerBudget(errorBody: string, current: number, fallbackMessage: string): number | undefined {
-  const json = parseJson(errorBody)
+  const json = errorBody.length <= MAX_ERROR_LENGTH ? parseJson(errorBody) : undefined
   const error = isPlainObject(json) ? (json.error ?? json) : (json ?? errorBody)
   const messages = isPlainObject(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
   let explicitOverflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue
-    const text = message.slice(0, MAX_ERROR_LENGTH)
-    for (const field of text.matchAll(OUTPUT_TOKEN_NAME)) {
-      const detail = text
-        .slice(field.index + field[0].length)
-        .replace(/^[\x60'"]/, '')
-        .trimStart()
-      const exclusive = EXCLUSIVE_RANGE.exec(detail)
-      const inclusive = CEILING_PATTERNS.map((pattern) => pattern.exec(detail)).find(Boolean)
-      if (exclusive || inclusive) {
-        const ceiling = exclusive ? Number(exclusive[1]) - 1 : Number(inclusive?.[1])
-        return Number.isSafeInteger(ceiling) && ceiling > 0 && ceiling < current ? ceiling : undefined
+    for (const text of errorSegments(message)) {
+      for (const field of text.matchAll(OUTPUT_TOKEN_NAME)) {
+        const detail = text
+          .slice(field.index + field[0].length)
+          .replace(/^[\x60'"]/, '')
+          .trimStart()
+        const exclusive = EXCLUSIVE_RANGE.exec(detail)
+        const inclusive = CEILING_PATTERNS.map((pattern) => pattern.exec(detail)).find(Boolean)
+        if (exclusive || inclusive) {
+          const ceiling = exclusive ? Number(exclusive[1]) - 1 : Number(inclusive?.[1])
+          return Number.isSafeInteger(ceiling) && ceiling > 0 && ceiling < current ? ceiling : undefined
+        }
+        explicitOverflow ||= TOO_LARGE.test(detail)
       }
-      explicitOverflow ||= TOO_LARGE.test(detail)
     }
   }
   return explicitOverflow && current > 1 ? Math.floor(current / 2) : undefined
@@ -88,10 +100,12 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
     )
       return
 
-    const errorBody = (error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)
+    const rawErrorBody = error.responseBody ?? ''
     const providerCeiling =
-      body.max_tokens === budget ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody) : undefined
-    const next = providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message)
+      body.max_tokens === budget
+        ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, rawErrorBody.slice(0, MAX_ERROR_LENGTH))
+        : undefined
+    const next = providerCeiling ?? lowerBudget(rawErrorBody, wireBudget, error.message)
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,

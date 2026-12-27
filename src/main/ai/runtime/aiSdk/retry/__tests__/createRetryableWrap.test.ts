@@ -695,6 +695,111 @@ describe('createRetryableWrap', () => {
     )
   })
 
+  describe('long error message truncation boundaries', () => {
+    const ceilingPrefix = ' max_tokens must be at most '
+    const envelopePrefixLen = '{"error":{"message":"'.length
+    const splitOffset = 16383
+
+    function makeBoundedCeilingModel(requests: number[], messageFor: (maxTokens: number) => string | undefined) {
+      const provider = createOpenAICompatible({
+        name: 'bounded-ceiling',
+        baseURL: 'https://bounded.test/v1',
+        fetch: async (_url, init) => {
+          const { max_tokens: maxTokens } = JSON.parse(String(init?.body)) as { max_tokens: number }
+          requests.push(maxTokens)
+          const errorMessage = messageFor(maxTokens)
+          if (errorMessage) {
+            return Response.json({ error: { message: errorMessage } }, { status: 400 })
+          }
+          const chunk = {
+            id: 'completion',
+            created: 0,
+            model: 'bounded-model',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+          }
+          return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+            headers: { 'Content-Type': 'text/event-stream' }
+          })
+        }
+      })
+      return wrapLanguageModel({
+        model: provider.chatModel('bounded-model'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+    }
+
+    it('recovers the full ceiling when error.message splits 4096 at offset 16383', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - ceilingPrefix.length)}${ceilingPrefix}4096`
+      expect(errorMessage[splitOffset]).toBe('4')
+      expect(errorMessage).toHaveLength(16387)
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, (maxTokens) => (maxTokens > 4096 ? errorMessage : undefined))
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('recovers the full ceiling when responseBody splits 4096 at offset 16383', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - envelopePrefixLen - ceilingPrefix.length)}${ceilingPrefix}4096`
+      expect(JSON.stringify({ error: { message: errorMessage } })[splitOffset]).toBe('4')
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, (maxTokens) => (maxTokens > 4096 ? errorMessage : undefined))
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('stops without replaying when a 40 KiB message splits 4096 outside both windows', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - ceilingPrefix.length)}${ceilingPrefix}4096 ${'b'.repeat(24 * 1024)}`
+      expect(errorMessage[splitOffset]).toBe('4')
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, (maxTokens) => (maxTokens > 4096 ? errorMessage : undefined))
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an unrecoverable 16384 ceiling is split at offset 16383', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - ceilingPrefix.length)}${ceilingPrefix}16384`
+      expect(errorMessage[splitOffset]).toBe('1')
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, () => errorMessage)
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+  })
+
   it('keeps the lowered budget across a subsequent transient failure', async () => {
     const budgets: (number | undefined)[] = []
     const model = makeFakeLanguageModel(
