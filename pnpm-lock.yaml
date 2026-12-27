@@ -294,7 +294,7 @@ patchedDependencies:
   tesseract.js@6.0.1: a131c9f36e950911e9fc548408131145a3e5e53977d67abe5196f6b23b32bb6e
   undici@7.30.5: e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf
   vfile-location@5.0.3: 6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2
-  virtua@0.54.2: c5718e80279d6cd399258e06a6c857da2d026592adadf8836267200fd9e7bb4f
+  virtua@0.56.1: 39fe2ad412c4a5109fe6503b6baa58472a1461ede0dd1076a1e839ce7489ed16
 
 importers:
 
@@ -1586,8 +1586,8 @@ importers:
         specifier: 5.0.3
         version: 5.0.3(patch_hash=6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2)
       virtua:
-        specifier: ^0.54.2
-        version: 0.54.2(patch_hash=c5718e80279d6cd399258e06a6c857da2d026592adadf8836267200fd9e7bb4f)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^0.56.1
+        version: 0.56.1(patch_hash=39fe2ad412c4a5109fe6503b6baa58472a1461ede0dd1076a1e839ce7489ed16)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       vite:
         specifier: 8.4.1
         version: 8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)
@@ -17367,20 +17367,23 @@ packages:
   vimeo-video-element@1.6.3:
     resolution: {integrity: sha512-pSBMYV+7KbChvtzuXGR3Sg7ZqaAZuTOnHrlZxrauIH2GWMLDnOEK5D0o7yWCcnswtQHVlIz6hXeJYbvQC+gAkw==}
 
-  virtua@0.54.2:
-    resolution: {integrity: sha512-lYCAxyXCGkhXVvuKv8a+LklZquy0E9dIObYcOUyo6nP4VSvLeiIsiz94mA3ZKYuM5egkke5RIi2nXi5OIATc7A==}
+  virtua@0.56.1:
+    resolution: {integrity: sha512-pCKkmsGmflf0V9ZdTsDbSDiHAKJb7Etdcmso7guwOiOUKibqawnjURlBHFRPbW+wAA/dEgy05z+kJ7eyYzUnjg==}
     peerDependencies:
       '@angular/common': '>=20.0.0'
       '@angular/core': '>=20.0.0'
+      '@solidjs/web': '>=2.0'
       react: '>=16.14.0'
       react-dom: '>=16.14.0'
-      solid-js: '>=1.0'
+      solid-js: '>=2.0'
       svelte: '>=5.0'
       vue: '>=3.2'
     peerDependenciesMeta:
       '@angular/common':
         optional: true
       '@angular/core':
+        optional: true
+      '@solidjs/web':
         optional: true
       react:
         optional: true
@@ -33955,7 +33958,7 @@ snapshots:
     dependencies:
       '@vimeo/player': 2.29.0
 
-  virtua@0.54.2(patch_hash=c5718e80279d6cd399258e06a6c857da2d026592adadf8836267200fd9e7bb4f)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  virtua@0.56.1(patch_hash=39fe2ad412c4a5109fe6503b6baa58472a1461ede0dd1076a1e839ce7489ed16)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
