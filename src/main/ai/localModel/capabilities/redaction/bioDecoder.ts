@@ -2,11 +2,6 @@ import type { RedactionCategory } from '@shared/data/types/redaction'
 
 import type { RedactionNerEntity } from './protocol'
 
-export interface TextWindow {
-  text: string
-  offset: number
-}
-
 const DEFAULT_SPECIAL_TOKENS = new Set([
   '<s>',
   '</s>',
@@ -20,6 +15,7 @@ const DEFAULT_SPECIAL_TOKENS = new Set([
   '[MASK]'
 ])
 
+// AstrLink Guard assigns each category a B/I pair in this classifier order, after O.
 const NER_LABEL_TO_CATEGORY: Record<string, RedactionCategory> = {
   email: 'email',
   phone: 'phone',
@@ -37,42 +33,32 @@ export function mapNerLabelToRedactionCategory(label: string): RedactionCategory
   return NER_LABEL_TO_CATEGORY[label] ?? null
 }
 
-/**
- * Splits long text into overlapping windows along natural whitespace/newline boundaries
- * and caps the total window count so local inference latency remains bounded.
- */
-export function splitTextIntoWindows(text: string, maxChars = 1000, overlapChars = 200, maxWindows = 6): TextWindow[] {
-  if (!text) return []
-  if (text.length <= maxChars) return [{ text, offset: 0 }]
-
-  const windows: TextWindow[] = []
-  let start = 0
-
-  while (start < text.length && windows.length < maxWindows) {
-    let end = Math.min(text.length, start + maxChars)
-    if (end < text.length) {
-      const searchStart = Math.max(start + Math.floor(maxChars * 0.6), start + 1)
-      const slice = text.slice(searchStart, end)
-      const lastNewline = slice.lastIndexOf('\n')
-      const lastSpace = slice.lastIndexOf(' ')
-      const breakOffset = lastNewline >= 0 ? lastNewline + 1 : lastSpace >= 0 ? lastSpace + 1 : -1
-      if (breakOffset > 0) {
-        end = searchStart + breakOffset
-      }
-    }
-
-    windows.push({ text: text.slice(start, end), offset: start })
-    if (end >= text.length) break
-    start = Math.max(end - overlapChars, start + 1)
-  }
-
-  return windows
+export function isRedactionLabelMap(labels: unknown): labels is Record<string, string> {
+  if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return false
+  const expected = ['O', ...Object.keys(NER_LABEL_TO_CATEGORY).flatMap((label) => [`B-${label}`, `I-${label}`])]
+  const entries = Object.entries(labels)
+  return (
+    entries.length === expected.length &&
+    entries.every(([id, tag], index) => id === String(index) && tag === expected[index])
+  )
 }
 
 function normalizeSubwordToken(token: string): string {
   if (token.startsWith('\u2581')) return token.slice(1)
   if (token.startsWith('##')) return token.slice(2)
   return token
+}
+
+// A single source grapheme can expand into several tokens or contract to one code unit under NFKC.
+function normalizedSourceOffsets(text: string): Array<[number, number]> {
+  const offsets: Array<[number, number]> = []
+  for (const { segment, index } of new Intl.Segmenter().segment(text)) {
+    const normalized = segment.normalize('NFKC')
+    for (let i = 0; i < normalized.length; i += 1) {
+      offsets.push(segment === normalized ? [index + i, index + i + 1] : [index, index + segment.length])
+    }
+  }
+  return offsets
 }
 
 /**
@@ -85,44 +71,30 @@ export function alignTokenOffsets(
   specialTokens: ReadonlySet<string> = DEFAULT_SPECIAL_TOKENS
 ): Array<[number, number] | null> {
   const offsets: Array<[number, number] | null> = []
-  const lowerText = text.toLowerCase()
+  const normalized = text.normalize('NFKC')
+  const sourceOffsets = normalized === text ? null : normalizedSourceOffsets(text)
   let cursor = 0
 
-  for (const rawToken of tokens) {
-    if (!rawToken || specialTokens.has(rawToken)) {
+  for (const [index, rawToken] of tokens.entries()) {
+    if (!rawToken || ((index === 0 || index === tokens.length - 1) && specialTokens.has(rawToken))) {
       offsets.push(null)
       continue
     }
+    while (cursor < normalized.length && /\s/.test(normalized[cursor])) cursor += 1
 
-    const piece = normalizeSubwordToken(rawToken)
+    // Markdown headings and literal special tokens can be part of the user text.
+    const piece = normalized.startsWith(rawToken, cursor) ? rawToken : normalizeSubwordToken(rawToken).trim()
     if (!piece) {
       offsets.push(null)
       continue
     }
-
-    // Advance past whitespace before matching a new word piece.
-    while (cursor < text.length && /\s/.test(text[cursor])) {
-      cursor += 1
-    }
-
-    const exactIdx = text.indexOf(piece, cursor)
-    if (exactIdx !== -1 && exactIdx - cursor <= 64) {
-      offsets.push([exactIdx, exactIdx + piece.length])
-      cursor = exactIdx + piece.length
-      continue
-    }
-
-    const lowerPiece = piece.toLowerCase()
-    const lowerIdx = lowerText.indexOf(lowerPiece, cursor)
-    if (lowerIdx !== -1 && lowerIdx - cursor <= 64) {
-      offsets.push([lowerIdx, lowerIdx + lowerPiece.length])
-      cursor = lowerIdx + lowerPiece.length
-      continue
-    }
-
-    offsets.push(null)
+    if (!normalized.startsWith(piece, cursor)) throw new Error('Incomplete redaction token alignment')
+    const end = cursor + piece.length
+    offsets.push(sourceOffsets ? [sourceOffsets[cursor][0], sourceOffsets[end - 1][1]] : [cursor, end])
+    cursor = end
   }
 
+  if (normalized.slice(cursor).trim()) throw new Error('Incomplete redaction token coverage')
   return offsets
 }
 
@@ -200,8 +172,10 @@ export function decodeBioLogits(
     active = null
   }
 
-  const limit = Math.min(seqLen, offsets.length)
-  for (let idx = 0; idx < limit; idx += 1) {
+  if (offsets.length !== seqLen || logits.length !== seqLen * numLabels || !logits.every(Number.isFinite)) {
+    throw new Error('Invalid redaction logits')
+  }
+  for (let idx = 0; idx < seqLen; idx += 1) {
     const offset = offsets[idx]
     if (!offset) {
       flushActive()
@@ -209,9 +183,10 @@ export function decodeBioLogits(
     }
 
     const { labelId, score } = bestSoftmaxLabel(logits, idx * numLabels, numLabels)
-    const tag = id2label[String(labelId)] ?? 'O'
+    const tag = id2label[String(labelId)]
+    if (!tag) throw new Error('Missing redaction label')
 
-    if (tag === 'O' || tag.length < 3 || (tag[1] !== '-' && tag[1] !== '_')) {
+    if (tag === 'O') {
       flushActive()
       continue
     }
@@ -241,29 +216,17 @@ export function decodeBioLogits(
   return entities
 }
 
-/**
- * Merges entity spans emitted across overlapping sliding windows, keeping the
- * highest-scoring (then longest) span when two candidates overlap.
- */
+/** Keep distinct candidates until category filtering and layer/length priority have run downstream. */
 export function mergeWindowEntities(
   windowEntities: ReadonlyArray<readonly RedactionNerEntity[]>
 ): RedactionNerEntity[] {
-  const all = windowEntities.flat()
-  if (all.length <= 1) return [...all]
-
-  const sorted = [...all].sort((a, b) => {
-    const scoreDiff = b.score - a.score
-    if (Math.abs(scoreDiff) > 1e-6) return scoreDiff
-    const lenDiff = b.end - b.start - (a.end - a.start)
-    if (lenDiff !== 0) return lenDiff
-    return a.start - b.start
-  })
-
-  const accepted: RedactionNerEntity[] = []
-  for (const candidate of sorted) {
-    const overlaps = accepted.some((existing) => candidate.start < existing.end && candidate.end > existing.start)
-    if (!overlaps) accepted.push(candidate)
+  const unique = new Map<string, RedactionNerEntity>()
+  for (const entities of windowEntities) {
+    for (const entity of entities) {
+      const key = `${entity.start}:${entity.end}:${entity.label}`
+      const previous = unique.get(key)
+      if (!previous || entity.score > previous.score) unique.set(key, entity)
+    }
   }
-
-  return accepted.sort((a, b) => a.start - b.start)
+  return [...unique.values()].sort((a, b) => a.start - b.start)
 }

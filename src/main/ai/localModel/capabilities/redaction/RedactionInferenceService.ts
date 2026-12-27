@@ -13,7 +13,7 @@ const MIN_HARD_KILL_TIMEOUT_MS = 3_000
 const CIRCUIT_FAILURE_THRESHOLD = 3
 const CIRCUIT_COOLDOWN_MS = 30_000
 
-export class RedactionInferenceUnavailableError extends Error {
+class RedactionInferenceUnavailableError extends Error {
   constructor(
     public readonly reason: 'circuit_open' | 'timeout' | 'not_ready' | 'error',
     message: string
@@ -44,18 +44,13 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
     return Boolean(modelDir && runtimeReady(bundle))
   }
 
-  isCircuitOpen(now = Date.now()): boolean {
+  private isCircuitOpen(now = Date.now()): boolean {
     if (this.circuitOpenUntil === 0) return false
     if (now >= this.circuitOpenUntil) {
       this.circuitOpenUntil = 0
       return false
     }
     return true
-  }
-
-  resetCircuit(): void {
-    this.consecutiveFailures = 0
-    this.circuitOpenUntil = 0
   }
 
   private recordFailure(now = Date.now()): void {
@@ -79,7 +74,7 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
    */
   async detectEntities(
     texts: string[],
-    options: { timeoutMs?: number; signal?: AbortSignal; minScore?: number; maxWindows?: number } = {}
+    options: { timeoutMs?: number; signal?: AbortSignal } = {}
   ): Promise<RedactionNerEntity[][]> {
     if (texts.length === 0) return []
     if (this.isCircuitOpen()) {
@@ -104,20 +99,11 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
     const runPromise = this.run(
       LOCAL_REDACTION_BUNDLE_ID,
       'detect',
-      () => ({
-        modelDir: this.resolveModelDir(),
-        texts,
-        minScore: options.minScore,
-        maxWindows: options.maxWindows
-      }),
+      () => ({ modelDir: this.resolveModelDir(), texts }),
       { signal: hardSignal }
     )
-    // Avoid unhandled rejection if the caller already timed out before the worker settles.
-    runPromise.then(
-      () => this.recordSuccess(),
-      () => {}
-    )
 
+    // Only the caller-visible outcome counts. A late worker result must not reset the circuit.
     try {
       const result = await Promise.race([runPromise, deadlinePromise])
       this.recordSuccess()
@@ -130,12 +116,6 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
     } finally {
       if (timer) clearTimeout(timer)
     }
-  }
-
-  /** Best-effort background warmup; never throws. */
-  warmup(): void {
-    if (!this.isModelReady() || this.isCircuitOpen()) return
-    void this.detectEntities(['warmup'], { timeoutMs: MIN_HARD_KILL_TIMEOUT_MS }).catch(() => {})
   }
 
   private resolveModelDir(): string {
