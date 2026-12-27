@@ -35,9 +35,11 @@ const MOVE_RIGHT = en['agent.workbench.move_tab_right']
 const MOVE_BOTTOM = en['agent.workbench.move_tab_bottom']
 
 /**
- * The bottom dock needs a main region of at least 460 px (WORKBENCH_BOTTOM_MIN_HEIGHT + WORKBENCH_BOTTOM_CONVERSATION_MIN_HEIGHT).
- * A hosted runner can clamp the window below the product's 1440×900 default, so a shorter window is raised to that height.
+ * The docks need a main region of at least 740 px wide (WORKBENCH_RIGHT_MIN_WIDTH + WORKBENCH_RIGHT_CONVERSATION_MIN_WIDTH) and
+ * 460 px high (WORKBENCH_BOTTOM_MIN_HEIGHT + WORKBENCH_BOTTOM_CONVERSATION_MIN_HEIGHT). Hosted runners clamp the window below the
+ * product's 1440×900 default (960 px wide leaves about 670 px), so a smaller window is raised to that size.
  */
+const DEFAULT_WINDOW_WIDTH = 1440
 const DEFAULT_WINDOW_HEIGHT = 900
 
 type ToggleHost = 'chat toolbar' | 'workbench header'
@@ -207,17 +209,22 @@ export async function agentWorkbenchDockToggles(app: RegressionApp, page: Page, 
       await selectRegisteredProject(page, { id: registered.data.id, name: app.workspaceName })
       // createAgent reloads the page, so the layout is sized once the session is open.
       originalViewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
-      if (originalViewport.height < DEFAULT_WINDOW_HEIGHT) {
-        await page.setViewportSize({ width: originalViewport.width, height: DEFAULT_WINDOW_HEIGHT })
+      const appliedViewport = {
+        width: Math.max(originalViewport.width, DEFAULT_WINDOW_WIDTH),
+        height: Math.max(originalViewport.height, DEFAULT_WINDOW_HEIGHT)
+      }
+      if (appliedViewport.width !== originalViewport.width || appliedViewport.height !== originalViewport.height) {
+        await page.setViewportSize(appliedViewport)
       }
       await testInfo.attach('MP-209 viewport', {
         body: JSON.stringify(
           await page.evaluate((original) => {
-            const region = document.querySelector('[data-chat-app-shell-main-region]')
+            const region = document.querySelector('[data-chat-app-shell-main-region]')?.getBoundingClientRect()
             return {
               original,
               applied: { width: innerWidth, height: innerHeight },
-              mainRegionHeight: region?.getBoundingClientRect().height ?? null
+              mainRegionWidth: region?.width ?? null,
+              mainRegionHeight: region?.height ?? null
             }
           }, originalViewport),
           null,
@@ -377,7 +384,10 @@ export async function agentWorkbenchDockToggles(app: RegressionApp, page: Page, 
       await attachToggles('7) keyboard round trip')
     })
   } finally {
-    if (originalViewport && originalViewport.height < DEFAULT_WINDOW_HEIGHT) {
+    if (
+      originalViewport &&
+      (originalViewport.width < DEFAULT_WINDOW_WIDTH || originalViewport.height < DEFAULT_WINDOW_HEIGHT)
+    ) {
       await page.setViewportSize(originalViewport).catch(() => undefined)
     }
     const cleanupErrors = await page
