@@ -11,6 +11,8 @@
  *   context. The filename is intentionally `LegacyBackupManager.ts` while the
  *   class stays `BackupManager`, so this file remains a drop-in mirror of v1.
  * - When re-syncing from v1, re-apply this banner and the v2 integrations.
+ * - Retention order is a deliberate v1 divergence: `cleanupOldBackups` sorts
+ *   by file-name timestamp, then mtime, then name. Re-apply it on a re-sync.
  * - Keep S3Storage, WebDav, and archiver behind `await import()`: this file
  *   loads at startup, and those bundled libraries are only needed by backup.
  * --------------------------------------------------------------------------
@@ -33,11 +35,15 @@ import type { CreateDirectoryOptions, FileStat } from 'webdav'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { logFailure } from '@main/core/logger/logFailure'
 import { WindowType } from '@main/core/window/types'
-import { readAppliedChain } from '@main/data/db/restore/appliedChain'
+import { isMigrationChainPrefix, readAppliedChain } from '@main/data/db/restore/appliedChain'
 import { checkpointTruncateAssert } from '@main/data/db/restore/checkpoint'
 import { hashDbFile } from '@main/data/db/restore/hashDbFile'
 import { readRestoreJournal, type RestoreJournal, writeRestoreJournal } from '@main/data/db/restore/restoreJournal'
+import { classifyDatabaseFailure } from '@main/data/failureFacts'
+import { classifyFileFailure } from '@main/services/file'
+import { classifyStorageFailure } from '@main/services/remoteStorage/failureFacts'
 import { type AtomicWriteStream, createAtomicWriteStream, ensureDir, isOutsidePath } from '@main/utils/file'
 import { IdleTimeoutController } from '@main/utils/IdleTimeoutController'
 import { resolveAndValidatePath } from '@main/utils/legacyFile'
@@ -54,7 +60,9 @@ import {
   type S3Config,
   type WebDavConfig
 } from '@shared/types/backup'
+import type { FailureFacts } from '@shared/types/errorReporting'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 import type S3Storage from './S3Storage'
 import type WebDav from './WebDav'
@@ -144,6 +152,24 @@ export class BackupActiveWritersError extends Error {
     )
     this.name = 'BackupActiveWritersError'
   }
+}
+
+class BackupInputError extends Error {}
+
+export function classifyBackupFailure(error: unknown): FailureFacts {
+  if (
+    error instanceof BackupOperationBusyError ||
+    error instanceof BackupActiveWritersError ||
+    error instanceof BackupInputError
+  ) {
+    return { source: 'application', kind: 'expected', reason: 'backup_precondition', outcome: 'failed' }
+  }
+  const storage = classifyStorageFailure(error)
+  if (storage.kind === 'expected') return storage
+  const database = classifyDatabaseFailure(error)
+  if (database.reason !== 'database_failed') return database
+  const file = classifyFileFailure(error)
+  return file.kind === 'unknown' ? { ...file, kind: 'reliability', reason: 'backup_failed' } : file
 }
 
 class BackupManager {
@@ -259,8 +285,13 @@ class BackupManager {
     return this.runBackupWorkflow(() => this.backupDirect(fileName, destinationPath, slimBackup))
   }
 
-  private runBackupWorkflow<T>(operation: () => Promise<T>): Promise<T> {
-    return tryAcquire(this.operationMutex, new BackupOperationBusyError()).runExclusive(operation)
+  private async runBackupWorkflow<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await tryAcquire(this.operationMutex, new BackupOperationBusyError()).runExclusive(operation)
+    } catch (error) {
+      logFailure(logger, 'Backup workflow failed', error, 'backup.workflow', classifyBackupFailure(error))
+      throw error
+    }
   }
 
   private createBackupFileName(): string {
@@ -283,10 +314,27 @@ class BackupManager {
 
     try {
       signal?.throwIfAborted()
-      const suffix = `.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
-      const files = (await listFiles(signal)).filter(
-        (file) => file.fileName.startsWith('cherry-studio.') && file.fileName.endsWith(suffix)
-      )
+      const prefix = 'cherry-studio.'
+      const deviceSuffix = `.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
+      const files = (await listFiles(signal)).filter((file) => {
+        if (!file.fileName.startsWith(prefix) || !file.fileName.endsWith(deviceSuffix)) return false
+
+        const timestamp = file.fileName.slice(prefix.length, -deviceSuffix.length)
+        if (timestamp.length !== 14 && timestamp.length !== 17) return false
+        return [...timestamp].every((char) => char >= '0' && char <= '9')
+      })
+      // Order by the file-name timestamp: mtime can be rewritten by external copies or a bad clock,
+      // and equal mtimes have no tie-breaker. mtime and name only settle equal timestamps.
+      const fileNameTimestamp = (file: BackupFileInfo) => {
+        const timestamp = file.fileName.slice(prefix.length, -deviceSuffix.length)
+        return timestamp.length === 14 ? `${timestamp}000` : timestamp
+      }
+      files.sort((a, b) => {
+        const byTimestamp = fileNameTimestamp(b).localeCompare(fileNameTimestamp(a))
+        if (byTimestamp !== 0) return byTimestamp
+        const byModifiedTime = (Date.parse(b.modifiedTime) || 0) - (Date.parse(a.modifiedTime) || 0)
+        return byModifiedTime !== 0 ? byModifiedTime : b.fileName.localeCompare(a.fileName)
+      })
       for (const file of files.slice(maxBackups)) {
         await this.deleteWithRetry(file.fileName, deleteFile, signal, deleteAttempts)
       }
@@ -354,18 +402,26 @@ class BackupManager {
         const aiStreamManager = application.get('AiStreamManager')
         const jobManager = application.get('JobManager')
         const agentJobs = application.get('AgentJobsService')
+        const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         const writerHolds: Array<{ dispose(): void }> = []
         try {
           writerHolds.push(aiStreamManager.pause(quiesceReason))
           writerHolds.push(agentLifecycle.pauseExecution(quiesceReason))
-          writerHolds.push(agentJobs.pause(quiesceReason))
           writerHolds.push(jobManager.pause(quiesceReason))
+          writerHolds.push(artifactBackfill.pause())
+          writerHolds.push(mcpTaskService.pause(quiesceReason))
+          writerHolds.push(mcpEvents.pause(quiesceReason))
 
           const writerVerdicts = await Promise.all([
             agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            jobManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            jobManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
           signal?.throwIfAborted()
           this.assertWritersDrained(writerVerdicts)
@@ -512,7 +568,7 @@ class BackupManager {
       logger.info('[backupDirect] Backup completed successfully')
       return backupedFilePath
     } catch (error) {
-      logger.error('[backupDirect] Backup failed:', error as Error)
+      logFailure(logger, '[backupDirect] Backup failed:', error, 'backup.create', classifyBackupFailure(error))
       if (output && !output.destroyed) {
         await output.abort()
       }
@@ -745,14 +801,14 @@ class BackupManager {
       onProgress({ stage: 'extracted', progress: 20, total: 100 })
 
       if (!(await fs.pathExists(path.join(extractionDir, 'metadata.json')))) {
-        throw new Error(
+        throw new BackupInputError(
           `Unsupported v1 backup. Cherry Studio v2 can only restore backup version ${DIRECT_BACKUP_VERSION}.`
         )
       }
 
       await this.restoreDirect(extractionDir)
     } catch (error) {
-      logger.error('Restore failed:', error as Error)
+      logFailure(logger, 'Restore failed:', error, 'backup.restore', classifyBackupFailure(error))
       const reportedError = await this.withAvailableDiskSpace(error, extractionDir)
       throw reportedError
     } finally {
@@ -921,29 +977,37 @@ class BackupManager {
 
       // Flush both the staged contents and the staging root's restoreId
       // directory entry before publishing the durable journal.
-      this.fsyncTree(stagingRoot)
+      await this.fsyncTree(stagingRoot)
 
       const jobManager = application.get('JobManager')
       const agentJobs = application.get('AgentJobsService')
-      const heartbeatHold = agentJobs.pause('backup restore: stage promotion journal')
       const quiesceHold = jobManager.pause('backup restore: stage promotion journal')
       const agentLifecycle = application.get('AgentLifecycleService')
       const agentIngressHold = agentLifecycle.pauseIngress('backup restore')
       const writerHolds: Array<{ dispose(): void }> = []
       try {
-        const [heartbeatVerdict] = await Promise.all([
+        const [agentJobsVerdict] = await Promise.all([
           agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
           this.assertJobsDrained(jobManager)
         ])
-        this.assertWritersDrained([heartbeatVerdict])
+        this.assertWritersDrained([agentJobsVerdict])
         this.assertWritersDrained([await agentLifecycle.drainIngress({ timeoutMs: QUIESCE_TIMEOUT_MS })])
         const aiStreamManager = application.get('AiStreamManager')
+        const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         writerHolds.push(aiStreamManager.pause('backup restore'))
         writerHolds.push(agentLifecycle.pauseExecution('backup restore'))
+        writerHolds.push(artifactBackfill.pause())
+        writerHolds.push(mcpTaskService.pause('backup restore'))
+        writerHolds.push(mcpEvents.pause('backup restore'))
         this.assertWritersDrained(
           await Promise.all([
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
         )
         this.assertNoActiveDataWriters()
@@ -974,11 +1038,16 @@ class BackupManager {
           for (const hold of writerHolds.reverse()) hold.dispose()
           agentIngressHold.dispose()
           quiesceHold.dispose()
-          heartbeatHold.dispose()
         }
       }
     } catch (error) {
-      logger.error('[restoreDirect] Restore staging failed:', error as Error)
+      logFailure(
+        logger,
+        '[restoreDirect] Restore staging failed:',
+        error,
+        'backup.stage_restore',
+        classifyBackupFailure(error)
+      )
       throw error
     } finally {
       if (!journalCommitted) {
@@ -991,15 +1060,15 @@ class BackupManager {
     const raw = (await fs.readJson(path.join(extractionDir, 'metadata.json'))) as Record<string, unknown>
 
     if (!raw || typeof raw !== 'object' || raw.appName !== 'Cherry Studio') {
-      throw new Error('This backup file is not from Cherry Studio and cannot be restored')
+      throw new BackupInputError('This backup file is not from Cherry Studio and cannot be restored')
     }
     if (typeof raw.version === 'number' && raw.version > DIRECT_BACKUP_VERSION) {
-      throw new Error(
+      throw new BackupInputError(
         `${BACKUP_NEWER_VERSION_ERROR_CODE}: This backup was created by a newer version of Cherry Studio (backup version ${String(raw.version)}) and cannot be restored on this version (supports ${DIRECT_BACKUP_VERSION}). Please update Cherry Studio and try again.`
       )
     }
     if (raw.version !== DIRECT_BACKUP_VERSION) {
-      throw new Error(
+      throw new BackupInputError(
         `Unsupported backup version ${String(raw.version)}. Cherry Studio v2 can only restore backup version ${DIRECT_BACKUP_VERSION}.`
       )
     }
@@ -1092,12 +1161,7 @@ class BackupManager {
       )
       return true
     }
-    if (chain.length > bundled.length) {
-      return false
-    }
-    return chain.every(
-      (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
-    )
+    return isMigrationChainPrefix(chain, bundled)
   }
 
   private async createJournalResource(input: {
@@ -1233,33 +1297,33 @@ class BackupManager {
     )
   }
 
-  private fsyncTree(entryPath: string): void {
-    const stats = fs.lstatSync(entryPath)
+  private async fsyncTree(entryPath: string): Promise<void> {
+    const stats = await fs.lstat(entryPath)
     if (stats.isSymbolicLink()) {
       throw new Error(`Refusing to commit a symlink in restore staging: ${entryPath}`)
     }
 
     if (stats.isDirectory()) {
-      for (const child of fs.readdirSync(entryPath)) {
-        this.fsyncTree(path.join(entryPath, child))
+      for (const child of await fs.readdir(entryPath)) {
+        await this.fsyncTree(path.join(entryPath, child))
       }
       if (process.platform !== 'win32') {
-        const fd = fs.openSync(entryPath, 'r')
+        const fd = await fs.open(entryPath, 'r')
         try {
-          fs.fsyncSync(fd)
+          await fs.fsync(fd)
         } finally {
-          fs.closeSync(fd)
+          await fs.close(fd)
         }
       }
       return
     }
 
     if (stats.isFile()) {
-      const fd = fs.openSync(entryPath, process.platform === 'win32' ? 'r+' : 'r')
+      const fd = await fs.open(entryPath, process.platform === 'win32' ? 'r+' : 'r')
       try {
-        fs.fsyncSync(fd)
+        await fs.fsync(fd)
       } finally {
-        fs.closeSync(fd)
+        await fs.close(fd)
       }
     }
   }
@@ -1281,7 +1345,13 @@ class BackupManager {
 
       return await this.restore(_, backupPath)
     } catch (error) {
-      logger.error('[BackupManager] Local restore failed:', error as Error)
+      logFailure(
+        logger,
+        '[BackupManager] Local restore failed:',
+        error,
+        'backup.restore_local',
+        classifyBackupFailure(error)
+      )
       throw error
     }
   }
@@ -1303,7 +1373,13 @@ class BackupManager {
         await pipeline(webdavClient.createReadStream(filename), fs.createWriteStream(backupedFilePath))
         await this.restoreUnlocked(backupedFilePath)
       } catch (error: any) {
-        logger.error('Failed to restore from WebDAV:', error)
+        logFailure(
+          logger,
+          'Failed to restore from WebDAV:',
+          error,
+          'backup.restore_webdav',
+          classifyBackupFailure(error)
+        )
         const reportedError = await this.withAvailableDiskSpace(error, downloadDir)
         throw reportedError
       } finally {
@@ -1335,7 +1411,13 @@ class BackupManager {
         logger.info(`S3 restore file downloaded successfully: ${filename}`)
         await this.restoreUnlocked(backupedFilePath)
       } catch (error: any) {
-        logger.error('[BackupManager] Failed to restore from S3:', error)
+        logFailure(
+          logger,
+          '[BackupManager] Failed to restore from S3:',
+          error,
+          'backup.restore_s3',
+          classifyBackupFailure(error)
+        )
         const reportedError = await this.withAvailableDiskSpace(error, downloadDir)
         throw reportedError
       } finally {
@@ -1394,7 +1476,9 @@ class BackupManager {
 
     try {
       const stats = await fs.promises.statfs(probePath)
-      return new Error(`${BACKUP_DISK_FULL_ERROR_CODE}:${stats.bsize * stats.bavail}`)
+      const reported = new Error(`${BACKUP_DISK_FULL_ERROR_CODE}:${stats.bsize * stats.bavail}`)
+      if (hasReportingOwner(error)) markReportingHandled(reported)
+      return reported
     } catch (statError) {
       logger.warn('Failed to read available disk space after ENOSPC', { probePath, statError })
       return error
@@ -1649,9 +1733,9 @@ class BackupManager {
         }))
         .sort((a, b) => new Date(b.modifiedTime).getTime() - new Date(a.modifiedTime).getTime())
     } catch (error: any) {
-      logger.error('Failed to list WebDAV files:', error)
+      logFailure(logger, 'Failed to list WebDAV files:', error, 'backup.list_webdav', classifyBackupFailure(error))
       if (signal?.aborted) throw signal.reason
-      throw new Error(error.message || 'Failed to list backup files')
+      throw Object.assign(new Error(error.message || 'Failed to list backup files'), { reportingHandled: true })
     }
   }
 
@@ -1858,9 +1942,9 @@ class BackupManager {
       const webdavClient = await this.getWebDavInstance(webdavConfig)
       return await webdavClient.deleteFile(fileName, signal)
     } catch (error: any) {
-      logger.error('Failed to delete WebDAV file:', error)
+      logFailure(logger, 'Failed to delete WebDAV file:', error, 'backup.delete_webdav', classifyBackupFailure(error))
       if (signal?.aborted) throw signal.reason
-      throw new Error(error.message || 'Failed to delete backup file')
+      throw Object.assign(new Error(error.message || 'Failed to delete backup file'), { reportingHandled: true })
     }
   }
 
@@ -1882,9 +1966,14 @@ class BackupManager {
       for (const file of files) {
         signal?.throwIfAborted()
         const filePath = path.join(localBackupDir, file)
-        const stat = await fs.stat(filePath)
+        // lstat: a link must not borrow its target's mtime, and one unreadable entry (removed after
+        // readdir, locked) must not fail the whole listing.
+        const stat = await fs.lstat(filePath).catch((error: Error) => {
+          logger.warn('[BackupManager] Skipping unreadable backup entry', { filePath, error })
+          return null
+        })
 
-        if (stat.isFile() && file.endsWith('.zip')) {
+        if (stat?.isFile() && file.endsWith('.zip')) {
           result.push({
             fileName: file,
             modifiedTime: stat.mtime.toISOString(),
@@ -2017,9 +2106,9 @@ class BackupManager {
 
       return files.sort((a, b) => new Date(b.modifiedTime).getTime() - new Date(a.modifiedTime).getTime())
     } catch (error: any) {
-      logger.error('Failed to list S3 files:', error)
+      logFailure(logger, 'Failed to list S3 files:', error, 'backup.list_s3', classifyBackupFailure(error))
       if (signal?.aborted) throw signal.reason
-      throw new Error(error.message || 'Failed to list backup files')
+      throw Object.assign(new Error(error.message || 'Failed to list backup files'), { reportingHandled: true })
     }
   }
 
@@ -2035,9 +2124,9 @@ class BackupManager {
       const s3Client = await this.getS3Storage(s3Config)
       return await s3Client.deleteFile(fileName, signal)
     } catch (error: any) {
-      logger.error('Failed to delete S3 file:', error)
+      logFailure(logger, 'Failed to delete S3 file:', error, 'backup.delete_s3', classifyBackupFailure(error))
       if (signal?.aborted) throw signal.reason
-      throw new Error(error.message || 'Failed to delete backup file')
+      throw Object.assign(new Error(error.message || 'Failed to delete backup file'), { reportingHandled: true })
     }
   }
 }

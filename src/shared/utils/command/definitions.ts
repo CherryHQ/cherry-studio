@@ -19,6 +19,7 @@ export const COMMAND_DEFINITIONS = [
     keybinding: {
       defaultBinding: ['Escape'],
       editable: false,
+      enableToggle: true,
       // A MiniApp guest owns Escape (closing its own dialogs); the host must not steal it.
       when: '!webview.focused'
     }
@@ -48,6 +49,96 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: ['CommandOrControl', '[']
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_1',
+    titleKey: 'settings.shortcuts.open_sidebar_item_1',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '1'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_2',
+    titleKey: 'settings.shortcuts.open_sidebar_item_2',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '2'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_3',
+    titleKey: 'settings.shortcuts.open_sidebar_item_3',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '3'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_4',
+    titleKey: 'settings.shortcuts.open_sidebar_item_4',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '4'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_5',
+    titleKey: 'settings.shortcuts.open_sidebar_item_5',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '5'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_6',
+    titleKey: 'settings.shortcuts.open_sidebar_item_6',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '6'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_7',
+    titleKey: 'settings.shortcuts.open_sidebar_item_7',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '7'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_8',
+    titleKey: 'settings.shortcuts.open_sidebar_item_8',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '8'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'app.sidebar.open_9',
+    titleKey: 'settings.shortcuts.open_sidebar_item_9',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', '9'],
+      when: '!webview.focused'
     }
   }),
   defineCommand({
@@ -120,6 +211,16 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'agent.workspace.open',
+    titleKey: 'settings.shortcuts.open_workspace',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'O'],
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
     id: 'chat.input.focus',
     titleKey: 'settings.shortcuts.focus_input',
     categoryKey: 'settings.shortcuts.chat',
@@ -145,6 +246,16 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: ['CommandOrControl', 'Shift', 'C']
+    }
+  }),
+  defineCommand({
+    id: 'chat.message.quote_selection',
+    titleKey: 'chat.message.quote',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'Shift', 'Y'],
+      when: '!input.focused && !webview.focused'
     }
   }),
   defineCommand({
@@ -240,7 +351,8 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.topic',
     scope: 'renderer',
     keybinding: {
-      defaultBinding: ['CommandOrControl', 'N']
+      defaultBinding: ['CommandOrControl', 'N'],
+      when: '!input.focused'
     }
   }),
   defineCommand({
@@ -259,6 +371,16 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: ['CommandOrControl', ']']
+    }
+  }),
+  defineCommand({
+    id: 'resource.delete_permanently',
+    titleKey: 'settings.shortcuts.delete_current_list_item',
+    categoryKey: 'settings.shortcuts.topic',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'Backspace'],
+      when: 'resource.focused && !input.focused'
     }
   }),
   defineCommand({
@@ -307,6 +429,96 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'tab.open_1',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '1'], darwin: ['Ctrl', '1'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_2',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '2'], darwin: ['Ctrl', '2'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_3',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '3'], darwin: ['Ctrl', '3'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_4',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '4'], darwin: ['Ctrl', '4'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_5',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '5'], darwin: ['Ctrl', '5'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_6',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '6'], darwin: ['Ctrl', '6'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_7',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '7'], darwin: ['Ctrl', '7'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_8',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '8'], darwin: ['Ctrl', '8'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'tab.open_9',
+    titleKey: 'settings.shortcuts.number_keys.tabs',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', '9'], darwin: ['Ctrl', '9'] },
+      when: '!webview.focused'
+    }
+  }),
+  defineCommand({
     id: 'tab.next',
     titleKey: 'settings.shortcuts.next_tab',
     categoryKey: 'settings.shortcuts.general',
@@ -323,6 +535,76 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: { default: ['CommandOrControl', 'Shift', 'Tab'], darwin: ['Ctrl', 'Shift', 'Tab'] }
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.toggle_bottom',
+    titleKey: 'settings.shortcuts.workbench_toggle_bottom',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.new_tab',
+    titleKey: 'settings.shortcuts.workbench_new_tab',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_terminal',
+    titleKey: 'settings.shortcuts.workbench_open_terminal',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'J'],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_files',
+    titleKey: 'settings.shortcuts.workbench_open_files',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_changes',
+    titleKey: 'settings.shortcuts.workbench_open_changes',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_browser',
+    titleKey: 'settings.shortcuts.workbench_open_browser',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_trace',
+    titleKey: 'settings.shortcuts.workbench_open_trace',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
     }
   })
 ] as const satisfies readonly CommandDefinition[]

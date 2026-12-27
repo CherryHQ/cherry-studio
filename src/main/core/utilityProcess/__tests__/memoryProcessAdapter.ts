@@ -41,6 +41,7 @@ class FakePort implements PortLike {
 
   postMessage(message: unknown): void {
     if (this.closed) return
+    // oxlint-disable-next-line no-restricted-globals -- Emulate the real process transport ownership boundary for synthetic frames.
     this.peer.enqueue(structuredClone(message))
   }
 
@@ -230,8 +231,6 @@ export interface MemoryProcessAdapter extends ProcessAdapter {
 function createHandle(child: MemoryChild, options: MemoryAdapterOptions): ProcessHandle {
   let spawnListener: (() => void) | null = null
   let messageListener: ((data: unknown) => void) | null = null
-  let errorListener: ((info: { type: string; location: string; report: string }) => void) | null = null
-  void errorListener
   let spawned = false
   child.mainPort.on('message', ({ data }) => messageListener?.(data))
   child.mainPort.start()
@@ -245,12 +244,14 @@ function createHandle(child: MemoryChild, options: MemoryAdapterOptions): Proces
       return child.exited ? undefined : child.pid
     },
     connect(frame) {
+      // oxlint-disable-next-line no-restricted-globals -- Emulate the real process transport ownership boundary for synthetic frames.
       const cloned = structuredClone(frame)
       queueMicrotask(() => {
         if (!child.exited) child.receiveConnect(cloned)
       })
     },
     send(frame) {
+      // oxlint-disable-next-line no-restricted-globals -- Emulate the real process transport ownership boundary for synthetic frames.
       const cloned = structuredClone(frame)
       child.frames.push(cloned)
       child.childPort.enqueue(cloned)
@@ -274,9 +275,7 @@ function createHandle(child: MemoryChild, options: MemoryAdapterOptions): Proces
     onStderrLine(listener) {
       child.stderrListener = listener
     },
-    onError(listener) {
-      errorListener = listener
-    }
+    onError() {}
   }
 }
 

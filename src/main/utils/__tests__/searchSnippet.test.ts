@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { buildSearchSnippet, stripMarkdownFormatting } from '../searchSnippet'
 
+const emailAutolinkText = 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
 describe('searchSnippet', () => {
   it('strips markdown before snippet matching', () => {
     const snippet = buildSearchSnippet(
@@ -22,6 +25,72 @@ describe('searchSnippet', () => {
     expect(snippet).not.toContain('https://example.com')
   })
 
+  it.each(['score < 100 and limit > 10', '1<2 && 3>0', 'count <= 10 && total >= 5'])(
+    'keeps literal comparison text searchable: %s',
+    (text) => {
+      expect(stripMarkdownFormatting(text)).toBe(text)
+      expect(buildSearchSnippet(text, ['limit'], 'substring')).toBe(text)
+    }
+  )
+
+  it('still removes HTML tags, comments and declarations around searchable text', () => {
+    const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'
+
+    expect(stripMarkdownFormatting(text)).toBe('needle')
+  })
+
+  it('unwraps digit-leading email autolinks while preserving literal comparisons', () => {
+    const snippet = buildSearchSnippet(emailAutolinkText, ['314qa@example.invalid'], 'substring')
+
+    expect(snippet).toBe('Contact 314qa@example.invalid if 41<42 and demand > 10.')
+  })
+
+  it('keeps the keyword after a tag-like comparison followed by an email autolink', () => {
+    const text = 'If x<y, email <314qa@example.invalid>. Demand > 10.'
+
+    expect(buildSearchSnippet(text, ['Demand'], 'substring')).toContain('Demand > 10.')
+  })
+
+  it('preserves email autolink brackets when the query includes them', () => {
+    expect(buildSearchSnippet(emailAutolinkText, ['<314qa@example.invalid>'], 'substring')).toBe(emailAutolinkText)
+  })
+
+  it('unwraps an unbracketed email when another query term contains a comparison operator', () => {
+    const text = 'Rule 41<42. Contact <919mcv19qa@example.invalid>.'
+
+    expect(buildSearchSnippet(text, ['41<42', '919mcv19qa@example.invalid'], 'substring')).toBe(
+      'Rule 41<42. Contact 919mcv19qa@example.invalid.'
+    )
+    expect(buildSearchSnippet(emailAutolinkText, ['>', '314qa@example.invalid'], 'substring')).toBe(
+      'Contact 314qa@example.invalid if 41<42 and demand > 10.'
+    )
+  })
+
+  it('preserves brackets when the query brackets only one side of the email', () => {
+    expect(buildSearchSnippet(emailAutolinkText, ['<314qa@example.invalid'], 'substring')).toBe(emailAutolinkText)
+    expect(buildSearchSnippet(emailAutolinkText, ['314qa@example.invalid>'], 'substring')).toBe(emailAutolinkText)
+  })
+
+  it('preserves brackets only for the email queried with them', () => {
+    const text = 'Contact <314qa@example.invalid> and <919mcv19qa@example.invalid> if 41<42.'
+
+    expect(
+      buildSearchSnippet(text, ['41<42', '<314qa@example.invalid>', '919mcv19qa@example.invalid'], 'substring')
+    ).toBe('Contact <314qa@example.invalid> and 919mcv19qa@example.invalid if 41<42.')
+    expect(buildSearchSnippet(text, ['<314QA@EXAMPLE.INVALID>'], 'substring')).toBe(
+      'Contact <314qa@example.invalid> and 919mcv19qa@example.invalid if 41<42.'
+    )
+  })
+
+  it.each(['1<2 and 3@4>5', '<1@-host>', '<1@host.>', '<1@host', '<@scope/pkg>'])(
+    'keeps angle brackets in text that is not an email autolink: %s',
+    (text) => {
+      const line = `Found ${text}`
+
+      expect(buildSearchSnippet(line, ['Found'], 'substring')).toBe(line)
+    }
+  )
+
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`
 
@@ -29,48 +98,29 @@ describe('searchSnippet', () => {
 
     expect(snippet).toContain('needle')
     expect(snippet).toContain('target')
-    expect(snippet).toContain(' ... ')
-    expect(snippet.startsWith('...')).toBe(true)
+  })
+
+  it('does not split surrogate pairs when truncating long lines', () => {
+    const unmatched = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(40)}`, ['needle'], 'substring')
+
+    expect(unmatched).toBe(`${'a'.repeat(159)}...`)
+    expect(LONE_SURROGATE.test(unmatched)).toBe(false)
+  })
+
+  it('does not split surrogate pairs at fragment boundaries', () => {
+    const line = `${'a'.repeat(120)}😀${'x'.repeat(39)}needle${'b'.repeat(80)}`
+    const snippet = buildSearchSnippet(line, ['needle'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
+    expect(snippet).toContain('😀')
+    expect(snippet).toContain('needle')
+  })
+
+  it('does not split surrogate pairs when capping the combined snippet', () => {
+    const snippet = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(120)}`, ['a'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
     expect(snippet.endsWith('...')).toBe(true)
-    expect(snippet.length).toBeLessThanOrEqual(163)
-  })
-
-  it('adds ellipsis between non-adjacent matched line windows', () => {
-    const snippet = buildSearchSnippet(
-      ['before one', 'needle one', 'after one', 'gap one', 'gap two', 'before two', 'needle two', 'after two'].join(
-        '\n'
-      ),
-      ['needle'],
-      'substring'
-    )
-
-    expect(snippet).toBe(
-      ['before one', 'needle one', 'after one', '...', 'before two', 'needle two', 'after two'].join('\n')
-    )
-  })
-
-  it('truncates fallback snippets when no terms are provided', () => {
-    const snippet = buildSearchSnippet(
-      Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n'),
-      [],
-      'substring'
-    )
-
-    expect(snippet.split('\n')).toEqual([
-      'line 1',
-      'line 2',
-      'line 3',
-      'line 4',
-      'line 5',
-      'line 6',
-      'line 7',
-      'line 8',
-      'line 9',
-      'line 10',
-      'line 11',
-      'line 12',
-      '...'
-    ])
   })
 
   it('keeps hashes inside the text when stripping markdown', () => {

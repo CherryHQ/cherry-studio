@@ -4,11 +4,18 @@ import type { DirectEndpoint } from '@cherrystudio/remote-protocol'
 import type { RemoteProviderId, WebSearchCapability as SharedWebSearchCapability } from '@cherrystudio/web-search'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { BootConfigPreferenceKeys } from '@shared/data/bootConfig/bootConfigTypes'
+import type { LocalChatSettings } from '@shared/data/presets/localLlm'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { AgentLanguage } from '@shared/data/types/agentLanguage'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { CodeCli } from '@shared/types/codeCli'
 import type { ShortcutBinding } from '@shared/utils/shortcut'
 
 import type { PreferenceSchemas } from './preferenceSchemas'
+
+export type { AgentSessionShowConfig, AgentSessionShowField, ConversationListSort } from '../types/conversationList'
+export type LocalChatModelSettings = Partial<Record<LocalModelBundleId, LocalChatSettings>>
+export type LocalModelDownloadSource = 'auto' | 'huggingface' | 'hf-mirror' | 'modelscope'
 
 /** DB-backed preferences only (stored in SQLite) */
 export type PreferenceDefaultScopeType = PreferenceSchemas['default']
@@ -37,8 +44,29 @@ export type PreferenceShortcutType = {
 /** Global menu presentation mode: native system menus or Cherry custom menus. */
 export type MenuPresentationMode = 'native' | 'cherry'
 
+export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
+
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
+
+export type AgentDetailsSectionConfig = { id: string; visible: boolean }
+
+export type AgentWorkbenchDockPosition = 'right' | 'bottom'
+
+export type AgentWorkbenchConfig = {
+  order: string[]
+  pinnedIds: string[]
+  hiddenIds: string[]
+  dockPosition: AgentWorkbenchDockPosition
+}
+
+export type AgentWorkbenchHintsConfig = {
+  launcherHintDismissed: boolean
+  terminalDockHintDismissed: boolean
+  hasMovedDock: boolean
+  tipsDisabled: boolean
+  seenToolIds: string[] | null
+}
 
 export type OnboardingProviderSetupStatus = 'pending' | 'completed' | 'skipped'
 
@@ -107,6 +135,7 @@ export enum ThemeMode {
 export type LanguageVarious =
   | 'zh-CN'
   | 'zh-TW'
+  | 'cs-CZ'
   | 'de-DE'
   | 'el-GR'
   | 'en-US'
@@ -114,6 +143,8 @@ export type LanguageVarious =
   | 'fr-FR'
   | 'it-IT'
   | 'ja-JP'
+  | 'ko-KR'
+  | 'pl-PL'
   | 'pt-PT'
   | 'ro-RO'
   | 'ru-RU'
@@ -122,6 +153,8 @@ export type LanguageVarious =
   | 'vi-VN'
 
 export type WindowStyle = 'transparent' | 'opaque'
+
+export type ComposerHistoryRecall = 'arrow' | 'ctrl_arrow' | 'off'
 
 /**
  * A composer key binding (send / line break / steer). Stored as a token array so the
@@ -136,18 +169,38 @@ export type TopicDisplayMode = 'time' | 'assistant'
 
 export type TopicTabPosition = 'left' | 'right'
 
-export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
+export type AgentSessionFilter =
+  | 'ordinary'
+  | 'scheduled'
+  | 'channel'
+  | 'imported'
+  | 'active'
+  | 'needs-you'
+  | 'idle'
+  | 'done'
+  | 'system'
+  | 'user'
+export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir' | 'status'
+
+export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
+export type RemoteRelayMode = 'auto' | 'official' | 'custom'
 
 export const SIDEBAR_FAVORITES = [
   'assistants',
   'agents',
+  'scheduled_tasks',
   'paintings',
+  'marketplace',
   'translate',
   'mini_app',
   'knowledge',
   'files',
   'code_tools',
   'notes',
+  'api_gateway',
+  'phone_remote',
+  'usage',
+  'archive',
   'openclaw'
 ] as const
 
@@ -286,6 +339,7 @@ export const WEB_SEARCH_PROVIDER_IDS = [
   'exa',
   'exa-mcp',
   'bocha',
+  'stepfun',
   'querit',
   'fetch',
   'jina',
@@ -297,12 +351,14 @@ export const WEB_SEARCH_PROVIDER_IDS = [
   'deepseek',
   'desearch',
   'searchapi',
+  'serpapi',
+  'serpkite',
   'duckduckgo'
 ] as const satisfies readonly (RemoteProviderId | 'fetch' | 'duckduckgo')[]
 
 export type WebSearchProviderId = (typeof WEB_SEARCH_PROVIDER_IDS)[number]
 
-export const WEB_SEARCH_CAPABILITIES = ['searchKeywords', 'fetchUrls'] as const
+export const WEB_SEARCH_CAPABILITIES = ['searchKeywords', 'fetchUrls', 'searchImages'] as const
 
 export type WebSearchCapability = SharedWebSearchCapability
 
@@ -359,9 +415,8 @@ export interface WebSearchProvider {
 // CodeCLI Types
 // ============================================================================
 
-import { CodeCli } from '@shared/types/codeCli'
-
-export const CODE_CLI_IDS = Object.values(CodeCli) as unknown as readonly [
+// Retain retired CLI configuration keys when reading and updating stored preferences.
+export const CODE_CLI_IDS = [...Object.values(CodeCli), 'gemini-cli'] as unknown as readonly [
   'claude-code',
   'openai-codex',
   'opencode',
@@ -374,6 +429,7 @@ export const CODE_CLI_IDS = Object.values(CodeCli) as unknown as readonly [
   'qoder-cli',
   'github-copilot-cli',
   'pi',
+  'omp',
   'hermes',
   'minimax-code'
 ]
@@ -401,12 +457,18 @@ export interface CodeCliToolState {
   current: string | null
   /** Terminal app — an id from `code_cli.get_available_terminals`. */
   terminal?: string
-  /** Working directory for this CLI tool (shared across all its providers). */
+  /** Legacy per-tool working directory and history, read when initializing the shared workspace. */
   directory?: string
+  directoryHistory?: string[]
 }
 
-/** Preference value for `feature.code_cli.configs`. */
-export type CodeCliConfigs = Partial<Record<CodeCliId, CodeCliToolState>>
+/** Code Mate state keyed by CLI id, or by preset id for ACP-only agents. */
+export type CodeCliConfigs = Partial<Record<string, CodeCliToolState>>
+
+export interface CodeCliWorkspace {
+  directory?: string
+  directoryHistory?: string[]
+}
 
 // ============================================================================
 // WebSearch Compression Types (v2 - Flattened)
@@ -439,7 +501,9 @@ export const FILE_PROCESSOR_IDS = [
   'ovocr',
   'mineru',
   'doc2x',
+  'minicpm',
   'mistral',
+  'jina',
   'open-mineru'
 ] as const
 
@@ -452,6 +516,8 @@ export type FileProcessorOptions = {
 export type FileProcessorCapabilityOverride = {
   apiHost?: string
   modelId?: string
+  formulaLevel?: 0 | 1 | 2
+  mergeCrossPageForms?: boolean
 }
 
 export type FileProcessorCapabilityOverrides = Partial<Record<FileProcessorFeature, FileProcessorCapabilityOverride>>
@@ -485,7 +551,13 @@ export type CustomToolDefinition = {
   requestedVersion?: string
 }
 
+export type { SkillSubscriptionSource } from '@shared/types/skillMarketplace'
+
 export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type HtmlArtifactDefaultView = 'preview' | 'code'
+
+export type ContextUsageDisplayFormat = 'compact' | 'exact'

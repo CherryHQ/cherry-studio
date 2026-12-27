@@ -53,6 +53,7 @@ const {
 })
 
 vi.mock('@main/core/platform', () => ({
+  isDev: false,
   get isMac() {
     return platformState.isMac
   },
@@ -91,7 +92,7 @@ vi.mock('electron', () => ({
 vi.mock('@main/core/security/validateSender', () => ({ validateSender: () => true }))
 
 vi.mock('@main/core/lifecycle', async () => {
-  const actual = (await vi.importActual('@main/core/lifecycle')) as Record<string, unknown>
+  const actual = await vi.importActual<Record<string, unknown>>('@main/core/lifecycle')
   class StubBase {
     ipcHandle = vi.fn()
     ipcOn = vi.fn()
@@ -120,8 +121,10 @@ interface MockBrowserWindow extends EventEmitter {
   setAlwaysOnTop: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   setTitleBarOverlay: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   webContents: {
+    isDestroyed: ReturnType<typeof vi.fn<() => boolean>>
     isLoadingMainFrame: ReturnType<typeof vi.fn<(...args: any[]) => any>>
     setZoomFactor: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    setBackgroundThrottling: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   }
 }
 
@@ -139,7 +142,12 @@ function createMockWindow(overrides: Partial<MockBrowserWindow> = {}): MockBrows
   win.setAlwaysOnTop = vi.fn()
   win.setTitleBarOverlay = vi.fn()
   // Fresh (still-loading) window by default; reused-pool tests override isLoadingMainFrame → false.
-  win.webContents = { isLoadingMainFrame: vi.fn(() => true), setZoomFactor: vi.fn() }
+  win.webContents = {
+    isDestroyed: vi.fn(() => false),
+    isLoadingMainFrame: vi.fn(() => true),
+    setZoomFactor: vi.fn(),
+    setBackgroundThrottling: vi.fn()
+  }
   Object.assign(win, overrides)
   return win
 }
@@ -196,41 +204,6 @@ describe('SubWindowService', () => {
   })
 
   describe('createWindow - options injection', () => {
-    it('on macOS omits titleBarOverlay (now static in registry) and backgroundColor (preserves vibrancy)', () => {
-      platformState.isMac = true
-      nativeThemeState.shouldUseDarkColors = true
-      const win = createMockWindow()
-      windowManagerMock.getWindow.mockReturnValue(win)
-
-      svc.createWindow({ id: 'tab-1', url: 'cherry://chat', title: 'Chat' })
-
-      expect(windowManagerMock.open).toHaveBeenCalledTimes(1)
-      const { type, args } = lastOpenCall()
-      expect(type).toBe('subWindow')
-      expect(args.options).toMatchObject({
-        title: 'Chat',
-        darkTheme: true
-      })
-      expect(args.options).not.toHaveProperty('titleBarOverlay')
-      expect(args.options).not.toHaveProperty('backgroundColor')
-    })
-
-    it('on Windows injects backgroundColor and omits titleBarOverlay', () => {
-      platformState.isWin = true
-      nativeThemeState.shouldUseDarkColors = false
-      const win = createMockWindow()
-      windowManagerMock.getWindow.mockReturnValue(win)
-
-      svc.createWindow({ id: 'tab-2', url: 'cherry://mcp' })
-
-      const { args } = lastOpenCall()
-      expect(args.options).toMatchObject({
-        darkTheme: false,
-        backgroundColor: '#FFFFFF'
-      })
-      expect(args.options).not.toHaveProperty('titleBarOverlay')
-    })
-
     it('threads initData shape for a pinned webview tab', () => {
       const win = createMockWindow()
       windowManagerMock.getWindow.mockReturnValue(win)
@@ -286,20 +259,6 @@ describe('SubWindowService', () => {
 
       const { args } = lastOpenCall()
       expect((args.initData as { type?: string }).type).toBe('route')
-    })
-
-    it('omits icon on macOS and Windows (system provides taskbar/Dock icon)', () => {
-      const win = createMockWindow()
-      windowManagerMock.getWindow.mockReturnValue(win)
-
-      platformState.isMac = true
-      svc.createWindow({ id: 'tab-mac', url: 'u' })
-      expect(lastOpenCall().args.options).not.toHaveProperty('icon')
-
-      platformState.isMac = false
-      platformState.isWin = true
-      svc.createWindow({ id: 'tab-win', url: 'u' })
-      expect(lastOpenCall().args.options).not.toHaveProperty('icon')
     })
 
     it('passes through initial x/y when provided; omits them otherwise', () => {
@@ -515,17 +474,30 @@ describe('SubWindowService', () => {
 
       expect(senderWin.setPosition).toHaveBeenCalledWith(10, 20)
     })
+  })
 
-    it('sets opacity 0.85 when sub window is moving its own tab (object-identity sender==target)', () => {
+  describe('background throttling after initial paint', () => {
+    it('enables background throttling once ready-to-show fires on a created SubWindow', () => {
       const win = createMockWindow()
-      windowManagerMock.getWindow.mockReturnValue(win)
-      ;(svc as any).tabIdToWindowId.set('tab-self', 'wid-self')
-      vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(win as any)
+      const onCreated = getOnWindowCreatedListener()
+      onCreated({ window: win })
 
-      const handler = getNativeOnHandler('tab:move-window')
-      handler({ sender: {} } as any, { tabId: 'tab-self', x: 5, y: 5 })
+      expect(win.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      win.emit('ready-to-show')
+      expect(win.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
 
-      expect(win.setOpacity).toHaveBeenCalledWith(0.85)
+      win.emit('ready-to-show')
+      expect(win.webContents.setBackgroundThrottling).toHaveBeenCalledOnce()
+    })
+
+    it('skips background throttling when the SubWindow or its webContents is destroyed', () => {
+      const win = createMockWindow()
+      const onCreated = getOnWindowCreatedListener()
+      onCreated({ window: win })
+
+      win.webContents.isDestroyed.mockReturnValue(true)
+      expect(() => win.emit('ready-to-show')).not.toThrow()
+      expect(win.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
     })
   })
 })

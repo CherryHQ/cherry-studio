@@ -8,7 +8,13 @@ import path from 'node:path'
 import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { expect } from 'vitest'
 
-import { runtimeId, ThreadFeed, type OperationResult, type ThreadSnapshot } from '@cherrystudio/agent-runtime'
+import {
+  isLivePartInput,
+  runtimeId,
+  ThreadFeed,
+  type OperationResult,
+  type ThreadSnapshot
+} from '@cherrystudio/agent-runtime'
 
 import {
   createClaudeCodeRuntime,
@@ -84,6 +90,7 @@ export async function fixture(overrides: Partial<ClaudeSessionOptions> = {}) {
   const errors: unknown[] = []
   const children: ChildProcess[] = []
   let count = 0
+  let refusal: { status: number; body: object } | undefined
   const server = createServer((req, res) => {
     if (req.method !== 'POST' || req.url?.split('?')[0] !== '/v1/messages') {
       res.writeHead(404).end('{}')
@@ -95,7 +102,13 @@ export async function fixture(overrides: Partial<ClaudeSessionOptions> = {}) {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
       const body = JSON.parse(Buffer.concat(chunks).toString())
-      pending.push({ body, reply: modelReply(res, `msg_runtime_${++count}`, body.model) })
+      count++
+      if (refusal) {
+        res.writeHead(refusal.status, { 'Content-Type': 'application/json', 'x-should-retry': 'false' })
+        res.end(JSON.stringify(refusal.body))
+      } else {
+        pending.push({ body, reply: modelReply(res, `msg_runtime_${count}`, body.model) })
+      }
     })().catch((error) => {
       errors.push(error)
       res.destroy()
@@ -154,7 +167,13 @@ export async function fixture(overrides: Partial<ClaudeSessionOptions> = {}) {
     options,
     errors,
     children,
+    get requestCount() {
+      return count
+    },
     runtime,
+    refuseRequests(status: number, body: object) {
+      refusal = { status, body }
+    },
     async request() {
       await expect.poll(() => pending.length, { timeout: 15000 }).toBeGreaterThan(0)
       return pending.shift()!
@@ -173,10 +192,9 @@ export async function observe(handle: ClaudeThreadHandle) {
   const native: (SDKMessage | ClaudeCommandLifecycle)[] = []
   const initial: ThreadSnapshot = {
     type: 'snapshot',
-    coverage: 'live-only',
     messages: [],
     inputs: [],
-    activity: { scope: 'foreground', state: 'unknown' }
+    activity: { state: 'unknown' }
   }
   const state = new ThreadFeed(initial, (error) => {
     throw error
@@ -185,7 +203,9 @@ export async function observe(handle: ClaudeThreadHandle) {
     await handle.claude.observe((batch) => {
       batches.push(batch)
       native.push(...batch.native.flatMap((entry) => (entry.source === 'live' ? [entry.message] : [])))
-      for (const event of batch.events) state.publish(event)
+      for (const event of batch.events)
+        if (isLivePartInput(event)) state.publishPart(event)
+        else state.publish(event)
     })
   )
   return {

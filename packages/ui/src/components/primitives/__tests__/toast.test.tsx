@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -49,7 +49,7 @@ describe('Toast', () => {
     expect(screen.getByText('First').closest('[inert]')).not.toBeNull()
   })
 
-  it('pauses existing and newly arriving notifications while expanded and resumes the remaining timeout', () => {
+  it('pauses a single notification and newly arriving notifications during interaction, then resumes the remaining timeout', () => {
     vi.useFakeTimers()
     render(<ToastViewport />)
     act(() => {
@@ -60,6 +60,10 @@ describe('Toast', () => {
     })
     const region = screen.getByRole('region', { name: 'notifications' })
     fireEvent.mouseEnter(region)
+    act(() => {
+      vi.advanceTimersByTime(5000)
+    })
+    expect(screen.getByText('First')).toBeInTheDocument()
     act(() => {
       toast.info({ title: 'Second', timeout: 1000 })
     })
@@ -104,6 +108,22 @@ describe('Toast', () => {
     expect(screen.getByText('Saved')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'notifications' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
+  })
+
+  it('keeps long titles wrapped inside a viewport-bounded scroll area', () => {
+    render(<ToastViewport />)
+
+    // #28413: a 2714-character model ID must remain readable below the viewport edge.
+    const message = `Default model switched to ${'model-' + 'x'.repeat(2700) + '-the-end'}`
+    act(() => {
+      toast.info(message)
+    })
+
+    const title = within(screen.getByRole('status')).getByTitle(message)
+    expect(title).toHaveClass('break-words')
+    expect(title).not.toHaveClass('truncate')
+    expect(title.parentElement).toHaveClass('max-h-[calc(100dvh-6rem)]', 'overflow-y-auto')
+    expect(title).toHaveTextContent(message)
   })
 
   it('shows technical details only on request while preserving the recovery action', async () => {

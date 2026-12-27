@@ -14,6 +14,7 @@
  * currently fall back to inline base64 here.
  */
 
+import { hash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 import mime from 'mime'
@@ -26,6 +27,112 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('ai:fileProcessor')
+// Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
+// This is an attachment compatibility target, not a universal provider minimum.
+const MIN_ATTACHMENT_IMAGE_EDGE = 15
+const MAX_IMAGE_VALIDATIONS = 512
+/** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
+const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
+const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
+const MAX_COMPRESSED_IMAGE_EDGE = 2000
+const MAX_LONG_SCREENSHOT_EDGE = 4096
+const MIN_PROTECTED_SHORT_EDGE = 768
+const REENCODE_OPAQUE_MIN_BYTES = 64 * 1024
+const REENCODE_ALPHA_MIN_BYTES = 128 * 1024
+const COMPRESSED_JPEG_QUALITY = 82
+export const MAX_COMPRESSED_IMAGE_CACHE_BYTES = 32 * 1024 * 1024
+export const MAX_COMPRESSED_IMAGE_CACHE_ENTRY_BYTES = 4 * 1024 * 1024
+
+export type AttachmentImageCompressionMode = 'full' | 'preserve-geometry'
+
+export interface CompressedImagePayload {
+  base64: string
+  mediaType: string
+}
+
+export interface CompressedImageCacheOptions {
+  maxBytes?: number
+  maxEntryBytes?: number
+  maxUnchangedEntries?: number
+}
+
+/**
+ * Bounded byte-budget LRU for heavy compressed image payloads, keeping
+ * lightweight unchanged/no-op decisions in a separate count-bounded map.
+ */
+export class CompressedImageCache {
+  private readonly maxBytes: number
+  private readonly maxEntryBytes: number
+  private readonly maxUnchangedEntries: number
+  private readonly payloads = new Map<string, { base64: string; mediaType: string; bytes: number }>()
+  private readonly unchanged = new Map<string, true>()
+  private currentBytes = 0
+
+  constructor(options: CompressedImageCacheOptions = {}) {
+    this.maxBytes = options.maxBytes ?? MAX_COMPRESSED_IMAGE_CACHE_BYTES
+    this.maxEntryBytes = options.maxEntryBytes ?? MAX_COMPRESSED_IMAGE_CACHE_ENTRY_BYTES
+    this.maxUnchangedEntries = options.maxUnchangedEntries ?? MAX_IMAGE_VALIDATIONS
+  }
+
+  get totalBytes(): number {
+    return this.currentBytes
+  }
+
+  get size(): number {
+    return this.payloads.size
+  }
+
+  get unchangedSize(): number {
+    return this.unchanged.size
+  }
+
+  get(key: string): CompressedImagePayload | null | undefined {
+    if (this.unchanged.has(key)) {
+      this.unchanged.delete(key)
+      this.unchanged.set(key, true)
+      return null
+    }
+    const hit = this.payloads.get(key)
+    if (!hit) return undefined
+    this.payloads.delete(key)
+    this.payloads.set(key, hit)
+    return { base64: hit.base64, mediaType: hit.mediaType }
+  }
+
+  recordUnchanged(key: string): void {
+    const existing = this.payloads.get(key)
+    if (existing) {
+      this.payloads.delete(key)
+      this.currentBytes -= existing.bytes
+    }
+    if (this.unchanged.has(key)) this.unchanged.delete(key)
+    this.unchanged.set(key, true)
+    if (this.unchanged.size > this.maxUnchangedEntries) {
+      this.unchanged.delete(this.unchanged.keys().next().value!)
+    }
+  }
+
+  setCompressed(key: string, payload: CompressedImagePayload): void {
+    const bytes = Buffer.byteLength(payload.base64, 'ascii')
+    if (this.maxBytes <= 0 || bytes > this.maxEntryBytes || bytes > this.maxBytes) return
+    if (this.unchanged.has(key)) this.unchanged.delete(key)
+    const prev = this.payloads.get(key)
+    if (prev) {
+      this.payloads.delete(key)
+      this.currentBytes -= prev.bytes
+    }
+    while (this.currentBytes + bytes > this.maxBytes && this.payloads.size > 0) {
+      const oldestKey = this.payloads.keys().next().value!
+      const oldest = this.payloads.get(oldestKey)!
+      this.payloads.delete(oldestKey)
+      this.currentBytes -= oldest.bytes
+    }
+    this.payloads.set(key, { ...payload, bytes })
+    this.currentBytes += bytes
+  }
+}
+
+const compressedImages = new CompressedImageCache()
 
 // `type/subtype`, per RFC 6838; `*` in the subtype allows the `image/*`
 // placeholder the ai-sdk gateway converters emit for remote images with no
@@ -85,6 +192,30 @@ async function fileUrlToDataUrl(fileUrl: string) {
   }
 }
 
+// An MPF APP2 segment marks a JPEG container with additional images.
+function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return false
+
+  let offset = 2
+  while (bytes[offset] === 0xff) {
+    do {
+      offset++
+    } while (bytes[offset] === 0xff)
+
+    const marker = bytes[offset++]
+    if (marker === 0x01) continue
+    if (marker === 0xda || marker === 0xd9 || offset + 2 > bytes.length) break
+
+    const length = bytes.readUInt16BE(offset)
+    if (length < 2 || offset + length > bytes.length) break
+    if (marker === 0xe2 && length >= 6 && bytes.toString('latin1', offset + 2, offset + 6) === 'MPF\0') {
+      return true
+    }
+    offset += length
+  }
+  return false
+}
+
 /**
  * Materialize a native file part into a provider-compatible representation,
  * returning the rewritten part (or `null` if the bytes are unreadable, so the
@@ -105,22 +236,213 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   // remote URLs or reject other formats merely because this decoder lacks them.
   if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:'))
     return normalized
+  // History images repeat on every native model call; validate each content once.
+  const key = hash('sha256', normalized.url)
+  const known = imageValidations.get(key)
+  if (known !== undefined) {
+    imageValidations.delete(key)
+    imageValidations.set(key, known)
+    return (
+      known &&
+      (known.url
+        ? { ...normalized, url: known.url, ...(known.mediaType ? { mediaType: known.mediaType } : {}) }
+        : normalized)
+    )
+  }
+  const validated = await validateImage(normalized)
+  imageValidations.set(
+    key,
+    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
+  )
+  if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
+  return validated
+}
+
+function resolveCompressedDimensions(
+  displayWidth: number,
+  displayHeight: number,
+  imageCompression: AttachmentImageCompressionMode
+): { targetWidth: number; targetHeight: number; needsResize: boolean } {
+  if (imageCompression !== 'full') {
+    return { targetWidth: displayWidth, targetHeight: displayHeight, needsResize: false }
+  }
+  const longEdge = Math.max(displayWidth, displayHeight)
+  const shortEdge = Math.min(displayWidth, displayHeight)
+  if (longEdge <= MAX_COMPRESSED_IMAGE_EDGE) {
+    return { targetWidth: displayWidth, targetHeight: displayHeight, needsResize: false }
+  }
+  let scale = MAX_COMPRESSED_IMAGE_EDGE / longEdge
+  // Protect tall screenshots from collapsing into unreadable narrow strips.
+  if (shortEdge >= MIN_PROTECTED_SHORT_EDGE && shortEdge * scale < MIN_PROTECTED_SHORT_EDGE) {
+    scale = Math.min(Math.max(scale, MIN_PROTECTED_SHORT_EDGE / shortEdge), MAX_LONG_SCREENSHOT_EDGE / longEdge)
+  }
+  // Skip resizing if aspect-ratio preservation would drop either edge below the 15 px floor.
+  if (displayWidth * scale < MIN_ATTACHMENT_IMAGE_EDGE || displayHeight * scale < MIN_ATTACHMENT_IMAGE_EDGE) {
+    return { targetWidth: displayWidth, targetHeight: displayHeight, needsResize: false }
+  }
+  const targetWidth = Math.max(MIN_ATTACHMENT_IMAGE_EDGE, Math.round(displayWidth * scale))
+  const targetHeight = Math.max(MIN_ATTACHMENT_IMAGE_EDGE, Math.round(displayHeight * scale))
+  return {
+    targetWidth,
+    targetHeight,
+    needsResize: targetWidth < displayWidth || targetHeight < displayHeight
+  }
+}
+
+/**
+ * Compress an inline attachment image for CherryIN requests, returning the
+ * rewritten base64 payload + MIME when strictly smaller, or `null` to keep the
+ * original bytes unchanged.
+ */
+export async function compressImagePayload(
+  bytes: Buffer,
+  mediaType: string,
+  imageCompression: AttachmentImageCompressionMode,
+  options?: { filename?: string; originalBase64Length?: number; cache?: CompressedImageCache }
+): Promise<CompressedImagePayload | null> {
+  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(mediaType)) return null
+
+  const cache = options?.cache ?? compressedImages
+  const cacheKey = `${imageCompression}:${hash('sha256', bytes)}`
+  const cached = cache.get(cacheKey)
+  if (cached !== undefined) return cached
+
+  try {
+    const sharp = (await import('sharp')).default
+    const decodeOptions = { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS } as const
+    const animated = /^image\/(?:gif|webp)$/i.test(mediaType)
+    const metadata = await sharp(bytes, { ...decodeOptions, animated }).metadata()
+    if ((metadata.pages ?? 1) > 1) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
+    const width = metadata.width
+    const height = metadata.pageHeight ?? metadata.height
+    if (!width || !height) return null
+
+    const swapped = metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8
+    const displayWidth = swapped ? height : width
+    const displayHeight = swapped ? width : height
+    if (displayWidth < MIN_ATTACHMENT_IMAGE_EDGE || displayHeight < MIN_ATTACHMENT_IMAGE_EDGE) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
+
+    const { targetWidth, targetHeight, needsResize } = resolveCompressedDimensions(
+      displayWidth,
+      displayHeight,
+      imageCompression
+    )
+    if (!needsResize && bytes.length < REENCODE_OPAQUE_MIN_BYTES) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
+
+    const stats = await sharp(bytes, decodeOptions).stats()
+    // macOS screenshots report hasAlpha=true even when fully opaque; rely on stats.isOpaque.
+    const isOpaque = stats.isOpaque
+    if (!isOpaque && !needsResize && (bytes.length < REENCODE_ALPHA_MIN_BYTES || !/^image\/png$/i.test(mediaType))) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
+
+    const pipeline = sharp(bytes, decodeOptions).rotate()
+    if (needsResize) {
+      pipeline.resize(targetWidth, targetHeight, { fit: 'inside', withoutEnlargement: true })
+    }
+
+    // Flattening transparency against white can erase white lettering entirely.
+    const candidateMediaType = isOpaque ? 'image/jpeg' : 'image/png'
+    const encoded = isOpaque
+      ? pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: COMPRESSED_JPEG_QUALITY })
+      : pipeline.png({ compressionLevel: 9 })
+    const { data: candidateBytes, info: candidateInfo } = await encoded.toBuffer({ resolveWithObject: true })
+
+    if (candidateInfo.width < MIN_ATTACHMENT_IMAGE_EDGE || candidateInfo.height < MIN_ATTACHMENT_IMAGE_EDGE) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
+
+    const candidateBase64 = candidateBytes.toString('base64')
+    const originalBase64Length = options?.originalBase64Length ?? Math.ceil(bytes.length / 3) * 4
+    if (candidateBase64.length >= originalBase64Length) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
+
+    const result: CompressedImagePayload = { base64: candidateBase64, mediaType: candidateMediaType }
+    cache.setCompressed(cacheKey, result)
+    return result
+  } catch (error) {
+    logger.warn('Failed to compress image attachment', {
+      filename: options?.filename,
+      reason: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
+}
+
+async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null> {
   try {
     const comma = normalized.url.indexOf(',')
     if (comma < 0) return null
     const header = normalized.url.slice(0, comma)
     const payload = normalized.url.slice(comma + 1)
-    const bytes = /;base64$/i.test(header)
+    let bytes = /;base64$/i.test(header)
       ? Buffer.from(payload, 'base64')
       : Buffer.from(
           payload.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))),
           'binary'
         )
     const sharp = (await import('sharp')).default
-    // Metadata/magic alone accepts truncated pixel data. Strict decode also
-    // rejects malformed-but-displayable files; persisted attachments stay intact.
-    await sharp(bytes, { failOn: 'error', limitInputPixels: 100_000_000 }).stats()
-    return normalized
+    const decodeOptions = { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS } as const
+    const image = sharp(bytes, decodeOptions)
+    let prepared = normalized
+    if (/^image\/jpeg$/i.test(normalized.mediaType) && hasJpegMultiPictureFormat(bytes)) {
+      bytes = await image.autoOrient().jpeg().toBuffer()
+      prepared = { ...normalized, mediaType: 'image/jpeg', url: `data:image/jpeg;base64,${bytes.toString('base64')}` }
+    } else {
+      // Metadata alone accepts truncated pixel data. Decode before passing through.
+      await image.stats()
+    }
+    try {
+      const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
+      const metadata = await sharp(bytes, {
+        ...decodeOptions,
+        animated
+      }).metadata()
+      const width = metadata.width
+      const height = metadata.pageHeight ?? metadata.height
+      if (!width || !height) throw new Error('Image dimensions are unavailable')
+      const padW = Math.max(width, MIN_ATTACHMENT_IMAGE_EDGE)
+      const padH = Math.max(height, MIN_ATTACHMENT_IMAGE_EDGE)
+      if (padW === width && padH === height) return prepared
+      if (padW * padH * (metadata.pages ?? 1) > MAX_ATTACHMENT_IMAGE_PIXELS) {
+        throw new Error('Padded image exceeds the pixel budget')
+      }
+      const horizontal = padW - width
+      const vertical = padH - height
+      const padded = await sharp(bytes, {
+        ...decodeOptions,
+        animated: true
+      })
+        .keepMetadata()
+        .extend({
+          left: Math.floor(horizontal / 2),
+          right: Math.ceil(horizontal / 2),
+          top: Math.floor(vertical / 2),
+          bottom: Math.ceil(vertical / 2),
+          background: { r: 255, g: 255, b: 255, alpha: 1 }
+        })
+        .toBuffer()
+      return { ...prepared, url: `data:${prepared.mediaType};base64,${padded.toString('base64')}` }
+    } catch (error) {
+      logger.warn('Failed to pad image attachment', {
+        filename: normalized.filename,
+        reason: error instanceof Error ? error.message : String(error)
+      })
+      return prepared
+    }
   } catch {
     logger.warn('Unreadable image attachment; using the existing file failure note', {
       filename: normalized.filename,

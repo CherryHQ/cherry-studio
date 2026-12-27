@@ -1,22 +1,21 @@
 import { rm } from 'node:fs/promises'
 import { isAbsolute, parse, relative, sep } from 'node:path'
 
-import {
-  _electron as electron,
-  type ElectronApplication,
-  type Locator,
-  type Page,
-  type TestInfo
-} from '@playwright/test'
+import { type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
+import sharp from 'sharp'
 
 import en from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
-import { expect, test as base } from './fixtures/electron.fixture'
+import { resizeGlobalSidebar, revealGlobalSidebar } from '../regression/helpers/navigation'
+import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 
 const ALPHA = 'Active tab Alpha'
 const BETA = 'Active tab Beta'
 const strip = (page: Page) => page.locator('[data-ui~="app.tab-bar"]')
+const contentPane = (page: Page) => page.locator('main[data-ui~="app.content"]')
+const sidebarEntry = (page: Page, name: string) =>
+  page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name, exact: true }).and(page.locator('button'))
 const tab = (page: Page, name: string) => page.locator(`[data-ui~="app.tab-bar"] [data-tab-id][aria-label="${name}"]`)
 const topicRow = (page: Page, name: string) =>
   page
@@ -41,10 +40,10 @@ const test = base.extend<{ isolatedSession: IsolatedSession }>({
     let ownedApp: ElectronApplication | undefined
     const launch = async () => {
       if (ownedApp) {
-        await ownedApp.close()
+        await closeElectronApp(ownedApp)
         ownedApp = undefined
       }
-      ownedApp = await electron.launch({
+      ownedApp = await launchSmokeElectron({
         args: ['.'],
         env: { ...process.env, NODE_ENV: 'development', CS_DEV_PROFILE_ROOT: profile },
         timeout: 60_000
@@ -57,15 +56,15 @@ const test = base.extend<{ isolatedSession: IsolatedSession }>({
       await expect
         .poll(
           async () => {
-            for (const window of ownedApp!.windows()) if ((await window.title()) === 'Cherry Studio') return true
+            for (const window of ownedApp!.windows())
+              if (/\/windows\/main\/index\.html(?:[?#]|$)/.test(window.url())) return true
             return false
           },
           { timeout: 60_000 }
         )
         .toBe(true)
       const windows = ownedApp.windows()
-      const titles = await Promise.all(windows.map((window) => window.title()))
-      const page = windows[titles.indexOf('Cherry Studio')]
+      const page = windows.find((window) => /\/windows\/main\/index\.html(?:[?#]|$)/.test(window.url()))!
       await page.waitForFunction(() => !!window.api?.preference, undefined, { timeout: 60_000 })
       return page
     }
@@ -73,7 +72,7 @@ const test = base.extend<{ isolatedSession: IsolatedSession }>({
       await use({ launch, profile })
     } finally {
       try {
-        await ownedApp?.close()
+        if (ownedApp) await closeElectronApp(ownedApp)
       } finally {
         await rm(profile, { recursive: true, force: true })
       }
@@ -91,10 +90,11 @@ async function navigationState(button: Locator) {
         context.fillStyle = color
         context.fillRect(0, 0, 1, 1)
       }
-      return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3)
+      return [...context.getImageData(0, 0, 1, 1).data]
     }
     const luminance = (color: number[]) =>
       color
+        .slice(0, 3)
         .map((channel) => {
           const value = channel / 255
           return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
@@ -104,15 +104,19 @@ async function navigationState(button: Locator) {
       (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05)
     const surface = css.getPropertyValue('--sidebar').trim()
     const background = pixel(surface, css.backgroundColor)
-    const shadowColor = css.boxShadow.replace(/^inset\s+/, '').split(/\s-?[\d.]+px/)[0]
+    const outline = pixel(css.outlineColor)
     return {
       background,
       foreground: css.color,
-      shadow: css.boxShadow,
+      outlineStyle: css.outlineStyle,
+      outlineWidth: css.outlineWidth,
+      outlineAlpha: outline[3] / 255,
+      dark: document.body.classList.contains('dark'),
       focusVisible: element.matches(':focus-visible'),
       textContrast: contrast(pixel(css.color), background),
       surfaceContrast: contrast(background, pixel(surface)),
-      focusContrast: css.boxShadow === 'none' ? 0 : contrast(pixel(shadowColor), background)
+      focusContrast: contrast(outline, pixel(surface)),
+      haloContrast: contrast(pixel(surface, css.outlineColor), pixel(surface))
     }
   })
 }
@@ -125,30 +129,49 @@ async function expectTabState(button: Locator, selected: boolean, opaque: boolea
     if (selected) expect(state.surfaceContrast).toBeGreaterThan(1)
     if (opaque) expect(state.textContrast).toBeGreaterThanOrEqual(4.5)
     if (state.focusVisible) {
-      expect(state.shadow).toContain('inset')
-      if (opaque) expect(state.focusContrast).toBeGreaterThanOrEqual(3)
+      expect(state.outlineStyle).toBe('solid')
+      expect(state.outlineWidth).toBe('3px')
+      expect(state.outlineAlpha).toBeCloseTo(state.dark ? 0.7 : 0.4, 2)
+      if (opaque) {
+        // Check the ring color and the translucent halo separately against the surrounding surface.
+        expect(state.focusContrast).toBeGreaterThanOrEqual(3)
+        expect(state.haloContrast).toBeGreaterThan(1)
+      }
     } else {
-      expect(state.shadow).toBe('none')
+      expect(state.outlineStyle).toBe('none')
     }
   }).toPass({ timeout: 10_000 })
 }
 
 async function expectSelection(page: Page, selected: string, opaque: boolean) {
+  const contentTop = await contentPane(page).evaluate((el) => el.getBoundingClientRect().top)
   for (const name of [ALPHA, BETA]) {
     const button = tab(page, name)
     await expectTabState(button, name === selected, opaque)
-    await expect(button.getByText(name, { exact: true })).toHaveCSS('font-weight', name === selected ? '500' : '400')
+    await expect(button.getByText(name, { exact: true })).toBeVisible()
+    const bottom = await button.evaluate((el) => el.getBoundingClientRect().bottom)
+    if (name === selected) expect(bottom).toBeGreaterThanOrEqual(contentTop)
+    else expect(bottom).toBeLessThan(contentTop)
   }
   const other = selected === ALPHA ? BETA : ALPHA
-  await expect(async () => {
-    expect((await navigationState(tab(page, selected))).surfaceContrast).toBeGreaterThan(
-      (await navigationState(tab(page, other))).surfaceContrast
-    )
-    const sidebar = await navigationState(page.locator('[data-ui~="app.sidebar"] [aria-current="page"]'))
-    const active = await navigationState(tab(page, selected))
-    expect(sidebar.background).toEqual(active.background)
-    expect(sidebar.foreground).toBe(active.foreground)
-  }).toPass({ timeout: 10_000 })
+  const active = await navigationState(tab(page, selected))
+  const panelColor = await contentPane(page).evaluate((el) => getComputedStyle(el).backgroundColor)
+  await expect(tab(page, selected)).toHaveCSS('background-color', panelColor)
+  expect(active.background).not.toEqual((await navigationState(tab(page, other))).background)
+}
+
+async function expectJoinedTabSurface(page: Page) {
+  const active = strip(page).locator('button[data-tab-id][data-active="true"]')
+  const center = await active.evaluate((el) => el.getBoundingClientRect().left + el.clientWidth / 2)
+  const top = await contentPane(page).evaluate((el) => el.getBoundingClientRect().top)
+  // Sample 4px either side of the join, including window alpha. Translation controls start 7px below it.
+  const sample = await page.screenshot({
+    clip: { x: Math.floor(center), y: Math.floor(top) - 4, width: 1, height: 8 },
+    scale: 'css'
+  })
+  const { channels } = await sharp(sample).stats()
+  const title = await active.getAttribute('aria-label')
+  for (const { min, max } of channels) expect(max - min, `Surface mismatch at ${title}`).toBeLessThanOrEqual(2)
 }
 
 async function expectDraft(page: Page, text: string) {
@@ -160,10 +183,7 @@ async function expectDraft(page: Page, text: string) {
 }
 
 async function parkPointer(page: Page) {
-  await expect(composer(page)).toBeVisible()
-  const box = await composer(page).boundingBox()
-  expect(box).not.toBeNull()
-  await page.mouse.move(box!.x + 4, box!.y + 4)
+  await composer(page).hover({ position: { x: 4, y: 4 } })
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
@@ -188,8 +208,7 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 }
 
 async function enterChat(page: Page) {
-  const sidebar = page.locator('[data-ui~="app.sidebar"]')
-  const chatEntry = sidebar.getByRole('button', { name: en['title.chat'], exact: true }).and(page.locator('button'))
+  const chatEntry = sidebarEntry(page, en['title.chat'])
   await expect(chatEntry).toHaveCount(1)
   await chatEntry.click()
   await expect(page.locator('[data-ui~="chat.view"]').filter({ visible: true })).toBeVisible()
@@ -205,20 +224,12 @@ async function revealTopics(page: Page) {
 }
 
 async function openSecondTab(page: Page, testInfo: TestInfo) {
-  let route = 'topic.open-in-new-tab'
-  try {
+  await expect(async () => {
+    await page.keyboard.press('Escape')
     await topicRow(page, BETA).click({ button: 'right', timeout: 5000 })
     await page.getByRole('menuitem', { name: en['common.open_in_new_tab'], exact: true }).click({ timeout: 5000 })
-  } catch (error) {
-    route = 'Launchpad → Chat → Beta'
-    testInfo.annotations.push({ type: 'second-tab-fallback', description: String(error) })
-    await page.keyboard.press('Escape')
-    await strip(page).locator('[data-launchpad-button]').click()
-    await expect(page.getByRole('heading', { name: en['launchpad.apps'], exact: true })).toBeVisible()
-    await page.getByRole('button', { name: en['title.chat'], exact: true }).and(page.locator('button')).last().click()
-    await revealTopics(page)
-    await topicRow(page, BETA).click()
-  }
+  }).toPass({ timeout: 15_000 })
+  const route = 'topic.open-in-new-tab'
   testInfo.annotations.push({ type: 'second-tab-route', description: route })
   await testInfo.attach('second-tab-route', { body: route, contentType: 'text/plain' })
 }
@@ -229,7 +240,12 @@ for (const style of ['opaque', 'transparent'] as const) {
       isolatedSession
     }, testInfo) => {
       test.setTimeout(240_000)
-      test.skip(style === 'transparent' && process.platform !== 'darwin', 'Transparent windows require macOS')
+      if (style === 'transparent' && process.platform !== 'darwin') {
+        testInfo.annotations.push({
+          type: 'platform',
+          description: 'An unsupported transparent preference must retain opaque window styling.'
+        })
+      }
       let page = await isolatedSession.launch()
       await page.evaluate(
         async ({ policyVersion, windowStyle, themeMode }) => {
@@ -238,6 +254,7 @@ for (const style of ['opaque', 'transparent'] as const) {
             'app.onboarding.provider_setup.status': 'skipped',
             'app.language': 'en-US',
             'menu.presentation_mode': 'cherry',
+            'ui.tabs.connected': true,
             'ui.window_style': windowStyle,
             'ui.theme_mode': themeMode
           })
@@ -245,9 +262,9 @@ for (const style of ['opaque', 'transparent'] as const) {
         { policyVersion: LATEST_PRIVACY_POLICY_VERSION, windowStyle: style, themeMode: theme }
       )
       await page.reload()
-      await expect(page.locator('[data-ui~="app.shell"]').first()).toBeVisible({ timeout: 60_000 })
+      await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
       page = await isolatedSession.launch()
-      await expect(page.locator('[data-ui~="app.shell"]').first()).toBeVisible({ timeout: 60_000 })
+      await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
       await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`))
       await expect(page.locator('body')).toHaveClass(new RegExp(`\\b${theme}\\b`))
       await expect(page.locator('body')).toHaveAttribute(
@@ -283,8 +300,19 @@ for (const style of ['opaque', 'transparent'] as const) {
       for (const topic of seeded) expect(topic.id).toMatch(/^[0-9a-f-]{36}$/i)
       expect(seeded[0].id).not.toBe(seeded[1].id)
       await page.reload()
-      await expect(page.locator('[data-ui~="app.shell"]').first()).toBeVisible({ timeout: 60_000 })
+      await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
+      await sidebarEntry(page, en['title.launchpad']).click()
+      await expect(page.getByRole('heading', { name: en['launchpad.apps'], exact: true })).toBeVisible()
+      await expectJoinedTabSurface(page)
+      await page.getByRole('button', { name: en['title.notes'], exact: true }).and(page.locator('button')).click()
+      await expect(page.locator('[data-ui~="notes.view"]')).toBeVisible()
+      await expectJoinedTabSurface(page)
+      await sidebarEntry(page, en['translate.title']).click()
+      await expect(page.locator('[data-ui~="translate.view"]')).toBeVisible()
+      await expectJoinedTabSurface(page)
       await enterChat(page)
+      await expectJoinedTabSurface(page)
+      await resizeGlobalSidebar(page, 6)
       await revealTopics(page)
       await topicRow(page, ALPHA).click()
       await expect(tab(page, ALPHA)).toBeVisible()
@@ -295,7 +323,7 @@ for (const style of ['opaque', 'transparent'] as const) {
       expect(alphaId).toBeTruthy()
       expect(betaId).toBeTruthy()
       expect(alphaId).not.toBe(betaId)
-      const opaque = style === 'opaque'
+      const opaque = style === 'opaque' || process.platform !== 'darwin'
       await parkPointer(page)
       await expectSelection(page, BETA, opaque)
       await composer(page).fill('Unsent draft for Beta')
@@ -332,12 +360,17 @@ for (const style of ['opaque', 'transparent'] as const) {
       await tab(page, BETA).focus()
       await expect.poll(async () => (await navigationState(tab(page, BETA))).focusVisible).toBe(true)
       await expectSelection(page, BETA, opaque)
+      const activeTabState = await navigationState(tab(page, BETA))
+      await revealGlobalSidebar(page)
       const sidebar = page.locator('[data-ui~="app.sidebar"] [aria-current="page"]')
+      const sidebarState = await navigationState(sidebar)
+      expect(sidebarState.foreground).toBe(activeTabState.foreground)
+      await page.keyboard.press('Tab')
       await sidebar.focus()
       await expect.poll(async () => (await navigationState(sidebar)).focusVisible).toBe(true)
       await expectTabState(sidebar, true, opaque)
-      await tab(page, BETA).click()
-      await parkPointer(page)
+      await composer(page).click({ position: { x: 4, y: 4 }, force: true })
+      await expect(sidebar).toHaveCount(0)
       await testInfo.attach('computed-selection', {
         body: JSON.stringify(
           {

@@ -188,6 +188,7 @@ const qwenImage20Supports: ImageModeDef['supports'] = {
 }
 
 const qwenImage20EditMode: ImageModeDef = {
+  maxInputImages: 3,
   supports: {
     ...qwenImage20Supports,
     size: { options: qwenImage20SizeOptions, render: 'chips', type: 'enum' }
@@ -218,7 +219,7 @@ const zImageTurboMode: ImageModeDef = {
 }
 
 /** wan2.7 lines take t2i and editing (0-9 reference images) on one async endpoint with one parameter set. */
-const wan27Supports: ImageModeDef['supports'] = {
+export const wan27Supports: ImageModeDef['supports'] = {
   addWatermark: { default: false, type: 'switch' },
   imageResolution: { default: '2K', options: ['1K', '2K'], render: 'chips', type: 'enum' },
   numImages: { default: 1, max: 4, min: 1, type: 'range' },
@@ -227,7 +228,7 @@ const wan27Supports: ImageModeDef['supports'] = {
 }
 
 /** Only `-pro` reaches 4K. */
-const wan27ProSupports: ImageModeDef['supports'] = {
+export const wan27ProSupports: ImageModeDef['supports'] = {
   ...wan27Supports,
   imageResolution: { default: '2K', options: ['1K', '2K', '4K'], render: 'chips', type: 'enum' }
 }
@@ -248,27 +249,57 @@ const wan27ProImageGeneration = {
   }
 }
 
+// Token Plan and Qwen Cloud share these synchronous Qwen Image offers.
+export const sharedQwenImageOffers: ProviderModelOffer[] = [
+  {
+    apiModelId: 'qwen-image-3.0-pro',
+    imageGeneration: qwenImage3ImageGeneration,
+    inputModalities: ['text', 'image'],
+    modelId: 'qwen-image-3-0-pro'
+  },
+  {
+    apiModelId: 'qwen-image-2.0-pro',
+    capabilities: { force: ['image-generation'] },
+    imageGeneration: qwenImage20ImageGeneration,
+    inputModalities: ['text', 'image'],
+    modelId: 'qwen-image-2-0-pro',
+    name: 'Qwen Image 2.0 Pro',
+    outputModalities: ['image'],
+    ownedBy: 'alibaba'
+  },
+  {
+    apiModelId: 'qwen-image-2.0',
+    capabilities: { force: ['image-generation'] },
+    imageGeneration: qwenImage20ImageGeneration,
+    inputModalities: ['text', 'image'],
+    modelId: 'qwen-image-2-0',
+    name: 'Qwen Image 2.0',
+    outputModalities: ['image'],
+    ownedBy: 'alibaba'
+  }
+]
+
 export default defineProvider({
   id: 'qwencloud',
   // Chat Completions stays the provider default: it is the fallback for every model that arrives without
   // `endpointTypes`, and no per-model Responses support list is published for QwenCloud yet.
-  name: 'QwenCloud',
+  name: 'Qwen Cloud',
   // International platform only — mainland users are served by dashscope.
   availableInEditions: ['global'],
   defaultChatEndpoint: 'openai-chat-completions',
   endpointConfigs: {
     'anthropic-messages': {
       adapterFamily: 'anthropic',
-      baseUrl: 'https://ap-southeast-1.maas.qwencloudapi.com/apps/anthropic'
+      baseUrl: 'https://maas.qwencloudapi.com/apps/anthropic'
     },
     'openai-chat-completions': {
       adapterFamily: 'openai-compatible',
-      baseUrl: 'https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1/',
+      baseUrl: 'https://maas.qwencloudapi.com/compatible-mode/v1/',
       reasoningFormat: { type: 'openai-chat' }
     },
     'openai-responses': {
       adapterFamily: 'openai',
-      baseUrl: 'https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1/',
+      baseUrl: 'https://maas.qwencloudapi.com/compatible-mode/v1/',
       reasoningFormat: { type: 'openai-responses' }
     }
   },
@@ -297,9 +328,9 @@ export default defineProvider({
   ],
   metadata: {
     website: {
-      apiKey: 'https://home.qwencloud.com/api-keys',
+      apiKey: 'https://home.qwencloud.com/api-keys?utm_content=g_20000003254',
       docs: 'https://docs.qwencloud.com/developer-guides/getting-started/introduction',
-      models: 'https://www.qwencloud.com/models',
+      models: 'https://docs.qwencloud.com/developer-guides/getting-started/model-selection?utm_content=g_20000003255',
       official: 'https://www.qwencloud.com/'
     }
   },
@@ -406,32 +437,7 @@ export default defineProvider({
       inputModalities: ['text', 'image'],
       modelId: 'qwen-image-3-0'
     },
-    {
-      apiModelId: 'qwen-image-3.0-pro',
-      imageGeneration: qwenImage3ImageGeneration,
-      inputModalities: ['text', 'image'],
-      modelId: 'qwen-image-3-0-pro'
-    },
-    {
-      apiModelId: 'qwen-image-2.0-pro',
-      capabilities: { force: ['image-generation'] },
-      imageGeneration: qwenImage20ImageGeneration,
-      inputModalities: ['text', 'image'],
-      modelId: 'qwen-image-2-0-pro',
-      name: 'Qwen Image 2.0 Pro',
-      outputModalities: ['image'],
-      ownedBy: 'alibaba'
-    },
-    {
-      apiModelId: 'qwen-image-2.0',
-      capabilities: { force: ['image-generation'] },
-      imageGeneration: qwenImage20ImageGeneration,
-      inputModalities: ['text', 'image'],
-      modelId: 'qwen-image-2-0',
-      name: 'Qwen Image 2.0',
-      outputModalities: ['image'],
-      ownedBy: 'alibaba'
-    },
+    ...sharedQwenImageOffers,
     {
       apiModelId: 'z-image-turbo',
       capabilities: { force: ['image-generation'] },

@@ -1,188 +1,318 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { ShieldCheck } from 'lucide-react'
-import { parse as parsePartialJson } from 'partial-json'
 import type { ComponentPropsWithoutRef, FC } from 'react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
+import { Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
+import { dataApiService } from '@data/DataApiService'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { McpComposerContext } from '@renderer/components/mcp/McpComposerContext'
+import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
-import type { McpToolResponse } from '@renderer/types/mcpTool'
+import { useToolResult } from '@renderer/hooks/useToolResult'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
+import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
+import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
-  useOptionalMessageListUi
+  useOptionalMessageListTopicId,
+  useOptionalMessageListUiSelectors
 } from '../../MessageListProvider'
-import { useToolApproval } from '../hooks/useToolApproval'
+import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { parseCallToolResult } from '../model/normalizeToolOutput'
+import {
+  MAX_ARG_ARRAY_ITEMS,
+  MAX_ARG_OBJECT_KEYS,
+  MAX_ARG_VALUE_LENGTH,
+  parsePartialToolInput
+} from '../model/textBudget'
+import { toolDisplayTitle } from '../model/toolCallView'
+import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
-import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator, TruncatedIndicator } from '../shared/GenericTools'
-import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
-import { ToolDisclosure, type ToolDisclosureItem } from '../shared/ToolDisclosure'
+import { DeferredToolDetails } from '../shared/DeferredToolDetails'
+import { ToolText } from '../shared/GenericTools'
+import { ToolStatusIndicator, toolPhaseToStatus } from '../shared/GenericTools'
+import { ToolIdentity } from '../shared/ToolIdentity'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
+import { useToolOutputReference } from '../useToolCallPreview'
+import { type DetachedMcpTaskRef, parseDetachedMcpTask } from './mcpTaskCard'
 
 interface Props {
-  toolResponse: McpToolResponse
+  view: ToolCallView
+  responseText?: string
 }
 
 const TOOL_RESPONSE_RENDER_DELAY_MS = 40
 const TOOL_ARGS_RENDER_DELAY_MS = 120
 const TOOL_RESPONSE_HIGHLIGHT_DELAY_MS = 220
-const MAX_ARG_STRING_PARSE_LENGTH = 20000
-const MAX_ARG_VALUE_LENGTH = 4000
-const MAX_ARG_OBJECT_KEYS = 24
-const MAX_ARG_ARRAY_ITEMS = 24
 const logger = loggerService.withContext('MessageTools')
 
-const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
-  const [activeKeys, setActiveKeys] = useState<string[]>([])
+function detachedTaskLabelKey(status: McpTaskStatus): string {
+  switch (status) {
+    case 'working':
+      return 'settings.mcp.tasks.working'
+    case 'input_required':
+      return 'settings.mcp.tasks.input_required'
+    case 'completed':
+      return 'settings.mcp.tasks.completed'
+    case 'failed':
+      return 'settings.mcp.tasks.failed'
+    case 'cancelled':
+      return 'settings.mcp.tasks.cancelled'
+  }
+}
+
+const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) => {
+  const { t } = useTranslation()
+  const { data: detail, refetch } = useQuery('/mcp-tasks/:id', {
+    params: { id: initial.taskId }
+  })
+  useDataChange('/mcp-tasks/:id', () => void refetch(), {
+    routeParams: { id: initial.taskId }
+  })
+  const host = use(McpComposerContext)
+  const topicId = useOptionalMessageListTopicId()
+  const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const status = detail?.status ?? initial.status
+  const statusMessage = detail ? detail.statusMessage : initial.statusMessage
+  const errorText = detail?.errorText ?? null
+
+  const openRespond = async () => {
+    setBusy(true)
+    try {
+      const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`)
+      if (!fresh || fresh.status !== 'input_required' || fresh.id !== initial.taskId) return
+      if (host && fresh.topicId && fresh.questionDigest) {
+        if (fresh.topicId === topicId) host.requestTask(fresh)
+        return
+      }
+      setReviewDetail(fresh)
+    } catch (error) {
+      logger.warn('Failed to inspect detached MCP task', error as Error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const cancelTask = async () => {
+    setBusy(true)
+    try {
+      await ipcApi.request('mcp.task.cancel', { taskId: initial.taskId })
+      void refetch()
+    } catch (error) {
+      logger.warn('Failed to cancel detached MCP task', error as Error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const active = status === 'working' || status === 'input_required'
+  const detailText = errorText ?? statusMessage
+
+  return (
+    <>
+      <div
+        className="mt-1.5 flex items-center justify-between gap-2 py-1 text-xs"
+        data-testid={`detached-mcp-task-${initial.taskId}`}>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
+            {t(detachedTaskLabelKey(status))}
+          </span>
+          {detailText && <span className="truncate text-muted-foreground">{detailText}</span>}
+        </div>
+        {active && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {status === 'input_required' && (
+              <Button type="button" size="sm" variant="default" disabled={busy} onClick={() => void openRespond()}>
+                {t('settings.mcp.tasks.respond')}
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void cancelTask()}>
+              {t('settings.mcp.tasks.cancel')}
+            </Button>
+          </div>
+        )}
+      </div>
+      {reviewDetail && <McpTaskRespondDialog detail={reviewDetail} onClose={() => setReviewDetail(null)} />}
+    </>
+  )
+}
+
+const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
+  const rawOutput = getToolCallRawOutput(view)
+  const deferredOutput = useToolOutputReference(rawOutput, view.identity.toolCallId)
   const [copiedMap, setCopiedMap] = useState<Record<string, boolean>>({})
   const { t } = useTranslation()
   const { messageFont, fontSize } = useMessageRenderConfig()
   const [progress, setProgress] = useState<number>(0)
+  const [taskStatusMessage, setTaskStatusMessage] = useState<string | null>(null)
   const { setTimeoutTimer } = useTimer()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress
-  const { isToolAutoApproved } = useOptionalMessageListUi() ?? {}
+  const currentTopicId = useOptionalMessageListTopicId()
+  const { isToolAutoApproved } = useOptionalMessageListUiSelectors() ?? {}
 
-  // Use the unified approval hook
-  const { id, tool, status, response, partialArguments } = toolResponse
-  const approval = useToolApproval(toolResponse, tool)
-  const autoApproved = isToolAutoApproved?.(tool) ?? false
-  const isDone = status === 'done'
-  const isError = status === 'error'
-  const isStreaming = status === 'streaming'
-  const willAwaitApproval = approval.isWaiting || (!autoApproved && status === 'invoking')
+  const { id, identity, input, execution, approval } = view
+  const isWaitingApproval = execution.phase === 'awaiting-approval'
+  const autoApproved =
+    identity.mcp && isToolAutoApproved
+      ? isToolAutoApproved({
+          id: `${identity.mcp.serverId}__${identity.wireName}`,
+          serverId: identity.mcp.serverId,
+          name: identity.mcp.toolName
+        })
+      : false
+  const isDone = execution.phase === 'done'
+  const isError = isToolCallError(view)
+  const isStreaming = execution.phase === 'streaming-input'
+  const partialArguments = execution.phase === 'streaming-input' ? execution.partialInput : undefined
 
   useEffect(() => {
-    const unsubscribe = subscribeToolProgress?.(id, setProgress)
+    const unsubscribe = subscribeToolProgress?.(id, setProgress, currentTopicId)
     return () => {
       setProgress(0)
       unsubscribe?.()
     }
-  }, [id, subscribeToolProgress])
+  }, [currentTopicId, id, subscribeToolProgress])
 
-  // Auto-expand when streaming, auto-collapse when done
-  useEffect(() => {
-    if (isStreaming) {
-      // Expand when streaming starts
-      setActiveKeys((prev) => (prev.includes(id) ? prev : [...prev, id]))
-    } else if (isDone || isError) {
-      // Collapse when streaming ends
-      setActiveKeys((prev) => prev.filter((key) => key !== id))
+  useIpcOn('mcp.tool.call_progress', (data) => {
+    if (data.topicId && currentTopicId && data.topicId !== currentTopicId) return
+    if (data.callId === id && data.statusMessage !== undefined) {
+      setTaskStatusMessage(data.statusMessage || null)
     }
-  }, [isStreaming, isDone, isError, id])
+  })
 
-  if (approval.isWaiting) {
+  useEffect(() => {
+    if (isDone || isError) setTaskStatusMessage(null)
+  }, [isDone, isError])
+
+  const detachedTaskRef = useMemo(
+    () => (isDone || isError ? parseDetachedMcpTask(rawOutput) : null),
+    [isDone, isError, rawOutput]
+  )
+
+  if (isWaitingApproval) {
     return null
   }
 
-  const handleCollapseChange = (keys: string | string[]) => {
-    setActiveKeys(Array.isArray(keys) ? keys : [keys])
-  }
-
-  const copyContent = (content: string, toolId: string) => {
+  const copyContent = async (toolId: string) => {
     if (!copyText) return
-    Promise.resolve(copyText(content, { successMessage: t('message.copied') }))
-      .then(() => {
-        setCopiedMap((prev) => ({ ...prev, [toolId]: true }))
-        setTimeoutTimer('copyContent', () => setCopiedMap((prev) => ({ ...prev, [toolId]: false })), 2000)
+    try {
+      let response = rawOutput
+      if (deferredOutput) {
+        const result = await ipcApi.request('ai.tool.get_result', {
+          ...deferredOutput.$deferredToolResult,
+          purpose: 'full'
+        })
+        if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
+        response = result.output
+      }
+      await copyText(JSON.stringify({ params: input, response }, null, 2), {
+        successMessage: t('message.copied')
       })
-      .catch((error) => {
-        logger.error('Failed to copy tool response:', error as Error)
-        notifyError?.(t('message.copy.failed'))
-      })
-  }
-
-  // Format tool responses for collapse items
-  const getDisclosureItems = (): ToolDisclosureItem[] => {
-    const items: ToolDisclosureItem[] = []
-    const hasError = response?.isError === true
-    const result = {
-      params: toolResponse.arguments,
-      response: toolResponse.response
+      setCopiedMap((prev) => ({ ...prev, [toolId]: true }))
+      setTimeoutTimer('copyContent', () => setCopiedMap((prev) => ({ ...prev, [toolId]: false })), 2000)
+    } catch (error) {
+      logger.error('Failed to copy tool response:', error as Error)
+      notifyError?.(t('message.copy.failed'))
     }
-    items.push({
-      key: id,
-      label: (
-        <MessageTitleLabel>
-          <TitleContent>
-            <ToolName className="min-w-0 items-center gap-1">
-              <span className="truncate">
-                {tool.serverName} : {tool.name}
-              </span>
-            </ToolName>
-            <TitleActions>
-              {progress > 0 ? (
-                <CircularProgress value={Number((progress * 100)?.toFixed(0))} size={13} strokeWidth={2} />
-              ) : (
-                <ToolStatusIndicator status={getEffectiveStatus(status, willAwaitApproval)} hasError={hasError} />
-              )}
-              {autoApproved && (
-                <Tooltip content={t('message.tools.autoApproveEnabled')}>
-                  <span
-                    aria-label={t('message.tools.autoApproveEnabled')}
-                    className="flex h-5 items-center text-success">
-                    <ShieldCheck aria-hidden="true" size={13} strokeWidth={1.8} />
-                  </span>
-                </Tooltip>
-              )}
-            </TitleActions>
-          </TitleContent>
-        </MessageTitleLabel>
-      ),
-      extra: (isDone || isError) && copyText && (
-        <Tooltip content={t('common.copy')} delay={500}>
-          <ActionButton
-            className="message-action-button invisible opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
-            onClick={() => copyContent(JSON.stringify(result, null, 2), id)}
-            aria-label={t('common.copy')}>
-            {copiedMap[id] ? t('common.copied') : t('common.copy')}
-          </ActionButton>
-        </Tooltip>
-      ),
-      children: (
-        <ToolResponseContainer
-          style={{
-            fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
-            fontSize
-          }}>
-          <ToolResponseContent
-            isExpanded={activeKeys.includes(id)}
-            args={isStreaming ? partialArguments : toolResponse.arguments}
-            isStreaming={!!isStreaming}
-            response={isDone || isError ? toolResponse.response : undefined}
-          />
-        </ToolResponseContainer>
-      )
-    })
-
-    return items
   }
+
+  const compactPreview = use(CompactLivePreviewContext)
+  const deniedApproval =
+    approval ??
+    (execution.phase === 'denied'
+      ? { approved: false, ...(execution.reason ? { reason: execution.reason } : {}) }
+      : undefined)
 
   return (
     <ToolContainer>
-      <CollapseContainer
+      <ToolRowFrame
+        phase={execution.phase}
         variant="light"
-        activeKey={activeKeys}
-        onActiveKeyChange={handleCollapseChange}
-        className="message-tools-container"
-        items={getDisclosureItems()}
+        chevron="always"
+        disclosureKey={`mcp:${id}`}
+        defaultExpanded={!compactPreview && isStreaming}
+        approval={deniedApproval}
+        contentTestId={`collapse-content-${id}`}
+        className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
+        header={
+          <MessageTitleLabel>
+            <TitleContent>
+              <ToolName className="min-w-0 items-center gap-1">
+                <ToolIdentity identity={identity} label={toolDisplayTitle(identity, t)} />
+                {!isDone && !isError && taskStatusMessage && (
+                  <span className="truncate text-xs font-normal text-muted-foreground">· {taskStatusMessage}</span>
+                )}
+              </ToolName>
+              <TitleActions>
+                {!isDone && !isError && progress > 0 ? (
+                  <CircularProgress value={Number((progress * 100)?.toFixed(0))} size={13} strokeWidth={2} />
+                ) : (
+                  (!isDone || isError || deferredOutput) && (
+                    <ToolStatusIndicator status={toolPhaseToStatus(execution.phase)} hasError={isError} />
+                  )
+                )}
+                {autoApproved && (
+                  <Tooltip content={t('message.tools.autoApproveEnabled')}>
+                    <span
+                      aria-label={t('message.tools.autoApproveEnabled')}
+                      className="flex h-5 items-center text-success">
+                      <ShieldCheck aria-hidden="true" size={13} strokeWidth={1.8} />
+                    </span>
+                  </Tooltip>
+                )}
+              </TitleActions>
+            </TitleContent>
+          </MessageTitleLabel>
+        }
+        actions={
+          (isDone || isError) &&
+          copyText && (
+            <ActionButton
+              className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
+              onClick={() => void copyContent(id)}
+              aria-label={t('common.copy')}>
+              {copiedMap[id] ? t('common.copied') : t('common.copy')}
+            </ActionButton>
+          )
+        }
+        renderBody={() => (
+          <ToolResponseContainer
+            style={{
+              fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
+              fontSize
+            }}>
+            <ToolResponseContent
+              isExpanded
+              deferredOutput={deferredOutput}
+              args={isStreaming ? partialArguments : input}
+              isStreaming={isStreaming}
+              responseText={responseText}
+              response={isDone || isError ? rawOutput : undefined}
+            />
+          </ToolResponseContainer>
+        )}
       />
-      <ToolApprovalOutcome approval={toolResponse.approval} />
+      {detachedTaskRef && <DetachedMcpTaskRow initial={detachedTaskRef} />}
     </ToolContainer>
   )
 }
 
 type ExtractedContent = {
   text: string
-  images: Array<{ data: string; mimeType: string }>
+  images: Array<{ src: string }>
   links: ToolResultLinkData[]
 }
 
@@ -192,15 +322,21 @@ type ExtractedContent = {
 const extractPreviewContent = (response: unknown): ExtractedContent => {
   if (!response) return { text: '', images: [], links: [] }
 
-  const hasMcpContent =
-    typeof response === 'object' && response !== null && Object.prototype.hasOwnProperty.call(response, 'content')
-  const result = hasMcpContent ? CallToolResultSchema.safeParse(response) : null
-  if (result?.success) {
-    const contents = result.data.content
+  // Agent results may already have been unwrapped by the message adapter.
+  const isUnwrapped = Array.isArray(response)
+  const result = parseCallToolResult(response, { allowUnwrappedArray: true })
+  // Keep the JSON fallback for unwrapped results the image preview cannot fully display.
+  if (
+    result &&
+    (!isUnwrapped ||
+      (result.content.some((item) => item.type === 'image') &&
+        result.content.every((item) => item.type === 'image' || item.type === 'text')))
+  ) {
+    const contents = result.content
     if (contents.length === 0) return { text: '', images: [], links: [] }
 
     const textParts: string[] = []
-    const images: Array<{ data: string; mimeType: string }> = []
+    const images: Array<{ src: string }> = []
     const links: ToolResultLinkData[] = []
     for (const content of contents) {
       switch (content.type) {
@@ -221,13 +357,17 @@ const extractPreviewContent = (response: unknown): ExtractedContent => {
           break
         case 'image':
           if (content.data) {
-            images.push({ data: content.data, mimeType: content.mimeType ?? 'image/png' })
+            images.push({ src: `data:${content.mimeType ?? 'image/png'};base64,${content.data}` })
           }
           break
         case 'resource':
           textParts.push(`[Resource: ${content.resource?.uri ?? 'unknown'}]`)
           break
         case 'resource_link': {
+          if (content.mimeType?.startsWith('image/') && content.uri.startsWith('cherry-media://tool-result/')) {
+            images.push({ src: content.uri })
+            break
+          }
           const resourceLinks = getToolResultLinks(content)
           if (resourceLinks) links.push(...resourceLinks)
           else textParts.push(content.uri)
@@ -281,10 +421,12 @@ const formatArgPreviewValue = (value: unknown, depth = 0): string => {
 
 const ToolResponseContent: FC<{
   isExpanded: boolean
-  args: string | Record<string, unknown> | Record<string, unknown>[] | undefined
+  deferredOutput?: DeferredToolOutput
+  args: unknown
   isStreaming: boolean
   response?: unknown
-}> = ({ isExpanded, args, isStreaming, response }) => {
+  responseText?: string
+}> = ({ isExpanded, args, isStreaming, responseText, response, deferredOutput }) => {
   const [shouldRender, setShouldRender] = useState(false)
 
   useEffect(() => {
@@ -299,24 +441,59 @@ const ToolResponseContent: FC<{
 
   if (!isExpanded || !shouldRender) return null
 
-  return <ExpandedToolResponseContent args={args} isStreaming={isStreaming} response={response} />
+  return (
+    <>
+      <ExpandedToolResponseContent
+        args={args}
+        isStreaming={isStreaming}
+        responseText={responseText}
+        response={responseText !== undefined || deferredOutput ? undefined : response}
+      />
+      {responseText === undefined && deferredOutput && (
+        <>
+          <DeferredMcpMedia resultRef={deferredOutput.$deferredToolResult} />
+          <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
+        </>
+      )}
+    </>
+  )
 }
 
-// Unified tool response content component
+function DeferredMcpMedia({ resultRef }: { resultRef: DeferredToolResultRef }) {
+  const { t } = useTranslation()
+  const { output, generation } = useToolResult(resultRef, 'preview')
+  const { images, links } = useMemo(() => extractPreviewContent(output), [output])
+  return (
+    <>
+      <ToolResultLinkList links={links} />
+      {images.map((image, index) => (
+        <img
+          key={`${generation}:${index}`}
+          src={image.src}
+          alt={t('message.tools.sections.output')}
+          style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }}
+        />
+      ))}
+    </>
+  )
+}
+
+type RenderedResponse = { kind: 'highlighted'; content: string } | { kind: 'plain'; content: string }
+
 const ExpandedToolResponseContent: FC<{
-  args: string | Record<string, unknown> | Record<string, unknown>[] | undefined
+  args: unknown
   isStreaming: boolean
   response?: unknown
-}> = ({ args, isStreaming, response }) => {
+  responseText?: string
+}> = ({ args, isStreaming, responseText, response }) => {
+  const { t } = useTranslation()
   const { highlightCode } = useCodeStyle()
   const [showArgs, setShowArgs] = useState(false)
   const [showResponse, setShowResponse] = useState(false)
-  const [highlightedResponse, setHighlightedResponse] = useState<string>('')
-  const [responseImages, setResponseImages] = useState<Array<{ data: string; mimeType: string }>>([])
+  const [renderedResponse, setRenderedResponse] = useState<RenderedResponse | null>(null)
+  const [responseImages, setResponseImages] = useState<Array<{ src: string }>>([])
   const [responseLinks, setResponseLinks] = useState<ToolResultLinkData[]>([])
-  const [isTruncated, setIsTruncated] = useState(false)
-  const [originalLength, setOriginalLength] = useState(0)
-  const highlightedForRef = useRef<{ response: unknown; highlight: typeof highlightCode } | null>(null)
+  const highlightedForRef = useRef<{ response: unknown; highlight: typeof highlightCode | null } | null>(null)
 
   useEffect(() => {
     const argsTimer = window.setTimeout(() => setShowArgs(true), TOOL_ARGS_RENDER_DELAY_MS)
@@ -333,14 +510,8 @@ const ExpandedToolResponseContent: FC<{
     if (!showArgs) return null
     if (!args) return null
     if (typeof args === 'string') {
-      if (args.length > MAX_ARG_STRING_PARSE_LENGTH) {
-        return { arguments: truncateArgText(args) }
-      }
-      try {
-        return parsePartialJson(args)
-      } catch {
-        return { arguments: truncateArgText(args) }
-      }
+      const parsed = parsePartialToolInput(args)
+      return parsed !== undefined ? parsed : { arguments: truncateArgText(args) }
     }
     return args
   }, [args, showArgs])
@@ -348,36 +519,34 @@ const ExpandedToolResponseContent: FC<{
   // Extract and highlight response when available
   useEffect(() => {
     if (!showResponse || !response) return
-    // Skip when the last completed highlight already covers these inputs — an
-    // <Activity> re-show re-runs this effect with an unchanged response, and
-    // the unconditional clear+shiki pass would flash and re-pay the highlight.
+    // Reuse completed output on Activity re-show to avoid flashing and repeating the work.
     const last = highlightedForRef.current
-    if (last && last.response === response && last.highlight === highlightCode) return
+    if (last && last.response === response && (last.highlight === null || last.highlight === highlightCode)) return
 
     let cancelled = false
 
     const highlight = async () => {
-      setHighlightedResponse('')
+      setRenderedResponse(null)
       setResponseImages([])
       setResponseLinks([])
-      setIsTruncated(false)
-      setOriginalLength(0)
       const { text: previewContent, images, links } = extractPreviewContent(response)
       if (cancelled) return
       setResponseImages(images)
       setResponseLinks(links)
-      const {
-        data: truncatedContent,
-        isTruncated: wasTruncated,
-        originalLength: origLen
-      } = truncateOutput(previewContent)
-      if (cancelled) return
-      setIsTruncated(wasTruncated)
-      setOriginalLength(origLen)
-      const result = truncatedContent ? await highlightCode(truncatedContent, 'json') : ''
+      if (!previewContent) {
+        highlightedForRef.current = { response, highlight: null }
+        return
+      }
+      // Skip Shiki tokenization above the truncation threshold so large inline outputs stay readable and responsive.
+      if (truncateOutput(previewContent).isTruncated) {
+        highlightedForRef.current = { response, highlight: null }
+        setRenderedResponse({ kind: 'plain', content: previewContent })
+        return
+      }
+      const result = await highlightCode(previewContent, 'json')
       if (cancelled) return
       highlightedForRef.current = { response, highlight: highlightCode }
-      setHighlightedResponse(result)
+      setRenderedResponse(result ? { kind: 'highlighted', content: result } : null)
     }
 
     if (window.requestIdleCallback) {
@@ -409,25 +578,17 @@ const ExpandedToolResponseContent: FC<{
     if (entries.length === 0) return null
     return (
       <ArgsSection>
-        <ArgsSectionTitle>Arguments</ArgsSectionTitle>
+        <ArgsSectionTitle>{t('message.tools.sections.args')}</ArgsSectionTitle>
         <ArgsTable>
           <tbody>
             {entries.map(([key, value]) => (
               <tr key={key}>
                 <ArgKey>{key}</ArgKey>
-                <ArgValue>{formatArgPreviewValue(value)}</ArgValue>
-              </tr>
-            ))}
-            {isStreaming && (
-              <tr>
-                <ArgKey>
-                  <SkeletonSpan width="60px" />
-                </ArgKey>
                 <ArgValue>
-                  <SkeletonSpan width="120px" />
+                  <ToolText text={formatArgPreviewValue(value)} live={isStreaming} />
                 </ArgValue>
               </tr>
-            )}
+            ))}
           </tbody>
         </ArgsTable>
       </ArgsSection>
@@ -440,21 +601,33 @@ const ExpandedToolResponseContent: FC<{
       {renderArgsTable()}
 
       {/* Response */}
+      {showResponse && responseText !== undefined && (
+        <ResponseSection>
+          <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
+          <div className="whitespace-pre-wrap wrap-break-word text-xs leading-normal text-foreground">
+            {responseText}
+          </div>
+        </ResponseSection>
+      )}
       {response !== undefined &&
         response !== null &&
-        (highlightedResponse || responseImages.length > 0 || responseLinks.length > 0) && (
+        (renderedResponse || responseImages.length > 0 || responseLinks.length > 0) && (
           <ResponseSection>
-            <ArgsSectionTitle>Response</ArgsSectionTitle>
-            {highlightedResponse && (
-              <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: highlightedResponse }} />
+            <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
+            {renderedResponse?.kind === 'highlighted' && (
+              <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: renderedResponse.content }} />
             )}
-            {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+            {renderedResponse?.kind === 'plain' && (
+              <pre className="m-0 whitespace-pre-wrap wrap-break-word font-(family-name:--code-font-family) text-xs leading-normal text-foreground">
+                {renderedResponse.content}
+              </pre>
+            )}
             <ToolResultLinkList links={responseLinks} />
             {responseImages.map((img, idx) => (
               <img
                 key={idx}
-                src={`data:${img.mimeType};base64,${img.data}`}
-                alt="Tool output"
+                src={img.src}
+                alt={t('message.tools.output_image_alt')}
                 style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }}
               />
             ))}
@@ -463,18 +636,6 @@ const ExpandedToolResponseContent: FC<{
     </div>
   )
 }
-
-const CollapseContainer = ({ className, ...props }: ComponentPropsWithoutRef<typeof ToolDisclosure>) => (
-  <ToolDisclosure
-    className={[
-      'border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]',
-      className
-    ]
-      .filter(Boolean)
-      .join(' ')}
-    {...props}
-  />
-)
 
 const ToolContainer = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => (
   <div className={['group/tool my-px first:mt-0 first:pt-0', className].filter(Boolean).join(' ')} {...props} />
@@ -525,7 +686,7 @@ const ActionButton = ({ className, type = 'button', ...props }: ComponentPropsWi
   <button
     type={type}
     className={[
-      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 focus-visible:outline-none',
+      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
       className
     ]
       .filter(Boolean)

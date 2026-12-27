@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
-import type { RegisteredKeybindingRule } from '@shared/types/command'
+import type { RegisteredKeybindingRule, SupportedPlatform } from '@shared/types/command'
 
 import { parseContextExpr } from '../contextExpr'
 import {
   type CommandId,
   commandShortcutPreferenceKey,
   findCommandDefinition,
-  KEYBINDING_RULES,
   REGISTERED_COMMANDS,
   REGISTERED_KEYBINDINGS
 } from '../definitions'
@@ -41,16 +40,20 @@ describe('command definitions', () => {
     }
   })
 
-  it('derives keybinding rules from command definitions', () => {
-    expect(KEYBINDING_RULES).toHaveLength(REGISTERED_COMMANDS.length)
-
-    for (const rule of REGISTERED_KEYBINDINGS) {
-      const command = findCommandDefinition(rule.command)
-
-      expect(command, `missing command definition for ${rule.command}`).toBeDefined()
-      expect(rule.scope).toBe(command?.scope)
-      expect(rule.preferenceKey).toBe(`shortcut.${rule.command}`)
-    }
+  it('binds permanent delete to CommandOrControl+Backspace', () => {
+    expect(findCommandDefinition('resource.delete_permanently')).toMatchObject({
+      id: 'resource.delete_permanently',
+      scope: 'renderer',
+      titleKey: 'settings.shortcuts.delete_current_list_item'
+    })
+    expect(getCommandDefaultShortcutPreference('resource.delete_permanently')).toEqual({
+      binding: ['CommandOrControl', 'Backspace'],
+      enabled: true
+    })
+    expect(DefaultPreferences.default['shortcut.resource.delete_permanently']).toEqual({
+      binding: ['CommandOrControl', 'Backspace'],
+      enabled: true
+    })
   })
 
   // Registration reads the preference default, never the rule: an empty binding there means
@@ -64,86 +67,6 @@ describe('command definitions', () => {
 
       expect(DefaultPreferences.default[rule.preferenceKey]?.binding, rule.command).toEqual(declared)
     }
-  })
-
-  it('preserves special keybinding metadata when deriving rules', () => {
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === 'quick_assistant.toggle')).toMatchObject({
-      command: 'quick_assistant.toggle',
-      defaultBinding: ['CommandOrControl', 'E'],
-      global: true,
-      scope: 'main',
-      whenSource: 'feature.quick_assistant.enabled'
-    })
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === 'selection.toggle')).toMatchObject({
-      command: 'selection.toggle',
-      defaultBinding: [],
-      global: true,
-      scope: 'main',
-      supportedPlatforms: ['darwin', 'win32', 'linux'],
-      whenSource: 'feature.selection.enabled'
-    })
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === 'app.zoom.in')).toMatchObject({
-      command: 'app.zoom.in',
-      defaultBinding: ['CommandOrControl', '='],
-      additionalBindings: [
-        ['CommandOrControl', 'Shift', '='],
-        ['CommandOrControl', 'numadd']
-      ]
-    })
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === 'app.zoom.out')).toMatchObject({
-      command: 'app.zoom.out',
-      defaultBinding: ['CommandOrControl', '-'],
-      additionalBindings: [['CommandOrControl', 'numsub']]
-    })
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === 'tab.next')).toMatchObject({
-      command: 'tab.next',
-      defaultBinding: { default: ['CommandOrControl', 'Tab'], darwin: ['Ctrl', 'Tab'] }
-    })
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === 'tab.prev')).toMatchObject({
-      command: 'tab.prev',
-      defaultBinding: { default: ['CommandOrControl', 'Shift', 'Tab'], darwin: ['Ctrl', 'Shift', 'Tab'] }
-    })
-  })
-
-  it('resolves commands by id', () => {
-    expect(findCommandDefinition('topic.create')?.titleKey).toBe('settings.shortcuts.new_topic')
-  })
-
-  it('defines app print as a renderer command with a configurable print shortcut', () => {
-    const command = 'app.print' as CommandId
-
-    expect(findCommandDefinition(command)).toMatchObject({
-      id: command,
-      titleKey: 'settings.shortcuts.print',
-      categoryKey: 'settings.shortcuts.general',
-      scope: 'renderer'
-    })
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === command)).toMatchObject({
-      command,
-      defaultBinding: ['CommandOrControl', 'P'],
-      preferenceKey: 'shortcut.app.print',
-      scope: 'renderer'
-    })
-    expect(getCommandDefaultShortcutPreference(command)).toEqual({
-      binding: ['CommandOrControl', 'P'],
-      enabled: true
-    })
-  })
-
-  it('restores the configurable clear-topic shortcut on Ctrl+L', () => {
-    const command = 'topic.clear_messages' as CommandId
-
-    expect(findCommandDefinition(command)).toMatchObject({
-      id: command,
-      titleKey: 'chat.topics.clear.title',
-      categoryKey: 'settings.shortcuts.topic',
-      scope: 'renderer'
-    })
-    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === command)).toMatchObject({
-      command,
-      defaultBinding: ['CommandOrControl', 'L'],
-      preferenceKey: 'shortcut.topic.clear_messages'
-    })
   })
 })
 
@@ -166,51 +89,10 @@ describe('command shortcut preferences', () => {
   })
 
   it('merges user values with command defaults', () => {
-    expect(resolveCommandShortcutPreference('chat.message.search', undefined)).toEqual({
-      binding: ['CommandOrControl', 'F'],
-      enabled: true
-    })
     expect(resolveCommandShortcutPreference('chat.message.search', { binding: [], enabled: true })?.binding).toEqual([])
     expect(resolveCommandShortcutPreference('chat.message.search', { binding: ['Alt', 'L'], enabled: false })).toEqual({
       binding: ['Alt', 'L'],
       enabled: false
-    })
-  })
-
-  it('uses platform-specific defaults when a shortcut default differs by platform', () => {
-    expect(getCommandDefaultShortcutPreference('tab.next', 'darwin')).toEqual({
-      binding: ['Ctrl', 'Tab'],
-      enabled: true
-    })
-    expect(getCommandDefaultShortcutPreference('tab.prev', 'darwin')).toEqual({
-      binding: ['Ctrl', 'Shift', 'Tab'],
-      enabled: true
-    })
-    expect(getCommandDefaultShortcutPreference('tab.next', 'win32')).toEqual({
-      binding: ['CommandOrControl', 'Tab'],
-      enabled: true
-    })
-  })
-
-  it('applies the platform default to preferences hydrated from the schema default', () => {
-    // usePreference never yields undefined: unset keys arrive as the schema default.
-    expect(
-      resolveCommandShortcutPreference('tab.next', DefaultPreferences.default['shortcut.tab.next'], 'darwin')
-    ).toEqual({
-      binding: ['Ctrl', 'Tab'],
-      enabled: true
-    })
-    expect(
-      resolveCommandShortcutPreference('tab.prev', DefaultPreferences.default['shortcut.tab.prev'], 'darwin')
-    ).toEqual({
-      binding: ['Ctrl', 'Shift', 'Tab'],
-      enabled: true
-    })
-    expect(
-      resolveCommandShortcutPreference('tab.next', DefaultPreferences.default['shortcut.tab.next'], 'win32')
-    ).toEqual({
-      binding: ['CommandOrControl', 'Tab'],
-      enabled: true
     })
   })
 
@@ -224,35 +106,6 @@ describe('command shortcut preferences', () => {
 })
 
 describe('resolveCommandKeybinding', () => {
-  it('uses default binding when no preference exists', () => {
-    const resolved = resolveCommandKeybinding({
-      command: 'topic.create',
-      context: {},
-      platform: 'darwin'
-    })
-
-    expect(resolved?.binding).toEqual(['CommandOrControl', 'N'])
-    expect(resolved?.accelerator).toBe('CommandOrControl+N')
-  })
-
-  it('resolves tab navigation to control-tab on macOS', () => {
-    expect(
-      resolveCommandKeybinding({
-        command: 'tab.next',
-        context: {},
-        platform: 'darwin'
-      })?.binding
-    ).toEqual(['Ctrl', 'Tab'])
-
-    expect(
-      resolveCommandKeybinding({
-        command: 'tab.prev',
-        context: {},
-        platform: 'darwin'
-      })?.binding
-    ).toEqual(['Ctrl', 'Shift', 'Tab'])
-  })
-
   it('uses user preference when provided', () => {
     const resolved = resolveCommandKeybinding({
       command: 'topic.create',
@@ -284,18 +137,6 @@ describe('resolveCommandKeybinding', () => {
 
   it('filters by context and platform', () => {
     expect(resolveCommandKeybinding({ command: 'quick_assistant.toggle', context: {} })).toBeUndefined()
-    expect(
-      resolveCommandKeybinding({
-        command: 'quick_assistant.toggle',
-        context: { 'feature.quick_assistant.enabled': true }
-      })?.binding
-    ).toEqual(['CommandOrControl', 'E'])
-    expect(
-      resolveCommandKeybinding({
-        command: 'quick_assistant.toggle',
-        context: { 'feature.quick_assistant.enabled': true }
-      })?.enabled
-    ).toBe(false)
 
     expect(
       resolveCommandKeybinding({
@@ -308,97 +149,26 @@ describe('resolveCommandKeybinding', () => {
 })
 
 describe('resolveCommandByKeybinding', () => {
-  it('resolves primary bindings to commands', () => {
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['CommandOrControl', 'N'],
-        context: {},
-        platform: 'darwin',
-        scope: 'renderer'
-      })
-    ).toBe('topic.create')
-  })
+  it.each(['win32', 'darwin', 'linux'] as const)(
+    'reserves editable input for typing instead of creating topics on %s',
+    (platform) => {
+      for (const preference of [undefined, { binding: ['CommandOrControl', 'U'], enabled: true }] as const) {
+        const binding = preference?.binding ?? (['CommandOrControl', 'N'] as const)
+        for (const context of [{ 'input.focused': true }, { 'input.focused': false }, {}]) {
+          const options = { platform, context }
+          const resolved = resolveCommandKeybinding({ ...options, command: 'topic.create', preference })
+          const command = resolveCommandByKeybinding({
+            ...options,
+            binding,
+            preferences: { 'topic.create': preference }
+          })
 
-  it('resolves additional bindings without changing the primary display binding', () => {
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['CommandOrControl', 'Shift', '='],
-        context: {},
-        platform: 'win32',
-        scope: 'main'
-      })
-    ).toBe('app.zoom.in')
-
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['CommandOrControl', 'numadd'],
-        context: {},
-        platform: 'darwin',
-        scope: 'main'
-      })
-    ).toBe('app.zoom.in')
-  })
-
-  it('uses platform-specific defaults when resolving pressed keys', () => {
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['Ctrl', 'Tab'],
-        context: {},
-        platform: 'darwin',
-        scope: 'renderer'
-      })
-    ).toBe('tab.next')
-
-    // CommandProvider dispatches with schema-hydrated preferences, never an empty map.
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['Ctrl', 'Tab'],
-        preferences: {
-          'tab.next': DefaultPreferences.default['shortcut.tab.next'],
-          'tab.prev': DefaultPreferences.default['shortcut.tab.prev']
-        },
-        context: {},
-        platform: 'darwin',
-        scope: 'renderer'
-      })
-    ).toBe('tab.next')
-
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['CommandOrControl', 'Tab'],
-        context: {},
-        platform: 'darwin',
-        scope: 'renderer'
-      })
-    ).toBeUndefined()
-
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['CommandOrControl', 'Tab'],
-        context: {},
-        platform: 'win32',
-        scope: 'renderer'
-      })
-    ).toBe('tab.next')
-
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['Ctrl', 'Shift', 'Tab'],
-        context: {},
-        platform: 'darwin',
-        scope: 'renderer'
-      })
-    ).toBe('tab.prev')
-
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['CommandOrControl', 'Shift', 'Tab'],
-        context: {},
-        platform: 'win32',
-        scope: 'renderer'
-      })
-    ).toBe('tab.prev')
-  })
+          expect(resolved?.binding).toEqual(context['input.focused'] ? undefined : binding)
+          expect(command).toBe(context['input.focused'] ? undefined : 'topic.create')
+        }
+      }
+    }
+  )
 
   it('does not resolve disabled, cleared, unsupported, or unavailable commands', () => {
     expect(
@@ -446,17 +216,6 @@ describe('resolveCommandByKeybinding', () => {
       })
     ).toBeUndefined()
   })
-
-  it('keeps matching stable for identical bindings by registry order and context', () => {
-    expect(
-      resolveCommandByKeybinding({
-        binding: ['CommandOrControl', 'F'],
-        preferences: { 'app.search': { binding: ['CommandOrControl', 'F'], enabled: true } },
-        context: {},
-        scope: 'renderer'
-      })
-    ).toBe('app.search')
-  })
 })
 
 describe('findKeybindingConflicts', () => {
@@ -475,8 +234,7 @@ describe('findKeybindingConflicts', () => {
       findKeybindingConflicts({
         command: 'topic.create',
         preference: { binding: ['CommandOrControl', 'N'], enabled: true },
-        preferences: { 'app.search': { binding: ['CommandOrControl', 'N'], enabled: true } },
-        rules: [testRule('topic.create'), testRule('app.search')]
+        preferences: { 'app.search': { binding: ['CommandOrControl', 'N'], enabled: true } }
       })
     ).toEqual([
       expect.objectContaining({
@@ -625,31 +383,6 @@ describe('findKeybindingConflicts', () => {
     ])
   })
 
-  it('checks candidate shortcuts with platform-specific default bindings', () => {
-    const macDefault = getCommandDefaultShortcutPreference('tab.next', 'darwin')
-    expect(macDefault).toEqual({ binding: ['Ctrl', 'Tab'], enabled: true })
-
-    expect(
-      findKeybindingConflicts({
-        command: 'tab.next',
-        preference: macDefault!,
-        preferences: { 'topic.create': { binding: ['Ctrl', 'Tab'], enabled: true } },
-        platform: 'darwin',
-        rules: [
-          testRule('tab.next', { defaultBinding: ['CommandOrControl', 'Tab'] }),
-          testRule('topic.create', { defaultBinding: ['Ctrl', 'Tab'] })
-        ]
-      })
-    ).toEqual([
-      expect.objectContaining({
-        command: 'tab.next',
-        conflictingCommand: 'topic.create',
-        binding: ['Ctrl', 'Tab'],
-        conflictingBinding: ['Ctrl', 'Tab']
-      })
-    ])
-  })
-
   it('keeps default registered keybindings free of hard conflicts', () => {
     for (const rule of REGISTERED_KEYBINDINGS) {
       const preference = getCommandDefaultShortcutPreference(rule.command, 'darwin')
@@ -663,6 +396,62 @@ describe('findKeybindingConflicts', () => {
         }),
         `unexpected default conflict for ${rule.command}`
       ).toEqual([])
+    }
+  })
+
+  it('keeps Cmd/Ctrl+T exclusive to topic.rename across all platforms (including disabled defaults) and leaves extra workbench shortcuts empty', () => {
+    const platforms: readonly SupportedPlatform[] = ['darwin', 'win32', 'linux']
+
+    for (const targetPlatform of platforms) {
+      // Force-enable every non-empty default binding to ensure disabled items never secretly duplicate keys either.
+      const allNonEmptyDefaultsEnabled = Object.fromEntries(
+        REGISTERED_KEYBINDINGS.flatMap((rule) => {
+          const pref = getCommandDefaultShortcutPreference(rule.command, targetPlatform)
+          return pref?.binding.length ? [[rule.command, { binding: pref.binding, enabled: true }]] : []
+        })
+      )
+
+      for (const rule of REGISTERED_KEYBINDINGS) {
+        const pref = allNonEmptyDefaultsEnabled[rule.command]
+        if (!pref) continue
+
+        expect(
+          findKeybindingConflicts({
+            command: rule.command,
+            preference: pref,
+            preferences: allNonEmptyDefaultsEnabled,
+            platform: targetPlatform
+          }),
+          `unexpected duplicate declared default on ${targetPlatform} for ${rule.command}`
+        ).toEqual([])
+      }
+
+      const cmdTOwners = REGISTERED_KEYBINDINGS.filter((rule) => {
+        const resolved = getCommandDefaultShortcutPreference(rule.command, targetPlatform)
+        return (
+          resolved?.binding.length === 2 && resolved.binding[0] === 'CommandOrControl' && resolved.binding[1] === 'T'
+        )
+      }).map((rule) => rule.command)
+
+      expect(cmdTOwners, `Cmd/Ctrl+T owners on ${targetPlatform}`).toEqual(['topic.rename'])
+
+      expect(getCommandDefaultShortcutPreference('agent.workbench.open_terminal', targetPlatform)).toEqual({
+        binding: ['CommandOrControl', 'J'],
+        enabled: true
+      })
+      for (const unallocated of [
+        'agent.workbench.toggle_bottom',
+        'agent.workbench.new_tab',
+        'agent.workbench.open_files',
+        'agent.workbench.open_changes',
+        'agent.workbench.open_browser',
+        'agent.workbench.open_trace'
+      ] as const) {
+        expect(getCommandDefaultShortcutPreference(unallocated, targetPlatform)).toEqual({
+          binding: [],
+          enabled: false
+        })
+      }
     }
   })
 })

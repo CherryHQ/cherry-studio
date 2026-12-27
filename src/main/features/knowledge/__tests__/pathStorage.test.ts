@@ -4,6 +4,7 @@
 // helpers (the guard itself is private).
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PosixRelativeFilePath } from '@shared/utils/file'
@@ -62,6 +63,7 @@ vi.mock('@main/utils/file', () => ({
 }))
 
 const {
+  assertKnowledgeFileTargetAvailable,
   getKnowledgeMaterialDir,
   getKnowledgeBaseFilePath,
   getKnowledgeSourceRelativePath,
@@ -85,6 +87,22 @@ function enoent(): NodeJS.ErrnoException {
 }
 
 describe('pathStorage relative-path safety', () => {
+  beforeEach(() => {
+    MockMainPreferenceServiceUtils.resetMocks()
+  })
+
+  it.each([
+    ['zh-CN', '知识库文件已存在：'],
+    ['en-US', 'Knowledge file already exists: ']
+  ] as const)('reports the conflicting file target in %s', async (language, prefix) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+    lstatMock.mockResolvedValueOnce({})
+
+    await expect(assertKnowledgeFileTargetAvailable(BASE_ID, 'paper.md')).rejects.toMatchObject({
+      message: prefix + path.join(MATERIAL_DIR, 'paper.md')
+    })
+  })
+
   describe('getKnowledgeBaseFilePath', () => {
     it.each([
       ['parent traversal', '../escape.md'],
@@ -200,10 +218,8 @@ describe('pathStorage relative-path safety', () => {
     )
 
     it.each(['legacy.odt', 'deck.odp', 'sheet.ods'])(
-      'does not reserve for %s — an OpenDocument format the knowledge base does not process',
+      'does not reserve for %s — AnydocReader reads it directly, so no .md artifact is emitted',
       (relativePath) => {
-        // These are in the app-wide `documentExts` but intentionally NOT a knowledge
-        // processing/supported ext, so no `.md` artifact is ever emitted for them.
         expect(needsProcessedArtifactReservation('some-processor', relativePath)).toBe(false)
       }
     )

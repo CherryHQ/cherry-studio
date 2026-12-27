@@ -5,6 +5,7 @@ import FileWarning from 'lucide-react/dist/esm/icons/file-warning'
 import ImageDown from 'lucide-react/dist/esm/icons/image-down'
 import LoaderCircle from 'lucide-react/dist/esm/icons/loader-circle'
 import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw'
+import Scan from 'lucide-react/dist/esm/icons/scan'
 import ZoomIn from 'lucide-react/dist/esm/icons/zoom-in'
 import ZoomOut from 'lucide-react/dist/esm/icons/zoom-out'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -15,6 +16,7 @@ import { EmptyState } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import MermaidPreview from '@renderer/components/Preview/MermaidPreview'
 import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
+import { readTextFile } from '@renderer/utils/file'
 
 import type { FilePreviewPluginProps } from '../../types'
 
@@ -25,7 +27,7 @@ type LoadState = { status: 'loading' } | { status: 'error' } | { status: 'ready'
 const ZOOM_STEP = 0.1
 
 /** Renders a `.mmd` / `.mermaid` file as its diagram, edge to edge on the pane's own background. */
-export default function MermaidFilePreview({ filePath, refreshKey }: FilePreviewPluginProps) {
+export default function MermaidFilePreview({ filePath, metadataRequest, refreshKey }: FilePreviewPluginProps) {
   const { t } = useTranslation()
   const [loadState, setLoadState] = useState<LoadState>({ status: 'loading' })
   const previewRef = useRef<BasicPreviewHandles | null>(null)
@@ -33,18 +35,24 @@ export default function MermaidFilePreview({ filePath, refreshKey }: FilePreview
   // Layout cleanup invalidates the read before its promise can resolve into a stale file.
   useLayoutEffect(() => {
     let cancelled = false
-    window.api.fs.readText(filePath).then(
-      (source) => !cancelled && setLoadState({ status: 'ready', source }),
-      (error: unknown) => {
-        if (cancelled) return
-        logger.error(`Failed to read Mermaid file: ${filePath}`, error as Error)
-        setLoadState({ status: 'error' })
-      }
-    )
+    Promise.resolve()
+      .then(async () => {
+        const metadata = await metadataRequest?.()
+        if (cancelled || (metadataRequest && metadata?.kind !== 'file')) return undefined
+        return readTextFile(filePath, { detectEncoding: true })
+      })
+      .then(
+        (source) => !cancelled && source !== undefined && setLoadState({ status: 'ready', source }),
+        (error: unknown) => {
+          if (cancelled) return
+          logger.error(`Failed to read Mermaid file: ${filePath}`, error as Error)
+          setLoadState({ status: 'error' })
+        }
+      )
     return () => {
       cancelled = true
     }
-  }, [filePath, refreshKey])
+  }, [filePath, metadataRequest, refreshKey])
 
   let content
   if (loadState.status === 'loading') {
@@ -92,6 +100,7 @@ export default function MermaidFilePreview({ filePath, refreshKey }: FilePreview
         preview.zoom(1, true)
       }
     },
+    { label: t('preview.dialog'), icon: Scan, run: (preview) => preview.dialog() },
     { label: t('preview.copy.image'), icon: Copy, run: (preview) => preview.copy() },
     { label: t('code_block.download.svg'), icon: FileDown, run: (preview) => preview.download('svg') },
     { label: t('code_block.download.png'), icon: ImageDown, run: (preview) => preview.download('png') }

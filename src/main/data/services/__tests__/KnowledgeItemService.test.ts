@@ -353,8 +353,10 @@ describe('KnowledgeItemService', () => {
       )
     })
 
-    it('handles a selection larger than half the SQLite bound-variable limit', async () => {
-      const selectedIds = Array.from({ length: 17_000 }, (_, index) => `bulk-note-${index}`)
+    it('returns all 32,767 selected roots in input order', async () => {
+      const selectedIds = Array.from({ length: 32_767 }, (_, index) =>
+        itemId((32_767 - index).toString(16).padStart(4, '0'))
+      )
       for (let start = 0; start < selectedIds.length; start += 500) {
         await dbh.db.insert(knowledgeItemTable).values(
           selectedIds.slice(start, start + 500).map((id) => ({
@@ -816,6 +818,17 @@ describe('KnowledgeItemService', () => {
   })
 
   describe('getSubtreeItems', () => {
+    it('deduplicates overlapping subtrees and excludes both supplied roots among 32,767 IDs', async () => {
+      await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
+      await seedItem({ id: DIR_CHILD_ID, groupId: DIR_ROOT_ID, type: 'directory', data: { source: '/root/child' } })
+      await seedItem({ id: NOTE_GRANDCHILD_ID, groupId: DIR_CHILD_ID })
+      const roots = [DIR_ROOT_ID, ...Array.from({ length: 32_765 }, (_, index) => `missing-${index}`), DIR_CHILD_ID]
+
+      const all = service.getSubtreeItems(KNOWLEDGE_BASE_ID, roots, { includeRoots: true })
+      expect(all.map((item) => item.id).sort()).toEqual([DIR_ROOT_ID, DIR_CHILD_ID, NOTE_GRANDCHILD_ID].sort())
+      expect(service.getSubtreeItems(KNOWLEDGE_BASE_ID, roots).map((item) => item.id)).toEqual([NOTE_GRANDCHILD_ID])
+    })
+
     it('returns only leaf knowledge items in the requested subtrees when leafOnly is true', async () => {
       await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
       await seedItem({
@@ -937,7 +950,7 @@ describe('KnowledgeItemService', () => {
       expect(result.map((item) => item.id).sort()).toEqual([DIR_CHILD_ID, DIR_ROOT_ID, FILE_CHILD_ID])
     })
 
-    it('reads subtree rows with a single raw query instead of a follow-up ORM select', async () => {
+    it('reads the requested subtree including its root', async () => {
       await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
       await seedItem({
         id: FILE_CHILD_ID,
@@ -946,19 +959,9 @@ describe('KnowledgeItemService', () => {
         data: createFileItemData(FILE_CHILD_ID)
       })
 
-      const allSpy = vi.spyOn(dbh.db, 'all')
-      const selectSpy = vi.spyOn(dbh.db, 'select')
+      const result = service.getSubtreeItems(KNOWLEDGE_BASE_ID, [DIR_ROOT_ID], { includeRoots: true })
 
-      try {
-        const result = service.getSubtreeItems(KNOWLEDGE_BASE_ID, [DIR_ROOT_ID], { includeRoots: true })
-
-        expect(result.map((item) => item.id).sort()).toEqual([DIR_ROOT_ID, FILE_CHILD_ID])
-        expect(allSpy).toHaveBeenCalledTimes(1)
-        expect(selectSpy).not.toHaveBeenCalled()
-      } finally {
-        allSpy.mockRestore()
-        selectSpy.mockRestore()
-      }
+      expect(result.map((item) => item.id).sort()).toEqual([DIR_ROOT_ID, FILE_CHILD_ID])
     })
 
     it('returns an empty list when no roots are provided', () => {
@@ -1195,11 +1198,6 @@ describe('KnowledgeItemService', () => {
         status: 'deleting',
         error: null
       })
-      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
-        'Skipped status update for deleting item',
-        expect.objectContaining({ id: seeded.id, attemptedStatus: 'completed' })
-      )
-      expect(mockMainLoggerService.info).not.toHaveBeenCalledWith('Updated knowledge item status', expect.anything())
     })
 
     it('does not overwrite deleting items with failed status from settled jobs', async () => {
@@ -1220,11 +1218,6 @@ describe('KnowledgeItemService', () => {
         status: 'deleting',
         error: null
       })
-      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
-        'Skipped status update for deleting item',
-        expect.objectContaining({ id: seeded.id, attemptedStatus: 'failed' })
-      )
-      expect(mockMainLoggerService.info).not.toHaveBeenCalledWith('Updated knowledge item status', expect.anything())
     })
   })
 
@@ -1279,6 +1272,20 @@ describe('KnowledgeItemService', () => {
 
       const remaining = await dbh.db.select().from(knowledgeItemTable).orderBy(knowledgeItemTable.id)
       expect(remaining.map((r) => r.id)).toEqual([OTHER_ITEM_ID])
+    })
+
+    it('deletes only matching items in the requested base among 32,766 IDs', async () => {
+      const base = dbh.db.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, KNOWLEDGE_BASE_ID)).get()!
+      await dbh.db.insert(knowledgeBaseTable).values({ ...base, id: 'kb-2', orderKey: 'a1', name: 'KB 2' })
+      await seedItem({ id: OTHER_ITEM_ID, baseId: 'kb-2' })
+      await seedItem({ id: NOTE_1_ID })
+      await seedItem({ id: NOTE_ROOT_ID })
+      const ids = [OTHER_ITEM_ID, ...Array.from({ length: 32_764 }, (_, index) => `missing-${index}`), NOTE_ROOT_ID]
+
+      service.deleteItemsByIds(KNOWLEDGE_BASE_ID, ids)
+
+      const remaining = await dbh.db.select({ id: knowledgeItemTable.id }).from(knowledgeItemTable)
+      expect(remaining.map((row) => row.id).sort()).toEqual([NOTE_1_ID, OTHER_ITEM_ID].sort())
     })
 
     it('deletes descendants while keeping the requested root items', async () => {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -76,14 +77,39 @@ const publishOptions = {
 }
 
 describe('publishRegistryCatalog', () => {
-  it('keeps v2 catalog updates available when Sonnet 5.5 moves to a new schema stream', async () => {
+  it('binds local releases to the current manifest without changing frozen catalogs', async () => {
+    const { sourceDirectory, destinationDirectory } = makeDirectories()
+    writeCatalog(sourceDirectory, OVERRIDE_WITH_UNKNOWN_EFFORT)
+    const local = stampAndSerialize({ models: [], officialProfiles: [] })
+    fs.writeFileSync(path.join(sourceDirectory, 'local-models.json'), local)
+    fs.writeFileSync(path.join(sourceDirectory, 'local-runtimes.json'), stampAndSerialize({ runtimes: {} }))
+    await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory })
+    const current = path.join(destinationDirectory, 'v2')
+    expect(JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8')).files['local-models.json']).toBe(
+      JSON.parse(local).version
+    )
+    expect(fs.readFileSync(path.join(current, 'local-models.json'), 'utf8')).toBe(local)
+    expect(JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8')).files).toHaveProperty([
+      'local-runtimes.json'
+    ])
+    expect(fs.existsSync(path.join(current, 'local-runtimes.json'))).toBe(true)
+    expect(fs.existsSync(path.join(destinationDirectory, 'v1/local-models.json'))).toBe(false)
+  })
+  it('keeps existing catalog streams available when the current schema advances', async () => {
     const { destinationDirectory } = makeDirectories()
     const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
-    fs.mkdirSync(path.join(destinationDirectory, 'v2'))
-    fs.writeFileSync(
-      path.join(destinationDirectory, 'v2/manifest.json'),
-      JSON.stringify({ minAppVersion: '2.0.13', sourceAppVersion: '2.1.3', revision: 35, schemaVersion: 2, files: {} })
-    )
+    // Both lanes already exist in production; their floors must survive a newer current stream.
+    for (const [schemaVersion, minAppVersion] of [
+      [2, '2.0.13'],
+      [3, '2.1.4']
+    ] as const) {
+      const directory = path.join(destinationDirectory, `v${schemaVersion}`)
+      fs.mkdirSync(directory)
+      fs.writeFileSync(
+        path.join(directory, 'manifest.json'),
+        JSON.stringify({ minAppVersion, sourceAppVersion: '2.1.4', revision: 35, schemaVersion, files: {} })
+      )
+    }
 
     const published = await publishRegistryCatalog({
       ...publishOptions,
@@ -91,15 +117,24 @@ describe('publishRegistryCatalog', () => {
       destinationDirectory,
       currentVersion: REGISTRY_SCHEMA_VERSION,
       minAppVersion: REGISTRY_MIN_APP_VERSION,
-      sourceAppVersion: '2.1.4'
+      sourceAppVersion: REGISTRY_MIN_APP_VERSION
     })
 
-    expect(published).toEqual(expect.arrayContaining(['v2', 'v3']))
+    expect(published).toEqual(expect.arrayContaining(['v2', 'v3', `v${REGISTRY_SCHEMA_VERSION}`]))
+    const current = path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`)
+    const manifest = JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8'))
+    const local = JSON.parse(fs.readFileSync(path.join(current, 'local-models.json'), 'utf8'))
+    expect(manifest.files['local-models.json']).toBe(local.version)
+    expect(local.officialProfiles).toContainEqual(
+      expect.objectContaining({
+        label: expect.objectContaining({ 'en-US': expect.any(String), 'zh-CN': expect.any(String) })
+      })
+    )
     const v2Directory = path.join(destinationDirectory, 'v2')
     const v2Manifest = JSON.parse(fs.readFileSync(path.join(v2Directory, 'manifest.json'), 'utf8'))
     expect(v2Manifest).toMatchObject({
       minAppVersion: '2.0.13',
-      sourceAppVersion: '2.1.4',
+      sourceAppVersion: REGISTRY_MIN_APP_VERSION,
       revision: 41,
       schemaVersion: 2
     })
@@ -111,7 +146,11 @@ describe('publishRegistryCatalog', () => {
     expect(v2Models.models).toContainEqual(
       sourceModels.models.find((model: { id: string }) => model.id === 'claude-opus-5-5')
     )
-    expect(v2Manifest.files['models.json']).toBe(sourceModels.version)
+    // A converted catalog has its own content identity, not necessarily the source version.
+    const { version: v2Version, ...v2Body } = v2Models
+    const contentHash = createHash('sha256').update(JSON.stringify(v2Body)).digest('hex').slice(0, 16)
+    expect(v2Version).toBe(contentHash)
+    expect(v2Manifest.files['models.json']).toBe(contentHash)
 
     const v3Directory = path.join(destinationDirectory, 'v3')
     const v3Manifest = JSON.parse(fs.readFileSync(path.join(v3Directory, 'manifest.json'), 'utf8'))
@@ -122,6 +161,111 @@ describe('publishRegistryCatalog', () => {
         id: 'claude-sonnet-5-5',
         reasoning: expect.objectContaining({ wireDialect: 'adaptive-between-tools' })
       })
+    )
+    for (const { models } of [v2Models, v3Models]) {
+      expect(models.find((model: { id: string }) => model.id === 'gemini-helium')).toMatchObject({
+        contextWindow: 1_048_576,
+        maxOutputTokens: 65_536,
+        reasoning: { supportedEfforts: ['minimal', 'low', 'medium', 'high'] }
+      })
+    }
+    for (const stream of published) {
+      const { overrides } = JSON.parse(
+        fs.readFileSync(path.join(destinationDirectory, stream, 'provider-models.json'), 'utf8')
+      )
+      const heliumOffers = overrides.filter((offer: { modelId: string }) => offer.modelId === 'gemini-helium')
+      expect(heliumOffers).toHaveLength(2)
+      expect(heliumOffers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ providerId: 'gemini' }),
+          expect.objectContaining({
+            providerId: 'openrouter',
+            apiModelId: 'google/gemini-helium',
+            limits: expect.objectContaining({ maxOutputTokens: 65_536 })
+          })
+        ])
+      )
+    }
+    for (const file of ['models.json', 'providers.json', 'provider-models.json']) {
+      const publishedBytes = fs.readFileSync(path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`, file))
+      expect(publishedBytes.equals(fs.readFileSync(path.join(sourceDirectory, file)))).toBe(true)
+    }
+  })
+
+  it('publishes the CherryIN Qwen4 Max offer only to the compatible catalog stream', async () => {
+    const { destinationDirectory } = makeDirectories()
+    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: REGISTRY_SCHEMA_VERSION,
+      minAppVersion: REGISTRY_MIN_APP_VERSION,
+      sourceAppVersion: REGISTRY_MIN_APP_VERSION
+    })
+
+    function hasOffer(version: number) {
+      const { overrides } = JSON.parse(
+        fs.readFileSync(path.join(destinationDirectory, `v${version}`, 'provider-models.json'), 'utf8')
+      )
+      return overrides.some(
+        (offer: { providerId: string; apiModelId?: string }) =>
+          offer.providerId === 'cherryin' && offer.apiModelId === 'qwen/qwen4-max'
+      )
+    }
+
+    expect(JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v4', 'manifest.json'), 'utf8'))).toMatchObject({
+      minAppVersion: '2.1.11',
+      schemaVersion: 4
+    })
+    expect(hasOffer(4)).toBe(false)
+    expect(hasOffer(REGISTRY_SCHEMA_VERSION)).toBe(true)
+  })
+
+  it('gives legacy readers the paid canonical offer without losing callable alternatives', async () => {
+    const { destinationDirectory } = makeDirectories()
+    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: REGISTRY_SCHEMA_VERSION,
+      minAppVersion: REGISTRY_MIN_APP_VERSION
+    })
+
+    const read = await readFrozenCatalog(4)
+    const { overrides } = read(
+      'provider-models.json',
+      JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v4', 'provider-models.json'), 'utf8'))
+    )
+    const variants = overrides.filter(
+      (offer: { providerId: string; modelId: string }) =>
+        offer.providerId === 'gateway' && offer.modelId === 'nemotron-3-5-lightning'
+    )
+    expect(variants[0]).toMatchObject({
+      apiModelId: 'nvidia/nemotron-3.5-lightning',
+      pricing: { input: { perMillionTokens: 0.06 } }
+    })
+    expect(variants).toContainEqual(expect.objectContaining({ apiModelId: 'nvidia/nemotron-3.5-lightning-free' }))
+    const qwenId = 'qwen/qwen3.5-35b-a3b'
+    const qwen = overrides.filter(
+      (offer: { providerId: string; apiModelId?: string }) =>
+        offer.providerId === 'cherryin' && (offer.apiModelId === qwenId || offer.apiModelId === `${qwenId}(free)`)
+    )
+    expect(qwen).toMatchObject([
+      { apiModelId: qwenId },
+      {
+        apiModelId: `${qwenId}(free)`,
+        inputModalities: ['text', 'image'],
+        pricing: { input: { perMillionTokens: 0 } }
+      }
+    ])
+    expect(qwen[0].pricing.input.perMillionTokens).toBeGreaterThan(0)
+    expect(overrides).not.toContainEqual(
+      expect.objectContaining({ providerId: 'cherryin', apiModelId: 'qwen/qwen3.5-4b(free)' })
+    )
+    expect(overrides).toContainEqual(
+      expect.objectContaining({ providerId: 'cherryin', apiModelId: 'baai/bge-m3(free)' })
     )
   })
 
@@ -138,6 +282,153 @@ describe('publishRegistryCatalog', () => {
 
     const { validateCatalogFile } = await import(path.join(COMPAT_DIRECTORY, 'v1-validator.mjs'))
     expect(() => validateCatalogFile('provider-models.json', v1)).not.toThrow()
+  })
+
+  it.each([1, 2, 3])('removes unsupported GIF choices while retaining static controls in v%s', async (version) => {
+    const { sourceDirectory, destinationDirectory } = makeDirectories()
+    writeCatalog(sourceDirectory, OVERRIDE_WITH_UNKNOWN_EFFORT)
+    const formats = [
+      { type: 'enum', options: ['png', 'gif', 'webp'], default: 'gif' },
+      { type: 'enum', options: ['png', 'gif', 'webp'], default: 'png' },
+      { type: 'enum', options: ['gif'], default: 'gif' },
+      { type: 'enum', options: ['png', 'webp'], default: 'webp' }
+    ]
+    const expectedFormats = [
+      { type: 'enum', options: ['png', 'webp'] },
+      { type: 'enum', options: ['png', 'webp'], default: 'png' },
+      undefined,
+      formats[3]
+    ]
+    const quality = { type: 'enum', options: ['low', 'high'] }
+    const files = [
+      ['models.json', 'models'],
+      ['provider-models.json', 'overrides']
+    ] as const
+    for (const [file, key] of files) {
+      const entries = formats.map((outputFormat, index) => ({
+        ...(key === 'models'
+          ? { id: `format-model-${index}`, name: `Format model ${index}` }
+          : { providerId: 'openai', modelId: `format-model-${index}` }),
+        imageGeneration: {
+          modes: Object.fromEntries(
+            ['generate', 'edit', 'remix', 'upscale', 'merge'].map((mode) => [
+              mode,
+              { supports: { outputFormat, quality } }
+            ])
+          )
+        }
+      }))
+      fs.writeFileSync(path.join(sourceDirectory, file), JSON.stringify({ version: 'original', [key]: entries }))
+    }
+    const directory = path.join(destinationDirectory, `v${version}`)
+    fs.mkdirSync(directory)
+    const oldFloor = ['2.0.9', '2.0.13', '2.1.4'][version - 1]
+    fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify({ minAppVersion: oldFloor }))
+
+    await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory, currentVersion: 4 })
+
+    const read = await readFrozenCatalog(version)
+    const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'))
+    expect(manifest.minAppVersion).toBe(oldFloor)
+    for (const [file, key] of files) {
+      const wire = JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'))
+      const decoded = read(file, wire)
+      expect(decoded[key]).toHaveLength(formats.length)
+      for (const [index, entry] of decoded[key].entries()) {
+        for (const descriptor of Object.values<{
+          supports: Record<string, unknown>
+        }>(entry.imageGeneration.modes)) {
+          expect(descriptor.supports.outputFormat).toEqual(expectedFormats[index])
+          expect(descriptor.supports.quality).toEqual(quality)
+        }
+      }
+      expect(manifest.files[file]).toBe(wire.version)
+      expect(wire.version).not.toBe('original')
+      const original = JSON.parse(fs.readFileSync(path.join(sourceDirectory, file), 'utf8'))
+      expect(original[key][0].imageGeneration.modes.generate.supports.outputFormat).toEqual(formats[0])
+    }
+  })
+
+  it.each([1, 2, 3])('publishes only executable legacy OpenAI controls in v%s', async (version) => {
+    const { sourceDirectory, destinationDirectory } = makeDirectories()
+    const endpointTypes = ['openai-image-generation', 'openai-image-edit']
+    const supports = {
+      numImages: { type: 'range', min: 1, max: 10, step: 1 },
+      size: { type: 'enum', options: ['1024x1024'] },
+      quality: { type: 'enum', options: ['low', 'high'] },
+      background: { type: 'enum', options: ['opaque', 'transparent'] },
+      moderation: { type: 'enum', options: ['auto', 'low'] },
+      style: { type: 'enum', options: ['natural', 'vivid'] },
+      outputFormat: { type: 'enum', options: ['png', 'jpeg', 'webp'] },
+      outputCompression: { type: 'range', min: 0, max: 100, step: 1 },
+      frameCount: { type: 'range', min: 2, max: 16 },
+      complexity: { type: 'enum', options: ['low', 'high'] }
+    }
+    const imageGeneration = {
+      modes: Object.fromEntries(['generate', 'edit', 'remix', 'upscale', 'merge'].map((mode) => [mode, { supports }]))
+    }
+    const model = { id: 'image-model', name: 'Image model', endpointTypes, imageGeneration }
+    fs.writeFileSync(path.join(sourceDirectory, 'models.json'), JSON.stringify({ version: 'm1', models: [model] }))
+    const providers = [
+      {
+        id: 'native-images',
+        name: 'Native images',
+        metadata: { website: {} },
+        endpointConfigs: { 'openai-image-generation': { adapterFamily: 'openai' } }
+      },
+      {
+        id: 'router-images',
+        name: 'Router images',
+        metadata: { website: {} },
+        endpointConfigs: { 'openai-image-generation': { adapterFamily: 'openrouter' } }
+      }
+    ]
+    fs.writeFileSync(path.join(sourceDirectory, 'providers.json'), JSON.stringify({ version: 'p1', providers }))
+    const overrides = [
+      { providerId: 'native-images', modelId: model.id, imageGeneration },
+      { providerId: 'native-images', modelId: 'offer-only', endpointTypes, imageGeneration },
+      { providerId: 'router-images', modelId: model.id, endpointTypes, imageGeneration }
+    ]
+    fs.writeFileSync(path.join(sourceDirectory, 'provider-models.json'), JSON.stringify({ version: 'pm1', overrides }))
+    const originals = Object.fromEntries(
+      ['models.json', 'providers.json', 'provider-models.json'].map((file) => [
+        file,
+        fs.readFileSync(path.join(sourceDirectory, file))
+      ])
+    )
+    await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory, currentVersion: 4 })
+    const read = await readFrozenCatalog(version)
+    const models = read(
+      'models.json',
+      JSON.parse(fs.readFileSync(path.join(destinationDirectory, `v${version}/models.json`), 'utf8'))
+    ).models
+    const offers = read(
+      'provider-models.json',
+      JSON.parse(fs.readFileSync(path.join(destinationDirectory, `v${version}/provider-models.json`), 'utf8'))
+    ).overrides
+    expect(models).toHaveLength(1)
+    expect(offers).toHaveLength(3)
+    for (const entry of [models[0], offers[0], offers[1]]) {
+      for (const mode of Object.values<{ supports: Record<string, unknown> }>(entry.imageGeneration.modes)) {
+        expect(mode.supports).toEqual({
+          numImages: supports.numImages,
+          size: supports.size,
+          quality: supports.quality,
+          background: supports.background,
+          moderation: supports.moderation,
+          style: supports.style
+        })
+      }
+    }
+    for (const mode of Object.values<{ supports: Record<string, unknown> }>(offers[2].imageGeneration.modes)) {
+      expect(mode.supports.outputFormat).toEqual(supports.outputFormat)
+      expect(mode.supports.outputCompression).toEqual(supports.outputCompression)
+      expect(mode.supports.frameCount).toBeUndefined()
+      expect(mode.supports.complexity).toBeUndefined()
+    }
+    for (const [file, original] of Object.entries(originals)) {
+      expect(fs.readFileSync(path.join(sourceDirectory, file))).toEqual(original)
+    }
   })
 
   it('retains a legacy model when optional image parameter vocabulary expands', async () => {
@@ -158,6 +449,7 @@ describe('publishRegistryCatalog', () => {
       }
     }
     expect(readV3('models.json', { version: 'm1', models: [model] }).models).toHaveLength(1)
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const expanded = structuredClone(model)
     Object.assign(expanded.imageGeneration.modes.generate.supports, {
       futureImageOption: { type: 'text' }
@@ -237,7 +529,7 @@ describe('publishRegistryCatalog', () => {
     const { sourceDirectory, destinationDirectory } = makeDirectories()
     writeCatalog(sourceDirectory, { providerId: 'openai', modelId: 'image-model' })
     const input =
-      '{ "version": "untouched", "models": [{ "id": "image-model", "name": "Image model", "imageGeneration": { "modes": { "generate": { "supports": { "quality": { "type": "enum", "options": ["high"] } } } } } }] }'
+      '{ "version": "untouched", "models": [{ "id": "image-model", "name": "Image model", "imageGeneration": { "modes": { "generate": { "supports": { "quality": { "type": "enum", "options": ["high"] }, "outputFormat": { "type": "enum", "options": ["png", "webp"], "default": "png" } } } } } }] }'
     fs.writeFileSync(path.join(sourceDirectory, 'models.json'), input)
     await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory, currentVersion: 3 })
     for (const version of [1, 2, 3]) {
@@ -249,6 +541,8 @@ describe('publishRegistryCatalog', () => {
     }
     const expanded = JSON.parse(input)
     expanded.models[0].imageGeneration.modes.generate.supports.futureImageOption = { type: 'text' }
+    expanded.models[0].imageGeneration.modes.generate.supports.outputFormat.options.push('gif')
+    expanded.models[0].imageGeneration.modes.generate.supports.outputFormat.default = 'gif'
     fs.writeFileSync(path.join(sourceDirectory, 'models.json'), JSON.stringify(expanded))
     await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory, currentVersion: 3 })
     expect(fs.readFileSync(path.join(destinationDirectory, 'v3/models.json'))).toEqual(

@@ -172,9 +172,26 @@ describe('estimateAnthropicRequestTokens', () => {
 
   it('degrades to a raw-size heuristic (no 500) when blocks are malformed', async () => {
     resolveTo(textModel)
-    // `content: z.unknown()` lets null blocks through — conversion throws, the wrapper catches.
+    // Loose block elements (`z.unknown()`) let null blocks through — conversion throws, the wrapper catches.
     const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [null] }], [null]))
     expect(Number.isFinite(count)).toBe(true)
     expect(count).toBeGreaterThan(0)
+  })
+
+  it('prices a mixed-case data URL as media when malformed blocks trigger the raw-body fallback', async () => {
+    resolveTo(textModel)
+    const url = `DATA:IMAGE/PNG;BASE64,${'A'.repeat(100_000)}`
+    const messages = [{ role: 'user', content: [null, { type: 'image', source: { type: 'url', url } }] }]
+    const count = await estimateAnthropicRequestTokens(body(messages))
+    expect(count).toBeLessThan(3000)
+  })
+
+  it('measures a mixed-case data URL image by its real dimensions instead of the fallback constant', async () => {
+    resolveTo(visionModel)
+    const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const url = `DATA:IMAGE/PNG;BASE64,${png1x1}`
+    const messages = [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url } }] }]
+    const count = await estimateAnthropicRequestTokens(body(messages))
+    expect(count).toBe(4)
   })
 })

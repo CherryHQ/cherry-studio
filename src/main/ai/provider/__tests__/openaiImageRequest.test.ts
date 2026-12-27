@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 import { createOpenAI } from '@ai-sdk/openai'
@@ -105,4 +106,92 @@ describe('GPT Image 2.6 OpenAI requests', () => {
       expect(result.images).toEqual(['QUJD'])
     })
   }
+  it.each(['flare', 'sunburst'])(
+    '%s forwards animation settings through the canonical request path',
+    async (variant) => {
+      const { vendorBag } = splitParamValues({
+        outputFormat: 'gif',
+        frameCount: 9,
+        frameDurationMs: 200,
+        complexity: 'low'
+      })
+      const providerOptions = buildVendorProviderOptions('openai', vendorBag, WIRE_REGISTRY.openai, vendorBag)
+      const bodies: unknown[] = []
+      const model = createOpenAI({
+        apiKey: 'fixture',
+        fetch: async (_url, init) => {
+          bodies.push(JSON.parse(init?.body as string))
+          return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+      }).imageModel(`gpt-image-2.6-${variant}`)
+      await model.doGenerate({
+        prompt: 'a bouncing sun',
+        n: 1,
+        size: '1024x1024',
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions
+      })
+      expect(bodies).toEqual([
+        {
+          model: `gpt-image-2.6-${variant}`,
+          prompt: 'a bouncing sun',
+          n: 1,
+          size: '1024x1024',
+          output_format: 'gif',
+          frame_count: 9,
+          frame_duration_ms: 200,
+          complexity: 'low'
+        }
+      ])
+    }
+  )
+
+  it('omits stale animation timing when output switches back to PNG', () => {
+    const params = { outputFormat: 'png', frameCount: 9, frameDurationMs: 200, complexity: 'high' }
+    const { vendorBag } = splitParamValues(params)
+    expect(buildVendorProviderOptions('openai', params, WIRE_REGISTRY.openai, vendorBag)).toEqual({
+      openai: { outputFormat: 'png', complexity: 'high' }
+    })
+  })
 })
+
+it.each(['public-esm', 'public-cjs', 'internal-esm', 'internal-cjs'])(
+  'preserves successful image edits through %s',
+  async (entry) => {
+    const require = createRequire(import.meta.url)
+    const sdk = entry.endsWith('cjs')
+      ? require(entry.startsWith('internal') ? '@ai-sdk/openai/internal' : '@ai-sdk/openai')
+      : entry.startsWith('internal')
+        ? await import('@ai-sdk/openai/internal')
+        : await import('@ai-sdk/openai')
+    const settings = {
+      apiKey: 'test-key',
+      baseURL: 'https://images.test/v1',
+      fetch: async () => Response.json({ data: [{ b64_json: 'QUJD' }] })
+    }
+    const model = entry.startsWith('internal')
+      ? new sdk.OpenAIImageModel('gpt-image-1', {
+          provider: 'openai.image',
+          url: ({ path }: { path: string }) => settings.baseURL + path,
+          headers: () => ({}),
+          fetch: settings.fetch
+        })
+      : sdk.createOpenAI(settings).imageModel('gpt-image-1')
+    const result = await model.doGenerate({
+      prompt: 'edit',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: [{ type: 'file', mediaType: 'image/png', data: 'QUJD' }],
+      mask: undefined,
+      providerOptions: {}
+    })
+    expect(result.images).toEqual(['QUJD'])
+  }
+)

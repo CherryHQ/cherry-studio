@@ -7,15 +7,114 @@ import {
   type ToolCallRepairFunction,
   type ToolSet
 } from 'ai'
+import { and, createRetryableModel, finishReason, result } from 'ai-retry/language-model'
 
-import { type AiPlugin, generateText as aiCoreGenerateText } from '@cherrystudio/ai-core'
+import { type AiPlugin, createExecutor } from '@cherrystudio/ai-core'
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import { isGenUiToolName, repairGenUiInput } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { hasSchemaResourceId, resolveLocalPointer } from '@main/ai/utils/toolSchema'
 
 import type { AppProviderSettingsMap } from '../../../types'
 import { createMcpJsonSchemaValidator } from './mcpSchema'
 
 const logger = loggerService.withContext('repairToolCall')
+
+const SCHEMA_MAPS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies'
+])
+const SCHEMA_LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems'])
+const SCHEMA_VALUES = new Set([
+  'items',
+  'additionalItems',
+  'additionalProperties',
+  'contains',
+  'not',
+  'if',
+  'then',
+  'else',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+  'contentSchema'
+])
+
+const UNSAFE_MUTATION_KEYS = new Set(['oneOf', 'not', 'if'])
+const SAFE_DEF_REF_PATTERN = /^#\/(?:\$defs|definitions)\/(?:[A-Za-z0-9._-]|~[01])+$/
+
+type PreparedRepairOutput = { mode: 'object'; schema: JSONSchema7 } | { mode: 'json' }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function defineOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
+function prepareRepairOutputSchema(root: JSONSchema7): PreparedRepairOutput {
+  const references = new Set<unknown>()
+  let hasDynamicRef = false
+  let hasNestedResourceId = false
+  let hasUnsafeContext = false
+
+  const visit = (node: unknown): unknown => {
+    const isRoot = node === root
+    if (!isPlainObject(node)) return node
+    if (!isRoot && hasSchemaResourceId(node)) hasNestedResourceId = true
+
+    const result: Record<string, unknown> = {}
+    let changed = false
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'propertyNames') {
+        changed = true
+        continue
+      }
+      if (key === '$ref') references.add(value)
+      if (key === '$dynamicRef' || key === '$recursiveRef') hasDynamicRef = true
+      let next = value
+      if (SCHEMA_MAPS.has(key) && isPlainObject(value)) {
+        const map: Record<string, unknown> = {}
+        let mapChanged = false
+        for (const [k, v] of Object.entries(value)) {
+          const updated = visit(v)
+          defineOwnProperty(map, k, updated)
+          if (updated !== v) mapChanged = true
+        }
+        next = mapChanged ? map : value
+      } else if ((SCHEMA_LISTS.has(key) || SCHEMA_VALUES.has(key)) && Array.isArray(value)) {
+        const list = value.map(visit)
+        next = list.some((v, i) => v !== value[i]) ? list : value
+      } else if (SCHEMA_VALUES.has(key)) {
+        next = visit(value)
+      }
+      defineOwnProperty(result, key, next)
+      if (next !== value) {
+        changed = true
+        if (UNSAFE_MUTATION_KEYS.has(key) || (key === 'contains' && node.maxContains !== undefined)) {
+          hasUnsafeContext = true
+        }
+      }
+    }
+    return changed ? result : node
+  }
+
+  const stripped = visit(root) as JSONSchema7
+  if (stripped === root) return { mode: 'object', schema: root }
+  if (hasUnsafeContext || hasDynamicRef || (references.size > 0 && hasNestedResourceId)) return { mode: 'json' }
+  for (const ref of references) {
+    if (typeof ref !== 'string' || !SAFE_DEF_REF_PATTERN.test(ref)) return { mode: 'json' }
+    const target = resolveLocalPointer(root, ref)
+    if (!(typeof target === 'boolean' || isPlainObject(target)) || target !== resolveLocalPointer(stripped, ref)) {
+      return { mode: 'json' }
+    }
+  }
+  return { mode: 'object', schema: stripped }
+}
 
 type AppProviderId = StringKeys<AppProviderSettingsMap>
 
@@ -28,6 +127,8 @@ export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
   modelId: string
   /** Per-call headers from the owning chat request. */
   headers?: Record<string, string | undefined>
+  signal?: AbortSignal
+  retryInvalidOutput?: boolean
   /** Reuse the request's usage middleware so repair is its own invocation. */
   getUsagePlugins?: () => AiPlugin[]
 }
@@ -66,6 +167,10 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       }
     }
 
+    const isGenUi = isGenUiToolName(toolCall.toolName)
+    const validateCandidate = (candidate: unknown) =>
+      validate(isGenUi ? (repairGenUiInput(candidate) ?? candidate) : candidate)
+
     /** Canonical input, or undefined when the value does not fit the tool schema. */
     const canonicalize = async (value: unknown): Promise<unknown> => {
       const candidates = [value]
@@ -75,7 +180,7 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       }
 
       for (const candidate of candidates) {
-        const direct = await validate(candidate)
+        const direct = await validateCandidate(candidate)
         if (direct !== undefined) return direct
         if (
           typeof candidate === 'object' &&
@@ -84,7 +189,7 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
           Object.keys(candidate).length === 1 &&
           'arguments' in candidate
         ) {
-          const unwrapped = await validate(candidate.arguments)
+          const unwrapped = await validateCandidate(candidate.arguments)
           if (unwrapped !== undefined) return unwrapped
         }
       }
@@ -103,28 +208,55 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       return { ...toolCall, input: JSON.stringify(canonicalInput) }
     }
 
-    const prompt = [
+    const prepared = prepareRepairOutputSchema(schemaJson)
+    const basePrompt = [
       `The previous tool call had invalid arguments. Produce a corrected JSON object that matches the schema, preserving the original intent.`,
       ``,
       `Tool: ${toolCall.toolName}`,
       `Original arguments: ${inputStr}`,
       `Validation error: ${error.message}`
     ].join('\n')
+    const prompt =
+      prepared.mode === 'object'
+        ? basePrompt
+        : [
+            basePrompt,
+            '',
+            'Return only a raw JSON object matching this JSON Schema (no Markdown code fences):',
+            JSON.stringify(schemaJson)
+          ].join('\n')
 
+    const retryInvalidArguments = and(
+      finishReason('stop'),
+      result(async ({ content }, { current }) => {
+        if (current.options.abortSignal?.aborted) return false
+        const text = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+        const parsed = await safeParseJSON({ text })
+        return !parsed.success || (await canonicalize(parsed.value)) === undefined
+      })
+    ).retry({ maxAttempts: 2 })
     let repaired: unknown
     try {
-      const result = await aiCoreGenerateText<AppProviderSettingsMap, T>(
+      const executor = await createExecutor<AppProviderSettingsMap, T>(
         ctx.providerId,
         ctx.providerSettings,
+        ctx.getUsagePlugins?.()
+      )
+      const generated = await executor.generateText(
         {
           model: ctx.modelId,
           headers: ctx.headers,
+          abortSignal: ctx.signal,
           prompt,
-          output: Output.object({ schema: jsonSchema(schemaJson) })
+          // Strip `propertyNames` only when sound for strict grammar compilers like NVIDIA; otherwise fall back to
+          // JSON mode with the raw schema in the prompt. Local `canonicalize` still enforces the original `schemaJson`.
+          output: prepared.mode === 'object' ? Output.object({ schema: jsonSchema(prepared.schema) }) : Output.json()
         },
-        ctx.getUsagePlugins?.()
+        ctx.retryInvalidOutput
+          ? (model) => createRetryableModel({ model, retries: [retryInvalidArguments] })
+          : undefined
       )
-      repaired = result.output
+      repaired = generated.output
     } catch (err) {
       logger.warn('AI repair generateText failed', err as Error, {
         toolName: toolCall.toolName,

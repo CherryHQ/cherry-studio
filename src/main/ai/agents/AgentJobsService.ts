@@ -1,55 +1,47 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
+import { agentTaskRunService, MISSED_TASK_RUN_IDEMPOTENCY_PREFIX } from '@data/services/AgentTaskRunService'
 import {
   agentTaskService,
   clearMissedTask,
-  HEARTBEAT_PROMPT_SENTINEL,
+  isCircuitBreakerPaused,
   isMissedTask,
   normalizeTaskSessionReuseRevision,
   readTaskSessionReuse,
+  writeCircuitBreakerPaused,
   writeTaskSessionReuse
 } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { createInFlightWorkTracker } from '@main/core/concurrency/inFlightWork'
-import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
+import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import {
   AGENT_WORKSPACE_TYPE,
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
-import { triggersEqual, type JobScheduleSnapshot, type UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
-import type { AgentTaskForm, AgentTaskPatch, HeartbeatDocument, HeartbeatRunResult } from '@shared/ipc/schemas/ai'
+import { triggersEqual, type UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
+import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
+import { KeyedMutex } from '@shared/utils/async'
 
-import { agentDataDirectoryPath, assertAgentStorageDirectory } from './agentDataDirectory'
-import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from './agentTaskDefaults'
-import { agentTaskJobHandler } from './agentTaskJobHandler'
-import { readHeartbeat } from './heartbeat'
-import { readHeartbeatDocument, writeHeartbeatDocument } from './heartbeatDocument'
+import { agentArchiveWorkspaceJobHandler } from './agentArchiveWorkspaceJobHandler'
+import { agentTaskJobHandler, runManualFire } from './agentTaskJobHandler'
 import {
-  type HeartbeatSyncOutcome,
-  isReservedHeartbeatScheduleName,
-  reclaimHeartbeatWorkspacesTx,
-  repairHeartbeatSchedules,
-  syncHeartbeatSchedule
-} from './heartbeatSchedule'
+  AGENT_TASK_RUN_RETENTION_JOB,
+  agentTaskRunRetentionJobHandler,
+  deleteRunSession
+} from './agentTaskRunRetentionJobHandler'
+import { convertHeartbeatSchedules, isRetiredHeartbeatPrompt } from './heartbeatConversion'
 
 const logger = loggerService.withContext('AgentJobsService')
 
 const AGENT_TASK_TYPE = 'agent.task' as const
-
-/**
- * Quiet window before the startup heartbeat repair pass — lets cold-start IO
- * settle first, mirroring JobManager's deferred-recovery shape (the repair
- * writes schedule rows and arms timers, neither of which belongs on the
- * bootstrap path).
- */
-const STARTUP_REPAIR_QUIET_WINDOW_MS = 60_000
 
 type AgentTaskJobInputTemplate = {
   agentId: string
@@ -99,9 +91,11 @@ function readAgentTaskJobInputTemplate(value: unknown): AgentTaskJobInputTemplat
  */
 @Injectable('AgentJobsService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['JobManager'])
+@DependsOn(['JobManager', 'NotificationService'])
 export class AgentJobsService extends BaseService {
-  // All autonomous schedule writes participate in shutdown and backup quiescence.
+  private readonly taskLocks = new KeyedMutex()
+
+  // Run-session deletions are drained on shutdown and before a backup.
   private readonly inFlightWork = createInFlightWorkTracker()
 
   private trackWork(work: Promise<unknown>): void {
@@ -109,135 +103,79 @@ export class AgentJobsService extends BaseService {
   }
 
   private isShuttingDown = false
-  private heartbeatAbort = new AbortController()
-  private readonly heartbeatChains = new Map<string, Promise<HeartbeatSyncOutcome | undefined>>()
-  private readonly pauseHolds = new Set<symbol>()
-  private readonly pendingHeartbeats = new Set<string>()
-  private repairPending = false
-  private readonly heartbeatRuns = new Set<string>()
-
-  syncHeartbeat(agentId: string, rows?: JobScheduleSnapshot[]): Promise<HeartbeatSyncOutcome | undefined> {
-    if (this.isShuttingDown) return Promise.resolve(undefined)
-    if (this.pauseHolds.size > 0) {
-      this.pendingHeartbeats.add(agentId)
-      return Promise.resolve(undefined)
-    }
-    const signal = this.heartbeatAbort.signal
-    const previous = this.heartbeatChains.get(agentId) ?? Promise.resolve()
-    const current = previous
-      .catch(() => undefined)
-      .then(async () => {
-        if (signal.aborted) return undefined
-        if (this.pauseHolds.size > 0) {
-          this.pendingHeartbeats.add(agentId)
-          return undefined
-        }
-        if (agentService.getLifecycleState(agentId) === 'missing') {
-          await this.deleteSchedulesForAgent(agentId)
-          return 'skipped-missing-agent' as const
-        }
-        return syncHeartbeatSchedule(agentId, signal, rows)
-      })
-    this.heartbeatChains.set(agentId, current)
-    const settled = () => {
-      if (this.heartbeatChains.get(agentId) === current) this.heartbeatChains.delete(agentId)
-    }
-    void current.then(settled, settled)
-    return this.inFlightWork.track(current)
-  }
-
-  /** Join the creation event's provisioning without scheduling the same work twice. */
-  waitForHeartbeat(agentId: string): Promise<HeartbeatSyncOutcome | undefined> {
-    return this.heartbeatChains.get(agentId) ?? this.syncHeartbeat(agentId)
-  }
-
-  pause(reason?: string): Disposable {
-    const token = Symbol(reason)
-    this.pauseHolds.add(token)
-    return {
-      dispose: () => {
-        if (!this.pauseHolds.delete(token) || this.pauseHolds.size > 0 || this.isShuttingDown) return
-        const pending = [...this.pendingHeartbeats]
-        this.pendingHeartbeats.clear()
-        for (const agentId of pending) this.requestHeartbeat(agentId)
-        if (this.repairPending) this.repairHeartbeats()
-      }
-    }
-  }
 
   async drainInFlight(options: { timeoutMs: number }): Promise<{ settled: boolean }> {
     return { settled: await this.inFlightWork.drain(options) }
-  }
-
-  private requestHeartbeat(agentId: string): void {
-    void this.syncHeartbeat(agentId).catch((error) => {
-      if (!this.isShuttingDown) logger.warn('Failed to sync heartbeat schedule', { agentId, error })
-    })
-  }
-
-  private repairHeartbeats(): void {
-    if (this.isShuttingDown) return
-    if (this.pauseHolds.size > 0) {
-      this.repairPending = true
-      return
-    }
-    this.repairPending = false
-    this.trackWork(
-      repairHeartbeatSchedules((agentId, rows) => this.syncHeartbeat(agentId, rows), this.heartbeatAbort.signal).catch(
-        (error) => {
-          if (!this.isShuttingDown) logger.warn('Heartbeat schedule repair failed at startup', { error })
-        }
-      )
-    )
   }
 
   protected async onInit(): Promise<void> {
     // A restart re-runs onInit on the same instance after onStop set the gate,
     // so clear it here or every event producer stays dead for the new lifetime.
     this.isShuttingDown = false
-    this.heartbeatAbort = new AbortController()
     application.get('JobManager').registerHandler('agent.task', agentTaskJobHandler)
+    application.get('JobManager').registerHandler('agent.archive-system-workspace', agentArchiveWorkspaceJobHandler)
+    application.get('JobManager').registerHandler(AGENT_TASK_RUN_RETENTION_JOB, agentTaskRunRetentionJobHandler)
 
-    // Creation events cover both new agents and restored built-ins.
     this.registerDisposable(
-      agentService.onAgentCreated(({ agentId }) => {
+      agentService.onAgentUpdated(({ taskScheduleIds }) => {
         if (this.isShuttingDown) return
-        this.requestHeartbeat(agentId)
+        for (const id of taskScheduleIds ?? []) application.get('JobManager').syncJobScheduleTimerById(id)
       })
     )
 
-    // Only heartbeat configuration changes require schedule convergence.
-    this.registerDisposable(
-      agentService.onAgentUpdated(({ updates, agent }) => {
-        if (this.isShuttingDown) return
-        const configPatch = updates.configuration
-        if (!configPatch) return
-        if (
-          !('heartbeat_enabled' in configPatch) &&
-          !('heartbeat_interval' in configPatch) &&
-          !('heartbeat_timeout_minutes' in configPatch)
-        )
-          return
-        this.requestHeartbeat(agent.id)
-      })
-    )
+    // Before JobManager's startup recovery, so no heartbeat fires or replays unconverted.
+    try {
+      await convertHeartbeatSchedules()
+    } catch (error) {
+      logger.error('Heartbeat conversion failed; retrying at the next startup', error as Error)
+    }
   }
 
   protected override onAllReady(): void {
-    // Startup repair pass for migrated rows and producer-less agents (#19203) —
-    // scheduled, not run: onAllReady is fire-and-forget for the framework.
-    const handle = setTimeout(() => {
-      if (this.isShuttingDown) return
-      this.repairHeartbeats()
-    }, STARTUP_REPAIR_QUIET_WINDOW_MS)
-    this.registerDisposable(() => clearTimeout(handle))
+    this.reconcileRunAudit()
+    this.registerRunRetention()
+  }
+
+  /** Repair audit records whose writes were lost to a crash, and backfill runs from before the audit. */
+  private reconcileRunAudit(): void {
+    try {
+      const changed = application.get('DbService').withWriteTx((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
+      if (changed > 0) logger.info('Reconciled task run audit records', { changed })
+    } catch (error) {
+      logger.warn('Task run audit reconciliation failed', { error })
+    }
+  }
+
+  private registerRunRetention(): void {
+    const jobs = application.get('JobManager')
+    // registerJobSchedule persists a row per call, so register only once.
+    if (jobs.getJobSchedule(AGENT_TASK_RUN_RETENTION_JOB)) return
+    jobs.registerJobSchedule({
+      type: AGENT_TASK_RUN_RETENTION_JOB,
+      trigger: { kind: 'cron', expr: '30 3 * * *' },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'after-startup', minutes: 5 }
+    })
+  }
+
+  /**
+   * Delete a completed run's session in the background once its report was accepted for
+   * delivery or the run ended without one. A busy session is left to the retention sweep.
+   */
+  releaseRunSession(runId: string): void {
+    if (this.isShuttingDown) return
+    const released = agentTaskRunService.getReleasableRunSession(runId)
+    if (released) this.trackWork(deleteRunSession(released.sessionId, released))
+  }
+
+  /** Delete a run session its run no longer links to. */
+  discardRunSession(sessionId: string): void {
+    if (this.isShuttingDown) return
+    this.trackWork(deleteRunSession(sessionId))
   }
 
   protected async onStop(): Promise<void> {
     this.isShuttingDown = true
-    this.heartbeatAbort.abort()
-    this.pendingHeartbeats.clear()
-    this.repairPending = false
     const settled = await this.inFlightWork.drain()
     if (!settled) logger.warn('Stopped with schedule work still in flight past the drain deadline')
   }
@@ -245,12 +183,15 @@ export class AgentJobsService extends BaseService {
   createTask(agentId: string, form: AgentTaskForm): ScheduledTaskEntity {
     this.assertAgentIsActive(agentId)
     this.assertPromptNotReserved(form.prompt)
-    this.assertNameNotReserved(form.name)
     const channelIds = form.channelIds ?? []
     this.assertChannelsBelongToAgent(agentId, channelIds)
 
+    const chosenSessionId = form.reuseSession === true ? form.reuseSessionId : undefined
     const jobManager = application.get('JobManager')
     const { id } = application.get('DbService').withWriteTx((tx) => {
+      const workspace = chosenSessionId
+        ? this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId)
+        : form.workspace
       const created = jobManager.registerJobScheduleTx(tx, {
         type: AGENT_TASK_TYPE,
         name: form.name,
@@ -260,23 +201,24 @@ export class AgentJobsService extends BaseService {
           prompt: form.prompt,
           timeoutMinutes:
             form.timeoutMinutes === null ? 0 : (form.timeoutMinutes ?? DEFAULT_AGENT_TASK_TIMEOUT_MINUTES),
-          workspace: form.workspace,
+          workspace,
           reuseRevision: 0
         },
-        // Reuse configuration lives in metadata; the sticky session itself is
-        // a constrained relation owned by AgentSessionService.
+        // Reuse configuration lives in metadata; the bound conversation is a
+        // flagged link in agent_task_conversation.
         metadata: writeTaskSessionReuse(undefined, {
           enabled: form.reuseSession === true,
           revision: 0
         }),
         catchUpPolicy: { kind: 'skip-missed' }
       })
+      if (chosenSessionId) this.bindChosenConversationTx(tx, agentId, created.id, chosenSessionId)
       if (channelIds.length > 0) {
         agentChannelService.replaceTaskSubscriptionsTx(tx, created.id, channelIds)
       }
       return created
     })
-    agentTaskService.notifyReadModelChange([id], 'membership')
+    agentTaskService.notifyReadModelChange([id], 'membership', { sessionLinksChanged: Boolean(chosenSessionId) })
     jobManager.syncJobScheduleTimerById(id)
 
     const entity = agentTaskService.getTask(agentId, id)
@@ -289,7 +231,6 @@ export class AgentJobsService extends BaseService {
     const existing = this.getActiveTask(agentId, taskId)
     if (!existing) return null
     this.assertPromptNotReserved(patch.prompt)
-    this.assertNameNotReserved(patch.name)
     if (patch.channelIds !== undefined) {
       this.assertChannelsBelongToAgent(agentId, patch.channelIds)
     }
@@ -309,13 +250,20 @@ export class AgentJobsService extends BaseService {
 
     const nextReuseEnabled = patch.reuseSession ?? existing.reuseSession
     const reuseChanged = patch.reuseSession !== undefined && patch.reuseSession !== existing.reuseSession
+    // A chosen conversation brings its own workspace; `null` asks the next run to create one.
+    const chosenSessionId = nextReuseEnabled && patch.reuseSessionId ? patch.reuseSessionId : undefined
+    const bindingChanged =
+      nextReuseEnabled && patch.reuseSessionId !== undefined && patch.reuseSessionId !== existing.reuseSessionId
     // A bound session keeps its OWN workspace, so re-pointing the task at a
     // different workspace would otherwise be silently ignored while the form
     // still displays the new one. Drop the pointer instead: the next fire
     // creates a session in the workspace the user actually picked.
     const workspaceChanged =
-      nextReuseEnabled && patch.workspace !== undefined && !workspacesEqual(patch.workspace, existing.workspace)
-    const reuseConfigChanged = reuseChanged || workspaceChanged
+      nextReuseEnabled &&
+      !chosenSessionId &&
+      patch.workspace !== undefined &&
+      !workspacesEqual(patch.workspace, existing.workspace)
+    const reuseConfigChanged = reuseChanged || workspaceChanged || bindingChanged
 
     const jobManager = application.get('JobManager')
     application.get('DbService').withWriteTx((tx) => {
@@ -331,6 +279,10 @@ export class AgentJobsService extends BaseService {
         })
         agentSessionService.clearTaskScheduleTx(tx, taskId)
       }
+      const workspace =
+        reuseConfigChanged && chosenSessionId
+          ? this.bindChosenConversationTx(tx, agentId, taskId, chosenSessionId)
+          : (patch.workspace ?? existing.workspace)
       if (
         snapshot &&
         isMissedTask(snapshot.metadata) &&
@@ -347,7 +299,7 @@ export class AgentJobsService extends BaseService {
           agentId,
           prompt: patch.prompt ?? existing.prompt,
           timeoutMinutes: nextTimeoutMinutes,
-          workspace: patch.workspace ?? existing.workspace,
+          workspace,
           reuseRevision
         }
       }
@@ -358,7 +310,7 @@ export class AgentJobsService extends BaseService {
     })
     // Unconditional: the projection carries name/prompt/trigger too, and
     // updateTx always bumps updatedAt — a silent rename strands IM/MCP windows.
-    agentTaskService.notifyReadModelChange([taskId])
+    agentTaskService.notifyReadModelChange([taskId], 'projection', { sessionLinksChanged: reuseConfigChanged })
     if (schedulePatch.trigger !== undefined) {
       jobManager.syncJobScheduleTimerById(taskId)
     }
@@ -383,10 +335,19 @@ export class AgentJobsService extends BaseService {
   resumeTask(agentId: string, taskId: string): ScheduledTaskEntity | null {
     const existing = this.getActiveTask(agentId, taskId)
     if (!existing) return null
+    this.assertAgentIsActive(agentId)
     if (existing.status === 'missed') return existing
     // State-aware no-op: resuming an already-enabled task would re-register
     // the SchedulerService timer and reset an interval's phase.
     if (existing.enabled) return existing
+    // Resuming ends a breaker pause, so a later pause reads as the user's own.
+    application.get('DbService').withWriteTx((tx) => {
+      const metadata = jobScheduleService.getByIdTx(tx, taskId)?.metadata
+      if (!isCircuitBreakerPaused(metadata)) return
+      application
+        .get('JobManager')
+        .updateJobScheduleTx(tx, taskId, { metadata: writeCircuitBreakerPaused(metadata, false) })
+    })
     try {
       application.get('JobManager').resumeJobScheduleById(taskId)
     } catch (error) {
@@ -405,101 +366,62 @@ export class AgentJobsService extends BaseService {
   }
 
   /** @returns `false` when the task is not found / not owned by `agentId` (no distinction — no existence leak). */
-  async deleteTask(agentId: string, taskId: string): Promise<boolean> {
-    const existing = this.getActiveTask(agentId, taskId)
-    if (!existing) return false
-    // Channel subscriptions cascade via the agentChannelTaskTable FK; historical
-    // jobs keep their rows with scheduleId set NULL (ON DELETE SET NULL).
-    const deleted = await application.get('JobManager').unregisterJobScheduleById(taskId)
-    if (deleted) {
-      agentTaskService.notifyReadModelChange([taskId], 'membership')
-      logger.info('Task deleted', { taskId, agentId })
-    }
-    return deleted
-  }
-
-  /**
-   * Delete every `agent.task` schedule owned by `agentId` — the schedule-side
-   * half of agent deletion. Historical jobs keep their rows with `scheduleId`
-   * set NULL (`ON DELETE SET NULL`, same as `deleteTask`).
-   *
-   * @returns How many schedule rows were removed.
-   */
-  async deleteSchedulesForAgent(agentId: string): Promise<number> {
-    this.heartbeatAbort.signal.throwIfAborted()
-    const ids = application.get('DbService').withWriteTx((tx) => {
-      const { scheduleIds, deletedSchedules } = agentTaskService.setOwnerStateTx(tx, agentId, 'missing', Date.now())
-      reclaimHeartbeatWorkspacesTx(tx, deletedSchedules)
-      return scheduleIds
+  async deleteTask(agentId: string, taskId: string, options: { deleteConversations?: boolean } = {}): Promise<boolean> {
+    return this.taskLocks.runExclusive(taskId, async () => {
+      const existing = this.getActiveTask(agentId, taskId)
+      if (!existing) return false
+      const jobs = application.get('JobManager')
+      const wasEnabled = jobScheduleService.getById(taskId)?.enabled
+      await jobs.pauseJobScheduleById(taskId)
+      let deleted: boolean
+      try {
+        deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId, {
+          ...options,
+          onAdmitted: async () => {
+            for (const job of jobService.list({ scheduleId: taskId, status: ['pending', 'delayed', 'running'] })) {
+              await jobs.cancel(job.id, 'Task deleted')
+            }
+          }
+        })
+      } catch (error) {
+        if (wasEnabled) jobs.resumeJobScheduleById(taskId)
+        throw error
+      }
+      if (deleted) {
+        agentTaskService.notifyReadModelChange([taskId], 'membership', { sessionLinksChanged: true })
+        logger.info('Task deleted', { taskId, agentId })
+      }
+      return deleted
     })
-    for (const id of ids) application.get('JobManager').syncJobScheduleTimerById(id)
-    agentTaskService.notifyReadModelChange(ids, 'membership')
-    return ids.length
-  }
-
-  readHeartbeatDocument(agentId: string): Promise<HeartbeatDocument> {
-    this.assertHeartbeatAvailable()
-    return this.inFlightWork.track(readHeartbeatDocument(agentId))
-  }
-
-  writeHeartbeatDocument(agentId: string, document: HeartbeatDocument): Promise<HeartbeatDocument> {
-    this.assertHeartbeatAvailable()
-    return this.inFlightWork.track(writeHeartbeatDocument(agentId, document))
-  }
-
-  runHeartbeat(agentId: string): Promise<HeartbeatRunResult> {
-    this.assertHeartbeatAvailable()
-    if (this.heartbeatRuns.has(agentId)) return Promise.resolve('busy')
-    this.heartbeatRuns.add(agentId)
-    return this.inFlightWork.track(this.triggerHeartbeat(agentId).finally(() => this.heartbeatRuns.delete(agentId)))
-  }
-
-  private assertHeartbeatAvailable(): void {
-    if (this.isShuttingDown || this.pauseHolds.size > 0) throw new Error('Agent jobs are temporarily paused')
-  }
-
-  private async triggerHeartbeat(agentId: string): Promise<HeartbeatRunResult> {
-    await this.syncHeartbeat(agentId)
-    this.assertHeartbeatAvailable()
-    const agent = agentService.getAgent(agentId)
-    if (!agent || !isHeartbeatEnabled(agent.configuration ?? {})) return 'disabled'
-    const schedule = agentTaskService.getHeartbeatSchedule(agentId)
-    if (!schedule?.enabled) return 'paused'
-    const agentsDataRoot = application.getPath('feature.agents.data')
-    const agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
-    await assertAgentStorageDirectory(agentsDataRoot, agentDataPath)
-    if (!(await readHeartbeat(agentDataPath))) return 'empty'
-    this.assertHeartbeatAvailable()
-    if (jobService.list({ scheduleId: schedule.id, status: ['pending', 'delayed', 'running'], limit: 1 }).length) {
-      return 'busy'
-    }
-    return (await application.get('JobManager').triggerJobScheduleNowById(schedule.id)) ? 'started' : 'paused'
   }
 
   /** Run a scheduled agent task now (`ai.agent.task.run`). @returns whether the trigger fired (`false` = not found / not owned). */
   async runTask(agentId: string, taskId: string): Promise<boolean> {
-    const existing = this.getActiveTask(agentId, taskId)
-    if (!existing) return false
-    if (existing.status === 'missed') {
-      const enqueued = application.get('DbService').withWriteTx((tx) => {
-        const schedule = jobScheduleService.getByIdTx(tx, taskId)
-        if (!schedule || !isMissedTask(schedule.metadata)) return false
-        const template = readAgentTaskJobInputTemplate(schedule.jobInputTemplate)
-        if (!template) return false
-        const missed = schedule.metadata.missed as { reason: string; at: number; jobId?: string }
-        const job = application.get('JobManager').enqueueTx(tx, AGENT_TASK_TYPE, template, {
-          scheduleId: taskId,
-          idempotencyKey: `agent-task-missed:${taskId}:${missed.at}`
+    return this.taskLocks.runExclusive(taskId, async () => {
+      const existing = this.getActiveTask(agentId, taskId)
+      if (!existing || existing.status === 'completed') return false
+      this.assertAgentIsActive(agentId)
+      if (existing.status === 'missed') {
+        const enqueued = application.get('DbService').withWriteTx((tx) => {
+          const schedule = jobScheduleService.getByIdTx(tx, taskId)
+          if (!schedule || !isMissedTask(schedule.metadata)) return false
+          const template = readAgentTaskJobInputTemplate(schedule.jobInputTemplate)
+          if (!template) return false
+          const missed = schedule.metadata.missed as { reason: string; at: number; jobId?: string }
+          const job = application.get('JobManager').enqueueTx(tx, AGENT_TASK_TYPE, template, {
+            scheduleId: taskId,
+            idempotencyKey: `${MISSED_TASK_RUN_IDEMPOTENCY_PREFIX}${taskId}:${missed.at}`
+          })
+          jobScheduleService.updateTx(tx, taskId, {
+            metadata: { ...schedule.metadata, missed: { ...missed, jobId: job.id } }
+          })
+          return true
         })
-        jobScheduleService.updateTx(tx, taskId, {
-          metadata: { ...schedule.metadata, missed: { ...missed, jobId: job.id } }
-        })
-        return true
-      })
-      if (enqueued) agentTaskService.notifyReadModelChange([taskId])
-      return enqueued
-    }
-    return application.get('JobManager').triggerJobScheduleNowById(taskId)
+        if (enqueued) agentTaskService.notifyReadModelChange([taskId])
+        return enqueued
+      }
+      return runManualFire(taskId, () => application.get('JobManager').triggerJobScheduleNowById(taskId))
+    })
   }
 
   /**
@@ -536,15 +458,54 @@ export class AgentJobsService extends BaseService {
         expectedAgentId: params.agentId
       })
     })
-    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId])
+    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId], 'projection', { sessionLinksChanged: true })
     return bound
+  }
+
+  /**
+   * The workspace of a conversation chosen as a task's bound conversation (#21190). It must be a live
+   * conversation of the task's Agent, which other tasks may also bind; the task shares its workspace.
+   */
+  private chosenConversationWorkspaceTx(tx: DbOrTx, agentId: string, sessionId: string): AgentSessionWorkspaceSource {
+    const facts = agentSessionService.getTaskBindingFactsTx(tx, sessionId)
+    if (!facts || facts.type !== 'conversation' || facts.agentId !== agentId) {
+      throw new Error(`Conversation not found: ${sessionId}`)
+    }
+    return facts.workspace
+  }
+
+  /** Make a chosen conversation the task's bound conversation in place of any current one. */
+  private bindChosenConversationTx(
+    tx: DbOrTx,
+    agentId: string,
+    taskId: string,
+    sessionId: string
+  ): AgentSessionWorkspaceSource {
+    const workspace = this.chosenConversationWorkspaceTx(tx, agentId, sessionId)
+    agentSessionService.clearTaskScheduleTx(tx, taskId)
+    if (!agentSessionService.bindTaskScheduleTx(tx, { sessionId, taskScheduleId: taskId, expectedAgentId: agentId })) {
+      throw new Error(`Conversation not found: ${sessionId}`)
+    }
+    return workspace
   }
 
   // Plain Errors on purpose: no renderer branch consumes an agent/channel
   // not-found code (the message reaches the toast through INTERNAL either
   // way), so no AI-domain IpcError code is minted for them — unlike trigger
   // validation, where the form must branch on the code.
+  /**
+   * Startup conversion would take a task carrying the retired heartbeat's prompt for a heartbeat.
+   * Guarded here rather than in the form schema because MCP's autonomy tools call this service.
+   */
+  private assertPromptNotReserved(prompt: string | undefined): void {
+    if (isRetiredHeartbeatPrompt(prompt)) throw new Error('Prompt is reserved for the retired Agent heartbeat')
+  }
+
   private assertAgentIsActive(agentId: string): void {
+    const agent = agentService.getAgent(agentId)
+    if (agent?.type === 'local' && !agent.localRuntime?.enabled) {
+      throw new Error('Scheduled tasks require an enabled local agent')
+    }
     // Trashed is refused with missing: the row would register and arm, then the
     // post-commit read refuses a non-active owner, stranding the schedule.
     if (agentService.getLifecycleState(agentId) !== 'active') {
@@ -555,34 +516,6 @@ export class AgentJobsService extends BaseService {
   private getActiveTask(agentId: string, taskId: string): ScheduledTaskEntity | null {
     if (!agentService.agentExists(agentId)) return null
     return agentTaskService.getTask(agentId, taskId)
-  }
-
-  /**
-   * The heartbeat sentinel is what identifies a heartbeat run, so a user task
-   * must never carry it — not even padded with whitespace, which the deletion
-   * sweep's tolerant identity would read as a heartbeat row: `AgentTaskService`
-   * would hide the task and `runAgentTask` would run `heartbeat.md` under the
-   * heartbeat toggle instead of the task's own prompt. Guarded here rather than
-   * in `agentTaskFormSchema` because MCP's `cherryAutonomyTools` calls this
-   * service directly.
-   */
-  private assertPromptNotReserved(prompt: string | undefined): void {
-    if (prompt?.trim() === HEARTBEAT_PROMPT_SENTINEL) {
-      throw new Error(`Prompt is reserved for the agent heartbeat: ${HEARTBEAT_PROMPT_SENTINEL}`)
-    }
-  }
-
-  /**
-   * The reserved names are exactly the `heartbeat_<agentId>` rows heartbeat
-   * sync can mint for a live agent — (type, name) is UNIQUE across ALL agents,
-   * so any agent's reserved name is reserved for everyone. A plain
-   * `heartbeat_daily` collides with nothing and stays allowed. Guarded here
-   * for the same reason as the prompt guard.
-   */
-  private assertNameNotReserved(name: string | undefined): void {
-    if (name && isReservedHeartbeatScheduleName(name)) {
-      throw new Error(`Name is reserved for the agent heartbeat: ${name}`)
-    }
   }
 
   private assertChannelsBelongToAgent(agentId: string, channelIds: readonly string[]): void {
