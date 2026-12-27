@@ -5,6 +5,17 @@ set -euo pipefail
 [[ -d out/utility-process && -d out/pi-acp ]] || { echo 'Run pnpm build:utility-process first' >&2; exit 1; }
 unset ELECTRON_RUN_AS_NODE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 mkdir -p .context/official-plugins
+electron=node_modules/electron/dist/Electron.app
+# Concurrent trials share the Electron install and SQLite binding, which may target Node.
+/usr/bin/lockf -k .context/official-plugins/host.lock bash -eu -s -- "$electron/Contents/MacOS/Electron" <<'SH'
+check_trial_sqlite() {
+  ELECTRON_RUN_AS_NODE=1 "$1" -e "const Database = require('better-sqlite3'); new Database(':memory:').close()"
+}
+if ! check_trial_sqlite "$1" 2>/dev/null; then
+  pnpm rebuild:electron >&2
+  check_trial_sqlite "$1"
+fi
+SH
 run=$(mktemp -d "$PWD/.context/official-plugins/host.XXXXXX")
 echo "$run"
 # A local tracking branch gives the create form a published source without contacting any remote.
@@ -19,7 +30,7 @@ git -C "$run/widgets" -c user.name=Trial -c user.email=trial@example.invalid com
 git -C "$run/widgets" update-ref refs/remotes/origin/fix/label HEAD
 git -C "$run/widgets" branch -q --set-upstream-to=origin/fix/label
 host="$run/PluginTrial.app"
-cp -R node_modules/electron/dist/Electron.app "$host"
+cp -R "$electron" "$host"
 plist="$host/Contents/Info.plist"
 mv "$host/Contents/MacOS/Electron" "$host/Contents/MacOS/PluginTrial"
 plutil -replace CFBundleExecutable -string PluginTrial "$plist"
