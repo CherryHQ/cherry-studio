@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
-import { SurfaceViews } from '@renderer/services/plugins/surfaceViews'
+import { SurfaceViews } from '@renderer/services/SurfaceViews'
 import type { OutputFor } from '@shared/ipc/types'
 
 import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
@@ -197,4 +197,28 @@ it('recovers a rejected selection only for the reading that initiated it', async
   await act(async () => delayed.reject(new Error('late rejection')))
   expect(request).toHaveBeenCalledTimes(5)
   act(() => views.dispose())
+})
+
+it('refreshes translated readings while keeping only the latest selection for the workspace', async () => {
+  const views = new SurfaceViews('cherry.demo', 3)
+  const en = { sessionId: 's', workspaceId: 'work', workspacePath: '/repo', environmentId: 'tree', locale: 'en-us' }
+  const zh = { ...en, locale: 'zh-cn' }
+  request.mockResolvedValueOnce(reading(1, 1)).mockResolvedValueOnce(reading(2, 2))
+  const offEn = views.subscribe(en, vi.fn())
+  const offZh = views.subscribe(zh, vi.fn())
+  await views.refresh()
+  expect(views.current(en)?.owner.instance).not.toBe(views.current(zh)?.owner.instance)
+  for (const [source, token] of [
+    [en, 'first'],
+    [zh, 'latest']
+  ] as const) {
+    const current = views.current(source)!
+    request.mockResolvedValueOnce(token)
+    await views.navigate(source, { ...current.owner, revision: current.revision, ref: current.refs[0] })
+  }
+  expect(views.target(en)).toBe('latest')
+  expect(views.target({ ...en, environmentId: 'other' })).toBeUndefined()
+  offEn()
+  offZh()
+  views.dispose()
 })

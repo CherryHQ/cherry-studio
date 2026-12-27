@@ -10,7 +10,11 @@ import {
   agentRightPanelSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ipc from '@renderer/ipc'
-import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  attachPluginI18nBridge,
+  translatePluginNamespaceKey,
+  UiPluginRegistry
+} from '@renderer/services/plugins/uiPluginRegistry'
 
 const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
 vi.mock('@renderer/ipc', async (importOriginal) => ({
@@ -51,6 +55,16 @@ it('publishes the entire group atomically and retracts retired contributions', a
   const host = new UiPluginRegistry()
   const off = vi.fn()
   on.mockReturnValue(off)
+  const readGroup = () => [
+    host.getExtensions(agentSessionSidebarBadgeSlot)[0]?.contribution.labelKey,
+    host.getExtensions(agentSessionHeaderSlot)[0]?.contribution.labelKey,
+    host.getExtensions(agentSessionDetailsSlot)[0]?.contribution.labelKey,
+    host.getExtensions(agentRightPanelSlot)[0]?.contribution.titleKey,
+    host.getExtensions(appLaunchpadPageSlot)[0]?.contribution.titleKey,
+    host.getSettingsPage(active.id)?.contribution.titleKey
+  ]
+  const snapshots: ReturnType<typeof readGroup>[] = []
+  const unsubscribe = host.subscribe(() => snapshots.push(readGroup()))
   request.mockResolvedValueOnce(publication)
   await host.sync(active, false, loadSurfaces)
   expect(host.getExtensions(agentSessionSidebarBadgeSlot)).toHaveLength(1)
@@ -63,13 +77,32 @@ it('publishes the entire group atomically and retracts retired contributions', a
   const previous = host.getSnapshot()
   await host.sync({ ...active, revision: 2 }, false, loadSurfaces)
   expect(host.getSnapshot()).toBe(previous)
-  request.mockResolvedValueOnce(publication)
+  request.mockResolvedValueOnce({
+    ...publication,
+    generation: 5,
+    declaration: {
+      ...declaration,
+      badge: { ...declaration.badge, label: 'After' },
+      header: { ...declaration.header, label: 'Create' },
+      summary: { ...declaration.summary, label: 'Pulls' },
+      routes: declaration.routes.map((route) => (route.launchpad ? { ...route, label: 'Queue' } : route)),
+      settings: { ...declaration.settings, titleKey: 'options' }
+    }
+  })
   await host.sync({ ...active, revision: 3, generation: 5 }, false, loadSurfaces)
+  unsubscribe()
+  // Withdrawing the retired generation may publish an empty group while the next manifest loads.
+  expect(snapshots.filter((group) => group.some(Boolean))).toEqual([
+    ['Checks', 'New', 'Reviews', 'Reviews', 'Inbox', 'title'],
+    ['After', 'Create', 'Pulls', 'Pulls', 'Queue', 'options']
+  ])
+  request.mockResolvedValueOnce(publication)
+  await host.sync({ ...active, revision: 4, generation: 6 }, false, loadSurfaces)
   expect(host.getExtensions(agentSessionDetailsSlot)).toHaveLength(0)
   expect(host.getExtensions(agentRightPanelSlot)).toHaveLength(0)
   expect(host.getExtensions(appLaunchpadPageSlot)).toHaveLength(0)
   expect(host.getSettingsPage(active.id)).toBeUndefined()
-  expect(off).toHaveBeenCalledOnce()
+  expect(off).toHaveBeenCalledTimes(2)
 })
 
 it('opens only from a valid selection, closes on unmount, and reopens after a crash without replaying the action', async () => {
@@ -149,6 +182,190 @@ it('does not publish a partial group or revive a disabled generation when the re
   expect(host.getExtensions(agentSessionSidebarBadgeSlot)).toHaveLength(0)
   expect(host.getExtensions(agentSessionHeaderSlot)).toHaveLength(0)
   expect(on).not.toHaveBeenCalled()
+})
+
+async function mountOverview() {
+  const host = new UiPluginRegistry()
+  const selected = Promise.withResolvers<string>()
+  on.mockReturnValue(() => {})
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest') return publication
+    if (name === 'plugin.surface.read')
+      return {
+        revision: 1,
+        refs: ['inspect'],
+        badge: { label: '1 open', tone: 'neutral' },
+        summary: { elements: [{ id: 'show', type: 'Button', props: { label: 'Inspect', actionRef: 'inspect' } }] }
+      }
+    if (name === 'plugin.surface.select') return selected.promise
+    if (name === 'plugin.page.open')
+      return { id: 'page', src: 'https://example.plugin.invalid/', partition: 'plugin-page:0' }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Summary = host.getExtensions(agentSessionDetailsSlot)[0].contribution.component
+  const Badge = host.getExtensions(agentSessionSidebarBadgeSlot)[0].contribution.component
+  const Header = host.getExtensions(agentSessionHeaderSlot)[0].contribution.component
+  const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
+  const Panel = panel.component!
+  const openRightPanel = vi.fn()
+  const current = {
+    ...scope,
+    environment: { id: 'tree', pluginId: 'builtin.vcs', provisionerId: 'worktree', path: '/repo', name: 'Review' }
+  }
+  const overview = (sessionId: string) => {
+    const next = { ...current, sessionId }
+    return (
+      <AgentSessionPluginProvider scope={next} actions={{ openRightPanel }}>
+        <Badge scope={current} />
+        <Summary scope={next} />
+        <Header scope={next} />
+      </AgentSessionPluginProvider>
+    )
+  }
+  const view = render(overview(current.sessionId))
+  await view.findByText('1 open')
+  fireEvent.click(await view.findByText('Inspect'))
+  return { host, selected, view, overview, openRightPanel, panel: <Panel active panelId={panel.id} scope={current} /> }
+}
+
+it('opens a bound page from a header without a summary and never falls back to an undeclared shortcut', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => {})
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest')
+      return { ...publication, declaration: { routes: declaration.routes, header: { id: 'tasks', label: 'Tasks' } } }
+    if (name === 'plugin.surface.read')
+      return {
+        revision: 1,
+        refs: ['task'],
+        header: { elements: [{ id: 'open', type: 'Button', props: { label: 'Open task', actionRef: 'task' } }] }
+      }
+    if (name === 'plugin.surface.select') return 'selection'
+    if (name === 'plugin.page.open') return { id: 'page', src: 'https://plugin.invalid/', partition: 'plugin-page:1' }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Header = host.getExtensions(agentSessionHeaderSlot)[0].contribution.component
+  const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
+  const Panel = panel.component!
+  const openRightPanel = vi.fn()
+  const frame = render(
+    <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+      <Header scope={scope} />
+      <Panel active panelId={panel.id} scope={scope} />
+    </AgentSessionPluginProvider>
+  )
+  const open = await frame.findByRole('button', { name: 'Open task' })
+  expect(request.mock.calls.filter(([key]) => key === 'plugin.page.open')).toHaveLength(0)
+  fireEvent.click(open)
+  await waitFor(() => expect(frame.container.querySelector('webview')).not.toBeNull())
+  expect(request).toHaveBeenCalledWith(
+    'plugin.page.open',
+    expect.objectContaining({ route: expect.objectContaining({ kind: 'selection', token: 'selection' }) })
+  )
+  host.releaseInstallations()
+})
+
+it('renders plugin-composed header and summary actions from the same reading, including the section count', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => {})
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest')
+      return { ...publication, declaration: { ...declaration, header: { id: 'tasks', label: 'Tasks' } } }
+    if (name === 'plugin.surface.read')
+      return {
+        revision: 7,
+        refs: ['build'],
+        header: { elements: [{ id: 'open', type: 'Button', props: { label: 'Open build', actionRef: 'build' } }] },
+        summary: { elements: [{ id: 'status', type: 'Text', props: { text: 'Running' } }] },
+        summaryCount: 3
+      }
+    if (name === 'plugin.surface.select') return 'selected'
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Header = host.getExtensions(agentSessionHeaderSlot)[0].contribution.component
+  const Summary = host.getExtensions(agentSessionDetailsSlot)[0].contribution.component
+  const openRightPanel = vi.fn()
+  const view = render(
+    <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+      <Header scope={scope} />
+      <Summary
+        scope={scope}
+        renderSection={(body, count) => (
+          <section>
+            <strong>{count}</strong>
+            {body}
+          </section>
+        )}
+      />
+    </AgentSessionPluginProvider>
+  )
+  await view.findByText('Running')
+  expect(view.getByText('3')).toBeInTheDocument()
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.surface.read')).toHaveLength(1)
+  fireEvent.click(view.getByRole('button', { name: 'Open build' }))
+  await waitFor(() => expect(openRightPanel).toHaveBeenCalledOnce())
+  expect(request).toHaveBeenCalledWith('plugin.surface.select', expect.objectContaining({ revision: 7, ref: 'build' }))
+  host.releaseInstallations()
+})
+
+it('uses one worktree reading and cannot open the next session from the previous summary', async () => {
+  const { host, selected, view, overview, openRightPanel } = await mountOverview()
+  const reads = request.mock.calls.filter(([name]) => name === 'plugin.surface.read')
+  expect(reads).toHaveLength(1)
+  expect(reads[0][1].scope.environmentId).toBe('tree')
+  view.rerender(overview('other'))
+  await act(async () => selected.resolve('earlier'))
+  expect(view.getByText('1 open')).toBeInTheDocument()
+  expect(openRightPanel).not.toHaveBeenCalled()
+  host.releaseInstallations()
+})
+
+it('keeps a newer header destination when the earlier selection completes', async () => {
+  const { host, selected, view, panel, openRightPanel } = await mountOverview()
+  fireEvent.click(view.getByRole('button', { name: 'New' }))
+  await waitFor(() => expect(openRightPanel).toHaveBeenCalledOnce())
+  await act(async () => selected.resolve('earlier'))
+  const page = render(panel)
+  await waitFor(() => expect(page.container.querySelector('webview')).not.toBeNull())
+  expect(request).toHaveBeenCalledWith(
+    'plugin.page.open',
+    expect.objectContaining({ route: expect.objectContaining({ kind: 'header' }) })
+  )
+  expect(openRightPanel).toHaveBeenCalledOnce()
+  host.releaseInstallations()
+})
+
+it('preserves literal labels in the header and launchpad when the declaration has no language bundle', async () => {
+  const host = new UiPluginRegistry()
+  const bridge = attachPluginI18nBridge(host)
+  on.mockReturnValue(() => {})
+  request.mockResolvedValueOnce({
+    ...publication,
+    declaration: {
+      ...declaration,
+      i18n: undefined,
+      header: { ...declaration.header, label: 'Review:Status' },
+      routes: declaration.routes.map((route) => (route.launchpad ? { ...route, label: 'Review:Inbox' } : route))
+    }
+  })
+  try {
+    await host.sync(active, false, loadSurfaces)
+    const Header = host.getExtensions(agentSessionHeaderSlot)[0].contribution.component
+    const view = render(
+      <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel: vi.fn() }}>
+        <Header scope={scope} />
+      </AgentSessionPluginProvider>
+    )
+    expect(await view.findByRole('button')).toHaveTextContent('Review:Status')
+    const { pluginId, contribution } = host.getExtensions(appLaunchpadPageSlot)[0]
+    expect(translatePluginNamespaceKey(pluginId, contribution.titleKey)).toBe('Review:Inbox')
+  } finally {
+    host.releaseInstallations()
+    bridge.dispose()
+  }
 })
 
 it('closes a pending launchpad page if the entry is unmounted before creation finishes', async () => {

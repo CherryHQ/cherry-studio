@@ -19,10 +19,11 @@ import {
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
+import type { SurfaceViews } from '@renderer/services/SurfaceViews'
+import type { PluginExtension } from '@renderer/types/plugin'
 
-import type { Extension, parseUiManifest } from './pluginManifest'
+import type { parseUiManifest } from './pluginManifest'
 import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
-import type { SurfaceViews } from './surfaceViews'
 
 export type Activate = (event: string) => Promise<{
   run(command: string, target: CommandTarget, args?: unknown, signal?: AbortSignal): Promise<void>
@@ -30,7 +31,7 @@ export type Activate = (event: string) => Promise<{
 }>
 type Manifest = ReturnType<typeof parseUiManifest>
 export type UiModule = UiPluginModule | (Manifest & { activate?: Activate; views?: SurfaceViews })
-export interface SlotEntry extends Extension {
+export interface SlotEntry extends PluginExtension {
   readonly pluginId: string
   readonly sequence: number
   readonly order: number

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Badge } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
-import type { SurfaceViews, SurfaceGesture } from '@renderer/services/plugins/surfaceViews'
+import type { SurfaceViews, SurfaceGesture } from '@renderer/services/SurfaceViews'
 
 interface Props {
   views: SurfaceViews
