@@ -781,6 +781,7 @@ const ChatComposerInner = ({
   )
 
   const {
+    draftModels: draftSelection,
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
     handleMentionedModelsSelect: selectMentionedModels,
@@ -790,6 +791,7 @@ const ChatComposerInner = ({
     restoreMentionedModelSelection
   } = useChatMentionedModels({
     enabled: useMentionedModelSelector,
+    hasDraftInput: text.length > 0 || files.length > 0 || Boolean(draftTokens?.length),
     runtimeModel,
     runtimeModelPending,
     topicLastModel: lastUsedModel,
@@ -835,10 +837,10 @@ const ChatComposerInner = ({
   useEffect(() => {
     if (!useMentionedModelSelector || !isMentionedModelDraftHydrated) return
     mentionedModelDraftRef.current = {
-      mentionedModelIds: mentionedModels.map((model) => model.id),
+      mentionedModelIds: draftSelection.map((model) => model.id),
       modelMultiSelectMode: mentionedModelMultiSelectMode
     }
-  }, [isMentionedModelDraftHydrated, mentionedModelMultiSelectMode, mentionedModels, useMentionedModelSelector])
+  }, [draftSelection, isMentionedModelDraftHydrated, mentionedModelMultiSelectMode, useMentionedModelSelector])
 
   const selectedKnowledgeBasesScopeKey = `${scopeKey}:${selectedAssistantId ?? 'no-assistant'}`
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
@@ -1195,6 +1197,7 @@ const ChatComposerInner = ({
     actionsRef,
     draftCacheScopeKey,
     draftTokenRevision,
+    draftSelection,
     editingMessage,
     files,
     isInputHistoryActive,
