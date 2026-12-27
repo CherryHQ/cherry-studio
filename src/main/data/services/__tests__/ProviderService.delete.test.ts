@@ -8,6 +8,7 @@
  */
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,6 +28,7 @@ import { ErrorCode } from '@shared/data/api/errors'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { Pin } from '@shared/data/types/pin'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -474,6 +476,73 @@ describe('ProviderService.delete — preset protection boundary', () => {
 
   it('throws notFound when the provider row does not exist (no silent zero-row delete)', async () => {
     expect(() => providerService.delete('does-not-exist')).toThrow(/not found/i)
+  })
+
+  describe('privacy redaction exemptions', () => {
+    const key = 'feature.redaction.settings'
+    const settings = {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      exemptProviderIds: ['work', 'work-backup', 'openai'],
+      exemptModelIds: ['work::chat', 'work::old::version', 'work-backup::chat', 'openai::chat', 'chat', 'work::']
+    }
+    const storedSettings = () => dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, key)).get()?.value
+
+    beforeEach(() => {
+      dbh.db
+        .insert(userProviderTable)
+        .values([
+          { providerId: 'work', name: 'Work', orderKey: 'a0' },
+          { providerId: 'openai', presetProviderId: 'openai', name: 'OpenAI', orderKey: 'a1' }
+        ])
+        .run()
+      dbh.db.insert(preferenceTable).values({ scope: 'default', key, value: settings }).run()
+      MockMainPreferenceServiceUtils.setPreferenceValue(key, settings)
+    })
+
+    afterEach(() => MockMainPreferenceServiceUtils.resetMocks())
+
+    it('revokes only the deleted provider and its saved models even when no model rows remain', () => {
+      const preferences = application.get('PreferenceService')
+      MockMainPreferenceServiceUtils.setPreferenceValue(key, { ...settings, enabled: false })
+      const published = vi.fn()
+      preferences.subscribeChange(key, (value) => published(value, dbh.sqlite.inTransaction))
+
+      providerService.delete('work')
+
+      const expected = {
+        ...settings,
+        exemptProviderIds: ['work-backup', 'openai'],
+        exemptModelIds: ['work-backup::chat', 'openai::chat', 'chat', 'work::']
+      }
+      expect(storedSettings()).toEqual(expected)
+      expect(preferences.get(key)).toEqual(expected)
+      expect(published).toHaveBeenCalledWith(expected, false)
+    })
+
+    it('preserves exemptions when the provider is protected', () => {
+      expect(() => providerService.delete('openai')).toThrow(/Cannot delete preset provider/)
+      expect(storedSettings()).toEqual(settings)
+      expect(application.get('PreferenceService').get(key)).toEqual(settings)
+    })
+
+    it('rolls back the deletion without publishing changes if revoking exemptions fails', () => {
+      const preferences = application.get('PreferenceService')
+      const published = vi.fn()
+      preferences.subscribeChange(key, published)
+      dbh.sqlite.exec(`CREATE TEMP TRIGGER reject_exemption_update BEFORE UPDATE ON preference
+        BEGIN SELECT RAISE(ABORT, 'exemption update failed'); END`)
+      try {
+        expect(() => providerService.delete('work')).toThrow('exemption update failed')
+        const provider = dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'work')).get()
+        expect(provider).toBeDefined()
+        expect(storedSettings()).toEqual(settings)
+        expect(preferences.get(key)).toEqual(settings)
+        expect(published).not.toHaveBeenCalled()
+      } finally {
+        dbh.sqlite.exec('DROP TRIGGER reject_exemption_update')
+      }
+    })
   })
 
   it('clears the saved compression model preference atomically and syncs PreferenceService when deleting its provider', async () => {
