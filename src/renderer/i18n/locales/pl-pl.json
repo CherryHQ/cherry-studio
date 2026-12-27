@@ -1552,7 +1552,7 @@
   "chat.topics.display.assistant": "Asystent",
   "chat.topics.display.time": "Czas",
   "chat.topics.display.title": "Grupuj według",
-  "chat.topics.draft": "Szkic",
+  "chat.topics.draft": "Szkic: ",
   "chat.topics.edit.placeholder": "Wprowadź nową nazwę",
   "chat.topics.edit.title": "Edytuj nazwę rozmowy",
   "chat.topics.edit.title_tip": "Wskazówka: Kliknij dwukrotnie nazwę rozmowy, aby zmienić ją bezpośrednio w miejscu",

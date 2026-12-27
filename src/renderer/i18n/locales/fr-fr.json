@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Assistant",
   "chat.topics.display.time": "Temps",
   "chat.topics.display.title": "Regrouper par",
-  "chat.topics.draft": "Brouillon",
+  "chat.topics.draft": "Brouillon : ",
   "chat.topics.edit.placeholder": "Entrez un nouveau nom",
   "chat.topics.edit.title": "Modifier le nom du sujet",
   "chat.topics.edit.title_tip": "Conseil : double-cliquez sur le nom du sujet pour le renommer directement sur place",

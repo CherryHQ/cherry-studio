@@ -1552,7 +1552,7 @@
   "chat.topics.display.assistant": "Ассистент",
   "chat.topics.display.time": "Время",
   "chat.topics.display.title": "Группировать по",
-  "chat.topics.draft": "Проект",
+  "chat.topics.draft": "Проект: ",
   "chat.topics.edit.placeholder": "Введите новый заголовок",
   "chat.topics.edit.title": "Редактировать заголовок",
   "chat.topics.edit.title_tip": "Совет: двойной щелчок по названию темы позволяет переименовать её на месте",

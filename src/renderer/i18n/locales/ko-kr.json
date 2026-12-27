@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "어시스턴트",
   "chat.topics.display.time": "시간",
   "chat.topics.display.title": "그룹 기준",
-  "chat.topics.draft": "초안",
+  "chat.topics.draft": "초안: ",
   "chat.topics.edit.placeholder": "새 이름 입력",
   "chat.topics.edit.title": "대화 이름 편집",
   "chat.topics.edit.title_tip": "팁: 대화 이름을 두 번 클릭하면 그 자리에서 바로 변경할 수 있습니다",
