@@ -248,6 +248,28 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(2)
   })
 
+  it('clears pending entry when re-entering the displayed URL before a pending navigation commits', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // User enters slow URL D, then re-enters displayed URL A before D commits.
+    runtime.navigate('one', tab, 'https://example.com/slow-d')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { title: '', favicon: undefined }, tab, {
+      startedNavigationUrl: 'https://example.com/slow-d'
+    })
+    runtime.navigate('one', tab, 'https://example.com/a')
+
+    // D finishes and commits.
+    runtime.update('one', { url: 'https://example.com/slow-d' }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
+    const reopened = runtime.openPage('one', 'https://example.com/a')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
   it('updates an identified preview without replacing or selecting the document', () => {
     const document = runtime.openPage('one', 'https://example.com/docs')
     const preview = runtime.openPage('one', 'http://localhost:5173/', WebviewSecurityProfile.AgentDevPreview, {

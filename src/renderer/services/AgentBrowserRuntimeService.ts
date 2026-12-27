@@ -159,8 +159,10 @@ export class AgentBrowserRuntimeService {
           ? WebviewSecurityProfile.AgentBrowser
           : existing.securityProfile))
     if (url === existing.sourceUrl && securityProfile === existing.securityProfile) return
-    if (url !== existing.url) {
+    if (url !== existing.url || !existing.ready) {
       this.markPendingEntry(sessionId, pageId)
+    } else {
+      this.clearPendingEntry(sessionId, pageId)
     }
     this.update(sessionId, { sourceUrl: url, entryUrl: url, securityProfile }, pageId)
   }
