@@ -27,6 +27,7 @@ import type {
 
 const logger = loggerService.withContext('RedactionAuditService')
 const DAY_MS = 24 * 60 * 60 * 1000
+let auditGeneration = 0
 
 export interface RecordRedactionHitInput {
   valueHash: string
@@ -175,9 +176,11 @@ export class RedactionAuditService {
     return toAuditRecord(row)
   }
 
-  /** Non-blocking fire-and-forget audit write; errors are logged and never escape to the AI pipeline. */
+  /** Writes asynchronously unless the user clears the audit log first. Errors stay out of the AI pipeline. */
   enqueueRequestAudit(input: RecordRedactionRequestInput): void {
+    const generation = auditGeneration
     setImmediate(() => {
+      if (generation !== auditGeneration) return
       try {
         this.recordRequestAudit(input)
       } catch (err) {
@@ -507,6 +510,8 @@ export class RedactionAuditService {
       const removedRequests = tx.delete(redactionRequestAuditTable).run()
       return removedRequests.changes + removedHits.changes
     })
+    // Invalidate pending writes only after commit, even if the database was already empty.
+    auditGeneration++
     this.notifyAuditChanged()
     return deleted
   }
