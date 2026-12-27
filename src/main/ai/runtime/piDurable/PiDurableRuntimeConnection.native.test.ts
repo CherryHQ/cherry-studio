@@ -167,7 +167,6 @@ import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AskUserQuestionResponse } from '@shared/ai/nativeInteraction'
-import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
@@ -5112,8 +5111,7 @@ console.log(JSON.stringify({ visible, denied }));`
     'routes MCP sampling with $expected (captured=$captured, selected=$selected)',
     async ({ captured, selected, expected }) => {
       const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
-      const server = McpServerSchema.parse({
-        id: '9c4cda7c-6bb8-4eb6-a0b5-e3e7d79ca337',
+      const server = mcpServerService.create({
         name: 'Sampling',
         isActive: true
       })
@@ -7188,7 +7186,8 @@ console.log(JSON.stringify({ visible, denied }));`
         toolSettings: { [restricted]: { autoApprove: false } }
       })
       snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
-      snapshot.agent.mcps = [server.id]
+      expect(agentService.attachMcpServerForInstall(snapshot.agent.id, server.id)).toBe(true)
+      snapshot.agent.mcps = agentService.getAgent(snapshot.agent.id)!.mcps
       snapshot.mcpServerSnapshots = new Map([[server.id, server]])
       const tools = [allowed, restricted].map(
         (name): McpTool => ({
@@ -7534,6 +7533,98 @@ console.log(JSON.stringify({ visible, denied }));`
       expect(events.filter((event) => event.type === 'error')).toEqual([])
       expect(approvalEvents()).toHaveLength(1)
       expect(counts).toEqual({ allowed: 2, restricted: 2 })
+    })
+
+    it('withdraws a parked external MCP approval when unbound from a non-coordinator Agent without disturbing AskUserQuestion', async () => {
+      const { counts, restrictedPiName, search } = mountApprovalTools()
+      agentService.updateAgent(input.agentId, { configuration: { permission_mode: 'auto' } })
+      mocks.capture.mockImplementation(async () => {
+        const liveAgent = { ...agentService.getAgent(input.agentId)!, model: modelId }
+        return {
+          ...snapshot,
+          agent: liveAgent,
+          signature: JSON.stringify({
+            mcps: liveAgent.mcps ?? [],
+            disabledTools: liveAgent.disabledTools ?? []
+          })
+        }
+      })
+      const autoResolved: Array<{ approvalId: string; approved: boolean; reevaluated?: boolean }> = []
+      const subscription = toolApprovalRegistry.onAutoResolved((entry) => {
+        autoResolved.push({
+          approvalId: entry.approvalId,
+          approved: entry.decision.approved,
+          reevaluated: entry.decision.reevaluated
+        })
+      })
+      onTestFinished(() => subscription.dispose())
+      setScript([
+        search,
+        callTool('restricted-unbind', restrictedPiName),
+        assistantReply(
+          [
+            toolCallPart('ask-keep', 'AskUserQuestion', {
+              questions: [
+                {
+                  question: 'Continue anyway?',
+                  header: 'Continue',
+                  options: [
+                    { label: 'Yes', description: 'Keep going' },
+                    { label: 'No', description: 'Stop' }
+                  ]
+                }
+              ]
+            })
+          ],
+          'toolUse'
+        ),
+        assistantReply('Finished after unbind')
+      ])
+      const { connection, events } = await connect()
+      const approvalEvents = () => events.filter((event) => event.type === 'tool-approval-request')
+
+      await connection.send({ message: message('Use the external MCP tool and ask me a question') })
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
+
+      const mcpApproval = approvalEvents()[0].request
+      expect(mcpApproval).toMatchObject({ toolCallId: 'restricted-unbind', toolName: restrictedPiName })
+      expect(toolApprovalRegistry.peek(mcpApproval.approvalId)).toBeDefined()
+
+      agentService.updateAgent(input.agentId, { mcps: [] })
+      expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+
+      expect(toolApprovalRegistry.peek(mcpApproval.approvalId)).toBeUndefined()
+      expect(autoResolved).toEqual([{ approvalId: mcpApproval.approvalId, approved: false, reevaluated: true }])
+      expect(toolApprovalRegistry.dispatch(mcpApproval.approvalId, { approved: true })).toBeUndefined()
+
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(2)
+      const askApproval = approvalEvents()[1].request
+      expect(askApproval).toMatchObject({ toolCallId: 'ask-keep', toolName: 'AskUserQuestion' })
+      expect(toolApprovalRegistry.peek(askApproval.approvalId)).toBeDefined()
+
+      // A further policy signature change leaves unrelated AskUserQuestion prompts pending.
+      agentService.updateAgent(input.agentId, { disabledTools: ['bash'] })
+      expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+      expect(toolApprovalRegistry.peek(askApproval.approvalId)).toBeDefined()
+
+      expect(
+        toolApprovalRegistry.dispatch(askApproval.approvalId, {
+          approved: true,
+          updatedInput: { answers: { 'Continue anyway?': 'Yes' } }
+        })
+      ).toBeDefined()
+      await done(events, APPROVAL_WAIT.timeout)
+
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(counts.restricted).toBe(0)
+      expect(toolApprovalRegistry.size()).toBe(0)
+      expect(script.calls.at(-1)!.messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolCallId: 'restricted-unbind',
+          isError: true
+        })
+      )
     })
 
     it.each(['default', 'acceptEdits'] as const)(

@@ -185,6 +185,64 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
+  it('revokes unbound external MCP tools and newly disabled tools on a warm non-coordinator connection', async () => {
+    const server = mcpServerService.create({ name: 'User external docs', isActive: true })
+    const readTool = 'read_reference'
+    const writeTool = 'write_note'
+    const readPiName = buildPiMcpToolName(server.id, readTool)
+    const writePiName = buildPiMcpToolName(server.id, writeTool)
+    catalogTools = [readTool, writeTool].map((name) => ({
+      id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: name }),
+      name,
+      serverId: server.id,
+      serverName: server.name,
+      type: 'mcp',
+      inputSchema: { type: 'object', properties: {} }
+    }))
+    const agent = agentService.createAgentWithId('ordinary-mcp-revoke-agent', {
+      type: 'pi-durable',
+      name: 'Ordinary MCP revoke agent',
+      model: MODEL,
+      mcps: [server.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input = { agentId: agent.id, sessionId: session.id, modelId: MODEL } as const
+    const desktop = await prepareDurableDesktop(input)
+    try {
+      expect(desktop.coordinatorRoot).toBe(false)
+      expect(desktop.mcp.metadata.get(readPiName)?.serverId).toBe(server.id)
+      expect(desktop.mcp.metadata.get(writePiName)?.serverId).toBe(server.id)
+      expect(await authorize(desktop.approval, readPiName)).toBe('granted')
+      expect(await authorize(desktop.approval, writePiName)).toBe('granted')
+      expect(await authorize(desktop.approval, 'mcp__web_search__web_search')).toBe('granted')
+      const signature = desktop.snapshot.signature
+
+      agentService.updateAgent(agent.id, { mcps: [], disabledTools: ['mcp__web_search__web_search'] })
+      // Immediate live revocation before reconcile runs; leave writePiName unchecked until reconcile marks it.
+      expect(await authorize(desktop.approval, readPiName)).toBe('block')
+      expect(await authorize(desktop.approval, 'mcp__web_search__web_search')).toBe('block')
+      expect((await desktop.reconcile(input, true)).signature).not.toBe(signature)
+
+      // Re-binding or re-enabling before connection rebuild never regains revoked tools on this warm connection.
+      agentService.updateAgent(agent.id, { mcps: [server.id], disabledTools: [] })
+      expect(await authorize(desktop.approval, readPiName)).toBe('block')
+      expect(await authorize(desktop.approval, writePiName)).toBe('block')
+      expect(await authorize(desktop.approval, 'mcp__web_search__web_search')).toBe('block')
+      expect(await desktop.reconcile(input, true)).toMatchObject({ signature })
+      expect(await authorize(desktop.approval, readPiName)).toBe('block')
+      expect(await authorize(desktop.approval, writePiName)).toBe('block')
+      expect(await authorize(desktop.approval, 'mcp__web_search__web_search')).toBe('block')
+    } finally {
+      await desktop.close()
+    }
+  })
+
   it('reads updated MCP Auto Approve rules without rebuilding the desktop', async () => {
     const server = mcpServerService.create({ name: 'Custom Docs', isActive: true })
     const safeRead = 'safe_read'

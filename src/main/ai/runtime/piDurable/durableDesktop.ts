@@ -1,7 +1,10 @@
 import type { AgentChange, Storage } from '@earendil-works/pi-durable'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { readCoordinatedMaterialDeliveryTx } from '@data/services/assistantMaterials'
 import { getPaSettingsSource } from '@data/services/paSettings'
@@ -188,16 +191,49 @@ export async function prepareDurableDesktop(
         : permissionMode,
     isDisabled(name: string) {
       if (catalogDisabled(name)) return true
-      if (!getCoordinatorRootThreadId) return false
       // A warm connection can outlive an MCP binding. Never regain a revoked tool on this connection.
-      const source = getPaSettingsSource(session.id, agent.id)
       const target = mcp.metadata.get(name)
       const external = target && snapshot.mcpServerSnapshots.get(target.serverName)?.id
+      if (getCoordinatorRootThreadId) {
+        const source = getPaSettingsSource(session.id, agent.id)
+        if (
+          !source ||
+          (external && !source.mcps.includes(external)) ||
+          isPiToolDisabled(
+            new Set(source.disabledTools.map(normalizePiDisabledToolId)),
+            name,
+            target ?? coordinatorMetadata.get(name)
+          )
+        ) {
+          disabled.add(name)
+          return true
+        }
+        return false
+      }
+      const db = application.get('DbService').getDb()
+      const row = db
+        .select({ disabledTools: agentTable.disabledTools })
+        .from(agentTable)
+        .where(and(eq(agentTable.id, agent.id), isNull(agentTable.deletedAt)))
+        .get()
+      if (!row) {
+        disabled.add(name)
+        return true
+      }
+      if (external) {
+        const bound = db
+          .select({ mcpServerId: agentMcpServerTable.mcpServerId })
+          .from(agentMcpServerTable)
+          .where(and(eq(agentMcpServerTable.agentId, agent.id), eq(agentMcpServerTable.mcpServerId, external)))
+          .get()
+        if (!bound) {
+          disabled.add(name)
+          return true
+        }
+      }
       if (
-        !source ||
-        (external && !source.mcps.includes(external)) ||
         isPiToolDisabled(
-          new Set(source.disabledTools.map(normalizePiDisabledToolId)),
+          new Set(disabledNames({ ...agent, disabledTools: row.disabledTools }).map(normalizePiDisabledToolId)),
           name,
           target ?? coordinatorMetadata.get(name)
         )
@@ -670,11 +706,9 @@ export async function prepareDurableDesktop(
         const permissionChanged = mode !== permissionMode
         modeOverride = next.permissionModeOverride
         permissionMode = mode
-        if (getCoordinatorRootThreadId) {
-          for (const [name, target] of mcp.metadata) {
-            const external = snapshot.mcpServerSnapshots.get(target.serverName)?.id
-            if (external && !current.agent.mcps?.includes(external)) names.add(name)
-          }
+        for (const [name, target] of mcp.metadata) {
+          const external = snapshot.mcpServerSnapshots.get(target.serverName)?.id
+          if (external && !current.agent.mcps?.includes(external)) names.add(name)
         }
         disabled = active ? new Set([...disabled, ...names]) : names
         return { signature: current.signature, permissionChanged }
