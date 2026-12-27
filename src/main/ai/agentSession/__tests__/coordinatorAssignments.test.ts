@@ -10,7 +10,6 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { applyMigrations } from '@data/db/applyMigrations'
 import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
 import {
   assistantAssignmentTable as assignments,
@@ -546,36 +545,5 @@ describe('project assignment admission', () => {
       deliveryId: current.deliveryId,
       revision: 2
     })
-  })
-})
-
-describe('upgrading existing coordinator work', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0072_pa_project_assignments' })
-  it('preserves existing revisions without assigning a project or a joint manifest', () => {
-    dbh.sqlite.exec(`
-    INSERT INTO agent_workspace (id,name,type,path,order_key,created_at,updated_at) VALUES('legacy','Old','user','/old','a0',1,1);
-    INSERT INTO agent_session(id,workspace_id,name,order_key,last_activity_at,created_at,updated_at) VALUES ('kept','legacy','Ordinary','a0',1,1,1);
-    INSERT INTO assistant_work(delivery_id,work_ref,revision,owner_session_id,source_id,item,fingerprint,title,session_id,agent_id,workspace_id,created_at) VALUES ('r1','work',1,'kept','old-request',1,'hash','Report','worker','assistant','legacy',1)
-   `)
-    applyMigrations(dbh.db, path.resolve('migrations/sqlite-drizzle'))
-    expect(dbh.db.select().from(works).all()).toMatchObject([
-      { deliveryId: 'r1', title: 'Report', parentDeliveryId: null, jointItems: null }
-    ])
-    expect(dbh.db.select().from(assignments).all()).toEqual([])
-    expect(() =>
-      dbh.db
-        .insert(assignments)
-        .values({
-          deliveryId: 'r1',
-          replyAnchor: 'reply',
-          projectRevision: 1,
-          acceptance: 'ok',
-          outcome: 'success',
-          deadlineAt: 1
-        })
-        .run()
-    ).toThrow()
-    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
-    expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
   })
 })

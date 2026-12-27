@@ -880,7 +880,6 @@ function stripAssistantMetadata(data: AgentSessionMessageRow['data']) {
   delete data.paReminder
   delete data.retiredWorkOutcome
   delete data.paCorrected
-  delete data.paHistorical
   delete data.coordinatorArtifacts
 }
 
@@ -889,7 +888,6 @@ function retainAssistantMetadata(data: AgentSessionMessageRow['data'], stored: A
   if (stored.paReminder !== undefined) data.paReminder = stored.paReminder
   if (stored.retiredWorkOutcome) data.retiredWorkOutcome = stored.retiredWorkOutcome
   if (stored.paCorrected) data.paCorrected = true
-  if (stored.paHistorical) data.paHistorical = stored.paHistorical
   if (stored.coordinatorArtifacts) data.coordinatorArtifacts = stored.coordinatorArtifacts
 }
 

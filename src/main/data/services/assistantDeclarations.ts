@@ -180,33 +180,5 @@ export function declarationsTx(tx: DbOrTx, sessionId: string, sources?: readonly
       }
     })
   }
-  const historical = tx
-    .select({ id: messages.id, data: messages.data })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.sessionId, sessionId),
-        eq(messages.role, 'user'),
-        sources ? inArray(messages.id, [...sources]) : undefined,
-        sql`json_type(${messages.data},'$.paHistorical')='array'`
-      )
-    )
-    .all()
-  for (const row of historical) {
-    for (const old of row.data.paHistorical ?? []) {
-      entries.push({
-        id: old.id,
-        createdAt: old.createdAt,
-        kind: old.kind,
-        sourceId: row.id,
-        text: old.text,
-        workRef: old.workRef ?? undefined,
-        revision: old.revision ?? undefined,
-        workspaceId: old.workspaceId ?? undefined,
-        files: old.files.map((fileEntryId) => ({ fileEntryId })),
-        members: old.intent.startsWith('joint:') ? old.intent.slice(6).split(',') : undefined
-      })
-    }
-  }
   return entries
 }

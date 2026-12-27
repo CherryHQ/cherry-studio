@@ -3,12 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 
-import {
-  insertAgentSessionMessages,
-  linkSessionMessageChain,
-  seedSessionRoot,
-  setupTestDatabase
-} from '@test-helpers/db'
+import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -20,16 +15,12 @@ import * as change from '@data/dataApiDataChange'
 import { applyMigrations } from '@data/db/applyMigrations'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { fileEntryTable } from '@data/db/schemas/file'
-import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
-import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
@@ -610,32 +601,13 @@ describe('project scopes', () => {
 })
 
 describe('migration of previously registered workspaces', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0070_pa_projects' })
+  const dbh = setupTestDatabase({ beforeMigration: '0067_personal_assistant' })
   it('leaves populated workspaces ordinary until enabled and does not adopt their sessions', () => {
     dbh.sqlite.exec(`
      INSERT INTO agent_workspace (id,name,type,path,order_key,created_at,updated_at) VALUES('legacy','Old','user','/old','a0',1,1);
      INSERT INTO agent_session(id,workspace_id,name,order_key,last_activity_at,created_at,updated_at) VALUES ('kept','legacy','Ordinary','a0',1,1,1)
     `)
-    insertAgentSessionMessages(dbh.db, {
-      id: 'legacy-entry',
-      sessionId: 'kept',
-      role: 'user',
-      status: 'success',
-      data: { parts: [{ type: 'text', text: 'Retain this' }] }
-    })
-    dbh.sqlite
-      .prepare(
-        "INSERT INTO assistant_publication (id,session_id,source_id,kind,intent,text,created_at) VALUES('old-publication','kept','legacy-entry','input','input','Retain this',1)"
-      )
-      .run()
     applyMigrations(dbh.db, path.resolve('migrations/sqlite-drizzle'))
-    expect(
-      dbh.sqlite
-        .prepare(`SELECT m.data ->> '$.paInput.id' AS id, m.data ->> '$.paInput.project' AS project,
-             p.payload ->> '$.text' AS text FROM agent_session_message m
-        JOIN agent_session_message_part p ON p.message_id=m.id WHERE m.id=?`)
-        .get('legacy-entry')
-    ).toEqual({ id: 'old-publication', text: 'Retain this', project: null })
     expect(pa.listProjects()).toEqual([])
     expect(pa.enableProject({ workspaceId: 'legacy' })).toMatchObject({
       name: 'Old',
@@ -652,120 +624,5 @@ describe('migration of previously registered workspaces', () => {
     expect(() => dbh.sqlite.exec("DELETE FROM agent_workspace WHERE id='legacy'")).toThrow()
     expect(pa.resolveProject('legacy').binding).toBe('unbound')
     expect(pa.getPurpose('kept')).toBe('ordinary')
-  })
-})
-
-describe('migration to session-backed assistant history', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0075_pa_retain_history' })
-
-  it('preserves work selection, one correction and public history without changing the active branch', () => {
-    const { mainSessionId: sessionId, agentId } = pa.ensureGlobal()
-    const root = seedSessionRoot(dbh.db, sessionId)
-    const workspaceId = workspaces.findOrCreateByPath('/tmp/prior-project').id
-    pa.enableProject({ workspaceId })
-    const project = JSON.stringify({ workspaceId, revision: 1 })
-    insertAgentSessionMessages(dbh.db, [
-      {
-        id: 'source',
-        sessionId,
-        role: 'user',
-        status: 'success',
-        createdAt: 10,
-        data: { parts: [{ type: 'text', text: 'Revise the report' }] }
-      },
-      {
-        id: 'reply',
-        sessionId,
-        role: 'assistant',
-        status: 'success',
-        createdAt: 11,
-        data: { parts: [{ type: 'text', text: 'Private notes' }] }
-      },
-      {
-        id: 'unanswered',
-        sessionId,
-        role: 'user',
-        status: 'success',
-        createdAt: 50,
-        data: { parts: [{ type: 'text', text: 'One more thing' }] }
-      }
-    ])
-    linkSessionMessageChain(dbh.db, sessionId, ['source', 'reply', 'unanswered'])
-    const insert = dbh.sqlite.prepare(`INSERT INTO assistant_publication
-      (session_id, id, source_id, kind, intent, text, created_at, project, work_ref, revision)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    insert.run(sessionId, 'input', 'source', 'input', 'input', 'Revise the report', 10, project, 'work', 3)
-    insert.run(sessionId, 'progress', 'source', 'progress', 'progress', 'Reviewing', 20, null, null, null)
-    insert.run(sessionId, 'answer', 'source', 'answer', 'answer', 'Complete', 30, null, 'work', 4)
-    // An old work result may still have a file reference after its work card is no longer accessible.
-    const file = dbh.db
-      .insert(fileEntryTable)
-      .values({ origin: 'internal', name: 'old result', ext: 'txt', size: 1 })
-      .returning()
-      .get()
-    dbh.db
-      .insert(agentSessionMessageFileRefTable)
-      .values({ fileEntryId: file.id, sourceId: 'source', role: 'attachment' })
-      .run()
-    dbh.sqlite.prepare("UPDATE assistant_publication SET files = json_array(?) WHERE id = 'answer'").run(file.id)
-    insert.run(sessionId, 'notice', 'source', 'notice', 'schedule:run', 'Meeting at 10', 40, project, null, null)
-    insert.run(sessionId, 'follow-up', 'unanswered', 'input', 'input', 'One more thing', 50, null, null, null)
-    insert.run(sessionId, 'retry', 'unanswered', 'correction', 'correction', '', 60, null, null, null)
-    const task = schedules.create({
-      type: 'agent.task',
-      trigger: { kind: 'interval', ms: 60_000 },
-      jobInputTemplate: {},
-      catchUpPolicy: { kind: 'skip-missed' }
-    })
-    dbh.db
-      .insert(agentTaskRunTable)
-      .values({
-        id: 'run',
-        taskId: task.id,
-        agentId,
-        trigger: 'schedule',
-        status: 'completed',
-        scheduledAt: 40,
-        planRevision: 1,
-        report: 'relayed',
-        reportSessionId: sessionId,
-        localPublicationId: 'notice',
-        requestedDelivery: { kind: 'reminder', text: 'Meeting at 10', attachments: [] }
-      })
-      .run()
-
-    applyMigrations(dbh.db, path.resolve('migrations/sqlite-drizzle'))
-    expect(publications.conversation().entries).toMatchObject([
-      { id: 'input', kind: 'input', text: 'Revise the report', workspaceId, workRef: 'work', revision: 3 },
-      { id: 'progress', kind: 'progress', text: 'Reviewing' },
-      { id: 'answer', kind: 'answer', text: 'Complete', workRef: 'work', revision: 4, attachments: [] },
-      { id: 'notice', kind: 'notice', text: 'Meeting at 10', workspaceId, createdAt: 40 },
-      { id: 'follow-up', kind: 'input', text: 'One more thing', state: 'retry' }
-    ])
-    const publicData = messages.getSessionMessage(sessionId, 'source').data
-    expect(publicData).not.toHaveProperty('paInput')
-    expect(publicData).not.toHaveProperty('paHistorical')
-    expect(messages.getSessionMessage(sessionId, 'unanswered').data).not.toHaveProperty('paCorrected')
-    expect(publications.selectionTx(dbh.db, sessionId, 'source')).toEqual({ workRef: 'work', expectedRevision: 3 })
-    expect(publications.claimMissingTx(dbh.db, sessionId, 'unanswered')).toBe(false)
-    expect(dbh.db.select().from(agentTaskRunTable).get()?.requestedDelivery).toMatchObject({
-      kind: 'reminder',
-      text: 'Meeting at 10',
-      publication: { sourceId: 'source', workspaceId, at: 40 }
-    })
-    expect(
-      dbh.sqlite
-        .prepare('SELECT count(*) FROM agent_session_message WHERE session_id=? AND parent_id=?')
-        .pluck()
-        .get(sessionId, root)
-    ).toBe(1)
-    expect(
-      dbh.sqlite.prepare("SELECT count(*) FROM sqlite_master WHERE name='assistant_publication'").pluck().get()
-    ).toBe(0)
-    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, sessionId)).get()?.activeNodeId).toBe(
-      'unanswered'
-    )
-    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
-    expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
   })
 })

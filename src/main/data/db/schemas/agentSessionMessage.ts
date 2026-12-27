@@ -148,18 +148,6 @@ export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   paCorrected?: true
   /** Read-only receipt history after the workspace containing the original delivery is deleted. */
   retiredWorkOutcome?: 'success' | 'failed' | 'interrupted' | 'partial' | 'cancelled' | null
-  /** Pre-declaration releases only. New turns store content in Pi parts. */
-  paHistorical?: readonly {
-    id: string
-    createdAt: number
-    kind: 'answer' | 'notice' | 'progress'
-    text: string
-    files: string[]
-    workRef?: string | null
-    revision?: number | null
-    intent: string
-    workspaceId?: string | null
-  }[]
   /** Main-registered results on the work request, kept outside public message data. */
   coordinatorArtifacts?: readonly CoordinatorArtifactRegistration[]
   coordinatedWork?: true
