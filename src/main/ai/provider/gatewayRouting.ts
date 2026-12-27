@@ -11,8 +11,9 @@
  * materialization consume the same route. This module keeps the main provider API stable.
  */
 import { type GatewayModelRoute, resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
-import type { Model } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { getRawModelId } from '@shared/utils/model'
 
 export type { GatewayModelRoute }
 
@@ -26,5 +27,18 @@ export type { GatewayModelRoute }
  * off the gateway family and break both builder selection and the reasoning namespace.
  */
 export function resolveGatewayRoute(provider: Provider, model: Model): GatewayModelRoute | undefined {
-  return resolveGatewayChatRoute(provider, model)
+  const route = resolveGatewayChatRoute(provider, model)
+  if (route) return route
+
+  // Vercel's gateway namespace controls routing. Keep the endpoint selected by
+  // the model or provider and send SubQ reasoning to the upstream namespace.
+  const endpointType = model.endpointTypes?.[0] ?? provider.defaultChatEndpoint
+  if (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    provider.endpointConfigs?.[endpointType]?.adapterFamily === 'gateway' &&
+    getRawModelId(model).startsWith('subquadratic/')
+  ) {
+    return { endpointType, providerOptionsKey: 'subquadratic' }
+  }
+  return undefined
 }

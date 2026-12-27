@@ -46,7 +46,15 @@ variant suffix if the endpoint type has one, falls back to
 (AiHubMix and DMXAPI) once. The route supplies both the wire endpoint and the
 `providerOptions` namespace used by that gateway's concrete model. The result is
 carried through `SdkConfig`; reasoning encoders consume the resolved namespace
-and never inspect provider or model ids themselves.
+and never inspect provider or model ids themselves. For the Vercel AI Gateway
+chat adapter, `subquadratic/` models use `providerOptions.subquadratic` for
+reasoning effort. The `gateway` namespace remains available for routing options.
+
+For Vercel, `/v3/ai/config` determines which models the SDK can use. An optional
+public `/v1/models` lookup adds language model metadata by exact ID. It sends no
+provider credentials and times out after two seconds. The built-in provider
+can save discovered limits, modalities, flat rates and effort controls for
+models without a preset. Matched presets keep their registry controls.
 
 ```ts
 // Full resolver — 6 lines

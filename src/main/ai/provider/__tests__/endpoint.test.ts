@@ -8,6 +8,7 @@ import { makeModel, makeProvider } from '../../__tests__/fixtures'
 import {
   resolveAiSdkProviderId,
   resolveEffectiveEndpoint,
+  resolveEndpointProviderOptionsKey,
   resolveEmbeddingEndpoint,
   resolveProviderOptionsKey,
   resolveProviderVariant,
@@ -21,6 +22,45 @@ const ENDPOINT_TYPES_USED = [
   ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
   ENDPOINT_TYPE.OLLAMA_CHAT
 ] as const
+
+describe('Vercel AI Gateway options', () => {
+  // Gateway routing options and a model's own reasoning options have different consumers.
+  it('targets Subquadratic options at the upstream namespace only for the Vercel chat adapter', () => {
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const model = makeModel({
+      apiModelId: 'subquadratic/subq-savant-1.5',
+      id: 'gateway::subquadratic/subq-savant-1.5',
+      providerId: 'gateway',
+      endpointTypes: [endpoint]
+    })
+    const provider = makeProvider({
+      id: 'gateway',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { adapterFamily: 'gateway', baseUrl: 'https://ai-gateway.vercel.sh/v3/ai' } }
+    })
+    const resolved = resolveEffectiveEndpoint(provider, model)
+    expect(resolveEndpointProviderOptionsKey(provider, resolved)).toBe('subquadratic')
+    expect(resolveEffectiveEndpoint(provider, { ...model, endpointTypes: [] }).providerOptionsKey).toBe('subquadratic')
+    expect(
+      resolveEffectiveEndpoint(
+        { ...provider, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES },
+        { ...model, endpointTypes: [] }
+      )
+    ).toMatchObject({ endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES, providerOptionsKey: undefined })
+    expect(
+      resolveEffectiveEndpoint(provider, { ...model, apiModelId: 'other/subquadratic/test' }).providerOptionsKey
+    ).toBeUndefined()
+    expect(
+      resolveEffectiveEndpoint(
+        {
+          ...provider,
+          endpointConfigs: { [endpoint]: { adapterFamily: 'openai-compatible', baseUrl: 'https://example.com' } }
+        },
+        model
+      ).providerOptionsKey
+    ).toBeUndefined()
+  })
+})
 
 describe('resolveWireModelId', () => {
   // `@ai-sdk/google` matches its feature allowlists (googleSearch, urlContext, …)

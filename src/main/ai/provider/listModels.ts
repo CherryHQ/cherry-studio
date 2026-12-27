@@ -60,6 +60,7 @@ import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
 import { parseOpenRouterReasoningMetadata } from './listModels/openRouterReasoning'
+import { vercelLanguageMetadata } from './listModels/vercelGateway'
 import {
   createVertexModelListRequest,
   DEFAULT_VERTEX_MODEL_PUBLISHERS,
@@ -931,9 +932,21 @@ const gatewayFetcher: ModelFetcher = {
       responseSchema: VercelGatewayModelsResponseSchema,
       abortSignal: signal
     })
+    // Optional public metadata carries no provider credentials. Do not delay a usable
+    // SDK catalog indefinitely or swallow a caller cancellation.
+    const timeout = AbortSignal.timeout(2000)
+    const metadata = await getFromApi({
+      url: 'https://ai-gateway.vercel.sh/v1/models',
+      responseSchema: z.object({ data: z.array(z.unknown()) }),
+      abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout
+    })
+      .then(({ data }) => vercelLanguageMetadata(data))
+      .catch(() => undefined)
+    signal?.throwIfAborted()
     return listing(
       dedup(response.models, (m) => m.id).map((m) =>
         toModel(m.id, provider, {
+          ...metadata?.get(m.id),
           name: m.name || m.id,
           description: m.description,
           ownedBy: m.specification?.provider
