@@ -15,7 +15,7 @@ import {
 } from '@main/services/plugins/builtinAgentPlugins'
 import { getBuiltinComponentAccess, patchBuiltinComponentAccess } from '@main/services/plugins/builtinPluginAccess'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
-import type { ComponentChange } from '@shared/data/types/mcpServer'
+import { McpComponentAccessSchema, McpToolSettingsSchema, type ComponentChange } from '@shared/data/types/mcpServer'
 
 describe('built-in plugin presets', () => {
   const dbh = setupTestDatabase()
@@ -146,6 +146,18 @@ describe('built-in plugin presets', () => {
     patch({ kind: 'skill', name: 'cherry-knowledge-base', enabled: true })
     expect(dbh.db.select().from(mcpToolTable).all()).toEqual([])
     expect(read().servers[server].toolSettings.kb_manage.autoApprove).toBe(false)
+  })
+
+  it('keeps mandatory approvals in built-in access results across saved auto-approval overrides', () => {
+    const owner = 'builtin.app'
+    initializeBuiltinPlugins([owner])
+    patch({ ...approval, server: 'app', name: 'redaction_update', value: true }, owner)
+    initializeBuiltinPlugins([owner])
+    const settings = McpComponentAccessSchema.parse(read(owner)).servers.app.toolSettings
+    expect(settings.redaction_update).toMatchObject({ autoApprove: true, alwaysAsk: true })
+    expect(settings.redaction_status.alwaysAsk).toBeUndefined()
+    expect(sessionToolAccess('app', 'redaction_update')?.alwaysAsk).toBe(true)
+    expect(McpToolSettingsSchema.safeParse(settings).success).toBe(false)
   })
 
   it('persists tool overrides and server enable state on the consolidated workspace component', () => {

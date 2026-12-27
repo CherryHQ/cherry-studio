@@ -602,7 +602,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     error.mockRestore()
   })
 
-  it('lists redaction tools but offers no auto-approval switch for global changes', async () => {
+  it('withholds auto-approval only for tools marked as requiring approval by the host', async () => {
     const id = 'builtin.app'
     const item = {
       id,
@@ -620,7 +620,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           name: 'app',
           type: 'inMemory',
           sourceFile: id,
-          tools: ['redaction_status', 'redaction_overview', 'redaction_update']
+          tools: ['redaction_status', 'redaction_update', 'another_sensitive_tool']
         }
       ]
     }
@@ -630,14 +630,23 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       if (route === 'plugin.access.get')
         return {
           disabledSkills: [],
-          servers: { app: { enabled: true, toolSettings: { redaction_update: { autoApprove: true } } } }
+          servers: {
+            app: {
+              enabled: true,
+              toolSettings: {
+                redaction_update: { autoApprove: true, alwaysAsk: true },
+                another_sensitive_tool: { alwaysAsk: true }
+              }
+            }
+          }
         }
       return undefined
     }) as typeof ipcApi.request)
     render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
     expect(await screen.findByRole('switch', { name: /enable.*redaction_update/i })).toBeEnabled()
     expect(screen.queryByRole('switch', { name: /auto approve.*redaction_update/i })).not.toBeInTheDocument()
-    expect(screen.getByText('Approval required')).toBeVisible()
+    expect(screen.queryByRole('switch', { name: /auto approve.*another_sensitive_tool/i })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Approval required')).toHaveLength(2)
     expect(screen.getByRole('switch', { name: /auto approve.*redaction_status/i })).toBeEnabled()
   })
 

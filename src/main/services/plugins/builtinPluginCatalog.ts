@@ -65,6 +65,7 @@ export type ToolPreset = {
   serverName: string
   toolName: string
   autoApprove: boolean
+  alwaysAsk: boolean
   owner: string
   readOnly: boolean
   interactiveOnly: boolean
@@ -80,12 +81,15 @@ for (const plugin of builtinAgentPlugins) {
         'interactiveOnlyTools' in endpoint && endpoint.interactiveOnlyTools.some((name) => name === tool)
       const key = endpoint.name + '/' + tool
       const readOnly = 'readOnlyTools' in endpoint && endpoint.readOnlyTools.some((name) => name === tool)
-      const autoApprove = !('promptTools' in endpoint && endpoint.promptTools.some((name) => name === tool))
+      const alwaysAsk = 'alwaysAskTools' in endpoint && endpoint.alwaysAskTools.some((name) => name === tool)
+      const autoApprove =
+        !alwaysAsk && !('promptTools' in endpoint && endpoint.promptTools.some((name) => name === tool))
       const owner = 'sharedApprovalWith' in endpoint ? endpoint.sharedApprovalWith : plugin.id
       const previous = defaults.get(key)
       if (
         previous &&
         (previous.autoApprove !== autoApprove ||
+          previous.alwaysAsk !== alwaysAsk ||
           previous.owner !== owner ||
           previous.readOnly !== readOnly ||
           previous.interactiveOnly !== interactiveOnly)
@@ -95,6 +99,7 @@ for (const plugin of builtinAgentPlugins) {
         serverName: endpoint.name,
         toolName: tool,
         autoApprove,
+        alwaysAsk,
         owner,
         interactiveOnly,
         readOnly,

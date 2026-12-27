@@ -193,6 +193,7 @@ export function builtinToolAccess(server: string, name: string) {
   return {
     enabled,
     autoApprove: settings.autoApprove,
+    alwaysAsk: preset.alwaysAsk,
     interactiveOnly: preset.interactiveOnly,
     readOnly: preset.readOnly
   }
