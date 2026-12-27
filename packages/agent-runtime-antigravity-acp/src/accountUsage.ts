@@ -33,13 +33,7 @@ export async function readAntigravitySubscriptionUsage(
   signal: AbortSignal
 ): Promise<SubscriptionUsageResult> {
   const env = launch.env
-  if (
-    env.GEMINI_API_KEY ||
-    env.GOOGLE_API_KEY ||
-    env.GOOGLE_APPLICATION_CREDENTIALS ||
-    env.GOOGLE_CLOUD_PROJECT ||
-    env.GEMINI_HOME
-  ) {
+  if (env.GEMINI_API_KEY || env.GOOGLE_API_KEY || env.GOOGLE_APPLICATION_CREDENTIALS || env.GOOGLE_CLOUD_PROJECT) {
     return { status: 'unsupported' }
   }
 

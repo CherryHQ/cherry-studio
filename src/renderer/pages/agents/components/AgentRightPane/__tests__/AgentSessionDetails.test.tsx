@@ -2,11 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { OverviewSection } from '@renderer/components/chat/agent/OverviewSection'
 import { TabIdContext } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 
 import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from '../AgentSessionDetails'
-import { OverviewSection } from '../OverviewSection'
 import { useAgentSessionDetails } from '../useAgentSessionDetails'
 
 vi.mock('@cherrystudio/ui', async (original) => original())

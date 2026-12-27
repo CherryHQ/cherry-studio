@@ -65,9 +65,8 @@ type AuthAttempt = {
   consent?: { id: string; resolve(decision: BrowserDecision): void }
 }
 
-function credentialOwner(config: LocalAgentConfiguration) {
-  // Native presets can share a login store across multiple Agent providers.
-  return config.presetId ?? config.executableOverride ?? 'custom-acp'
+function credentialOwner(config: LocalAgentConfiguration & { providerId?: string }) {
+  return config.providerId ?? config.presetId ?? config.executableOverride ?? 'custom-acp'
 }
 
 function accountId(status: RuntimeAccountResult | undefined) {
@@ -89,7 +88,15 @@ function subscriptionRouteKey(config: LocalAgentRuntime, activeModel?: string) {
     .map((key) => [key, config.env[key]])
   return createHash('sha256')
     .update(
-      JSON.stringify([config.providerId, config.account, config.sourceModelId, activeModel ?? config.nativeModel, env])
+      JSON.stringify([
+        config.providerId,
+        config.executableOverride,
+        config.args,
+        config.account,
+        config.sourceModelId,
+        activeModel ?? config.nativeModel,
+        env
+      ])
     )
     .digest('base64url')
 }
@@ -529,7 +536,7 @@ export class LocalAgentAuthService extends BaseService {
     const generation = this.accountGenerations.get(owner)
     const agentGeneration = this.agentGenerations.get(agentId) ?? 0
     const routeKey = subscriptionRouteKey(config, activeModel)
-    const key = JSON.stringify([routeKey, generation, agentGeneration])
+    const key = JSON.stringify([agentId, routeKey, generation, agentGeneration])
     const existing = this.usageRequests.get(key)
     if (existing) return existing
 

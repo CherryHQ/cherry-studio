@@ -261,9 +261,7 @@ const AgentSessionMessages = ({
     assistantId: agentId,
     supportsNativeFork: !!activeAgent && activeAgent.type !== 'local',
     providerErrorSettingsPath:
-      activeAgent?.type === 'local'
-        ? `/settings/local-agents?id=${encodeURIComponent(activeAgent.localRuntime?.presetId ?? activeAgent.id)}`
-        : undefined,
+      activeAgent?.type === 'local' ? `/settings/local-agents?id=${encodeURIComponent(activeAgent.id)}` : undefined,
     isLoading,
     hasOlder,
     loadOlder,

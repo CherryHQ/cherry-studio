@@ -99,11 +99,13 @@ function QuotaTooltipContent({
 export function AgentSubscriptionUsage({
   agentId,
   sessionId,
-  cacheKey
+  cacheKey,
+  instanceName
 }: {
   agentId: string
   sessionId?: string
   cacheKey?: string
+  instanceName?: string
 }) {
   const { t, i18n } = useTranslation()
   const sessionIdRef = useRef(sessionId)
@@ -301,10 +303,10 @@ export function AgentSubscriptionUsage({
 
   return (
     <OverviewSection
-      title={t('agent.right_pane.info.subscription_quota')}
+      title={instanceName ?? t('agent.right_pane.info.subscription_quota')}
       icon={<ChartPie />}
       id="subscription"
-      autoExpand={unavailable}
+      autoExpand={!!instanceName || unavailable}
       warning={unavailable}
       collapsedSummary={summary}
       badge={unavailable ? t('common.error') : count && count > 1 ? count : undefined}

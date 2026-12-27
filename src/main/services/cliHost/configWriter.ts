@@ -29,16 +29,21 @@ async function resolveTargetPath(
   overrides?: Record<string, string>
 ): Promise<AbsoluteFilePath> {
   if (target === 'openclaw-config')
-    return AbsoluteFilePathSchema.parse(application.getPath('external.openclaw.config', 'openclaw.json'))
+    return AbsoluteFilePathSchema.parse(
+      path.join(overrides?.OPENCLAW_STATE_DIR || application.getPath('external.openclaw.config'), 'openclaw.json')
+    )
   const { pathBase, path: specPath } = CLI_CONFIG_FILE_SPECS[target]
   if (pathBase === 'deepseek-harness-home')
-    return AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config', specPath))
+    return AbsoluteFilePathSchema.parse(
+      path.join(overrides?.DSH_HOME || application.getPath('external.deepseek_harness.config'), specPath)
+    )
   const env = mergeEnvironment(await getRawShellEnv(), overrides)
   if (pathBase === 'hermes-home') {
     const home = overrides?.HERMES_HOME ? resolveHermesHome(env) : await getHermesHome()
     return AbsoluteFilePathSchema.parse(path.join(home, specPath))
   }
   const directories: Partial<Record<CliConfigTarget, string | undefined>> = {
+    'antigravity-settings': env.GEMINI_HOME && path.join(env.GEMINI_HOME, 'antigravity-cli'),
     'claude-settings': env.CLAUDE_CONFIG_DIR,
     'codex-config': env.CODEX_HOME,
     'codex-auth': env.CODEX_HOME,
@@ -253,7 +258,8 @@ async function resolveWritePath(filename: AbsoluteFilePath): Promise<AbsoluteFil
 export async function writeCliConfigFiles<T = void>(
   cliTool: FileConfiguredCli,
   files: CliConfigWriteFile[],
-  commit?: () => T
+  commit?: () => T,
+  overrides?: Record<string, string>
 ): Promise<T | undefined> {
   const allowed = new Set(getCliConfigTargets(cliTool))
   const seen = new Set<CliConfigTarget>()
@@ -270,7 +276,7 @@ export async function writeCliConfigFiles<T = void>(
   const snapshots: FileSnapshot[] = []
   try {
     for (const file of files) {
-      const primaryPath = await resolveTargetPath(file.target)
+      const primaryPath = await resolveTargetPath(file.target, overrides)
       // Single read decides both the active path and the snapshot content, so
       // the path decision cannot go stale before the snapshot.
       const { path: activePath, content: previousContent } = await readActiveFile(file.target, primaryPath)

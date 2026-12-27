@@ -2,13 +2,18 @@ import { debounce } from 'es-toolkit/compat'
 import { Bot, ChevronDown, CircleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Button, EmptyState, SegmentedControl, Skeleton, Tooltip } from '@cherrystudio/ui'
+import { AgentSubscriptionUsage } from '@renderer/components/chat/agent/AgentSubscriptionUsage'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useDataChange } from '@renderer/data/hooks/useDataChange'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { ipcApi } from '@renderer/ipc'
 import { formatCompactNumber, formatCompactNumberWithTitle } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
+import { getLocalAgentPreset, LocalAgentConfigurationSchema, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import type { LocalAgentUsageAgentSummary, LocalAgentUsageQuery } from '@shared/ai/localAgentUsage'
 
 import { type BoundedTimeRange, displayModelId } from './usageAnalytics'
@@ -631,9 +636,40 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
   )
 }
 
+function InstanceQuota({
+  agentId,
+  name,
+  runtime,
+  updatedAt
+}: {
+  agentId: string
+  name: string
+  runtime: LocalAgentRuntime
+  updatedAt: string
+}) {
+  const preset = getLocalAgentPreset(runtime.presetId)
+  const revision = JSON.stringify([runtime.providerId, runtime.providerCatalogFingerprint, runtime.nativeModel])
+  const { data: account } = useSWR(
+    preset?.account?.canReadAccount || preset?.accountProbe
+      ? ['local-agent/account', agentId, revision, updatedAt]
+      : null,
+    () =>
+      ipcApi.request('ai.local_agents.read_account', {
+        agentId,
+        ...LocalAgentConfigurationSchema.strip().parse(runtime)
+      }),
+    { shouldRetryOnError: false }
+  )
+  const email = account?.status === 'signed-in' ? account.account?.email : undefined
+  return (
+    <AgentSubscriptionUsage agentId={agentId} cacheKey={revision} instanceName={email ? `${name} · ${email}` : name} />
+  )
+}
+
 export function LocalAgentUsage({ range }: { range: BoundedTimeRange }) {
   const { t } = useTranslation()
   const [view, setView] = useState<LocalUsageView>('summary')
+  const { agents } = useAgents()
   return (
     <UsageSection>
       <UsageSectionHeader>
@@ -654,6 +690,13 @@ export function LocalAgentUsage({ range }: { range: BoundedTimeRange }) {
           ]}
         />
       </UsageSectionHeader>
+      <div className="space-y-2 empty:hidden">
+        {agents.map(({ id, name, localRuntime, updatedAt }) =>
+          localRuntime?.enabled && localRuntime.presetId && !localRuntime.sourceModelViaGateway ? (
+            <InstanceQuota key={id} agentId={id} name={name} runtime={localRuntime} updatedAt={updatedAt} />
+          ) : null
+        )}
+      </div>
       <UsagePanel>
         {view === 'summary' ? (
           <LocalAgentSummaryPanel key={`summary:${range.from}:${range.to}`} range={range} />

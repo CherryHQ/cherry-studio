@@ -272,7 +272,7 @@ async function resolveCliProgramWithLease(
           (
             await application
               .get('CodeCliService')
-              .readConfigFiles([...targets], scheduled ? mergeEnvironment(env, preset?.env, config.env) : undefined)
+              .readConfigFiles([...targets], mergeEnvironment(env, preset?.env, config.env))
           ).map(({ target, content }) => [target, content])
         )
       : {}
@@ -288,6 +288,13 @@ async function resolveCliProgramWithLease(
     const boundProfileFile = profile && boundFiles?.[profile.target]
     if (!nativeModel && profile && boundProfileFile) nativeModel = readModelProfile(profile, boundProfileFile)
     let childEnv = mergeEnvironment(env, preset?.env, config.env)
+    if (
+      definition?.id === 'openclaw' &&
+      getEnvironmentValue(config.env, 'OPENCLAW_STATE_DIR') &&
+      !getEnvironmentValue(config.env, 'OPENCLAW_CONFIG_PATH')
+    ) {
+      childEnv.OPENCLAW_CONFIG_PATH = path.join(childEnv.OPENCLAW_STATE_DIR, 'openclaw.json')
+    }
     const windowsShell = definition?.windowsShell ?? policy?.windowsShell
     if (isWin && windowsShell && !getEnvironmentValue(childEnv, windowsShell.variable)) {
       const shell = await resolveWindowsShellPath(childEnv, windowsShell.allowSh)

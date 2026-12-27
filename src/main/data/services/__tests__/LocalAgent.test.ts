@@ -77,6 +77,56 @@ describe('local agents on migrated SQLite', () => {
     expect(database.db.select().from(userModelTable).all()).toHaveLength(0)
   })
 
+  it('keeps same-preset providers, history and settings separate through archive and restore', async () => {
+    const original = await createAgent(request())
+    const session = agentSessionService.create({
+      name: 'Personal',
+      agentId: original.id,
+      workspace: { type: 'system' }
+    })
+    const command = CreateAgentCommandSchema.parse({ ...request(), newLocalInstance: true })
+    const work = await createAgent(command)
+    expect(work.id).not.toBe(original.id)
+    expect(work.localRuntime!.providerId).not.toBe(original.localRuntime!.providerId)
+    expect(
+      CreateAgentCommandSchema.safeParse({
+        ...command,
+        localRuntime: { ...config, providerId: original.localRuntime!.providerId }
+      }).success
+    ).toBe(false)
+    const updated = agentService.updateAgent(
+      work.id,
+      {
+        name: 'Work',
+        localRuntime: {
+          executableOverride: '/work/codex',
+          args: ['--work'],
+          env: { CODEX_HOME: '/work' },
+          nativeModel: 'work-model'
+        }
+      },
+      { encryptedLocalEnv: 'work-secret' }
+    )!
+    expect(agentProviderService.getBinding(work.id)).toMatchObject({
+      encryptedEnv: 'work-secret',
+      executableOverride: '/work/codex',
+      args: ['--work'],
+      env: { CODEX_HOME: '/work' },
+      nativeModel: 'work-model'
+    })
+    agentService.deleteAgent(work.id, { deleteSessions: true })
+    const extra = await createAgent(command)
+    expect(extra.id).not.toBe(work.id)
+    expect(agentService.restoreAgent(work.id)).toMatchObject({ name: 'Work', localRuntime: updated.localRuntime })
+    expect(agentService.getAgent(extra.id)?.localRuntime).toEqual(extra.localRuntime)
+    expect(agentService.getAgent(original.id)).toMatchObject({
+      name: original.name,
+      localRuntime: original.localRuntime
+    })
+    expect(agentProviderService.getBinding(original.id)?.encryptedEnv).toBeNull()
+    expect(agentSessionService.getById(session.id).agentId).toBe(original.id)
+  })
+
   it('persists a native model choice and clears it when following the CLI again', async () => {
     const agent = await createAgent(request())
     const session = agentSessionService.create({

@@ -12,8 +12,8 @@ import { createAgentDataDirectory, removeAgentDataDirectory } from './agentDataD
 const logger = loggerService.withContext('CreateAgent')
 
 export async function createAgent(request: CreateAgentCommand) {
-  const { avatarImage, ...data } = request
-  const presetId = request.type === 'local' ? request.localRuntime?.presetId : undefined
+  const { avatarImage, newLocalInstance, ...data } = request
+  const presetId = request.type === 'local' && !newLocalInstance ? request.localRuntime?.presetId : undefined
   const agentId = presetId ? uuidv5(`cherry-local-agent:${presetId}`, uuidv5.URL) : uuidv4()
   if (request.type === 'local') {
     if (presetId && agentService.getLifecycleState(agentId) === 'trashed') agentService.restoreAgent(agentId)

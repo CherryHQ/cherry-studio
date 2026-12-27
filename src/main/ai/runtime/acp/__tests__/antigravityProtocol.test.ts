@@ -1051,7 +1051,7 @@ describe('antigravityProtocol', () => {
     }
 
     const quota = await readAntigravitySubscriptionUsage(
-      { executable: 'agy', args: [], env: {}, cwd: '/test' },
+      { executable: 'agy', args: [], env: { GEMINI_HOME: '/tmp/gemini' }, cwd: '/test' },
       spawn,
       new AbortController().signal
     )
@@ -1093,8 +1093,7 @@ describe('antigravityProtocol', () => {
       { GEMINI_API_KEY: 'key' },
       { GOOGLE_API_KEY: 'key' },
       { GOOGLE_APPLICATION_CREDENTIALS: '/tmp/sa.json' },
-      { GOOGLE_CLOUD_PROJECT: 'proj' },
-      { GEMINI_HOME: '/tmp/gemini' }
+      { GOOGLE_CLOUD_PROJECT: 'proj' }
     ]
     for (const env of guardedEnvs) {
       await expect(

@@ -63,16 +63,18 @@ it('keeps enabled Agents first and applies the saved order within each status', 
   )
   render(<LocalAgentDirectory />)
   await waitFor(() => {
-    const names = within(screen.getByRole('complementary'))
-      .getAllByRole('button', { name: / · |^(OpenClaw|DeepSeek Harness)$/ })
-      .map((button) => button.textContent)
-    expect(names.slice(0, 4)).toEqual(['Kilo', 'OpenClaw', 'GitHub Copilot', 'Codex'])
+    const rows = within(screen.getByRole('complementary'))
+      .getAllByRole('button', { name: / · / })
+      .filter((button) => !button.hasAttribute('aria-haspopup'))
+    expect(rows.slice(0, 4).map((button) => button.textContent)).toEqual([
+      'Kilo',
+      'OpenClaw',
+      'GitHub Copilot',
+      'Codex'
+    ])
+    expect(rows[4]).toHaveAccessibleName(/^Cursor ·/)
+    expect(rows[5]).toHaveAccessibleName(/^Claude Code ·/)
   })
-  const rows = within(screen.getByRole('complementary')).getAllByRole('button', {
-    name: / · |^(OpenClaw|DeepSeek Harness)$/
-  })
-  expect(rows[4]).toHaveAccessibleName(/^Cursor ·/)
-  expect(rows[5]).toHaveAccessibleName(/^Claude Code ·/)
 })
 
 it.each([

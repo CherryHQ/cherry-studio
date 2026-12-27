@@ -116,6 +116,8 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
   model: UniqueModelIdSchema.nullable(),
   type: AgentEntitySchema.shape.type,
   localRuntime: CreateLocalAgentBindingSchema.optional(),
+  /** Allocate a new preset instance instead of enabling the legacy default. */
+  newLocalInstance: z.literal(true).optional(),
   avatarImage: ImageBytesSchema.optional(),
   /**
    * Create-only: ids of pre-existing global skills to enable for the new
@@ -127,11 +129,17 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
    * QR-login channels are always created inactive.
    */
   channels: z.array(AgentChannelDraftSchema).optional()
-}).refine(
-  (value) =>
-    value.type === 'local' ? !!value.localRuntime && value.model === null : !value.localRuntime && value.model !== null,
-  { message: 'Local agents require localRuntime; provider agents require a model' }
-)
+})
+  .refine((value) => !value.newLocalInstance || (value.localRuntime?.presetId && !value.localRuntime.providerId), {
+    message: 'A new local instance requires a preset and its own provider'
+  })
+  .refine(
+    (value) =>
+      value.type === 'local'
+        ? !!value.localRuntime && value.model === null
+        : !value.localRuntime && value.model !== null,
+    { message: 'Local agents require localRuntime; provider agents require a model' }
+  )
 export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
 
 /**
@@ -771,7 +779,7 @@ export const aiRequestSchemas = {
     output: z.object({ success: z.boolean(), message: z.string().optional() })
   }),
   'ai.local_agents.check': defineRoute({
-    input: localAgentRequestConfigSchema,
+    input: localAgentRequestConfigSchema.extend({ includeVersion: z.boolean().optional() }),
     output: LocalAgentCheckResultSchema
   }),
   'ai.local_agents.update_settings': defineRoute({

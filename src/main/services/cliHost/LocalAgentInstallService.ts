@@ -23,6 +23,7 @@ import { regionService } from '@main/services/RegionService'
 import { mergeBinaryExecutionEnv, mergePathPrefixes } from '@main/utils/binaryEnv'
 import { isManagedBinaryPath } from '@main/utils/binaryResolver'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
+import { mergeEnvironment } from '@main/utils/env'
 import { CHINA_NPM_REGISTRY, CHINA_PIP_INDEXES, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import {
   createOutputTail,
@@ -688,15 +689,13 @@ export class LocalAgentInstallService extends BaseService {
     )
     return trackedIds.filter((sessionId) => {
       const connected = runtime.getConnectedLocalRuntime(sessionId)
-      if (connected) return targets.has(connected.presetId ?? '')
+      if (connected) return !connected.executableOverride && targets.has(connected.presetId ?? '')
       const agentId = agentIdBySessionId.get(sessionId)
       const agent = agentId ? localAgentsById.get(agentId) : undefined
       if (!agent) return false
       const context = resolveLocalContext(sessionId)
-      const presetId = context
-        ? agentProviderService.getProviderConfiguration(context.providerId)?.presetId
-        : agent.localRuntime?.presetId
-      return targets.has(presetId ?? '')
+      const provider = context ? agentProviderService.getProviderConfiguration(context.providerId) : agent.localRuntime
+      return !provider?.executableOverride && targets.has(provider?.presetId ?? '')
     })
   }
 
@@ -735,6 +734,18 @@ export class LocalAgentInstallService extends BaseService {
     return version
   }
 
+  async getOverrideVersion(override: string, overrides: Record<string, string>) {
+    const env = mergeEnvironment(await getRawShellEnv(this.abort.signal), overrides)
+    const executable = path.isAbsolute(override) ? override : await findExecutableInEnv(override, { env })
+    if (!executable) return undefined
+    return (await readInstalledPackageVersion(executable)) ?? this.probeVersion(executable, env)
+  }
+
+  private async probeVersion(executable: string, env: Record<string, string>) {
+    const output = await this.run(executable, ['--version'], env, 8000)
+    return valid(output.trim()) ?? valid(output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0]) ?? undefined
+  }
+
   private async inspectInstalledVersion(target: InstallTarget) {
     const detected = await this.detect(target, { includeIncompatible: true })
     if (detected.source === 'none') return undefined
@@ -746,8 +757,7 @@ export class LocalAgentInstallService extends BaseService {
     }
     if (!current) {
       try {
-        const output = await this.run(detected.path, ['--version'], await getRawShellEnv(this.abort.signal), 8000)
-        current = valid(output.trim()) ?? valid(output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0]) ?? undefined
+        current = await this.probeVersion(detected.path, await getRawShellEnv(this.abort.signal))
       } catch {
         return { detected, current: undefined, probeFailed: true }
       }

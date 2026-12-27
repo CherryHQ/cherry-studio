@@ -58,12 +58,17 @@ system browser. The conversation sidebar shows
 enabled Agents. Local refers to the CLI process, which may call a remote model.
 A Cherry model provider is optional.
 
-Each preset has a stable Agent ID. Custom ACP Agents have independent IDs.
+A preset can have multiple Agents. Add instance creates a disabled Agent with its own
+ID and provider. Configure separate CLI homes or credentials for separate accounts.
+Preset links and old order entries resolve to the oldest active instance. Agent links
+select the exact instance. Custom ACP Agents have independent IDs.
 For a standalone item in the services list, Delete archives the Agent and its
 active conversations and removes the item from the list. This includes custom ACP
 Agents and saved records without a recognized preset. Restore archived items
 from Settings → Archive.
-Disabling requires confirmation and archives the Agent and its active conversations
+When multiple instances are listed, disabling one leaves its settings and sessions in place.
+Delete archives the selected instance and its active conversations. For a single
+instance, disabling requires confirmation and archives the Agent and its active conversations
 after running tasks stop. It also stops the managed WebUI. Re-enabling restores
 the same identity, configuration, ordering and conversations archived with the
 Agent. Independently archived conversations stay archived. A moved custom
@@ -481,6 +486,8 @@ recovery link.
 ### Subscription usage
 
 Agent Services shows account identity and login actions for the selected provider.
+Settings → Usage lists supported native subscription quotas by enabled Agent
+and shows the account email when the CLI reports it.
 Session Details reads quota when opened or refreshed if the session's effective
 provider and route support it. It displays the
 windows and balances supplied by the account adapter. When the adapter reports

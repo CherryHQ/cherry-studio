@@ -326,6 +326,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: (_decide, launch) => {
         const home = application.getPath('sys.home')
         if (
+          launch.env.GEMINI_HOME ||
           (launch.env.HOME && launch.env.HOME !== home) ||
           (launch.env.USERPROFILE && launch.env.USERPROFILE !== home) ||
           launch.args.some((arg) => /^--?(?:gemini[-_]dir|app[-_]data[-_]dir|cli[-_]dir[-_]name)(?:=|$)/.test(arg))

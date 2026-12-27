@@ -43,6 +43,7 @@ import { openExternalWebsiteFromLink } from '@renderer/services/website'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import {
   getLocalAgentPreset,
+  usesPresetAcpArguments,
   type LocalAgentAccount,
   type LocalAgentAuthMethod,
   type LocalAgentConfiguration,
@@ -78,7 +79,7 @@ export function clearLocalAgentAuthStatusCache(): void {
 
 function accountSignature(config: LocalAgentConfiguration, agent?: Pick<AgentEntity, 'id' | 'localRuntime'>) {
   return JSON.stringify([
-    agent?.localRuntime?.providerId,
+    [agent?.localRuntime?.providerId, agent?.localRuntime?.providerCatalogFingerprint],
     {
       agentId: agent?.id,
       presetId: config.presetId,
@@ -206,7 +207,7 @@ export function LocalAgentLogin({
   const identity = signedIn && currentAccount?.status === 'signed-in' ? currentAccount.account : undefined
   const accountLabel = identity?.email || identity?.displayName || identity?.id
   const needsLogin = !signedIn
-  const sessionRequiresLogin = preset?.auth?.catalogRequiresLogin && !config.executableOverride && !config.args.length
+  const sessionRequiresLogin = preset?.auth?.catalogRequiresLogin && usesPresetAcpArguments(config)
 
   useEffect(() => {
     if (!canReadAccount && sessionRequiresLogin && freshCatalog) {

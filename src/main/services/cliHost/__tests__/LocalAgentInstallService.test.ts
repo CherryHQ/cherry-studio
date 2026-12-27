@@ -586,6 +586,18 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({ ok: false, reason, detail })
   })
 
+  it('reports the version returned by the selected wrapper in its instance environment', async () => {
+    const wrapper = path.join(state.root, 'wrapper')
+    await writeFile(
+      wrapper,
+      '#!/usr/bin/env node\nif (process.argv[2] === "--version") console.log(process.env.WRAPPER_VERSION)',
+      { mode: 0o755 }
+    )
+    const service = new LocalAgentInstallService()
+    expect(await service.getOverrideVersion(wrapper, { WRAPPER_VERSION: 'tool 2.3.4' })).toBe('2.3.4')
+    expect(await service.getOverrideVersion(wrapper, { WRAPPER_VERSION: 'tool 3.2.1' })).toBe('3.2.1')
+  })
+
   it('reads a system package version without launching the agent and finds a newer release', async () => {
     const directory = path.join(state.root, '@kilocode', 'cli')
     await mkdir(directory, { recursive: true })
@@ -957,6 +969,8 @@ else process.exit(1);
   it('closes only sessions using the uninstalled preset, even if their Agent switched providers', async () => {
     const matching = createLocalSession('matching-kilo', 'kilo')
     const other = createLocalSession('other-agent', 'opencode')
+    const wrapped = createLocalSession('wrapped-kilo', 'kilo')
+    agentService.updateAgent('wrapped-kilo', { localRuntime: { executableOverride: '/my-wrapper' } })
     state.liveSessions[matching] = agentService.getAgent('matching-kilo')!.localRuntime!
     const providerId = agentService.getAgent('other-agent')!.localRuntime!.providerId
     agentService.updateAgent('matching-kilo', { localRuntime: { providerId } })
@@ -965,12 +979,12 @@ else process.exit(1);
       name: 'second Kilo session',
       workspace: { type: 'system' }
     }).id
-    state.openSessions = [matching, other, additional]
+    state.openSessions = [matching, other, additional, wrapped]
     state.existing = path.join(state.root, 'managed-kilo')
     await writeFile(state.existing, 'managed')
 
     expect(await new LocalAgentInstallService().uninstall('kilo', state.existing)).toEqual({ ok: true })
-    expect(state.openSessions).toEqual([other, additional])
+    expect(state.openSessions).toEqual([other, additional, wrapped])
     expect(agentSessionService.listIdsByAgent('matching-kilo')).toHaveLength(2)
   })
 

@@ -190,7 +190,7 @@ export function LocalAgentAdvancedSettings({
           <Input
             id="local-agent-name"
             className="h-8"
-            disabled={!!preset || restoring}
+            disabled={restoring}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />

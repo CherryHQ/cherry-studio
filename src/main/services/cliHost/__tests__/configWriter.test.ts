@@ -96,6 +96,21 @@ describe('writeCliConfigFiles', () => {
     await rm(home, { recursive: true, force: true })
   })
 
+  it.each([
+    [CodeCli.OPENCLAW, 'openclaw-config', 'OPENCLAW_STATE_DIR', 'openclaw.json'],
+    [CodeCli.DEEPSEEK_HARNESS, 'dsh-profile', 'DSH_HOME', 'cordis.patch.yml'],
+    [CodeCli.OPENAI_CODEX, 'codex-config', 'CODEX_HOME', 'config.toml'],
+    [CodeCli.CLAUDE_CODE, 'claude-settings', 'CLAUDE_CONFIG_DIR', 'settings.json'],
+    [CodeCli.ANTIGRAVITY_CLI, 'antigravity-settings', 'GEMINI_HOME', 'antigravity-cli/settings.json']
+  ] as const)('reads and writes only the configured %s home', async (tool, target, variable, filename) => {
+    const work = path.join(home, 'work')
+    const env = { [variable]: work }
+    await writeCliConfigFiles(tool, [{ target, content: '{}' }], undefined, env)
+    expect(await readFile(path.join(work, filename), 'utf8')).toBe('{}')
+    expect(await readCliConfigFiles([target], env)).toMatchObject([{ content: '{}' }])
+    expect(await readCliConfigFiles([target])).toMatchObject([{ content: null }])
+  })
+
   it('reads and edits the same formal OpenClaw config used by its Gateway', async () => {
     const file = path.join(home, 'native-openclaw', 'openclaw.json')
     await mkdir(path.dirname(file), { recursive: true })

@@ -295,6 +295,16 @@ describe('local agent installation resolution', () => {
     })
   })
 
+  it('resolves the OpenClaw configuration inside an instance state directory', async () => {
+    installSystemCommands('openclaw')
+    const launch = await resolveLocalAgentLaunch({
+      ...config,
+      presetId: 'openclaw',
+      env: { OPENCLAW_STATE_DIR: directory }
+    })
+    expect(launch.env.OPENCLAW_CONFIG_PATH).toBe(path.join(directory, 'openclaw.json'))
+  })
+
   it('uses the saved Poolside profile for ACP while leaving native terminal account handling to the CLI', async () => {
     installSystemCommands('pool')
     inventory.readConfigFiles.mockResolvedValue([
@@ -356,6 +366,19 @@ agent_servers:
         executable: '/managed/new/codex',
         usesCherryExecutionEnv: true,
         env: expect.objectContaining({ MISE_DATA_DIR: path.join(directory, 'feature.binary.data') })
+      })
+    )
+  })
+
+  it('launches the selected wrapper and CLI home for both chat and terminal', async () => {
+    installSystemCommands('codex')
+    const selected = { ...config, executableOverride: process.execPath, env: { CODEX_HOME: directory } }
+    expect(await resolveLocalAgentLaunch(selected)).toMatchObject({ executable: process.execPath, env: selected.env })
+    await openLocalAgentTerminal(selected)
+    expect(inventory.openTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        executable: process.execPath,
+        env: expect.objectContaining(selected.env)
       })
     )
   })
@@ -902,57 +925,65 @@ agent_servers:
     await expect(resolveLocalAgentLaunch(selected)).rejects.toMatchObject({ code: 'LOCAL_AGENT_NOT_INSTALLED' })
   })
 
-  it('reads Antigravity subscription usage through agy usage --json', async () => {
-    installSystemCommands('agy')
-    vi.mocked(spawnLocalAgentStdio).mockImplementationOnce(({ executable, args, env }) => {
-      const stdout = new PassThrough()
-      const ok =
-        executable === '/user/bin/agy' &&
-        args.length === 2 &&
-        args[0] === 'usage' &&
-        args[1] === '--json' &&
-        env.HOME === '/user/home'
-      const closed: StdioProcess['closed'] = new Promise((resolve) => {
-        stdout.once('end', () => resolve({ kind: 'exited', code: ok ? 0 : 1, signal: null }))
-      })
-      stdout.end(
-        ok
-          ? JSON.stringify({
-              status: 'SUCCESS',
-              num_turns: 0,
-              command: {
-                name: 'usage',
-                data: {
-                  groups: [
-                    {
-                      name: 'Gemini Models',
-                      buckets: [
-                        { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.7 }
-                      ]
-                    }
-                  ]
+  it.each([false, true])(
+    'reads Antigravity subscription usage through agy usage --json (wrapper=%s)',
+    async (wrapped) => {
+      installSystemCommands('agy')
+      vi.mocked(spawnLocalAgentStdio).mockImplementationOnce(({ executable, args, env }) => {
+        const stdout = new PassThrough()
+        const ok =
+          executable === (wrapped ? process.execPath : '/user/bin/agy') &&
+          env.GEMINI_HOME === (wrapped ? directory : undefined) &&
+          args.length === 2 &&
+          args[0] === 'usage' &&
+          args[1] === '--json' &&
+          env.HOME === '/user/home'
+        const closed: StdioProcess['closed'] = new Promise((resolve) => {
+          stdout.once('end', () => resolve({ kind: 'exited', code: ok ? 0 : 1, signal: null }))
+        })
+        stdout.end(
+          ok
+            ? JSON.stringify({
+                status: 'SUCCESS',
+                num_turns: 0,
+                command: {
+                  name: 'usage',
+                  data: {
+                    groups: [
+                      {
+                        name: 'Gemini Models',
+                        buckets: [
+                          { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.7 }
+                        ]
+                      }
+                    ]
+                  }
                 }
-              }
-            })
-          : ''
-      )
-      return {
-        stdin: new PassThrough(),
-        stdout,
-        stderr: new PassThrough().end(),
-        closed,
-        closeAndJoin: async () => {}
-      }
-    })
-    const account = bindAccount({ ...config, presetId: 'antigravity-acp' })
+              })
+            : ''
+        )
+        return {
+          stdin: new PassThrough(),
+          stdout,
+          stderr: new PassThrough().end(),
+          closed,
+          closeAndJoin: async () => {}
+        }
+      })
+      const account = bindAccount({
+        ...config,
+        presetId: 'antigravity-acp',
+        ...(wrapped && { executableOverride: process.execPath, env: { GEMINI_HOME: directory } })
+      })
 
-    const quota = await account.readSubscriptionUsage?.(new AbortController().signal)
-    expect(quota).toMatchObject({
-      status: 'available',
-      windows: [{ id: '0:gemini-5h', groupLabel: 'Gemini Models', label: 'Five Hour Limit', durationMinutes: 300 }]
-    })
-    expect((quota as Extract<typeof quota, { status: 'available' }>).windows[0].usedRatio).toBeCloseTo(0.3)
-  })
+      const quota = await account.readSubscriptionUsage?.(new AbortController().signal)
+      expect(quota).toMatchObject({
+        status: 'available',
+        windows: [{ id: '0:gemini-5h', groupLabel: 'Gemini Models', label: 'Five Hour Limit', durationMinutes: 300 }]
+      })
+      expect((quota as Extract<typeof quota, { status: 'available' }>).windows[0].usedRatio).toBeCloseTo(0.3)
+    }
+  )
 
   it('reads Amp subscription usage without requiring the chat adapter', async () => {
     installSystemCommands('amp')

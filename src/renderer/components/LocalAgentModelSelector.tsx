@@ -51,6 +51,7 @@ function LocalAgentSelectorPortalBody({ children }: { children: ReactNode }) {
 interface LocalAgentModelSelectorProps {
   trigger: ReactElement
   models: LocalAgentModelOption[]
+  agentName?: string
   presetId?: string
   sourceRestrictions?: LocalAgentModelSourceRestrictions
   followCliLabel?: string
@@ -69,6 +70,7 @@ interface LocalAgentModelSelectorProps {
 
 export function LocalAgentModelSelector({
   trigger,
+  agentName,
   models,
   presetId,
   sourceRestrictions,
@@ -345,7 +347,7 @@ export function LocalAgentModelSelector({
                 setOpen(false)
                 onOpenSettings()
               }}>
-              {t('local_agents.title')}
+              {agentName ?? t('local_agents.title')}
             </Selector.Action>
           </Selector.Footer>
         ) : null}

@@ -25,12 +25,22 @@ import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { type CliConfigFileDraft, validateCliConfigDraftForWrite } from '@shared/cliConfig'
 import { CLI_CONFIG_FILE_SPECS, getCliConfigTargets, isFileConfiguredCli } from '@shared/cliConfig'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { CLI_OWN_LOGIN_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 
 import { CliConfigEditor } from './configEditPanel/CliConfigEditor'
 import { renderToolFields } from './configEditPanel/toolFieldRenderer'
 
-export function LocalAgentCliConfig({ tool }: { tool: string }) {
+export function LocalAgentCliConfig({
+  tool,
+  agent
+}: {
+  tool: string
+  agent?: Pick<AgentEntity, 'id' | 'localRuntime'>
+}) {
+  const owner = agent?.localRuntime
+    ? { localAgent: { agentId: agent.id, providerId: agent.localRuntime.providerId } }
+    : {}
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -82,6 +92,7 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
     setLoading(true)
     try {
       const { files: loaded } = await ipcApi.request('code_cli.read_config', {
+        ...owner,
         targets: [...getCliConfigTargets(tool)]
       })
       const drafts = loaded.map((file) => ({
@@ -117,6 +128,7 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
       )
       validateCliConfigDraftForWrite(changed)
       const response = await ipcApi.request('code_cli.write_config', {
+        ...owner,
         cliTool: tool,
         files: changed.map(({ target, content }) => ({ target, content })),
         expectedFiles

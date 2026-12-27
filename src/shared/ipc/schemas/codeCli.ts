@@ -47,6 +47,8 @@ const codeCliRunInputSchema = z.discriminatedUnion('mode', [
 export type CodeCliRunInput = z.infer<typeof codeCliRunInputSchema>
 
 // ── Request schemas ──
+const localAgentConfigOwner = z.object({ agentId: z.string().min(1), providerId: z.string().min(1) }).optional()
+
 export const codeCliRequestSchemas = {
   'code_cli.run': defineRoute({
     input: codeCliRunInputSchema,
@@ -56,6 +58,7 @@ export const codeCliRequestSchemas = {
     // Targets, not paths — the same enum allow-list as write_config. Duplicate
     // targets are deduplicated here (first occurrence wins): one entry per file.
     input: z.object({
+      localAgent: localAgentConfigOwner,
       targets: z.array(z.enum(CLI_CONFIG_TARGET_IDS)).transform((targets) => [...new Set(targets)])
     }),
     // content === null ⇔ the file does not exist (ENOENT); other read errors reject.
@@ -74,9 +77,16 @@ export const codeCliRequestSchemas = {
     // each target to its spec path itself — a compromised renderer cannot point
     // this route at an arbitrary file.
     input: z.object({
+      localAgent: localAgentConfigOwner,
       cliTool: z.enum(FILE_CONFIGURED_CLI_TOOL_IDS),
       expectedFiles: z
-        .array(z.object({ target: z.enum(CLI_CONFIG_TARGET_IDS), content: z.string().nullable() }))
+        .array(
+          z.object({
+            target: z.enum(CLI_CONFIG_TARGET_IDS),
+            path: z.string().optional(),
+            content: z.string().nullable()
+          })
+        )
         .optional(),
       files: z
         .array(

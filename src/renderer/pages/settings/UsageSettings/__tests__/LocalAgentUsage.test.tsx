@@ -6,17 +6,48 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentUsageEntry, LocalAgentUsageSummaryResponse } from '@shared/ai/localAgentUsage'
 
 import { LocalAgentUsage } from '../LocalAgentUsage'
 
 vi.unmock('@data/hooks/useDataApi')
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() }, useIpcOn: vi.fn() }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 describe('native observation scopes', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('labels each enabled Codex quota with its own account and skips disabled instances', async () => {
+    const items = ['Work', 'Personal', 'Disabled'].map((name) => ({
+      type: 'local',
+      id: name,
+      name,
+      localRuntime: { presetId: 'codex', providerId: name, enabled: name !== 'Disabled', args: [], env: {} }
+    }))
+    mockDataApiService.get.mockImplementation(async (path) =>
+      path === '/agents' ? { items } : { agents: [], totals: { totalTokens: 0 } }
+    )
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      const { agentId } = input as { agentId: string }
+      if (route === 'ai.local_agents.read_account')
+        return { status: 'signed-in', account: { email: agentId + '@example.org' } }
+      return { status: 'available', readAt: 1, windows: [{ id: 'day', label: agentId + ' quota', usedRatio: 0.4 }] }
+    })
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <LocalAgentUsage range={{ from: 0, to: 10 }} />
+      </SWRConfig>
+    )
+    for (const name of ['Work', 'Personal']) {
+      const header = await screen.findByRole('button', { name: `${name} · ${name}@example.org` })
+      const section = header.closest('section')!
+      expect(within(section).getByText(name + ' quota')).toBeVisible()
+    }
+    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.subscription_usage', { agentId: 'Disabled' })
   })
 
   it.each(['zh-cn', 'en-us'])(

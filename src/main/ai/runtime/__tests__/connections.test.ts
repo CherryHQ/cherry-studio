@@ -193,7 +193,7 @@ describe('local protocol processes', () => {
       ...(await resolve({ ...config, executableOverride }, ...args)),
       executableOverride: false
     }))
-    function open(id: string, env = 'same', browserControl?: 'disabled') {
+    function open(id: string, env = 'same', browserControl?: 'disabled', agentId = 'agent') {
       const base = fixtureConfig(protocol, 'shared')
       const { config, target } = localLaunch({
         ...base,
@@ -205,8 +205,8 @@ describe('local protocol processes', () => {
       })
       const connection =
         protocol === 'acp'
-          ? new AcpConnection(id, 'agent', config, target, false)
-          : new CodexSessionHost(id, 'agent', config, target, false)
+          ? new AcpConnection(id, agentId, config, target, false)
+          : new CodexSessionHost(id, agentId, config, target, false)
       connections.push(connection)
       const events: AgentRuntimeEvent[] = []
       void (async () => {
@@ -240,6 +240,14 @@ describe('local protocol processes', () => {
     await Promise.all([b.connection.close(), c.connection.close()])
     await open('fresh').connection.start(cwd)
     expect(await starts()).toBe(3)
+  })
+
+  it.each(['acp', 'codex'] as const)('isolates identical %s launches across Agent instances', async (protocol) => {
+    const { open, starts } = await sharedFixture(protocol, protocol === 'acp' ? 'antigravity-acp' : 'codex')
+    const work = open('first', 'same', undefined, 'work')
+    const personal = open('second', 'same', undefined, 'personal')
+    await Promise.all([work.connection.start(cwd), personal.connection.start(cwd)])
+    expect(await starts()).toBe(2)
   })
 
   const uniqueMcpPresets = ['antigravity-acp', 'mistral-vibe']

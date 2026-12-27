@@ -5,6 +5,7 @@ import { promisify } from 'util'
 
 import { application } from '@application'
 import { antigravityTerminalArgs } from '@cherrystudio/agent-runtime-antigravity-acp/terminal'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { loggerService } from '@logger'
 import { getClaudeSdkFallback } from '@main/ai/runtime/cli/installedCli'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -14,9 +15,11 @@ import { prepareAntigravityLaunch } from '@main/services/localRuntime'
 import { installCliSkill, reconcileCliSkill, reconcileCliSkills } from '@main/services/plugins/codeMateSkills'
 import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { findAllCommandsInEnv } from '@main/utils/commandResolver'
+import { mergeEnvironment } from '@main/utils/env'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import { getRawShellEnv, getShellEnv } from '@main/utils/shellEnv'
-import type { CliConfigTarget } from '@shared/cliConfig'
+import { getLocalAgentCliToolId } from '@shared/ai/localAgent'
+import { getCliConfigTargets, type CliConfigTarget } from '@shared/cliConfig'
 import {
   CODE_CLI_TOOL_PRESET_BY_EXECUTABLE,
   CODE_CLI_TOOL_PRESET_MAP,
@@ -426,24 +429,64 @@ export class CodeCliService extends BaseService {
     return []
   }
 
+  private configOverrides(owner: InputFor<'code_cli.read_config'>['localAgent'], targets: readonly CliConfigTarget[]) {
+    if (!owner) return
+    const binding = agentProviderService.getProjection(owner.agentId)
+    if (!binding || binding.providerId !== owner.providerId) throw new Error(t('code_cli.config_changed'))
+    const allowed = getCliConfigTargets(getLocalAgentCliToolId(binding.presetId) ?? binding.presetId ?? '')
+    if (targets.some((target) => !allowed.includes(target))) throw new Error(t('code_cli.config_changed'))
+    // File-valued overrides could turn the target allow-list into arbitrary reads and writes.
+    const env = mergeEnvironment(binding.env)
+    if (
+      (targets.includes('opencode-config') && env.OPENCODE_CONFIG) ||
+      (targets.includes('kilo-config') && env.KILO_CONFIG) ||
+      (targets.includes('copilot-providers') && env.COPILOT_PROVIDERS_CONFIG) ||
+      (targets.includes('openclaw-config') && env.OPENCLAW_CONFIG_PATH)
+    )
+      throw new Error(t('code_cli.config_changed'))
+    return env
+  }
+
+  public readAgentConfigFiles({ targets, localAgent }: InputFor<'code_cli.read_config'>) {
+    return this.readConfigFiles(targets, this.configOverrides(localAgent, targets))
+  }
+
   private configWriteQueue: Promise<void> = Promise.resolve()
 
   /** Reject stale CLI drafts inside the write queue. */
-  public async writeConfigFiles({ cliTool, files, expectedFiles }: InputFor<'code_cli.write_config'>): Promise<void> {
+  public async writeConfigFiles({
+    cliTool,
+    files,
+    expectedFiles,
+    localAgent
+  }: InputFor<'code_cli.write_config'>): Promise<void> {
     const operation = this.configWriteQueue
       .catch(() => {})
       .then(async () => {
         const apply = async () => {
+          const overrides = this.configOverrides(
+            localAgent,
+            [...files, ...(expectedFiles ?? [])].map((file) => file.target)
+          )
           if (expectedFiles?.length) {
-            const current = await readCliConfigFiles(expectedFiles.map((file) => file.target))
+            const current = await readCliConfigFiles(
+              expectedFiles.map((file) => file.target),
+              overrides
+            )
             if (
               expectedFiles.some(
-                (file) => current.find((entry) => entry.target === file.target)?.content !== file.content
+                (file) =>
+                  !current.some(
+                    (entry) =>
+                      entry.target === file.target &&
+                      entry.content === file.content &&
+                      (file.path === undefined || entry.path === file.path)
+                  )
               )
             )
               throw new Error(t('code_cli.config_changed'))
           }
-          await writeCliConfigFiles(cliTool, files)
+          await writeCliConfigFiles(cliTool, files, undefined, overrides)
         }
         if (cliTool === CodeCli.HERMES) return application.get('HermesDashboardService').writeConfigFiles(apply)
         if (cliTool === CodeCli.OPENCLAW) return application.get('OpenClawService').writeConfigFiles(apply)

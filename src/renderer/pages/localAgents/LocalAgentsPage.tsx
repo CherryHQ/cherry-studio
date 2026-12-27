@@ -33,16 +33,24 @@ export default function LocalAgentsPage({ routePath }: { routePath?: '/app/local
             }
           ]
         }}
-        renderCliConfig={(tool) => <LocalAgentCliConfig key={tool} tool={tool} />}
+        renderCliConfig={(tool, agent) => (
+          <LocalAgentCliConfig key={agent?.localRuntime?.providerId ?? tool} tool={tool} agent={agent} />
+        )}
         renderDetails={(props) =>
-          props.preset?.id === 'deepseek-harness' || props.preset?.id === 'openclaw' ? (
+          !props.secondary &&
+          !props.agent?.localRuntime?.executableOverride &&
+          !props.agent?.localRuntime?.env.DSH_HOME &&
+          !props.agent?.localRuntime?.env.OPENCLAW_STATE_DIR &&
+          !props.agent?.localRuntime?.env.OPENCLAW_CONFIG_PATH &&
+          !props.agent?.localRuntime?.env.OPENCLAW_GATEWAY_URL &&
+          (props.preset?.id === 'deepseek-harness' || props.preset?.id === 'openclaw') ? (
             <ManagedLocalAgentDetails
-              key={props.preset.id}
+              key={props.agent?.id ?? props.preset.id}
               {...props}
               tool={props.preset.id === 'openclaw' ? CodeCli.OPENCLAW : CodeCli.DEEPSEEK_HARNESS}
             />
           ) : (
-            <LocalAgentDetails key={props.preset?.id ?? props.agent?.id ?? 'custom-new'} {...props} />
+            <LocalAgentDetails key={props.agent?.id ?? props.preset?.id ?? 'custom-new'} {...props} />
           )
         }
       />

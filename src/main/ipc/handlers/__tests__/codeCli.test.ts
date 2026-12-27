@@ -9,7 +9,7 @@ import { codeCliHandlers } from '../codeCli'
 const codeCliService = Object.assign(application.get('CodeCliService'), {
   run: vi.fn(),
   writeConfigFiles: vi.fn(),
-  readConfigFiles: vi.fn(),
+  readAgentConfigFiles: vi.fn(),
   getAvailableTerminalsForPlatform: vi.fn()
 })
 
@@ -22,7 +22,7 @@ const ctx = { senderId: 'w1' }
 describe('codeCliHandlers', () => {
   describe('code_cli.read_config', () => {
     it('propagates non-ENOENT read errors to the router error model instead of swallowing them', async () => {
-      codeCliService.readConfigFiles.mockRejectedValue(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
+      codeCliService.readAgentConfigFiles.mockRejectedValue(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
 
       await expect(codeCliHandlers['code_cli.read_config']({ targets: ['codex-auth'] }, ctx)).rejects.toThrow('EACCES')
     })

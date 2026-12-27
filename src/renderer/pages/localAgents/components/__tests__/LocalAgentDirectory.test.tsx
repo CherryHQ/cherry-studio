@@ -42,7 +42,7 @@ function publishAgent(agent: AgentEntity) {
   MockUseDataApiUtils.mockQueryData('/agents', { items: [agent], total: 1, page: 1 })
 }
 
-const navigation = vi.hoisted(() => ({ search: { id: 'claude' }, navigate: vi.fn() }))
+const navigation = vi.hoisted(() => ({ search: { id: 'claude' } as { id?: string; tool?: string }, navigate: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
   useSearch: () => navigation.search,
   useNavigate: () => navigation.navigate
@@ -81,6 +81,147 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('local agent settings navigation', () => {
+  it('adds an unconfigured sibling, renames it and archives only that instance', async () => {
+    const user = userEvent.setup()
+    const personal = localAgent('Personal', { presetId: 'claude', env: { CLAUDE_CONFIG_DIR: '/personal' } }, 'first')
+    const work = localAgent('Claude Code 2', { presetId: 'claude', enabled: false }, 'second')
+    publishAgent(personal)
+    const request = vi.mocked(ipcApi.request)
+    const respond = request.getMockImplementation()!
+    const publishBoth = () =>
+      MockUseDataApiUtils.mockQueryData('/agents', { items: [personal, { ...work }], total: 2, page: 1 })
+    request.mockImplementation(async (...args) => {
+      if (args[0] === 'ai.agent.create') {
+        publishBoth()
+        return work
+      }
+      if (args[0] === 'ai.local_agents.update_settings') {
+        work.name = 'Work'
+        publishBoth()
+        return work
+      }
+      if (args[0] === 'ai.agent.delete') {
+        publishAgent(personal)
+        return { deleted: true, deletedSessionIds: [] }
+      }
+      return respond(...args)
+    })
+    render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { name: 'Personal' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Personal · 更多' }))
+    await user.click(await screen.findByRole('menuitem', { name: '添加实例' }))
+    expect(await screen.findByRole('heading', { name: 'Claude Code 2' })).toBeVisible()
+    expect(request).toHaveBeenCalledWith('ai.agent.create', {
+      name: 'Claude Code 2',
+      type: 'local',
+      model: null,
+      newLocalInstance: true,
+      localRuntime: { presetId: 'claude', enabled: false, args: [], env: {} }
+    })
+    expect(screen.getByRole('switch')).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: '高级设置' }))
+    const name = screen.getByDisplayValue('Claude Code 2')
+    await user.clear(name)
+    await user.type(name, 'Work')
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByRole('heading', { name: 'Work' })).toBeVisible()
+    expect(request).toHaveBeenCalledWith('ai.local_agents.update_settings', {
+      agentId: work.id,
+      name: 'Work',
+      settings: {}
+    })
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+    await user.click(screen.getByRole('button', { name: 'Work · 更多' }))
+    await user.click(await screen.findByRole('menuitem', { name: '删除' }))
+    expect(await screen.findByRole('heading', { name: 'Personal' })).toBeVisible()
+    expect(request).toHaveBeenCalledWith('ai.agent.delete', { agentId: work.id, deleteSessions: true })
+    expect(screen.queryByRole('button', { name: 'Work · 更多' })).toBeNull()
+  })
+
+  it('resolves preset links independently of list order and discards a dirty draft before switching siblings', async () => {
+    const user = userEvent.setup()
+    const first = localAgent('Personal', { presetId: 'codex', executableOverride: '/personal/codex' }, 'first')
+    const second = localAgent(
+      'Work',
+      { presetId: 'codex', executableOverride: '/work/codex', env: { CODEX_HOME: '/work' } },
+      'second'
+    )
+    second.createdAt = '2026-12-01'
+    navigation.search = { id: 'codex' }
+    mockPreferenceState.set('feature.code_cli.agent_order', ['second', 'codex'])
+    MockUseDataApiUtils.mockQueryData('/agents', { items: [second, first], total: 2, page: 1 })
+    const actualCache = await vi.importActual<{ usePersistCache: typeof usePersistCache }>('@data/hooks/useCache')
+    await vi.mocked(usePersistCache).withImplementation(actualCache.usePersistCache, async () => {
+      const { rerender } = render(<LocalAgentDirectory />)
+      const orderedRows = screen.getAllByRole('button', { name: /^(Work|Personal) · 更多$/ })
+      expect(orderedRows.map((row) => row.getAttribute('aria-label'))).toEqual(['Work · 更多', 'Personal · 更多'])
+      expect(screen.getByRole('heading', { name: 'Personal' })).toBeVisible()
+      await user.click(screen.getByRole('button', { name: '高级设置' }))
+      await user.type(screen.getByDisplayValue('/personal/codex'), '-draft')
+      navigation.search = { id: second.id }
+      rerender(<LocalAgentDirectory />)
+      await user.click(await screen.findByRole('button', { name: '放弃修改' }))
+      expect(await screen.findByRole('heading', { name: 'Work' })).toBeVisible()
+      await waitFor(() =>
+        expect(ipcApi.request).toHaveBeenCalledWith(
+          'ai.local_agents.models',
+          expect.objectContaining({
+            agentId: 'second',
+            executableOverride: '/work/codex',
+            env: { CODEX_HOME: '/work' }
+          })
+        )
+      )
+      await user.click(screen.getByRole('button', { name: '高级设置' }))
+      expect(screen.getByDisplayValue('/work/codex')).toBeVisible()
+      expect(screen.queryByDisplayValue('/personal/codex-draft')).toBeNull()
+    })
+  })
+
+  it('clears wrapper feedback on a legacy tool link and disables only the selected sibling', async () => {
+    const personal = localAgent('Personal', { presetId: 'codex', executableOverride: '/personal/codex' }, 'personal')
+    const work = localAgent('Work', { presetId: 'codex', executableOverride: '/work/codex', enabled: false }, 'work')
+    work.createdAt = '2026-12-01'
+    navigation.search = { id: work.id }
+    const publish = () => MockUseDataApiUtils.mockQueryData('/agents', { items: [personal, work], total: 2, page: 1 })
+    publish()
+    const request = vi.mocked(ipcApi.request)
+    const respond = request.getMockImplementation()!
+    request.mockImplementation(async (...args) => {
+      if (args[0] === 'ai.local_agents.check') return { ok: true, status: 'ready', version: '2.3.4' }
+      if (args[0] === 'ai.local_agents.update_settings') {
+        personal.localRuntime = { ...personal.localRuntime!, enabled: false }
+        publish()
+        return personal
+      }
+      return respond(...args)
+    })
+    const { rerender } = render(<LocalAgentDirectory />)
+    fireEvent.click(screen.getByRole('button', { name: '检查连接' }))
+    expect(await screen.findByText('v2.3.4')).toBeVisible()
+    expect(request).toHaveBeenCalledWith(
+      'ai.local_agents.check',
+      expect.objectContaining({
+        agentId: work.id,
+        executableOverride: '/work/codex',
+        includeVersion: true
+      })
+    )
+    navigation.search = { tool: 'openai-codex' }
+    rerender(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { name: 'Personal' })).toBeVisible()
+    expect(screen.queryByText('v2.3.4')).toBeNull()
+    fireEvent.click(screen.getByRole('switch'))
+    await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked())
+    expect(request).toHaveBeenCalledWith('ai.local_agents.update_settings', {
+      agentId: personal.id,
+      name: personal.name,
+      settings: { enabled: false }
+    })
+    expect(request).not.toHaveBeenCalledWith('ai.agent.delete', expect.anything())
+    expect(screen.getByRole('button', { name: 'Work · 更多' })).toBeVisible()
+  })
+
   it('keeps the Codex model list in place when switching models and skips saving the current choice', async ({
     onTestFinished
   }) => {

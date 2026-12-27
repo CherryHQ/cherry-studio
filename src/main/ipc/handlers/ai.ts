@@ -45,7 +45,7 @@ const logger = loggerService.withContext('ipc/ai')
 function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   draft: T,
   agentId?: string
-): T & { account?: LocalAgentAccount } {
+): T & { account?: LocalAgentAccount; providerId?: string } {
   if (!agentId) return draft
   const saved = agentProviderService.getBinding(agentId)
   if (
@@ -59,7 +59,12 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   )
     return draft
 
-  return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+  return {
+    ...draft,
+    env: resolveLocalAgentCredentials(saved).env,
+    account: saved.account,
+    providerId: saved.providerId
+  }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
@@ -340,9 +345,17 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
   'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.check': async ({ agentId, ...config }) => {
+  'ai.local_agents.check': async ({ agentId, includeVersion, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    return checkLocalAgent(resolveLocalAgentRequest(config, agentId))
+    const runtime = resolveLocalAgentRequest(config, agentId)
+    const result = await checkLocalAgent(runtime)
+    if (!includeVersion || !runtime.executableOverride || !result.ok || result.protocolInfo?.agent?.version)
+      return result
+    const version = await application
+      .get('LocalAgentInstallService')
+      .getOverrideVersion(runtime.executableOverride, runtime.env)
+      .catch(() => undefined)
+    return { ...result, version }
   },
   'ai.local_agents.models': async ({ agentId, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)

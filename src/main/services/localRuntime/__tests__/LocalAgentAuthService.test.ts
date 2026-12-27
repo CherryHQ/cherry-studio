@@ -404,6 +404,24 @@ describe('subscription usage caching and backoff', () => {
       localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {} }
     })
 
+  it('keeps a sibling account and its cached quota available after a runtime auth failure', async () => {
+    const work = createCursorAgent('work')
+    const personal = createCursorAgent('personal')
+    const usage = { status: 'available', readAt: 123, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { email: 'personal@example.org' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(usage).mockResolvedValueOnce({ status: 'signed-out' })
+    expect(await quotaService.readSubscriptionUsage(personal.id)).toEqual(usage)
+    expect(await quotaService.readSubscriptionUsage(work.id)).toEqual({ status: 'signed-out' })
+    quotaService.recordAuthenticationFailure(work.localRuntime!)
+    expect(await quotaService.readAccount(work.localRuntime!)).toEqual({ status: 'signed-out' })
+    expect(await quotaService.readAccount(personal.localRuntime!)).toMatchObject({
+      status: 'signed-in',
+      account: { email: 'personal@example.org' }
+    })
+    expect(await quotaService.readSubscriptionUsage(personal.id)).toEqual(usage)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+  })
+
   it('shares cached available quota across sessions within the 5-minute cooldown and re-probes after expiry or force', async () => {
     const agent = createCursorAgent()
     const sessionOne = agentSessionService.create({
