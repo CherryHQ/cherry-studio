@@ -849,6 +849,21 @@ export class CacheService extends BaseService {
       // Update Main's sharedCache when receiving shared type sync
       if (message.type === 'shared') {
         if (this.sharedWriteValidator && !this.sharedWriteValidator(message.key, message.value)) {
+          // Reconcile the sending renderer's optimistic local copy back to Main's authoritative state.
+          let authoritativeEntry = this.sharedCache.get(message.key)
+          if (authoritativeEntry?.expireAt !== undefined && Date.now() > authoritativeEntry.expireAt) {
+            this.sharedCache.delete(message.key)
+            this.broadcastSync({ type: 'shared', key: message.key, value: undefined }, senderWindowId)
+            authoritativeEntry = undefined
+          }
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IpcChannel.Cache_Sync, {
+              type: 'shared',
+              key: message.key,
+              value: authoritativeEntry?.value,
+              ...(authoritativeEntry?.expireAt !== undefined ? { expireAt: authoritativeEntry.expireAt } : {})
+            })
+          }
           return
         }
         // Capture pre-change value (TTL-aware) so subscribers see a consistent oldValue.

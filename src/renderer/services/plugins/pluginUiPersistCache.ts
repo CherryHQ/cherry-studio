@@ -578,18 +578,20 @@ function installSyncListener(): void {
       for (const state of states.values()) {
         if (state.storageKey !== message.key) continue
         const diskMeta = readPluginMeta(storage, state.metaKey)
-        if (message.logicEpoch !== undefined && diskMeta.e > message.logicEpoch) {
-          // A newer epoch is already active; only GC entries strictly older than diskMeta.e.
-          gcOlderEpochEntries(storage, state.storageKey, diskMeta.e)
-          if (state.meta.e < diskMeta.e) {
-            hydrateStateForCurrentEpoch(storage, state, diskMeta)
+        // Preserve the last known logical epoch when storage is unavailable so delayed broadcasts cannot downgrade state.
+        const effectiveMeta = storage && diskMeta.e >= state.meta.e ? diskMeta : state.meta
+        if (message.logicEpoch !== undefined && effectiveMeta.e > message.logicEpoch) {
+          // A newer epoch is already active; only GC entries strictly older than effectiveMeta.e.
+          gcOlderEpochEntries(storage, state.storageKey, effectiveMeta.e)
+          if (state.meta.e < effectiveMeta.e) {
+            hydrateStateForCurrentEpoch(storage, state, effectiveMeta)
             notifyState(state)
           }
           continue
         }
-        const targetEpoch = Math.max(diskMeta.e, message.logicEpoch ?? diskMeta.e)
+        const targetEpoch = Math.max(effectiveMeta.e, message.logicEpoch ?? effectiveMeta.e)
         gcOlderEpochEntries(storage, state.storageKey, targetEpoch)
-        hydrateStateForCurrentEpoch(storage, state, { ...diskMeta, e: targetEpoch, r: 1 })
+        hydrateStateForCurrentEpoch(storage, state, { ...effectiveMeta, e: targetEpoch, r: 1 })
         notifyState(state)
       }
       return
@@ -805,7 +807,10 @@ export function clearPluginUiPersistCache(pluginId: string, options?: ClearPlugi
   const { storage, blocked } = getStorageWithStatus()
   const storageKey = pluginUiPersistCacheStorageKey(pluginId)
   const metaKey = pluginUiPersistCacheMetaStorageKey(pluginId)
-  const currentMeta = readPluginMeta(storage, metaKey)
+  const existingState = states.get(pluginId)
+  const diskMeta = readPluginMeta(storage, metaKey)
+  // Keep the last committed in-memory epoch when storage is blocked so failed clears never downgrade state.meta.e.
+  const currentMeta = existingState && (blocked || existingState.meta.e > diskMeta.e) ? existingState.meta : diskMeta
   const token = options?.clearToken
 
   // Idempotent clear: if another window already applied this (bootId, cacheEpoch) clear, never bump again or delete new-epoch writes.
@@ -816,10 +821,9 @@ export function clearPluginUiPersistCache(pluginId: string, options?: ClearPlugi
     (currentMeta.c ?? -1) >= token.cacheEpoch
   ) {
     gcOlderEpochEntries(storage, storageKey, currentMeta.e)
-    const state = states.get(pluginId)
-    if (state) {
-      hydrateStateForCurrentEpoch(storage, state, currentMeta)
-      notifyState(state)
+    if (existingState && storage) {
+      hydrateStateForCurrentEpoch(storage, existingState, currentMeta)
+      notifyState(existingState)
     }
     return
   }

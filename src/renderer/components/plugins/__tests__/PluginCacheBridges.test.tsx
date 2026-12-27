@@ -826,8 +826,8 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     }
   })
 
-  it('removes legacy unsuffixed single-bucket storage before meta write under quota and rejects blocked storage without faking epoch advance', () => {
-    installHostApiMocks()
+  it('removes legacy unsuffixed single-bucket storage before meta write under quota and preserves last known epoch under blocked storage', () => {
+    const { emitSync } = installHostApiMocks()
     const pluginId = 'fixture.persist-single-bucket-and-blocked'
     const singleBucketKey = pluginUiPersistCacheStorageKey(pluginId)
     window.localStorage.setItem(singleBucketKey, JSON.stringify({ draft: 'stale-single-bucket' }))
@@ -850,10 +850,17 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     resetPluginUiPersistCacheForTests()
     expect(readPluginUiPersistCacheValue(pluginId, 'draft')).toBeUndefined()
 
-    // Simulate blocked storage (SecurityError on accessing window.localStorage).
+    // Simulate blocked storage (SecurityError on accessing window.localStorage) AFTER a prior successful clear
+    // already established logical epoch 1.
     const blockedPlugin = 'fixture.persist-security-error'
-    setPluginUiPersistCacheValue(blockedPlugin, 'k', 'before-block')
-    expect(readPluginUiPersistCacheEpoch(blockedPlugin)).toBe(0)
+    setPluginUiPersistCacheValue(blockedPlugin, 'k', 'epoch-0-val')
+    clearPluginUiPersistCache(blockedPlugin, {
+      broadcast: false,
+      clearToken: { bootId: 'boot-sec', cacheEpoch: 1 }
+    })
+    expect(readPluginUiPersistCacheEpoch(blockedPlugin)).toBe(1)
+    setPluginUiPersistCacheValue(blockedPlugin, 'k', 'epoch-1-val')
+    expect(readPluginUiPersistCacheValue(blockedPlugin, 'k')).toBe('epoch-1-val')
 
     const originalDesc = Object.getOwnPropertyDescriptor(window, 'localStorage')
     Object.defineProperty(window, 'localStorage', {
@@ -865,11 +872,21 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     try {
       clearPluginUiPersistCache(blockedPlugin, {
         broadcast: false,
-        clearToken: { bootId: 'boot-sec', cacheEpoch: 1 }
+        clearToken: { bootId: 'boot-sec', cacheEpoch: 2 }
       })
-      // In-memory entries are cleared best-effort, but epoch MUST NOT falsely advance when storage is blocked.
+      // In-memory entries are cleared best-effort, and logical epoch MUST stay at 1 (neither faked to 2 nor downgraded to 0).
       expect(readPluginUiPersistCacheValue(blockedPlugin, 'k')).toBeUndefined()
-      expect(readPluginUiPersistCacheEpoch(blockedPlugin)).toBe(0)
+      expect(readPluginUiPersistCacheEpoch(blockedPlugin)).toBe(1)
+
+      // A delayed cross-window epoch-0 sync message arriving while storage remains blocked MUST be dropped.
+      emitSync({
+        type: 'plugin-persist',
+        key: pluginUiPersistCacheStorageKey(blockedPlugin),
+        entryKey: 'k',
+        value: 'delayed-epoch-0-ghost',
+        logicEpoch: 0
+      })
+      expect(readPluginUiPersistCacheValue(blockedPlugin, 'k')).toBeUndefined()
     } finally {
       if (originalDesc) {
         Object.defineProperty(window, 'localStorage', originalDesc)
