@@ -6388,6 +6388,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Kling AI のグローバル版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Kling AI の中国本土版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCPサービスの自動インストール（ベータ版）",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "MCPEmails に接続して、Outlook、Gmail、iCloud、Yahoo、QQ メール、163、その他の IMAP メールボックスで、自分のメールの検索、閲覧、整理、下書き作成、送信ができます。MCPEmails アカウントの認可が必要です。",
   "settings.mcp.builtinServersDescriptions.memory": "ローカルのナレッジグラフに基づく永続的なメモリの基本的な実装です。これにより、モデルは異なる会話間でユーザーの関連情報を記憶できるようになります。MEMORY_FILE_PATH 環境変数の設定が必要です。",
   "settings.mcp.builtinServersDescriptions.no": "説明なし",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Nowledge Mem アプリをローカルで実行する必要があります。AI チャット、ツール、ノート、エージェント、ファイルをコンピューター上のプライベートメモリに保存します。https://mem.nowledge.co/ からダウンロードしてください",

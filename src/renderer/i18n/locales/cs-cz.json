@@ -6393,6 +6393,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Přihlaste se k účtu Kling AI pro globální trh a vytvářejte obrázky a videa. Generování spotřebovává kredity.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Přihlaste se k účtu Kling AI pro pevninskou Čínu a vytvářejte obrázky a videa. Generování spotřebovává kredity.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Automatická instalace služby MCP (beta)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "Připojte se k MCPEmails a vyhledávejte, čtěte, třiďte, připravujte a odesílejte e-maily z vlastních schránek Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163 a dalších schránek IMAP. Vyžaduje autorizaci účtu MCPEmails.",
   "settings.mcp.builtinServersDescriptions.memory": "Základní implementace trvalé paměti založená na lokálním znalostním grafu. Umožňuje modelu pamatovat si informace o uživateli napříč různými konverzacemi. Vyžaduje nastavení proměnné prostředí MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Bez popisu",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Vyžaduje spuštěnou lokální aplikaci Nowledge Mem. Uchovává konverzace s AI, nástroje, poznámky, agenty a soubory v soukromé paměti na vašem počítači. Stáhněte z https://mem.nowledge.co/",

@@ -6388,6 +6388,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "เข้าสู่ระบบด้วยบัญชี Kling AI เวอร์ชันสากลเพื่อสร้างรูปภาพและวิดีโอ การสร้างเนื้อหาจะใช้เครดิต",
   "settings.mcp.builtinServersDescriptions.kling_cn": "เข้าสู่ระบบด้วยบัญชี Kling AI สำหรับจีนแผ่นดินใหญ่เพื่อสร้างรูปภาพและวิดีโอ การสร้างเนื้อหาจะใช้เครดิต",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "ติดตั้ง MCP service อัตโนมัติ (เบต้า)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "เชื่อมต่อกับ MCPEmails เพื่อค้นหา อ่าน จัดระเบียบ ร่าง และส่งอีเมลจากกล่องจดหมายของคุณเองใน Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163 และกล่องจดหมาย IMAP อื่น ๆ ต้องอนุญาตบัญชี MCPEmails",
   "settings.mcp.builtinServersDescriptions.memory": "หน่วยความจำถาวรตามกราฟความรู้ในเครื่อง ช่วยให้โมเดลจดจำข้อมูลที่เกี่ยวข้องกับผู้ใช้ข้ามการสนทนาต่าง ๆ ต้องกำหนดค่าตัวแปรสภาพแวดล้อม MEMORY_FILE_PATH",
   "settings.mcp.builtinServersDescriptions.no": "ไม่มีคำอธิบาย",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "ต้องให้ Nowledge Mem app รันในเครื่อง เก็บ AI chats, tools, notes, agents และไฟล์ในหน่วยความจำส่วนตัวบนคอมพิวเตอร์ของคุณ ดาวน์โหลดจาก https://mem.nowledge.co/",

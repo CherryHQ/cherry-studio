@@ -6393,6 +6393,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Autentifică-te cu un cont Kling AI global pentru a genera imagini și videoclipuri. Generarea consumă credite.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Autentifică-te cu un cont Kling AI pentru China continentală pentru a genera imagini și videoclipuri. Generarea consumă credite.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Instalează automat serviciul MCP (beta)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "Conectează-te la MCPEmails pentru a căuta, citi, organiza, redacta și trimite e-mailuri din propriile căsuțe Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163 și din alte căsuțe IMAP. Necesită autorizarea contului MCPEmails.",
   "settings.mcp.builtinServersDescriptions.memory": "Implementare de memorie persistentă bazată pe un graf de cunoștințe local. Aceasta permite modelului să rețină informații legate de utilizator între conversații diferite. Necesită configurarea variabilei de mediu MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Fără descriere",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Necesită aplicația Nowledge Mem rulând local. Păstrează chat-urile AI, instrumentele, notițele, agenții și fișierele în memoria privată de pe computerul tău. Descarcă de la https://mem.nowledge.co/",

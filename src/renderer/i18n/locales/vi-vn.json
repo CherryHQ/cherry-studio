@@ -6388,6 +6388,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Đăng nhập bằng tài khoản Kling AI toàn cầu để tạo hình ảnh và video. Việc tạo nội dung sẽ tiêu tốn tín dụng.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Đăng nhập bằng tài khoản Kling AI dành cho Trung Quốc đại lục để tạo hình ảnh và video. Việc tạo nội dung sẽ tiêu tốn tín dụng.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Tự động cài đặt dịch vụ MCP (beta)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "Kết nối với MCPEmails để tìm kiếm, đọc, sắp xếp, soạn nháp và gửi email từ chính các hộp thư của bạn trên Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163 và các hộp thư IMAP khác. Yêu cầu ủy quyền tài khoản MCPEmails.",
   "settings.mcp.builtinServersDescriptions.memory": "Triển khai bộ nhớ liên tục dựa trên đồ thị tri thức cục bộ. Điều này cho phép mô hình ghi nhớ thông tin liên quan đến người dùng trên các cuộc trò chuyện khác nhau. Yêu cầu cấu hình biến môi trường MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Không có mô tả",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Yêu cầu ứng dụng Nowledge Mem chạy cục bộ. Lưu giữ cuộc trò chuyện AI, công cụ, ghi chú, Agent và tệp trong bộ nhớ riêng tư trên máy tính. Tải xuống tại https://mem.nowledge.co/",

@@ -6388,6 +6388,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Συνδεθείτε με τον λογαριασμό σας στο Kling AI (διεθνής έκδοση) για να δημιουργήσετε εικόνες και βίντεο. Η δημιουργία καταναλώνει μονάδες.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Συνδεθείτε με τον λογαριασμό σας στο Kling AI (έκδοση για την ηπειρωτική Κίνα) για να δημιουργήσετε εικόνες και βίντεο. Η δημιουργία καταναλώνει μονάδες.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Αυτόματη εγκατάσταση υπηρεσίας MCP (προβολή)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "Συνδέσου με το MCPEmails για να αναζητάς, να διαβάζεις, να οργανώνεις, να συντάσσεις και να στέλνεις email από τους δικούς σου λογαριασμούς Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163 και άλλα γραμματοκιβώτια IMAP. Απαιτείται έγκριση λογαριασμού MCPEmails.",
   "settings.mcp.builtinServersDescriptions.memory": "Βασική υλοποίηση μόνιμης μνήμης με βάση τοπικό γράφημα γνώσης. Αυτό επιτρέπει στο μοντέλο να θυμάται πληροφορίες σχετικές με τον χρήστη ανάμεσα σε διαφορετικές συνομιλίες. Απαιτείται η ρύθμιση της μεταβλητής περιβάλλοντος MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Χωρίς περιγραφή",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Απαιτεί την εφαρμογή Nowledge Mem να εκτελείται τοπικά. Διατηρεί συνομιλίες με AI, εργαλεία, σημειώσεις, πράκτορες και αρχεία σε ιδιωτική μνήμη στον υπολογιστή σας. Κάντε λήψη από https://mem.nowledge.co/",
