@@ -259,20 +259,20 @@ export async function parsePluginMetadata(
  *
  * @param dirPath - Directory to search in
  * @param basePath - Base path for calculating relative source paths
- * @param maxDepth - Maximum depth to search (default: 10 to prevent infinite loops)
+ * @param options - Limit the search depth (default 10) and optionally look for nested repository members
  * @param currentDepth - Current search depth (used internally)
  * @returns Array of objects with absolute folder path and relative source path
  */
 export async function findAllSkillDirectories(
   dirPath: string,
   basePath: string,
-  maxDepth = 10,
+  options: { maxDepth?: number; includeNested?: boolean } = {},
   currentDepth = 0
 ): Promise<Array<{ folderPath: string; sourcePath: string }>> {
   const results: Array<{ folderPath: string; sourcePath: string }> = []
 
   // Prevent excessive recursion
-  if (currentDepth > maxDepth) {
+  if (currentDepth > (options.maxDepth ?? 10)) {
     return results
   }
 
@@ -285,10 +285,10 @@ export async function findAllSkillDirectories(
       folderPath: dirPath,
       sourcePath: relativePath
     })
-    return results
+    // Repository members can have their own descriptors inside another skill's directory.
+    if (!options.includeNested) return results
   }
 
-  // Only search subdirectories if current directory doesn't have SKILL.md
   try {
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
 
@@ -299,7 +299,7 @@ export async function findAllSkillDirectories(
       // Support both directories and symlinks pointing to directories
       if (await isDirectoryOrSymlinkToDirectory(entry, dirPath)) {
         const subDirPath = path.join(dirPath, entry.name)
-        const subResults = await findAllSkillDirectories(subDirPath, basePath, maxDepth, currentDepth + 1)
+        const subResults = await findAllSkillDirectories(subDirPath, basePath, options, currentDepth + 1)
         results.push(...subResults)
       }
     }

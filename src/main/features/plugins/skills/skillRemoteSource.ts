@@ -696,7 +696,7 @@ export async function readGithubSkillCatalog(url: string) {
         marketplace: { data: marketplaceData, baseUrl: repoUrl, baseRepo }
       }
     }
-    const candidates = await findAllSkillDirectories(root, descriptors)
+    const candidates = await findAllSkillDirectories(root, descriptors, { includeNested: true })
     const items: Array<{
       metadata: Awaited<ReturnType<typeof parseSkillMetadata>>
       sourceUrl: string
@@ -706,10 +706,14 @@ export async function readGithubSkillCatalog(url: string) {
     for (const candidate of candidates) {
       try {
         const skillDir = await validateRepositorySkillDirectory(descriptors, candidate.folderPath)
-        const file = await findSkillMdPath(skillDir)
-        if (!file || (await fs.promises.stat(file)).size > 1024 * 1024) throw new Error('Invalid skill descriptor')
+        // Git URLs are case-sensitive even when a local stat accepts both spellings.
+        const names = await fs.promises.readdir(skillDir)
+        const descriptor = SKILL_DESCRIPTOR_FILE_NAMES.find((name) => names.includes(name))
+        if (!descriptor) throw new Error('Missing skill descriptor')
+        const file = path.join(skillDir, descriptor)
+        if ((await fs.promises.stat(file)).size > 1024 * 1024) throw new Error('Invalid skill descriptor')
         const metadata = await parseSkillMetadata(skillDir, candidate.sourcePath, 'general', { calculateSize: false })
-        const sourcePath = [resolved.ref, candidate.sourcePath.split(path.sep).join('/'), path.basename(file)]
+        const sourcePath = [resolved.ref, candidate.sourcePath.split(path.sep).join('/'), descriptor]
           .filter(Boolean)
           .join('/')
         const sourceUrl = resolved.namespace

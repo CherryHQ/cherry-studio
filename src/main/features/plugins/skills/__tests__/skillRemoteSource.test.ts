@@ -45,7 +45,7 @@ vi.mock('../skillInstallArchive', async (importOriginal) => {
 })
 
 import * as skillInstallArchive from '../skillInstallArchive'
-import { fetchRemoteSkill, resolveGithubSkillSourceUrl } from '../skillRemoteSource'
+import { fetchRemoteSkill, readGithubSkillCatalog, resolveGithubSkillSourceUrl } from '../skillRemoteSource'
 import { SkillRepositoryCheckout } from '../SkillRepositoryCheckout'
 
 function runFetch(installSource: string) {
@@ -463,6 +463,31 @@ describe('skillRemoteSource', () => {
     expect(path.basename(fetched.skillDir)).toBe('demo')
     expect(await fs.promises.readdir(fetched.skillDir)).toEqual(['SKILL.md'])
     expect(await fs.promises.readFile(path.join(fetched.skillDir, 'SKILL.md'), 'utf8')).toContain('checked')
+  })
+
+  it.each(['skills.sh', 'github'])('installs a nested %s member alongside a repository root skill', async (source) => {
+    await setupRealGitFetch((blob, mktree) => {
+      const member = mktree([
+        `100644 blob ${blob('---\nname: reviewer\n---\n')}\tskill.md`,
+        `100644 blob ${blob('Checklist')}\tguide.md`
+      ])
+      return mktree([`100644 blob ${blob('---\nname: suite\n---\n')}\tSKILL.md`, `040000 tree ${member}\treview`])
+    })
+    const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+    vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+    vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+    vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+
+    let target = 'skills.sh:owner/repo/reviewer'
+    if (source === 'github') {
+      const catalog = await readGithubSkillCatalog('https://github.com/owner/repo')
+      const member = catalog.items.find((item) => item.metadata.name === 'reviewer')
+      if (!member) throw new Error('Missing nested skill in GitHub catalog')
+      target = 'github:' + member.sourceUrl
+      vi.mocked(skillInstallArchive.createTempDir).mockResolvedValue(await createTempDir('github-member-'))
+    }
+    const fetched = await runFetch(target)
+    expect((await fs.promises.readdir(fetched.skillDir)).sort()).toEqual(['guide.md', 'skill.md'])
   })
 
   it('fetches the whole skills.sh skill even when the user enables sparse checkout globally', async () => {
