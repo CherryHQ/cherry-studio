@@ -31,9 +31,11 @@ import { contextCompressNonChatModelWarning } from '../scenarios/contextCompress
 import { ctrlWheelZoom } from '../scenarios/ctrlWheelZoom'
 import { feishuChannelSettings } from '../scenarios/feishuChannelSettings'
 import { fontsAndZoom } from '../scenarios/fontsAndZoom'
+import { labsTabStyle } from '../scenarios/labsTabStyle'
 import { longUserMessageExpansion } from '../scenarios/longUserMessageExpansion'
 import { networkProxySettings } from '../scenarios/networkProxySettings'
 import { notificationSettings } from '../scenarios/notificationSettings'
+import { profileAvatarEmojiPicker } from '../scenarios/profileAvatarEmojiPicker'
 import { providerApiHostValidation } from '../scenarios/providerApiHostValidation'
 import { providerLifecycle } from '../scenarios/providerLifecycle'
 import { settingsPersistence } from '../scenarios/settingsPersistence'
@@ -1381,4 +1383,12 @@ test(...caseDefinition('MP-191'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-193'), async ({ app, mainWindow }, testInfo) => {
   await contextCompressNonChatModelWarning(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-208'), async ({ app, mainWindow }, testInfo) => {
+  await labsTabStyle(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-210'), async ({ mainWindow }, testInfo) => {
+  await profileAvatarEmojiPicker(mainWindow, testInfo)
 })
