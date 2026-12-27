@@ -59,7 +59,7 @@ function failure(text: string): CallToolResult {
   return { isError: true, content: [{ type: 'text', text }] }
 }
 
-type Authorize = (tool: RedactionToolName, input: Record<string, unknown>, signal: AbortSignal) => Promise<void>
+type Authorize = (tool: RedactionToolName, input: Record<string, unknown>, signal: AbortSignal) => Promise<() => void>
 
 export function registerRedactionTools(server: McpServer, authorize?: Authorize) {
   // Desktop runtimes gate calls at dispatch. A local ACP lease must obtain the same approval here.
@@ -70,8 +70,9 @@ export function registerRedactionTools(server: McpServer, authorize?: Authorize)
     operation: (settings: RedactionSettings) => CallToolResult | Promise<CallToolResult>
   ) {
     try {
-      if (authorize) await authorize(tool, input, signal)
+      const recheck = authorize && (await authorize(tool, input, signal))
       signal.throwIfAborted()
+      recheck?.()
     } catch {
       return failure('Redaction operation was cancelled or not authorized. Do not retry without user consent.')
     }

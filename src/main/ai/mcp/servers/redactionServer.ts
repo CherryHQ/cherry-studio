@@ -13,7 +13,10 @@ import { buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/ch
 import type { LocalAgentLeaseInput } from '../LocalAgentMcpBridgeService'
 import { registerRedactionTools } from './registerRedactionTools'
 
-export function redactionLeaseTools({ sessionId, agentId }: LocalAgentLeaseInput): ReadonlySet<string> {
+export function redactionLeaseTools({
+  sessionId,
+  agentId
+}: Pick<LocalAgentLeaseInput, 'sessionId' | 'agentId'>): ReadonlySet<string> {
   const agent = agentService.getAgent(agentId)
   if (
     agent?.type !== 'local' ||
@@ -31,7 +34,7 @@ export function redactionLeaseTools({ sessionId, agentId }: LocalAgentLeaseInput
   )
 }
 
-export function createRedactionController(input: LocalAgentLeaseInput, scope: ReadonlySet<string>) {
+export function createRedactionController(input: LocalAgentLeaseInput) {
   const { agentId, sessionId, permissionMode } = input
   const runtime = application.get('AgentSessionRuntimeService')
   let turn = new AbortController()
@@ -48,11 +51,17 @@ export function createRedactionController(input: LocalAgentLeaseInput, scope: Re
   return {
     createServer() {
       const server = new McpServer({ name: 'cherry_redaction', version: '1.0.0' })
+      // The stateless bridge creates a fresh server per request. Share one lookup across a tools/list.
+      let scope: ReadonlySet<string> | undefined
+      const allowed = (name: string) =>
+        !input.signal.aborted && !turn.signal.aborted && (scope ??= redactionLeaseTools(input)).has(name)
       registerRedactionTools(server, async (tool, args, signal) => {
-        const request = AbortSignal.any([turn.signal, signal])
+        const signals = [input.signal, turn.signal, signal]
+        if (input.turnSignal) signals.push(input.turnSignal())
+        const request = AbortSignal.any(signals)
         const check = () => {
           request.throwIfAborted()
-          if (!runtime.getLiveAssistantMessageId(sessionId) || !redactionLeaseTools(input).has(tool))
+          if (!runtime.getLiveAssistantMessageId(sessionId) || !allowed(tool))
             throw new Error('Redaction requires an active local session')
         }
         check()
@@ -66,9 +75,12 @@ export function createRedactionController(input: LocalAgentLeaseInput, scope: Re
           () => agentService.getAgent(agentId)?.disabledTools,
           (approval) => runtime.presentLocalToolApproval(sessionId, approval)
         )
-        check()
+        return () => {
+          scope = undefined
+          check()
+        }
       })
-      return withComponentPreferences(server, 'app', { scope: (name) => scope.has(name) })
+      return withComponentPreferences(server, 'app', { allowed })
     },
     async dispose() {
       terminal.dispose()

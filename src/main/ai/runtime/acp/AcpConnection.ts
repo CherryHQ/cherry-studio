@@ -105,7 +105,7 @@ import {
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
-import { acquireLocalAgentMcpLease } from '../../mcp/localAgentMcpLease'
+import { acquireLocalAgentMcpLease, getLocalAgentMcpBridge } from '../../mcp/localAgentMcpLease'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -544,6 +544,19 @@ export class AcpConnection extends LocalConnection {
     const base = await super.reconcile(target)
     if (base !== 'current') return base
     const preset = acpPreset(this.config.presetId)
+    // ACP can only attach a missing session endpoint at launch. Existing leases recheck tools per request.
+    if (
+      !this.redactionLease &&
+      !this.active &&
+      !this.session?.acp.awaitingNativeTurn &&
+      preset?.sessionMcp !== 'unsupported' &&
+      getLocalAgentMcpBridge(this.agentId, this.headless)?.canIssueRedactionLease({
+        sessionId: this.sessionId,
+        agentId: this.agentId
+      })
+    ) {
+      return 'rebuild'
+    }
     const modelSwitch = this.gatewayLease?.modelSwitch
     while (!this.closed) {
       const signature = preset?.chatConfigSignature?.(this.config, !!modelSwitch, this.target.sessionModelOverride)
@@ -708,6 +721,7 @@ export class AcpConnection extends LocalConnection {
         agentId: this.agentId,
         headless: this.headless,
         signal: this.abort.signal,
+        turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
         permissionMode: () => this.hostPermissionMode
       }
       this.browserLease = await acquireLocalAgentBrowserLease({ ...params, config: this.config })
