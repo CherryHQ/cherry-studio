@@ -246,21 +246,24 @@ describe('SlackAdapter', () => {
 
   // ─── Incoming Messages ────────────────────────────────────
 
-  it('emits message event for incoming text messages', async () => {
+  it.each(['Hello agent', '/new-project demo', '/whoami-info'])('forwards %s as a message', async (text) => {
     const adapter = await connectAdapter()
     const messageSpy = vi.fn()
+    const commandSpy = vi.fn()
     adapter.on('message', messageSpy)
+    adapter.on('command', commandSpy)
 
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'Hello agent' })
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text })
 
     await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
 
+    expect(commandSpy).not.toHaveBeenCalled()
     expect(messageSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         chatId: 'C0ALLOWED',
         userId: USER1_ID,
         userName: 'Test User',
-        text: 'Hello agent'
+        text
       })
     )
   })
