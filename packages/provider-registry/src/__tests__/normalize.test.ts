@@ -169,6 +169,12 @@ describe('normalizeModelId — spelling variants collapse to one canonical', () 
     expect(normalizeModelId('claude-sonnet-4-5-20250929')).toBe(normalizeModelId('claude-sonnet-4-5'))
   })
 
+  it('folds the AI Studio gemini-4-helium alias onto gemini-helium', () => {
+    expect(normalizeModelId('gemini-4-helium')).toBe('gemini-helium')
+    expect(normalizeModelId('google/gemini-4-helium')).toBe('gemini-helium')
+    expect(normalizeModelId('models/gemini-4-helium')).toBe('gemini-helium')
+  })
+
   it('the default (size-agnostic) key still collapses sizes for fuzzy matching', () => {
     // This collapse is exactly why colon-tagged ids need the size-preserving key below: `gpt-oss:20b`
     // must not resolve through here (it would land on whichever `gpt-oss` sibling was indexed first).
