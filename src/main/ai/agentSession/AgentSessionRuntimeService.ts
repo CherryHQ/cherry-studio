@@ -28,7 +28,11 @@ import {
   saveCompletedMessagePartsWithDeferredToolMedia,
   saveMessageWithDeferredToolMedia
 } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
-import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
+import {
+  type IdleShellWakeupClaim,
+  type ShellCompletionItem,
+  type ShellWakeupOwner
+} from '@main/ai/agentSession/shellCompletion'
 import {
   createToolMediaBackfillJobHandler,
   enqueueToolMediaBackfill,
@@ -100,7 +104,11 @@ import {
   extractAgentSessionId,
   isAgentSessionTopic
 } from '@shared/ai/agentSessionTopic'
-import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY, type AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import {
+  AGENT_SESSION_TURN_ORIGIN_CACHE_KEY,
+  type AutonomousTurnOrigin,
+  type BackgroundWorkTask
+} from '@shared/ai/agentSessionTurnOrigin'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdentity'
 import {
@@ -1467,7 +1475,7 @@ export class AgentSessionRuntimeService extends BaseService {
         entry,
         connection,
         {
-          origin: { kind: 'background-work' },
+          origin: { kind: 'background-work', tasks: claim.tasks.map(backgroundWorkTask) },
           targetReplyId: owner.replyId,
           sourceToolCallIds: toolCallIds
         },
@@ -5409,13 +5417,6 @@ export class AgentSessionRuntimeService extends BaseService {
     submissionId?: string
   ): void {
     const source = this.currentTurn(entry)
-    const background = event.origin.kind === 'background-work'
-    const projection = background
-      ? connection?.contextId
-        ? this.rootProjection(entry, connection.contextId)
-        : source?.projection
-      : undefined
-    const owners = new Set(event.sourceToolCallIds?.map((call) => projection?.toolCallMessageId(call)))
     const sourceReply = source && getAgentSessionRuntimeReply(entry.runtimeState, source)
     const recoveredReply = event.recoveredInputId
       ? agentSessionMessageService.replyTo(entry.sessionId, event.recoveredInputId)?.id
@@ -5427,6 +5428,17 @@ export class AgentSessionRuntimeService extends BaseService {
       this.startPlacedInputs(entry, [event.recoveredInputId], connection, true)
     )
       return
+    // A resumed input that already owns a reply is that reply's own turn. Runtimes report every autonomous
+    // start that is not a goal round as `background-work`; answering a recovered user message is not one.
+    const resumedInputReply = event.recoveredInputId ? recoveredReply : undefined
+    const background = event.origin.kind === 'background-work' && resumedInputReply === undefined
+    const projection =
+      background || resumedInputReply
+        ? connection?.contextId
+          ? this.rootProjection(entry, connection.contextId)
+          : source?.projection
+        : undefined
+    const owners = new Set(event.sourceToolCallIds?.map((call) => projection?.toolCallMessageId(call)))
     const explicitReply =
       event.targetReplyId && agentSessionMessageService.hasSessionMessage(entry.sessionId, event.targetReplyId)
         ? event.targetReplyId
@@ -5509,14 +5521,18 @@ export class AgentSessionRuntimeService extends BaseService {
         ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
         : entry.messageSnapshot,
       headless,
-      origin: event.origin,
-      ...(background && !freshReply ? { runId: replyId } : {}),
+      origin: resumedInputReply === undefined ? event.origin : undefined,
+      ...(resumedInputReply !== undefined
+        ? { runId: resumedInputReply }
+        : background && !freshReply
+          ? { runId: replyId }
+          : {}),
       ...(freshReply ? { newBackgroundReply: true } : {})
     })
     if (freshReply && wakeSubmissionId) {
       this.shellWakeReplies.set(shellWakeKey(entry.sessionId, wakeSubmissionId), turn.runId)
     }
-    if (background) turn.projection = projection
+    if (background || resumedInputReply) turn.projection = projection
     this.clearIdleTimer(entry)
     void this.notifyTurnBefore(entry, turn, 'already-running')
     this.applyRuntimeStateEvent(entry, {
@@ -7496,6 +7512,20 @@ function runInputOutcome(inputs: readonly NativeInputState[]): NativeInputState 
     inputs.find((input) => input.outcome === 'aborted') ??
     inputs[0]
   )
+}
+
+/** The summary the background-work divider shows when it is expanded. */
+function backgroundWorkTask(task: ShellCompletionItem): BackgroundWorkTask {
+  const process = task.process
+  return {
+    executionId: task.executionId,
+    ...(task.toolCallId ? { toolCallId: task.toolCallId } : {}),
+    ...(process.kind === 'exited'
+      ? { exitCode: process.exitCode, ...(process.signal !== null ? { signal: process.signal } : {}) }
+      : { processKind: process.kind }),
+    ...(task.stopReason ? { stopReason: task.stopReason } : {}),
+    cleanup: task.cleanup
+  }
 }
 
 function createSessionRun(

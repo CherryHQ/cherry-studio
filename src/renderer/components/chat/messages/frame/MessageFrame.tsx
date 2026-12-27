@@ -17,6 +17,7 @@ import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
 import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
 import { McpWakeupMessageCard, parseMcpWakeupMessage } from '../blocks/McpWakeupMessageCard'
+import { MessageDisclosure } from '../blocks/MessageDisclosure'
 import MessageImageBlock from '../blocks/MessageImageBlock'
 import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePartsContext'
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
@@ -393,7 +394,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         tabIndex={showContextMenu ? 0 : undefined}
         ref={messageContainerRef}
         onClickCapture={handleMessageSelectClick}>
-        {isAssistantMessage && message.turnOrigin?.kind === 'background-work' && <BackgroundWorkDivider />}
+        {isAssistantMessage && message.turnOrigin?.kind === 'background-work' && (
+          <BackgroundWorkDivider message={message} />
+        )}
         {mcpWakeup ? (
           <div className="flex w-full flex-col items-center">
             <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
@@ -481,19 +484,69 @@ const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
  * Timeline divider above a reply that answers a background task completion — the same dashed-anchor
  * layout as the cross-session delivery line, so the wake-up reply reads as a new turn.
  */
-const BackgroundWorkDivider: FC = () => {
+const BackgroundWorkDivider: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()
+  const tasks = message.turnOrigin?.kind === 'background-work' ? message.turnOrigin.tasks : undefined
+  const label = t('agent.session_turn_origin.background_work')
+  const rule = <div aria-hidden="true" className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
+  if (!tasks?.length)
+    return (
+      <div
+        data-ui="chat.background-work-divider"
+        className="my-3 flex w-full items-center gap-2 text-xs text-muted-foreground">
+        {rule}
+        <span className="flex min-w-0 max-w-[min(42rem,85%)] shrink-0 items-center gap-1.5">
+          <Terminal aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+          <span className="min-w-0 truncate font-normal">{label}</span>
+        </span>
+        {rule}
+      </div>
+    )
+  // Like the cross-session delivery line, the divider opens to show the tasks the turn continued.
   return (
-    <div
-      data-ui="chat.background-work-divider"
-      className="my-3 flex w-full items-center gap-2 text-xs text-muted-foreground">
-      <div aria-hidden="true" className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
-      <span className="flex min-w-0 max-w-[min(42rem,85%)] shrink-0 items-center gap-1.5">
-        <Terminal aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
-        <span className="min-w-0 truncate font-normal">{t('agent.session_turn_origin.background_work')}</span>
-      </span>
-      <div aria-hidden="true" className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
-    </div>
+    <MessageDisclosure.Root disclosureKey={`background-work:${message.id}`} messageId={message.id} expandInCapture>
+      <div
+        data-ui="chat.background-work-divider"
+        className="my-3 flex w-full items-center gap-2 text-xs text-muted-foreground">
+        {rule}
+        <MessageDisclosure.Header className="min-w-0 max-w-[min(42rem,85%)] shrink-0">
+          <MessageDisclosure.Trigger className="min-w-0">
+            <Terminal aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+            <span className="min-w-0 truncate font-normal">{label}</span>
+          </MessageDisclosure.Trigger>
+        </MessageDisclosure.Header>
+        {rule}
+      </div>
+      <MessageDisclosure.Content className="mx-auto mb-2 w-full max-w-[min(48rem,100%)] rounded-xl bg-muted/60 px-4 py-3 text-[13px] leading-5">
+        <ul className="space-y-1.5">
+          {tasks.map((task) => (
+            <li key={task.executionId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <code className="min-w-0 truncate font-mono text-xs text-foreground">{task.executionId}</code>
+              {task.exitCode !== undefined && task.exitCode !== null && (
+                <span className="text-xs text-muted-foreground">
+                  {t('agent.background_work.exit_code', { code: task.exitCode })}
+                </span>
+              )}
+              {task.processKind && (
+                <span className="text-xs text-muted-foreground">
+                  {t('agent.background_work.process_kind', { kind: task.processKind })}
+                </span>
+              )}
+              {task.stopReason && (
+                <span className="text-xs text-muted-foreground">
+                  {t('agent.background_work.stop_reason', { reason: task.stopReason })}
+                </span>
+              )}
+              {task.cleanup && (
+                <span className="text-xs text-muted-foreground">
+                  {t('agent.background_work.cleanup', { cleanup: task.cleanup })}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </MessageDisclosure.Content>
+    </MessageDisclosure.Root>
   )
 }
 

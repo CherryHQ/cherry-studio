@@ -1281,6 +1281,45 @@ it('restores a reply from its bound input before any projection checkpoint exist
   )
 })
 
+it('treats a reply recovered for a user input as that input’s own turn, not background work', async () => {
+  const cacheStore = new Map<string, unknown>()
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => cacheStore.get(key),
+    setShared: (key: string, value: unknown) => cacheStore.set(key, value),
+    deleteShared: (key: string) => cacheStore.delete(key)
+  })
+  const f = await fixture({ recovery: true })
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ inputContextId: f.context.id })
+    .where(eq(agentSessionMessageTable.id, f.user.id))
+    .run()
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ parentId: f.user.id })
+    .where(eq(agentSessionMessageTable.id, f.replyB.id))
+    .run()
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    recoveredInputId: f.user.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  expect(f.starts[0].request.messageId).toBe(f.replyB.id)
+  expect(cacheStore.has(`agent.session.turn_origin.root.${f.replyB.id}`)).toBe(false)
+  const finish = f.open(f.starts[0])
+  await f.project('recovered-native-answer', 'RECOVERED_OUTPUT')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finish()
+  expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual(
+    expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'RECOVERED_OUTPUT' })])
+  )
+  expect(f.sent).toEqual([])
+  expect(f.service.isSessionBusy('root')).toBe(false)
+})
+
 it('opens a distinct Run for an accepted input placed after native completion without resending it', async () => {
   const f = await fixture({ redirect: true })
   const firstDone = f.openB()
