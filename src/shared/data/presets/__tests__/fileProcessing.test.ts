@@ -74,6 +74,16 @@ describe('FileProcessorTemplatesSchema', () => {
     })
   })
 
+  it('ships Jina as an unlimited document endpoint without a model', () => {
+    expect(PRESETS_FILE_PROCESSORS.find((preset) => preset.id === 'jina')).toEqual({
+      id: 'jina',
+      type: 'api',
+      capabilities: [
+        { feature: 'document_to_markdown', inputs: ['document'], output: 'markdown', apiHost: 'https://r.jina.ai' }
+      ]
+    })
+  })
+
   it('keeps the Doc2X v3 default and exposes v3 export options', () => {
     const doc2x = PRESETS_FILE_PROCESSORS.find((preset) => preset.id === 'doc2x')
     const capability = doc2x?.capabilities.find((item) => item.feature === 'document_to_markdown')

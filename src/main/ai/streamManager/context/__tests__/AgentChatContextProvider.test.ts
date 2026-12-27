@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   ensureTraceIdTx: vi.fn(),
   getAgent: vi.fn(),
+  getProvider: vi.fn(() => ({ isEnabled: true })),
+  getModel: vi.fn(() => ({ isEnabled: true })),
   captureHead: vi.fn(),
   branchTip: vi.fn(),
   saveMessage: vi.fn(),
@@ -69,8 +71,9 @@ vi.mock('@main/services/TopicNamingService', () => ({
 }))
 
 vi.mock('@data/services/ModelService', () => ({
-  modelService: { getNamesByUniqueIdsTx: () => mocks.getModelNames() }
+  modelService: { getNamesByUniqueIdsTx: () => mocks.getModelNames(), getByKey: mocks.getModel }
 }))
+vi.mock('@data/services/ProviderService', () => ({ providerService: { getByProviderId: mocks.getProvider } }))
 
 vi.mock('@application', () => ({
   application: { get: mocks.applicationGet, isReady: () => true }
@@ -495,6 +498,25 @@ describe('AgentChatContextProvider', () => {
     )
   })
 
+  it.each([false, true])('rejects disabled Pi selections before reserving a turn (headless: %s)', async (headless) => {
+    runtimeDriverRegistry.register({
+      type: 'pi-durable',
+      connect: vi.fn(),
+      validateSession: mocks.runtimeValidateSession
+    })
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), type: 'pi-durable', model: 'ollama::gemma3:27b' })
+    mocks.getSession.mockReturnValue({ ...mocks.getSession(), model: 'anthropic::claude-opus' })
+    mocks.getProvider.mockReturnValueOnce({ isEnabled: headless })
+    if (headless) mocks.getModel.mockReturnValueOnce({ isEnabled: false })
+
+    await expect(provider.prepareDispatch(makeSubscriber(), openReq({ headless }))).rejects.toMatchObject({
+      reason: headless ? 'AGENT_MODEL_DISABLED' : 'AGENT_PROVIDER_DISABLED'
+    })
+    expect(mocks.getProvider).toHaveBeenCalledWith(headless ? 'ollama' : 'anthropic')
+    if (headless) expect(mocks.getModel).toHaveBeenCalledWith('ollama', 'gemma3:27b')
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+  })
+
   it('prefers a per-session model override for interactive turns', async () => {
     mocks.getSession.mockReturnValue({
       id: 'session-1',
@@ -542,6 +564,25 @@ describe('AgentChatContextProvider', () => {
       model: 'anthropic::claude-sonnet',
       type: 'claude-code'
     })
+  })
+
+  it('strips stale data-handoff parts before persisting an edited or retried message', async () => {
+    await provider.prepareDispatch(makeSubscriber(), {
+      ...openReq({
+        userMessageParts: [
+          {
+            type: 'data-handoff',
+            data: { mode: 'full', fromAgent: { name: 'Agent A' }, toAgent: { id: 'agent-1', name: 'My Agent' } }
+          },
+          { type: 'text', text: 'retried after handoff' }
+        ]
+      }),
+      trigger: 'edit-agent-message',
+      editTarget: { messageId: 'msg-1', version: 'v1' }
+    } as MainDispatchRequest)
+
+    const savedMessages = mocks.saveMessagesTx.mock.calls[0][1].messages
+    expect(savedMessages[0].data.parts).toEqual([{ type: 'text', text: 'retried after handoff' }])
   })
 
   it.each([undefined, 'context-1'])(
