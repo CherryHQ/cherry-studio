@@ -438,13 +438,59 @@ describe('WorkspaceSelector', () => {
     scrollIntoView.mockRestore()
   })
 
-  it('fires onChange with the selected workspace id', async () => {
+  it('selects the clicked project by id', async () => {
+    const user = userEvent.setup()
     const { onChange } = renderSelector()
-    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    await user.click(screen.getByRole('option', { name: 'cherry-studio-1' }))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('workspace-beta')
+  })
 
-    fireEvent.click(screen.getByText('cherry-studio-1'))
+  it('opens only the active filtered project on Enter and ignores IME confirmation', async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderSelector()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    const search = screen.getByRole('textbox', { name: 'Search work directories' })
+    const target = screen.getByRole('option', { name: 'cherry-studio-1' })
+    await user.keyboard('{ArrowDown}')
+    expect(search).toHaveAttribute('aria-activedescendant', target.id)
+    await user.type(search, 'projects')
+    await user.keyboard('{ArrowDown}')
+    expect(search).toHaveFocus()
+    const list = screen.getByRole('listbox')
+    expect(search).toHaveAttribute('aria-controls', list.id)
+    expect(list).toContainElement(target)
+    expect(search).toHaveAttribute('aria-activedescendant', target.id)
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 })
+    expect(onChange).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('workspace-beta')
+  })
 
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-beta'))
+  it('ignores keyboard selection while disabled and closes on Enter for the current project', async () => {
+    const user = userEvent.setup()
+    const props = {
+      trigger: <button type="button">Open</button>,
+      open: true,
+      value: 'workspace-beta',
+      onChange: vi.fn(),
+      onOpenChange: vi.fn()
+    }
+    const view = render(<WorkspaceSelector {...props} disabled />)
+    const search = screen.getByRole('textbox', { name: 'Search work directories' })
+    await user.click(search)
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(props.onOpenChange).not.toHaveBeenCalled()
+    expect(props.onChange).not.toHaveBeenCalled()
+    expect(search).not.toHaveAttribute('aria-activedescendant')
+
+    view.rerender(<WorkspaceSelector {...props} />)
+    const current = screen.getByRole('option', { name: 'cherry-studio-1' })
+    expect(search).toHaveAttribute('aria-activedescendant', current.id)
+    await user.keyboard('{Enter}')
+    expect(props.onOpenChange).toHaveBeenCalledWith(false)
+    expect(props.onChange).not.toHaveBeenCalled()
   })
 
   it('does nothing when the create project dialog is canceled', async () => {
@@ -564,7 +610,8 @@ describe('WorkspaceSelector', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
   })
 
-  it('renders custom emoji workspace icons on selector rows', () => {
+  it('renders and selects a workspace with a fixed emoji', async () => {
+    const user = userEvent.setup()
     useQueryMock.mockImplementation((path: string) => {
       if (path === '/agent-workspaces/:workspaceId/references') return referencesQueryResult
       return {
@@ -577,10 +624,12 @@ describe('WorkspaceSelector', () => {
       }
     })
 
-    renderSelector()
-    openPopover()
-
-    expect(screen.getAllByRole('option')[0]).toHaveTextContent('🚀')
+    const { onChange } = renderSelector()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    const project = screen.getByRole('option', { name: 'cherry-studio' })
+    expect(project).toHaveTextContent('🚀')
+    await user.click(project)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('workspace-alpha')
   })
 
   it('renders plugin agentWorkspaceSourceSlot tabs, syncs suggestedName, and aborts prepare on Cancel', async () => {
@@ -816,12 +865,14 @@ describe('WorkspaceSelector', () => {
 
   it('previews capped affected resource summaries before deleting a workspace', async () => {
     const user = userEvent.setup()
-    renderSelector()
+    const { onChange } = renderSelector()
     openPopover()
 
-    await user.click(screen.getAllByRole('button', { name: 'Delete work directory' })[0])
+    screen.getAllByRole('button', { name: 'Delete work directory' })[0].focus()
+    await user.keyboard('{Enter}')
 
     const dialog = await screen.findByRole('dialog')
+    expect(onChange).not.toHaveBeenCalled()
     expect(dialog).toHaveTextContent('cherry-studio')
     expect(dialog).toHaveTextContent('5 sessions')
     expect(dialog).toHaveTextContent('Fix workspace selector')
@@ -1069,6 +1120,12 @@ describe('WorkspaceSelector', () => {
       openPopover()
       expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('In progress')
       expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('async-repo')
+      const search = screen.getByRole('textbox', { name: 'Search work directories' })
+      await user.type(search, 'async-repo')
+      await user.keyboard('{ArrowDown}{Enter}')
+      expect(search).not.toHaveAttribute('aria-activedescendant')
+      expect(onChange).not.toHaveBeenCalled()
+      await user.clear(search)
 
       // Fail first attempt -> Retry -> Fail second attempt -> Edit -> Reopen pre-filled dialog -> Complete!
       act(() => {
