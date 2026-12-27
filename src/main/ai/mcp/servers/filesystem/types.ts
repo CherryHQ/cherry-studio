@@ -620,11 +620,13 @@ export async function streamRipgrep(
     child.kill('SIGKILL')
   }, options.timeoutMs)
 
+  let stderrRemaining = RIPGREP_STDERR_LIMIT
   child.stderr.setEncoding('utf-8')
   child.stderr.on('data', (chunk: string) => {
-    if (stderr.length < RIPGREP_STDERR_LIMIT) {
-      stderr += chunk.slice(0, clampSurrogateBoundary(chunk, RIPGREP_STDERR_LIMIT - stderr.length))
-    }
+    if (stderrRemaining <= 0) return
+    stderr += chunk.slice(0, clampSurrogateBoundary(chunk, stderrRemaining))
+    // Count discarded units too so a later chunk cannot fill the gap left by a split pair.
+    stderrRemaining -= chunk.length
   })
 
   const result = new Promise<RipgrepStreamResult>((resolve) => {
