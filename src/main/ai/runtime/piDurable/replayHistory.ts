@@ -8,19 +8,11 @@ export type ReplayAssistantMessage = AssistantMessage & {
   cherryRequiresToolReasoning?: boolean
 }
 
-/**
- * Prefix of the trusted shell-task completion notice `durableDesktop` appends as a trailing
- * runtime-only user message. It is not a user turn boundary: the active tool sequence still
- * runs from the last real user message through the pending tool result.
- */
-const SHELL_TASK_COMPLETION_NOTICE_PREFIX = '[Automatic background Bash task completion event]'
+/** Marker on the trusted shell-task completion notice `durableDesktop` appends as a runtime-only user message. */
+const RUNTIME_NOTICE_MARKER = 'shell-task-completion'
 
 function isRuntimeNotice(message: TranscriptContext['messages'][number]): boolean {
-  return (
-    message.role === 'user' &&
-    typeof message.content === 'string' &&
-    message.content.startsWith(SHELL_TASK_COMPLETION_NOTICE_PREFIX)
-  )
+  return (message as { cherryRuntimeNotice?: string }).cherryRuntimeNotice === RUNTIME_NOTICE_MARKER
 }
 
 export function getPendingPiReplay(

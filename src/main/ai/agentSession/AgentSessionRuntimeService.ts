@@ -758,6 +758,10 @@ export class AgentSessionRuntimeService extends BaseService {
     this._onLocalSessionUpdated.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
+  /** Shell wake submissions → the fresh reply opened for them, so a retry continues that reply. */
+  private readonly shellWakeReplies = new Map<string, string>()
+  /** Latest admitted shell wake submission per target reply, so the runtime-started event resolves its submission. */
+  private readonly shellWakeSubmissions = new Map<string, string>()
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -1449,6 +1453,9 @@ export class AgentSessionRuntimeService extends BaseService {
       toolCallIds,
       executionIds: claim.tasks.map((task) => task.executionId)
     })
+    if (result.status === 'admitted' || result.status === 'in_flight') {
+      this.shellWakeSubmissions.set(shellWakeKey(owner.sessionId, owner.replyId), claim.submissionId)
+    }
     if (
       (result.status === 'admitted' || result.status === 'in_flight') &&
       this.isCurrentEntry(entry) &&
@@ -1456,11 +1463,16 @@ export class AgentSessionRuntimeService extends BaseService {
       !entry.closing &&
       entry.runtimeState.execution.kind === 'idle'
     ) {
-      this.startBackgroundContinuationTurn(entry, connection, {
-        origin: { kind: 'background-work' },
-        targetReplyId: owner.replyId,
-        sourceToolCallIds: toolCallIds
-      })
+      this.startBackgroundContinuationTurn(
+        entry,
+        connection,
+        {
+          origin: { kind: 'background-work' },
+          targetReplyId: owner.replyId,
+          sourceToolCallIds: toolCallIds
+        },
+        claim.submissionId
+      )
     }
     return result
   }
@@ -5387,26 +5399,14 @@ export class AgentSessionRuntimeService extends BaseService {
     waiter.resolve()
   }
 
-  /** A failed fresh wake reply left at the branch tip is continued by the next attempt for the same target. */
-  private reusableWakeReplyId(
-    sessionId: string,
-    targetReplyId: string,
-    branchHead: string | undefined
-  ): string | undefined {
-    if (!branchHead || branchHead === targetReplyId) return undefined
-    if (!agentSessionMessageService.hasSessionMessage(sessionId, branchHead)) return undefined
-    if (!agentSessionMessageService.sharesBranch(sessionId, targetReplyId, branchHead)) return undefined
-    const tip = agentSessionMessageService.getSessionMessage(sessionId, branchHead)
-    return tip.role === 'assistant' && tip.status === 'error' ? tip.id : undefined
-  }
-
   private startBackgroundContinuationTurn(
     entry: AgentSessionRuntimeEntry,
     connection: AgentRuntimeConnection | undefined,
     event: Pick<
       Extract<AgentRuntimeEvent, { type: 'autonomous-turn-state'; state: 'started' }>,
       'origin' | 'interactive' | 'sourceToolCallIds' | 'targetReplyId' | 'recoveredInputId'
-    >
+    >,
+    submissionId?: string
   ): void {
     const source = this.currentTurn(entry)
     const background = event.origin.kind === 'background-work'
@@ -5441,11 +5441,24 @@ export class AgentSessionRuntimeService extends BaseService {
               source?.runId)
             : source.runId))
         : undefined)
-    // A retried idle shell-task continuation reuses the reply its previous attempt opened at the
-    // branch tip (the failed completion row) instead of stacking another fresh reply for the same wake.
+    const wakeSubmissionId =
+      submissionId ??
+      (event.targetReplyId
+        ? this.shellWakeSubmissions.get(shellWakeKey(entry.sessionId, event.targetReplyId))
+        : undefined)
+    const priorWakeReply = wakeSubmissionId
+      ? this.shellWakeReplies.get(shellWakeKey(entry.sessionId, wakeSubmissionId))
+      : undefined
+    // A retried shell wake reuses the fresh reply its previous attempt opened (same submission)
+    // instead of stacking another row. The binding is by submission id, so an unrelated failed
+    // assistant reply is never adopted as a completion attempt.
     const retryReplyId =
-      background && explicitReply !== undefined && assistantMessageId === explicitReply
-        ? this.reusableWakeReplyId(entry.sessionId, explicitReply, entry.branchHead)
+      background &&
+      explicitReply !== undefined &&
+      assistantMessageId === explicitReply &&
+      priorWakeReply !== undefined &&
+      agentSessionMessageService.hasSessionMessage(entry.sessionId, priorWakeReply)
+        ? priorWakeReply
         : undefined
     const replyId = retryReplyId ?? assistantMessageId
     if (background) {
@@ -5500,6 +5513,9 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(background && !freshReply ? { runId: replyId } : {}),
       ...(freshReply ? { newBackgroundReply: true } : {})
     })
+    if (freshReply && wakeSubmissionId) {
+      this.shellWakeReplies.set(shellWakeKey(entry.sessionId, wakeSubmissionId), turn.runId)
+    }
     if (background) turn.projection = projection
     this.clearIdleTimer(entry)
     void this.notifyTurnBefore(entry, turn, 'already-running')
@@ -7374,6 +7390,11 @@ export class AgentSessionRuntimeService extends BaseService {
       settled.resolve()
     }
   }
+}
+
+function shellWakeKey(sessionId: string, id: string): string {
+  return `${sessionId}
+${id}`
 }
 
 function isAbortError(error: unknown): boolean {

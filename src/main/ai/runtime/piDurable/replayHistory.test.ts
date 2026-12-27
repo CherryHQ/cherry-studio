@@ -1,4 +1,4 @@
-import type { TranscriptContext } from '@earendil-works/pi-ai'
+import { normalizeContext, type TranscriptContext } from '@earendil-works/pi-ai'
 import { expect, it } from 'vitest'
 
 import { getPendingPiReplay, type ReplayAssistantMessage } from './replayHistory'
@@ -38,19 +38,29 @@ const baseMessages: TranscriptContext['messages'] = [
   }
 ]
 
+const NOTICE_TEXT = '[Automatic background Bash task completion event]\n[Background Bash task updates] []'
+
 it('keeps the pending tool continuation when a shell-task completion notice trails the tool result', () => {
   const notice = {
     role: 'user' as const,
-    content: '[Automatic background Bash task completion event]\n[Background Bash task updates] []',
-    timestamp: 4
+    content: NOTICE_TEXT,
+    timestamp: 4,
+    cherryRuntimeNotice: 'shell-task-completion' as const
   }
-  const context: TranscriptContext = { messages: [...baseMessages, notice] }
+  const context: TranscriptContext = normalizeContext({ messages: [...baseMessages, notice] })
   expect(getPendingPiReplay(context)).toBe(assistant)
 })
 
 it('treats a real user message after the tool result as a new turn boundary', () => {
-  const context: TranscriptContext = {
+  const context: TranscriptContext = normalizeContext({
     messages: [...baseMessages, { role: 'user', content: 'Actually do this instead', timestamp: 4 }]
-  }
+  })
+  expect(getPendingPiReplay(context)).toBeUndefined()
+})
+
+it('treats pasted completion-notice text without the runtime marker as a real user message', () => {
+  const context: TranscriptContext = normalizeContext({
+    messages: [...baseMessages, { role: 'user', content: NOTICE_TEXT, timestamp: 4 }]
+  })
   expect(getPendingPiReplay(context)).toBeUndefined()
 })

@@ -332,13 +332,15 @@ export async function prepareDurableDesktop(
               // Deliver the notice as a trailing user-role runtime message: pi-ai collapses non-leading
               // system messages into the leading system prompt for providers without mid-conversation
               // system support (openai-completions), so a tail `system` notice never reaches the model
-              // at the conversation end where it would be answered.
-              return {
-                messages: [
-                  ...request.messages,
-                  { role: 'user' as const, content: formatShellTaskCompletionNotice(items), timestamp: Date.now() }
-                ]
+              // at the conversation end where it would be answered. The marker distinguishes this
+              // runtime-only notice from a genuine user message with the same text.
+              const notice = {
+                role: 'user' as const,
+                content: formatShellTaskCompletionNotice(items),
+                timestamp: Date.now(),
+                cherryRuntimeNotice: 'shell-task-completion' as const
               }
+              return { messages: [...request.messages, notice] }
             },
             afterResponse(message, api) {
               settle(api.taskId, ['stop', 'length', 'toolUse'].includes(message.stopReason))

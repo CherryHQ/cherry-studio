@@ -596,7 +596,7 @@ describe.skipIf(process.platform === 'win32')(
         const waveReplyIds = await vi.waitFor(
           () => {
             const ids = sessionRows()
-              .filter((m) => m.role === 'assistant' && m.id !== turn2.assistant.id)
+              .filter((m) => m.role === 'assistant' && m.id !== turn1.assistant.id && m.id !== turn2.assistant.id)
               .map((m) => m.id)
             expect(ids).toHaveLength(2)
             return ids
