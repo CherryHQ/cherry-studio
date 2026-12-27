@@ -1445,6 +1445,9 @@ export class AgentSessionRuntimeService extends BaseService {
     }
 
     const toolCallIds = claim.tasks.flatMap((task) => (task.toolCallId ? [task.toolCallId] : []))
+    // Record before awaiting: the runtime may emit its `autonomous-turn-state started` event while the
+    // submission is still in flight, and that path resolves the submission from this map.
+    this.shellWakeSubmissions.set(shellWakeKey(owner.sessionId, owner.replyId), claim.submissionId)
     const result = await connection.submitShellTaskContinuation({
       submissionId: claim.submissionId,
       batchId: claim.batchId,
@@ -1453,9 +1456,6 @@ export class AgentSessionRuntimeService extends BaseService {
       toolCallIds,
       executionIds: claim.tasks.map((task) => task.executionId)
     })
-    if (result.status === 'admitted' || result.status === 'in_flight') {
-      this.shellWakeSubmissions.set(shellWakeKey(owner.sessionId, owner.replyId), claim.submissionId)
-    }
     if (
       (result.status === 'admitted' || result.status === 'in_flight') &&
       this.isCurrentEntry(entry) &&
