@@ -15,6 +15,7 @@ import { buildTabCloseMenuItems, RightPaneTabs } from '@renderer/components/Righ
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { WebviewImportBanner } from '@renderer/components/WebviewImportBanner'
+import { useIpcOn } from '@renderer/ipc'
 import {
   agentBrowserRuntimeService,
   type AgentBrowserRuntimeService
@@ -45,11 +46,31 @@ export function SessionBrowserView({
   ...props
 }: SessionBrowserViewProps) {
   const { t } = useTranslation()
-  const { sessionId, initialUrl, securityProfile, toolbarActions, onEmpty } = props
+  const { sessionId, initialUrl, securityProfile, toolbarActions, onEmpty, onActivatePage } = props
   const pages = useSyncExternalStore(browserRuntime.subscribe, () => browserRuntime.getPages(sessionId))
   const runtimeActive = useSyncExternalStore(browserRuntime.subscribe, () => browserRuntime.get(sessionId))
   const active = props.pageId ? pages.find((page) => page.pageId === props.pageId) : runtimeActive
   const tabPrefix = useId()
+  useIpcOn('browser.tab.action', (payload) => {
+    if (!payload || (payload.sessionId && payload.sessionId !== sessionId)) return
+    const matched = payload.pageId
+      ? pages.find((page) => page.pageId === payload.pageId)
+      : pages.find((page) => {
+          try {
+            return page.guest?.getWebContentsId?.() === payload.webviewId
+          } catch {
+            return false
+          }
+        })
+    if (!matched) return
+    if (payload.action === 'close') {
+      browserRuntime.closePages(sessionId, [matched.pageId])
+      if (browserRuntime.getPages(sessionId).length === 0) onEmpty?.()
+    } else if (payload.action === 'activate') {
+      browserRuntime.activate(sessionId, matched.pageId)
+      onActivatePage?.(matched.pageId)
+    }
+  })
   useEffect(() => {
     if (props.pageId || browserRuntime.hasSession(sessionId)) return
     if (initialUrl === undefined && securityProfile === WebviewSecurityProfile.AgentBrowser)

@@ -32,6 +32,7 @@ import type { BrowserStartPageMode } from '@shared/data/preference/preferenceTyp
 
 import { BrowserClearDialog } from './BrowserSettings/BrowserClearDialog'
 import { BrowserHistoryDialog } from './BrowserSettings/BrowserHistoryDialog'
+import { BrowserPasswordsDialog } from './BrowserSettings/BrowserPasswordsDialog'
 import {
   settingsFlatDividerClassName,
   settingsFlatFieldClassName,
@@ -45,6 +46,12 @@ const sections = [
     title: 'settings.browser.import',
     help: 'settings.browser.importHelp',
     action: 'settings.browser.importAction'
+  },
+  {
+    kind: 'passwords',
+    title: 'settings.browser.passwords',
+    help: 'settings.browser.passwordsHelp',
+    action: 'settings.browser.manage'
   },
   {
     kind: 'history',
@@ -69,7 +76,7 @@ export function BrowserSettings() {
   const customUrlSaving = useRef(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
-  const [dialog, setDialog] = useState<'import' | 'history' | 'clear' | null>(null)
+  const [dialog, setDialog] = useState<'import' | 'passwords' | 'history' | 'clear' | null>(null)
   const isCustomStartPage = startPageMode === 'custom'
 
   useEffect(() => {
@@ -312,6 +319,8 @@ export function BrowserSettings() {
             <SettingDivider className={settingsFlatDividerClassName} />
             {kind === 'import' ? (
               <BrowserImportDialog onDone={() => setDialog(null)} />
+            ) : kind === 'passwords' ? (
+              <BrowserPasswordsDialog />
             ) : kind === 'history' ? (
               <BrowserHistoryDialog onOpenPage={() => setDialog(null)} />
             ) : (

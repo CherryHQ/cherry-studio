@@ -9,6 +9,7 @@ import { handleConsoleMessages, handleFind, handleNetworkRequests } from './insp
 import { handleInteraction } from './interact'
 import { handleHistory, handleWaitFor } from './navigate'
 import { handleOpen } from './open'
+import { handleFillCredential, handleListSavedCredentials } from './passwords'
 import { handleReset } from './reset'
 import { handleScreenshot } from './screenshot'
 import { handleSnapshot } from './snapshot'
@@ -45,5 +46,7 @@ export const toolHandlers: Record<
   download: handleDownload,
   list_downloads: handleListDownloads,
   cancel_download: handleCancelDownload,
-  history_search: handleHistorySearch
+  history_search: handleHistorySearch,
+  list_saved_credentials: handleListSavedCredentials,
+  fill_credential: handleFillCredential
 }

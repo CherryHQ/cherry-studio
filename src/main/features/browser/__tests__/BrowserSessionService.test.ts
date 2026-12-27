@@ -621,4 +621,119 @@ describe('Browser site info IPC helpers', () => {
       }
     }
   })
+
+  it('correlates extension shell tabs via registerExtensionShellTab, ignores subframe nav, dispatches tab actions, and gates credential approval', async () => {
+    const profile = session.fromPartition('persist:agent-browser')
+    let activeDelegate = null as Record<string, (...args: unknown[]) => unknown> | null
+    const extensionsMock = Object.assign(new EventEmitter(), {
+      setBrowserDelegate: vi.fn((delegate) => {
+        activeDelegate = delegate
+      }),
+      registerTab: vi.fn(),
+      unregisterTab: vi.fn(),
+      getAllExtensions: vi.fn(() => []),
+      isExtensionEnabled: vi.fn(() => true),
+      getPermissions: vi.fn(() => ({ apis: [], hosts: [] })),
+      setExtensionEnabled: vi.fn(async () => {}),
+      getActionState: vi.fn(() => ({ title: '', badgeText: '', badgeBgColor: '', badgeTextColor: '', enabled: true })),
+      triggerAction: vi.fn(async () => ({})),
+      installCrx: vi.fn()
+    })
+    const prevExtensions = (profile as any).extensions
+    ;(profile as any).extensions = extensionsMock
+
+    BaseService.resetInstances()
+    const freshService = new BrowserSessionService()
+    await freshService._doInit()
+
+    const hostWc = { isDestroyed: () => false } as unknown as Electron.WebContents
+    const send = vi.fn()
+    let tabCounter = 0
+    const openBrowserTab = vi.fn(() => `shell-tab-${++tabCounter}`)
+    const baseGet = Object.getPrototypeOf(application).get
+    const getSpy = vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'WindowManager') return { getWindowIdByWebContents: vi.fn(() => 'main') } as any
+      if (name === 'IpcApiService') return { send, broadcast: vi.fn() } as any
+      if (name === 'MainWindowService') return { openBrowserTab } as any
+      return baseGet.call(application, name)
+    }) as typeof application.get)
+
+    const { guest: decoyGuest, mock: decoyMock } = createGuest(701)
+    Object.assign(decoyMock, {
+      getType: () => 'webview',
+      session: profile,
+      hostWebContents: hostWc,
+      isLoadingMainFrame: () => true
+    })
+    const { guest: extGuest, mock: extMock } = createGuest(702)
+    Object.assign(extMock, {
+      getType: () => 'webview',
+      session: profile,
+      hostWebContents: hostWc,
+      isLoadingMainFrame: () => true,
+      focus: vi.fn()
+    })
+
+    try {
+      // Untracked guest cannot return true for closeTab / activateTab (#5).
+      events.emit('web-contents-created', {}, decoyGuest)
+      expect(activeDelegate?.closeTab(701)).toBe(false)
+      expect(activeDelegate?.activateTab(701)).toBe(false)
+
+      // Open extension tab in background and verify unrelated guest creation does not resolve waiter (#3, #6).
+      const createdPromise = activeDelegate!.createTab({
+        url: 'https://docs.example.com/',
+        active: false
+      }) as Promise<number>
+      expect(openBrowserTab).toHaveBeenCalledWith('https://docs.example.com/', { active: false })
+
+      events.emit('web-contents-created', {}, extGuest)
+      freshService.registerExtensionShellTab('shell-tab-1', 702, 'main')
+      await expect(createdPromise).resolves.toBe(702)
+
+      // Subframe chrome-extension:// navigation must NOT unregister parent main-frame tab (#4).
+      extensionsMock.unregisterTab.mockClear()
+      extMock.emit('did-start-navigation', {}, 'chrome-extension://id/frame.html', false, false)
+      expect(extensionsMock.unregisterTab).not.toHaveBeenCalled()
+      extMock.emit('did-start-navigation', {}, 'chrome-extension://id/options.html', false, true)
+      expect(extensionsMock.unregisterTab).toHaveBeenCalledWith(extGuest)
+
+      // Registered shell tab routes closeTab / activateTab through browser.tab.action IPC (#5).
+      expect(activeDelegate?.activateTab(702)).toBe(true)
+      expect(send).toHaveBeenCalledWith('main', 'browser.tab.action', {
+        action: 'activate',
+        webviewId: 702,
+        shellTabId: 'shell-tab-1'
+      })
+      expect(activeDelegate?.closeTab(702)).toBe(true)
+      expect(send).toHaveBeenCalledWith('main', 'browser.tab.action', {
+        action: 'close',
+        webviewId: 702,
+        shellTabId: 'shell-tab-1'
+      })
+
+      // Credential fill approval registers with ToolApproval and requires matching window to respond (P1).
+      const approvalPromise = freshService.requestCredentialFillApproval({
+        webContentsId: 702,
+        origin: 'https://app.example.com',
+        credentialId: 'cred-1',
+        username: 'alice'
+      })
+      await vi.waitFor(() => {
+        expect(freshService.listPendingCredentialApprovals('main')).toHaveLength(1)
+      })
+      const pendingCred = freshService.listPendingCredentialApprovals('main')[0]
+      expect(freshService.respondToCredentialApproval(pendingCred.approvalId, false, 'other-win')).toBe(false)
+      expect(freshService.respondToCredentialApproval(pendingCred.approvalId, true, 'main')).toBe(true)
+      await expect(approvalPromise).resolves.toBe(true)
+    } finally {
+      getSpy.mockRestore()
+      await freshService._doStop()
+      if (prevExtensions === undefined) {
+        delete (profile as any).extensions
+      } else {
+        ;(profile as any).extensions = prevExtensions
+      }
+    }
+  })
 })

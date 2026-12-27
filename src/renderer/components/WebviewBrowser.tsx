@@ -26,6 +26,7 @@ import { WebviewImportBanner } from './WebviewImportBanner'
 interface Props {
   initialUrl?: string
   startPageContext?: string
+  shellTabId?: string
   securityProfile:
     | typeof WebviewSecurityProfile.AgentBrowser
     | typeof WebviewSecurityProfile.AgentDevPreview
@@ -45,6 +46,7 @@ interface Props {
 export function WebviewBrowser({
   initialUrl: sourceUrl,
   startPageContext,
+  shellTabId,
   onNavigate,
   onUrlChange,
   onTitleChange,
@@ -109,6 +111,19 @@ export function WebviewBrowser({
     report(true)
     return () => report(false)
   }, [isHostActive, isReady, webviewRevision])
+
+  useEffect(() => {
+    const webview = webviewRef.current
+    if (!shellTabId || !webview || securityProfile !== WebviewSecurityProfile.AgentBrowser) return
+    let webviewId: number
+    try {
+      webviewId = webview.getWebContentsId()
+    } catch {
+      return
+    }
+    if (typeof webviewId !== 'number' || webviewId <= 0) return
+    void ipcApi.request('browser.extensions.register_shell_tab', { shellTabId, webviewId }).catch(() => {})
+  }, [isReady, securityProfile, shellTabId, webviewRevision])
 
   const handleWebviewChange = useCallback((webview: WebviewTag | null) => {
     webviewRef.current = webview
