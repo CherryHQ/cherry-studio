@@ -3,7 +3,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from 'ai'
+import { APICallError, generateText, type ModelMessage, RetryError, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
@@ -11,6 +11,7 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
+import { RedactionBlockedError } from '../../../../redaction/RedactionBlockedError'
 import { getTerminalModelError } from '../../../../utils/retryError'
 import { serializeError } from '../../../../utils/serializeError'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
@@ -1761,6 +1762,52 @@ describe('createRetryableWrap', () => {
       })
       expect(request).toHaveBeenCalledTimes(1)
     }
+  })
+
+  it.each(['doGenerate', 'doStream'] as const)(
+    'stops a fail-closed redaction block before retry or dispatch to an exempt model in %s',
+    async (operation) => {
+      const blocked = new RedactionBlockedError()
+      const redact = vi.fn().mockRejectedValue(blocked)
+      const send = vi.fn()
+      const primary = wrapLanguageModel({
+        model: makeFakeLanguageModel('primary', send, send),
+        middleware: { specificationVersion: 'v3', transformParams: redact }
+      })
+      const exempt = vi.fn(fallbackOf(makeFakeLanguageModel('exempt', send, send)))
+      const nextKey = vi.fn(fallbackOf(makeFakeLanguageModel('primary', send, send)))
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [nextKey],
+        fallbacks: [exempt],
+        retryPolicy: policy(),
+        requestRepairRetries: 2
+      })!
+
+      const result = wrap(primary)[operation]({ prompt: [{ role: 'system', content: 'private@example.com' }] })
+
+      await expect(result).rejects.toBe(blocked)
+      expect(redact).toHaveBeenCalledOnce()
+      expect(nextKey).not.toHaveBeenCalled()
+      expect(exempt).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    }
+  )
+
+  it('preserves a wrapped redaction error before stream content without trying another model', async () => {
+    const error = new RetryError({
+      message: 'Request failed',
+      reason: 'maxRetriesExceeded',
+      errors: [makeApiError(503), new RedactionBlockedError()]
+    })
+    const stream = vi.fn().mockResolvedValue(streamResult([{ type: 'error', error }]))
+    const fallback = vi.fn(fallbackOf(makeFakeLanguageModel('backup', vi.fn(), vi.fn())))
+    const wrap = createRetryableWrap({ fallbacks: [fallback], retryPolicy: policy() })!
+
+    const result = await wrap(makeFakeLanguageModel('primary', vi.fn(), stream)).doStream({ prompt: [] })
+
+    expect(await collectStream(result.stream)).toContainEqual({ type: 'error', error })
+    expect(stream).toHaveBeenCalledOnce()
+    expect(fallback).not.toHaveBeenCalled()
   })
 
   it.each(['cherry-error-code', 'Cherry-Error-Code'])(

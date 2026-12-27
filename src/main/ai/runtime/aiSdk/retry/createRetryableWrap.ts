@@ -11,6 +11,7 @@
  *
  * API-key failover is independent of the model retry preference. The model
  * retry condition does not handle request-scope timeout or abort errors.
+ * A fail-closed redaction block must never replay the prompt on another model.
  *
  * Streaming caveat: ai-retry can only retry/fall back before the first
  * content chunk is emitted; mid-stream errors surface as stream errors.
@@ -30,6 +31,7 @@ import { loggerService } from '@logger'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
+import { RedactionBlockedError } from '../../../redaction/RedactionBlockedError'
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/errorAttribution'
 import { getTerminalModelError } from '../../../utils/retryError'
@@ -330,8 +332,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const transientRetry =
     retryCount > 0
       ? and(
-          error((cause) => options.shouldRetryError?.(cause) !== false),
           error.isRetryable(true),
+          error((cause) => options.shouldRetryError?.(cause) !== false),
           ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
         ).retry({
           maxAttempts: retryCount + 1,
@@ -355,12 +357,15 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...requestRepairs,
     ...(options.retryPolicy.enabled && retryTransient ? [retryTransient] : [])
   ]
-  const canSwitchModel = error(
-    (cause, { current }) =>
+  const canSwitchModel = error((cause, { current }) => {
+    const terminal = getTerminalModelError(cause)
+    return (
+      !(terminal instanceof RedactionBlockedError) &&
       options.attemptPolicy?.canSwitchModel?.(cause) !== false &&
-      !isCloudGenerationConflict(getTerminalModelError(cause)) &&
+      !isCloudGenerationConflict(terminal) &&
       !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
-  )
+    )
+  })
   const attemptModel = (fallback: RetryFallback) =>
     options.attemptPolicy?.wrapAttempt?.(fallback.model, fallback) ?? fallback.model
   const crossModelRetries = options.retryPolicy.enabled
