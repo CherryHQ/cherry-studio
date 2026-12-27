@@ -1592,10 +1592,13 @@ describe('DiffReviewPanel', () => {
 
     expect(await screen.findByTestId('styled-diff-view')).toBeInTheDocument()
 
-    // Mark src/app.ts reviewed -> auto-collapses section & shows progress badge 1/2.
+    // Mark src/app.ts reviewed via checkbox -> auto-collapses section & shows progress badge 1/2.
     const appSection = sectionFor('src/app.ts')!
-    await user.click(within(appSection).getByTestId('diff-section-reviewed-toggle'))
+    const reviewedCheckbox = within(appSection).getByRole('checkbox', { name: 'agent.diff.reviewed' })
+    expect(reviewedCheckbox).toHaveAttribute('aria-checked', 'false')
+    await user.click(reviewedCheckbox)
     await waitFor(() => {
+      expect(reviewedCheckbox).toHaveAttribute('aria-checked', 'true')
       expect(sectionFor('src/app.ts')).toHaveAttribute('data-reviewed', 'true')
       expect(sectionFor('src/app.ts')).toHaveAttribute('data-collapsed', 'true')
       expect(screen.getByTestId('diff-reviewed-progress')).toHaveTextContent('1/2')

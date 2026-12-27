@@ -1,10 +1,10 @@
 import type { FileDiffContentsLoader } from '@pierre/diffs'
-import { Check, ChevronDown, ChevronRight, FileCode2, FoldVertical, UnfoldVertical } from 'lucide-react'
-import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, FileCode2, FoldVertical, UnfoldVertical } from 'lucide-react'
+import { memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button, Checkbox, type CheckedState, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { cn } from '@renderer/utils/style'
 
@@ -39,6 +39,7 @@ export const DiffFileSection = memo(function DiffFileSection({
   canReview
 }: DiffFileSectionProps) {
   const { t } = useTranslation()
+  const reviewedCheckboxId = useId()
   const { state, actions, meta } = useDiffReview()
   const { registerSection, renderFileActions } = meta
   const sectionRef = useRef<HTMLDivElement | null>(null)
@@ -258,9 +259,12 @@ export const DiffFileSection = memo(function DiffFileSection({
     setManualCollapse({ reviewed, collapsed: !collapsed })
   }, [reviewed, collapsed])
 
-  const handleToggleReviewed = useCallback(() => {
-    toggleReviewed(file, !reviewed)
-  }, [file, reviewed, toggleReviewed])
+  const handleReviewedCheckedChange = useCallback(
+    (checked: CheckedState) => {
+      toggleReviewed(file, checked === true)
+    },
+    [file, toggleReviewed]
+  )
 
   const canExpandFullFile = Boolean(
     !collapsed &&
@@ -416,22 +420,27 @@ export const DiffFileSection = memo(function DiffFileSection({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {canReview ? (
-            <Button
-              type="button"
-              variant={reviewed ? 'secondary' : 'ghost'}
-              size="sm"
-              data-testid="diff-section-reviewed-toggle"
-              aria-pressed={reviewed}
+            <label
+              htmlFor={reviewedCheckboxId}
               className={cn(
-                'h-6 gap-1 px-2 text-xs',
+                'inline-flex h-6 cursor-pointer select-none items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
                 reviewed
-                  ? 'text-success hover:text-success'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              )}
-              onClick={handleToggleReviewed}>
-              <Check size={12} aria-hidden />
+                  ? 'border-success/30 bg-success/10 text-success'
+                  : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
+              )}>
+              <Checkbox
+                id={reviewedCheckboxId}
+                size="sm"
+                checked={reviewed}
+                data-testid="diff-section-reviewed-toggle"
+                className={cn(
+                  'size-3.5',
+                  reviewed && 'data-[state=checked]:border-success data-[state=checked]:text-success'
+                )}
+                onCheckedChange={handleReviewedCheckedChange}
+              />
               <span>{t('agent.diff.reviewed')}</span>
-            </Button>
+            </label>
           ) : null}
           {renderFileActions?.(file)}
           {!collapsed && resolvedFullContents === null && diffContent ? (
