@@ -353,7 +353,18 @@ function hasAuthoritativeHttpStatus(error: SerializedError): boolean {
   const status = error.statusCode ?? (error as Record<string, unknown>).status
   if (typeof status === 'number' && status >= 400) return true
   if (typeof status === 'string' && /^\d{3}$/.test(status.trim()) && Number(status) >= 400) return true
-  const text = [error.message, typeof error.responseBody === 'string' ? error.responseBody : ''].join('\n')
+  let dataText = ''
+  try {
+    dataText =
+      error.data !== undefined && error.data !== null
+        ? typeof error.data === 'string'
+          ? error.data
+          : JSON.stringify(error.data)
+        : ''
+  } catch {
+    dataText = ''
+  }
+  const text = [error.message, typeof error.responseBody === 'string' ? error.responseBody : '', dataText].join('\n')
   return extractHttpStatus(text) !== undefined
 }
 

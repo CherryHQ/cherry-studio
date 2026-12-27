@@ -458,6 +458,61 @@ describe('AgentChatContextProvider', () => {
     expect(prepared.models[0].request.messageId).toBeDefined()
   })
 
+  it('never deletes an admitted reply whose provider failure only carries the 503 prefix in its message text', async () => {
+    const userRowId = 'user-row-1'
+    const rejectedReplyId = 'assistant-rejected'
+    mocks.getSessionMessage.mockImplementation((_sessionId: string, id: string) =>
+      id === userRowId
+        ? {
+            id: userRowId,
+            sessionId: 'session-1',
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'follow up' }] }
+          }
+        : {
+            id: rejectedReplyId,
+            sessionId: 'session-1',
+            role: 'assistant',
+            status: 'error',
+            data: {
+              parts: [
+                {
+                  type: 'data-error',
+                  // No structured statusCode: the HTTP 503 only prefixes the
+                  // provider message, which `JSON.stringify(data)` packs as a
+                  // value. That is provider evidence, not a native busy
+                  // rejection, so the admitted reply must survive Retry.
+                  data: { name: 'Error', message: '503: Service unavailable or busy' }
+                }
+              ]
+            }
+          }
+    )
+    mocks.replyTo.mockReturnValue({ id: rejectedReplyId })
+    mocks.inputBinding.mockReturnValue({ contextId: null })
+    mocks.captureHead.mockReturnValue(rejectedReplyId)
+    mocks.branchTip.mockImplementation((_sessionId: string, id: string) => (id === userRowId ? rejectedReplyId : id))
+
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({
+        userMessageParts: [{ type: 'text', text: 'follow up' }],
+        resendUnsentMessageId: userRowId
+      })
+    )
+
+    // Fresh send appended after the preserved provider-error reply: no
+    // deletion, no branch retarget, and the saved user row is not reused.
+    expect(mocks.deleteSessionMessageTx).not.toHaveBeenCalled()
+    expect(mocks.runtimeRetargetBranchHead).not.toHaveBeenCalled()
+    expect(mocks.saveMessagesTx.mock.calls[0][1].parentId).toBe(rejectedReplyId)
+    expect(mocks.saveMessagesTx.mock.calls[0][1].messages).toHaveLength(2)
+    expect(prepared.reservedMessages?.map((message) => message.id)).not.toContain(userRowId)
+    expect(prepared.models[0].request.messageId).toBeDefined()
+    expect(prepared.models[0].request.messageId).not.toBe(rejectedReplyId)
+  })
+
   it('preserves typed workspace validation errors for the dispatch boundary', async () => {
     const workspaceError = Object.assign(new Error('workspace is unavailable'), {
       name: 'AgentSessionWorkspaceError',

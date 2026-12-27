@@ -1404,4 +1404,25 @@ describe('agent-session busy rejections (#26463)', () => {
       })
     ).toBe('busy')
   })
+
+  it('does not let busy wording override a structured HTTP 400', () => {
+    expect(classifyErrorCategory({ text: 'The server is still busy', status: 400 })).toBe('bad_request')
+  })
+
+  it('does not let busy wording override a text-only HTTP 400 prefix', () => {
+    const text = '400: The server is still busy'
+    expect(extractHttpStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it('recovers the status prefix packed inside a JSON message value', () => {
+    const serverText = JSON.stringify({ message: '503: Service unavailable or busy' })
+    expect(extractHttpStatus(serverText)).toBe(503)
+    expect(classifyErrorCategory({ text: serverText })).toBe('server')
+
+    const badRequestText = JSON.stringify({ message: '400: The server is still busy' })
+    expect(extractHttpStatus(badRequestText)).toBe(400)
+    expect(extractProviderRequestStatus(badRequestText)).toBe(400)
+    expect(classifyErrorCategory({ text: badRequestText })).toBe('bad_request')
+  })
 })

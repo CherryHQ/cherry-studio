@@ -46,18 +46,21 @@ export function isErrorCategory(value: unknown): value is ErrorCategory {
  * (CLI stderr, stored job errors); callers holding a real status field must pass that instead.
  * The number must sit in HTTP syntax (`HTTP 429`, `API Error: 403`, `Request rejected (429)`,
  * `API error (401)`, a leading `403:` or a leading `Error code: 400`), so durations are ignored.
+ * A JSON-packed message (`{"message":"503: …"}` from `JSON.stringify(errorData)`) puts that
+ * same leading prefix at the start of a string value, so it counts too — the status is the
+ * value's own prefix, not a number merely mentioned inside prose.
  */
 export function extractHttpStatus(text: string): number | undefined {
   const match =
-    /(?:\bHTTP(?:\/\d+(?:\.\d+)?)?\s+|\bAPI Error:\s*)([45]\d{2})\b|\b(?:Request rejected|API error) \(([45]\d{2})\)|^\s*(?:([45]\d{2}):|Error code:\s*([45]\d{2})(?=\s|:|$))/i.exec(
+    /(?:\bHTTP(?:\/\d+(?:\.\d+)?)?\s+|\bAPI Error:\s*)([45]\d{2})\b|\b(?:Request rejected|API error) \(([45]\d{2})\)|^\s*(?:([45]\d{2}):|Error code:\s*([45]\d{2})(?=\s|:|$))|:\s*"\s*(?:([45]\d{2}):|Error code:\s*([45]\d{2})(?=\s|:|$))/i.exec(
       text
     )
-  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4]) : undefined
+  return match ? Number(match.slice(1).find(Boolean)) : undefined
 }
 
 /** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
 export function extractProviderRequestStatus(text: string): 400 | undefined {
-  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\))/i.test(
+  return /^(?:\s*")?\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\))|:\s*"\s*(?:400:|Error code:\s*400(?=\s|:|$))/i.test(
     text
   )
     ? 400
@@ -85,10 +88,10 @@ export function isIncompleteMaxOutputTokensError(error: unknown): error is { mes
 /** Recover only a leading HTTP 5xx status prefix, never a status mentioned inside prose. */
 export function extractProviderServerStatus(text: string): number | undefined {
   const match =
-    /^\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|(?:Request rejected|API error) \((5\d{2})\))/i.exec(
+    /^\s*"?\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|(?:Request rejected|API error) \((5\d{2})\))|:\s*"\s*(?:(5\d{2}):|Error code:\s*(5\d{2})(?=\s|:|$))/i.exec(
       text
     )
-  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]) : undefined
+  return match ? Number(match.slice(1).find(Boolean)) : undefined
 }
 
 // Groq's entitlement response links to billing; the host confines this exception
@@ -846,8 +849,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Agent-session busy must win over transport buckets: a busy rejection means
-  // the previous turn is still running, not a network interruption.
-  if (isBusyErrorMessage(msg)) {
+  // the previous turn is still running, not a network interruption. A structured
+  // HTTP status (or a provider-request 400 prefix) is the provider's own
+  // diagnosis, though: busy-looking wording inside such a failure must not
+  // rebrand e.g. a 400 validation rejection as "wait for the previous turn".
+  if (status === undefined && extractProviderRequestStatus(text ?? '') === undefined && isBusyErrorMessage(msg)) {
     return 'busy'
   }
 
