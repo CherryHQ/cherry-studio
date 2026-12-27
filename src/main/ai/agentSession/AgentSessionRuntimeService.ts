@@ -116,6 +116,7 @@ import {
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
@@ -601,7 +602,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!actions || actions.edit) throw new AgentSessionEditError(actions?.edit ?? 'checkpoint_unsupported')
     const parts = snapshot.user.data.parts ?? []
     await validateEditedInput(parts)
-    return { messageId, version: snapshot.version, parts }
+    return { messageId, version: snapshot.version, parts, replacementScope: snapshot.replacementScope }
   }
 
   async changeWorkspace<T>(sessionId: string, commit: () => Promise<T>): Promise<T> {
@@ -4110,16 +4111,23 @@ export class AgentSessionRuntimeService extends BaseService {
     const invocation = parseAgentSlashCommand(text)
     if (!invocation) return { accepted: false }
     if (isAgentSkillName(invocation.name)) return { accepted: false, unrecognized: true }
+    const compact = invocation.name === 'compact' && (!commandName || commandName === 'compact')
+    if (compact) logger.info('Manual compaction requested', { sessionId })
+    const reject = (reason: StandaloneCompactionFailureReason) => {
+      if (!compact) return { accepted: false as const }
+      logger.info('Manual compaction rejected', { sessionId, reason })
+      return { accepted: false as const, notice: this.compactionRejectionNotice(reason) }
+    }
     const session = agentSessionService.getById(sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    if (!agent) return { accepted: false }
+    if (!agent) return reject('unavailable')
     const branchHead = agentSessionMessageService.captureHead(sessionId)
     if (
       expectedContextId &&
       childContexts.resolveBranchContextTx(application.get('DbService').getDb(), sessionId, branchHead).branchContext
         ?.row.id !== expectedContextId
     )
-      return { accepted: false }
+      return reject('stale')
     const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.commands?.({
       agent,
       session,
@@ -4128,9 +4136,8 @@ export class AgentSessionRuntimeService extends BaseService {
     const builtins = this.builtinCommands(agent.type)
     const commandNameOf = ({ name }: { name: string }) => name
     const builtin = findAgentSlashCommand(builtins, invocation.name, commandNameOf)
-    const compact = invocation.name === 'compact' && (!commandName || commandName === 'compact')
     const missing = (): { accepted: false; unrecognized?: true } =>
-      commandName ? { accepted: false } : { accepted: false, unrecognized: true }
+      commandName ? reject('unavailable') : { accepted: false, unrecognized: true }
 
     if (!builtin && !compact && !capabilities?.liveCatalog) return missing()
 
@@ -4147,11 +4154,11 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       throw error
     }
-    if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
+    if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return reject('stale')
     const existingEntry = this.entries.get(sessionId)
     if (existingEntry && (existingEntry.agentId !== agent.id || existingEntry.agentType !== agent.type)) {
       if (expectedConnection || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
-        return { accepted: false }
+        return reject('stale')
       }
       existingEntry.lastResumeToken = undefined
       existingEntry.usageCapture = undefined
@@ -4162,7 +4169,7 @@ export class AgentSessionRuntimeService extends BaseService {
         agentSessionMessageService.captureHead(sessionId) !== branchHead ||
         agentSessionService.getById(sessionId).agentId !== agent.id
       ) {
-        return { accepted: false }
+        return reject('stale')
       }
     }
     const connection = await this.ensureSessionConnection(sessionId)
@@ -4175,14 +4182,14 @@ export class AgentSessionRuntimeService extends BaseService {
       !generation ||
       (expectedConnection && generation !== expectedConnection)
     )
-      return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
+      return reject('stale')
 
     const live = capabilities?.liveCatalog
       ? await connection.getSupportedCommands?.(!commandName && capabilities.liveCatalog === 'query' ? true : undefined)
       : undefined
     const command = live ? findAgentSlashCommand([...live, ...builtins], invocation.name, commandNameOf) : builtin
     if (!this.isCurrentGeneration(entry, generation) || this.currentConnection(entry) !== connection) {
-      return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
+      return reject('stale')
     }
 
     if (commandName && command && command.name !== commandName) return missing()
@@ -4195,34 +4202,30 @@ export class AgentSessionRuntimeService extends BaseService {
       !!connection.executeCommand
 
     if ((entry.closing || entry.stopping) && !isIdleRequired) {
-      return { accepted: false, ...(compact && entry.stopping && { notice: this.compactionRejectionNotice('busy') }) }
+      return reject(entry.stopping ? 'busy' : 'stale')
     }
     let currentHead: string
     try {
       currentHead = agentSessionMessageService.captureHead(sessionId)
     } catch (error) {
       if ((entry.closing || entry.stopping) && isDataApiResourceNotFoundError(error, 'Session')) {
-        return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
+        return reject('stale')
       }
       throw error
     }
     if (currentHead !== branchHead) {
-      return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
+      return reject('stale')
     }
 
     if (entry.closing || entry.stopping) {
-      return this.rejectIdleRequiredIfBusy(sessionId, discovered) ?? { accepted: false }
+      return this.rejectIdleRequiredIfBusy(sessionId, discovered) ?? reject('stale')
     }
     if (entry.slashCommandRequestId) {
       if (isIdleRequired) {
         const rejected = this.rejectIdleRequiredIfBusy(sessionId, discovered)
         if (rejected) return rejected
       }
-      return {
-        accepted: false,
-        ...discovered,
-        ...(compact && { notice: this.compactionRejectionNotice('busy') })
-      }
+      return { ...reject('busy'), ...discovered }
     }
     if (command?.skill || command?.submitAsMessage) return { accepted: false, submitAsMessage: true }
     if (command?.argsAsMessage && invocation.args) return { accepted: false, submitAsMessage: true }
@@ -4243,6 +4246,7 @@ export class AgentSessionRuntimeService extends BaseService {
       command?.builtin !== false
     ) {
       const result = await this.runStandaloneCompaction(sessionId, generation, invocation.args || undefined)
+      if (!result.accepted) logger.info('Manual compaction rejected', { sessionId, reason: result.reason })
       const notice = result.accepted
         ? result.compacted === undefined
           ? undefined
@@ -4254,15 +4258,11 @@ export class AgentSessionRuntimeService extends BaseService {
       return { accepted: result.accepted, ...discovered, ...(notice && { notice }) }
     }
     if (!command) {
-      if (capabilities?.liveCatalog === 'query' && !live) return { accepted: false }
+      if (capabilities?.liveCatalog === 'query' && !live) return reject('unavailable')
       return missing()
     }
     if (!connection.executeCommand) {
-      return {
-        accepted: false,
-        ...discovered,
-        ...(compact && { notice: this.compactionRejectionNotice('unavailable') })
-      }
+      return { ...reject('unavailable'), ...discovered }
     }
     if (command.requiresIdle) {
       const rejected = this.rejectIdleRequiredIfBusy(sessionId, discovered)
@@ -4464,7 +4464,9 @@ export class AgentSessionRuntimeService extends BaseService {
       case 'failed':
         return {
           severity: 'error',
-          title: t('common.agent_compaction_failed'),
+          title: isCompactionContentFilterError(error, true)
+            ? t('common.agent_compaction_content_filtered')
+            : t('common.agent_compaction_failed'),
           ...(error ? { description: error } : {})
         }
     }
@@ -5357,15 +5359,19 @@ export class AgentSessionRuntimeService extends BaseService {
       sanitizedParts.length !== (turn.userMessage.data?.parts?.length ?? 0)
         ? { ...turn.userMessage, data: { ...turn.userMessage.data, parts: sanitizedParts } }
         : turn.userMessage
-    await connection.send({
+    const receipt = await connection.send({
       message: outboundMessage,
       systemReminder: turn.systemReminder === true,
-      ...(context && { context })
+      ...(context && {
+        context,
+        contextMode: resolvedHandover?.history.kind === 'delta' ? ('delta' as const) : ('seed' as const)
+      })
     })
     if (
       resolvedHandover?.handoff &&
       turn.taskIds.includes(turn.userMessage.id) &&
-      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context))
+      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context)) &&
+      !(receipt && receipt.handoffSuppressed)
     ) {
       try {
         agentSessionMessageService.attachContextHandoffPart?.(

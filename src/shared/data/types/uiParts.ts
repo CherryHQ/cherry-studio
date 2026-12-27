@@ -185,7 +185,10 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  * All custom DataUIPart types for Cherry Studio.
  * Used with `useChat({ dataPartSchemas })` to enable type-safe custom parts.
  */
+export type PromptProgressPartData = { percent: number; etaMs: number } | null
+
 export type CherryDataPartTypes = {
+  'prompt-progress': PromptProgressPartData
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
@@ -559,7 +562,8 @@ const STATIC_PART_HIDDEN = {
   'data-handoff': true,
   'data-clear': true,
   'data-code': false,
-  'data-retry': false
+  'data-retry': false,
+  'data-prompt-progress': true
 } as const satisfies Record<StaticMessagePartType, boolean>
 
 // Legacy persisted part type predating CherryDataPartTypes; kept hidden for backward compatibility.

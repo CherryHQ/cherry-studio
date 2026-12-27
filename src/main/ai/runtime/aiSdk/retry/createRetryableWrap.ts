@@ -120,6 +120,95 @@ export interface ModelAttemptPolicy {
   stickyModelId?: () => UniqueModelId | undefined
 }
 
+/**
+ * Upper bound for a rate-limit wait the API-key pool is willing to sit out.
+ * Longer windows fail fast instead of blocking the turn for minutes.
+ */
+const MAX_POOL_RETRY_AFTER_MS = 5 * 60_000
+
+const RETRY_AFTER_NUMBER = /^(?:\d+(?:\.\d+)?|\.\d+)$/
+
+/** Parses a complete non-negative decimal header value, rejecting trailing text. */
+function parseRetryAfterNumber(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!RETRY_AFTER_NUMBER.test(trimmed)) return undefined
+  const parsed = Number.parseFloat(trimmed)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function poolRetryAfterDelay(ms: number): number | undefined {
+  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_POOL_RETRY_AFTER_MS ? ms : undefined
+}
+
+/**
+ * Delay a 429 asked for: `retry-after-ms` wins, `retry-after` may be a number
+ * of seconds or an HTTP date. Returns `undefined` when the response carried no
+ * usable wait or asked for more than the pool's cap, so callers fail fast.
+ */
+function poolRetryAfterMs(headers: Record<string, string> | undefined): number | undefined {
+  if (!headers) return undefined
+  const retryAfterMs = headers['retry-after-ms']
+  if (retryAfterMs !== undefined) {
+    const parsed = parseRetryAfterNumber(retryAfterMs)
+    return parsed === undefined ? undefined : poolRetryAfterDelay(parsed)
+  }
+  const raw = headers['retry-after']
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const seconds = parseRetryAfterNumber(trimmed)
+  if (seconds !== undefined) return poolRetryAfterDelay(seconds * 1_000)
+  const at = Date.parse(trimmed)
+  if (!Number.isFinite(at)) return undefined
+  return poolRetryAfterDelay(at - Date.now())
+}
+
+/**
+ * Keeps a retry rule's attempt budget continuous when the same replacement
+ * credential runs again in a later nested wrapper within one model call.
+ */
+function limitRetriesAfterPriorAttempts(
+  rule: Retryable<LanguageModel>,
+  priorAttempts: number
+): Retryable<LanguageModel> {
+  return async (context) => {
+    const retry = await rule(context)
+    if (!retry) return
+    const maxAttempts = (retry.maxAttempts ?? 1) - priorAttempts
+    if (maxAttempts <= 0) return
+    return { ...retry, maxAttempts }
+  }
+}
+
+function retryOptionsFromCallOptions(params: LanguageModelV3CallOptions): FallbackCallOptions {
+  const {
+    prompt,
+    maxOutputTokens,
+    temperature,
+    stopSequences,
+    topP,
+    topK,
+    presencePenalty,
+    frequencyPenalty,
+    seed,
+    headers,
+    providerOptions
+  } = params
+  return {
+    prompt,
+    maxOutputTokens,
+    temperature,
+    stopSequences,
+    topP,
+    topK,
+    presencePenalty,
+    frequencyPenalty,
+    seed,
+    headers,
+    providerOptions
+  }
+}
+
 function rememberFallback(resolve: FallbackResolver): FallbackResolver {
   let result: Promise<RetryFallback | null> | undefined
   return async () => {
@@ -395,14 +484,49 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       }
 
       let selectedCredential = activeCredential
+      /** Set once the pool has spent its extra attempt on a pool-wide rate-limit wait. */
+      let waitedOutRateLimit = false
+      /**
+       * Per-operation attempts and last dispatched options of each replacement
+       * credential, so a delayed retry continues its existing budget instead of
+       * resetting it.
+       */
+      const credentialStates = new Map<number, { attempts: number; options?: FallbackCallOptions }>()
+      const recordCredentialAttempt = (index: number, params: LanguageModelV3CallOptions) => {
+        const state = credentialStates.get(index) ?? { attempts: 0 }
+        state.attempts += 1
+        state.options = retryOptionsFromCallOptions(params)
+        credentialStates.set(index, state)
+      }
+      const trackCredentialAttempts = (candidate: NonNullable<typeof activeCredential>, model: LanguageModelV3) =>
+        wrapLanguageModel({
+          model,
+          middleware: {
+            specificationVersion: 'v3',
+            wrapGenerate: async ({ doGenerate, params }) => {
+              recordCredentialAttempt(candidate.index, params)
+              return doGenerate()
+            },
+            wrapStream: async ({ doStream, params }) => {
+              recordCredentialAttempt(candidate.index, params)
+              return doStream()
+            }
+          }
+        })
       const wrapCredential = (candidate: NonNullable<typeof activeCredential>) => {
-        const model = withActivation(attemptModel(candidate.fallback), () => {
+        const priorAttempts = credentialStates.get(candidate.index)?.attempts ?? 0
+        const model = withActivation(trackCredentialAttempts(candidate, attemptModel(candidate.fallback)), () => {
           selectedCredential = candidate
           activeCredential = candidate
           options.onFallbackActivated?.(candidate.fallback)
         })
         if (repairPrimary) autoToolChoiceEligible.add(model)
-        return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
+        if (!sameModelRetries.length) return model
+        const retries =
+          priorAttempts > 0
+            ? sameModelRetries.map((rule) => limitRetriesAfterPriorAttempts(rule, priorAttempts))
+            : sameModelRetries
+        return createRetryableModel({ model, retries, onRetry })
       }
 
       const keyPoolModel = credentialResolvers.length
@@ -416,15 +540,39 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                 ? wrapCredential(selectedCredential)
                 : primary,
             retries: [
-              async ({ current }) => {
+              async ({ current, attempts }) => {
+                // Cached exhaustion stays terminal until a fresh model call starts.
+                if (exhaustedApiKeyError) return
                 if (!isErrorAttempt(current)) return
                 const error = getTerminalModelError(current.error)
                 if (!APICallError.isInstance(error) || (error.statusCode !== 401 && error.statusCode !== 429)) return
+                if (waitedOutRateLimit) {
+                  exhaustedApiKeyError = error
+                  return
+                }
                 const index = (selectedCredential?.index ?? -1) + 1
                 const resolve = credentialResolvers[index]
                 if (!resolve) {
-                  exhaustedApiKeyError = error
-                  return
+                  // Every enabled key answered. A 429 that advertises a wait is a
+                  // rate limit on the key that sent it, so spend one last attempt
+                  // on that key once its window is expected to reopen instead of
+                  // failing the moment the pool is empty.
+                  const waitMs =
+                    error.statusCode === 429 && error.isRetryable !== false
+                      ? poolRetryAfterMs(error.responseHeaders)
+                      : undefined
+                  if (waitMs === undefined) {
+                    exhaustedApiKeyError = error
+                    return
+                  }
+                  const state = selectedCredential ? credentialStates.get(selectedCredential.index) : undefined
+                  waitedOutRateLimit = true
+                  return {
+                    model: selectedCredential ? wrapCredential(selectedCredential) : primary,
+                    options: state?.options,
+                    delay: waitMs,
+                    maxAttempts: attempts.length + 1
+                  }
                 }
                 const fallback = await resolve()
                 if (!fallback) return

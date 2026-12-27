@@ -359,6 +359,8 @@ describe('listModels — Uttapen model kinds', () => {
           { id: 'google/veo-3.1-fast', kind: 'video', output_modalities: ['video'] },
           { id: 'openai/gpt-4o-mini-tts', kind: 'speech', output_modalities: ['speech'] },
           { id: 'google/lyria-4', kind: 'music', output_modalities: ['text', 'audio'] },
+          { id: 'recraft/remove-background', kind: 'image', input_modalities: ['image'], output_modalities: ['image'] },
+          { id: 'vendor/unknown-kind', kind: 'constructor' },
           { id: 42 }
         ]
       })
@@ -382,7 +384,7 @@ describe('listModels — Uttapen model kinds', () => {
       ['openai/gpt-4o-mini-tts', [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH], [MODEL_CAPABILITY.AUDIO_GENERATION]]
     ])
     expect(models[0]).toMatchObject({ name: 'Uttapen Tuta 1.1', contextWindow: 1000000 })
-    expect(excludedModelIds).toEqual(['google/lyria-4'])
+    expect(excludedModelIds).toEqual(['google/lyria-4', 'recraft/remove-background', 'vendor/unknown-kind'])
     expect((aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }).url).toBe('https://api.uttapen.com/v1/models')
   })
 })

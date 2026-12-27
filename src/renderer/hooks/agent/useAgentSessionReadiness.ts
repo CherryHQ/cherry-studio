@@ -1,7 +1,8 @@
-import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
+import { useSharedCacheSelector, useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import {
   AGENT_SESSION_READINESS_CACHE_KEY,
   isAgentSessionReadinessSnapshot,
+  isPendingApprovalReadiness,
   type AgentSessionReadinessSnapshot
 } from '@shared/ai/agentSessionReadiness'
 
@@ -19,4 +20,11 @@ export function useAgentSessionReadiness(sessionId: string | undefined): AgentSe
 
   if (!sessionId || !isAgentSessionReadinessSnapshot(cached)) return IDLE_READINESS
   return cached
+}
+
+/** Batched pending-approval flags for session lists; keeps raw readiness cache access inside this hook module. */
+export function useAgentSessionPendingApprovalStatuses(sessionIds: readonly string[]): readonly boolean[] {
+  return useSharedCacheSelector(sessionIds.map(AGENT_SESSION_READINESS_CACHE_KEY), (values) =>
+    values.map(isPendingApprovalReadiness)
+  )
 }

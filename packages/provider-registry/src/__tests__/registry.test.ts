@@ -293,6 +293,24 @@ describe('portable registry', () => {
   })
 })
 
+describe('prototype-safe lookups and AI Studio alias resolution', () => {
+  it('does not throw when a model or override id collides with Object.prototype keys', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(() => registry.findModel('constructor')).not.toThrow()
+    expect(registry.findModel('constructor')).toBeNull()
+    expect(registry.findModel('org/constructor')).toBeNull()
+    expect(registry.findOverride('gateway', 'constructor')).toBeNull()
+  })
+
+  it('resolves the AI Studio gemini-4-helium alias to gemini-helium', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(registry.findModel('gemini-4-helium')?.id).toBe('gemini-helium')
+    expect(registry.findOverride('gemini', 'gemini-4-helium')?.modelId).toBe('gemini-helium')
+  })
+})
+
 describe('parseModelSnapshot', () => {
   it('keeps valid entries and known vocabulary when a newer catalog contains incompatible entries', () => {
     const parsed = parseModelSnapshot({

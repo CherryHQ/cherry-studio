@@ -268,6 +268,7 @@ export const TokenDanceModelsResponseSchema = z.object({
 
 const UttapenModelSchema = OpenAIModelSchema.extend({
   kind: z.string().nullish(),
+  input_modalities: z.array(z.string()).nullish(),
   output_modalities: z.array(z.string()).nullish(),
   context_length: z.number().nullish()
 })

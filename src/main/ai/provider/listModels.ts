@@ -753,13 +753,19 @@ const UTTAPEN_KIND_ENDPOINTS: Record<string, EndpointType> = {
   video: ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION
 }
 
-/** `undefined` means no endpoint here can run the model (e.g. `music`). Uttapen's own chat models carry no `kind`. */
+/**
+ * `undefined` means no endpoint here can run the model: `music`, or an image model that takes no text prompt
+ * (background removal). Uttapen's own chat models carry no `kind`.
+ */
 function resolveUttapenEndpointType(
   model: z.infer<typeof UttapenModelsResponseSchema>['data'][number]
 ): EndpointType | undefined {
   // Embedding models are listed under the `text` kind.
   if (model.output_modalities?.includes('embeddings')) return ENDPOINT_TYPE.OPENAI_EMBEDDINGS
-  return UTTAPEN_KIND_ENDPOINTS[model.kind ?? 'text']
+  const kind = model.kind ?? 'text'
+  if (kind === 'image' && model.input_modalities && !model.input_modalities.includes('text')) return undefined
+  // `kind` is a server-supplied string, so only own keys count (`constructor` would otherwise resolve).
+  return Object.hasOwn(UTTAPEN_KIND_ENDPOINTS, kind) ? UTTAPEN_KIND_ENDPOINTS[kind] : undefined
 }
 
 const uttapenFetcher: ModelFetcher = {
