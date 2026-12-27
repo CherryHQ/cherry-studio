@@ -3,8 +3,12 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { redactionValueHitTable } from '@data/db/schemas/redactionAudit'
-import { redactionAuditService, type RecordRedactionRequestInput } from '@data/services/RedactionAuditService'
+import { redactionRequestAuditTable, redactionValueHitTable } from '@data/db/schemas/redactionAudit'
+import {
+  redactionAuditService,
+  type RecordRedactionHitInput,
+  type RecordRedactionRequestInput
+} from '@data/services/RedactionAuditService'
 import { hashRedactionValue } from '@main/ai/redaction/engine'
 import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
 import type { EncryptedRedactionValue } from '@main/utils/redactionValueCrypto'
@@ -51,6 +55,19 @@ function sample(createdAt = Date.now()): RecordRedactionRequestInput {
         restoredOccurrences: 0
       }
     ]
+  }
+}
+
+function emailHit(original: string): RecordRedactionHitInput {
+  return {
+    valueHash: hashRedactionValue(original),
+    original,
+    maskedPreview: '***',
+    placeholder: '[CS_EMAIL_1]',
+    layer: 'rule',
+    category: 'email',
+    occurrences: 1,
+    restoredOccurrences: 0
   }
 }
 
@@ -162,6 +179,32 @@ describe('RedactionAuditService', () => {
     expect(redactionAuditService.revealOriginalByHash(hash)).toBeNull()
   })
 
+  it('regenerates previews before inserting masked-only hits even when the caller supplies plaintext', () => {
+    mockCrypto.encryptRedactionOriginal.mockReturnValue({ encryptedOriginal: null, storageMode: 'masked_only' })
+    const input = sample()
+    const originals = ['x', '*', '***', 'abcd****xyz', 'a@example.com', 'unmasked-password']
+    const hits = originals.map(
+      (original, index): RecordRedactionHitInput => ({
+        ...input.hits[0],
+        original,
+        valueHash: hashRedactionValue(original),
+        maskedPreview: original,
+        placeholder: `[CS_CUSTOM_${index + 1}]`,
+        category: original.includes('@') ? 'email' : 'password'
+      })
+    )
+
+    redactionAuditService.recordRequestAudit({ ...input, hits })
+    const rows = application.get('DbService').getDb().select().from(redactionValueHitTable).all()
+    expect(rows).toHaveLength(originals.length)
+    for (const { original, valueHash } of hits) {
+      const row = rows.find((item) => item.valueHash === valueHash)
+      expect(row?.encryptedOriginal).toBeNull()
+      expect(row?.maskedPreview).not.toContain(original)
+      if (original.includes('@')) expect(row?.maskedPreview).toBe('***@example.com')
+    }
+  })
+
   it.each([true, false])(
     'never persists connection details in previews with encryption available = %s',
     (available) => {
@@ -211,24 +254,164 @@ describe('RedactionAuditService', () => {
     }
   })
 
+  it('paginates requests and value groups deterministically across tied dates and counts', () => {
+    const now = Date.now()
+    const originals = Array.from({ length: 270 }, (_, index) => `user${index}@example.com`)
+    const records = originals.map((original, index) =>
+      redactionAuditService.recordRequestAudit({ ...sample(now), requestId: `r${index}`, hits: [emailHit(original)] })
+    )
+    const orderedRecords = records.sort((a, b) => b.id.localeCompare(a.id))
+    const orderedHashes = originals.map(hashRedactionValue).sort()
+
+    for (const search of [undefined, '@EXAMPLE.COM']) {
+      const filter = { limit: 10, offset: 250, search }
+      const requests = redactionAuditService.listRequests(filter)
+      const values = redactionAuditService.listDistinctValues(filter)
+      expect(requests).toEqual(orderedRecords.slice(250, 260))
+      expect(values.map((row) => row.valueHash)).toEqual(orderedHashes.slice(250, 260))
+    }
+    expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalled()
+  })
+
+  it('aggregates matching hits across layers, counting each request once and using the latest classification', () => {
+    const now = Date.now()
+    const email = emailHit('contact@example.com')
+    const password: RecordRedactionHitInput = {
+      ...email,
+      category: 'password',
+      layer: 'secret',
+      placeholder: '[CS_PASSWORD_1]',
+      occurrences: 2,
+      restoredOccurrences: 1
+    }
+    redactionAuditService.recordRequestAudit({ ...sample(now - 1000), hits: [password, email] })
+    mockCrypto.encryptRedactionOriginal.mockReturnValueOnce({ encryptedOriginal: null, storageMode: 'masked_only' })
+    redactionAuditService.recordRequestAudit({
+      ...sample(now),
+      requestId: 'gateway',
+      sourceType: 'gateway',
+      sourceName: 'Client',
+      providerId: 'second',
+      providerName: 'Second',
+      hits: [password]
+    })
+
+    expect(redactionAuditService.listDistinctValues()).toMatchObject([
+      {
+        valueHash: email.valueHash,
+        totalOccurrences: 5,
+        restoredOccurrences: 2,
+        requestCount: 2,
+        layer: 'secret',
+        category: 'password',
+        lastSeenAt: now,
+        sources: ['Client', 'Chat'],
+        providers: ['Second', 'Provider'],
+        canReveal: true
+      }
+    ])
+    expect(redactionAuditService.listDistinctValues({ layer: 'rule' })).toMatchObject([
+      {
+        totalOccurrences: 1,
+        restoredOccurrences: 0,
+        requestCount: 1,
+        category: 'email',
+        sources: ['Chat'],
+        providers: ['Provider']
+      }
+    ])
+    expect(redactionAuditService.listDistinctValues({ sourceType: 'gateway', providerId: 'second' })).toMatchObject([
+      {
+        totalOccurrences: 2,
+        canReveal: false,
+        sources: ['Client']
+      }
+    ])
+    expect(redactionAuditService.listDistinctValues({ sourceType: 'gateway', providerId: 'provider' })).toEqual([])
+    expect(redactionAuditService.listDistinctValues({ sourceType: 'gateway', search: 'contact' })).toEqual([])
+  })
+
+  it('reuses only successful original matches per search and still checks every preview', () => {
+    const now = Date.now()
+    const email = emailHit('contact@example.com')
+    const password: RecordRedactionHitInput = { ...email, category: 'password', layer: 'secret' }
+    const save = (requestId: string, age: number, hit: RecordRedactionHitInput) =>
+      redactionAuditService.recordRequestAudit({ ...sample(now - age), requestId, hits: [hit] })
+
+    mockCrypto.encryptRedactionOriginal.mockReturnValueOnce({
+      encryptedOriginal: 'unreadable',
+      storageMode: 'encrypted'
+    })
+    save('unreadable', 0, password)
+    save('first', 1, password)
+    save('second', 2, password)
+    mockCrypto.encryptRedactionOriginal.mockReturnValueOnce({ encryptedOriginal: null, storageMode: 'masked_only' })
+    save('masked', 3, email)
+
+    const searchIds = (search: string) => redactionAuditService.listRequests({ search }).map((row) => row.requestId)
+    expect(searchIds('contact')).toEqual(['first', 'second'])
+    expect(mockCrypto.decryptRedactionOriginal).toHaveBeenCalledTimes(2)
+
+    mockCrypto.decryptRedactionOriginal.mockClear()
+    expect(searchIds('***@example.com')).toEqual(['masked'])
+    expect(mockCrypto.decryptRedactionOriginal).toHaveBeenCalledTimes(2)
+    expect(redactionAuditService.listDistinctValues({ search: '***@example.com' })).toMatchObject([
+      { valueHash: email.valueHash, requestCount: 4 }
+    ])
+    expect(mockCrypto.decryptRedactionOriginal).toHaveBeenCalledTimes(2)
+  })
+
+  it('applies search before pagination and avoids decrypting excluded or later results', () => {
+    const now = Date.now()
+    for (const [index, requestId] of ['older', 'second', 'first', 'excluded'].entries()) {
+      redactionAuditService.recordRequestAudit({
+        ...sample(now - 100 + index),
+        requestId,
+        providerId: requestId === 'excluded' ? 'other' : 'provider',
+        hits: [emailHit(`${requestId}-needle@example.com`)]
+      })
+    }
+    redactionAuditService.recordRequestAudit({
+      ...sample(now),
+      requestId: 'metadata',
+      sourceName: 'Needle',
+      hits: [emailHit('metadata@example.com')]
+    })
+
+    const filter = { providerId: 'provider', search: ' NEEDLE ', limit: 1, offset: 1 }
+    expect(redactionAuditService.listRequests(filter).map((row) => row.requestId)).toEqual(['first'])
+    expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalledWith('enc:metadata@example.com')
+    expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalledWith('enc:second-needle@example.com')
+    expect(redactionAuditService.listDistinctValues(filter).map((row) => row.valueHash)).toEqual([
+      hashRedactionValue('second-needle@example.com')
+    ])
+    expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalledWith('enc:excluded-needle@example.com')
+    expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalledWith('enc:older-needle@example.com')
+  })
+
   it('commits all 3000 distinct hits and the request within the SQLite bind limit', () => {
     const input = sample()
-    const hits = Array.from({ length: 3000 }, (_, i) => {
-      const original = `id${i}@unit.test`
-      return {
-        ...input.hits[0],
-        original,
-        valueHash: hashRedactionValue(original),
-        maskedPreview: 'i***@unit.test',
-        placeholder: `[CS_EMAIL_${i + 1}]`,
-        category: 'email' as const,
-        layer: 'rule' as const
-      }
-    })
+    const hits = Array.from({ length: 3000 }, (_, i) => ({
+      ...emailHit(`id${i}@unit.test`),
+      placeholder: `[CS_EMAIL_${i + 1}]`
+    }))
     const { id } = redactionAuditService.recordRequestAudit({ ...input, hits })
     expect(redactionAuditService.getRequestDetail(id)?.hits).toHaveLength(3000)
     expect(redactionAuditService.getOverviewStats().distinctValueCount).toBe(3000)
     expect(redactionAuditService.listDistinctValues({ offset: 2999 })).toHaveLength(1)
+  })
+
+  it('rolls back the request and earlier batches when the final hit violates a database constraint', () => {
+    const input = sample()
+    const hits = Array.from({ length: 200 }, (_, i) => emailHit(`id${i}@unit.test`))
+    hits.push({ ...input.hits[0], layer: 'invalid' as RecordRedactionHitInput['layer'] })
+
+    expect(() => redactionAuditService.recordRequestAudit({ ...input, hits })).toThrow(
+      /CHECK constraint failed: redaction_value_hit_layer_check/
+    )
+    const db = application.get('DbService').getDb()
+    expect(db.select().from(redactionRequestAuditTable).all()).toEqual([])
+    expect(db.select().from(redactionValueHitTable).all()).toEqual([])
   })
 
   it('scrubs old previews and removes expired rows at startup, on retention changes and while running', async () => {
