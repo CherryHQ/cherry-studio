@@ -44,6 +44,8 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 
 对 App 宣告支持 `inline` 展示模式。根据界面报告的尺寸调整高度，并限制最大高度。容器、主题或语言变化时更新宿主上下文。界面初始化失败，或需要宿主尚未提供的展示模式和能力时，工具结果仍可查看。
 
+宿主为深色时，若内嵌页面未声明配色方案，Chromium 会在其后绘制不透明的白色画布，深色 App 周围因此出现白边。`prepareMcpAppResource` 会加入一条样式规则：当宿主为深色，且 App 在 `html` 或 `body` 元素上标记了 `data-color-mode="dark"`、`data-theme="dark"` 或 `dark` 类时，页面使用深色画布。该规则位于最先声明的层叠层，并跳过带有 `color-scheme` meta 标签的页面，因此 App 自己的声明优先。没有标记的 App 保留白色画布，因为它可能依赖默认的深色文字。
+
 全屏和画中画是可单独支持的标准展示能力。[Claude 侧栏](https://claude.com/docs/connectors/building/mcp-apps/display-modes)、[由运行中的界面注册的工具](https://claude.com/docs/connectors/building/mcp-apps/app-tools)、全局入口、嵌套网站、绑定到厂商域名的沙箱来源和文件下载，需要单独确定产品行为和权限。若要让模型调用界面注册的工具，还需跟踪运行中的工具目录及其生命周期。`ui/update-model-context`、自动开启对话轮次和持久化 App 状态留待后续支持。
 
 ### 交付顺序
@@ -58,6 +60,8 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 - 在对话文档中渲染 App HTML，或用通用 MCP 客户端转发桥接调用。独立宿主与显式转发可隔离第三方代码，并对每次请求执行对话和来源策略。
 - 直接使用移动端 WebView 外壳。其交互和权限设计可作参考。桌面端由 Electron 管理框架身份、请求策略和原生能力。
 - 模拟旧版 ChatGPT 组件运行时。[Pizzaz](https://github.com/openai/openai-apps-sdk-examples/tree/main/pizzaz_server_node)使用 `openai/outputTemplate` 别名和 `text/html+skybridge`。宿主接受标准声明和标准 HTML MIME 类型，不注入 `window.openai`，也不识别仅 OpenAI 使用的启动元数据。
+- 为所有未声明配色方案的 App 声明 `light dark`。这会消除全部白色画布，但在固定白色背景的卡片上，默认文字会变成白色；该标签还会覆盖脚本稍后添加的声明。
+- 由宿主外壳将内嵌框架设为透明。默认的黑色文字会直接落在深色外壳上。
 
 ## 验证
 
@@ -72,6 +76,8 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 - AC9 — `src/main/ai/mcp/mcpAppNetwork.ts`、`src/main/ai/mcp/mcpAppResource.ts` 和 `src/main/ai/mcp/__tests__/mcpAppResource.test.ts` 实施 `resourceDomains` 静态资源白名单并在拦截时回退至普通结果。
 - AC10 — `src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx` 和 `src/renderer/components/chat/messages/tools/mcp/McpAppResultCards.tsx` 自动渲染无外部来源的 App、对声明外部来源的 App 等待确认，并在折叠/缩放/滚动期间保持已打开界面挂载。
 - AC11 — `src/main/ai/mcp/mcpAppTool.ts`、`src/main/ai/mcp/mcpAppResource.ts` 和 `src/preload/mcpAppGuest.ts` 仅接受标准 MCP Apps 声明与 HTML MIME 类型，且不注入 `window.openai`。
+- Regression — `src/main/ai/mcp/__tests__/mcpAppResource.test.ts`：可发现没有深色标记或自行声明配色方案的 App 被套用深色画布，以及页面渲染模式被改变。
+- Regression — `src/main/ai/mcp/__tests__/McpAppViewService.test.ts`：可发现应用主题与系统主题不一致时，已打开或新打开的 App 没有收到应用主题。
 
 ## 后果
 

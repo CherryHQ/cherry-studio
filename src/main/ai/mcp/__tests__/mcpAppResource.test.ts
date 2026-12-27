@@ -63,35 +63,63 @@ describe('prepareMcpAppResource', () => {
     }
   })
 
-  describe('color scheme', () => {
-    const prepare = (text: string) => prepareMcpAppResource([{ ...resource, text }], uri).html
-    const colorScheme = (document: Document) =>
-      document.head.querySelector('meta[name="color-scheme"]')?.getAttribute('content')
+  describe('dark canvas', () => {
+    const prepare = (text: string) =>
+      new JSDOM(prepareMcpAppResource([{ ...resource, text }], uri).html).window.document
+    const hasDarkCanvas = (document: Document) => {
+      const css = document.head.querySelector('style')!.textContent
+      const [, selector] = /^@layer [\w-]+\{@media \(prefers-color-scheme:dark\)\{(.+)\{color-scheme:dark\}\}\}$/.exec(
+        css
+      )!
+      return document.documentElement.matches(selector)
+    }
 
     it.each([
       ['a fragment', '<main>Board</main>'],
       ['a document without a head', '<!doctype html><html lang="en"><body class="app">Board</body></html>'],
       [
         'a full document',
-        '<!DOCTYPE html>\n<html lang="en"><head data-app="1"><title>Board</title></head><body></body></html>'
+        '<!DOCTYPE html>\n<html lang="en"><head data-app="1"><style>p{margin:0}</style></head><body></body></html>'
       ],
       ['a comment before the doctype', '<!-- built <head> --><!doctype html><p>Board</p>'],
-      ['the words only inside a script', `<!doctype html><script>'<meta name="color-scheme" content="light">'</script>`]
-    ])('lets an app that declares none follow the host theme: %s', (_name, text) => {
+      ['a comment that ends in --!>', '<!-- built --!><!doctype html><p>Board</p>'],
+      [
+        'a > inside an attribute',
+        `<!doctype html><html data-a="1>0" data-b='>'><head></head><body>Board</body></html>`
+      ],
+      ['a header element', '<!doctype html><header>Board</header>']
+    ])('adds its style first and changes nothing else: %s', (_name, text) => {
       const before = new JSDOM(text).window.document
-      const after = new JSDOM(prepare(text)).window.document
+      const after = prepare(text)
 
-      expect(colorScheme(after)).toBe('light dark')
       expect(after.compatMode).toBe(before.compatMode)
-      after.head.querySelector('meta[name="color-scheme"]')?.remove()
+      expect(after.head.firstElementChild?.textContent).toContain('@layer cherry-mcp-app')
+      after.head.firstElementChild?.remove()
       expect(after.documentElement.outerHTML).toBe(before.documentElement.outerHTML)
     })
 
     it.each([
-      '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light"></head></html>',
-      '<META NAME="Color-Scheme" CONTENT="only light"><p>Board</p>'
-    ])("keeps the app's own declaration: %s", (text) => {
-      expect(prepare(text)).toBe(text)
+      '<html data-theme="dark">',
+      '<html class="app dark">',
+      '<body data-color-mode="dark" data-dark-theme="dark">'
+    ])('covers an app that marks itself dark: %s', (text) => {
+      expect(hasDarkCanvas(prepare(text))).toBe(true)
+    })
+
+    it.each([
+      '<div style="background:#fff">Issue created successfully</div>',
+      '<body data-color-mode="light"><div class="dark">Board</div>'
+    ])('leaves an app alone that does not: %s', (text) => {
+      expect(hasDarkCanvas(prepare(text))).toBe(false)
+    })
+
+    it("yields to the app's own declaration, also one added by a script", () => {
+      expect(hasDarkCanvas(prepare('<META NAME="Color-Scheme" CONTENT="light"><body class="dark">'))).toBe(false)
+
+      const document = prepare('<body class="dark">')
+      const meta = Object.assign(document.createElement('meta'), { name: 'color-scheme', content: 'light' })
+      document.head.append(meta)
+      expect(hasDarkCanvas(document)).toBe(false)
     })
   })
 })

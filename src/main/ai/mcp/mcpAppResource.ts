@@ -1,7 +1,6 @@
 import { isIP } from 'node:net'
 
 import { McpUiResourceMetaSchema, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
-import { Parser } from 'htmlparser2'
 
 import type { McpResource } from '@shared/types/mcp'
 
@@ -38,27 +37,25 @@ function exactHttpsOrigins(domains: string[] = []): string[] {
   })
 }
 
-/** Chromium paints an opaque white canvas behind a framed page that declares no color scheme in a dark host. */
-function withDefaultColorScheme(html: string): string {
+/**
+ * In a dark host, Chromium paints an opaque white canvas behind a framed page that declares no color scheme.
+ * Only an app that marks itself dark gets a dark canvas: any other may rely on the default dark text.
+ * The layer comes first and the rule skips apps with a color-scheme meta tag, so an app's own declaration wins.
+ */
+const darkCanvasSelector = ['[data-color-mode="dark"]', '[data-theme="dark"]', '.dark']
+  .flatMap((mark) => [`:root${mark}`, `:root:has(body${mark})`])
+  .map((selector) => `${selector}:not(:has(meta[name="color-scheme" i]))`)
+  .join(',')
+const darkCanvasStyle = `<style>@layer cherry-mcp-app{@media (prefers-color-scheme:dark){${darkCanvasSelector}{color-scheme:dark}}}</style>`
+
+/** Inserts the style after the doctype and any opening html and head tags, so the page keeps its rendering mode. */
+function withDarkCanvas(html: string): string {
+  // Whitespace, a comment (browsers also end one at `--!>`), an XML declaration, the doctype, or an html or head tag.
+  const preamble =
+    /\s+|<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>|<!doctype[^>]*>|<(?:html|head)(?=[\s/>])(?:[^"'>]|"[^"]*"|'[^']*')*>/iy
   let insertAt = 0
-  let inPreamble = true
-  let declared = false
-  const parser = new Parser({
-    onprocessinginstruction() {
-      if (inPreamble) insertAt = parser.endIndex + 1
-    },
-    ontext(text) {
-      if (text.trim()) inPreamble = false
-    },
-    onopentag(name, attributes) {
-      if (inPreamble && (name === 'html' || name === 'head')) insertAt = parser.endIndex + 1
-      else inPreamble = false
-      if (name === 'meta' && attributes.name?.toLowerCase() === 'color-scheme') declared = true
-    }
-  })
-  parser.end(html)
-  if (declared) return html
-  return `${html.slice(0, insertAt)}<meta name="color-scheme" content="light dark">${html.slice(insertAt)}`
+  while (preamble.test(html)) insertAt = preamble.lastIndex
+  return html.slice(0, insertAt) + darkCanvasStyle + html.slice(insertAt)
 }
 
 export function prepareMcpAppResource(contents: McpResource[], uri: string) {
@@ -78,7 +75,7 @@ export function prepareMcpAppResource(contents: McpResource[], uri: string) {
   const connect = exactHttpsOrigins(meta.csp?.connectDomains)
   const assetSources = assets.join(' ')
   return {
-    html: withDefaultColorScheme(item.text),
+    html: withDarkCanvas(item.text),
     origins: [...new Set([...assets, ...connect])],
     csp: [
       "default-src 'none'",

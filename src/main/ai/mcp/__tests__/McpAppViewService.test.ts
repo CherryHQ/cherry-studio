@@ -4,9 +4,15 @@ import { ipcMain, nativeTheme } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
+import { ThemeService } from '@main/services/ThemeService'
+import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
 
-const mocks = vi.hoisted(() => ({ owner: undefined as unknown, send: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  owner: undefined as unknown,
+  send: vi.fn(),
+  setAppTheme: undefined as unknown as (theme: ThemeMode) => void
+}))
 
 vi.mock('@application', () => ({
   application: {
@@ -19,7 +25,16 @@ vi.mock('@application', () => ({
             run(new AbortController().signal)
         }
       }
-      if (name === 'IpcApiService') return { send: mocks.send }
+      if (name === 'IpcApiService') return { send: mocks.send, broadcast: () => {} }
+      if (name === 'PreferenceService') {
+        return {
+          get: () => 'system',
+          subscribeChange: (_key: string, listener: typeof mocks.setAppTheme) => {
+            mocks.setAppTheme = listener
+            return () => {}
+          }
+        }
+      }
       throw new Error(`unexpected service: ${name}`)
     }
   }
@@ -148,5 +163,39 @@ describe('McpAppViewService theme', () => {
 
     await app.finish()
     expect(app.themes()).toEqual([{ theme: 'dark' }])
+  })
+
+  it.each([
+    { os: 'light', chosen: ThemeMode.dark },
+    { os: 'dark', chosen: ThemeMode.light }
+  ])('follows the $chosen app theme on a $os system, then the system again', async ({ os, chosen }) => {
+    // Electron resolves shouldUseDarkColors from themeSource first and the system second.
+    let source = 'system'
+    Object.defineProperty(nativeTheme, 'themeSource', {
+      configurable: true,
+      get: () => source,
+      set: (value: string) => {
+        source = value
+        setTheme((value === 'system' ? os : value) as 'light' | 'dark')
+      }
+    })
+    const themeService = new ThemeService()
+    await themeService._doInit()
+    try {
+      const app = await openApp(service, 'open')
+      expect(await app.initialize()).toMatchObject({ theme: os })
+      await app.finish()
+
+      mocks.setAppTheme(chosen)
+      await vi.waitFor(() => expect(app.themes()).toEqual([{ theme: chosen }]))
+      const later = await openApp(service, 'later')
+      expect(await later.initialize()).toMatchObject({ theme: chosen })
+
+      mocks.setAppTheme(ThemeMode.system)
+      await vi.waitFor(() => expect(app.themes()).toEqual([{ theme: chosen }, { theme: os }]))
+    } finally {
+      await themeService._doStop()
+      Object.defineProperty(nativeTheme, 'themeSource', { configurable: true, writable: true, value: 'system' })
+    }
   })
 })

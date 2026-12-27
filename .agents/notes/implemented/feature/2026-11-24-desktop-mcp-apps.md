@@ -44,6 +44,8 @@ Close the bridge and cancel pending approvals or requests when the surface unmou
 
 Report `inline` as the supported display mode. Bound the height of the View as it reports size changes and update host context when the container, theme or locale changes. Keep the result available when the View fails to initialize or needs a display mode or capability the host does not offer.
 
+In a dark host, Chromium paints an opaque white canvas behind a framed page that declares no color scheme, which shows as a white frame around a dark App. `prepareMcpAppResource` adds one style rule that gives the page a dark canvas when the host is dark and the App marks its `html` or `body` element with `data-color-mode="dark"`, `data-theme="dark"` or the class `dark`. The rule sits in the first cascade layer and skips pages with a `color-scheme` meta tag, so an App's own declaration wins. An App without a mark keeps the white canvas, because it may rely on the default dark text.
+
 Treat full screen and picture-in-picture as separate standard display capabilities. [Claude's side panel](https://claude.com/docs/connectors/building/mcp-apps/display-modes), [tools registered by the live View](https://claude.com/docs/connectors/building/mcp-apps/app-tools), global entry points, nested websites, sandbox origins tied to vendor domains, and downloads require separate product and permission decisions. Exposing tools registered by the View to the model would require a live registry and separate lifecycle. Defer `ui/update-model-context`, automatic turns and persistent App state.
 
 ### Delivery
@@ -58,6 +60,8 @@ Treat full screen and picture-in-picture as separate standard display capabiliti
 - Render App HTML inside the chat document or route bridge calls through a generic MCP client. A separate host and explicit routing keep third-party code isolated and make conversation and source policy enforceable for each request.
 - Use the existing Mobile WebView shell directly. Its interaction and permission decisions are a reference. Electron owns frame identity, request policy and native capability handling on desktop.
 - Emulate the legacy ChatGPT widget runtime. [Pizzaz](https://github.com/openai/openai-apps-sdk-examples/tree/main/pizzaz_server_node) uses the `openai/outputTemplate` alias and `text/html+skybridge`. The host accepts standard declarations and the standard HTML MIME type. It does not inject `window.openai` or recognize OpenAI-only launch metadata.
+- Declare `light dark` for every App without a color scheme. This removes the white canvas for all of them, but default text turns white on a card with a fixed white background, and the tag overrides one that a script adds later.
+- Make the frame transparent from the host shell. Default black text then sits on the dark shell.
 
 ## Verification
 
@@ -72,6 +76,8 @@ Treat full screen and picture-in-picture as separate standard display capabiliti
 - AC9 — `src/main/ai/mcp/mcpAppNetwork.ts`, `src/main/ai/mcp/mcpAppResource.ts`, and `src/main/ai/mcp/__tests__/mcpAppResource.test.ts` enforce `resourceDomains` asset allowlisting and ordinary-result fallback when blocked.
 - AC10 — `src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx` and `src/renderer/components/chat/messages/tools/mcp/McpAppResultCards.tsx` auto-render Apps without external origins, gate external-origin Apps behind confirmation, and keep open views mounted across collapse/resize/scroll.
 - AC11 — `src/main/ai/mcp/mcpAppTool.ts`, `src/main/ai/mcp/mcpAppResource.ts`, and `src/preload/mcpAppGuest.ts` accept only standard MCP Apps declarations/HTML MIME types and never inject `window.openai`.
+- Regression — `src/main/ai/mcp/__tests__/mcpAppResource.test.ts`: catches a dark canvas for an App that has no dark mark or declares its own color scheme, and a changed rendering mode.
+- Regression — `src/main/ai/mcp/__tests__/McpAppViewService.test.ts`: catches an open or new App that does not get the app theme when it differs from the system theme.
 
 ## Consequences
 
