@@ -110,6 +110,15 @@ export const processorRegistry = {
       )
     }
   },
+  minicpm: {
+    runtime: 'remote',
+    isSupported: () => true,
+    capabilities: {
+      image_to_text: lazyHandler('background', async () =>
+        import('./minicpm/imageToText/handler').then(({ minicpmImageToTextHandler }) => minicpmImageToTextHandler)
+      )
+    }
+  },
   mistral: {
     runtime: 'remote',
     isSupported: () => true,
