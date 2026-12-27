@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { ipcMain, nativeTheme } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,37 +9,19 @@ import { ThemeService } from '@main/services/ThemeService'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
 
-const mocks = vi.hoisted(() => ({
-  owner: undefined as unknown,
-  send: vi.fn(),
-  setAppTheme: undefined as unknown as (theme: ThemeMode) => void
-}))
+const mocks = vi.hoisted(() => ({ owner: undefined as unknown }))
 
-vi.mock('@application', () => ({
-  application: {
-    getPath: () => '/mock/mcpAppGuest.js',
-    get: (name: string) => {
-      if (name === 'WindowManager') return { getWindow: () => ({ webContents: mocks.owner }) }
-      if (name === 'McpRuntimeService') {
-        return {
-          runDesktopRequest: (_window: string, _id: string, run: (signal: AbortSignal) => unknown) =>
-            run(new AbortController().signal)
-        }
-      }
-      if (name === 'IpcApiService') return { send: mocks.send, broadcast: () => {} }
-      if (name === 'PreferenceService') {
-        return {
-          get: () => 'system',
-          subscribeChange: (_key: string, listener: typeof mocks.setAppTheme) => {
-            mocks.setAppTheme = listener
-            return () => {}
-          }
-        }
-      }
-      throw new Error(`unexpected service: ${name}`)
-    }
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  return mockApplicationFactory({
+    WindowManager: { getWindow: () => ({ webContents: mocks.owner }) },
+    McpRuntimeService: {
+      runDesktopRequest: (_window: string, _id: string, run: (signal: AbortSignal) => unknown) =>
+        run(new AbortController().signal)
+    },
+    IpcApiService: { send: () => {}, broadcast: () => {} }
+  } as Parameters<typeof mockApplicationFactory>[0])
+})
 vi.mock('@data/services/AssistantService', () => ({ assistantDataService: { onChanged: () => () => {} } }))
 vi.mock('@data/services/McpServerService', () => ({ mcpServerService: { onChanged: () => () => {} } }))
 vi.mock('@data/services/TopicService', () => ({ topicService: { onChanged: () => () => {} } }))
@@ -56,7 +39,7 @@ vi.mock('../mcpAppLaunch', () => ({
   })
 }))
 
-import { MCP_APP_PARTITION_PREFIX, MCP_APP_SHELL_URL } from '../mcpAppResource'
+import { MCP_APP_PARTITION_PREFIX, MCP_APP_SHELL_URL, MCP_APP_VIEW_URL } from '../mcpAppResource'
 import { McpAppViewService } from '../McpAppViewService'
 
 type Message = { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown> }
@@ -89,15 +72,23 @@ async function openApp(service: McpAppViewService, id: string) {
   await service.open('window', { requestId: id } as Parameters<McpAppViewService['open']>[1])
   const partition = `${MCP_APP_PARTITION_PREFIX}${id}`
   const guest = new Contents(session.fromPartition(partition))
-  service['authorizeAttachment'](owner as unknown as Electron.WebContents, {}, { partition, src: MCP_APP_SHELL_URL })
+  const preferences: Electron.WebPreferences = {}
+  service['authorizeAttachment'](owner as unknown as Electron.WebContents, preferences, {
+    partition,
+    src: MCP_APP_SHELL_URL
+  })
   owner.emit('did-attach-webview', {}, guest)
   const listener = vi.mocked(ipcMain.on).mock.calls.find(([channel]) => channel === mcpAppGuestMessage)![1]
-  const post = (message: object) =>
+  const shellFrame = { url: MCP_APP_SHELL_URL, parent: null }
+  const post = (message: object, senderFrame: object = shellFrame) =>
     listener(
-      { sender: guest, senderFrame: { url: MCP_APP_SHELL_URL, parent: null } } as unknown as Electron.IpcMainEvent,
+      { sender: guest, senderFrame } as unknown as Electron.IpcMainEvent,
       JSON.stringify({ jsonrpc: '2.0', ...message })
     )
   return {
+    preferences,
+    received: guest.received,
+    postFromAppFrame: (message: object) => post(message, { url: MCP_APP_VIEW_URL, parent: shellFrame }),
     async initialize() {
       post({
         id: 1,
@@ -120,13 +111,14 @@ async function openApp(service: McpAppViewService, id: string) {
   }
 }
 
-describe('McpAppViewService theme', () => {
+describe('McpAppViewService', () => {
   let service: McpAppViewService
 
   beforeEach(async () => {
     BaseService.resetInstances()
     vi.mocked(nativeTheme.on).mockClear()
     vi.mocked(ipcMain.on).mockClear()
+    MockMainPreferenceServiceUtils.resetMocks()
     Object.assign(nativeTheme, { shouldUseDarkColors: false })
     service = new McpAppViewService()
     await service._doInit()
@@ -135,6 +127,20 @@ describe('McpAppViewService theme', () => {
   afterEach(async () => {
     await service._doStop()
     Object.assign(nativeTheme, { shouldUseDarkColors: false })
+  })
+
+  it("runs the preload in the app's frame without giving that frame a way to the host", async () => {
+    const app = await openApp(service, 'isolated')
+    expect(app.preferences).toMatchObject({
+      nodeIntegrationInSubFrames: true,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    })
+
+    app.postFromAppFrame({ id: 7, method: 'ping' })
+    await app.initialize()
+    expect(app.received.map((message) => message.id)).toEqual([1])
   })
 
   it('tells every open app when the theme changes', async () => {
@@ -186,12 +192,12 @@ describe('McpAppViewService theme', () => {
       expect(await app.initialize()).toMatchObject({ theme: os })
       await app.finish()
 
-      mocks.setAppTheme(chosen)
+      MockMainPreferenceServiceUtils.setPreferenceValue('ui.theme_mode', chosen)
       await vi.waitFor(() => expect(app.themes()).toEqual([{ theme: chosen }]))
       const later = await openApp(service, 'later')
       expect(await later.initialize()).toMatchObject({ theme: chosen })
 
-      mocks.setAppTheme(ThemeMode.system)
+      MockMainPreferenceServiceUtils.setPreferenceValue('ui.theme_mode', ThemeMode.system)
       await vi.waitFor(() => expect(app.themes()).toEqual([{ theme: chosen }, { theme: os }]))
     } finally {
       await themeService._doStop()

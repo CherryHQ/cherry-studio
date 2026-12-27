@@ -225,7 +225,8 @@ export class McpAppViewService extends BaseService {
       webSecurity: true,
       contextIsolation: true,
       nodeIntegration: false,
-      nodeIntegrationInSubFrames: false,
+      // Runs the preload in the app's own frame too. It stays sandboxed and isolated, and exposes nothing to the app.
+      nodeIntegrationInSubFrames: true,
       nodeIntegrationInWorker: false,
       webviewTag: false,
       allowRunningInsecureContent: false

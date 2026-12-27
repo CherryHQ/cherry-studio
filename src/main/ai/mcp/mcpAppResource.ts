@@ -37,27 +37,6 @@ function exactHttpsOrigins(domains: string[] = []): string[] {
   })
 }
 
-/**
- * In a dark host, Chromium paints an opaque white canvas behind a framed page that declares no color scheme.
- * Only an app that marks itself dark gets a dark canvas: any other may rely on the default dark text.
- * The layer comes first and the rule skips apps with a color-scheme meta tag, so an app's own declaration wins.
- */
-const darkCanvasSelector = ['[data-color-mode="dark"]', '[data-theme="dark"]', '.dark']
-  .flatMap((mark) => [`:root${mark}`, `:root:has(body${mark})`])
-  .map((selector) => `${selector}:not(:has(meta[name="color-scheme" i]))`)
-  .join(',')
-const darkCanvasStyle = `<style>@layer cherry-mcp-app{@media (prefers-color-scheme:dark){${darkCanvasSelector}{color-scheme:dark}}}</style>`
-
-/** Inserts the style after the doctype and any opening html and head tags, so the page keeps its rendering mode. */
-function withDarkCanvas(html: string): string {
-  // Whitespace, a comment (browsers also end one at `--!>`), an XML declaration, the doctype, or an html or head tag.
-  const preamble =
-    /\s+|<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>|<!doctype[^>]*>|<(?:html|head)(?=[\s/>])(?:[^"'>]|"[^"]*"|'[^']*')*>/iy
-  let insertAt = 0
-  while (preamble.test(html)) insertAt = preamble.lastIndex
-  return html.slice(0, insertAt) + darkCanvasStyle + html.slice(insertAt)
-}
-
 export function prepareMcpAppResource(contents: McpResource[], uri: string) {
   const matching = contents.filter((item) => item.uri === uri)
   const item = matching[0]
@@ -75,7 +54,7 @@ export function prepareMcpAppResource(contents: McpResource[], uri: string) {
   const connect = exactHttpsOrigins(meta.csp?.connectDomains)
   const assetSources = assets.join(' ')
   return {
-    html: withDarkCanvas(item.text),
+    html: item.text,
     origins: [...new Set([...assets, ...connect])],
     csp: [
       "default-src 'none'",
