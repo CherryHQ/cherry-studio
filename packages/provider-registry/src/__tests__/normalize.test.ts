@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   colonVariantTagToHyphen,
   expandKnownPrefixes,
+  foldModelAliases,
   normalizeModelId,
   normalizeVersionSeparators,
   stripBedrockRevision,
@@ -173,6 +174,14 @@ describe('normalizeModelId — spelling variants collapse to one canonical', () 
     expect(normalizeModelId('gemini-4-helium')).toBe('gemini-helium')
     expect(normalizeModelId('google/gemini-4-helium')).toBe('gemini-helium')
     expect(normalizeModelId('models/gemini-4-helium')).toBe('gemini-helium')
+  })
+
+  it('does not read inherited Object.prototype properties as aliases', () => {
+    expect(foldModelAliases('constructor')).toBe('constructor')
+    expect(foldModelAliases('__proto__')).toBe('__proto__')
+    expect(normalizeModelId('constructor')).toBe('constructor')
+    expect(normalizeModelId('org/constructor')).toBe('constructor')
+    expect(normalizeModelId('constructor', { keepParameterSize: true })).toBe('constructor')
   })
 
   it('the default (size-agnostic) key still collapses sizes for fuzzy matching', () => {

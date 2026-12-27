@@ -328,13 +328,13 @@ export function colonVariantTagToHyphen(modelId: string): string {
   return modelId
 }
 
-const MODEL_ALIASES: Record<string, string> = {
+const MODEL_ALIASES = new Map<string, string>([
   // AI Studio's Models API returns this undocumented alias for the Helium row.
-  'gemini-4-helium': 'gemini-helium'
-}
+  ['gemini-4-helium', 'gemini-helium']
+])
 
 /** Fold undocumented provider aliases onto the catalog's canonical id. */
-export const foldModelAliases = (modelId: string): string => MODEL_ALIASES[modelId] ?? modelId
+export const foldModelAliases = (modelId: string): string => MODEL_ALIASES.get(modelId) ?? modelId
 
 /**
  * Normalize a model ID to its canonical form.

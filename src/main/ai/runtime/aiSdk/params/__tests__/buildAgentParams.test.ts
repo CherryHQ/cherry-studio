@@ -6411,3 +6411,51 @@ describe('buildAgentParams — post-override reasoning precedence across adapter
     expect(built.options.temperature).toBe(0.7)
   })
 })
+
+describe('buildAgentParams Gemini 4 Helium alias', () => {
+  it('routes the AI Studio gemini-4-helium alias through native search and URL context', async () => {
+    mockBuiltinPlugins()
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', null],
+      ['chat.web_search.default_fetch_urls_provider', null],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'google', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const geminiProvider = makeProvider({
+      id: 'gemini',
+      defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      endpointConfigs: { [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google' } },
+      serverTools: [
+        { id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' },
+        { id: SERVER_TOOL.URL_CONTEXT, modelScope: 'model-dependent' }
+      ]
+    })
+    const aliasModel = makeModel({
+      id: 'gemini::gemini-4-helium',
+      providerId: 'gemini',
+      apiModelId: 'gemini-4-helium',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING]
+    })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: geminiProvider,
+      model: aliasModel,
+      assistant: makeAssistant({ settings: { enableWebSearch: true } })
+    })
+
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(true)
+    expect(result.plugins.some((plugin) => plugin.name === 'urlContext')).toBe(true)
+    expect(result.tools?.web_search).toBeUndefined()
+    expect(result.tools?.web_fetch).toBeUndefined()
+  })
+})

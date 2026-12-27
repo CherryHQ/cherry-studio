@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ProviderModelOffer, ProviderModelTemplate } from '../../src/providers/types'
-import { deriveOverrideModelId } from '../canonicalize'
+import { canonOf, deriveOverrideModelId } from '../canonicalize'
 
 describe('deriveOverrideModelId', () => {
   it.each([
@@ -24,6 +24,12 @@ describe('deriveOverrideModelId', () => {
       modelId: 'qwen-plus-2025-12-01',
       apiModelId: 'vendor/qwen-plus'
     })
+  })
+
+  it('does not read inherited Object.prototype properties as aliases', () => {
+    expect(canonOf('constructor')).toBe('constructor')
+    expect(canonOf('org/constructor')).toBe('constructor')
+    expect(deriveOverrideModelId({ apiModelId: 'constructor' })).toEqual({ modelId: 'constructor' })
   })
 })
 
