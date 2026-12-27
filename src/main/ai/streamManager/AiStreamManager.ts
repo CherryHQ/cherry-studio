@@ -58,7 +58,7 @@ import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/mod
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
-import { extractProviderRequestStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
+import { extractHttpStatus, extractProviderRequestStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
 import {
@@ -375,7 +375,9 @@ function isBusySerializedError(error: SerializedError): boolean {
       ? error.statusCode
       : typeof (error as Record<string, unknown>).status === 'number'
         ? ((error as Record<string, unknown>).status as number)
-        : undefined
+        : // A wrapped plain Error can carry its HTTP status only as a leading
+          // `503:` prefix in the message; that is still provider evidence.
+          extractHttpStatus(text)
   const strongBusy =
     text.toLowerCase().includes('turn.agent_busy') ||
     text.toLowerCase().includes('agent_busy') ||

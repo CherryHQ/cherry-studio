@@ -41,6 +41,7 @@ import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { ipcApi } from '@renderer/ipc'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -68,9 +69,9 @@ import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurn
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { stripContextHandoffPart } from '@shared/data/types/uiParts'
-import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
+import { aiErrorCodes, agentSessionForkFailureReason, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { isBusyErrorMessage } from '@shared/utils/errorCategory'
 
@@ -600,6 +601,25 @@ export function useAgentChatRuntimeState({
       }
     },
     onError: (error, input) => {
+      const reason = aiStreamAdmissionReason(error)
+      if (reason === 'AGENT_PROVIDER_DISABLED' || reason === 'AGENT_MODEL_DISABLED') {
+        const selected = modelId && parseUniqueModelId(modelId)
+        toast.warning({
+          title:
+            reason === 'AGENT_PROVIDER_DISABLED'
+              ? t('error.provider_disabled')
+              : t('settings.doctor.error_category.model'),
+          description: selected?.modelId,
+          action: {
+            label: t('toast.error.configure'),
+            onClick: () =>
+              openSettingsTab(
+                selected ? `/settings/provider?id=${encodeURIComponent(selected.providerId)}` : '/settings/provider'
+              )
+          }
+        })
+        return
+      }
       if (input.editTarget) {
         reportEditError(error, input.editTarget.messageId)
         return

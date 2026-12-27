@@ -14,12 +14,12 @@ Cherry Studio 主进程处理来自渲染进程、助手与提供商可控输入
 ## 所有权与防腐层（Ownership & ACL）
 
 - **不可信直连抓取边界（`src/main/utils/remoteFetch.ts`）**：拥有 `fetchRemoteText`、`fetchRemoteBytes`、`fetchRemoteBytesWithUrl` 与 `fetchRemoteFile` — 强制执行 URL 校验、预先 DNS 解析、保留 `Host` 与 TLS SNI 的 IP 固定 Node HTTP(S) 连接、超时、重定向策略与响应体积上限。
-- **URL 与地址安全守卫（`src/main/utils/remoteUrlSafety.ts`）**：拥有 `resolveRemoteFetchUrl` 与 `sanitizeRemoteUrl` — 阻断非 HTTP(S) 协议、内嵌凭据以及回环/私有/链路本地/CGNAT/保留地址，同时放行 `198.18.0.0/15` 代理假 IP 段与 NAT64 知名网段。
+- **URL 与地址安全守卫（`src/main/utils/remoteUrlSafety.ts`）**：拥有 `resolveRemoteFetchTarget`、`resolveRemoteFetchUrl` 与 `sanitizeRemoteUrl` — 阻断非 HTTP(S) 协议、内嵌凭据以及回环/私有/链路本地/CGNAT/保留地址，同时放行 `198.18.0.0/15` 代理假 IP 段与 NAT64 知名网段。
 - **私网访问偏好与第三方外发边界（`app.fetch.allow_private_network`）**：控制应用自身发起的直连抓取（`@cherry/fetch`、`web_fetch`、网页提取、引用预览），而面向第三方服务的外发守卫（如 Jina 回退）始终强制固定 `allowPrivateNetwork: false`。
 
 ## 不变量
 
-- `INV-SECURITY-01` — `fetchRemoteText` 预先解析主机名 DNS 并将 HTTP(S) 连接固定到预校验的 IP 地址，同时保留校验后的 URL `Host` 请求头与 TLS SNI，防止 DNS 重绑定 TOCTOU 绕过。（执行保障：`src/main/utils/__tests__/remoteFetch.test.ts`、`src/main/utils/__tests__/remoteUrlSafety.test.ts`）
+- `INV-SECURITY-01` — `fetchRemoteText` 预先解析主机名 DNS 并将每次 HTTP(S) 连接尝试固定到预校验的 IP 地址，同时保留校验后的 URL `Host` 请求头与 TLS SNI，防止 DNS 重绑定 TOCTOU 绕过。（执行保障：`src/main/utils/__tests__/remoteFetch.test.ts`、`src/main/utils/__tests__/remoteUrlSafety.test.ts`）
 - `INV-SECURITY-02` — 不可信 URL 校验拒绝非 HTTP(S) 协议、内嵌凭据以及被禁用的私有、回环、链路本地与 CGNAT 地址（同时放行 `198.18.0.0/15` 代理假 IP 段与 NAT64 知名网段），并对第三方外发守卫强制执行 `allowPrivateNetwork: false`。（执行保障：`src/main/utils/__tests__/remoteUrlSafety.test.ts`、`src/main/utils/__tests__/remoteFetch.test.ts`）
 - `INV-SECURITY-03` — 直接远端抓取在不信任 `Content-Length` 的前提下限制缓冲响应体积（并在并发响应间共享字节预算），默认拒绝重定向，对每一跳重定向重新执行完整校验并在跨域时剥离敏感请求头。（执行保障：`src/main/utils/__tests__/remoteFetch.test.ts`）
 

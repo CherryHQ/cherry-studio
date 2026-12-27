@@ -357,6 +357,16 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
+    if (
+      /\bunsupported tool schema keyword\b/i.test(detail) ||
+      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
+    ) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.invalid_tool_schema',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
     if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
       return {
         category: 'bad_request',

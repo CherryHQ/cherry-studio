@@ -913,7 +913,7 @@ const AgentComposerInner = ({
     setCustomizeOpen: setCustomizeToolbarOpen,
     customizeFooterAction
   } = useComposerToolbarPinnedTools('agent.input.toolbar.pinned_tools')
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
@@ -1943,8 +1943,9 @@ const AgentComposerInner = ({
 
   const resolvedNewlineShortcut = resolveNewlineShortcut(newlineShortcut, sendMessageShortcut)
   const resolvedSteerShortcut = resolveSteerShortcut(steerShortcut, sendMessageShortcut, resolvedNewlineShortcut)
-  const sendKeyLabel = getComposerShortcutLabel(sendMessageShortcut)
-  const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut)
+  const hintLanguage = i18n.resolvedLanguage ?? i18n.language
+  const sendKeyLabel = getComposerShortcutLabel(sendMessageShortcut, hintLanguage)
+  const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut, hintLanguage)
 
   const placeholderText = minimalMode
     ? t('minimal.input.placeholder')

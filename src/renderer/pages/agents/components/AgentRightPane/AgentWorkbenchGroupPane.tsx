@@ -423,6 +423,7 @@ function WorkbenchGroupPaneInner({
                         side="bottom"
                         sideOffset={8}
                         data-testid="workbench-terminal-dock-hint"
+                        data-onboarding-guide="terminal-dock"
                         className="w-72 p-3"
                         onOpenAutoFocus={(event) => event.preventDefault()}
                         onCloseAutoFocus={(event) => event.preventDefault()}

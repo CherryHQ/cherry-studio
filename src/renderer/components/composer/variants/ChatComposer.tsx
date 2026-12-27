@@ -114,6 +114,7 @@ import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
   isSameChatDraftCache,
+  normalizeChatDraftCache,
   readChatDraftCache,
   registerChatDraftPresence,
   writeChatDraftCache
@@ -781,6 +782,7 @@ const ChatComposerInner = ({
   )
 
   const {
+    draftModels: draftSelection,
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
     handleMentionedModelsSelect: selectMentionedModels,
@@ -790,6 +792,7 @@ const ChatComposerInner = ({
     restoreMentionedModelSelection
   } = useChatMentionedModels({
     enabled: useMentionedModelSelector,
+    hasDraftInput: text.trim().length > 0 || files.length > 0 || Boolean(draftTokens?.length),
     runtimeModel,
     runtimeModelPending,
     topicLastModel: lastUsedModel,
@@ -835,10 +838,10 @@ const ChatComposerInner = ({
   useEffect(() => {
     if (!useMentionedModelSelector || !isMentionedModelDraftHydrated) return
     mentionedModelDraftRef.current = {
-      mentionedModelIds: mentionedModels.map((model) => model.id),
+      mentionedModelIds: draftSelection.map((model) => model.id),
       modelMultiSelectMode: mentionedModelMultiSelectMode
     }
-  }, [isMentionedModelDraftHydrated, mentionedModelMultiSelectMode, mentionedModels, useMentionedModelSelector])
+  }, [draftSelection, isMentionedModelDraftHydrated, mentionedModelMultiSelectMode, useMentionedModelSelector])
 
   const selectedKnowledgeBasesScopeKey = `${scopeKey}:${selectedAssistantId ?? 'no-assistant'}`
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
@@ -876,13 +879,13 @@ const ChatComposerInner = ({
     if (!historyPreview.draft) return
 
     const visibleDraft = actionsRef.current.getDraft()
-    const nextDraft: ChatComposerDraftCache = {
+    const nextDraft = normalizeChatDraftCache({
       text: visibleDraft.text,
       tokens: visibleDraft.tokens,
       files: filesRef.current,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       ...mentionedModelDraftRef.current
-    }
+    })
     writeChatDraftCache(draftCacheScopeKey, nextDraft)
     lastSyncedDraftRef.current = nextDraft
   }, [actionsRef, draftCacheScopeKey, exitInputHistoryPreview, filesRef, knowledgeBaseIdsRef])
@@ -1181,13 +1184,13 @@ const ChatComposerInner = ({
     if (editingMessage) return
     syncKnowledgeBaseIds()
     const draft = actionsRef.current.getDraft()
-    const nextDraft: ChatComposerDraftCache = {
+    const nextDraft = normalizeChatDraftCache({
       text: draft.text,
       tokens: draft.tokens,
       files,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       ...mentionedModelDraftRef.current
-    }
+    })
     if (lastSyncedDraftRef.current && isSameChatDraftCache(nextDraft, lastSyncedDraftRef.current)) return
     writeChatDraftCache(draftCacheScopeKey, nextDraft)
     lastSyncedDraftRef.current = nextDraft
@@ -1195,6 +1198,7 @@ const ChatComposerInner = ({
     actionsRef,
     draftCacheScopeKey,
     draftTokenRevision,
+    draftSelection,
     editingMessage,
     files,
     isInputHistoryActive,
@@ -1238,7 +1242,7 @@ const ChatComposerInner = ({
     const savedDraft = savedDraftBeforeEditingRef.current
     if (editingMessage && !savedDraft) return
     const draft = savedDraft ? { text: savedDraft.text, tokens: savedDraft.draftTokens } : surfaceGetDraftRef.current()
-    const nextDraft: ChatComposerDraftCache = {
+    const nextDraft = normalizeChatDraftCache({
       text: draft.text,
       tokens: draft.tokens,
       files: savedDraft?.files ?? filesRef.current,
@@ -1247,7 +1251,7 @@ const ChatComposerInner = ({
         savedDraft?.mentionedModels.map((model) => model.id) ?? mentionedModelDraftRef.current.mentionedModelIds,
       modelMultiSelectMode:
         savedDraft?.mentionedModelMultiSelectMode ?? mentionedModelDraftRef.current.modelMultiSelectMode
-    }
+    })
     if (lastSyncedDraftRef.current && isSameChatDraftCache(nextDraft, lastSyncedDraftRef.current)) return
     writeChatDraftCache(targetScopeKey, nextDraft)
     lastSyncedDraftRef.current = nextDraft

@@ -567,6 +567,196 @@ describe('local agents on migrated SQLite', () => {
     })
   })
 
+  it('does not reuse a provider reply whose text-only diagnostic leads with an HTTP status (#26541)', async () => {
+    const agent = await createAgent(request())
+    const session = agentSessionService.create({
+      name: 'Text-only provider busy wording',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+    const context = new AgentChatContextProvider()
+    const expectedAgent = { id: agent.id, updatedAt: agent.updatedAt, model: null, type: 'local' as const }
+    const topicId = `agent-session:${session.id}`
+    const firstValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }]
+    })
+    const first = application
+      .get('DbService')
+      .withWriteTx((tx) => context.persistDispatchTx(tx, firstValidated, expectedAgent))
+    const originalUserId = first.userMessage.id
+    // A placed Pi Durable provider failure wrapped as a plain Error: no
+    // structured status field, the `503:` prefix lives only in the message,
+    // and an upstream layer already tagged it `busy`. None of that may
+    // authorize dropping the admitted reply on Retry.
+    new AgentSessionMessageBackend({
+      sessionId: session.id,
+      assistantMessageId: first.assistantMessageId
+    }).persistAssistant({
+      status: 'error',
+      finalMessage: {
+        id: first.assistantMessageId,
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-error',
+            data: {
+              name: 'Error',
+              message: '503: The server is still busy',
+              providerErrorCategory: 'busy'
+            }
+          }
+        ]
+      }
+    })
+
+    const retryValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }],
+      resendUnsentMessageId: originalUserId
+    })
+    expect(retryValidated.userMessageId).not.toBe(originalUserId)
+    expect(retryValidated.resendUnsent).toBeUndefined()
+    expect(agentSessionMessageService.getSessionMessage(session.id, first.assistantMessageId)).toMatchObject({
+      role: 'assistant',
+      status: 'error'
+    })
+  })
+
+  it('does not reuse a natively placed input even when its reply looks busy-rejected (#26541)', async () => {
+    const agent = await createAgent(request())
+    const session = agentSessionService.create({
+      name: 'Natively placed busy wording',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+    const context = new AgentChatContextProvider()
+    const expectedAgent = { id: agent.id, updatedAt: agent.updatedAt, model: null, type: 'local' as const }
+    const topicId = `agent-session:${session.id}`
+    const firstValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }]
+    })
+    const first = application
+      .get('DbService')
+      .withWriteTx((tx) => context.persistDispatchTx(tx, firstValidated, expectedAgent))
+    const originalUserId = first.userMessage.id
+    new AgentSessionMessageBackend({
+      sessionId: session.id,
+      assistantMessageId: first.assistantMessageId
+    }).persistAssistant({
+      status: 'error',
+      finalMessage: {
+        id: first.assistantMessageId,
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-error',
+            data: {
+              name: 'RequestError',
+              message: 'RequestError -32600: another turn is already in progress',
+              code: '-32600',
+              data: { code: 'turn.agent_busy' },
+              providerErrorCategory: 'busy'
+            }
+          }
+        ]
+      }
+    })
+    // The runtime placed this input natively before failing — it carries a
+    // timeline position — so the turn was admitted regardless of the
+    // busy-looking terminal error.
+    database.sqlite.prepare(`UPDATE agent_session_message SET pos = 1 WHERE id = ?`).run(originalUserId)
+
+    const retryValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }],
+      resendUnsentMessageId: originalUserId
+    })
+    expect(retryValidated.userMessageId).not.toBe(originalUserId)
+    expect(retryValidated.resendUnsent).toBeUndefined()
+    expect(agentSessionMessageService.getSessionMessage(session.id, first.assistantMessageId)).toMatchObject({
+      role: 'assistant',
+      status: 'error'
+    })
+    expect(agentSessionMessageService.branchTip(session.id, originalUserId)).toBe(first.assistantMessageId)
+  })
+
+  it('keeps a busy-looking reply when its native input binding cannot be released (#26541)', async () => {
+    const agent = await createAgent(request())
+    const session = agentSessionService.create({
+      name: 'Unreleasable busy binding',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+    const context = new AgentChatContextProvider()
+    const expectedAgent = { id: agent.id, updatedAt: agent.updatedAt, model: null, type: 'local' as const }
+    const topicId = `agent-session:${session.id}`
+    const firstValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }]
+    })
+    const first = application
+      .get('DbService')
+      .withWriteTx((tx) => context.persistDispatchTx(tx, firstValidated, expectedAgent))
+    const originalUserId = first.userMessage.id
+    new AgentSessionMessageBackend({
+      sessionId: session.id,
+      assistantMessageId: first.assistantMessageId
+    }).persistAssistant({
+      status: 'error',
+      finalMessage: {
+        id: first.assistantMessageId,
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-error',
+            data: {
+              name: 'RequestError',
+              message: 'RequestError -32600: another turn is already in progress',
+              code: '-32600',
+              data: { code: 'turn.agent_busy' },
+              providerErrorCategory: 'busy'
+            }
+          }
+        ]
+      }
+    })
+
+    const bindingSpy = vi
+      .spyOn(agentSessionMessageService, 'inputBinding')
+      .mockReturnValue({ contextId: 'context-1', nativeInputId: null })
+    const releaseSpy = vi.spyOn(agentSessionMessageService, 'releaseInputBindingTx').mockReturnValue(false)
+    try {
+      const retryValidated = await context.validateDispatch({
+        topicId,
+        trigger: 'submit-message',
+        userMessageParts: [{ type: 'text', text: 'follow up' }],
+        resendUnsentMessageId: originalUserId
+      })
+      expect(retryValidated.resendUnsent).toMatchObject({ id: originalUserId, bindingContextId: 'context-1' })
+      // Release refuses because the input was natively placed: persistence
+      // must abort (rolling back) instead of deleting the admitted reply.
+      expect(() =>
+        application.get('DbService').withWriteTx((tx) => context.persistDispatchTx(tx, retryValidated, expectedAgent))
+      ).toThrow()
+      expect(releaseSpy).toHaveBeenCalled()
+      expect(agentSessionMessageService.getSessionMessage(session.id, first.assistantMessageId)).toMatchObject({
+        role: 'assistant',
+        status: 'error'
+      })
+      expect(agentSessionMessageService.branchTip(session.id, originalUserId)).toBe(first.assistantMessageId)
+    } finally {
+      bindingSpy.mockRestore()
+      releaseSpy.mockRestore()
+    }
+  })
+
   it('does not reuse a busy-rejected row while a sibling branch is selected (#26541)', async () => {
     const agent = await createAgent(request())
     const session = agentSessionService.create({

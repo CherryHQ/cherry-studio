@@ -501,7 +501,9 @@ export const FILE_PROCESSOR_IDS = [
   'ovocr',
   'mineru',
   'doc2x',
+  'minicpm',
   'mistral',
+  'jina',
   'open-mineru'
 ] as const
 

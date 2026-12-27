@@ -20,6 +20,7 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -35,7 +36,7 @@ import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@share
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
 import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { isBusyErrorMessage } from '@shared/utils/errorCategory'
+import { extractHttpStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import { validateEditedInput } from '../../agentSession/editInput'
 import {
@@ -44,6 +45,7 @@ import {
 } from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
+import { AiStreamAdmissionError } from '../admission'
 import { hasRenderableTurnContent } from '../persistence/PersistenceBackend'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
@@ -89,6 +91,23 @@ function isBusyRejectedReply(parts: CherryMessagePart[] | undefined): boolean {
     typeof data?.status === 'number' ||
     typeof data?.status === 'string'
   if (hasHttpStatus) return false
+  // A text-only provider diagnostic can carry its HTTP status in the message
+  // itself (`503: The server is still busy` from a wrapped plain Error).
+  // That leading status is provider evidence, not non-admission proof, even
+  // when an upstream layer already tagged the error `busy`. Only the
+  // structural runtime signals (`turn.agent_busy`, ACP `-32600`) prove a
+  // busy rejection alongside a status.
+  const nestedCode = (data?.data as Record<string, unknown> | undefined)?.code
+  const strongBusy =
+    nestedCode === 'turn.agent_busy' ||
+    data?.code === 'turn.agent_busy' ||
+    data?.code === -32600 ||
+    data?.code === '-32600' ||
+    (typeof data?.message === 'string' && data.message.toLowerCase().includes('turn.agent_busy'))
+  const textStatus =
+    (typeof data?.message === 'string' ? extractHttpStatus(data.message) : undefined) ??
+    (typeof data?.responseBody === 'string' ? extractHttpStatus(data.responseBody) : undefined)
+  if (textStatus !== undefined && !strongBusy) return false
   let busy = data?.providerErrorCategory === 'busy'
   if (!busy) {
     try {
@@ -256,6 +275,15 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (!driver) {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
+    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
+    // Pi's gateway rejects disabled selections. Check before accepting the draft or replacing history.
+    if (agent.type === 'pi-durable' && providerModel) {
+      const { providerId, modelId } = providerModel
+      if (!providerService.getByProviderId(providerId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_PROVIDER_DISABLED')
+      if (!modelService.getByKey(providerId, modelId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_MODEL_DISABLED')
+    }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
     await driver.validateSession(session, { useAgentDefaultModel })
 
@@ -277,11 +305,20 @@ export class AgentChatContextProvider implements ChatContextProvider {
       !deliveryMessage &&
       unsent.role === 'user' &&
       unsent.status === 'success' &&
+      // A natively placed input was admitted by the runtime and carries a
+      // timeline position; its failure is an admitted turn's failure, never
+      // a busy non-admission, whatever wording the terminal error carries.
+      // (The stored `nativePlaced` flag itself is harness-internal and is
+      // stripped from the public entity, so `pos` is the visible signal.)
+      unsent.pos === null &&
       !unsent.delivery
     ) {
       const replyRef = agentSessionMessageService.replyTo(sessionId, unsent.id)
       const reply = replyRef && agentSessionMessageService.getSessionMessage(sessionId, replyRef.id)
+      // A still-bound placed input (native id present) was likewise admitted.
+      const bindingNativeInputId = agentSessionMessageService.inputBinding(sessionId, unsent.id)?.nativeInputId
       if (
+        !bindingNativeInputId &&
         reply?.role === 'assistant' &&
         reply.status === 'error' &&
         !reply.delivery &&
@@ -321,7 +358,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     const uniqueModelId: ExecutionId = providerUniqueModelId ?? `runtime:${agent.id}`
     const localRuntime = agent.localRuntime
-    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
     const modelName =
       providerUniqueModelId && providerModel
         ? providerUniqueModelId === agent.model
@@ -416,13 +452,19 @@ export class AgentChatContextProvider implements ChatContextProvider {
           validated.userMessageId,
           'a changed or already resent input'
         )
-      if (validated.resendUnsent?.bindingContextId)
-        agentSessionMessageService.releaseInputBindingTx(
+      // Only a binding Main can actually release proves the input was never
+      // natively placed. If release fails (the input carries a native id or
+      // position), the turn was admitted: abort rather than delete its reply.
+      if (validated.resendUnsent?.bindingContextId) {
+        const released = agentSessionMessageService.releaseInputBindingTx(
           tx,
           validated.sessionId,
           validated.userMessageId,
           validated.resendUnsent.bindingContextId
         )
+        if (!released)
+          throw DataApiErrorFactory.resourceLocked('Message', validated.userMessageId, 'a native input binding')
+      }
       agentSessionMessageService.deleteSessionMessageTx(tx, validated.sessionId, busyReplyId)
       const assistantMessageId = uuidv7()
       const [assistantMessage] = saveMessagesTxWithoutToolMedia(
@@ -545,6 +587,18 @@ export class AgentChatContextProvider implements ChatContextProvider {
       messages: [{ id: validated.userMessageId, role: 'user', parts: validated.userMessageParts }] as UIMessage[],
       agentName: validated.agentName
     })
+
+    // A busy-rejected retry replaced its rejected reply with a fresh pending
+    // row under the same user row. The runtime entry still points its
+    // branchHead at the deleted reply, so `beginTurn` would miss its reuse
+    // check (siblings share no ancestry) and close the still-open native
+    // session. Repoint the head at the replacement before activation.
+    const replacedReplyId = validated.resendUnsent?.replyId
+    if (replacedReplyId) {
+      application
+        .get('AgentSessionRuntimeService')
+        .replaceBranchHead(validated.sessionId, replacedReplyId, assistantMessageId)
+    }
 
     let runtime
     try {
