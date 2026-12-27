@@ -3552,6 +3552,139 @@ describe('ChatComposer', () => {
     }
   })
 
+  it('treats messagePart anchor offset changes as unsaved edits even when serialized text is unchanged', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    const subscribeSpy = vi.spyOn(cacheService, 'subscribe').mockImplementation(cache.subscribe)
+    let liveDraft: { text: string; tokens: ComposerSerializedToken[] } = { text: '', tokens: [] }
+    mocks.replaceDraft.mockImplementation((draft: { text: string; tokens: ComposerSerializedToken[] }) => {
+      liveDraft = { text: draft.text, tokens: draft.tokens.map((token) => ({ ...token })) }
+    })
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: liveDraft.text || props?.text || '',
+      tokens: liveDraft.tokens
+    }))
+    const assistantMessage = {
+      id: 'edit-assistant-anchor',
+      role: 'assistant',
+      topicId: topic.id,
+      createdAt: '2026-01-01',
+      status: 'success'
+    }
+    const view = render(
+      <MessageEditingProvider>
+        <StartEditingButton
+          message={assistantMessage}
+          parts={[
+            { type: 'text', text: 'before tool' },
+            { type: 'dynamic-tool', toolCallId: 'tool-1', toolName: 'read', state: 'output-available' },
+            { type: 'text', text: 'after tool' }
+          ]}
+        />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    try {
+      const editButton = screen.getByRole('button', { name: 'start editing' })
+      fireEvent.click(editButton)
+
+      expect(mocks.surfaceProps?.text).toBe('before tool\n\nafter tool')
+      expect(liveDraft.tokens).toHaveLength(1)
+      expect(liveDraft.tokens[0]).toMatchObject({ kind: 'messagePart', textOffset: 'before tool\n'.length })
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+
+      liveDraft = {
+        text: 'before tool\n\nafter tool',
+        tokens: liveDraft.tokens.map((token) => ({ ...token, textOffset: 0 }))
+      }
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(true)
+
+      liveDraft = {
+        text: 'before tool\n\nafter tool',
+        tokens: liveDraft.tokens.map((token) => ({ ...token, textOffset: 'before tool\n'.length }))
+      }
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+
+      liveDraft = {
+        text: 'before tool\n\nafter tool',
+        tokens: liveDraft.tokens.map((token) => ({ ...token, textOffset: 0 }))
+      }
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+    } finally {
+      view.unmount()
+      subscribeSpy.mockRestore()
+    }
+  })
+
+  it('normalizes edit baseline token order so un-snapshotted files with mid-message anchors do not false-positive', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    const subscribeSpy = vi.spyOn(cacheService, 'subscribe').mockImplementation(cache.subscribe)
+    let liveDraft: { text: string; tokens: ComposerSerializedToken[] } = { text: '', tokens: [] }
+    mocks.replaceDraft.mockImplementation((draft: { text: string; tokens: ComposerSerializedToken[] }) => {
+      liveDraft = {
+        text: draft.text,
+        tokens: draft.tokens
+          .toSorted((a, b) => a.textOffset - b.textOffset || a.index - b.index)
+          .map((token, index) => ({ ...token, index }))
+      }
+    })
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: liveDraft.text || props?.text || '',
+      tokens: liveDraft.tokens
+    }))
+    const assistantMessage = {
+      id: 'edit-assistant-file-anchor',
+      role: 'assistant',
+      topicId: topic.id,
+      createdAt: '2026-01-01',
+      status: 'success'
+    }
+    const view = render(
+      <MessageEditingProvider>
+        <StartEditingButton
+          message={assistantMessage}
+          parts={[
+            { type: 'text', text: 'before tool' },
+            { type: 'dynamic-tool', toolCallId: 'tool-1', toolName: 'read', state: 'output-available' },
+            { type: 'text', text: 'after tool' },
+            { type: 'file', url: 'file:///tmp/notes.txt', mediaType: 'text/plain', filename: 'notes.txt' }
+          ]}
+        />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    try {
+      const editButton = screen.getByRole('button', { name: 'start editing' })
+      fireEvent.click(editButton)
+
+      expect(liveDraft.tokens.map((token) => token.kind)).toEqual(['messagePart', 'file'])
+      expect(liveDraft.tokens[0]?.textOffset).toBe('before tool\n'.length)
+      expect(liveDraft.tokens[1]?.textOffset).toBe(liveDraft.text.length)
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+
+      liveDraft = {
+        text: liveDraft.text,
+        tokens: liveDraft.tokens
+          .map((token) => (token.kind === 'file' ? { ...token, textOffset: 0 } : token))
+          .toSorted((a, b) => a.textOffset - b.textOffset || a.index - b.index)
+          .map((token, index) => ({ ...token, index }))
+      }
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(true)
+    } finally {
+      view.unmount()
+      subscribeSpy.mockRestore()
+    }
+  })
+
   it('does not trigger a second editor serialization during ordinary typing', () => {
     const cache = createMockCacheService()
     vi.mocked(cacheService.get).mockImplementation(cache.get)

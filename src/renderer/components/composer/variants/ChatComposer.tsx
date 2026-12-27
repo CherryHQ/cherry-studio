@@ -1253,9 +1253,11 @@ const ChatComposerInner = ({
     const liveDraft = surfaceGetDraftRef.current()
     const liveNonVarTokens = liveDraft.tokens.filter((token) => token.kind !== 'promptVariable')
     const baselineNonVarTokens = baseline.tokens.filter((token) => token.kind !== 'promptVariable')
-    return !isSameComposerSerializedDraft(
-      { text: liveDraft.text, tokens: liveNonVarTokens },
-      { text: baseline.text, tokens: baselineNonVarTokens }
+    return (
+      !isSameComposerSerializedDraft(
+        { text: liveDraft.text, tokens: liveNonVarTokens },
+        { text: baseline.text, tokens: baselineNonVarTokens }
+      ) || liveNonVarTokens.some((token, index) => token.textOffset !== baselineNonVarTokens[index]?.textOffset)
     )
   })
   useEffect(
@@ -1424,15 +1426,18 @@ const ChatComposerInner = ({
       if (file) originalFilePartsByTokenId.set(chatComposerTokenId.file(file), part)
     })
     editingOriginalFilePartsByTokenIdRef.current = originalFilePartsByTokenId
+    const baselineDraftTokens = editableDraft.draftTokens.toSorted(
+      (a, b) => a.textOffset - b.textOffset || a.index - b.index
+    )
     editingBaselineDraftRef.current = {
       editingSessionId: nextEditingMessage.editingSessionId,
       text: editableDraft.text,
-      tokens: editableDraft.draftTokens,
+      tokens: baselineDraftTokens,
       fileIds: editableDraft.files.map((file) => file.fileTokenSourceId)
     }
-    actionsRef.current.replaceDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
+    actionsRef.current.replaceDraft({ text: editableDraft.text, tokens: baselineDraftTokens })
     setText(editableDraft.text)
-    setDraftTokens(editableDraft.draftTokens)
+    setDraftTokens(baselineDraftTokens)
     setFiles(editableDraft.files)
     setSelectedKnowledgeBases(getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases))
   })
