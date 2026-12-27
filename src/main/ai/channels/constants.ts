@@ -7,7 +7,8 @@ export const SLASH_COMMANDS = [
 
 type SlashCommandName = (typeof SLASH_COMMANDS)[number]['name']
 
-const COMMAND_REGEX = new RegExp(`^\\/(${SLASH_COMMANDS.map((c) => c.name).join('|')})\\b`)
+// A word boundary also matches the hyphen in session commands such as /new-project.
+const COMMAND_REGEX = new RegExp(`^\\/(${SLASH_COMMANDS.map((c) => c.name).join('|')})(?:\\s|$)`)
 
 export function getSlashCommandName(text: string): SlashCommandName | undefined {
   return COMMAND_REGEX.exec(text)?.[1] as SlashCommandName | undefined
