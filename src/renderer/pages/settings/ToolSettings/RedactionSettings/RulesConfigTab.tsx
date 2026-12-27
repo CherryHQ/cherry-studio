@@ -78,7 +78,6 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
     try {
       const result = await localModel.remove()
       if (result.removed) {
-        await controller.setLayerEnabled('localModel', false)
         toast.success(t('settings.redaction.layers.local_model.model_removed'))
       }
     } catch {
