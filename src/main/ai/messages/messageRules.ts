@@ -229,7 +229,7 @@ function recoveredToolName(part: Extract<UIMessage['parts'][number], { type: 'dy
   // but those always present a `toolName` of their own, so they never reach the cherry fallback.
   const cherry = (part.callProviderMetadata?.cherry as { toolName?: unknown } | undefined)?.toolName
   for (const name of [part.toolName, cherry]) {
-    if (typeof name === 'string' && name.length > 0) return name
+    if (typeof name === 'string' && name.trim().length > 0) return name
   }
   return undefined
 }
