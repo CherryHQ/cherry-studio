@@ -66,7 +66,7 @@ export function scheduledReviewTx(tx: DbOrTx, run: AgentTaskRunRow): ScheduleRev
     .orderBy(asc(works.item))
     .all()
   if (!rows.length) return
-  let readyAt = run.createdAt
+  let readyAt = run.handoffAt ?? run.createdAt
   const perItem = Math.min(16_000, Math.floor(48_000 / rows.length))
   const results: ScheduleReview['results'] = []
   for (const { work, assignment, receipt, source, request } of rows) {

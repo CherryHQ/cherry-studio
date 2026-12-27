@@ -425,7 +425,7 @@ export class AgentTaskRunService {
           isNotNull(agentTaskRunTable.handoffAt)
         )
       )
-      .orderBy(asc(agentTaskRunTable.createdAt), asc(agentTaskRunTable.id))
+      .orderBy(asc(agentTaskRunTable.handoffAt), asc(agentTaskRunTable.createdAt), asc(agentTaskRunTable.id))
       .all()
   }
 
@@ -489,6 +489,22 @@ export class AgentTaskRunService {
         )
       )
       .get()
+  }
+
+  latestFinishedManagedPlanAtTx(tx: DbOrTx, taskId: string): number | null {
+    return (
+      tx
+        .select({ finishedAt: sql<number | null>`max(${agentTaskRunTable.finishedAt})` })
+        .from(agentTaskRunTable)
+        .where(
+          and(
+            eq(agentTaskRunTable.taskId, taskId),
+            isNotNull(agentTaskRunTable.planRevision),
+            isNotNull(agentTaskRunTable.finishedAt)
+          )
+        )
+        .get()?.finishedAt ?? null
+    )
   }
 
   claimManagedRunTx(

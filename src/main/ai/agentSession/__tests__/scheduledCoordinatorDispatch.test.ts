@@ -107,64 +107,79 @@ describe('scheduled coordinator work delivery', () => {
     }
   }
 
-  async function scheduled(options: { project?: boolean; globalTarget?: boolean; uploads?: boolean } = {}) {
+  async function scheduled(
+    options: {
+      project?: boolean
+      globalTarget?: boolean
+      uploads?: boolean
+      operationKind?: 'manual'
+      existingScheduleId?: string
+    } = {}
+  ) {
     const db = fixture.db
-    const request = global.next('schedule-request', instruction)
     const projectBinding = options.project ? pa.ensureProjectCoordinator(workspaceId) : undefined
     const binding = projectBinding && !options.globalTarget ? projectBinding : pa.getGlobalBinding()!
-    const selected = options.uploads ? await upload('selected') : undefined
-    const hidden = options.uploads ? await upload('unselected') : undefined
-    const sources: PaPlan['sources'] = []
-    if (selected && hidden) {
-      replaceAgentSessionMessagePartsTx(db, {
-        sessionId: request.sessionId,
-        messageId: request.sourceRef,
-        parts: [{ type: 'text', text: instruction + ' Private extra.' }, hidden.part, selected.part],
-        timestampMs: Date.now()
-      })
-      for (const file of [hidden, selected]) {
-        db.insert(agentSessionMessageFileRefTable)
-          .values({ sourceId: request.sourceRef, fileEntryId: file.id, role: 'attachment' })
-          .run()
+    let schedule = options.existingScheduleId
+      ? jobScheduleService.getByIdTx(db, options.existingScheduleId)!
+      : undefined
+    let selected: Awaited<ReturnType<typeof upload>> | undefined
+    let uploadSourceId = ''
+    if (!schedule) {
+      const request = global.next('schedule-request', instruction)
+      uploadSourceId = request.sourceRef
+      selected = options.uploads ? await upload('selected') : undefined
+      const hidden = options.uploads ? await upload('unselected') : undefined
+      const sources: PaPlan['sources'] = []
+      if (selected && hidden) {
+        replaceAgentSessionMessagePartsTx(db, {
+          sessionId: request.sessionId,
+          messageId: request.sourceRef,
+          parts: [{ type: 'text', text: instruction + ' Private extra.' }, hidden.part, selected.part],
+          timestampMs: Date.now()
+        })
+        for (const file of [hidden, selected]) {
+          db.insert(agentSessionMessageFileRefTable)
+            .values({ sourceId: request.sourceRef, fileEntryId: file.id, role: 'attachment' })
+            .run()
+        }
+        sources.push(readPaPlanSourceTx(db, request.sessionId, request.sourceRef, 'f2'))
       }
-      sources.push(readPaPlanSourceTx(db, request.sessionId, request.sourceRef, 'f2'))
+      const plan: PaPlan = {
+        revision: 1,
+        owner: options.project ? 'project' : 'global',
+        workspaceId: options.project ? workspaceId : undefined,
+        operationKey: 'saved-plan',
+        intentDigest: 'intent',
+        originSessionId: request.sessionId,
+        originSourceRef: request.sourceRef,
+        ownerSessionId: projectBinding?.mainSessionId ?? request.sessionId,
+        reportSessionId: request.sessionId,
+        targetAuthoritySessionId: request.sessionId,
+        targetSessionId: binding.mainSessionId,
+        targetAgentId: binding.agentId,
+        targetWorkspaceId: projectBinding && !options.globalTarget ? workspaceId : undefined,
+        execution: 'coordinate',
+        instruction,
+        awareness: 'lookup',
+        delivery: 'always',
+        timezone: 'UTC',
+        sources,
+        observeOnCreate: false
+      }
+      schedule = jobScheduleService.createTx(db, {
+        type: 'agent.task',
+        name: 'saved-plan',
+        trigger: { kind: 'interval', ms: 60_000 },
+        jobInputTemplate: {},
+        catchUpPolicy: { kind: 'skip-missed' },
+        metadata: { [PA_PLAN_METADATA_KEY]: plan }
+      })
     }
-    const plan: PaPlan = {
-      revision: 1,
-      owner: options.project ? 'project' : 'global',
-      workspaceId: options.project ? workspaceId : undefined,
-      operationKey: 'saved-plan',
-      intentDigest: 'intent',
-      originSessionId: request.sessionId,
-      originSourceRef: request.sourceRef,
-      ownerSessionId: projectBinding?.mainSessionId ?? request.sessionId,
-      reportSessionId: request.sessionId,
-      targetAuthoritySessionId: request.sessionId,
-      targetSessionId: binding.mainSessionId,
-      targetAgentId: binding.agentId,
-      targetWorkspaceId: projectBinding && !options.globalTarget ? workspaceId : undefined,
-      execution: 'coordinate',
-      instruction,
-      awareness: 'lookup',
-      delivery: 'always',
-      timezone: 'UTC',
-      sources,
-      observeOnCreate: false
-    }
-    const schedule = jobScheduleService.createTx(db, {
-      type: 'agent.task',
-      name: 'saved-plan',
-      trigger: { kind: 'interval', ms: 60_000 },
-      jobInputTemplate: {},
-      catchUpPolicy: { kind: 'skip-missed' },
-      metadata: { [PA_PLAN_METADATA_KEY]: plan }
-    })
     const sessionId = binding.mainSessionId
     const agentId = binding.agentId
     const inputId = randomUUID()
     const assistantId = randomUUID()
     const runId = randomUUID()
-    const contextId = randomUUID()
     const durableStoreId = randomUUID()
     const now = Date.now()
     db.insert(agentTaskRunTable)
@@ -173,9 +188,11 @@ describe('scheduled coordinator work delivery', () => {
         taskId: schedule.id,
         agentId,
         targetSessionId: sessionId,
-        trigger: 'schedule',
+        trigger: options.operationKind === 'manual' ? 'manual' : 'schedule',
         status: 'queued',
         planRevision: 1,
+        operationId: options.operationKind ? randomUUID() : undefined,
+        operationKind: options.operationKind,
         scheduledAt: now
       })
       .run()
@@ -186,24 +203,34 @@ describe('scheduled coordinator work delivery', () => {
     ).toBe(true)
     agentTaskRunService.markManagedExecutionStartedTx(db, runId, inputId, now)
     const scope = requireScheduledScopeTx(db, sessionId, runId)
-    db.insert(agentDurableStoreTable)
-      .values({ id: durableStoreId, fileName: durableStoreId + '.sqlite', state: 'bound' })
-      .run()
-    db.insert(agentSessionContextTable)
-      .values({
-        id: contextId,
-        sessionId,
-        runtimeKind: 'pi-durable',
-        status: 'active',
-        nativeThreadId: '9841',
-        durableStoreId,
-        projectionState: { managedSchedule: { v: 1, ...scope } }
-      })
-      .run()
+    let contextId: string
+    let inputParentId: string | undefined
+    if (options.existingScheduleId) {
+      const branch = reserveManagedScheduleContextTx(db, sessionId, scope)
+      contextId = branch.contextId
+      inputParentId = branch.parentId
+    } else {
+      contextId = randomUUID()
+      db.insert(agentDurableStoreTable)
+        .values({ id: durableStoreId, fileName: durableStoreId + '.sqlite', state: 'bound' })
+        .run()
+      db.insert(agentSessionContextTable)
+        .values({
+          id: contextId,
+          sessionId,
+          runtimeKind: 'pi-durable',
+          status: 'active',
+          nativeThreadId: '9841',
+          durableStoreId,
+          projectionState: { managedSchedule: { v: 1, ...scope } }
+        })
+        .run()
+    }
     insertAgentSessionMessages(db, [
       {
         id: inputId,
         sessionId,
+        ...(inputParentId ? { parentId: inputParentId } : {}),
         role: 'user',
         status: 'success',
         contextId,
@@ -249,7 +276,7 @@ describe('scheduled coordinator work delivery', () => {
       contextId,
       schedule,
       selected,
-      uploadSourceId: request.sourceRef,
+      uploadSourceId,
       setInteractive: () => {
         headless = false
       }
@@ -449,6 +476,49 @@ describe('scheduled coordinator work delivery', () => {
     expect(assistantWorkService.hasScheduledDeliveryHistoryTx(db, sessionId, undefined, randomUUID())).toBe(false)
     expect(assistantWorkService.hasScheduledDeliveryHistoryTx(db, sessionId, afterClear)).toBe(false)
     expect(assistantWorkService.hasScheduledDeliveryHistoryTx(db, origin.sessionId, undefined, nativeRoot)).toBe(false)
+  })
+
+  it('ranks child work and receipts from a manual run as P1 user_work while keeping a later automatic run at P2', async () => {
+    const db = fixture.db
+    const manual = await scheduled({ operationKind: 'manual' })
+    const manualWork = await dispatchWork(manual.origin, { message: 'Prepare the report.' })
+    const manualDelivery = messages.getSessionMessage(manualWork.sessionId, manualWork.deliveryId)
+    expect(assistantWorkService.isScheduledDeliveryMessageTx(db, manualDelivery)).toBe(true)
+    expect(assistantWorkService.isBackgroundScheduledDeliveryMessageTx(db, manualDelivery)).toBe(false)
+    expect(coordinatorService.nextBackgroundInputTx(db, manualWork.sessionId, manualDelivery)?.source).toBe('user_work')
+
+    const manualReceipt = completeWorker(manualWork, 'Manual report')
+    expect(manualReceipt).toBeTruthy()
+    expect(assistantWorkService.isScheduledDeliveryMessageTx(db, manualReceipt!)).toBe(true)
+    expect(assistantWorkService.isBackgroundScheduledDeliveryMessageTx(db, manualReceipt!)).toBe(false)
+    expect(coordinatorService.nextBackgroundInputTx(db, manual.origin.sessionId, manualReceipt!)?.source).toBe(
+      'user_work'
+    )
+
+    db.update(agentSessionMessageTable)
+      .set({ status: 'success' })
+      .where(eq(agentSessionMessageTable.id, manual.origin.turnRef))
+      .run()
+    expect(
+      agentTaskRunService.finishManagedRunTx(db, agentTaskRunService.getManagedRunTx(db, manual.runId)!, 'completed')
+    ).toBe(true)
+
+    const auto = await scheduled({ existingScheduleId: manual.schedule.id })
+    const autoWork = await dispatchWork(auto.origin, { message: 'Verify risks.' })
+    const autoDelivery = messages.getSessionMessage(autoWork.sessionId, autoWork.deliveryId)
+    expect(assistantWorkService.isScheduledDeliveryMessageTx(db, autoDelivery)).toBe(true)
+    expect(assistantWorkService.isBackgroundScheduledDeliveryMessageTx(db, autoDelivery)).toBe(true)
+    expect(coordinatorService.nextBackgroundInputTx(db, autoWork.sessionId, autoDelivery)?.source).toBe(
+      'scheduled_delivery'
+    )
+
+    const autoReceipt = completeWorker(autoWork, 'Auto risk check')
+    expect(autoReceipt).toBeTruthy()
+    expect(assistantWorkService.isScheduledDeliveryMessageTx(db, autoReceipt!)).toBe(true)
+    expect(assistantWorkService.isBackgroundScheduledDeliveryMessageTx(db, autoReceipt!)).toBe(true)
+    expect(coordinatorService.nextBackgroundInputTx(db, auto.origin.sessionId, autoReceipt!)?.source).toBe(
+      'scheduled_delivery'
+    )
   })
 
   it('keeps the authored assignment and selected saved uploads in a default private worker, with one receipt per item', async () => {

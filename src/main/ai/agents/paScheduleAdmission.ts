@@ -10,6 +10,7 @@ import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import type { AgentSessionTurnTerminalEvent } from '../agentSession/AgentSessionRuntimeService'
 import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
+import { COORDINATOR_WAIT_MS, pickNext } from '../agentSession/coordinatorScheduler'
 import { startAgentSessionRun, type StreamListener } from '../streamManager'
 import { publishSettledRun } from './paScheduleAwareness'
 import { scheduledReviewTx, type ScheduleReview } from './paScheduledWork'
@@ -52,20 +53,29 @@ export function eligibleScheduledRunTx(tx: DbOrTx, sessionId: string) {
     const review = scheduledReviewTx(tx, run)
     return review ? [{ run, review, readyAt: review.readyAt }] : []
   })
-  const candidates = [
-    ...ready,
-    ...runs
-      .listManagedRunsForTargetTx(tx, sessionId, 'queued')
-      .map((run) => ({ run, review: undefined, readyAt: run.createdAt }))
-  ]
-  candidates.sort((a, b) => a.readyAt - b.readyAt || a.run.id.localeCompare(b.run.id))
-  for (const { run, review, readyAt } of candidates) {
-    if (!review && runs.hasRunningManagedPlanTx(tx, run.taskId)) continue
+  const queued = runs.listManagedRunsForTargetTx(tx, sessionId, 'queued').map((run) => ({
+    run,
+    review: undefined,
+    readyAt: Math.max(run.handoffAt!, runs.latestFinishedManagedPlanAtTx(tx, run.taskId) ?? 0)
+  }))
+  const eligible = [...ready, ...queued].flatMap(({ run, review, readyAt }) => {
+    if (!review && runs.hasRunningManagedPlanTx(tx, run.taskId)) return []
     const plan = readManagedScheduleTx(tx, run)
-    if (!plan || plan.execution === 'remind' || plan.targetSessionId !== sessionId || !plan.targetAgentId) continue
-    return { run, plan, review, readyAt }
-  }
-  return null
+    if (!plan || plan.execution === 'remind' || plan.targetSessionId !== sessionId || !plan.targetAgentId) return []
+    return [{ run, plan, review, readyAt }]
+  })
+  if (!eligible.length) return null
+  eligible.sort((a, b) => a.readyAt - b.readyAt || a.run.id.localeCompare(b.run.id))
+  const chosen = pickNext(
+    eligible.map((item, order) => ({
+      ref: item.run.id,
+      source: item.run.operationKind === 'manual' ? 'manual_schedule' : 'schedule',
+      readyAt: item.readyAt,
+      order
+    })),
+    COORDINATOR_WAIT_MS
+  )
+  return chosen ? eligible[chosen.order] : null
 }
 
 export function assertScheduledReservationTx(

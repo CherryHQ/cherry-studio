@@ -26,7 +26,7 @@ import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 
 import { publishCoordinatorEvent } from './coordinatorEvents'
-import { type Candidate, pickNext } from './coordinatorScheduler'
+import { type Candidate, COORDINATOR_WAIT_MS, pickNext } from './coordinatorScheduler'
 
 type Input = Pick<
   Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
@@ -48,9 +48,6 @@ export type CoordinatorAdmission = Readonly<
     | { recover: true; updatedAt: number }
   )
 >
-
-// Compare first-ready deadlines only while the inputs remain eligible.
-const waitMs = { user_work: 5000, schedule: 30000 }
 
 /** Acquire once, from outside dispatch. Callers inside the topic lock only recheck eligibility. */
 export function withCoordinatorAdmission<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
@@ -233,7 +230,7 @@ class CoordinatorService {
   }
 
   private deliveryCandidateTx(tx: DbOrTx, message: AgentSessionMessageEntity, order: number): Candidate {
-    const scheduled = assistantWorkService.isScheduledDeliveryMessageTx(tx, message)
+    const scheduled = assistantWorkService.isBackgroundScheduledDeliveryMessageTx(tx, message)
     return {
       ref: message.id,
       source: scheduled ? 'scheduled_delivery' : 'user_work',
@@ -262,7 +259,7 @@ class CoordinatorService {
     if (eligible.length < 2) return eligible[0]
     const first = pickNext(
       eligible.map((item, order) => this.deliveryCandidateTx(db, item, order)),
-      waitMs
+      COORDINATOR_WAIT_MS
     )
     return first ? eligible[first.order] : undefined
   }
@@ -305,14 +302,14 @@ class CoordinatorService {
     if (scheduled)
       candidates.push({
         ref: scheduled.run.id,
-        source: 'schedule',
+        source: scheduled.run.operationKind === 'manual' ? 'manual_schedule' : 'schedule',
         readyAt: scheduled.readyAt,
         order: 0
       })
     candidates.sort((a, b) => a.readyAt - b.readyAt || a.ref.localeCompare(b.ref))
     return pickNext(
       candidates.map((candidate, order) => ({ ...candidate, order })),
-      waitMs
+      COORDINATOR_WAIT_MS
     )
   }
 }

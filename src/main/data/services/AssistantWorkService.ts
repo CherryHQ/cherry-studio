@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, gt, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 
 import { application } from '@application'
@@ -7,6 +7,7 @@ import { agentProviderBindingTable as bindings } from '@data/db/schemas/agentPro
 import { agentSessionTable as sessions, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable as tasks } from '@data/db/schemas/agentTaskConversation'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
 import {
@@ -257,7 +258,10 @@ class AssistantWorkService {
     const root = work.parentDeliveryId ? this.byDeliveryTx(tx, work.parentDeliveryId) : work
     if (!root || root.parentDeliveryId) return
     return tx
-      .select({ scheduled: sql<number>`json_type(${messages.data},'$.managedScheduleRunId') IS NOT NULL` })
+      .select({
+        scheduled: sql<number>`json_type(${messages.data},'$.managedScheduleRunId') IS NOT NULL`,
+        runId: sql<string | null>`${messages.data} ->> '$.managedScheduleRunId'`
+      })
       .from(messages)
       .where(and(eq(messages.id, root.sourceId), eq(messages.sessionId, root.ownerSessionId)))
       .get()
@@ -277,6 +281,24 @@ class AssistantWorkService {
       delivery?.coordinated === true &&
       this.isScheduledDeliveryTx(tx, delivery.projectEvent?.startId ?? delivery.inReplyTo ?? id)
     )
+  }
+
+  isBackgroundScheduledDeliveryMessageTx(
+    tx: DbOrTx,
+    { id, delivery }: Pick<AgentSessionMessageEntity, 'id' | 'delivery'>
+  ): boolean {
+    if (delivery?.coordinated !== true) return false
+    const work = this.byDeliveryTx(tx, delivery.projectEvent?.startId ?? delivery.inReplyTo ?? id)
+    if (!work) return false
+    const origin = this.originTx(tx, work)
+    if (origin?.scheduled !== 1) return false
+    if (!origin.runId) return true
+    const run = tx
+      .select({ operationKind: agentTaskRunTable.operationKind })
+      .from(agentTaskRunTable)
+      .where(and(eq(agentTaskRunTable.id, origin.runId), isNotNull(agentTaskRunTable.planRevision)))
+      .get()
+    return run?.operationKind !== 'manual'
   }
 
   /** Native context ownership protects a retained or compacted delivery even if it is off the selected product path. */

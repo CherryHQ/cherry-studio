@@ -1,14 +1,23 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { type Candidate, pickNext } from '../coordinatorScheduler'
+import { type Candidate, COORDINATOR_WAIT_MS, isScheduledCandidateSource, pickNext } from '../coordinatorScheduler'
 
-const wait = { user_work: 5000, schedule: 30000 }
+const wait = COORDINATOR_WAIT_MS
 const timer = { ref: 'timer', source: 'schedule', readyAt: 0, order: 1 } satisfies Candidate
 const result = { ref: 'result', source: 'user_work', readyAt: 1000, order: 2 } satisfies Candidate
 
 describe('pickNext', () => {
   it('returns null when no input is eligible', () => {
     expect(pickNext([], wait)).toBeNull()
+  })
+
+  it('classifies automatic and manual schedule sources as scheduled turns', () => {
+    expect(isScheduledCandidateSource('schedule')).toBe(true)
+    expect(isScheduledCandidateSource('manual_schedule')).toBe(true)
+    expect(isScheduledCandidateSource('user')).toBe(false)
+    expect(isScheduledCandidateSource('user_work')).toBe(false)
+    expect(isScheduledCandidateSource('scheduled_delivery')).toBe(false)
+    expect(isScheduledCandidateSource(undefined)).toBe(false)
   })
 
   it.each([
@@ -26,6 +35,17 @@ describe('pickNext', () => {
 
   it('selects recent user work over a schedule with a later deadline', () => {
     expect(pickNext([timer, result], wait)).toBe(result)
+  })
+
+  it('gives manual_schedule the P1 user_work allowance against user work and automatic schedules', () => {
+    const manual = { ref: 'manual', source: 'manual_schedule', readyAt: 1000, order: 2 } satisfies Candidate
+    const laterUserWork = { ref: 'later-work', source: 'user_work', readyAt: 2000, order: 3 } satisfies Candidate
+    const earlierAuto = { ref: 'auto', source: 'schedule', readyAt: 0, order: 1 } satisfies Candidate
+    const agedAuto = { ref: 'aged-auto', source: 'schedule', readyAt: -25000, order: 0 } satisfies Candidate
+
+    expect(pickNext([laterUserWork, manual], wait)).toBe(manual)
+    expect(pickNext([earlierAuto, manual], wait)).toBe(manual)
+    expect(pickNext([agedAuto, manual], wait)).toBe(agedAuto)
   })
 
   it('keeps scheduled children and their returns on the scheduled allowance', () => {

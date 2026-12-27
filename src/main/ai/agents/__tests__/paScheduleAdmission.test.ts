@@ -11,6 +11,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
+import { isScheduledCandidateSource } from '../../agentSession/coordinatorScheduler'
 import { coordinatorService } from '../../agentSession/CoordinatorService'
 import { eligibleScheduledRunTx, handoffRun, readScheduledTurnTx } from '../paScheduleAdmission'
 import { verifyPaPlanTx } from '../paSchedulePolicy'
@@ -69,14 +70,19 @@ describe('managed schedule admission', () => {
     vi.clearAllMocks()
   })
 
-  function seedRun(id: string, scheduleId?: string, createdAt = readyAt) {
+  function seedRun(
+    id: string,
+    scheduleId?: string,
+    createdAt = readyAt,
+    operation?: { id: string; kind: 'initialize' | 'manual' }
+  ) {
     return application.get('DbService').withWriteTx((tx) => {
       const taskId =
         scheduleId ??
         jobScheduleService.createTx(tx, {
           type: 'agent.task',
           name: id,
-          trigger: { kind: 'once', at: readyAt },
+          trigger: { kind: 'once', at: createdAt },
           jobInputTemplate: {},
           metadata: { paPlan: plan },
           catchUpPolicy: { kind: 'skip-missed' }
@@ -87,31 +93,105 @@ describe('managed schedule admission', () => {
           jobId: id,
           taskId,
           agentId: 'worker',
-          trigger: 'schedule',
+          trigger: operation?.kind === 'manual' ? 'manual' : 'schedule',
           scheduledAt: createdAt,
           createdAt
         },
-        { revision: 1, targetSessionId: target }
+        { revision: 1, targetSessionId: target, operation }
       )
       return taskId
     })
   }
 
-  function receipt(offset: number): AgentSessionMessageEntity {
-    return { id: 'p1', createdAt: new Date(readyAt + offset).toISOString() } as AgentSessionMessageEntity
+  function receipt(offset: number, base = readyAt): AgentSessionMessageEntity {
+    return { id: 'p1', createdAt: new Date(base + offset).toISOString() } as AgentSessionMessageEntity
   }
 
   it('ranks one target consistently by earliest ready deadline and preserves a waiting P0', async () => {
     const taskId = seedRun('p2')
     await handoffRun('p2', taskId)
+    const handoffAt = runs.getManagedRunTx(dbh.db, 'p2')!.handoffAt!
     expect(coordinatorService.nextBackgroundInputTx(dbh.db, target)?.ref).toBe('p2')
     expect(
       [1_000, 28_000, 25_000].map(
-        (offset) => coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(offset))?.ref
+        (offset) => coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(offset, handoffAt))?.ref
       )
     ).toEqual(['p1', 'p2', 'p2'])
     pendingUser.mockReturnValue(true)
-    expect(coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(31_000))?.source).toBe('user')
+    expect(coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(31_000, handoffAt))?.source).toBe('user')
+  })
+
+  it('anchors queued readiness to handoffAt and prior run finish time rather than createdAt', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t0 = Date.now()
+      vi.setSystemTime(t0)
+      const taskId = seedRun('delayed-handoff', undefined, t0)
+
+      vi.setSystemTime(t0 + 40_000)
+      await handoffRun('delayed-handoff', taskId)
+      expect(eligibleScheduledRunTx(dbh.db, target)?.readyAt).toBe(t0 + 40_000)
+      expect(coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(20_000, t0))?.ref).toBe('p1')
+      expect(coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(42_000, t0))?.ref).toBe('p1')
+
+      vi.setSystemTime(t0 + 45_000)
+      const first = runs.getManagedRunTx(dbh.db, 'delayed-handoff')!
+      expect(
+        application
+          .get('DbService')
+          .withWriteTx((tx) =>
+            runs.claimManagedRunTx(tx, first, { userMessageId: 'input-1', assistantMessageId: 'reply-1' }, t0 + 45_000)
+          )
+      ).toBe(true)
+
+      vi.setSystemTime(t0 + 46_000)
+      seedRun('queued-behind-running', taskId, t0 + 46_000)
+      await handoffRun('queued-behind-running', taskId)
+      expect(eligibleScheduledRunTx(dbh.db, target)).toBeNull()
+
+      vi.setSystemTime(t0 + 90_000)
+      expect(
+        application
+          .get('DbService')
+          .withWriteTx((tx) => runs.finishManagedRunTx(tx, runs.getManagedRunTx(tx, first.id)!, 'completed'))
+      ).toBe(true)
+
+      const nextEligible = eligibleScheduledRunTx(dbh.db, target)
+      expect(nextEligible?.run.id).toBe('queued-behind-running')
+      expect(nextEligible?.readyAt).toBe(t0 + 90_000)
+      expect(coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(92_000, t0))?.ref).toBe('p1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ranks manual immediate runs at P1 ahead of newer user receipts and earlier automatic runs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t0 = Date.now() + 5_000
+      vi.setSystemTime(t0 - 1_000)
+      const autoTaskId = seedRun('auto-p2', undefined, t0 - 1_000)
+      await handoffRun('auto-p2', autoTaskId)
+
+      vi.setSystemTime(t0)
+      const manualTaskId = seedRun('manual-p1', undefined, t0, { id: 'manual-op-1', kind: 'manual' })
+      await handoffRun('manual-p1', manualTaskId)
+
+      expect(eligibleScheduledRunTx(dbh.db, target)?.run.id).toBe('manual-p1')
+      const vsAuto = coordinatorService.nextBackgroundInputTx(dbh.db, target)
+      expect(vsAuto?.ref).toBe('manual-p1')
+      expect(vsAuto?.source).toBe('manual_schedule')
+      expect(isScheduledCandidateSource(vsAuto?.source)).toBe(true)
+
+      const vsReceipt = coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(1_000, t0))
+      expect(vsReceipt?.ref).toBe('manual-p1')
+      expect(vsReceipt?.source).toBe('manual_schedule')
+      expect(isScheduledCandidateSource(vsReceipt?.source)).toBe(true)
+
+      expect(coordinatorService.nextBackgroundInputTx(dbh.db, target, receipt(-1_000, t0))?.ref).toBe('p1')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('retains each planned fire but only lets one run of a plan claim a reply at a time', async () => {

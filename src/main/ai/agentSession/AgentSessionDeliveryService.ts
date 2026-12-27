@@ -34,6 +34,7 @@ import {
 } from '../streamManager'
 import { reconcileAssignments } from './coordinatorAssignmentRecovery'
 import { onCoordinatorEvent, publishCoordinatorDelivery, publishCoordinatorEvent } from './coordinatorEvents'
+import { isScheduledCandidateSource } from './coordinatorScheduler'
 import { coordinatorService } from './CoordinatorService'
 import { durableDeliveryTarget, recoverSessionDeliveries } from './recoverSessionDeliveries'
 
@@ -379,7 +380,7 @@ export class AgentSessionDeliveryService extends BaseService {
       const db = application.get('DbService').getDb()
       const next = this.nextAcceptedDeliveryTx(db, sessionId)
       const choice = coordinatorService.nextBackgroundInputTx(db, sessionId, next)
-      if (choice?.source === 'schedule') {
+      if (choice && isScheduledCandidateSource(choice.source)) {
         if (!schedulesReady) return
         await startManagedScheduleTurn({
           sessionId,
@@ -398,7 +399,7 @@ export class AgentSessionDeliveryService extends BaseService {
               sessionId,
               this.nextAcceptedDeliveryTx(tx, sessionId)
             )
-            return current?.source === 'schedule' && current.ref === choice.ref
+            return isScheduledCandidateSource(current?.source) && current?.ref === choice.ref
           }
         })
         return
@@ -548,7 +549,7 @@ export class AgentSessionDeliveryService extends BaseService {
         persisted = application.get('DbService').withWriteTx((tx) => {
           const selected = coordinatorService.nextBackgroundInputTx(tx, current.sessionId, current)
           if (selected && selected.source !== 'user_work' && selected.source !== 'scheduled_delivery') {
-            if (selected.source === 'schedule') this.pendingKicks.add(current.sessionId)
+            if (isScheduledCandidateSource(selected.source)) this.pendingKicks.add(current.sessionId)
             throw new DeliveryClaimLostError('Another input has priority')
           }
           const prepared = agentChatContextProvider.persistDispatchTx(tx, validated, {
