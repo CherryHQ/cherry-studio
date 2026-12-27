@@ -156,7 +156,13 @@ function RunTaskList({
                   variant="ghost"
                   type="button"
                   className="-m-1 flex h-auto min-w-0 flex-1 items-start justify-start gap-1.5 rounded-md p-1 text-left font-normal whitespace-normal text-inherit transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                  onClick={() => onOpenFlow?.({ toolCallId, title: task.title })}>
+                  onClick={() =>
+                    onOpenFlow?.({
+                      toolCallId,
+                      title: task.title,
+                      ...(task.subagentType ? { role: task.subagentType } : {})
+                    })
+                  }>
                   {content}
                 </Button>
               ) : (

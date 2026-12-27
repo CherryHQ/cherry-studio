@@ -35,6 +35,7 @@
   "changes.file_count": "Αλλαγμένα αρχεία: {{count}}",
   "changes.push.branch_changed": "Ο κλάδος άλλαξε πριν από το push· το push ακυρώθηκε",
   "changes.push.detached_head": "Δεν είναι δυνατό το push όταν το HEAD είναι αποσυνδεδεμένο",
+  "changes.push.local_target": "Δεν είναι δυνατή η δημοσίευση στο τρέχον αποθετήριο («.»). Επιλέξτε ένα απομακρυσμένο αποθετήριο Git.",
   "changes.quick.publish": "Δημοσίευση κλάδου",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",

@@ -100,7 +100,13 @@ export function isGroqServiceTierPermissionErrorMessage(message: string): boolea
   )
 }
 
+// A rate-limit response can name quota while stating that frequency is the actual cause (#23906).
+// That statement outranks the Chinese phrases only; canonical English exhaustion still beats 429.
+const RATE_LIMIT_STATEMENT = /rate[_ -]?limit|too many requests|频率过高|频率限制|过于频繁/i
+
 function isQuotaExhaustionMessage(message: string): boolean {
+  const chineseExhaustion =
+    message.includes('余额不足') || message.includes('额度不足') || message.includes('预扣费额度失败')
   return (
     message.includes('quota') ||
     message.includes('insufficient_balance') ||
@@ -113,9 +119,7 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足') ||
-    message.includes('额度不足') ||
-    message.includes('预扣费额度失败')
+    (chineseExhaustion && !RATE_LIMIT_STATEMENT.test(message))
   )
 }
 

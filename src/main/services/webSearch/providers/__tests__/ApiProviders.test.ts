@@ -3009,6 +3009,26 @@ describe('main web search API providers', () => {
       )
     })
 
+    it('keeps surrogate pairs intact when truncating a long HTTP error body', async () => {
+      const body = `${'a'.repeat(499)}🚀${'b'.repeat(50)}`
+      fetchMock.mockResolvedValueOnce(createTextResponse(body, 'text/plain', 500))
+
+      const provider = createProviderDriver(
+        DuckduckgoProvider,
+        createProvider({ id: 'duckduckgo', name: 'DuckDuckGo', apiKeys: [], apiHost: '' })
+      )
+
+      const error = await provider.searchKeywords('hello', runtimeConfig).then(
+        () => {
+          throw new Error('expected searchKeywords to reject')
+        },
+        (reason: unknown) => reason as Error
+      )
+
+      expect(error.message).toBe(`Duckduckgo search failed: HTTP 500 ${'a'.repeat(499)}... [truncated]`)
+      expect(error.message.isWellFormed()).toBe(true)
+    })
+
     it('throws when every result content fetch fails', async () => {
       fetchMock.mockResolvedValueOnce(createTextResponse(loadFixtureText('duckduckgo-search.html'), 'text/html'))
       fetchRemoteTextMock.mockRejectedValue(new Error('connection reset'))

@@ -12,9 +12,11 @@
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { FileProcessorMerged } from '@shared/data/presets/fileProcessing'
 import type { FileHandle } from '@shared/data/types/file'
 
 import { resolveProcessorConfigByFeature } from './config/resolveProcessorConfig'
+import { NoOcrTextError } from './errors'
 import { assertFileTypeSupported, getCapabilityHandler, resolveFileProcessingFileInfo } from './tasks/jobExecution'
 
 const logger = loggerService.withContext('FileProcessing:ocrImageToText')
@@ -46,23 +48,31 @@ const delay = (ms: number, signal?: AbortSignal): Promise<void> =>
  * {@link extractDocumentText}). Path handles have no version → no cache.
  */
 export async function ocrImageToText(file: FileHandle, signal?: AbortSignal): Promise<string> {
+  const feature = 'image_to_text' as const
+  const config = resolveProcessorConfigByFeature(feature)
+  const capability = config.capabilities.find((item) => item.feature === feature)
   const cache = application.get('CacheService')
   let cacheKey: string | null = null
   if (file.kind === 'entry') {
     const version = await application.get('FileManager').getVersion(file.entryId)
-    cacheKey = `ocr-extraction:${file.entryId}:${version.mtime}:${version.size}`
+    const processorKey = JSON.stringify([config.id, capability?.apiHost ?? '', capability?.modelId ?? ''])
+    cacheKey = `ocr-extraction:${file.entryId}:${version.mtime}:${version.size}:${processorKey}`
     const cached = cache.get<string>(cacheKey)
     if (cached !== undefined) return cached
   }
 
-  const text = await runOcr(file, signal)
-  if (cacheKey) cache.set(cacheKey, text, CACHE_TTL_MS)
+  // Inline consumers omit unreadable images. Standalone jobs keep the localized error.
+  const text = await runOcr(file, config, signal).catch((error: unknown) => {
+    signal?.throwIfAborted()
+    if (error instanceof NoOcrTextError) return ''
+    throw error
+  })
+  if (cacheKey && text.trim().length > 0) cache.set(cacheKey, text, CACHE_TTL_MS)
   return text
 }
 
-async function runOcr(file: FileHandle, signal?: AbortSignal): Promise<string> {
+async function runOcr(file: FileHandle, config: FileProcessorMerged, signal?: AbortSignal): Promise<string> {
   const feature = 'image_to_text' as const
-  const config = resolveProcessorConfigByFeature(feature)
   const handler = getCapabilityHandler(config.id, feature)
   const fileInfo = await resolveFileProcessingFileInfo(file)
   assertFileTypeSupported(fileInfo, feature, config)

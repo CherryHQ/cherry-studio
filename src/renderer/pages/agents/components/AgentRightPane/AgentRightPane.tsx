@@ -151,6 +151,7 @@ import {
   buildAgentRightPaneStatus,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
+  findAgentToolFlowMeta,
   getAgentPreviewUrlFrontier,
   isAgentFlowPart,
   isAgentPreviewPart,
@@ -170,6 +171,7 @@ import {
   buildFileTabKey,
   useAgentWorkbench,
   useOptionalAgentWorkbench,
+  type WorkbenchFlowTabKind,
   type WorkbenchOpenTab
 } from './AgentWorkbenchContext'
 import { AgentWorkbenchCustomizeDialog } from './AgentWorkbenchCustomizeDialog'
@@ -263,6 +265,9 @@ interface AgentFlowTab {
   toolCallId: string
   toolName?: string
   title: string
+  agentId?: string
+  role?: string
+  flowKind?: WorkbenchFlowTabKind
 }
 
 interface AgentRightPaneMeta {
@@ -1055,20 +1060,39 @@ function AgentRightPaneStateProvider({
   const flowTaskEvents = useAgentSessionTaskEvents(flowTab ? sessionId : undefined)
   const flowStatusParts = useAgentToolParts(flowTab ? sessionId : undefined, partsByMessageId, isAgentStatusPart)
   const flowLiveness = useAgentRunLiveness(messages, flowBackgroundTasks)
-  const flowTabStatus = useMemo(() => {
+  const flowTask = useMemo(() => {
     if (!flowTab) return undefined
     return buildAgentRightPaneStatus(messages, flowStatusParts, flowTaskEvents, flowLiveness).runTasks.find(
       (task) => task.toolUseId === flowTab.toolCallId
-    )?.status
+    )
   }, [flowLiveness, flowStatusParts, flowTab, flowTaskEvents, messages])
-  const flowTabMeta = useMemo(() => (flowTab ? { ...flowTab, status: flowTabStatus } : null), [flowTab, flowTabStatus])
+  const flowTabMeta = useMemo(() => {
+    if (!flowTab) return null
+    const taskType =
+      flowTask?.taskType ?? flowBackgroundTasks.find((task) => task.toolCallId === flowTab.toolCallId)?.type
+    const flowKind: WorkbenchFlowTabKind =
+      flowTab.flowKind ??
+      (taskType === 'local_workflow'
+        ? 'workflow'
+        : taskType && (taskType.includes('bash') || taskType.includes('shell'))
+          ? 'shell'
+          : 'subagent')
+    return {
+      ...flowTab,
+      role: flowTab.role ?? flowTask?.subagentType,
+      flowKind,
+      status: flowTask?.status
+    }
+  }, [flowBackgroundTasks, flowTab, flowTask])
+  const flowLookupSourceRef = useRef({ messages, partsByMessageId })
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })
   const previewUrlFrontierRef = useRef(previewUrlFrontier)
   useLayoutEffect(() => {
+    flowLookupSourceRef.current = { messages, partsByMessageId }
     previewUrlFrontierRef.current = previewUrlFrontier
     previewSourceRef.current = { messages, partsByMessageId: previewParts }
-  }, [previewUrlFrontier, messages, previewParts])
+  }, [previewUrlFrontier, messages, partsByMessageId, previewParts])
   useLayoutEffect(() => {
     if (explicitBrowserBaselineRef.current?.sessionId !== sessionId) explicitBrowserBaselineRef.current = null
   }, [sessionId])
@@ -1478,10 +1502,21 @@ function AgentRightPaneStateProvider({
 
   const replaceFlowTab = useCallback(
     (input: AgentToolFlowOpenInput, nested = false) => {
+      // Snapshot identity once on open so streaming renders never rescan conversation parts.
+      const resolved = input.agentId
+        ? undefined
+        : findAgentToolFlowMeta(
+            flowLookupSourceRef.current.messages,
+            flowLookupSourceRef.current.partsByMessageId,
+            input.toolCallId
+          )
       const nextTab: AgentFlowTab = {
         toolCallId: input.toolCallId,
         toolName: input.toolName,
-        title: getFlowTabTitle(input)
+        title: getFlowTabTitle(input),
+        agentId: input.agentId ?? resolved?.agentId,
+        role: input.role ?? resolved?.role,
+        flowKind: resolved?.isShell ? 'shell' : undefined
       }
       setFlowTabState((state) => ({
         sessionId,

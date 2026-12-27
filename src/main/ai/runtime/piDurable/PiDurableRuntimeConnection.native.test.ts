@@ -609,11 +609,11 @@ describe('desktop Pi Durable connection', () => {
     const { connection, events, handle, nativeInputs } = await connect()
     const initializing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
-    const initialize = handle.durable.initializeContext.bind(handle.durable)
-    vi.spyOn(handle.durable, 'initializeContext').mockImplementationOnce(async (context) => {
+    const seed = handle.durable.seedReference.bind(handle.durable)
+    vi.spyOn(handle.durable, 'seedReference').mockImplementationOnce(async (seedId, context) => {
       initializing.resolve()
       await release.promise
-      await initialize(context)
+      return seed(seedId, context)
     })
     const user = message('Continue the earlier conversation')
     const sending = connection.send({
@@ -732,6 +732,22 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).toContain('Mango recorded')
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
+  })
+
+  it('reports a skipped reference seed instead of claiming a delivered handoff', async () => {
+    setScript([assistantReply('First answer'), assistantReply('Second answer')])
+    const first = await connect()
+    await first.connection.send({ message: message('First native turn') })
+    await expect.poll(() => first.events.filter((event) => event.type === 'turn-complete').length).toBe(1)
+
+    const receipt = await first.connection.send({
+      message: message('Continue without stale history'),
+      context: [{ type: 'text', text: 'Stale product history' }]
+    })
+    expect(receipt).toEqual({ handoffSuppressed: true })
+    await expect.poll(() => first.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+    expect(script.calls).toHaveLength(2)
+    expect(JSON.stringify(script.calls[1].messages)).not.toContain('Stale product history')
   })
   it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table', 'missing-durable-metadata-table'])(
     'continues from product history after losing the native %s',
@@ -1510,6 +1526,131 @@ describe('desktop Pi Durable connection', () => {
     await savedAnswer(reopened)
     expect(JSON.stringify(script.calls[0].messages)).not.toContain('original later question')
     expect(JSON.stringify(script.calls[0].messages)).toContain('second edited question')
+  })
+
+  it('edits the first turn after Pi -> Claude -> Pi switch-back into a fresh context without leaking the superseded turn', async () => {
+    sharedHosts()
+    // 1. Initial Pi Durable turn
+    const pi1 = await connect()
+    const piUser1 = message('pi turn 1')
+    setScript([assistantReply('pi answer 1')])
+    await pi1.connection.send({ message: piUser1 })
+    const piAnswer1 = await savedAnswer(pi1)
+    const hPi = contexts.context(pi1.connection.contextId!)
+    await pi1.connection.close()
+
+    // 2. Switch to Claude Code and commit Turn 2
+    const hClaude = contexts.activateContext(
+      prepareClaudeBranch(input.sessionId, '', 'cc-turn-2', piAnswer1.id).id,
+      'cc-turn-2',
+      { supersedeSession: false }
+    ).activated
+    const claudeUser2 = messages.saveMessage({
+      sessionId: input.sessionId,
+      parentId: piAnswer1.id,
+      contextId: hClaude.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'claude turn 2' }] } }
+    })
+    const claudeAnswer2 = messages.saveMessage({
+      sessionId: input.sessionId,
+      parentId: claudeUser2.id,
+      contextId: hClaude.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude answer 2' }] } }
+    })
+
+    // 3. Switch back to Pi Durable (omitting branchHead resolves the retained H_Pi store/thread)
+    const resumedBranch = prepareDurableBranch(input.sessionId)
+    expect(resumedBranch.id).toBe(hPi.id)
+    expect(resumedBranch.durableStoreId).toBe(hPi.durableStoreId)
+
+    input = { ...input, branchHead: claudeAnswer2.id }
+    const pi2 = await connect()
+    expect(pi2.connection.contextId).toBe(hPi.id)
+    const piUser3 = message('original pi turn 3')
+    const delta = await readSessionHistory(input.sessionId, piUser3.id, pi2.connection.contextId, false, {
+      afterMessageId: piAnswer1.id,
+      maxTokens: 16_000
+    })
+    setScript([assistantReply('pi answer 3')])
+    await pi2.connection.send({ message: piUser3, ...(delta ? { context: delta } : {}) })
+    await savedAnswer(pi2)
+
+    // 4. Edit and resend Turn 3 (the first turn back on Pi)
+    const target = {
+      messageId: piUser3.id,
+      version: messages.readEditSnapshotTx(dbh.db, input.sessionId, piUser3.id).version
+    }
+    const edited = await new AgentSessionForkOperations().edit(
+      input.sessionId,
+      target,
+      async () => {
+        for (const connection of connections) await connection.close()
+      },
+      (tx, nativeId, contextId) => {
+        const [editedUser, editedAssistant] = messages.saveMessagesTx(tx, {
+          sessionId: input.sessionId,
+          messages: [
+            { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'edited pi turn 3' }] } },
+            { role: 'assistant', status: 'pending', data: { parts: [] } }
+          ]
+        })
+        const reserved = reserveDurableBranchTx(tx, input.sessionId, editedUser.id, nativeId, contextId)
+        messages.stampMessageContextTx(tx, input.sessionId, [editedUser.id, editedAssistant.id], reserved.id)
+        return { editedUser, editedAssistant, reserved }
+      }
+    )
+
+    // Prior Pi thread is marked diverged; omitted-branchHead lookup allocates the reserved replacement store.
+    expect(contexts.context(hPi.id).projectionState?.nativePrefixDiverged).toBe(true)
+    const activeAfterEdit = prepareDurableBranch(input.sessionId)
+    expect(activeAfterEdit.id).toBe(edited.reserved.id)
+    expect(activeAfterEdit.durableStoreId).not.toBe(hPi.durableStoreId)
+    expect(activeAfterEdit.handoffCutoffMessageId).toBe(claudeAnswer2.id)
+    expect(activeAfterEdit.handoffStatus).toBe('pending')
+
+    // 5. Connect and send the replacement turn; verify model history excludes the superseded Pi turn.
+    input = { ...input, branchHead: edited.editedAssistant.id }
+    const replacement = await connect()
+    expect(replacement.connection.contextId).toBe(edited.reserved.id)
+    const history = await readSessionHistory(
+      input.sessionId,
+      edited.editedUser.id,
+      replacement.connection.contextId,
+      false,
+      { maxTokens: 16_000 }
+    )
+    setScript([assistantReply('edited pi answer 3')])
+    await replacement.connection.send({ message: edited.editedUser, ...(history ? { context: history } : {}) })
+    await done(replacement.events)
+    const complete = replacement.events.findLast((event) => event.type === 'turn-complete')!
+    if (complete.type !== 'turn-complete' || !complete.forkAnchor) throw new Error('Missing committed checkpoint')
+    messages.saveMessage({
+      sessionId: input.sessionId,
+      nativeContextId: replacement.connection.contextId,
+      nativeThreadId: replacement.handle.thread.id,
+      runtimeAnchor: complete.forkAnchor,
+      message: {
+        id: edited.editedAssistant.id,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: text(replacement.events) }] }
+      }
+    })
+
+    const submittedMessages = JSON.stringify(script.calls[0].messages)
+    expect(submittedMessages).toContain('pi turn 1')
+    expect(submittedMessages).toContain('claude turn 2')
+    expect(submittedMessages).toContain('claude answer 2')
+    expect(submittedMessages).toContain('edited pi turn 3')
+    expect(submittedMessages).not.toContain('original pi turn 3')
+    expect(submittedMessages).not.toContain('pi answer 3')
+    await replacement.connection.close()
+
+    // 6. Cold reopen omitting branchHead preserves the replacement store and thread.
+    const coldReopenBranch = prepareDurableBranch(input.sessionId)
+    expect(coldReopenBranch.id).toBe(edited.reserved.id)
+    expect(coldReopenBranch.durableStoreId).toBe(edited.reserved.durableStoreId)
+    expect(coldReopenBranch.nativeThreadId).toBe(replacement.handle.thread.id)
   })
 
   // Prepared native forks must stay inert when close, publication, or receipt delivery fails.
@@ -2799,6 +2940,175 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('tags pre-send automatic compaction content_filter failures without losing history or emitting compaction-complete', async () => {
+    snapshot.model.contextWindow = 100_000
+    snapshot.compactionPercent = 20
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 100_000 }, stream: script.model })
+    )
+    script = respondingModel((call) => {
+      if (call.systemPrompt.startsWith('You are a context summarization assistant')) {
+        return { ...assistantReply('', 'error'), errorMessage: 'Provider finish_reason: content_filter' }
+      }
+      const answer = assistantReply('summary or answer')
+      if (script.calls.length === 1) return answer
+      return { ...answer, usage: { ...answer.usage, input: 25000, totalTokens: 25007 } }
+    })
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Original research objective') })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Previous findings '.repeat(9000)) })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Continue research') })
+    await done(events)
+    expect(events).toContainEqual({ type: 'compaction-start', trigger: 'auto' })
+    expect(events.some((event) => event.type === 'compaction-complete')).toBe(false)
+    expect(events.find((event) => event.type === 'error')?.error).toMatchObject({
+      i18nKey: 'compaction_content_filtered',
+      message: expect.stringContaining('Summarization failed: Provider finish_reason: content_filter')
+    })
+  })
+
+  it('handles native blocking compaction content_filter on a 40k window and recovers after switching model', async () => {
+    const contextWindow = 40_000
+    snapshot.model.contextWindow = contextWindow
+    snapshot.compactionPercent = 80
+    let activeModelId = 'deepseek-v4.1-flash'
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, id: activeModelId, contextWindow }, stream: script.model })
+    )
+    script = respondingModel((call) => {
+      if (call.systemPrompt.startsWith('You are a context summarization assistant')) {
+        if (call.model.id === 'deepseek-v4.1-flash') {
+          return { ...assistantReply('', 'error'), errorMessage: 'Provider finish_reason: content_filter' }
+        }
+        return assistantReply('Summary of prior conversation')
+      }
+      return assistantReply(`reply:${call.model.id}`)
+    })
+    const { connection, events } = await connect()
+    await connection.send({ message: message('hi') })
+    await done(events)
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+
+    events.length = 0
+    const longInput = message('x'.repeat(150_000))
+    await connection.send({ message: longInput })
+    await done(events)
+    const runEnd = events.find((event) => event.type === 'turn-complete')
+    const failedInput =
+      runEnd?.type === 'turn-complete' ? runEnd.nativeRun?.inputs?.find((item) => item.outcome === 'failed') : undefined
+    expect(failedInput?.error?.message).toBe(
+      'Compaction failed: Summarization failed: Provider finish_reason: content_filter'
+    )
+    const { nativeOutcomeTerminal } = await import('@main/ai/agentSession/nativeSubmission')
+    expect(nativeOutcomeTerminal(failedInput!)).toMatchObject({
+      status: 'error',
+      error: {
+        message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+        i18nKey: 'compaction_content_filtered'
+      }
+    })
+
+    // Recover by switching model (reconcile returns 'rebuild' -> reconnect with new model) and continuing.
+    const replacement = 'test::recovery-model'
+    activeModelId = 'recovery-model'
+    snapshot = { ...snapshot, model: { ...snapshot.model, id: replacement }, signature: 'recovery-model' }
+    expect(await connection.reconcile({ modelId: replacement })).toBe('rebuild')
+    await connection.close()
+    input = { ...input, modelId: replacement }
+    const recovered = await connect()
+    await recovered.connection.send({ message: message('Continue with recovery model') })
+    await done(recovered.events)
+    expect(recovered.events.some((event) => event.type === 'turn-complete')).toBe(true)
+    const recoverySummaryCall = script.calls.find(
+      (call) =>
+        call.systemPrompt.startsWith('You are a context summarization assistant') && call.model.id === 'recovery-model'
+    )
+    expect(recoverySummaryCall).toBeDefined()
+    expect(JSON.stringify(recoverySummaryCall?.messages)).toContain('hi')
+    const recoveryCall = script.calls.find(
+      (call) =>
+        !call.systemPrompt.startsWith('You are a context summarization assistant') && call.model.id === 'recovery-model'
+    )
+    expect(recoveryCall).toBeDefined()
+    expect(JSON.stringify(recoveryCall?.messages)).toContain('Summary of prior conversation')
+  })
+
+  it('rejects unstripped data-handoff on native submission and accepts stripped retry after compaction content_filter', async () => {
+    const { stripContextHandoffPart } = await import('@shared/data/types/uiParts')
+    const { prepareNativeSubmission } = await import('@main/ai/agentSession/nativeSubmission')
+
+    const { connection, events } = await connect()
+    const contextId = connection.contextId!
+    const handoffParts = [
+      {
+        type: 'data-handoff' as const,
+        data: { mode: 'full' as const, fromAgent: { name: 'Agent A' }, toAgent: { id: input.agentId, name: 'Agent B' } }
+      },
+      { type: 'text' as const, text: 'Post-handoff prompt' }
+    ]
+    const rawUser = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { id: uuid(), role: 'user', status: 'success', data: { parts: handoffParts } }
+    })
+    expect(() =>
+      prepareNativeSubmission(input.sessionId, rawUser.id, contextId, {
+        text: 'Post-handoff prompt',
+        parts: stripContextHandoffPart(handoffParts)
+      })
+    ).toThrow('Native input content changed during preparation')
+
+    const strippedParts = stripContextHandoffPart(handoffParts)
+    const cleanUser = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { id: uuid(), role: 'user', status: 'success', data: { parts: strippedParts } }
+    })
+    await connection.send({ message: cleanUser })
+    await done(events)
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+  })
+
+  it('classifies standalone /compact unprefixed content_filter errors as compaction_content_filtered', async () => {
+    snapshot.model.contextWindow = 100_000
+    script = respondingModel((call) =>
+      call.systemPrompt.startsWith('You are a context summarization assistant')
+        ? { ...assistantReply('', 'error'), errorMessage: 'Provider finish_reason: content_filter' }
+        : assistantReply('answer')
+    )
+    const first = await connect()
+    await first.connection.send({ message: message('Original objective') })
+    await savedAnswer(first)
+    first.events.length = 0
+    await first.connection.send({ message: message('Recent context '.repeat(8000)) })
+    await savedAnswer(first)
+    await first.connection.close()
+
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      sharedHosts()
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+        accepted: false,
+        notice: {
+          severity: 'error',
+          title:
+            "Context compaction summary was blocked by the provider's content filter. Try switching models, trimming your message, or retrying.",
+          description: expect.stringContaining('Provider finish_reason: content_filter')
+        }
+      })
+      expect(
+        script.calls.some((call) => call.systemPrompt.startsWith('You are a context summarization assistant'))
+      ).toBe(true)
+      expect(service.isSessionBusy(input.sessionId)).toBe(false)
+    } finally {
+      await service._doDestroy()
+    }
+  })
+
   it('reports unchanged history when standalone /compact has no summary to commit', async () => {
     BaseService.resetInstances()
     const service = new AgentSessionRuntimeService()
@@ -2872,6 +3182,18 @@ describe('desktop Pi Durable connection', () => {
       await reopened.connection.send({ message: message('first durable turn after clear') })
       await savedAnswer(reopened)
 
+      expect(contexts.context(hClaude.id).status).toBe('active')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(true)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(true)
+
+      contexts.activateContext(
+        prepareClaudeBranch(input.sessionId, '', 'cc-after-clear', clearMsg.id).id,
+        'cc-after-clear'
+      )
+      // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+      expect(contexts.context(hClaude.id).status).toBe('active')
+      application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, hClaude.id))
       expect(contexts.context(hClaude.id).status).toBe('reclaimable')
       expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(false)
       await runScopedAutoGc([contexts.context(hClaude.id)])
@@ -4163,6 +4485,8 @@ describe('desktop Pi Durable connection', () => {
         responseId: 'child-response-2',
         messageId: childMessage.id
       })
+    // Wait for the parent's background subagent-report job to settle before closing and compacting.
+    await connection.drainChildWrites()
     expect(child).not.toBe(root)
     expect(text(events)).not.toContain('child continued answer')
     expect(events.filter((event) => event.type === 'error')).toEqual([])
