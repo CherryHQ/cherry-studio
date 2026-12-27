@@ -13,8 +13,6 @@
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
-  getLowerBaseModelName,
-  getRawModelId,
   isAnthropicModel,
   isAudioModel,
   isGeminiModel,
@@ -152,8 +150,9 @@ function isFirstPartyFileProvider(provider: Provider, runtimeProviderId: AppProv
 
 function supportsNativePdf(provider: Provider, model: Model, runtimeProviderId: AppProviderId): boolean {
   if (!isFirstPartyFileProvider(provider, runtimeProviderId)) return false
-  if (runtimeProviderId === 'azure-responses') {
-    return !getLowerBaseModelName(getRawModelId(model)).includes('gpt-4o-image')
+  // Azure deployment names are arbitrary aliases; the resolved protocol already determines PDF support.
+  if (runtimeProviderId === 'azure-responses' || runtimeProviderId === 'azure-anthropic') {
+    return true
   }
   if (runtimeProviderId === 'openai' || runtimeProviderId === 'azure') {
     return isOpenAILLMModel(model)
@@ -161,7 +160,6 @@ function supportsNativePdf(provider: Provider, model: Model, runtimeProviderId: 
   if (
     runtimeProviderId === 'anthropic' ||
     runtimeProviderId === 'anthropic-vertex' ||
-    runtimeProviderId === 'azure-anthropic' ||
     runtimeProviderId === 'google-vertex-anthropic' ||
     runtimeProviderId === 'bedrock'
   ) {

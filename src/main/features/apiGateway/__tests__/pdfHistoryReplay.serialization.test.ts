@@ -798,4 +798,270 @@ describe('PDF history replay gateway serialization', () => {
     expect(docBlock?.name).toMatch(/^[A-Za-z0-9\s\-()[\]]+$/)
     expect(docBlock?.source?.bytes).toBe(PDF_BASE64)
   })
+
+  it.each(['amazon.nova-lite-v1:0', 'us.amazon.nova-lite-v1:0'] as const)(
+    'preserves native PDF for AWS Bedrock multimodal Nova model %s matching providerToAiSdkConfig',
+    async (apiModelId) => {
+      mockGetAuthConfig.mockImplementation((providerId) =>
+        providerId === 'aws-bedrock'
+          ? { type: 'iam-aws', region: 'us-east-1', accessKeyId: 'AKIA', secretAccessKey: 'secret' }
+          : null
+      )
+      const provider = makeProvider({
+        id: 'aws-bedrock',
+        name: 'AWS Bedrock',
+        authType: 'iam-aws',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'bedrock' }
+        }
+      })
+      const model = makeModel({
+        id: createUniqueModelId(provider.id, apiModelId),
+        providerId: provider.id,
+        apiModelId,
+        name: apiModelId,
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+      })
+      registerRoute(provider, model)
+
+      const prepared = await prepareGatewayMessage({
+        params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+      const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+        resolvedEndpoint: prepared.endpoint,
+        routeOnly: true
+      })
+
+      expect(sdkConfig.providerId).toBe('bedrock')
+      const pdfParts = prepared.messages.flatMap((msg) =>
+        msg.parts.filter((part) => part.type === 'file' && part.mediaType === 'application/pdf')
+      )
+      expect(pdfParts).toHaveLength(1)
+      expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
+
+      const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
+      let body: Record<string, unknown> | undefined
+      const sdkModel = createAmazonBedrock({
+        ...(sdkConfig.providerSettings as Parameters<typeof createAmazonBedrock>[0]),
+        fetch: async (_input, init) => {
+          body = JSON.parse(String(init?.body)) as Record<string, unknown>
+          return Response.json({
+            output: { message: { role: 'assistant', content: [{ text: 'OK' }] } },
+            stopReason: 'end_turn',
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }
+          })
+        }
+      })(prepared.modelId)
+
+      await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
+
+      const messages = (body?.messages ?? []) as Array<{ content?: Array<Record<string, unknown>> }>
+      const docBlock = messages
+        .flatMap((msg) => msg.content ?? [])
+        .find((part) => typeof part.document === 'object' && part.document !== null)?.document as
+        | { format?: string; name?: string; source?: { bytes?: string } }
+        | undefined
+      expect(docBlock?.format).toBe('pdf')
+      expect(docBlock?.name).toBe('document-1')
+      expect(docBlock?.name).toMatch(/^[A-Za-z0-9\s\-()[\]]+$/)
+      expect(docBlock?.source?.bytes).toBe(PDF_BASE64)
+    }
+  )
+
+  it('downgrades PDF for AWS Bedrock text-only Nova Micro model', async () => {
+    mockGetAuthConfig.mockImplementation((providerId) =>
+      providerId === 'aws-bedrock'
+        ? { type: 'iam-aws', region: 'us-east-1', accessKeyId: 'AKIA', secretAccessKey: 'secret' }
+        : null
+    )
+    const provider = makeProvider({
+      id: 'aws-bedrock',
+      name: 'AWS Bedrock',
+      authType: 'iam-aws',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'bedrock' }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'amazon.nova-micro-v1:0'),
+      providerId: provider.id,
+      apiModelId: 'amazon.nova-micro-v1:0',
+      name: 'Amazon Nova Micro',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    registerRoute(provider, model)
+
+    const prepared = await prepareGatewayMessage({
+      params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+
+    expect(sdkConfig.providerId).toBe('bedrock')
+    const pdfParts = prepared.messages.flatMap((msg) =>
+      msg.parts.filter((part) => part.type === 'file' && part.mediaType === 'application/pdf')
+    )
+    expect(pdfParts).toEqual([])
+    expect(JSON.stringify(prepared.messages)).toContain('omitted')
+
+    const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAmazonBedrock({
+      ...(sdkConfig.providerSettings as Parameters<typeof createAmazonBedrock>[0]),
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return Response.json({
+          output: { message: { role: 'assistant', content: [{ text: 'OK' }] } },
+          stopReason: 'end_turn',
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }
+        })
+      }
+    })(prepared.modelId)
+
+    await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
+
+    expect(JSON.stringify(body)).not.toContain(PDF_BASE64)
+  })
+
+  it('preserves native PDF for Azure Anthropic custom deployment alias matching providerToAiSdkConfig', async () => {
+    const provider = makeProvider({
+      id: 'azure-openai',
+      name: 'Azure OpenAI',
+      authType: 'iam-azure',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+          baseUrl: 'https://myres.openai.azure.com'
+        }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'my-claude-deployment'),
+      providerId: provider.id,
+      apiModelId: 'my-claude-deployment',
+      name: 'my-claude-deployment',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    registerRoute(provider, model)
+
+    const prepared = await prepareGatewayMessage({
+      params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+
+    expect(sdkConfig.providerId).toBe('azure-anthropic')
+    const pdfParts = prepared.messages.flatMap((msg) =>
+      msg.parts.filter((part) => part.type === 'file' && part.mediaType === 'application/pdf')
+    )
+    expect(pdfParts).toHaveLength(1)
+    expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
+
+    const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAnthropic({
+      ...(sdkConfig.providerSettings as Parameters<typeof createAnthropic>[0]),
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return Response.json({
+          id: 'msg_azure_custom_pdf_ok',
+          type: 'message',
+          role: 'assistant',
+          model: 'my-claude-deployment',
+          content: [{ type: 'text', text: 'OK' }],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+    })(prepared.modelId)
+
+    await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
+
+    expect(JSON.stringify(body)).toContain('"type":"document"')
+    expect(JSON.stringify(body)).toContain('"media_type":"application/pdf"')
+    expect(JSON.stringify(body)).toContain(PDF_BASE64)
+  })
+
+  it('preserves native PDF input_file serialization for Azure Responses deployment named gpt-4o-image-analysis', async () => {
+    const provider = makeProvider({
+      id: 'azure-openai',
+      name: 'Azure OpenAI',
+      authType: 'iam-azure',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+          baseUrl: 'https://myres.openai.azure.com',
+          adapterFamily: 'azure-responses'
+        }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'gpt-4o-image-analysis'),
+      providerId: provider.id,
+      apiModelId: 'gpt-4o-image-analysis',
+      name: 'gpt-4o-image-analysis',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+    })
+    registerRoute(provider, model)
+
+    const prepared = await prepareGatewayMessage({
+      params: pdfReadHistory(`${provider.id}:${model.apiModelId}`),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers()
+    })
+    const sdkConfig = await providerToAiSdkConfig(provider, prepared.model, {
+      resolvedEndpoint: prepared.endpoint,
+      routeOnly: true
+    })
+
+    expect(sdkConfig.providerId).toBe('azure-responses')
+    expect(JSON.stringify(prepared.messages)).not.toContain('omitted because this endpoint')
+
+    const prompt = await toModelMessages(prepared.messages, undefined, prepared.callOverrides.tools)
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAzure({
+      ...(sdkConfig.providerSettings as Parameters<typeof createAzure>[0]),
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return Response.json({
+          id: 'resp_azure_gpt4o_img_alias_pdf_ok',
+          object: 'response',
+          created_at: 0,
+          status: 'completed',
+          model: 'gpt-4o-image-analysis',
+          output: [
+            {
+              id: 'msg_1',
+              type: 'message',
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text: 'OK', annotations: [] }]
+            }
+          ],
+          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
+        })
+      }
+    }).responses(prepared.modelId)
+
+    await generateText({ model: sdkModel, messages: prompt, tools: prepared.callOverrides.tools, maxRetries: 0 })
+
+    expect(JSON.stringify(body)).toContain('"type":"input_file"')
+    expect(JSON.stringify(body)).toContain(`"file_data":"data:application/pdf;base64,${PDF_BASE64}"`)
+  })
 })
