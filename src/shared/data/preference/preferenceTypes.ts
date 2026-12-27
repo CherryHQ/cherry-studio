@@ -15,6 +15,7 @@ import type { PreferenceSchemas } from './preferenceSchemas'
 
 export type { AgentSessionShowConfig, AgentSessionShowField, ConversationListSort } from '../types/conversationList'
 export type LocalChatModelSettings = Partial<Record<LocalModelBundleId, LocalChatSettings>>
+export type LocalModelDownloadSource = 'auto' | 'huggingface' | 'hf-mirror' | 'modelscope'
 
 /** DB-backed preferences only (stored in SQLite) */
 export type PreferenceDefaultScopeType = PreferenceSchemas['default']
@@ -152,6 +153,8 @@ export type LanguageVarious =
   | 'vi-VN'
 
 export type WindowStyle = 'transparent' | 'opaque'
+
+export type ComposerHistoryRecall = 'arrow' | 'ctrl_arrow' | 'off'
 
 /**
  * A composer key binding (send / line break / steer). Stored as a token array so the
@@ -498,7 +501,9 @@ export const FILE_PROCESSOR_IDS = [
   'ovocr',
   'mineru',
   'doc2x',
+  'minicpm',
   'mistral',
+  'jina',
   'open-mineru'
 ] as const
 

@@ -28,10 +28,6 @@ import {
   Button,
   CircularProgress,
   ConfirmDialog,
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-  ScrollArea,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -124,7 +120,6 @@ import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
-import { cn } from '@renderer/utils/style'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDeferredToolOutput } from '@shared/ai/transport'
@@ -142,6 +137,7 @@ import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart
 import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBackgroundTaskSegment } from '../AgentSessionBackgroundTasks'
+import { AgentStatusCapsulePopover } from '../AgentStatusCapsulePopover'
 import { AgentBrowserView } from './AgentBrowserView'
 import { useOverviewNavigation } from './AgentOverviewQuickNav'
 import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
@@ -155,6 +151,7 @@ import {
   buildAgentRightPaneStatus,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
+  findAgentToolFlowMeta,
   getAgentPreviewUrlFrontier,
   isAgentFlowPart,
   isAgentPreviewPart,
@@ -162,7 +159,11 @@ import {
   isAgentPreviewUrlSourceAfterFrontier
 } from './agentRightPaneProjection'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
-import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
+import {
+  AgentPlanTaskList,
+  AgentRunTaskStopsProvider,
+  AgentSessionDetailsSections
+} from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,
@@ -170,6 +171,7 @@ import {
   buildFileTabKey,
   useAgentWorkbench,
   useOptionalAgentWorkbench,
+  type WorkbenchFlowTabKind,
   type WorkbenchOpenTab
 } from './AgentWorkbenchContext'
 import { AgentWorkbenchCustomizeDialog } from './AgentWorkbenchCustomizeDialog'
@@ -263,6 +265,9 @@ interface AgentFlowTab {
   toolCallId: string
   toolName?: string
   title: string
+  agentId?: string
+  role?: string
+  flowKind?: WorkbenchFlowTabKind
 }
 
 interface AgentRightPaneMeta {
@@ -577,7 +582,6 @@ interface AgentRightPaneActionsProviderProps {
   removeCommittedLineComment: (path: string, id: string) => void
   updateCommittedLineComments: (path: string, comments: readonly CommittedLineComment[]) => void
   workspaceCurrent: boolean
-  pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
 }
 
@@ -605,7 +609,6 @@ function AgentRightPaneActionsProvider({
   removeCommittedLineComment,
   updateCommittedLineComments,
   workspaceCurrent,
-  pluginSessionScope,
   requestDiffReviewTarget
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
@@ -888,28 +891,7 @@ function AgentRightPaneActionsProvider({
     ]
   )
 
-  const pluginSessionActions = useMemo<AgentSessionActions>(
-    () => ({
-      openRightPanel: (panelId: string) => {
-        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
-          panelActions.requestOpen(panelId, { userInitiated: true })
-        }
-      },
-      openDiffReview,
-      openFileInEditor: (filePath: string, line?: number) => {
-        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
-      }
-    }),
-    [openArtifactFile, openDiffReview, panelActions]
-  )
-
-  return (
-    <AgentRightPaneActionsContext value={actions}>
-      <AgentSessionPluginProvider scope={pluginSessionScope} actions={pluginSessionActions}>
-        {children}
-      </AgentSessionPluginProvider>
-    </AgentRightPaneActionsContext>
-  )
+  return <AgentRightPaneActionsContext value={actions}>{children}</AgentRightPaneActionsContext>
 }
 
 function AgentRightPaneStateProvider({
@@ -1078,20 +1060,39 @@ function AgentRightPaneStateProvider({
   const flowTaskEvents = useAgentSessionTaskEvents(flowTab ? sessionId : undefined)
   const flowStatusParts = useAgentToolParts(flowTab ? sessionId : undefined, partsByMessageId, isAgentStatusPart)
   const flowLiveness = useAgentRunLiveness(messages, flowBackgroundTasks)
-  const flowTabStatus = useMemo(() => {
+  const flowTask = useMemo(() => {
     if (!flowTab) return undefined
     return buildAgentRightPaneStatus(messages, flowStatusParts, flowTaskEvents, flowLiveness).runTasks.find(
       (task) => task.toolUseId === flowTab.toolCallId
-    )?.status
+    )
   }, [flowLiveness, flowStatusParts, flowTab, flowTaskEvents, messages])
-  const flowTabMeta = useMemo(() => (flowTab ? { ...flowTab, status: flowTabStatus } : null), [flowTab, flowTabStatus])
+  const flowTabMeta = useMemo(() => {
+    if (!flowTab) return null
+    const taskType =
+      flowTask?.taskType ?? flowBackgroundTasks.find((task) => task.toolCallId === flowTab.toolCallId)?.type
+    const flowKind: WorkbenchFlowTabKind =
+      flowTab.flowKind ??
+      (taskType === 'local_workflow'
+        ? 'workflow'
+        : taskType && (taskType.includes('bash') || taskType.includes('shell'))
+          ? 'shell'
+          : 'subagent')
+    return {
+      ...flowTab,
+      role: flowTab.role ?? flowTask?.subagentType,
+      flowKind,
+      status: flowTask?.status
+    }
+  }, [flowBackgroundTasks, flowTab, flowTask])
+  const flowLookupSourceRef = useRef({ messages, partsByMessageId })
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })
   const previewUrlFrontierRef = useRef(previewUrlFrontier)
   useLayoutEffect(() => {
+    flowLookupSourceRef.current = { messages, partsByMessageId }
     previewUrlFrontierRef.current = previewUrlFrontier
     previewSourceRef.current = { messages, partsByMessageId: previewParts }
-  }, [previewUrlFrontier, messages, previewParts])
+  }, [previewUrlFrontier, messages, partsByMessageId, previewParts])
   useLayoutEffect(() => {
     if (explicitBrowserBaselineRef.current?.sessionId !== sessionId) explicitBrowserBaselineRef.current = null
   }, [sessionId])
@@ -1501,10 +1502,21 @@ function AgentRightPaneStateProvider({
 
   const replaceFlowTab = useCallback(
     (input: AgentToolFlowOpenInput, nested = false) => {
+      // Snapshot identity once on open so streaming renders never rescan conversation parts.
+      const resolved = input.agentId
+        ? undefined
+        : findAgentToolFlowMeta(
+            flowLookupSourceRef.current.messages,
+            flowLookupSourceRef.current.partsByMessageId,
+            input.toolCallId
+          )
       const nextTab: AgentFlowTab = {
         toolCallId: input.toolCallId,
         toolName: input.toolName,
-        title: getFlowTabTitle(input)
+        title: getFlowTabTitle(input),
+        agentId: input.agentId ?? resolved?.agentId,
+        role: input.role ?? resolved?.role,
+        flowKind: resolved?.isShell ? 'shell' : undefined
       }
       setFlowTabState((state) => ({
         sessionId,
@@ -1711,7 +1723,6 @@ function AgentRightPaneStateProvider({
                       removeCommittedLineComment={removeCommittedLineComment}
                       updateCommittedLineComments={updateCommittedLineComments}
                       workspaceCurrent={fileWorkspace.key === workspaceKey}
-                      pluginSessionScope={pluginSessionScope}
                       requestDiffReviewTarget={requestDiffReviewTarget}>
                       <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
                         {editableFileTabs.map((item) => (
@@ -1744,7 +1755,9 @@ function AgentRightPaneStateProvider({
                           onCloseFlowTab={closeFlowTab}
                           onBottomOpenChange={setBottomOpen}>
                           <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
-                            <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
+                            <AgentDetailsScope present={present} pluginSessionScope={pluginSessionScope}>
+                              {children}
+                            </AgentDetailsScope>
                           </AgentWorkbenchRenderBridge>
                         </AgentWorkbenchProvider>
                       </TerminalResourcesProvider>
@@ -2720,8 +2733,9 @@ export function AgentComposerStatusCapsule({
       data-testid={testId}>
       <ComposerFloatingCapsule className="gap-0 px-1.5">
         {planVisible && (
-          <HoverCard openDelay={120} closeDelay={100}>
-            <HoverCardTrigger asChild>
+          <AgentStatusCapsulePopover
+            viewportTestId="agent-task-progress-details"
+            trigger={
               <button
                 type="button"
                 className="flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-1 text-inherit outline-none hover:bg-muted focus-visible:bg-accent/50">
@@ -2744,33 +2758,18 @@ export function AgentComposerStatusCapsule({
                   {compactProgressLabel}
                 </span>
               </button>
-            </HoverCardTrigger>
-            <HoverCardContent
-              align="center"
-              side="top"
-              sideOffset={8}
-              className="w-64 max-w-[calc(100vw-2rem)] overflow-hidden p-2.5 shadow-lg">
-              <ScrollArea viewportProps={{ 'data-testid': 'agent-task-progress-details' }} className="max-h-64">
-                <ul className="space-y-1 pr-1">
-                  {status.tasks.map((task) => {
-                    const displayStatus = task.id === inferredActiveTaskId ? 'in_progress' : task.status
-                    return (
-                      <li key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1">
-                        <TaskStatusIcon status={displayStatus} />
-                        <span
-                          className={cn(
-                            'min-w-0 flex-1 text-xs leading-5 wrap-break-word whitespace-normal',
-                            displayStatus === 'completed' ? 'text-muted-foreground' : 'text-foreground'
-                          )}>
-                          {displayStatus === 'in_progress' && task.activeText ? task.activeText : task.title}
-                        </span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </ScrollArea>
-            </HoverCardContent>
-          </HoverCard>
+            }>
+            <div className="mb-1 flex items-baseline justify-between gap-2 border-b border-border-subtle px-1.5 pb-1.5 text-xs leading-4">
+              <span className="font-medium text-foreground">{t('agent.right_pane.info.plan')}</span>
+              <span className="text-muted-foreground tabular-nums">
+                {t('agent.right_pane.status.task_count', {
+                  completed: status.completedTaskCount,
+                  total: status.totalTaskCount
+                })}
+              </span>
+            </div>
+            <AgentPlanTaskList tasks={status.tasks} activeTaskId={inferredActiveTaskId} />
+          </AgentStatusCapsulePopover>
         )}
         {planVisible && hasBackground && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />}
         {hasBackground && sessionId && (
@@ -2795,7 +2794,45 @@ const DesktopControlsContext = createContext<{
   stopApp: DesktopControls['stopApp']
 } | null>(null)
 
-function AgentDetailsScope({ children, present }: { children: ReactNode; present: boolean }) {
+function AgentSessionPluginBridge({ scope, children }: { scope: AgentSessionScope | null; children: ReactNode }) {
+  const panelActions = useRightPanelActions()
+  const { openArtifactFile, openDiffReview } = useAgentRightPaneActions()
+  const { dismissPopup } = useAgentSessionDetails()
+  const pluginSessionActions = useMemo<AgentSessionActions>(
+    () => ({
+      openRightPanel: (panelId: string) => {
+        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
+          panelActions.requestOpen(panelId, { userInitiated: true })
+        }
+        dismissPopup()
+      },
+      openDiffReview: (target) => {
+        openDiffReview(target)
+        dismissPopup()
+      },
+      openFileInEditor: (filePath: string, line?: number) => {
+        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
+        dismissPopup()
+      }
+    }),
+    [dismissPopup, openArtifactFile, openDiffReview, panelActions]
+  )
+  return (
+    <AgentSessionPluginProvider scope={scope} actions={pluginSessionActions}>
+      {children}
+    </AgentSessionPluginProvider>
+  )
+}
+
+function AgentDetailsScope({
+  children,
+  present,
+  pluginSessionScope
+}: {
+  children: ReactNode
+  present: boolean
+  pluginSessionScope: AgentSessionScope | null
+}) {
   const meta = useAgentRightPaneMeta()
   const panel = useRightPanelState()
   const desktopControls = useAgentDesktopControls()
@@ -2837,12 +2874,14 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
           showProjectGuide={showProject && Boolean(meta.workspaceName)}
           indicator={automationsIndicator}>
           <AgentRunTaskStopsProvider>
-            <ProfileDetailsExclusivity />
-            <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
-            {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-              <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
-            )}
-            {children}
+            <AgentSessionPluginBridge scope={pluginSessionScope}>
+              <ProfileDetailsExclusivity />
+              <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
+              {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
+                <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+              )}
+              {children}
+            </AgentSessionPluginBridge>
           </AgentRunTaskStopsProvider>
         </AgentSessionDetailsProvider>
       </SessionMcpActivityProvider>

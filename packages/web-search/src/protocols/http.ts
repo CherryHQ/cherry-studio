@@ -4,7 +4,12 @@ import type { ProtocolContext, WebSearchHttpRequest, WebSearchHttpResponse } fro
 import { WebSearchError } from '../WebSearchError'
 
 export function apiUrl(apiHost: string, path: string): string {
-  return new URL(path.replace(/^\//, ''), `${apiHost.replace(/\/+$/, '')}/`).toString()
+  const base = new URL(`${apiHost.replace(/\/+$/, '')}/`)
+  const versionPrefix = path.match(/^\/(?:api\/)?v\d+\//)?.[0]
+  if (versionPrefix && base.pathname.endsWith(versionPrefix)) {
+    return new URL(path.slice(versionPrefix.length), base).toString()
+  }
+  return new URL(path.replace(/^\//, ''), base).toString()
 }
 
 export function bearer(context: ProtocolContext): Record<string, string> {

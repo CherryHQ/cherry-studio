@@ -16,6 +16,11 @@ export interface GitHubAgentContextProviderOptions {
   readonly now?: () => number
 }
 
+/**
+ * @quirk github-cli-agent-context-swr: Agent context uses cache-first SWR with a 400ms cold wait instead of blocking on gh
+ * @why Sequential gh auth status and gh pr view (~2.6s) exceed collectAgentPluginContext's 1500ms timeout budget
+ * @revisit GitHub workspace status runs via a persistent client consistently under the prompt hook budget
+ */
 const DEFAULT_FRESH_TTL_MS = 60_000
 const DEFAULT_STALE_TTL_MS = 10 * 60_000
 const DEFAULT_INITIAL_WAIT_MS = 400

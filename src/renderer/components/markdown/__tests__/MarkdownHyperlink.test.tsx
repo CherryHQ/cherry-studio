@@ -28,7 +28,7 @@ describe('Hyperlink context menu', () => {
     vi.useRealTimers()
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup()
-    const href = 'https://example.com/a%20b'
+    const href = 'https://example.com/wiki/C%23'
     render(
       <Link href={href} openExternalUrl={openExternalUrl}>
         Website
@@ -37,6 +37,8 @@ describe('Hyperlink context menu', () => {
     await user.hover(screen.getByRole('link', { name: 'Website' }))
     await act(() => vi.advanceTimersByTimeAsync(500))
     const preview = screen.getByRole('link', { name: /Website preview/ })
+    expect(preview).toHaveAttribute('href', href)
+    expect(preview).toHaveTextContent('https://example.com/wiki/C#')
     for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) {
       const event = createEvent.click(preview, { [modifier]: true })
       fireEvent(preview, event)
@@ -61,11 +63,13 @@ describe('Hyperlink context menu', () => {
   })
 
   it.each([
-    ['https://example.com/a%20b', 'https://example.com/a b'],
-    ['https://example.com/%broken', 'https://example.com/%broken']
+    'https://example.com/a%20b',
+    'https://example.com/search?q=C%2B%2B&team=R%26D',
+    'https://example.com/projects/team%2Fapp',
+    'https://example.com/%broken'
   ])(
-    'loads metadata only after hovering, preserving URL decoding and malformed escapes: %s',
-    async (href, expected) => {
+    'loads metadata only after hovering without rewriting encoded delimiters or malformed escapes: %s',
+    async (href) => {
       metadataHook.mockReturnValue({ metadata: {}, isLoading: true, parseMetadata })
       render(
         <Hyperlink href={href}>
@@ -77,7 +81,7 @@ describe('Hyperlink context menu', () => {
       await act(() => vi.advanceTimersByTimeAsync(499))
       expect(parseMetadata).not.toHaveBeenCalled()
       await act(() => vi.advanceTimersByTimeAsync(1))
-      expect(metadataHook).toHaveBeenCalledWith(expected, expect.any(Array))
+      expect(metadataHook).toHaveBeenCalledWith(href, expect.any(Array))
       expect(parseMetadata).toHaveBeenCalledOnce()
     }
   )

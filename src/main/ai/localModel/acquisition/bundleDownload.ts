@@ -24,6 +24,8 @@ export interface BundleDownloadOptions {
   signal: AbortSignal
   /** Absolute directory the files are written under. */
   installDir: string
+  /** Pin an explicit user-selected mirror host ahead of automatic speed ranking. */
+  preferredHost?: string
   /** 0–1 across `files`, weighted by {@link BundleFile.weight}. */
   onProgress?: (fraction: number) => void
   /** Host of each mirror as a file starts fetching from it, including fallbacks. */
@@ -52,7 +54,7 @@ export async function downloadBundleFiles(
   const { githubMirror } = readInstallMirrorSettings()
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
-  let preferredHost: string | undefined
+  let preferredHost: string | undefined = options.preferredHost
   let region: DownloadSourcePreference = sourceOrder[0] === 'modelscope' ? 'china-first' : 'global-first'
 
   for (const file of files) {

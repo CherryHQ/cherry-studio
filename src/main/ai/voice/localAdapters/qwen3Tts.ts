@@ -213,16 +213,30 @@ function startPcmSpeech(
         format: { sampleRate, channels },
         chunks: {
           async *[Symbol.asyncIterator]() {
-            while (true) {
-              const item = await iterator.next()
-              if (item.done) return
-              if (item.value.metadata.type !== 'pcm' || !('payload' in item.value))
-                throw new VoiceRuntimeError('invalid_audio')
-              const bytes = item.value.payload
-              if (bytes.byteLength % 4) throw new VoiceRuntimeError('invalid_audio')
-              yield {
-                startFrame: item.value.metadata.startFrame,
-                samples: new Float32Array(bytes.slice().buffer)
+            let done = false
+            try {
+              while (true) {
+                const item = await iterator.next()
+                if (item.done) {
+                  done = true
+                  return
+                }
+                if (item.value.metadata.type !== 'pcm' || !('payload' in item.value))
+                  throw new VoiceRuntimeError('invalid_audio')
+                const bytes = item.value.payload
+                if (bytes.byteLength % 4) throw new VoiceRuntimeError('invalid_audio')
+                yield {
+                  startFrame: item.value.metadata.startFrame,
+                  samples: new Float32Array(bytes.slice().buffer)
+                }
+              }
+            } finally {
+              if (!done) {
+                try {
+                  void Promise.resolve(iterator.return?.()).catch(() => undefined)
+                } catch {
+                  // Ignore synchronous teardown errors from an already-closing iterator.
+                }
               }
             }
           }

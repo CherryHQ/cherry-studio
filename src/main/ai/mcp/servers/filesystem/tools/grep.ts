@@ -235,7 +235,11 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     throw new Error('grep is unavailable: the bundled ripgrep binary could not be started')
   }
   if (!truncated && !result.timedOut) {
-    // A search that ran always prints a summary record, so exit 2 with no output means ripgrep rejected the pattern or arguments.
+    /**
+     * @quirk ripgrep-exit-2-partial-matches: Treat ripgrep exit code 2 with stdout as partial matches instead of a fatal error
+     * @why ripgrep exits 2 whenever any path fails (e.g. unreadable directory) even after emitting valid JSON matches and a summary record
+     * @revisit Never remove; ripgrep intentionally uses exit code 2 for partial path errors
+     */
     if (result.exitCode === 2 && !sawOutput) {
       throw new Error(`grep failed: ${result.stderr.trim() || 'ripgrep exited with code 2'}`)
     }

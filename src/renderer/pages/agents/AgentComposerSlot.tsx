@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
-import type { QueuedSessionDeliveryItem } from '@renderer/components/composer/queuedSessionDeliveries'
 import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
@@ -15,8 +14,6 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
 import { ClaudeCodeDownloadStatus } from './ClaudeCodeDownloadStatus'
@@ -26,21 +23,12 @@ import { useClaudeCodeBinary } from './useClaudeCodeBinary'
 
 interface AgentComposerSlotProps {
   agentId?: string
-  activeAgent?: GetAgentResponse
-  activeModel?: Model
-  workspaceWarning?: string
+  agentType?: GetAgentResponse['type']
   isMultiSelectMode: boolean
-  session: AgentSessionEntity
   sessionId: string
   sendMessage: AgentChatRuntimeState['sendMessage']
   stop: AgentChatRuntimeState['stop']
   isStreaming: boolean
-  /** The latest reply failed at another provider in a way a subscription model can get past. */
-  suggestSubscriptionModel?: boolean
-  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
-  queuedSessionDeliveries?: readonly QueuedSessionDeliveryItem[]
-  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
-  promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
@@ -53,25 +41,18 @@ interface AgentComposerSlotProps {
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
-  providerQuotaExhausted?: boolean
   aboveControls?: ReactNode
   belowControls?: ReactNode
 }
 
 function AgentComposerSlot({
   agentId,
-  activeAgent,
-  activeModel,
-  workspaceWarning,
+  agentType,
   isMultiSelectMode,
-  session,
   sessionId,
   sendMessage,
   stop,
   isStreaming,
-  suggestSubscriptionModel,
-  queuedSessionDeliveries,
-  promptSuggestionMessages,
   sendDisabled,
   onAgentChange,
   agentChanging,
@@ -84,12 +65,11 @@ function AgentComposerSlot({
   cancelEditing,
   resendEditedMessage,
   steerWhileBusy,
-  providerQuotaExhausted,
   aboveControls,
   belowControls
 }: AgentComposerSlotProps) {
   const streamTopic = useAgentSessionStreamTopic(sessionId)
-  const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
+  const binary = useClaudeCodeBinary(agentType === 'claude-code')
   const maximized = useRightPanelPresentationMaximized()
   const minimalHome = useIsMinimalHome()
   const compactWhenSingleLine = maximized || minimalHome
@@ -182,19 +162,12 @@ function AgentComposerSlot({
       <AgentComposer
         agentId={agentId}
         sessionId={sessionId}
-        sessionOverride={session}
-        resolvedAgent={activeAgent}
-        resolvedModel={activeModel}
-        resolvedWorkspaceWarning={workspaceWarning ?? null}
         externalContextControls
         canChangeModel={!isEditing}
         onModelSelect={onModelSelect}
         sendMessage={isEditing ? (isQueuedEdit ? saveQueuedEdit : resendEditedMessage) : sendMessage}
         stop={stop}
         isStreaming={!isEditing && isStreaming}
-        suggestSubscriptionModel={!isEditing && suggestSubscriptionModel}
-        queuedSessionDeliveries={isEditing ? undefined : queuedSessionDeliveries}
-        promptSuggestionMessages={isEditing ? undefined : promptSuggestionMessages}
         sendDisabled={binary.blocked || sendDisabled || (isEditing && !isQueuedEdit && (isStreaming || editBusy))}
         onCreateEmptySession={isEditing ? undefined : onCreateEmptySession}
         compactWhenSingleLine={compactWhenSingleLine}
@@ -205,7 +178,6 @@ function AgentComposerSlot({
         launchOptions={isEditing ? editLaunchOptions : composerLaunchOptions}
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
-        providerQuotaExhausted={!isEditing && providerQuotaExhausted}
         aboveControls={isEditing ? undefined : aboveControls}
         belowControls={isEditing ? undefined : belowControls}
       />

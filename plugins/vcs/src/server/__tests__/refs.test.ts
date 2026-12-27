@@ -158,6 +158,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       {
         ref: 'refs/remotes/origin/origin-only',
         name: 'origin/origin-only',
+        upstream: { remote: 'origin', ref: 'refs/heads/origin-only' },
         kind: 'remote',
         isCurrent: false,
         isDefault: false,
@@ -166,6 +167,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       {
         ref: 'refs/remotes/origin/main',
         name: 'origin/main',
+        upstream: { remote: 'origin', ref: 'refs/heads/main' },
         kind: 'remote',
         isCurrent: false,
         isDefault: false,

@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import { createContext, use, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -13,6 +14,10 @@ import { newTerminalPresentation, type TerminalPresentation } from './terminalBl
 
 type TerminalRef = Pick<TerminalResourceView, 'id' | 'host'>
 type TerminalCloseResult = 'closed' | 'unconfirmed' | 'rejected' | 'cancelled'
+type TerminalList = { resources: TerminalResourceView[]; truncated: boolean }
+
+const withoutProgress = (list?: TerminalList) =>
+  list && { ...list, resources: list.resources.map((item) => ({ ...item, revision: 0, outputCursor: 0 })) }
 
 async function lookup(sessionId: string, id: string, generation: string) {
   const { resources } = await ipcApi.request('terminal.list', { sessionId, selectedId: id })
@@ -97,7 +102,12 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         })
       }
     },
-    { refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
+    {
+      refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0,
+      dedupingInterval: 200,
+      // Views report every frame; output progress alone changes nothing this list shows.
+      compare: (first, second) => isEqual(withoutProgress(first), withoutProgress(second))
+    }
   )
   useIpcOn('agent.workspace.cleanup_changed', () => {
     void mutate()

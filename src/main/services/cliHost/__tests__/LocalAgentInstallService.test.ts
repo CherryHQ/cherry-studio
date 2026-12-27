@@ -38,7 +38,10 @@ const state = vi.hoisted(() => ({
   bundledClaude: undefined as { path: string; version: string } | undefined,
   exit: '0',
   busy: false,
-  busySessions: {} as Record<string, Partial<Record<'foreground' | 'runtime' | 'archive' | 'idle', boolean>>>,
+  busySessions: {} as Record<
+    string,
+    Partial<Record<'foreground' | 'runtime' | 'archive' | 'idle' | 'teardown', boolean>>
+  >,
   runningHosts: {} as Record<string, boolean>,
   openSessions: [] as string[],
   liveSessions: {} as Record<string, LocalAgentRuntime>,
@@ -89,9 +92,13 @@ vi.mock('@application', async () => {
         ...new Set([...state.openSessions, ...Object.keys(state.liveSessions), ...Object.keys(state.busySessions)])
       ],
       getConnectedLocalRuntime: (sessionId: string) => state.liveSessions[sessionId],
-      getSessionBusyState: (sessionId: string, options?: { scope?: 'foreground' | 'runtime' | 'archive' | 'idle' }) => {
+      getSessionBusyState: (
+        sessionId: string,
+        options?: { scope?: 'foreground' | 'runtime' | 'archive' | 'idle' | 'teardown' }
+      ) => {
         const scope = options?.scope ?? 'idle'
-        const scoped = state.busySessions[sessionId]?.[scope]
+        const entry = state.busySessions[sessionId]
+        const scoped = scope === 'teardown' ? (entry?.teardown ?? (entry?.idle || entry?.archive)) : entry?.[scope]
         if (scoped !== undefined) return { busy: scoped }
         return { busy: state.busy && state.openSessions.includes(sessionId) }
       },

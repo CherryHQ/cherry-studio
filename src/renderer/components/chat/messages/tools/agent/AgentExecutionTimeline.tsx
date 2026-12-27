@@ -74,7 +74,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
   ) {
     const effectiveNavInput =
       input !== undefined && input !== null ? (input as Record<string, unknown>) : parsedPartialArgs
-    return <NavigateToolInline input={effectiveNavInput} output={rawOutput} />
+    return <NavigateToolInline variant="card" input={effectiveNavInput} output={rawOutput} />
   }
 
   if (isAskUserQuestionToolName(identity.wireName) || isAskUserQuestionToolName(identity.displayName)) {

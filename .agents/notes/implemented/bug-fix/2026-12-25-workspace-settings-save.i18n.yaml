@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-workspace-settings-save.md
-2026-12-25-workspace-settings-save.md: 3063c57b3310abd6ab72255394c2a8f5b673d406
-2026-12-25-workspace-settings-save.zh.md: 4adcaab8382179c34590544d5d0e5e7769834ff6

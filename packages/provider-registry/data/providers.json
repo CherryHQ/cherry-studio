@@ -3090,6 +3090,45 @@
           "baseUrl": "https://api.commandcode.ai/provider/v1",
           "modelsApiUrls": {
             "default": "https://api.commandcode.ai/provider/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat",
+            "wire": {
+              "auto": {
+                "effortMap": {
+                  "auto": "medium"
+                },
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "effort": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "off": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "literal",
+                      "value": "off"
+                    }
+                  }
+                ]
+              }
+            }
           }
         },
         "openai-responses": {
@@ -3132,5 +3171,5 @@
       "name": "Fluence"
     }
   ],
-  "version": "421a1437e800c608"
+  "version": "2895c1d8008087e6"
 }

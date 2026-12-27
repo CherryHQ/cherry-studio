@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-agent-composer-streaming-rerender.md
-2026-12-25-agent-composer-streaming-rerender.md: 10bf1d1c611bb79064dfecc2b2579a92dc04f256
-2026-12-25-agent-composer-streaming-rerender.zh.md: 8fc6d2bb84fcb0c66568185f944ccd5f8b304d8c

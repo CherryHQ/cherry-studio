@@ -293,6 +293,11 @@ export default function FileEditor({
     const end = Math.min(Math.max(start, location.endLine ?? location.line), lineCount)
     return { start, end }
   }, [location, locationDismissed, value])
+  /**
+   * @quirk pierre-selected-lines-null-not-undefined: Always pass SelectedLineRange | null to <File selectedLines>, never undefined
+   * @why @pierre/diffs useFileInstance skips setSelectedLines on undefined and InteractionManager omits onLineSelectionEnd on blur/pointercancel
+   * @revisit @pierre/diffs clears selection on undefined props and emits onLineSelectionEnd on pointercancel/blur
+   */
   const activeSelectionRange = dragSelection ?? commentDraft ?? focusedCommentRange ?? activeLocationRange ?? null
   // Wrapping a multi-megabyte line (minified bundles, source maps) freezes layout for seconds.
   const canWrap = useMemo(() => !hasUnwrappableLine(value), [value])

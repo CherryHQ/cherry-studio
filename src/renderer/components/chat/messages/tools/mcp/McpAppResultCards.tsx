@@ -120,14 +120,21 @@ function McpAppResultView({ open, messageId, toolCallId }: ResultCardProps) {
         </p>
       )}
       {state.kind === 'mounted' && (
-        <webview
-          key={state.view.id}
-          src={state.view.src}
-          partition={state.view.partition}
-          aria-label={t('message.tools.mcp_app.open')}
-          className="flex w-full overflow-hidden rounded-sm"
-          style={{ height }}
-        />
+        <div
+          className={
+            state.view.prefersBorder
+              ? 'overflow-hidden rounded-lg border border-border bg-card'
+              : 'overflow-hidden rounded-sm'
+          }>
+          <webview
+            key={state.view.id}
+            src={state.view.src}
+            partition={state.view.partition}
+            aria-label={t('message.tools.mcp_app.open')}
+            className="flex w-full"
+            style={{ height }}
+          />
+        </div>
       )}
     </>
   )

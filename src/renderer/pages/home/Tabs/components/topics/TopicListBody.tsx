@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { FilePenLine, PinIcon } from 'lucide-react'
+import { PinIcon } from 'lucide-react'
 import type { RefObject } from 'react'
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -379,8 +379,6 @@ const TopicRow = memo(function TopicRow({
   const slotBase =
     conversationRowStatus && conversationRowStatus !== 'approval' ? (
       <ConversationRowStatus inline status={conversationRowStatus} testId="topic-stream-indicator" />
-    ) : conversationRowStatus === 'approval' ? null : !isActive ? (
-      <TopicDraftIndicator topicId={topic.id} label={t('chat.topics.draft')} />
     ) : null
 
   const row = (
@@ -409,6 +407,7 @@ const TopicRow = memo(function TopicRow({
               event.stopPropagation()
               startInlineRename()
             }}>
+            <TopicDraftPrefix topicId={topic.id} label={t('chat.topics.draft')} />
             {topicName}
           </ResourceList.ItemTitle>
         </SessionHoverPreview>
@@ -465,7 +464,7 @@ const TopicRow = memo(function TopicRow({
   )
 })
 
-const TopicDraftIndicator = ({ topicId, label }: { topicId: string; label: string }) => {
+const TopicDraftPrefix = ({ topicId, label }: { topicId: string; label: string }) => {
   const subscribe = useCallback((listener: () => void) => subscribeChatDraftCache(topicId, listener), [topicId])
   const getSnapshot = useCallback(() => readChatDraftPresence(topicId), [topicId])
   const hasDraft = useSyncExternalStore(subscribe, getSnapshot, () => false)
@@ -473,8 +472,8 @@ const TopicDraftIndicator = ({ topicId, label }: { topicId: string; label: strin
   if (!hasDraft) return null
 
   return (
-    <span aria-label={label} className="pointer-events-none flex size-5 items-center justify-center" role="img">
-      <FilePenLine aria-hidden="true" className="text-foreground-tertiary size-3" />
+    <span data-testid="topic-draft-prefix" className="text-warning-subtle-foreground">
+      {label}
     </span>
   )
 }

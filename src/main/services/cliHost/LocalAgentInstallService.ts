@@ -700,16 +700,12 @@ export class LocalAgentInstallService extends BaseService {
     })
   }
 
-  private isSessionBusy(sessionId: string): boolean {
-    const runtime = application.get('AgentSessionRuntimeService')
-    return (
-      runtime.getSessionBusyState(sessionId, { scope: 'idle' }).busy ||
-      runtime.getSessionBusyState(sessionId, { scope: 'archive' }).busy
-    )
+  private isSessionBusyForTeardown(sessionId: string): boolean {
+    return application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'teardown' }).busy
   }
 
   private hasBusyAgentSessions(presetIds: readonly string[]): boolean {
-    return this.listAgentSessionIds(presetIds).some((sessionId) => this.isSessionBusy(sessionId))
+    return this.listAgentSessionIds(presetIds).some((sessionId) => this.isSessionBusyForTeardown(sessionId))
   }
 
   private isPresetBusy(presetIds: readonly string[]): boolean {
@@ -718,7 +714,7 @@ export class LocalAgentInstallService extends BaseService {
 
   private async closeIdleAgentSessions(presetIds: readonly string[]): Promise<boolean> {
     const sessionIds = this.listAgentSessionIds(presetIds)
-    if (sessionIds.some((sessionId) => this.isSessionBusy(sessionId))) return false
+    if (sessionIds.some((sessionId) => this.isSessionBusyForTeardown(sessionId))) return false
     return application.get('AgentSessionRuntimeService').closeIdleSessions(sessionIds)
   }
 

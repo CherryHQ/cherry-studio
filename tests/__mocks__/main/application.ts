@@ -184,7 +184,8 @@ export const defaultServiceInstances = {
   ComposerFollowupQueueService: {
     hasQueuedItemsForSession: vi.fn(() => false),
     hasRunnableItemsForSession: vi.fn(() => false),
-    listQueuedAgentSessionIds: vi.fn(() => [])
+    listQueuedAgentSessionIds: vi.fn(() => []),
+    onSessionChanged: vi.fn(() => ({ dispose: vi.fn() }))
   },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {

@@ -194,6 +194,8 @@ export const mainResolveAlias = {
   '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
   '@cherrystudio/protocol/domain/command-target': resolve('packages/protocol/src/domain/commandTarget.ts'),
   '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+  '@cherrystudio/protocol/domain/plugin-event': resolve('packages/protocol/src/domain/pluginEvent.ts'),
+  '@cherrystudio/plugin-sdk/build': resolve('packages/plugin-sdk/src/shared/hostImports.ts'),
   '@cherrystudio/plugin-sdk/server/agent': resolve('packages/plugin-sdk/src/server/agent/index.ts'),
   '@cherrystudio/plugin-github/server': resolve('plugins/github/src/server/index.ts'),
   '@cherrystudio/plugin-vcs/contract': resolve('plugins/vcs/src/contract/index.ts'),
@@ -406,6 +408,11 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
+      /**
+       * @quirk electron-sandbox-preload-bundle: Enable isolatedEntries and disable externalization for preload bundles
+       * @why Sandboxed external-site webview preloads cannot require() externalized node_modules (such as zod) or shared chunks at runtime in Electron
+       * @revisit Permanent Electron sandboxed preload restriction; keep verified by preload-sandbox.test.ts
+       */
       externalizeDeps: false,
       isolatedEntries: true,
       minify: isProd ? 'oxc' : false,
@@ -501,9 +508,11 @@ const allConfigs: UserConfig = {
         '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
         '@cherrystudio/protocol/domain/command-target': resolve('packages/protocol/src/domain/commandTarget.ts'),
         '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+        '@cherrystudio/protocol/domain/plugin-event': resolve('packages/protocol/src/domain/pluginEvent.ts'),
         '@cherrystudio/protocol/ui/diff': resolve('packages/protocol/src/ui/diff.ts'),
         '@cherrystudio/protocol/ui/menu': resolve('packages/protocol/src/ui/menu.ts'),
         '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
+        '@cherrystudio/plugin-sdk/build': resolve('packages/plugin-sdk/src/shared/hostImports.ts'),
         '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
         '@cherrystudio/plugin-sdk/host': resolve('packages/plugin-sdk/src/host/index.ts'),
         '@cherrystudio/plugin-github/ui': resolve('plugins/github/src/ui/index.ts'),
@@ -514,7 +523,8 @@ const allConfigs: UserConfig = {
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
-        '@test-mocks': resolve('tests/__mocks__')
+        '@test-mocks': resolve('tests/__mocks__'),
+        '@test-helpers/renderer': resolve('tests/helpers/renderer')
       }
     },
     optimizeDeps: {

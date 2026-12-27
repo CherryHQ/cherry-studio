@@ -1,4 +1,4 @@
-import { AlarmClock, Clock3, LoaderCircle, Pause } from 'lucide-react'
+import { AlarmClock, CircleDot, Clock3, Pause } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
@@ -52,7 +52,7 @@ export function TaskConversationStatus({
             : null
   if (!text) return null
   const icon = running ? (
-    <LoaderCircle aria-hidden className="size-3 shrink-0 text-info motion-safe:animate-spin" />
+    <CircleDot aria-hidden className="size-3 shrink-0 text-info" />
   ) : queued ? (
     <Clock3 aria-hidden className="size-3 shrink-0" />
   ) : task.status === 'paused' || task.status === 'missed' ? (
