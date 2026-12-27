@@ -125,4 +125,23 @@ describe('resolveNativeFileSupport', () => {
     expect(ns.audio).toBe(true)
     expect(ns.video).toBe(false)
   })
+
+  it.each([
+    ['google-vertex-anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'claude-sonnet-4-5', true],
+    ['google-vertex-anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'deepseek-chat', false],
+    ['azure-anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'claude-sonnet-4-5', true],
+    ['azure-anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gpt-5', false],
+    ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'deepseek-chat', false]
+  ] as const)(
+    'resolves native pdf support for %s (%s) -> %s',
+    (aiSdkProviderId, endpointType, apiModelId, expected) => {
+      const ns = resolveNativeFileSupport(
+        makeProvider({ id: aiSdkProviderId }),
+        makeModel({ id: `${aiSdkProviderId}::${apiModelId}`, apiModelId, name: apiModelId }),
+        { aiSdkProviderId, runtimeProviderId: aiSdkProviderId, endpointType }
+      )
+
+      expect(ns.pdf).toBe(expected)
+    }
+  )
 })

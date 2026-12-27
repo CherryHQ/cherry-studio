@@ -10,6 +10,7 @@ import {
   resolveEndpointProviderOptionsKey
 } from '@main/ai/provider/endpoint'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
+import { resolveNativeFileSupport } from '@main/ai/runtime/aiSdk'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { isCodexProviderId } from '@shared/data/presets/codex'
@@ -125,12 +126,20 @@ export async function prepareGatewayMessage(
     resolveAnthropicCacheSettings(provider).enabled
       ? provider.settings?.cacheControl?.ttl
       : undefined
+  const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
+  const supportsPdfDocuments =
+    inputFormat === 'anthropic'
+      ? resolveNativeFileSupport(provider, model, {
+          endpointType: endpoint.endpointType,
+          aiSdkProviderId: adapter,
+          runtimeProviderId: adapter
+        }).pdf
+      : undefined
   const converter = MessageConverterFactory.create(inputFormat, {
     ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
-    ...(cacheControlTtl ? { cacheControlTtl } : {})
+    ...(cacheControlTtl ? { cacheControlTtl } : {}),
+    ...(supportsPdfDocuments !== undefined ? { supportsPdfDocuments } : {})
   })
-
-  const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
   // These adapters derive instructions from messages and ignore the provider option.
   const instructionsInMessages = adapter === 'open-responses' || adapter === 'xai-responses'
   const responsesInstructions =

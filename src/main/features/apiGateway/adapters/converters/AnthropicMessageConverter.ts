@@ -21,6 +21,7 @@ import type {
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, Output, tool } from 'ai'
 
+import { formatUnsupportedModalityPlaceholder } from '@main/ai/messages/outboundMediaBudget'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { AnthropicCacheTtl, Provider } from '@shared/data/types/provider'
@@ -33,6 +34,7 @@ import { isBlankToolName } from './toolName'
 
 export interface AnthropicConverterOptions extends ReasoningCacheReaders {
   cacheControlTtl?: AnthropicCacheTtl
+  supportsPdfDocuments?: boolean
 }
 
 const RESPONSES_TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
@@ -122,6 +124,40 @@ function documentBlockToFilePart(block: DocumentBlockParam, cacheControlTtl?: An
   }
 }
 
+function formatPlainTextDocument(title: string | null | undefined, data: string): string {
+  return title ? `[Document: ${title}]\n${data}` : data
+}
+
+function documentBlockToTextPart(block: DocumentBlockParam, cacheControlTtl?: AnthropicCacheTtl): TextUIPart {
+  const providerMetadata = cacheProviderOptions(block, cacheControlTtl)
+  const source = block.source
+  let text: string
+  switch (source.type) {
+    case 'text':
+      text = formatPlainTextDocument(block.title, source.data)
+      break
+    case 'base64':
+    case 'url': {
+      const mimeType = source.type === 'base64' ? source.media_type : 'application/pdf'
+      text = formatUnsupportedModalityPlaceholder({
+        modality: 'pdf',
+        name: block.title ?? undefined,
+        mimeType
+      })
+      break
+    }
+    default:
+      throw new UnsupportedFunctionalityError({
+        functionality: 'Anthropic document source; supply PDF URL/base64 or plain text'
+      })
+  }
+  return {
+    type: 'text',
+    text,
+    ...(providerMetadata ? { providerMetadata } : {})
+  }
+}
+
 /** A tool_result split into the model-visible string output and relocated user parts. */
 interface ToolResultConversion {
   output: string
@@ -161,7 +197,8 @@ function toolResultToOutput(
   toolCallId: string,
   content: NonNullable<ToolResultBlockParam['content']>,
   toProviderToolName: (name: string) => string,
-  cacheControlTtl?: AnthropicCacheTtl
+  cacheControlTtl?: AnthropicCacheTtl,
+  supportsPdfDocuments = true
 ): ToolResultConversion {
   if (typeof content === 'string') return { output: content, relocatedParts: [] }
   const lines: string[] = []
@@ -172,6 +209,21 @@ function toolResultToOutput(
       lines.push(block.text)
     } else if (block.type === 'tool_reference') {
       lines.push(`Tool available: ${toProviderToolName(block.tool_name)}`)
+    } else if (block.type === 'document' && !supportsPdfDocuments) {
+      if (block.source.type === 'text') {
+        lines.push(formatPlainTextDocument(block.title, block.source.data))
+      } else if (block.source.type === 'base64' || block.source.type === 'url') {
+        const mediaType = block.source.type === 'base64' ? block.source.media_type : 'application/pdf'
+        const anchor = `[tool-result attachment call_id=${JSON.stringify(toolCallId)} document=${++imageIndex}]`
+        const label = block.title ? `${mediaType}, ${block.title}` : mediaType
+        lines.push(
+          `${anchor} (${label}): omitted because this endpoint does not support native PDF document input; use a text-only alternative (e.g. convert the PDF to Markdown) if its content is still needed`
+        )
+      } else {
+        throw new UnsupportedFunctionalityError({
+          functionality: 'Anthropic document source; supply PDF URL/base64 or plain text'
+        })
+      }
     } else if (block.type === 'image' || block.type === 'document') {
       const file =
         block.type === 'document' ? documentBlockToFilePart(block, cacheControlTtl) : imageBlockToFilePart(block.source)
@@ -255,6 +307,8 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
     // System message
     messages.push(...systemMessages(params.system, this.options.cacheControlTtl))
 
+    const supportsPdfDocuments = this.options.supportsPdfDocuments !== false
+
     // tool_use id → result conversion.
     const toolResults = new Map<string, ToolResultConversion>()
     for (const msg of params.messages) {
@@ -266,7 +320,8 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
               block.tool_use_id,
               block.content ?? '',
               (name) => this.toProviderToolName(name),
-              this.options.cacheControlTtl
+              this.options.cacheControlTtl,
+              supportsPdfDocuments
             ),
             isError: block.is_error === true,
             providerMetadata: cacheProviderOptions(block, this.options.cacheControlTtl) ?? {}
@@ -333,7 +388,11 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
             parts.push({ ...part, providerMetadata: cacheProviderOptions(block, this.options.cacheControlTtl) })
           }
         } else if (block.type === 'document') {
-          parts.push(documentBlockToFilePart(block, this.options.cacheControlTtl))
+          parts.push(
+            supportsPdfDocuments
+              ? documentBlockToFilePart(block, this.options.cacheControlTtl)
+              : documentBlockToTextPart(block, this.options.cacheControlTtl)
+          )
         } else if (block.type === 'tool_use') {
           const toolName = this.toProviderToolName(block.name)
           const callProviderMetadata = {

@@ -66,8 +66,10 @@ const NATIVE_FILE_PROVIDER_IDS = new Set<AppProviderId>([
   'anthropic',
   'google',
   'azure',
+  'azure-anthropic',
   'azure-responses',
   'google-vertex',
+  'google-vertex-anthropic',
   'bedrock',
   'anthropic-vertex'
 ])
@@ -151,7 +153,13 @@ function supportsNativePdf(provider: Provider, model: Model, aiSdkProviderId: Ap
   if (aiSdkProviderId === 'openai' || aiSdkProviderId === 'azure' || aiSdkProviderId === 'azure-responses') {
     return isOpenAILLMModel(model)
   }
-  if (aiSdkProviderId === 'anthropic' || aiSdkProviderId === 'anthropic-vertex' || aiSdkProviderId === 'bedrock') {
+  if (
+    aiSdkProviderId === 'anthropic' ||
+    aiSdkProviderId === 'anthropic-vertex' ||
+    aiSdkProviderId === 'azure-anthropic' ||
+    aiSdkProviderId === 'google-vertex-anthropic' ||
+    aiSdkProviderId === 'bedrock'
+  ) {
     return isAnthropicModel(model)
   }
   if (aiSdkProviderId === 'google' || aiSdkProviderId === 'google-vertex') {
