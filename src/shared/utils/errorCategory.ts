@@ -104,10 +104,15 @@ export function isGroqServiceTierPermissionErrorMessage(message: string): boolea
 // That statement outranks the Chinese phrases only; canonical English exhaustion still beats 429.
 const RATE_LIMIT_STATEMENT = /rate[_ -]?limit|too many requests|频率过高|频率限制|过于频繁/i
 
+export function isOpenRouterDailyLimit(message: string): boolean {
+  return /rate limit exceeded: free-models-per-day(?=[.\s]|$)/i.test(message)
+}
+
 function isQuotaExhaustionMessage(message: string): boolean {
   const chineseExhaustion =
     message.includes('余额不足') || message.includes('额度不足') || message.includes('预扣费额度失败')
   return (
+    isOpenRouterDailyLimit(message) ||
     message.includes('quota') ||
     message.includes('insufficient_balance') ||
     message.includes('insufficient balance') ||

@@ -1715,6 +1715,27 @@ describe('createRetryableWrap', () => {
     expect(fallbackGenerate).toHaveBeenCalledWith(expect.objectContaining({ temperature: 0.1, maxOutputTokens: 256 }))
   })
 
+  it('skips same-model retries but keeps model fallback for OpenRouter daily exhaustion (#30458)', async () => {
+    const failure = new APICallError({
+      message: 'Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day',
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 429,
+      isRetryable: true
+    })
+    const request = vi.fn().mockRejectedValue(failure)
+    const primary = makeFakeLanguageModel('free', request, request)
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    await expect(wrap(primary).doStream({ prompt: [] })).rejects.toBe(failure)
+    expect(request).toHaveBeenCalledTimes(1)
+
+    request.mockClear()
+    const fallback = makeFakeLanguageModel('fallback', vi.fn().mockResolvedValue(okResult))
+    const withFallback = createRetryableWrap({ fallbacks: [fallbackOf(fallback)], retryPolicy: policy() })!
+    await expect(withFallback(primary).doGenerate({ prompt: [] })).resolves.toMatchObject(okResult)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   it('performs exactly max_attempts same-model retries (the displayed number)', async () => {
     vi.useFakeTimers()
     try {

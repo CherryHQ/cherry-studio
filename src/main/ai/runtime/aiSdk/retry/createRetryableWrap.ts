@@ -29,6 +29,7 @@ import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 import { loggerService } from '@logger'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
+import { isOpenRouterDailyLimit } from '@shared/utils/errorCategory'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/errorAttribution'
@@ -133,6 +134,11 @@ function rememberFallback(resolve: FallbackResolver): FallbackResolver {
       throw error
     }
   }
+}
+
+function isOpenRouterDailyQuotaError(cause: unknown): boolean {
+  const failure = getTerminalModelError(cause)
+  return APICallError.isInstance(failure) && failure.statusCode === 429 && isOpenRouterDailyLimit(failure.message)
 }
 
 function fallbackAttribution(fallback: RetryFallback): ErrorAttribution | undefined {
@@ -243,6 +249,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       ? and(
           error((cause) => options.shouldRetryError?.(cause) !== false),
           error.isRetryable(true),
+          not(error(isOpenRouterDailyQuotaError)),
           ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
         ).retry({
           maxAttempts: retryCount + 1,
