@@ -8,28 +8,33 @@ import { StringDecoder } from 'node:string_decoder'
 import { parse, type Program, tokTypes } from 'acorn'
 import { parse as parseCss } from 'postcss'
 
+import * as sdk from '@cherrystudio/plugin-sdk'
+import * as api from '@cherrystudio/plugin-sdk/api'
 import { allowedImports, type HostModules, pluginCssPrefix, type PluginSide } from '@cherrystudio/plugin-sdk/build'
+import * as server from '@cherrystudio/plugin-sdk/server'
+import * as agent from '@cherrystudio/plugin-sdk/server/agent'
 
 import { compilePluginFactory, type LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
 import { namespace } from './contracts'
-import hostExports from './hostExports.json'
 import type { parseOfficialManifest } from './manifest'
 
-/** The linker and server loader must expose exactly the same Node exports. */
-export const serverNodeModules = {
+/** The linker and server loader must expose exactly the same host modules and exports. */
+export const serverHostModules = {
+  '@cherrystudio/plugin-sdk': sdk,
+  '@cherrystudio/plugin-sdk/api': api,
+  '@cherrystudio/plugin-sdk/server': server,
+  '@cherrystudio/plugin-sdk/server/agent': agent,
   'node:child_process': child,
   'node:crypto': { randomUUID },
   'node:fs': { existsSync },
   'node:fs/promises': fs,
   'node:string_decoder': { StringDecoder },
   'node:path': path
-} satisfies Record<Extract<keyof HostModules<'server'>, `node:${string}`>, object>
+} satisfies HostModules<'server'>
 
-// Renderer modules cannot be loaded in main. The plugin CLI test checks the generated names against the host.
-const exportsByModule = new Map<string, Set<string>>([
-  ...Object.entries(hostExports).map(([id, names]) => [id, new Set(names)] as const),
-  ...Object.entries(serverNodeModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
-])
+const exportsByModule = new Map<string, Set<string>>(
+  Object.entries(serverHostModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
+)
 
 // A synchronous Function can reinterpret module syntax like `await (value)` as an ordinary call.
 function rejectTopLevelAwait(program: Program) {
@@ -87,7 +92,7 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
               : spec.imported.type === 'Identifier'
                 ? spec.imported.name
                 : String(spec.imported.value)
-        if (name !== null && !names?.has(name)) throw new Error(`Missing host export: ${from}/${name}`)
+        if (name !== null && names && !names.has(name)) throw new Error(`Missing host export: ${from}/${name}`)
         bindings.push({ from, local: spec.local.name, name })
       }
     } else if (node.type === 'ExportNamedDeclaration' && !node.source && !node.declaration) {

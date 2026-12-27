@@ -5,8 +5,15 @@ import path from 'node:path'
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import type { GhosttyTheme, TerminalBlockSummary, TerminalViewLayout } from '@shared/types/terminal'
+import type {
+  GhosttyRow,
+  GhosttyTheme,
+  TerminalBlockSummary,
+  TerminalViewFrame,
+  TerminalViewLayout
+} from '@shared/types/terminal'
 import { projectTerminalView, terminalVisibleSpans } from '@shared/utils/terminalBlockLayout'
+import { decodeTerminalRows } from '@shared/utils/terminalFrame'
 
 import {
   terminalConversationId,
@@ -221,7 +228,7 @@ describe('TerminalHost shell-command', () => {
 describe('TerminalHost view projection', () => {
   const encode = (value: string) => Buffer.from(value).toString('base64')
 
-  async function openTerminal() {
+  async function openTerminal(size = { cols: 40, rows: 12 }) {
     const { host, proc, id, dispose } = await createHarness({
       kind: 'pty',
       shell: 'bash',
@@ -229,8 +236,7 @@ describe('TerminalHost view projection', () => {
       args: [],
       cwd: root,
       env: {},
-      cols: 40,
-      rows: 12
+      ...size
     })
     onTestFinished(dispose)
     const ref = { host: host.init.host, id, viewId: 'view' }
@@ -394,6 +400,33 @@ describe('TerminalHost view projection', () => {
     })
     expect(grown.baseRevision).toBe(unchanged.revision)
     expect(grown.scrollOffset).toBe(15)
+  })
+
+  it('sends a colorful screen in several chunks without losing a row', async () => {
+    const { host, ref, emit } = await openTerminal({ cols: 160, rows: 12 })
+    const lines = Array.from({ length: 12 }, (_, line) => `row ${line} `.padEnd(160, 'x'))
+    emit(
+      lines
+        .map((text, line) => Array.from(text, (value, x) => `\x1b[38;2;${line};${x};0m${value}`).join(''))
+        .join('\r\n')
+    )
+    const rows: GhosttyRow[] = []
+    const chunks: TerminalViewFrame[] = []
+    do {
+      const revision = chunks[0]?.revision ?? null
+      const chunk = host.view({ ...ref, rowStart: rows.length, offset: 0, revision })
+      const { styles, snapshot } = chunk
+      expect(chunk.rowIndices.length).toBeGreaterThan(0)
+      expect(Buffer.byteLength(JSON.stringify({ styles, rowData: snapshot.rowData }))).toBeLessThanOrEqual(24 * 1024)
+      expect(chunk.rowIndices).toEqual(snapshot.rowData.map((_, index) => rows.length + index))
+      rows.push(...decodeTerminalRows(snapshot.rowData, styles))
+      chunks.push(chunk)
+    } while (!chunks.at(-1)!.complete)
+    expect(chunks.length).toBeGreaterThan(2)
+    expect(rows.map((row) => row.text)).toEqual(lines)
+    expect(rows.map((row) => row.cells.map((cell) => cell.foreground))).toEqual(
+      lines.map((text, line) => Array.from(text, (_, x) => ({ r: line, g: x, b: 0 })))
+    )
   })
 
   it('does not report changes when two windows draw one idle terminal in different themes', async () => {

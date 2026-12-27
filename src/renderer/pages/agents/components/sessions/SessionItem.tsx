@@ -31,6 +31,7 @@ import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
+import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
@@ -41,6 +42,7 @@ import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/ut
 import { cn } from '@renderer/utils/style'
 import { formatRelativeTime } from '@renderer/utils/time'
 import { getAgentBackgroundActivity } from '@shared/ai/agentSessionBackgroundTasks'
+import { isPendingApprovalReadiness } from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -166,6 +168,7 @@ const SessionItem = ({
     isPending: isStreamPending,
     markSeen
   } = useTopicStreamStatus(useAgentSessionStreamTopic(session.id))
+  const readiness = useAgentSessionReadiness(session.id)
   const channelIcon = getChannelTypeIcon(channelType)
   const isActive = rowState.selected
   const canOpenInNewTab = Boolean(onOpenInNewTab && !active)
@@ -200,7 +203,10 @@ const SessionItem = ({
   // with the terminal 'awaiting-approval' status — the badge must cover both.
   // Unlike the completion dot, awaiting-approval is an ongoing state, so it
   // stays on the selected row too (it only yields to hover actions).
-  const showAwaitingApprovalBadge = awaitingApprovalAnchors.length > 0 || classifyTurn(status).isAwaitingApproval
+  const showAwaitingApprovalBadge =
+    isPendingApprovalReadiness(readiness) ||
+    awaitingApprovalAnchors.length > 0 ||
+    classifyTurn(status).isAwaitingApproval
   const backgroundTasks = useAgentSessionBackgroundTasks(session.id)
   const background = getAgentBackgroundActivity(backgroundTasks)
   const showAttention = showAwaitingApprovalBadge || background === 'attention'

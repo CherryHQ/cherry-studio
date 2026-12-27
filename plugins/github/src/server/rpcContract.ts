@@ -200,6 +200,7 @@ export const PullRequestReviewThreadSchema = z.object({
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
 const PrArtifactsInputSchema = ExpectedGitHubRepoSchema.extend({
+  credential: z.string().min(1),
   number: z.number().int().positive(),
   headRefOid: z
     .string()
@@ -217,6 +218,12 @@ const PrArtifactSchema = z.object({
   author: z.string().nullable()
 })
 export type PrArtifact = z.infer<typeof PrArtifactSchema>
+
+const PrArtifactsResultSchema = z.object({
+  reports: z.array(PrArtifactSchema),
+  failedQuery: z.enum(['revision', 'all']).optional()
+})
+export type PrArtifactsResult = z.infer<typeof PrArtifactsResultSchema>
 
 export const PullRequestDetailSchema = z.object({
   host: z.string().optional(),
@@ -245,6 +252,7 @@ export const PullRequestDetailSchema = z.object({
   reviewThreadsTruncated: z.boolean().optional(),
   allowedMergeMethods: z.array(PrMergeMethodSchema).optional(),
   viewerIsAdmin: z.boolean().optional(),
+  viewerLogin: z.string().nullable().optional(),
   comments: z.array(PullRequestCommentSchema)
 })
 export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>
@@ -521,11 +529,13 @@ export const githubRpcContract = {
           workspacePath: z.string().min(1),
           number: z.number().int().positive().optional(),
           sessionId: z.string().optional(),
-          expectedRepo: ExpectedGitHubRepoSchema.optional()
+          expectedRepo: ExpectedGitHubRepoSchema.optional(),
+          force: z.boolean().optional()
         })
       )
       .output(PullRequestDetailSchema.nullable()),
-    artifacts: oc.input(PrArtifactsInputSchema).output(z.array(PrArtifactSchema)),
+    artifactCredential: oc.input(z.object({ host: z.string().min(1) })).output(z.string()),
+    artifacts: oc.input(PrArtifactsInputSchema).output(PrArtifactsResultSchema),
     checkLog: oc
       .input(
         z.object({

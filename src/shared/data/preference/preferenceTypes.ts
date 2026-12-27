@@ -154,6 +154,8 @@ export type LanguageVarious =
 
 export type WindowStyle = 'transparent' | 'opaque'
 
+export type ComposerHistoryRecall = 'arrow' | 'ctrl_arrow' | 'off'
+
 /**
  * A composer key binding (send / line break / steer). Stored as a token array so the
  * platform-aware `CommandOrControl` token and the shared formatting helpers apply.
@@ -500,7 +502,9 @@ export const FILE_PROCESSOR_IDS = [
   'ovocr',
   'mineru',
   'doc2x',
+  'minicpm',
   'mistral',
+  'jina',
   'open-mineru'
 ] as const
 

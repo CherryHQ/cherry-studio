@@ -977,7 +977,16 @@ describe('AgentRightPane', () => {
     const hostBridge: PluginUiHostBridge = {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        updatedAt: undefined,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4516,6 +4525,14 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4635,6 +4652,14 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }

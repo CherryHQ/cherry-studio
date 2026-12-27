@@ -15,6 +15,7 @@ import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkChec
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { AgentSessionRuntimeService } from '../../AgentSessionRuntimeService'
 import { AgentSessionForkOperations } from '../AgentSessionForkOperations'
@@ -279,6 +280,36 @@ it('enables Durable edits at first inputs and committed predecessor boundaries',
   expect((await runtime.getEditTarget(sessionId, later.id)).parts).toEqual(later.data.parts)
 })
 
+it('returns an edit target when a handoff message carries synthetic context-handoff metadata', async () => {
+  dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, agentId)).run()
+  runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+  const first = user('Initial')
+  const completed = answer({ runtime: 'pi-durable', backendId: randomUUID(), conversationId: '1', entryId: '2' })
+  const handoff = messages.saveMessage({
+    sessionId,
+    parentId: completed.id,
+    message: {
+      role: 'user',
+      data: {
+        parts: [
+          createContextHandoffPart({
+            mode: 'full',
+            fromAgent: { name: 'History' },
+            toAgent: { id: agentId, name: 'History' }
+          }),
+          { type: 'text', text: 'After handoff' }
+        ]
+      }
+    }
+  })
+  expect(readHistoryActions(sessionId, [handoff.id]).get(handoff.id)?.edit).toBeNull()
+  await expect(runtime.getEditTarget(sessionId, first.id)).resolves.toMatchObject({ messageId: first.id })
+  await expect(runtime.getEditTarget(sessionId, handoff.id)).resolves.toMatchObject({
+    messageId: handoff.id,
+    parts: handoff.data.parts
+  })
+})
+
 it('rejects editing an input that joined the Run represented by its parent checkpoint', async () => {
   user('Initial')
   const run = answer(durableCheckpoint('2', randomUUID()))
@@ -431,4 +462,68 @@ it('treats an unplaced-candidate user input at the top of an older page as place
     expect(boundary).toEqual(full.inspect(boundary.id))
   }
   expect(readHistoryActions(sessionId, [legacyUser.id]).get(legacyUser.id)?.edit).toBeNull()
+})
+
+it('returns authoritative replacementScope for failed reply and /clear boundary and rejects stale edit version', async () => {
+  user('First')
+  answer(durableCheckpoint('1'))
+  const second = user('Second')
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({ kind: 'none' })
+
+  const failed = messages.saveMessage({
+    sessionId,
+    parentId: second.id,
+    message: { role: 'assistant', status: 'error', data: { parts: [{ type: 'text', text: 'Failed' }] } }
+  })
+  messages.linkReply(sessionId, [second.id], failed.id)
+
+  const beforeClear = await runtime.getEditTarget(sessionId, second.id)
+  expect(beforeClear.replacementScope).toEqual({ kind: 'failed_reply', messageId: failed.id })
+
+  const { anchor: clearId } = messages.persistContextBoundary(sessionId, failed.id, () => null)
+  const afterClear = await runtime.getEditTarget(sessionId, second.id)
+  expect(afterClear.replacementScope).toEqual({ kind: 'other' })
+  expect(afterClear.version).not.toBe(beforeClear.version)
+
+  await expect(
+    new AgentSessionForkOperations().edit(
+      sessionId,
+      { messageId: second.id, version: beforeClear.version },
+      async () => {},
+      () => {}
+    )
+  ).rejects.toMatchObject({ reason: 'history_changed' })
+  expect(messages.listSessionMessages(sessionId).items.some((row) => row.id === clearId)).toBe(true)
+})
+
+it('returns replacementScope other when an autonomous reply or inactive sibling branch exists', async () => {
+  user('First')
+  answer(durableCheckpoint('1'))
+  const second = user('Second')
+  const failed = messages.saveMessage({
+    sessionId,
+    parentId: second.id,
+    message: { role: 'assistant', status: 'error', data: { parts: [{ type: 'text', text: 'Failed' }] } }
+  })
+  messages.linkReply(sessionId, [second.id], failed.id)
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({
+    kind: 'failed_reply',
+    messageId: failed.id
+  })
+
+  const sibling = messages.saveMessage({
+    sessionId,
+    parentId: second.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Sibling' }] } }
+  })
+  messages.selectBranch(sessionId, failed.id)
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({ kind: 'other' })
+
+  const autonomous = messages.saveMessage({
+    sessionId,
+    parentId: failed.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Auto' }] } }
+  })
+  expect(sibling.id).not.toBe(autonomous.id)
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({ kind: 'other' })
 })

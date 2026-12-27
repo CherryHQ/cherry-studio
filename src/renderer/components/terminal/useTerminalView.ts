@@ -71,6 +71,16 @@ export interface TerminalViewProps {
   presentation?: TerminalPresentation
 }
 
+// Main announces screen changes; the slow timer only covers one that got lost.
+// Search progress, failed reads and refused claims announce nothing, so they keep the short one.
+const READ_FALLBACK_MS = 1000
+const READ_RETRY_MS = 100
+
+// Reading a frame claims a terminal nobody controls; the Host refuses that while a write is pending.
+function isUnclaimed({ resource, agentConnected }: TerminalViewFrame) {
+  return resource.control.kind === 'unassigned' && resource.process.kind === 'running' && !agentConnected
+}
+
 // Retained screens cannot acknowledge row projections after their Host releases the grid.
 function isFixedScreen(frame: TerminalViewFrame | null | undefined) {
   return Boolean(frame && (frame.alternate || frame.resource.cleanup === 'confirmed'))
@@ -481,7 +491,6 @@ export function useTerminalView({
           if (action.kind === 'take-control') input.current?.focus()
           if (action.kind === 'return-control') setControlling(false)
           outcome = receipt.inputHandled === true || action.kind === 'resize' ? 'handled' : 'unhandled'
-          refreshView.current?.()
           setError(null)
         })
         .catch((cause: unknown) => {
@@ -494,6 +503,7 @@ export function useTerminalView({
           }
           queued.current--
           queuedBytes.current -= bytes
+          refreshView.current?.()
         })
       queue.current = work
       return work.then(() => outcome)
@@ -517,6 +527,9 @@ export function useTerminalView({
     let timer: ReturnType<typeof setTimeout> | undefined
     let refreshAnimation: number | undefined
     let attached: string | null = null
+    const unsubscribe = ipcApi.on('terminal.view.changed', ({ viewId }) => {
+      if (viewId === view.current) refreshView.current?.()
+    })
     const pull = async () => {
       try {
         const initial = current.current
@@ -548,7 +561,6 @@ export function useTerminalView({
           if (stopped || !attached || updating) return
           updating = true
           refreshRequested = false
-          let changed = false
           const viewportOffset = offset.current
           const viewportAnchor = anchor.current
           const omittedHeader = hiddenHeader()
@@ -787,7 +799,6 @@ export function useTerminalView({
                 if (frame.resource.revision >= current.current.revision) current.current = frame.resource
                 callback.current(frame.resource)
                 setAgentConnected(frame.agentConnected)
-                changed = frame.revision !== revision
                 revision = frame.revision
                 setAccessible(
                   next.rowData
@@ -808,8 +819,12 @@ export function useTerminalView({
           } finally {
             updating = false
             if (!stopped) {
-              if (refreshRequested || changed) refresh()
-              else timer = setTimeout(() => void update(), 100)
+              const retry =
+                revision === null ||
+                highlight.current?.status === 'searching' ||
+                (receivedFrame && isUnclaimed(receivedFrame))
+              if (refreshRequested) refresh()
+              else timer = setTimeout(() => void update(), retry ? READ_RETRY_MS : READ_FALLBACK_MS)
             }
           }
         }
@@ -822,6 +837,7 @@ export function useTerminalView({
     void pull()
     return () => {
       stopped = true
+      unsubscribe()
       refreshView.current = null
       view.current = null
       setViewReady(false)
@@ -849,6 +865,8 @@ export function useTerminalView({
     hiddenHeader,
     findPaddingRows
   ])
+
+  useEffect(() => refreshView.current?.(), [settings.cursorStyle, settings.cursorBlink])
 
   useEffect(() => {
     if (!active || !root.current || !scrollViewport.current) return
@@ -1210,6 +1228,7 @@ export function useTerminalView({
     if (view.current !== viewId || searchQuery.current.revision !== revision) return null
     setSearchResult(result)
     highlight.current = result
+    refreshView.current?.()
     schedule()
     return result
   }, [schedule])

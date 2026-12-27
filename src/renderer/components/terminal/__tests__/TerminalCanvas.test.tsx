@@ -1,7 +1,9 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
+import { useState } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -52,6 +54,7 @@ let agentConnected: boolean
 let focusReporting: boolean
 let rejectInput: boolean
 let current: TerminalResourceState
+let announceChange: (id?: string) => void
 const fonts = Object.getOwnPropertyDescriptor(document, 'fonts')
 const resizeObserver = globalThis.ResizeObserver
 beforeEach(() => {
@@ -97,6 +100,13 @@ beforeEach(() => {
     return Number.parseFloat((this.firstElementChild as HTMLElement | null)?.style.height ?? '') || 0
   })
   Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: Promise.resolve() } })
+  const listeners = new Set<(payload: unknown) => void>()
+  vi.spyOn(window.api.ipcApi, 'on').mockImplementation((event, listener) => {
+    if (event !== 'terminal.view.changed') return () => {}
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  })
+  announceChange = (id = viewId) => listeners.forEach((listener) => listener({ viewId: id }))
   window.api.ipcApi.request = vi.fn(async (route, payload) => {
     if (route === 'terminal.attach') return { ok: true, data: viewId }
     if (route === 'terminal.detach') return { ok: true, data: undefined }
@@ -158,6 +168,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   MockCacheUtils.resetMocks()
+  MockUsePreferenceUtils.resetMocks()
   vi.restoreAllMocks()
   globalThis.ResizeObserver = resizeObserver
   Reflect.deleteProperty(HTMLElement.prototype, 'setPointerCapture')
@@ -202,6 +213,7 @@ function streamOutput() {
     const input = payload as InputFor<'terminal.frame'>
     stream.frames++
     stream.total += stream.step
+    if (stream.step) announceChange()
     const { foreground, background } = frame.snapshot
     const style = { bold: false, italic: false, invisible: false, strikethrough: false, overline: false }
     const row = (text: string) => ({
@@ -263,6 +275,16 @@ function delayWheel(receipt: OutputFor<'terminal.action'>) {
     return { ok: true, data: receipt }
   })
   return answer
+}
+
+async function readAgain(stream: { frames: number }) {
+  const { frames } = stream
+  announceChange()
+  await waitFor(() => expect(stream.frames).toBeGreaterThan(frames))
+}
+
+async function settle() {
+  for (let round = 0; round < 3; round++) await act(() => vi.advanceTimersByTimeAsync(100))
 }
 
 async function input() {
@@ -449,6 +471,7 @@ it('previews only completed output, expands without jumping, and reveals hidden 
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('SOURCE_94'))
   expect(screen.queryByRole('button', { name: t('terminal.blocks.show_more') })).not.toBeInTheDocument()
   completed = true
+  announceChange()
   const more = await screen.findByRole('button', { name: t('terminal.blocks.show_more') })
   expect(screen.getByRole('log')).toHaveTextContent('SOURCE_10')
   expect(screen.getByRole('log')).not.toHaveTextContent('SOURCE_11')
@@ -585,6 +608,7 @@ it('keeps unused observing-grid rows out of the scroll range and scrolls occupie
     expect(surfaces.map((surface) => surface.style.height)).toEqual(['734.5px', '734.5px'])
   })
   contentEnd = 50
+  announceChange()
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('SOURCE_49'))
   const viewport = container.querySelector('[data-slot="scroll-area-viewport"]')!
   fireEvent.scroll(viewport, { target: { scrollTop: 0 } })
@@ -596,12 +620,14 @@ it('keeps unused observing-grid rows out of the scroll range and scrolls occupie
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('SOURCE_49'))
   expect(surfaces.map((surface) => surface.style.height)).toEqual(['734.5px', '734.5px'])
   alternate = true
+  announceChange()
   await waitFor(() => expect(surfaces.map((surface) => surface.style.height)).toEqual(['966px', '966px']))
   fireEvent.wheel(screen.getByRole('region', { name: t('terminal.title') }), { deltaY: 95, shiftKey: true })
   await waitFor(() =>
     expect(surfaces.map((surface) => surface.style.transform)).toEqual(['translateY(-95px)', 'translateY(-95px)'])
   )
   alternate = false
+  announceChange()
   await waitFor(() => {
     expect(surfaces.map((surface) => surface.style.height)).toEqual(['734.5px', '734.5px'])
     expect(surfaces.map((surface) => surface.style.transform)).toEqual(['', ''])
@@ -681,6 +707,7 @@ it('removes the return action after the Agent disconnects without disabling user
   await userEvent.pointer({ target: area, keys: '[MouseRight]' })
   await screen.findByRole('menuitem', { name: /交还 Agent|Return to Agent/ })
   agentConnected = false
+  announceChange()
   await waitFor(() => expect(screen.queryByRole('menuitem', { name: /交还 Agent|Return to Agent/ })).toBeNull())
   await userEvent.keyboard('{Escape}')
   await userEvent.keyboard('after disconnect')
@@ -1183,7 +1210,7 @@ it('coalesces wheel and scrollbar changes without the idle poll or rewinding to 
   }
 })
 
-it('shows output that grows during every frame request on each animation frame, then polls once it stops', async () => {
+it('shows output that grows during every frame request on each animation frame, then waits to hear of more', async () => {
   controlling = false
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
   const stream = streamOutput()
@@ -1199,13 +1226,162 @@ it('shows output that grows during every frame request on each animation frame, 
     }
     stream.step = 0
     await act(() => vi.advanceTimersByTimeAsync(32))
-    const { frames } = stream
-    await act(() => vi.advanceTimersByTimeAsync(1000))
-    expect(stream.frames - frames).toBeGreaterThanOrEqual(8)
-    expect(stream.frames - frames).toBeLessThanOrEqual(10)
-    stream.step = 3
+    const { frames, total } = stream
+    await act(() => vi.advanceTimersByTimeAsync(900))
+    expect(stream.frames).toBe(frames)
+    announceChange('44444444-4444-4444-8444-444444444444')
+    await act(() => vi.advanceTimersByTimeAsync(32))
+    expect(stream.frames).toBe(frames)
+    stream.total += 3
+    announceChange()
+    await act(() => vi.advanceTimersByTimeAsync(16))
+    expect(stream.frames).toBe(frames + 1)
+    expect(screen.getByRole('log')).toHaveTextContent(new RegExp(`LINE_${total + 2}$`))
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('catches up within a second when the announcement of a change gets lost', async () => {
+  controlling = false
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await settle()
+    stream.total += 3
+    await act(() => vi.advanceTimersByTimeAsync(200))
+    expect(screen.getByRole('log')).toHaveTextContent(/LINE_39$/)
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(screen.getByRole('log')).toHaveTextContent(/LINE_42$/)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('follows a search that is still running without hearing of a change, then waits again', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  const search: TerminalSearchProjection = {
+    queryRevision: 0,
+    resultRevision: 1,
+    status: 'searching',
+    count: 0,
+    selected: null,
+    matches: [],
+    highlightsLimited: false,
+    partial: false
+  }
+  let searching = false
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    if (route === 'terminal.search.close') return { ok: true, data: undefined }
+    if (route === 'terminal.search.set') {
+      search.queryRevision = (payload as InputFor<'terminal.search.set'>).queryRevision
+      searching = true
+      return { ok: true, data: { ...search } }
+    }
+    const result = await request(route, payload)
+    if (route !== 'terminal.frame' || !searching) return result
+    const { data } = result as { ok: true; data: TerminalViewFrame }
+    return { ok: true, data: { ...data, search: { ...search } } }
+  })
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'f', code: 'KeyF', metaKey: true })
+    const bar = within(screen.getByRole('search'))
+    fireEvent.change(bar.getByRole('textbox'), { target: { value: 'LINE' } })
     await act(() => vi.advanceTimersByTimeAsync(150))
-    expect(screen.getByRole('log')).toHaveTextContent(new RegExp(`LINE_${stream.total - 1}$`))
+    expect(bar.getByRole('status')).toHaveTextContent('0/0')
+    search.count = 20
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect(bar.getByRole('status')).toHaveTextContent('20')
+    Object.assign(search, { status: 'caught-up', count: 40 })
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect(bar.getByRole('status')).toHaveTextContent('40')
+    const { frames } = stream
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(stream.frames).toBe(frames)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps asking for a terminal nobody controls until the Host grants it, then waits again', async () => {
+  controlling = false
+  agentConnected = false
+  current = { ...current, control: { kind: 'unassigned' } }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const stream = streamOutput()
+  stream.step = 0
+  const Tab = () => {
+    const [resource, onResource] = useState(current)
+    return <TerminalCanvas onClose={() => {}} resource={resource} active onResource={onResource} />
+  }
+  try {
+    render(<Tab />)
+    await settle()
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+    controlling = true
+    current = { ...current, control: { kind: 'user' }, controlRevision: 1, revision: 2 }
+    await settle()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
+    const { frames } = stream
+    await act(() => vi.advanceTimersByTimeAsync(600))
+    expect(stream.frames).toBe(frames)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('accepts input again on the next frame when the Host refuses to take control back', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) =>
+    route === 'terminal.action' && (payload as InputFor<'terminal.action'>).action.kind === 'return-control'
+      ? { ok: true, data: { kind: 'rejected', reason: 'busy' } }
+      : request(route, payload)
+  )
+  try {
+    render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    await settle()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
+    fireEvent.click(screen.getByRole('button', { name: t('terminal.return_control') }))
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+    await act(() => vi.advanceTimersByTimeAsync(16))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly')
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+it('shows a new cursor style on the next frame', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  const canvas = () => <TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />
+  const requested = () =>
+    vi
+      .mocked(window.api.ipcApi.request)
+      .mock.calls.flatMap(([route, payload]) =>
+        route === 'terminal.frame' ? [(payload as InputFor<'terminal.frame'>).theme?.cursorStyle] : []
+      )
+      .at(-1)
+  try {
+    const { rerender } = render(canvas())
+    await settle()
+    expect(requested()).not.toBe('underline')
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.terminal.cursor_style', 'underline')
+    rerender(canvas())
+    await act(() => vi.advanceTimersByTimeAsync(16))
+    expect(requested()).toBe('underline')
   } finally {
     cleanup()
     vi.useRealTimers()
@@ -1267,6 +1443,7 @@ it.each([
     await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
     fireEvent.wheel(screen.getByRole('region'), { deltaY, clientX: 30, clientY: 80 })
     stream.step = 3
+    announceChange()
     await waitFor(() => expect(log).toHaveTextContent(/LINE_[6-9]\d$/))
     answer.resolve()
     const { total } = stream
@@ -1287,10 +1464,10 @@ it('stays at the live output when a full-screen program quits before it answers 
   fireEvent.wheel(screen.getByRole('region'), { deltaY: -19, clientX: 30, clientY: 80 })
   current = { ...current, geometryEpoch: 1 }
   Object.assign(stream, { total: 1000, alternate: false })
+  announceChange()
   await waitFor(() => expect(log).toHaveTextContent(/^LINE_980 .* LINE_999$/))
-  const { frames } = stream
   answer.resolve()
-  await waitFor(() => expect(stream.frames).toBeGreaterThan(frames + 3))
+  for (let read = 0; read < 3; read++) await readAgain(stream)
   expect(log).toHaveTextContent(/^LINE_980 .* LINE_999$/)
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
@@ -1305,8 +1482,7 @@ it('ignores a stale_control wheel rejection before the next frame without alerti
   await waitFor(() => expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/))
   fireEvent.wheel(screen.getByRole('region'), { deltaY: -190, clientX: 30, clientY: 80 })
   answer.resolve()
-  const { frames } = stream
-  await waitFor(() => expect(stream.frames).toBeGreaterThan(frames + 2))
+  for (let read = 0; read < 3; read++) await readAgain(stream)
   expect(log).toHaveTextContent(/^LINE_20 .* LINE_39$/)
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
@@ -1393,6 +1569,7 @@ it('repaints visible canvas rows when a discarded delta frame is followed by an 
   stream.indexRevision = 2
   staleOnce = true
   phase = 'discarded'
+  announceChange()
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent(/^UPDATED_ROW/))
   await waitFor(() => expect(painted.join('')).toContain('UPDATED_ROW'))
 })
@@ -1435,7 +1612,7 @@ it('resets the scroller position when typing before a scrolled-up frame commits'
   expect(viewport.scrollTop).toBe(bottomTop)
 })
 
-it('does not re-render TerminalCanvas on idle polls when the block layout has not changed', async () => {
+it('does not re-render TerminalCanvas for frames that leave the block layout unchanged', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
   const stream = streamOutput()
   stream.step = 0
@@ -1444,12 +1621,17 @@ it('does not re-render TerminalCanvas on idle polls when the block layout has no
     render(
       <TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} renderHeader={renderHeader} />
     )
-    for (let tick = 0; tick < 3; tick++) await act(() => vi.advanceTimersByTimeAsync(110))
+    const read = async () => {
+      announceChange()
+      await act(() => vi.advanceTimersByTimeAsync(16))
+    }
+    await act(() => vi.advanceTimersByTimeAsync(110))
+    for (let warmup = 0; warmup < 3; warmup++) await read()
     expect(screen.getByRole('log')).toHaveTextContent(/^LINE_20 .* LINE_39$/)
     const renders = renderHeader.mock.calls.length
     const { frames } = stream
-    for (let tick = 0; tick < 8; tick++) await act(() => vi.advanceTimersByTimeAsync(110))
-    expect(stream.frames - frames).toBeGreaterThanOrEqual(8)
+    for (let unchanged = 0; unchanged < 8; unchanged++) await read()
+    expect(stream.frames).toBe(frames + 8)
     expect(renderHeader.mock.calls.length).toBe(renders)
   } finally {
     cleanup()
@@ -1993,6 +2175,10 @@ it('keeps block controls and output coherent across source refresh, screen switc
     end: { x: 0, y: 9 }
   }
   let attachments = 0
+  const attached = (count: number) => `33333333-3333-4333-8333-${String(count).padStart(12, '0')}`
+  const announceAll = () => {
+    for (let count = 1; count <= attachments; count++) announceChange(attached(count))
+  }
   let resizes = 0
   let alternate = false
   let retired = false
@@ -2000,8 +2186,7 @@ it('keeps block controls and output coherent across source refresh, screen switc
   let waitingForProjection = false
   const projection = Promise.withResolvers<void>()
   vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
-    if (route === 'terminal.attach')
-      return { ok: true, data: `33333333-3333-4333-8333-${String(++attachments).padStart(12, '0')}` }
+    if (route === 'terminal.attach') return { ok: true, data: attached(++attachments) }
     if (route === 'terminal.blocks.list')
       return {
         ok: true,
@@ -2082,6 +2267,7 @@ it('keeps block controls and output coherent across source refresh, screen switc
   await waitFor(() => expect(firstView.getByRole('log')).toHaveTextContent('row7'))
   expect(secondView.getByRole('log')).toHaveTextContent('row7')
   holdProjection = true
+  announceAll()
   try {
     await waitFor(() => expect(waitingForProjection).toBe(true))
     expect(controls).toBeInTheDocument()
@@ -2092,8 +2278,10 @@ it('keeps block controls and output coherent across source refresh, screen switc
     projection.resolve()
   }
   alternate = true
+  announceAll()
   await waitFor(() => expect(firstView.queryByRole('button', { name: /更多|More/ })).not.toBeInTheDocument())
   alternate = false
+  announceAll()
   await firstView.findByRole('button', { name: /更多|More/ })
   await waitFor(() => expect(firstView.getByRole('log')).toHaveTextContent('row7'))
   rendered.rerender(views(false))
@@ -2104,6 +2292,7 @@ it('keeps block controls and output coherent across source refresh, screen switc
   expect(resizes).toBe(0)
   expect(stdin).toBe('')
   retired = true
+  announceAll()
   await waitFor(() => expect(firstView.queryByRole('button', { name: /更多|More/ })).not.toBeInTheDocument())
   await waitFor(() => expect(firstView.getByRole('log')).toHaveTextContent('row7'))
 })
@@ -2158,6 +2347,7 @@ it('preserves a text selection through an unchanged frame and limits its menu to
   await user.pointer({ target: region, coords: { x: 40, y: 8 } })
   await user.pointer({ keys: '[/MouseLeft]' })
   observeRefresh = true
+  announceChange()
   await act(async () => refreshed.promise)
   await user.pointer({ target: region, keys: '[MouseRight]', coords: { x: 24, y: 8 } })
   expect(screen.getAllByRole('menuitem')).toHaveLength(2)
