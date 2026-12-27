@@ -18,6 +18,8 @@ import {
   type FileProcessorType
 } from '../preference/preferenceTypes'
 
+export const MINICPM_DEFAULT_MODEL = 'minicpm-ocr'
+
 export const FileProcessorTypeSchema = z.enum(FILE_PROCESSOR_TYPES)
 
 export const FileProcessorFeatureSchema = z.enum(FILE_PROCESSOR_FEATURES)
@@ -256,6 +258,18 @@ export const FILE_PROCESSOR_PRESET_MAP = {
         mergeCrossPageForms: false,
         maxInputBytes: GB,
         maxInputPages: 1000
+      }
+    ]
+  },
+  minicpm: {
+    type: 'api',
+    capabilities: [
+      {
+        feature: 'image_to_text',
+        inputs: ['image'],
+        output: 'text',
+        apiHost: 'http://127.0.0.1:8000/v1',
+        modelId: MINICPM_DEFAULT_MODEL
       }
     ]
   },
