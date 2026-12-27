@@ -464,6 +464,20 @@ export class OAuthRuntimeService extends BaseService {
     if (cleared) definition.disposeSessionResources?.()
   }
 
+  /**
+   * The host-selecting parts of a refresh context (e.g. CherryIN's
+   * `oauthServer`/`apiHost`), as a stable dedup-key fragment. Non-string
+   * values (`signal`, `forceRefresh`) do not change which token endpoint a
+   * refresh talks to, so they are ignored.
+   */
+  private refreshContextKey(context: OAuthRuntimeProviderContext): string {
+    return Object.entries(context)
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, value]) => `${name}=${value}`)
+      .join('&')
+  }
+
   private refreshAccessToken(
     definition: OAuthRuntimeProviderDefinition,
     refreshToken: string,
@@ -473,7 +487,10 @@ export class OAuthRuntimeService extends BaseService {
     // a new session with a different refresh token, and its requests must run
     // their OWN refresh — never reuse (and act on the terminal result of) the
     // superseded session's in-flight refresh, which would clear the new session.
-    const key = `${definition.providerId}:${refreshToken}`
+    // The context host is part of the key too: after a host switch, a request
+    // must not dedupe onto the previous host's in-flight refresh and inherit
+    // its transient failure instead of refreshing against the new host.
+    const key = `${definition.providerId}:${refreshToken}:${this.refreshContextKey(context)}`
     let refreshPromise = this.refreshPromises.get(key)
     if (!refreshPromise) {
       refreshPromise = this.doRefresh(definition, refreshToken, context).finally(() => {

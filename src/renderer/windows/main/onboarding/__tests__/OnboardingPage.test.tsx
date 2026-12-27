@@ -43,6 +43,7 @@ const i18nMock = vi.hoisted(() => ({
   language: 'en-US',
   resolvedLanguage: 'en-US'
 }))
+const cherryInProviderMockState = vi.hoisted(() => ({ isLoading: false, provider: undefined as unknown }))
 const enabledProvidersMock: Array<{ id: string; isEnabled: boolean }> = []
 const enabledModelsMock: Array<{ id: string; providerId: string; isEnabled: boolean; capabilities: string[] }> = []
 const selectedModelsMock: {
@@ -104,6 +105,8 @@ vi.mock('@renderer/ipc', () => {
 
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProvider: () => ({
+    provider: cherryInProviderMockState.provider,
+    isLoading: cherryInProviderMockState.isLoading,
     addApiKey: addApiKeyMock,
     updateProvider: updateProviderMock
   }),
@@ -167,6 +170,8 @@ async function openModelSelection() {
 describe('OnboardingPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    cherryInProviderMockState.isLoading = false
+    cherryInProviderMockState.provider = undefined
     cloudMocks.appEdition = 'global'
     cloudMocks.statusListener = undefined
     cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
@@ -229,6 +234,26 @@ describe('OnboardingPage', () => {
 
     expect(screen.getByTestId('provider-settings')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'onboarding.provider_setup.title' })).toBeInTheDocument()
+  })
+
+  it('keeps CherryIN login disabled until the saved provider endpoint loads (#29888)', async () => {
+    cherryInProviderMockState.isLoading = true
+    const { rerender } = render(<OnboardingPage />)
+    expect(await screen.findByRole('button', { name: 'onboarding.welcome.login_cherryin' })).toBeDisabled()
+
+    cherryInProviderMockState.isLoading = false
+    cherryInProviderMockState.provider = {
+      id: 'cherryin',
+      endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://open.cherryin.ai/v1' } }
+    }
+    rerender(<OnboardingPage />)
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'onboarding.welcome.login_cherryin' }))
+    expect(oauthWithCherryInMock).toHaveBeenCalledWith(expect.any(Function), {
+      oauthServer: 'https://open.cherryin.ai',
+      apiHost: 'https://open.cherryin.ai'
+    })
   })
 
   it('moves from provider setup to model selection and completes the flow', async () => {

@@ -1,6 +1,7 @@
 import { getToastUtilities, type ToastLabels } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import { getCherryCloudErrorPresentation } from '@renderer/utils/cherryCloudErrorPresentation'
+import { getCherryInTopupWebsite } from '@renderer/utils/cherryin'
 import { isAbortError, providerErrorText } from '@renderer/utils/error'
 import { classifyError, type ErrorCategory } from '@renderer/utils/errorClassifier'
 import {
@@ -40,7 +41,7 @@ export interface ErrorToastContext {
   /** Names the failed operation; the localized diagnosis then becomes the description. */
   title?: string
   category?: ErrorCategory
-  provider?: Pick<Provider, 'id' | 'name' | 'websites'>
+  provider?: Pick<Provider, 'id' | 'name' | 'websites' | 'presetProviderId' | 'endpointConfigs'>
   modelName?: string
   mcpServer?: { id: string; name: string }
   retryAfterSeconds?: number
@@ -67,7 +68,9 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
           opensAccountSettings ? '/settings/profile' : `/settings/provider?id=${encodeURIComponent(provider.id)}`
         )
     : undefined
-  const billing = provider?.websites?.billing
+  // CherryIN's registry billing URL is pinned to .ai; follow the selected
+  // host so quota recovery opens the same console as the OAuth card/top-up.
+  const billing = getCherryInTopupWebsite(provider) ?? provider?.websites?.billing
   const actions = {
     configure,
     billing: billing ? () => openExternalWebsite(billing) : configure,

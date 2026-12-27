@@ -6,11 +6,18 @@ vi.mock('electron', () => ({
   }
 }))
 
+vi.mock('@main/services/analytics/attribution', () => ({
+  bindAccount: vi.fn(),
+  clearAccount: vi.fn()
+}))
+
 import { net } from 'electron'
 
+import { bindAccount } from '@main/services/analytics/attribution'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 
+import { CHERRYIN_CONFIG } from '../../CherryInOAuthConfig'
 import { oauthProviderDefinitions } from '../providerDefinitions'
 import { cherryInOAuthProvider } from '../providers/cherryin'
 
@@ -138,19 +145,40 @@ describe('CherryIN HTTP callback contract', () => {
     )
   })
 
-  it('sends token exchange/refresh to the apiHost when only apiHost is given (#26842 host switch)', async () => {
-    const client = cherryInOAuthProvider.createClient({ apiHost: 'https://open.cherryin.net' })
+  it('sends token exchange/refresh to the non-default apiHost when only apiHost is given (#26842 host switch, #29888)', async () => {
+    // .ai is deliberately NOT the default host, so an implementation that
+    // ignores `apiHost` and always posts to the default would fail here;
+    // refresh is exercised as well as exchange.
+    const client = cherryInOAuthProvider.createClient({ apiHost: 'https://open.cherryin.ai' })
     const request = client.createAuthorizationRequest()
-    expect(new URL(request.authUrl).origin).toBe('https://open.cherryin.net')
+    // Only `apiHost` is given (no oauthServer): the token endpoint must
+    // still follow it instead of falling back to the .net default.
 
-    let tokenUrl = ''
-    vi.mocked(net.fetch).mockImplementationOnce(async (url) => {
-      tokenUrl = String(url)
+    const tokenUrls: string[] = []
+    vi.mocked(net.fetch).mockImplementation(async (url) => {
+      tokenUrls.push(String(url))
       return new Response(JSON.stringify({ access_token: 'test-token' }))
     })
     await expect(client.exchangeCode('test-code', request.codeVerifier)).resolves.toMatchObject({
       access_token: 'test-token'
     })
-    expect(tokenUrl).toBe('https://open.cherryin.net/oauth2/token')
+    await expect(client.refresh('refresh-token')).resolves.toMatchObject({ access_token: 'test-token' })
+    expect(tokenUrls).toEqual(['https://open.cherryin.ai/oauth2/token', 'https://open.cherryin.ai/oauth2/token'])
+  })
+
+  it('registers the experiment binding only for the pinned .ai host, independent of allowlist order (#29888)', async () => {
+    // The binding gate used to be ALLOWED_HOSTS[0], which #26842 flipped to
+    // .net; the established .ai binding must be preserved explicitly.
+    expect(CHERRYIN_CONFIG.EXPERIMENT_BINDING_HOST).toBe('https://open.cherryin.ai')
+    expect(CHERRYIN_CONFIG.EXPERIMENT_BINDING_HOST).not.toBe(CHERRYIN_CONFIG.ALLOWED_HOSTS[0])
+
+    vi.mocked(net.fetch).mockImplementation(async () => new Response(JSON.stringify([])))
+    vi.mocked(bindAccount).mockClear()
+    await cherryInOAuthProvider.afterPersistTokens({ access_token: 'tok' }, { apiHost: 'https://open.cherryin.ai' })
+    expect(bindAccount).toHaveBeenCalledWith('cherryin', expect.any(String), expect.any(Function))
+
+    vi.mocked(bindAccount).mockClear()
+    await cherryInOAuthProvider.afterPersistTokens({ access_token: 'tok' }, { apiHost: 'https://open.cherryin.net' })
+    expect(bindAccount).not.toHaveBeenCalled()
   })
 })

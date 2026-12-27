@@ -13,11 +13,12 @@ import { oauthWithCherryIn } from '@renderer/services/oauth'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getCherryInApiKeyUrl, getCherryInTopupUrl } from '@renderer/utils/cherryin'
 import { cn } from '@renderer/utils/style'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 import type { CherryInBalance } from '@shared/ipc/schemas/cherryin'
-import { getCherryInApiHost, getCherryInApiKeyUrl, getCherryInTopupUrl } from '@shared/utils/cherryin'
+import { getCherryInApiHost } from '@shared/utils/cherryin'
 import { hasApiKeys } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -54,6 +55,11 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const topupInProgressRef = useRef(false)
   const fetchRequestIdRef = useRef(0)
   const signInRequestIdRef = useRef<string | null>(null)
+  // Latest selected host, readable from in-flight async work (e.g. a login
+  // started on host A completing after the user switched to host B) so those
+  // completions fetch/check against B instead of the captured A.
+  const apiHostRef = useRef(apiHost)
+  apiHostRef.current = apiHost
 
   const refreshHasToken = useCallback(async () => {
     try {
@@ -72,23 +78,28 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const hasOAuthToken = oauthTokenOverride ?? remoteHasOAuthToken ?? false
 
   const fetchData = useCallback(async () => {
-    // A host switch starts a new fetch while the previous one may still be in
-    // flight; drop stale responses so they cannot overwrite the new host's
-    // balance (or clear it on failure).
+    // Resolve the host at call time (via the ref), not from the closure that
+    // started an async operation: a reauthorization started on host A and
+    // completing after a switch to B must refresh B's balance, not overwrite
+    // it with A's. A host switch starts a new fetch while the previous one
+    // may still be in flight; drop responses whose host is no longer
+    // selected so they cannot overwrite the new host's balance (or clear
+    // it on failure).
+    const targetHost = apiHostRef.current
     const requestId = ++fetchRequestIdRef.current
     setIsLoadingData(true)
     try {
-      const balance = await ipcApi.request('cherryin.get_balance', { apiHost })
-      if (fetchRequestIdRef.current !== requestId) return
+      const balance = await ipcApi.request('cherryin.get_balance', { apiHost: targetHost })
+      if (fetchRequestIdRef.current !== requestId || apiHostRef.current !== targetHost) return
       setBalanceInfo(balance)
     } catch (error) {
-      if (fetchRequestIdRef.current !== requestId) return
+      if (fetchRequestIdRef.current !== requestId || apiHostRef.current !== targetHost) return
       logger.warn('Failed to fetch balance:', error as Error)
       setBalanceInfo(null)
     } finally {
       if (fetchRequestIdRef.current === requestId) setIsLoadingData(false)
     }
-  }, [apiHost])
+  }, [])
 
   useEffect(() => {
     if (hasOAuthToken) {
@@ -96,7 +107,9 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
     } else {
       setBalanceInfo(null)
     }
-  }, [fetchData, hasOAuthToken])
+    // fetchData is stable (reads the current host from a ref); list apiHost
+    // so a host switch still refetches.
+  }, [fetchData, hasOAuthToken, apiHost])
 
   useEffect(() => {
     if (oauthTokenOverride !== null && remoteHasOAuthToken !== null && remoteHasOAuthToken === oauthTokenOverride) {

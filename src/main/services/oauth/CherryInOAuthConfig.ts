@@ -5,6 +5,11 @@ import { CHERRYIN_ALLOWED_HOSTS } from '@shared/utils/cherryin'
 export const CHERRYIN_CONFIG = {
   CLIENT_ID: '2a348c87-bae1-4756-a62f-b2e97200fd6d',
   ALLOWED_HOSTS: CHERRYIN_ALLOWED_HOSTS,
+  // The analytics experiment binding is registered only for a login on this
+  // host. It used to ride on `ALLOWED_HOSTS[0]` (.ai); #26842 put .net first
+  // (the new OAuth default), so pin the established binding host explicitly
+  // instead of deriving it from allowlist order.
+  EXPERIMENT_BINDING_HOST: 'https://open.cherryin.ai',
   REDIRECT_URI: 'http://127.0.0.1:29873/oauth/callback',
   CALLBACK_PORT: 29873,
   CALLBACK_PATH: '/oauth/callback',

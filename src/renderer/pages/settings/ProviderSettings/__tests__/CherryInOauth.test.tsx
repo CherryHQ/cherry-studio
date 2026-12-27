@@ -175,6 +175,66 @@ describe('CherryInOauth', () => {
     expect(screen.queryByText('$111.00')).not.toBeInTheDocument()
   })
 
+  it('does not let a reauthorization started on the previous host overwrite the new host balance (#29888)', async () => {
+    const providerFor = (baseUrl?: string) => ({
+      provider: {
+        id: 'cherryin',
+        name: 'CherryIN',
+        apiKeys: [],
+        isEnabled: true,
+        ...(baseUrl ? { endpointConfigs: { 'openai-chat-completions': { baseUrl } } } : {})
+      },
+      updateProvider: vi.fn(),
+      addApiKey: vi.fn(),
+      deleteApiKey: vi.fn()
+    })
+
+    let resolveLogin!: (apiKeys: string) => void
+    oauthWithCherryInMock.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveLogin = resolve
+        })
+    )
+    ipcApiRequestMock.mockImplementation((route: string, input?: { apiHost?: string }) => {
+      if (route === 'cherryin.get_balance') {
+        return Promise.resolve(
+          input?.apiHost === 'https://open.cherryin.ai' ? { ...DEFAULT_BALANCE, balance: 222 } : DEFAULT_BALANCE
+        )
+      }
+      if (route === 'oauth.has_token') return Promise.resolve(true)
+      return Promise.resolve(undefined)
+    })
+
+    useProviderMock.mockReturnValue(providerFor())
+    const { rerender } = render(<CherryInOauth providerId="cherryin" />)
+    expect(await screen.findByText('$128.50')).toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /CherryIN|授权/i }))
+
+    // Switch host while the reauthorization is still in flight; B's balance loads.
+    useProviderMock.mockReturnValue(providerFor('https://open.cherryin.ai'))
+    rerender(<CherryInOauth providerId="cherryin" />)
+    expect(await screen.findByText('$222.00')).toBeInTheDocument()
+
+    // Completing the original authorization must refresh the NEW host, not
+    // replay the captured fetch for the old one.
+    await act(async () => {
+      resolveLogin('')
+    })
+
+    await waitFor(() => {
+      const hosts = ipcApiRequestMock.mock.calls
+        .filter(([route]) => route === 'cherryin.get_balance')
+        .map(([, input]) => input.apiHost)
+      expect(hosts[hosts.length - 1]).toBe('https://open.cherryin.ai')
+      expect(hosts.slice(hosts.indexOf('https://open.cherryin.ai'))).not.toContain('https://open.cherryin.net')
+    })
+    expect(screen.getByText('$222.00')).toBeInTheDocument()
+    expect(screen.queryByText('$128.50')).not.toBeInTheDocument()
+  })
+
   it('keeps balance fetch failures quiet and shows the empty balance state', async () => {
     ipcApiRequestMock.mockImplementation((route: string) => {
       if (route === 'cherryin.get_balance') {

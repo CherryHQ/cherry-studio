@@ -43,11 +43,20 @@ describe('getCherryInApiHost', () => {
     expect(getCherryInApiHost(providerWithBaseUrl('https://open.cherryin.ai/v1beta/'))).toBe('https://open.cherryin.ai')
   })
 
+  it('resolves a stored port on an official hostname to the canonical host (#29888)', () => {
+    // The settings dropdown replaces only the hostname, so switching from a
+    // custom gateway can leave a port on the official host. The resolver must
+    // still return the host the dropdown displays, not the default.
+    expect(getCherryInApiHost(providerWithBaseUrl('https://open.cherryin.ai:8443/v1'))).toBe('https://open.cherryin.ai')
+    expect(getCherryInApiHost(providerWithBaseUrl('https://open.cherryin.cc:8443'))).toBe('https://open.cherryin.cc')
+  })
+
   it('falls back to the default for missing, invalid or custom hosts', () => {
     expect(getCherryInApiHost(undefined)).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(null)).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(providerWithBaseUrl('not a url'))).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(providerWithBaseUrl('https://express-ent-admin.cherryin.ai'))).toBe(CHERRYIN_DEFAULT_HOST)
     expect(getCherryInApiHost(providerWithBaseUrl('https://open.cherryin.dev'))).toBe(CHERRYIN_DEFAULT_HOST)
+    expect(getCherryInApiHost(providerWithBaseUrl('http://open.cherryin.ai'))).toBe(CHERRYIN_DEFAULT_HOST)
   })
 })

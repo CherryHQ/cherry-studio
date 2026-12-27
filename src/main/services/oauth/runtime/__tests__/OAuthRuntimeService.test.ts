@@ -302,6 +302,40 @@ describe('OAuthRuntimeService', () => {
     expect(b?.accessToken).toBe('new')
   })
 
+  // F1 (#29888): a host switch mid-refresh must not dedupe onto the previous
+  // host's in-flight refresh — the new host's caller runs its OWN refresh, so
+  // a transient failure on the old host cannot fail the new host's request.
+  it('runs a separate refresh for a different context host instead of inheriting its failure', async () => {
+    seedOAuth('cherryin', { accessToken: 'old', refreshToken: 'r', expiresAt: PAST() })
+    let rejectFirst!: (error: unknown) => void
+    let refreshCalls = 0
+    h.refreshMock.mockImplementation(() => {
+      refreshCalls += 1
+      if (refreshCalls === 1) {
+        // Host A's refresh hangs, then fails transiently.
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject
+        })
+      }
+      // Host B's own refresh succeeds.
+      return Promise.resolve({ access_token: 'b-token', refresh_token: 'r2', expires_in: 3600 })
+    })
+
+    const aOutcome = service
+      .getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.ai' })
+      .catch((error: unknown) => error)
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    const bToken = await service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.net' })
+    expect(bToken?.accessToken).toBe('b-token')
+    expect(h.refreshMock).toHaveBeenCalledTimes(2)
+
+    rejectFirst(new Error('host A unavailable'))
+    expect(await aOutcome).toBeInstanceOf(OAuthTransientError)
+    // A's late transient failure must not clear B's refreshed session.
+    expect(h.providerStore.get('cherryin')?.authConfig).toMatchObject({ type: 'oauth', accessToken: 'b-token' })
+  })
+
   it.each([false, true])('blocks dispatch after shutdown during refresh (after 401: %s)', async (retry) => {
     seedOAuth('codex', { accessToken: 'tok', refreshToken: 'r', expiresAt: retry ? FUTURE() : PAST(), accountId: null })
     const refresh = Promise.withResolvers<unknown>()

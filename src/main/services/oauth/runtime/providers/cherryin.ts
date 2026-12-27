@@ -87,7 +87,7 @@ export const cherryInOAuthProvider = {
 } satisfies OAuthRuntimeProviderDefinition<CherryInOAuthContext, Pick<CherryInSignInResult, 'apiKeys'>>
 
 function associate(apiHost: string, accessToken: string, identity: string, context?: CherryInOAuthContext) {
-  if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+  if (apiHost === CHERRYIN_CONFIG.EXPERIMENT_BINDING_HOST) {
     const fingerprint = createHash('sha256').update(accessToken).digest('hex')
     bindAccount('cherryin', identity, async (request) => {
       const current = await application

@@ -36,6 +36,7 @@ import { ProviderSettingsPage, useProviderModelSync } from '@renderer/pages/sett
 import { oauthWithCherryIn } from '@renderer/services/oauth'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getCherryInApiKeyUrl } from '@renderer/utils/cherryin'
 import { isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
@@ -43,7 +44,7 @@ import type { OnboardingProviderSetupStatus } from '@shared/data/preference/pref
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
-import { getCherryInApiHost, getCherryInApiKeyUrl } from '@shared/utils/cherryin'
+import { getCherryInApiHost } from '@shared/utils/cherryin'
 import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
@@ -67,7 +68,15 @@ function OnboardingProviderSettings() {
 export default function OnboardingPage() {
   const { t } = useTranslation()
   const [language, setLanguage] = usePreference('app.language')
-  const { provider: cherryInProvider, addApiKey, updateProvider } = useProvider('cherryin')
+  const {
+    provider: cherryInProvider,
+    addApiKey,
+    updateProvider,
+    isLoading: isCherryInProviderLoading
+  } = useProvider('cherryin')
+  // Until the saved provider loads, getCherryInApiHost can only return the
+  // default host; a login started in that window would capture it and ignore
+  // a previously saved selection (e.g. .ai).
   const cherryInApiHost = getCherryInApiHost(cherryInProvider)
   const { syncProviderModels } = useProviderModelSync('cherryin')
   const { providers: enabledProviders, isLoading: isProvidersLoading } = useProviders({ enabled: true })
@@ -332,6 +341,7 @@ export default function OnboardingPage() {
 
   const startLogin = async () => {
     if (busy || waitingForCandidate) return
+    if (!shouldUseCherryAccountLogin && isCherryInProviderLoading) return
     setStartingLogin(true)
     try {
       if (!(await prepareLogin())) return
@@ -413,7 +423,11 @@ export default function OnboardingPage() {
                         className="h-11 w-full rounded-xl"
                         aria-busy={isPrimaryLoginPending}
                         loading={isPrimaryLoginPending}
-                        disabled={busy || (shouldUseCherryAccountLogin && cloudStatus?.phase === 'signed-in')}
+                        disabled={
+                          busy ||
+                          (shouldUseCherryAccountLogin && cloudStatus?.phase === 'signed-in') ||
+                          (!shouldUseCherryAccountLogin && isCherryInProviderLoading)
+                        }
                         onClick={() => void startLogin()}>
                         {!advancing && !isPrimaryLoginPending && <LogIn size={16} />}
                         {primaryLoginLabel}

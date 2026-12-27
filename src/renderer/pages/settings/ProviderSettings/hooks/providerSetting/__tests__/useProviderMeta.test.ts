@@ -78,6 +78,31 @@ describe('useProviderMeta', () => {
     expect(result.current.docsWebsite).toBe('https://platform.openai.com/docs/overview')
   })
 
+  it('derives the CherryIN api-key link from the selected host, not the static registry URL (#29888)', () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'cherryin',
+        presetProviderId: 'cherryin',
+        name: 'CherryIN',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        settings: {},
+        isEnabled: true,
+        websites: {
+          official: 'https://open.cherryin.ai',
+          apiKey: 'https://open.cherryin.ai/console/token'
+        },
+        endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://open.cherryin.net/v1' } }
+      }
+    })
+
+    const { result } = renderHook(() => useProviderMeta('cherryin'))
+
+    expect(result.current.isCherryIN).toBe(true)
+    expect(result.current.apiKeyWebsite).toBe('https://open.cherryin.net/console/token')
+  })
+
   it('returns empty website links for fully custom providers without websites', () => {
     useProviderMock.mockReturnValue({
       provider: {
