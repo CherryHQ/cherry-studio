@@ -203,10 +203,14 @@ vi.mock('../provider/listModels', async (importOriginal) => {
     listModels: (...args: unknown[]) => mockListModelsFromProvider(...args)
   }
 })
-vi.mock('@main/utils/downloadAsBase64', () => ({
-  downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
-  downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
-}))
+vi.mock('@main/utils/downloadAsBase64', async (importOriginal) => {
+  const actual = await importOriginal<typeof ImageDownloadModule>()
+  return {
+    ...actual,
+    downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
+    downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
+  }
+})
 
 vi.mock('@main/data/services/MessageService', () => ({
   messageService: {
@@ -1881,6 +1885,76 @@ describe('AiService', () => {
         data: `data:image/png;base64,${base64}`,
         cleanupPolicy: 'delete_when_unreferenced'
       })
+    })
+
+    it('retries HTTP 404 generated image downloads without re-requesting image generation', async () => {
+      vi.useFakeTimers()
+      try {
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload
+          .mockReturnValueOnce({ status: 404 })
+          .mockReturnValueOnce({ status: 404 })
+          .mockReturnValueOnce(imageResponse)
+
+        const pending = generate({ url: cdnUrl })
+        await vi.advanceTimersByTimeAsync(10_000)
+
+        await expect(pending).resolves.toEqual({ files: [fileEntry] })
+        expect(mockNetFetch).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledTimes(3)
+        expect(createInternalEntry).toHaveBeenCalledWith({
+          source: 'base64',
+          data: `data:image/png;base64,${base64}`,
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('surfaces HTTP 404 after exhausting generated image download retries', async () => {
+      vi.useFakeTimers()
+      try {
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload.mockReturnValue({ status: 404 })
+
+        const pending = generate({ url: cdnUrl })
+        const rejection = expect(pending).rejects.toMatchObject({
+          message: expect.stringMatching(/mfile\.z\.ai, HTTP 404/)
+        })
+        await vi.advanceTimersByTimeAsync(20_000)
+
+        await rejection
+        expect(mockNetFetch).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledTimes(6)
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('cancels a pending 404 image download retry when the request is aborted', async () => {
+      vi.useFakeTimers()
+      try {
+        const controller = new AbortController()
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload.mockReturnValueOnce({ status: 404 }).mockReturnValueOnce(imageResponse)
+
+        const pending = generate({ url: cdnUrl }, { signal: controller.signal })
+        const rejection = expect(pending).rejects.toHaveProperty(
+          'message',
+          expect.not.stringContaining(t('paintings.image_download_failed'))
+        )
+        await vi.advanceTimersByTimeAsync(0)
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+
+        controller.abort()
+        await rejection
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

@@ -49,7 +49,11 @@ import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
-import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
+import {
+  downloadImageAsBase64,
+  downloadPublicImageAsBase64,
+  GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS
+} from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
@@ -1837,6 +1841,7 @@ export class AiService extends BaseService {
                       baseURL: imageDownloadSettings.baseURL,
                       apiKey: imageDownloadSettings.apiKey,
                       signal,
+                      retryOnNotFoundDelaysMs: GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS,
                       onHttpError: (host, status) => {
                         imageDownloadErrorDetails = `${host}, HTTP ${status}`
                       }
