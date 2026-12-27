@@ -510,7 +510,6 @@
   "agent.session.workdir.delete.channels_count_other": "{{count}} 個頻道",
   "agent.session.workdir.delete.channels_empty": "不會變更任何頻道。",
   "agent.session.workdir.delete.channels_title": "將變更為不使用專案的頻道",
-  "agent.session.workdir.delete.content": "刪除此專案也會刪除其下所有任務。只會移除資料庫記錄，磁碟上的實際資料夾不會被刪除。",
   "agent.session.workdir.delete.disk_preserved": "磁碟上的資料夾及其中檔案不會被刪除。",
   "agent.session.workdir.delete.error.failed": "刪除專案失敗",
   "agent.session.workdir.delete.more_count_one": "…以及另外 {{count}} 個項目",

@@ -510,7 +510,6 @@
   "agent.session.workdir.delete.channels_count_other": "{{count}} canale",
   "agent.session.workdir.delete.channels_empty": "Niciun canal nu va fi schimbat.",
   "agent.session.workdir.delete.channels_title": "Canalele au fost schimbate fără proiect.",
-  "agent.session.workdir.delete.content": "Ștergerea acestui proiect va șterge, de asemenea, toate sarcinile din cadrul său. Sunt eliminate doar înregistrările din baza de date; directorul real de pe disc nu va fi șters.",
   "agent.session.workdir.delete.disk_preserved": "Folderul de pe disc și fișierele sale nu vor fi șterse.",
   "agent.session.workdir.delete.error.failed": "Nu s-a reușit ștergerea proiectului",
   "agent.session.workdir.delete.more_count_one": "…și încă {{count}} articol",
