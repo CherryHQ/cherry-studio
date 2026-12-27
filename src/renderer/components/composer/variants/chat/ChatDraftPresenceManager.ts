@@ -1,14 +1,20 @@
+type ChatDraftPresenceEntry = {
+  readDraftPresence: () => boolean
+  readUnsavedEdit?: () => boolean
+}
+
 class ChatDraftPresenceManager {
-  private readonly readersByTopic = new Map<string, Set<() => boolean>>()
+  private readonly readersByTopic = new Map<string, Set<ChatDraftPresenceEntry>>()
   private readonly listenersByTopic = new Map<string, Set<() => void>>()
 
-  readonly register = (topicId: string, readPresence: () => boolean): (() => void) => {
-    const readers = this.readersByTopic.get(topicId) ?? new Set<() => boolean>()
-    readers.add(readPresence)
+  readonly register = (topicId: string, readPresence: () => boolean, readUnsavedEdit?: () => boolean): (() => void) => {
+    const readers = this.readersByTopic.get(topicId) ?? new Set<ChatDraftPresenceEntry>()
+    const entry: ChatDraftPresenceEntry = { readDraftPresence: readPresence, readUnsavedEdit }
+    readers.add(entry)
     this.readersByTopic.set(topicId, readers)
     this.notify(topicId)
     return () => {
-      if (!readers.delete(readPresence)) return
+      if (!readers.delete(entry)) return
       if (readers.size === 0 && this.readersByTopic.get(topicId) === readers) this.readersByTopic.delete(topicId)
       this.notify(topicId)
     }
@@ -36,8 +42,15 @@ class ChatDraftPresenceManager {
 
   read(topicId: string): boolean | undefined {
     const readers = this.readersByTopic.get(topicId)
-    return readers ? [...readers].some((readPresence) => readPresence()) : undefined
+    return readers ? [...readers].some((entry) => entry.readDraftPresence()) : undefined
   }
+
+  readonly hasUnsavedEdit = (topicId: string): boolean => {
+    const readers = this.readersByTopic.get(topicId)
+    return Boolean(readers && [...readers].some((entry) => entry.readUnsavedEdit?.()))
+  }
+
+  readonly hasListeners = (topicId: string): boolean => (this.listenersByTopic.get(topicId)?.size ?? 0) > 0
 }
 
 export const chatDraftPresenceManager = new ChatDraftPresenceManager()

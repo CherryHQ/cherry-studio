@@ -52,9 +52,14 @@ export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
 
 export const registerChatDraftPresence = chatDraftPresenceManager.register
 export const notifyChatDraftPresence = chatDraftPresenceManager.notify
+export const hasChatDraftPresenceListeners = chatDraftPresenceManager.hasListeners
 
 export function readChatDraftPresence(topicId: string): boolean {
   return chatDraftPresenceManager.read(topicId) ?? hasChatDraftContent(readChatDraftCache(topicId))
+}
+
+export function hasChatUnsavedChanges(topicId: string): boolean {
+  return readChatDraftPresence(topicId) || chatDraftPresenceManager.hasUnsavedEdit(topicId)
 }
 
 export function subscribeChatDraftCache(topicId: string, listener: () => void): () => void {

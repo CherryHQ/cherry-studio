@@ -113,6 +113,7 @@ import { ChatModelControl } from './chat/ChatConversationControls'
 import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
+  hasChatDraftPresenceListeners,
   isSameChatDraftCache,
   notifyChatDraftPresence,
   readChatDraftCache,
@@ -694,6 +695,12 @@ const ChatComposerInner = ({
   const savedDraftBeforeEditingRef = useRef<SavedComposerDraft | null>(null)
   const editSaveInFlightSessionIdRef = useRef<number | null>(null)
   const editingOriginalFilePartsByTokenIdRef = useRef(new Map<string, ComposerFilePart>())
+  const editingBaselineDraftRef = useRef<{
+    editingSessionId: number
+    text: string
+    tokens: ComposerSerializedToken[]
+    fileIds: string[]
+  } | null>(null)
   const restoredEditingSessionIdRef = useRef<number | null>(null)
   const isSavingEdit = savingEditingSessionId === editingMessageForCurrentTopic?.editingSessionId
   const { screenshotEnabled, startScreenshot } = useScreenshotChat({
@@ -1221,21 +1228,52 @@ const ChatComposerInner = ({
         modelMultiSelectMode: savedDraft.mentionedModelMultiSelectMode
       })
     }
-    return hasChatDraftContent({
-      text,
-      tokens: surfaceGetDraftRef.current().tokens,
-      files,
-      knowledgeBaseIds: knowledgeBaseIdsRef.current,
-      ...mentionedModelDraftRef.current
-    })
+    return (
+      hasChatDraftContent({
+        text,
+        tokens: [],
+        files,
+        knowledgeBaseIds: knowledgeBaseIdsRef.current,
+        ...mentionedModelDraftRef.current
+      }) || surfaceGetDraftRef.current().tokens.length > 0
+    )
+  })
+  const readMountedUnsavedEditRef = useLatest(() => {
+    if (!editingMessageForCurrentTopic) return false
+    const baseline = editingBaselineDraftRef.current
+    if (!baseline || baseline.editingSessionId !== editingMessageForCurrentTopic.editingSessionId) return false
+    if (text !== baseline.text) return true
+    if (editingReasoning && reasoningDraft !== editingReasoning.text) return true
+    if (
+      files.length !== baseline.fileIds.length ||
+      files.some((file, index) => file.fileTokenSourceId !== baseline.fileIds[index])
+    ) {
+      return true
+    }
+    const liveDraft = surfaceGetDraftRef.current()
+    const liveNonVarTokens = liveDraft.tokens.filter((token) => token.kind !== 'promptVariable')
+    const baselineNonVarTokens = baseline.tokens.filter((token) => token.kind !== 'promptVariable')
+    return !isSameComposerSerializedDraft(
+      { text: liveDraft.text, tokens: liveNonVarTokens },
+      { text: baseline.text, tokens: baselineNonVarTokens }
+    )
   })
   useEffect(
-    () => registerChatDraftPresence(draftCacheScopeKey, () => readMountedDraftPresenceRef.current()),
-    [draftCacheScopeKey, readMountedDraftPresenceRef]
+    () =>
+      registerChatDraftPresence(
+        draftCacheScopeKey,
+        () => readMountedDraftPresenceRef.current(),
+        () => readMountedUnsavedEditRef.current()
+      ),
+    [draftCacheScopeKey, readMountedDraftPresenceRef, readMountedUnsavedEditRef]
   )
   const lastNotifiedDraftPresenceRef = useRef<{ scopeKey: string; present: boolean } | null>(null)
   useEffect(() => {
     if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
+    if (!hasChatDraftPresenceListeners(draftCacheScopeKey)) {
+      lastNotifiedDraftPresenceRef.current = null
+      return
+    }
     const present = readMountedDraftPresenceRef.current()
     const previous = lastNotifiedDraftPresenceRef.current
     if (previous && previous.scopeKey === draftCacheScopeKey && previous.present === present) return
@@ -1298,6 +1336,7 @@ const ChatComposerInner = ({
     savedDraftBeforeEditingRef.current = null
     editSaveInFlightSessionIdRef.current = null
     editingOriginalFilePartsByTokenIdRef.current = new Map()
+    editingBaselineDraftRef.current = null
     restoredEditingSessionIdRef.current = null
     setSavingEditingSessionId(null)
     setIsExpanded(false)
@@ -1332,6 +1371,7 @@ const ChatComposerInner = ({
   const restoreSavedDraft = useCallback(() => {
     const savedDraft = savedDraftBeforeEditingRef.current
     savedDraftBeforeEditingRef.current = null
+    editingBaselineDraftRef.current = null
 
     if (!savedDraft) return
 
@@ -1384,6 +1424,12 @@ const ChatComposerInner = ({
       if (file) originalFilePartsByTokenId.set(chatComposerTokenId.file(file), part)
     })
     editingOriginalFilePartsByTokenIdRef.current = originalFilePartsByTokenId
+    editingBaselineDraftRef.current = {
+      editingSessionId: nextEditingMessage.editingSessionId,
+      text: editableDraft.text,
+      tokens: editableDraft.draftTokens,
+      fileIds: editableDraft.files.map((file) => file.fileTokenSourceId)
+    }
     actionsRef.current.replaceDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
     setText(editableDraft.text)
     setDraftTokens(editableDraft.draftTokens)
@@ -1395,6 +1441,7 @@ const ChatComposerInner = ({
     if (!editingMessageForCurrentTopic) {
       restoredEditingSessionIdRef.current = null
       editingOriginalFilePartsByTokenIdRef.current = new Map()
+      editingBaselineDraftRef.current = null
       return
     }
     if (restoredEditingSessionIdRef.current === editingMessageForCurrentTopic.editingSessionId) return

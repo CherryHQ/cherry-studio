@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { readChatDraftPresence } from '@renderer/components/composer/variants/chat/chatDraftCache'
+import { hasChatUnsavedChanges } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { BackToMainWindowIcon } from '@renderer/components/icons/WindowIcons'
 import NavbarIcon from '@renderer/components/NavbarIcon'
@@ -42,7 +42,7 @@ export const SubWindowControls = () => {
       route?.pathname === CONVERSATION_ROUTES.assistant.path
         ? route.searchParams.get(CONVERSATION_ROUTES.assistant.keyParam)
         : null
-    if (topicId && readChatDraftPresence(topicId)) {
+    if (topicId && hasChatUnsavedChanges(topicId)) {
       setPendingTab(tab)
       return
     }

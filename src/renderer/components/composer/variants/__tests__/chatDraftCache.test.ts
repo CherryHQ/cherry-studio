@@ -7,6 +7,8 @@ import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
+  hasChatDraftPresenceListeners,
+  hasChatUnsavedChanges,
   isSameChatDraftCache,
   notifyChatDraftPresence,
   readChatDraftCache,
@@ -237,6 +239,60 @@ describe('chatDraftCache', () => {
     } finally {
       unsubscribeSelf()
       unsubscribeSibling()
+    }
+  })
+
+  it('tracks unsaved edits separately from draft presence and keeps concurrent composers independent', () => {
+    const releaseEmpty = registerChatDraftPresence(
+      'topic-unsaved',
+      () => false,
+      () => false
+    )
+    const releaseEditing = registerChatDraftPresence(
+      'topic-unsaved',
+      () => false,
+      () => true
+    )
+    const releaseOther = registerChatDraftPresence(
+      'topic-other',
+      () => false,
+      () => true
+    )
+    try {
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(true)
+      expect(readChatDraftPresence('topic-unsaved')).toBe(false)
+      expect(hasChatUnsavedChanges('topic-other')).toBe(true)
+
+      releaseEditing()
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(false)
+      expect(hasChatUnsavedChanges('topic-other')).toBe(true)
+
+      writeChatDraftCache('topic-unsaved', { ...readChatDraftCache('topic-unsaved'), text: 'Cached draft' })
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(false)
+
+      releaseEmpty()
+      expect(hasChatUnsavedChanges('topic-unsaved')).toBe(true)
+    } finally {
+      releaseEmpty()
+      releaseEditing()
+      releaseOther()
+    }
+    expect(hasChatUnsavedChanges('topic-other')).toBe(false)
+  })
+
+  it('reports whether any draft presence listener is subscribed', () => {
+    expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(false)
+    const unsubscribeA = subscribeChatDraftPresence('topic-listeners', vi.fn())
+    const unsubscribeB = subscribeChatDraftPresence('topic-listeners', vi.fn())
+    try {
+      expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(true)
+      unsubscribeA()
+      expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(true)
+      unsubscribeB()
+      expect(hasChatDraftPresenceListeners('topic-listeners')).toBe(false)
+    } finally {
+      unsubscribeA()
+      unsubscribeB()
     }
   })
 })

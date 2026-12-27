@@ -43,7 +43,7 @@ import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
-import { readChatDraftPresence, subscribeChatDraftPresence } from '../chat/chatDraftCache'
+import { hasChatUnsavedChanges, readChatDraftPresence, subscribeChatDraftPresence } from '../chat/chatDraftCache'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
 const followupQueue = createFollowupQueueHarness()
@@ -3434,6 +3434,8 @@ describe('ChatComposer', () => {
     const cache = createMockCacheService()
     vi.mocked(cacheService.get).mockImplementation(cache.get)
     vi.mocked(cacheService.set).mockImplementation(cache.set)
+    const subscribeSpy = vi.spyOn(cacheService, 'subscribe').mockImplementation(cache.subscribe)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
     const message = { id: 'edit-target', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
     const view = render(
@@ -3461,10 +3463,119 @@ describe('ChatComposer', () => {
       unsubscribe = subscribeChatDraftPresence(topic.id, listener)
       act(() => mocks.surfaceProps?.onTextChange(''))
       expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(listener).toHaveBeenCalled()
+
+      // Presence channel notifies even when cache write is skipped (e.g. cache already expired/suppressed).
+      vi.mocked(cacheService.set).mockImplementation(() => {})
+      listener.mockClear()
+      clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
+      act(() => mocks.surfaceProps?.onTextChange('Draft without cache write'))
+      expect(readChatDraftPresence(topic.id)).toBe(true)
       expect(listener).toHaveBeenCalledTimes(1)
+
+      unsubscribe()
+      unsubscribe = undefined
+      listener.mockClear()
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      expect(listener).not.toHaveBeenCalled()
     } finally {
       unsubscribe?.()
       view.unmount()
+      subscribeSpy.mockRestore()
+      clock.mockRestore()
+    }
+  })
+
+  it('tracks unsaved message edits separately from draft presence for detached window protection', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    const subscribeSpy = vi.spyOn(cacheService, 'subscribe').mockImplementation(cache.subscribe)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const userMessage = { id: 'edit-user', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
+    const assistantMessage = {
+      id: 'edit-assistant',
+      role: 'assistant',
+      topicId: topic.id,
+      createdAt: '2026-01-01',
+      status: 'success'
+    }
+    const view = render(
+      <MessageEditingProvider>
+        <StartEditingButton message={userMessage} parts={[{ type: 'text', text: 'Sent message' }]} />
+        <StartEditingButton
+          message={assistantMessage}
+          parts={[
+            { type: 'reasoning', text: 'Initial reasoning' },
+            { type: 'text', text: 'Answer' }
+          ]}
+        />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    try {
+      const [editUserButton, editAssistantButton] = screen.getAllByRole('button', { name: 'start editing' })
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+
+      fireEvent.click(editUserButton)
+      expect(mocks.surfaceProps?.text).toBe('Sent message')
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+
+      act(() => mocks.surfaceProps?.onTextChange('Sent message edited'))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(true)
+
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(true)
+
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+
+      fireEvent.click(editAssistantButton)
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+
+      act(() => mocks.surfaceProps?.editingState?.reasoning?.onChange('Updated reasoning'))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(true)
+
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+      expect(hasChatUnsavedChanges(topic.id)).toBe(false)
+    } finally {
+      view.unmount()
+      subscribeSpy.mockRestore()
+    }
+  })
+
+  it('does not trigger a second editor serialization during ordinary typing', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    const subscribeSpy = vi.spyOn(cacheService, 'subscribe').mockImplementation(cache.subscribe)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    let unsubscribe: (() => void) | undefined
+    try {
+      act(() => mocks.surfaceProps?.onTextChange('Hello'))
+      mocks.getDraft.mockClear()
+
+      act(() => mocks.surfaceProps?.onTextChange('Hello world'))
+      expect(mocks.getDraft).toHaveBeenCalledTimes(1)
+
+      unsubscribe = subscribeChatDraftPresence(topic.id, vi.fn())
+      mocks.getDraft.mockClear()
+
+      act(() => mocks.surfaceProps?.onTextChange('Hello world!'))
+      expect(mocks.getDraft).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe?.()
+      view.unmount()
+      subscribeSpy.mockRestore()
     }
   })
 

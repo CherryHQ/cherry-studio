@@ -166,4 +166,32 @@ describe('SubWindowControls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
+
+  it('requires confirmation when a mounted composer has an unsaved message edit without an unsent draft', () => {
+    const release = registerChatDraftPresence(
+      'topic-1',
+      () => false,
+      () => true
+    )
+    try {
+      render(<SubWindowControls />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(mocks.request).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(mocks.request).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.discard_changes' }))
+
+      expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', tab)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    } finally {
+      release()
+    }
+  })
 })
