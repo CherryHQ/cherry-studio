@@ -37,6 +37,7 @@ import { messageBranches } from '../scenarios/messageBranches'
 import { messageOperations } from '../scenarios/messageOperations'
 import { messageTokenDetails } from '../scenarios/messageTokenDetails'
 import { polishPrompt } from '../scenarios/polishPrompt'
+import { savedErrorStatusCode } from '../scenarios/savedErrorStatusCode'
 import { searchAndFetch } from '../scenarios/searchAndFetch'
 import { searchChatMessages } from '../scenarios/searchChatMessages'
 import { unsupportedFileDropWording } from '../scenarios/unsupportedFileDropWording'
@@ -931,4 +932,9 @@ test(...caseDefinition('MP-197'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-203'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await branchPreviewNulText(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-207'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await savedErrorStatusCode(app, mainWindow, testInfo)
 })
