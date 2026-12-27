@@ -38,6 +38,11 @@ export const GEMINI_NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
   'image/heif'
 ])
 
+export const DASHSCOPE_NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
+  ...STANDARD_NATIVE_IMAGE_MIME_TYPES,
+  'image/bmp'
+])
+
 export interface NativeFileSupport {
   readonly image: boolean
   readonly imageMimeTypes?: ReadonlySet<string>
@@ -202,6 +207,17 @@ export function resolveNativeFileSupport(
         routing.runtimeProviderId !== 'google-vertex-anthropic' &&
         routing.runtimeProviderId !== 'google-vertex-maas')) &&
     isGeminiModel(model)
+  const isDashScopeEndpoint =
+    (routing.runtimeProviderId === 'dashscope' ||
+      routing.aiSdkProviderId === 'dashscope' ||
+      provider.id === 'dashscope' ||
+      provider.presetProviderId === 'dashscope') &&
+    routing.endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const imageMimeTypes = isGeminiEndpoint
+    ? GEMINI_NATIVE_IMAGE_MIME_TYPES
+    : isDashScopeEndpoint
+      ? DASHSCOPE_NATIVE_IMAGE_MIME_TYPES
+      : STANDARD_NATIVE_IMAGE_MIME_TYPES
 
   return {
     ...(openaiMedia || aihubmixAudio ? { audioInputPolicy: 'openai-responses' as const } : {}),
@@ -211,7 +227,7 @@ export function resolveNativeFileSupport(
       ? { assistantAudio: true as const }
       : {}),
     image: isVisionModel(model),
-    imageMimeTypes: isGeminiEndpoint ? GEMINI_NATIVE_IMAGE_MIME_TYPES : STANDARD_NATIVE_IMAGE_MIME_TYPES,
+    imageMimeTypes,
     pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
     audio: mediaSupport.audio && isAudioModel(model),
     video: mediaSupport.video && isVideoModel(model)

@@ -11,6 +11,7 @@ export { buildAgentParams } from './params/buildAgentParams'
 export type { RequestFeature } from './params/feature'
 export { maybeCreatePrivacyRedactionPlugin } from './params/features/privacyRedaction'
 export {
+  DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
   GEMINI_NATIVE_IMAGE_MIME_TYPES,
   type NativeFileSupport,
   type RequiredNativeFileSupport,

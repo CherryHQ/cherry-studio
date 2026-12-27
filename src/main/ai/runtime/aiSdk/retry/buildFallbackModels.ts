@@ -220,6 +220,18 @@ async function resolveFallback(
     })
     return null
   }
+  if (required.image && required.imageMimeTypes && nativeFileSupport.imageMimeTypes) {
+    const unsupportedMime = [...required.imageMimeTypes].find(
+      (mimeType) => !nativeFileSupport.imageMimeTypes!.has(mimeType)
+    )
+    if (unsupportedMime) {
+      logger.info('skipping fallback without required native image MIME support', {
+        uniqueModelId,
+        mediaType: unsupportedMime
+      })
+      return null
+    }
+  }
 
   // A fallback reuses the primary's native parts without running attachment routing again.
   if (

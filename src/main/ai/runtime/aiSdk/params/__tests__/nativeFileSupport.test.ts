@@ -5,6 +5,7 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { makeModel } from '../../../../__tests__/fixtures/model'
 import { makeProvider } from '../../../../__tests__/fixtures/provider'
 import {
+  DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
   GEMINI_NATIVE_IMAGE_MIME_TYPES,
   resolveNativeFileSupport,
   STANDARD_NATIVE_IMAGE_MIME_TYPES
@@ -186,5 +187,42 @@ describe('resolveNativeFileSupport', () => {
       }
     )
     expect(vertexGemini.imageMimeTypes).toBe(GEMINI_NATIVE_IMAGE_MIME_TYPES)
+
+    const dashscope = resolveNativeFileSupport(
+      makeProvider({ id: 'dashscope' }),
+      makeModel({
+        id: 'dashscope::qwen3-vl-plus',
+        apiModelId: 'qwen3-vl-plus',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'dashscope',
+        runtimeProviderId: 'dashscope',
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      }
+    )
+    expect(dashscope.imageMimeTypes).toBe(DASHSCOPE_NATIVE_IMAGE_MIME_TYPES)
+
+    const clonedDashscope = resolveNativeFileSupport(
+      makeProvider({ id: 'custom-dashscope', presetProviderId: 'dashscope' }),
+      makeModel({ apiModelId: 'qwen3-vl-plus', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }),
+      {
+        aiSdkProviderId: 'openai-compatible',
+        runtimeProviderId: 'openai-compatible',
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      }
+    )
+    expect(clonedDashscope.imageMimeTypes).toBe(DASHSCOPE_NATIVE_IMAGE_MIME_TYPES)
+
+    const dashscopeAnthropic = resolveNativeFileSupport(
+      makeProvider({ id: 'dashscope' }),
+      makeModel({ apiModelId: 'claude-sonnet', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }),
+      {
+        aiSdkProviderId: 'anthropic',
+        runtimeProviderId: 'anthropic',
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      }
+    )
+    expect(dashscopeAnthropic.imageMimeTypes).toBe(STANDARD_NATIVE_IMAGE_MIME_TYPES)
   })
 })

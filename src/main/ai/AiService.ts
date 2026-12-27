@@ -105,6 +105,7 @@ import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
+import { canonicalizeImageMime } from './messages/fileProcessor'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import {
   compactOutboundMedia,
@@ -217,15 +218,33 @@ export function resolveRequiredNativeFileSupport(
 ): RequiredNativeFileSupport {
   if (!messages) return NO_NATIVE_FILE_REQUIREMENTS
   const required: MutableNativeFileSupport = { ...NO_NATIVE_FILE_REQUIREMENTS }
+  const requiredImageMimeTypes = new Set<string>()
   for (const message of messages) {
     const m = message as { role?: string; parts?: unknown[]; content?: unknown }
     const parts = Array.isArray(m.parts) ? m.parts : Array.isArray(m.content) ? m.content : []
     for (const part of parts) {
-      const p = part as { type?: string; mediaType?: string; url?: string; data?: unknown }
-      if (p.type === 'image' && primarySupport.image) required.image = true
+      const p = part as { type?: string; mediaType?: string; url?: string; data?: unknown; image?: unknown }
+      if (p.type === 'image' && primarySupport.image) {
+        required.image = true
+        const mime =
+          typeof p.mediaType === 'string'
+            ? p.mediaType
+            : typeof p.image === 'string' && p.image.startsWith('data:image/')
+              ? p.image.slice(5, p.image.indexOf(';')).split(',')[0]
+              : undefined
+        if (mime && primarySupport.imageMimeTypes) {
+          const canonical = canonicalizeImageMime(mime)
+          if (canonical.startsWith('image/') && canonical !== 'image/*') requiredImageMimeTypes.add(canonical)
+        }
+      }
       if (p.type !== 'file' || typeof p.mediaType !== 'string') continue
-      if (p.mediaType.startsWith('image/') && primarySupport.image) required.image = true
-      else if (p.mediaType.startsWith('video/') && primarySupport.video) required.video = true
+      if (p.mediaType.startsWith('image/') && primarySupport.image) {
+        required.image = true
+        if (primarySupport.imageMimeTypes) {
+          const canonical = canonicalizeImageMime(p.mediaType)
+          if (canonical !== 'image/*') requiredImageMimeTypes.add(canonical)
+        }
+      } else if (p.mediaType.startsWith('video/') && primarySupport.video) required.video = true
       else if (p.mediaType.startsWith('audio/') && primarySupport.audio) {
         required.audio = true
         required.audioInputs ??= []
@@ -237,7 +256,10 @@ export function resolveRequiredNativeFileSupport(
       } else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
     }
   }
-  return required
+  return {
+    ...required,
+    ...(requiredImageMimeTypes.size > 0 ? { imageMimeTypes: requiredImageMimeTypes } : {})
+  }
 }
 
 // ── Model listing ──────────────────────────────────────────────────

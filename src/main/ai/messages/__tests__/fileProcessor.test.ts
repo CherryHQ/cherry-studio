@@ -712,4 +712,37 @@ describe('materializeNativeFilePart MIME compatibility', () => {
       expect(out).toEqual(part)
     }
   })
+
+  it('reuses cached PNG transcode results and deterministic failures across repeated turns', async () => {
+    const avif = await sharp({
+      create: { width: 24, height: 24, channels: 4, background: { r: 90, g: 40, b: 180, alpha: 1 } }
+    })
+      .avif()
+      .toBuffer()
+    const avifPart: FileUIPart = {
+      type: 'file',
+      filename: 'history.avif',
+      mediaType: 'image/avif',
+      url: `data:image/avif;base64,${avif.toString('base64')}`
+    }
+
+    const first = await materializeNativeFilePart(avifPart, { supportedImageMimeTypes: STANDARD })
+    expect(first?.mediaType).toBe('image/png')
+
+    const callsBeforeRepeat = sharpCalls.count
+    const second = await materializeNativeFilePart(avifPart, { supportedImageMimeTypes: STANDARD })
+    expect(second).toEqual(first)
+    expect(sharpCalls.count).toBe(callsBeforeRepeat)
+
+    const heicPart: FileUIPart = {
+      type: 'file',
+      filename: 'history-fail.heic',
+      mediaType: 'image/heic',
+      url: 'data:image/heic;base64,QUFBQUFBQUE='
+    }
+    expect(await materializeNativeFilePart(heicPart, { supportedImageMimeTypes: STANDARD })).toBeNull()
+    const callsBeforeFailedRepeat = sharpCalls.count
+    expect(await materializeNativeFilePart(heicPart, { supportedImageMimeTypes: STANDARD })).toBeNull()
+    expect(sharpCalls.count).toBe(callsBeforeFailedRepeat)
+  })
 })

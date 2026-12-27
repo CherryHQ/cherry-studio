@@ -43,6 +43,12 @@ const REENCODE_ALPHA_MIN_BYTES = 128 * 1024
 const COMPRESSED_JPEG_QUALITY = 82
 export const MAX_COMPRESSED_IMAGE_CACHE_BYTES = 32 * 1024 * 1024
 export const MAX_COMPRESSED_IMAGE_CACHE_ENTRY_BYTES = 4 * 1024 * 1024
+const MAX_TRANSCODED_IMAGE_CACHE_BYTES = 16 * 1024 * 1024
+const MAX_TRANSCODED_IMAGE_CACHE_ENTRY_BYTES = 4 * 1024 * 1024
+type ImageTranscodeCacheEntry = { readonly url: string; readonly mediaType: 'image/png'; readonly bytes: number } | null
+/** Bounded LRU of validated PNG conversions and deterministic unsupported-image failures by input digest. */
+const imageTranscodes = new Map<string, ImageTranscodeCacheEntry>()
+let imageTranscodesTotalBytes = 0
 
 export type AttachmentImageCompressionMode = 'full' | 'preserve-geometry'
 
@@ -233,9 +239,39 @@ export interface MaterializeNativeFileOptions {
   readonly supportedImageMimeTypes?: ReadonlySet<string>
 }
 
-function canonicalizeImageMime(mediaType: string): string {
+export function canonicalizeImageMime(mediaType: string): string {
   const lower = mediaType.trim().toLowerCase()
   return lower === 'image/jpg' ? 'image/jpeg' : lower
+}
+
+function getCachedTranscodedImage(key: string): ImageTranscodeCacheEntry | undefined {
+  const entry = imageTranscodes.get(key)
+  if (entry === undefined) return undefined
+  imageTranscodes.delete(key)
+  imageTranscodes.set(key, entry)
+  return entry
+}
+
+function setCachedTranscodedImage(key: string, entry: ImageTranscodeCacheEntry): void {
+  const existing = imageTranscodes.get(key)
+  if (existing !== undefined) {
+    if (existing) imageTranscodesTotalBytes -= existing.bytes
+    imageTranscodes.delete(key)
+  }
+  if (entry !== null && entry.bytes > MAX_TRANSCODED_IMAGE_CACHE_ENTRY_BYTES) return
+  const incomingBytes = entry?.bytes ?? 0
+  while (
+    imageTranscodes.size >= MAX_IMAGE_VALIDATIONS ||
+    (incomingBytes > 0 && imageTranscodesTotalBytes + incomingBytes > MAX_TRANSCODED_IMAGE_CACHE_BYTES)
+  ) {
+    const oldestKey = imageTranscodes.keys().next().value
+    if (oldestKey === undefined) break
+    const oldest = imageTranscodes.get(oldestKey)
+    if (oldest) imageTranscodesTotalBytes -= oldest.bytes
+    imageTranscodes.delete(oldestKey)
+  }
+  imageTranscodes.set(key, entry)
+  imageTranscodesTotalBytes += incomingBytes
 }
 
 function decodeBase64DataUrl(url: string): Buffer | null {
@@ -252,7 +288,7 @@ export async function materializeNativeFilePart(
 ): Promise<FileUIPart | null> {
   const materialized = await materializeInner(part)
   if (materialized === null) return null
-  let normalized = sanitizeFilePartMediaType(materialized)
+  const normalized = sanitizeFilePartMediaType(materialized)
   const canonicalMime = canonicalizeImageMime(normalized.mediaType)
 
   if (
@@ -261,27 +297,45 @@ export async function materializeNativeFilePart(
     canonicalMime !== 'image/*' &&
     !options.supportedImageMimeTypes.has(canonicalMime)
   ) {
-    const bytes = normalized.url.startsWith('data:') ? decodeBase64DataUrl(normalized.url) : null
-    if (!bytes || !options.supportedImageMimeTypes.has('image/png')) {
+    if (!normalized.url.startsWith('data:') || !options.supportedImageMimeTypes.has('image/png')) {
       logger.warn('Rejected unsupported native image format', {
         mediaType: normalized.mediaType,
         filename: normalized.filename
       })
       return null
     }
+    const transcodeKey = `${canonicalMime}\0${hash('sha256', normalized.url)}`
+    const cachedTranscode = getCachedTranscodedImage(transcodeKey)
+    if (cachedTranscode !== undefined) {
+      return cachedTranscode && { ...normalized, mediaType: cachedTranscode.mediaType, url: cachedTranscode.url }
+    }
+    const bytes = decodeBase64DataUrl(normalized.url)
+    if (!bytes) {
+      setCachedTranscodedImage(transcodeKey, null)
+      return null
+    }
     try {
       const pngBytes = await transcodeToPng(bytes)
-      normalized = {
+      const transcodedPart: FileUIPart = {
         ...normalized,
         mediaType: 'image/png',
         url: `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`
       }
+      const validated = await validateImage(transcodedPart)
+      setCachedTranscodedImage(
+        transcodeKey,
+        validated
+          ? { url: validated.url, mediaType: 'image/png', bytes: Buffer.byteLength(validated.url, 'utf8') }
+          : null
+      )
+      return validated
     } catch (error) {
       logger.warn('Failed to transcode unsupported native image to PNG', {
         mediaType: normalized.mediaType,
         filename: normalized.filename,
         error
       })
+      setCachedTranscodedImage(transcodeKey, null)
       return null
     }
   }

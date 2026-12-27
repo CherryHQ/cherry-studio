@@ -1356,6 +1356,19 @@ describe('AiService', () => {
     })
   })
 
+  it('tracks preserved image MIME types for cross-model fallback gating', () => {
+    const messages = [{ parts: [{ type: 'file', mediaType: 'image/heic' }] }]
+    const required = resolveRequiredNativeFileSupport(messages, {
+      image: true,
+      imageMimeTypes: new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic', 'image/heif']),
+      pdf: true,
+      audio: true,
+      video: true
+    })
+    expect(required.image).toBe(true)
+    expect([...(required.imageMimeTypes ?? [])]).toEqual(['image/heic'])
+  })
+
   it('flushes accumulated token analytics once when an agent run errors', async () => {
     const service = createService()
     const trackTokenUsage = vi.fn()
