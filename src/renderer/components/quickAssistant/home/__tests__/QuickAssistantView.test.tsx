@@ -504,6 +504,43 @@ describe('QuickAssistantView', () => {
     expect(state.translate).toHaveBeenLastCalledWith('second copy', 'en')
   })
 
+  it('keeps the refreshed preview after leaving Translate and submitting during the read', async () => {
+    state.readClipboard = true
+    const refresh = Promise.withResolvers<string>()
+    const readText = vi.fn().mockResolvedValueOnce('first copy').mockReturnValueOnce(refresh.promise)
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+
+    const subscribeShown = vi.fn((_onShown: () => void) => () => {})
+    const controls = { subscribeShown, hide: vi.fn(), setPinned: vi.fn() }
+    render(<QuickAssistantView windowControls={controls} />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent('first copy')
+    fireEvent.click(screen.getByRole('button', { name: 'Translate route' }))
+    await waitFor(() => expect(state.translate).toHaveBeenCalledWith('first copy', 'en'))
+
+    act(() => {
+      subscribeShown.mock.calls[0][0]()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Escape' }))
+    expect(screen.queryByTestId('clipboard-preview')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Translate route' }))
+    await waitFor(() => expect(state.translate).toHaveBeenLastCalledWith('draft', 'en'))
+
+    await act(async () => {
+      refresh.resolve('second copy')
+      await refresh.promise
+    })
+    expect(state.translate).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Escape' }))
+    expect(screen.getByTestId('clipboard-preview')).toHaveTextContent('second copy')
+  })
+
   it.each(['empty', 'denied', 'disabled'])('drops previous clipboard text when the clipboard is %s', async (reason) => {
     state.readClipboard = true
     const readText = vi.fn().mockResolvedValueOnce('old notes').mockResolvedValue('')

@@ -94,7 +94,9 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const [route, setRoute] = useState<MiniRoute>('home')
   const [isFirstMessage, setIsFirstMessage] = useState(true)
   const [userInputText, setUserInputText] = useState('')
-  const [clipboardText, setClipboardText] = useState('')
+  const [previewText, setPreviewText] = useState('')
+  const [translationClipboard, setTranslationClipboard] = useState('')
+  const clipboardText = route === 'translate' ? translationClipboard : previewText
   const [isPinned, setIsPinnedState] = useState(false)
 
   const setIsPinned = useCallback(
@@ -107,6 +109,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   const viewRef = useRef<HTMLDivElement>(null)
   const clipboardReadId = useRef(0)
+  const submittedReadId = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const featureMenusRef = useRef<FeatureMenusRef>(null)
 
@@ -367,18 +370,22 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         logger.warn('Failed to read clipboard:', clipboardError as Error)
       }
     }
-    if (readId === clipboardReadId.current) setClipboardText(text.trim())
+    if (readId !== clipboardReadId.current) return
+    const freshText = text.trim()
+    setPreviewText(freshText)
+    // A submission owns its translation, while Home still needs the completed preview.
+    if (readId !== submittedReadId.current) setTranslationClipboard(freshText)
   }, [readClipboardAtStartup])
 
   const clearClipboard = useCallback(async () => {
     clipboardReadId.current++
-    setClipboardText('')
+    setPreviewText('')
     focusInput()
   }, [focusInput])
 
   const onWindowShow = useEffectEvent(async () => {
     // Home actions can submit before the new clipboard read settles.
-    if (route === 'home') setClipboardText('')
+    setPreviewText('')
     await readClipboard()
     focusInput()
   })
@@ -645,8 +652,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           <main className="-m-[3px] flex flex-1 flex-col overflow-hidden p-[3px]">
             <FeatureMenus
               setRoute={(nextRoute) => {
-                // Ignore reads started before submission, but allow a later window show to refresh Translate.
-                if (nextRoute === 'translate') clipboardReadId.current++
+                if (nextRoute === 'translate') {
+                  submittedReadId.current = clipboardReadId.current
+                  setTranslationClipboard(clipboardText)
+                }
                 setRoute(nextRoute)
               }}
               onSendMessage={handleSendMessage}
