@@ -287,6 +287,7 @@ vi.mock('@renderer/components/RichEditor/useRichTextEditorKernel', () => ({
             return mocks.docTextContent
           },
           descendants: mocks.docDescendants,
+          resolve: () => ({ nodeBefore: null, nodeAfter: null }),
           textBetween: mocks.docTextBetween
         }
       }
@@ -557,7 +558,7 @@ describe('ComposerSurface', () => {
       getMeta: () => undefined,
       mapping: new Mapping(),
       steps: [],
-      doc: {},
+      doc: { resolve: () => ({ nodeBefore: null, nodeAfter: null }) },
       docChanged: false,
       delete: vi.fn(() => mocks.transaction),
       setNodeMarkup: vi.fn(() => mocks.transaction),

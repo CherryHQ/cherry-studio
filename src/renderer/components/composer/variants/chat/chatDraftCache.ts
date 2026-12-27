@@ -24,11 +24,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+export function normalizeChatDraftCache(draft: ChatComposerDraftCache): ChatComposerDraftCache {
+  if (
+    draft.text.length > 0 &&
+    draft.tokens.length === 0 &&
+    draft.files.length === 0 &&
+    draft.text.trim().length === 0
+  ) {
+    return { ...draft, text: '' }
+  }
+  return draft
+}
+
 export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
   const cached = cacheService.get(getChatDraftCacheKey(topicId))
   if (!isRecord(cached)) return EMPTY_DRAFT_CACHE
 
-  return {
+  return normalizeChatDraftCache({
     text: typeof cached.text === 'string' ? cached.text : '',
     tokens: Array.isArray(cached.tokens) ? cached.tokens : [],
     files: Array.isArray(cached.files) ? cached.files : [],
@@ -37,12 +49,12 @@ export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
       : [],
     mentionedModelIds: Array.isArray(cached.mentionedModelIds) ? cached.mentionedModelIds.filter(isUniqueModelId) : [],
     modelMultiSelectMode: cached.modelMultiSelectMode === true
-  }
+  })
 }
 
 export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
   return (
-    draft.text.length > 0 ||
+    draft.text.trim().length > 0 ||
     draft.tokens.length > 0 ||
     draft.files.length > 0 ||
     draft.knowledgeBaseIds.length > 0 ||
@@ -86,15 +98,16 @@ export function isSameChatDraftCache(left: ChatComposerDraftCache, right: ChatCo
 }
 
 export function writeChatDraftCache(topicId: string, draft: ChatComposerDraftCache) {
+  const normalized = normalizeChatDraftCache(draft)
   cacheService.set(
     getChatDraftCacheKey(topicId),
     {
-      text: draft.text,
-      tokens: [...draft.tokens],
-      files: [...draft.files],
-      knowledgeBaseIds: [...draft.knowledgeBaseIds],
-      mentionedModelIds: [...draft.mentionedModelIds],
-      modelMultiSelectMode: draft.modelMultiSelectMode
+      text: normalized.text,
+      tokens: [...normalized.tokens],
+      files: [...normalized.files],
+      knowledgeBaseIds: [...normalized.knowledgeBaseIds],
+      mentionedModelIds: [...normalized.mentionedModelIds],
+      modelMultiSelectMode: normalized.modelMultiSelectMode
     },
     DRAFT_CACHE_TTL
   )

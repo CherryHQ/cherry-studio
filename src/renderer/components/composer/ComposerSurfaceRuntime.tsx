@@ -92,7 +92,11 @@ import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
-import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
+import {
+  COMPOSER_TOKEN_NODE_NAME,
+  type ComposerTokenRenderer,
+  resolveComposerTokenDeletionEnd
+} from './ComposerTokenNode'
 import {
   ComposerToolFooterActionsSync,
   ComposerToolMenu,
@@ -476,7 +480,10 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
     })
     const token = draft.tokens[0]
     if (token && shouldRemove(token)) {
-      ranges.push({ from: position, to: position + node.nodeSize })
+      ranges.push({
+        from: position,
+        to: position + node.nodeSize
+      })
     }
   })
 
@@ -484,7 +491,7 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
 
   const transaction = editor.state.tr
   for (const range of ranges.reverse()) {
-    transaction.delete(range.from, range.to)
+    transaction.delete(range.from, resolveComposerTokenDeletionEnd(transaction.doc, range.from, range.to))
   }
   editor.view.dispatch(transaction)
 }
