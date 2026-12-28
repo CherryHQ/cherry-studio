@@ -5,6 +5,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { mermaidRenderService } from '@renderer/services/MermaidRenderService'
 import { cn } from '@renderer/utils/style'
 
+import { mermaidRenderFault } from './diagramRenderFault'
 import { useDebouncedRender } from './hooks/useDebouncedRender'
 import ImagePreviewLayout from './ImagePreviewLayout'
 import { ShadowTransparentContainer } from './styles'
@@ -35,7 +36,11 @@ const MermaidPreview = ({
   const renderMermaid = useCallback(
     async (content: string, container: HTMLDivElement) => {
       const generation = renderGeneration.current
-      const svg = await mermaidRenderService.render(content, { theme: resolveMermaidTheme(container), diagramId })
+      const svg = await mermaidRenderService
+        .render(content, { theme: resolveMermaidTheme(container), diagramId })
+        .catch((error: unknown) => {
+          throw mermaidRenderFault(error)
+        })
       if (generation !== renderGeneration.current) return
       renderSvgInShadowHost(svg, container, { fit })
     },
