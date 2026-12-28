@@ -10,6 +10,7 @@ export type AntigravityTranscriptWatcher = (
 export interface AntigravitySwarmMemberSnapshot {
   readonly name: string
   readonly conversationId: string
+  readonly parentConversationId?: string
   readonly role?: string
   readonly phase?: string
   readonly desiredState?: string
@@ -18,6 +19,22 @@ export interface AntigravitySwarmMemberSnapshot {
   readonly model?: string
   readonly workspaceMode?: string
   readonly workspace?: string
+}
+
+export interface AntigravitySwarmPlanThread {
+  readonly id: string
+  readonly title: string
+  readonly goal?: string
+  readonly tasks: readonly string[]
+}
+
+export interface AntigravitySwarmPlanSnapshot {
+  readonly goal?: {
+    readonly title?: string
+    readonly line?: string
+  }
+  readonly tasks?: Readonly<Record<string, string>>
+  readonly threads?: readonly AntigravitySwarmPlanThread[]
 }
 
 export interface AntigravitySwarmBoardMessage {
@@ -38,6 +55,10 @@ export type AntigravitySwarmEvent =
   | {
       readonly kind: 'board'
       readonly messages: readonly AntigravitySwarmBoardMessage[]
+    }
+  | {
+      readonly kind: 'plan'
+      readonly plan: AntigravitySwarmPlanSnapshot
     }
 
 export type AntigravitySwarmWatcher = (sessionId: string, onEvent: (event: AntigravitySwarmEvent) => void) => () => void
@@ -77,11 +98,19 @@ interface ParsedSwarmAddedWorker {
   workspace?: string
 }
 
-type PendingChildTool = { kind: 'tool'; toolCallId: string; isSwarmWait?: boolean } | { kind: 'session-message' }
+type PendingChildTool =
+  | {
+      kind: 'tool'
+      toolCallId: string
+      isSwarmWait?: boolean
+      swarmAdd?: { name?: string; brief?: string; model?: string; workspace?: string }
+    }
+  | { kind: 'session-message' }
 
 interface ChildSubagentState {
   kind: 'subagent' | 'swarm'
   sessionId: string
+  parentSessionId: string
   memberName?: string
   parentToolCallId?: string
   title?: string
@@ -89,6 +118,8 @@ interface ChildSubagentState {
   prompt?: string
   model?: string
   workspace?: string
+  groupId?: string
+  groupTitle?: string
   toolSeq: number
   msgSeq: number
   thoughtSeq: number
@@ -482,6 +513,7 @@ export class AntigravitySubagentBridge {
   private readonly parentSwarmAddQueue: string[] = []
   private readonly transcriptSwarmAddMeta = new Map<string, { brief?: string; model?: string; workspace?: string }>()
   private readonly memberIdsByName = new Map<string, string>()
+  private readonly planGroupsByMember = new Map<string, { groupId: string; groupTitle: string; taskSummary?: string }>()
   private readonly seenBoardSeqs = new Set<number>()
   private readonly pendingBoardMessages: AntigravitySwarmBoardMessage[] = []
   private readonly emittedSwarmMessages = new Set<string>()
@@ -628,6 +660,7 @@ export class AntigravitySubagentBridge {
     this.parentSwarmAddQueue.length = 0
     this.transcriptSwarmAddMeta.clear()
     this.memberIdsByName.clear()
+    this.planGroupsByMember.clear()
     this.seenBoardSeqs.clear()
     this.pendingBoardMessages.length = 0
     this.emittedSwarmMessages.clear()
@@ -808,10 +841,17 @@ export class AntigravitySubagentBridge {
 
         this.memberIdsByName.set(member.name, member.conversationId)
         const existing = this.children.get(member.conversationId)
+        const parentSessionId =
+          member.parentConversationId &&
+          member.parentConversationId !== member.conversationId &&
+          ANTIGRAVITY_UUID_PATTERN.test(member.parentConversationId)
+            ? member.parentConversationId
+            : this.rootSessionId
         if (!existing) {
           const transcriptMeta = this.transcriptSwarmAddMeta.get(member.name)
           this.registerSwarmWorker({
             conversationId: member.conversationId,
+            parentSessionId,
             memberName: member.name,
             model: member.model ?? transcriptMeta?.model,
             workspace: member.workspace ?? transcriptMeta?.workspace,
@@ -825,17 +865,25 @@ export class AntigravitySubagentBridge {
         }
 
         if (existing.kind !== 'swarm') continue
+        if (parentSessionId !== this.rootSessionId && existing.parentSessionId === this.rootSessionId) {
+          existing.parentSessionId = parentSessionId
+        }
         const parentEntry = existing.parentToolCallId
           ? this.parentSwarmAdds.get(existing.parentToolCallId)
-          : this.findMatchingParentSwarmAdd(member.name)
+          : existing.parentSessionId === this.rootSessionId
+            ? this.findMatchingParentSwarmAdd(member.name)
+            : undefined
         if (parentEntry && !existing.parentToolCallId) {
           this.linkSwarmWorkerToParent(existing, parentEntry)
         }
+        const planGroup = this.planGroupsByMember.get(member.name)
         this.updateSwarmWorkerMetadata(existing, {
           title: member.name,
           model: existing.model ?? member.model ?? parentEntry?.model,
-          prompt: existing.prompt ?? parentEntry?.brief,
-          workspace: member.workspace ?? existing.workspace ?? parentEntry?.workspace
+          prompt: existing.prompt ?? parentEntry?.brief ?? planGroup?.taskSummary,
+          workspace: member.workspace ?? existing.workspace ?? parentEntry?.workspace,
+          groupId: planGroup?.groupId,
+          groupTitle: planGroup?.groupTitle
         })
 
         if (isKilled) {
@@ -850,6 +898,36 @@ export class AntigravitySubagentBridge {
         }
       }
       this.flushPendingBoardMessages()
+      return
+    }
+
+    if (event.kind === 'plan') {
+      this.planGroupsByMember.clear()
+      const tasks = event.plan.tasks ?? {}
+      for (const thread of event.plan.threads ?? []) {
+        for (const memberName of thread.tasks) {
+          this.planGroupsByMember.set(memberName, {
+            groupId: thread.id,
+            groupTitle: thread.title,
+            ...(tasks[memberName] && { taskSummary: tasks[memberName] })
+          })
+        }
+      }
+      for (const [memberName, taskSummary] of Object.entries(tasks)) {
+        if (!this.planGroupsByMember.has(memberName)) {
+          this.planGroupsByMember.set(memberName, { groupId: '', groupTitle: '', taskSummary })
+        }
+      }
+      for (const child of this.children.values()) {
+        if (child.kind !== 'swarm' || !child.memberName) continue
+        const planGroup = this.planGroupsByMember.get(child.memberName)
+        if (!planGroup) continue
+        this.updateSwarmWorkerMetadata(child, {
+          ...(planGroup.groupId && { groupId: planGroup.groupId }),
+          ...(planGroup.groupTitle && { groupTitle: planGroup.groupTitle }),
+          ...(!child.prompt && planGroup.taskSummary && { prompt: planGroup.taskSummary })
+        })
+      }
       return
     }
 
@@ -984,6 +1062,7 @@ export class AntigravitySubagentBridge {
     const child: ChildSubagentState = {
       kind: 'subagent',
       sessionId: childId,
+      parentSessionId: this.rootSessionId,
       parentToolCallId: parentEntry?.toolCallId,
       title,
       description,
@@ -1023,8 +1102,19 @@ export class AntigravitySubagentBridge {
     child.stopWatching = this.watchTranscript(childId, (lines) => this.handleChildLines(child, lines))
   }
 
+  private buildSwarmMeta(
+    child: Pick<ChildSubagentState, 'model' | 'groupId' | 'groupTitle'>
+  ): Record<string, unknown> | undefined {
+    const meta: Record<string, unknown> = {}
+    if (child.model) meta.model = child.model
+    if (child.groupId) meta.groupId = child.groupId
+    if (child.groupTitle) meta.groupTitle = child.groupTitle
+    return Object.keys(meta).length > 0 ? { 'cherry.swarm': meta } : undefined
+  }
+
   private registerSwarmWorker(input: {
     conversationId: string
+    parentSessionId?: string
     memberName?: string
     model?: string
     workspace?: string
@@ -1036,19 +1126,33 @@ export class AntigravitySubagentBridge {
     watchTranscript: boolean
   }): void {
     const existing = this.children.get(input.conversationId)
-    const parentEntry = input.parentEntry ?? this.findMatchingParentSwarmAdd(input.memberName)
+    const parentSessionId =
+      input.parentSessionId &&
+      input.parentSessionId !== input.conversationId &&
+      ANTIGRAVITY_UUID_PATTERN.test(input.parentSessionId)
+        ? input.parentSessionId
+        : this.rootSessionId
+    const parentEntry =
+      input.parentEntry ??
+      (parentSessionId === this.rootSessionId ? this.findMatchingParentSwarmAdd(input.memberName) : undefined)
     if (input.memberName) this.memberIdsByName.set(input.memberName, input.conversationId)
+    const planGroup = input.memberName ? this.planGroupsByMember.get(input.memberName) : undefined
 
     if (existing) {
       if (existing.kind !== 'swarm') return
+      if (parentSessionId !== this.rootSessionId && existing.parentSessionId === this.rootSessionId) {
+        existing.parentSessionId = parentSessionId
+      }
       if (parentEntry && !existing.parentToolCallId) {
         this.linkSwarmWorkerToParent(existing, parentEntry)
       }
       this.updateSwarmWorkerMetadata(existing, {
         title: input.memberName ?? existing.memberName,
         model: input.model ?? parentEntry?.model,
-        prompt: input.prompt ?? parentEntry?.brief,
-        workspace: input.workspace ?? parentEntry?.workspace
+        prompt: input.prompt ?? parentEntry?.brief ?? planGroup?.taskSummary,
+        workspace: input.workspace ?? parentEntry?.workspace,
+        ...(planGroup?.groupId && { groupId: planGroup.groupId }),
+        ...(planGroup?.groupTitle && { groupTitle: planGroup.groupTitle })
       })
       if (input.killed) {
         this.killSwarmWorker(existing)
@@ -1059,9 +1163,11 @@ export class AntigravitySubagentBridge {
     }
 
     const memberName = input.memberName
-    const prompt = input.prompt ?? parentEntry?.brief
+    const prompt = input.prompt ?? parentEntry?.brief ?? planGroup?.taskSummary
     const model = input.model ?? parentEntry?.model
     const workspace = input.workspace ?? parentEntry?.workspace
+    const groupId = planGroup?.groupId || undefined
+    const groupTitle = planGroup?.groupTitle || undefined
     const title = memberName || input.conversationId
     const description = formatSwarmDescription(model, prompt)
     const state = input.killed ? 'idle' : input.initialState
@@ -1071,6 +1177,7 @@ export class AntigravitySubagentBridge {
     const child: ChildSubagentState = {
       kind: 'swarm',
       sessionId: input.conversationId,
+      parentSessionId,
       memberName,
       parentToolCallId: parentEntry?.toolCallId,
       title,
@@ -1078,6 +1185,8 @@ export class AntigravitySubagentBridge {
       prompt,
       model,
       workspace,
+      groupId,
+      groupTitle,
       toolSeq: 0,
       msgSeq: 0,
       thoughtSeq: 0,
@@ -1090,12 +1199,14 @@ export class AntigravitySubagentBridge {
     }
     this.children.set(input.conversationId, child)
 
-    this.emit(this.rootSessionId, {
+    const _meta = this.buildSwarmMeta(child)
+    this.emit(child.parentSessionId, {
       sessionUpdate: 'subagent_update',
       sessionId: input.conversationId,
       title,
       ...(description && { description }),
       ...(workspace && { cwd: workspace }),
+      ...(_meta && { _meta }),
       state: state === 'running' ? { state: 'running' } : { state: 'idle', ...(stopReason && { stopReason }) }
     })
 
@@ -1105,7 +1216,7 @@ export class AntigravitySubagentBridge {
 
     if (prompt) {
       child.handoffSent = true
-      this.emitDeduplicatedSwarmMessage(this.rootSessionId, input.conversationId, prompt)
+      this.emitDeduplicatedSwarmMessage(child.parentSessionId, input.conversationId, prompt)
     }
 
     if (input.watchTranscript && !child.killed) {
@@ -1137,33 +1248,50 @@ export class AntigravitySubagentBridge {
 
   private updateSwarmWorkerMetadata(
     child: ChildSubagentState,
-    patch: { title?: string; model?: string; prompt?: string; workspace?: string }
+    patch: {
+      title?: string
+      model?: string
+      prompt?: string
+      workspace?: string
+      groupId?: string
+      groupTitle?: string
+    }
   ): void {
     const nextTitle = patch.title || child.title
     const nextModel = patch.model || child.model
     const nextPrompt = patch.prompt || child.prompt
     const nextWorkspace = patch.workspace || child.workspace
+    const nextGroupId = patch.groupId || child.groupId
+    const nextGroupTitle = patch.groupTitle || child.groupTitle
     const nextDescription = formatSwarmDescription(nextModel, nextPrompt)
-    if (nextTitle !== child.title || nextDescription !== child.description || nextWorkspace !== child.workspace) {
+    const changed =
+      nextTitle !== child.title ||
+      nextDescription !== child.description ||
+      nextWorkspace !== child.workspace ||
+      nextModel !== child.model ||
+      nextGroupId !== child.groupId ||
+      nextGroupTitle !== child.groupTitle
+    child.model = nextModel
+    child.prompt = nextPrompt
+    child.groupId = nextGroupId
+    child.groupTitle = nextGroupTitle
+    if (changed) {
       child.title = nextTitle
-      child.model = nextModel
-      child.prompt = nextPrompt
       child.workspace = nextWorkspace
       child.description = nextDescription
-      this.emit(this.rootSessionId, {
+      const _meta = this.buildSwarmMeta(child)
+      this.emit(child.parentSessionId, {
         sessionUpdate: 'subagent_update',
         sessionId: child.sessionId,
         ...(nextTitle && { title: nextTitle }),
         ...(nextDescription && { description: nextDescription }),
-        ...(nextWorkspace && { cwd: nextWorkspace })
+        ...(nextWorkspace && { cwd: nextWorkspace }),
+        ...(_meta && { _meta })
       })
-    } else {
-      child.model = nextModel
-      child.prompt = nextPrompt
     }
     if (nextPrompt && !child.handoffSent) {
       child.handoffSent = true
-      this.emitDeduplicatedSwarmMessage(this.rootSessionId, child.sessionId, nextPrompt)
+      this.emitDeduplicatedSwarmMessage(child.parentSessionId, child.sessionId, nextPrompt)
     }
   }
 
@@ -1188,7 +1316,7 @@ export class AntigravitySubagentBridge {
         }
       }
     }
-    this.emit(this.rootSessionId, {
+    this.emit(child.parentSessionId, {
       sessionUpdate: 'subagent_update',
       sessionId: child.sessionId,
       state:
@@ -1256,12 +1384,28 @@ export class AntigravitySubagentBridge {
       if (parsed.type === 'GENERIC') {
         const pending = child.pendingTools.shift()
         if (pending?.kind === 'tool') {
+          const addedHelpers = pending.swarmAdd ? extractSwarmAddedWorkers(parsed.content) : []
           this.emit(child.sessionId, {
             sessionUpdate: 'tool_call_update',
             toolCallId: pending.toolCallId,
             status: 'completed',
-            rawOutput: parsed.content
+            rawOutput: parsed.content,
+            ...(addedHelpers.length > 0 && {
+              content: addedHelpers.map((helper) => ({ type: 'session' as const, sessionId: helper.conversationId }))
+            })
           })
+          for (const helper of addedHelpers) {
+            this.registerSwarmWorker({
+              conversationId: helper.conversationId,
+              parentSessionId: child.sessionId,
+              memberName: helper.name ?? pending.swarmAdd?.name,
+              model: helper.modelDisplayName ?? helper.model ?? pending.swarmAdd?.model,
+              workspace: helper.workspace ?? pending.swarmAdd?.workspace,
+              prompt: pending.swarmAdd?.brief,
+              initialState: 'running',
+              watchTranscript: true
+            })
+          }
           if (child.kind === 'swarm' && (pending.isSwarmWait || isSwarmWaitOutput(parsed.content))) {
             this.setSwarmWorkerState(child, 'idle', 'end_turn')
           }
@@ -1309,7 +1453,21 @@ export class AntigravitySubagentBridge {
           continue
         }
         const toolCallId = `${child.sessionId}:tc:${++child.toolSeq}`
-        child.pendingTools.push({ kind: 'tool', toolCallId, ...(call.name === 'swarm_wait' && { isSwarmWait: true }) })
+        const swarmAdd =
+          call.name === 'swarm' && readStringArg(call.args, 'action') === 'add'
+            ? {
+                name: readStringArg(call.args, 'name'),
+                brief: readStringArg(call.args, 'brief'),
+                model: readStringArg(call.args, 'model'),
+                workspace: readStringArg(call.args, 'workspace')
+              }
+            : undefined
+        child.pendingTools.push({
+          kind: 'tool',
+          toolCallId,
+          ...(call.name === 'swarm_wait' && { isSwarmWait: true }),
+          ...(swarmAdd && { swarmAdd })
+        })
         const locations = extractAntigravityToolLocations(call.args)
         this.emit(child.sessionId, {
           sessionUpdate: 'tool_call',

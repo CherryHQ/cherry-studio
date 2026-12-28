@@ -138,6 +138,7 @@ export interface AgentStatusTask {
  */
 export interface AgentRunTask {
   id: string
+  parentTaskId?: string
   toolUseId?: string
   title: string
   status: 'pending' | 'in_progress' | 'completed' | 'stopped' | 'error'
@@ -146,6 +147,10 @@ export interface AgentRunTask {
   taskType?: string
   subagentType?: string
   workflowName?: string
+  model?: string
+  cwd?: string
+  groupId?: string
+  groupTitle?: string
   summary?: string
   lastToolName?: string
   outputFile?: string
@@ -1231,6 +1236,7 @@ function applyAgentTaskEvent(
 
   runTaskMap.set(data.taskId, {
     id: data.taskId,
+    parentTaskId: data.parentTaskId ?? existing?.parentTaskId,
     toolUseId: data.toolUseId ?? existing?.toolUseId,
     title,
     activeText,
@@ -1238,6 +1244,10 @@ function applyAgentTaskEvent(
     taskType: data.taskType ?? existing?.taskType,
     subagentType: data.subagentType ?? existing?.subagentType,
     workflowName: data.workflowName ?? existing?.workflowName,
+    model: data.model ?? existing?.model,
+    cwd: data.cwd ?? existing?.cwd,
+    groupId: data.groupId ?? existing?.groupId,
+    groupTitle: data.groupTitle ?? existing?.groupTitle,
     summary: data.summary ?? existing?.summary,
     lastToolName: data.lastToolName ?? existing?.lastToolName,
     outputFile: data.outputFile ?? existing?.outputFile,

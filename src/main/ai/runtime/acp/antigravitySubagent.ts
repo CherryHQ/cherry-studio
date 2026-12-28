@@ -6,6 +6,8 @@ import {
   ANTIGRAVITY_UUID_PATTERN,
   type AntigravitySwarmBoardMessage,
   type AntigravitySwarmMemberSnapshot,
+  type AntigravitySwarmPlanSnapshot,
+  type AntigravitySwarmPlanThread,
   type AntigravitySwarmWatcher,
   type AntigravityTranscriptWatcher
 } from '@cherrystudio/agent-runtime-antigravity-acp'
@@ -43,6 +45,13 @@ function parseMembersSnapshot(raw: string): { title?: string; members: Antigravi
     if (!name.trim() || !isPlainRecord(value)) continue
     const conversationId = readOptionalString(value, 'conversation_id', 'conversationId')
     if (!conversationId || !ANTIGRAVITY_UUID_PATTERN.test(conversationId)) continue
+    const rawParentId = readOptionalString(
+      value,
+      'spawner_conversation_id',
+      'parent_conversation_id',
+      'parentConversationId'
+    )
+    const parentConversationId = rawParentId && ANTIGRAVITY_UUID_PATTERN.test(rawParentId) ? rawParentId : undefined
     const role = readOptionalString(value, 'role')
     const phase = readOptionalString(value, 'phase')
     const desiredState = readOptionalString(value, 'desired_state', 'desiredState')
@@ -53,6 +62,7 @@ function parseMembersSnapshot(raw: string): { title?: string; members: Antigravi
     members.push({
       name: name.trim(),
       conversationId,
+      ...(parentConversationId && { parentConversationId }),
       ...(role && { role }),
       ...(phase && { phase }),
       ...(desiredState && { desiredState }),
@@ -64,6 +74,51 @@ function parseMembersSnapshot(raw: string): { title?: string; members: Antigravi
     })
   }
   return { ...(title && { title }), members }
+}
+
+function parsePlanSnapshot(raw: string): AntigravitySwarmPlanSnapshot | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!isPlainRecord(parsed)) return undefined
+  const goalRecord = isPlainRecord(parsed.goal) ? parsed.goal : undefined
+  const goalTitle = goalRecord ? readOptionalString(goalRecord, 'title') : undefined
+  const goalLine = goalRecord ? readOptionalString(goalRecord, 'line') : undefined
+  const tasks: Record<string, string> = {}
+  if (isPlainRecord(parsed.tasks)) {
+    for (const [key, value] of Object.entries(parsed.tasks)) {
+      if (key.trim() && typeof value === 'string' && value.trim()) {
+        tasks[key.trim()] = value.trim()
+      }
+    }
+  }
+  const threads: AntigravitySwarmPlanThread[] = []
+  if (Array.isArray(parsed.threads)) {
+    for (const item of parsed.threads) {
+      if (!isPlainRecord(item)) continue
+      const id = readOptionalString(item, 'id')
+      const title = readOptionalString(item, 'title')
+      const goal = readOptionalString(item, 'goal')
+      const taskNames = Array.isArray(item.tasks)
+        ? item.tasks
+            .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+            .map((entry) => entry.trim())
+        : []
+      if (!id || !title || taskNames.length === 0) continue
+      threads.push({ id, title, ...(goal && { goal }), tasks: taskNames })
+    }
+  }
+  if (!goalTitle && !goalLine && Object.keys(tasks).length === 0 && threads.length === 0) return undefined
+  return {
+    ...((goalTitle || goalLine) && {
+      goal: { ...(goalTitle && { title: goalTitle }), ...(goalLine && { line: goalLine }) }
+    }),
+    ...(Object.keys(tasks).length > 0 && { tasks }),
+    ...(threads.length > 0 && { threads })
+  }
 }
 
 function parseBoardLine(line: string): AntigravitySwarmBoardMessage | undefined {
@@ -168,11 +223,15 @@ export function createAntigravitySwarmWatcher(
     const resolvedDir = typeof brainDir === 'function' ? brainDir() : brainDir
     const swarmDir = path.join(resolvedDir, sessionId, '.system_generated', 'swarm')
     const membersPath = path.join(swarmDir, 'members.json')
+    const planPath = path.join(swarmDir, 'plan.json')
     const boardPath = path.join(swarmDir, 'board.jsonl')
     const decoder = new StringDecoder('utf8')
     let lastMembersMtimeMs = -1
     let lastMembersSize = -1
     let lastMembersRaw = ''
+    let lastPlanMtimeMs = -1
+    let lastPlanSize = -1
+    let lastPlanRaw = ''
     let boardOffset = 0
     let boardRemainder = ''
     let reading = false
@@ -195,6 +254,25 @@ export function createAntigravitySwarmWatcher(
         onEvent({ kind: 'members', ...(snapshot.title && { title: snapshot.title }), members: snapshot.members })
       } catch {
         // Swarm roster files appear lazily once a session initializes a swarm.
+      }
+    }
+
+    const pollPlan = async (): Promise<void> => {
+      try {
+        const stat = await fs.stat(planPath)
+        if (stat.size <= 0 || stat.size > MAX_MEMBERS_BYTES) return
+        if (stat.mtimeMs === lastPlanMtimeMs && stat.size === lastPlanSize) return
+        const raw = await fs.readFile(planPath, 'utf8')
+        if (disposed) return
+        lastPlanMtimeMs = stat.mtimeMs
+        lastPlanSize = stat.size
+        if (raw === lastPlanRaw) return
+        const plan = parsePlanSnapshot(raw)
+        if (!plan) return
+        lastPlanRaw = raw
+        onEvent({ kind: 'plan', plan })
+      } catch {
+        // Swarm plan files are optional and written by the coordinator after adding workers.
       }
     }
 
@@ -238,7 +316,8 @@ export function createAntigravitySwarmWatcher(
       }
       reading = true
       try {
-        await pollMembers()
+        await pollPlan()
+        if (!disposed) await pollMembers()
         if (!disposed) await pollBoard()
       } finally {
         reading = false

@@ -36,7 +36,7 @@ export function getWorkbenchLauncherQuickKey(toolId: string): string | undefined
     : undefined
 }
 
-const WORKBENCH_BUILTIN_TOOL_SET = new Set<string>(WORKBENCH_BUILTIN_TOOL_IDS)
+const WORKBENCH_BUILTIN_TOOL_SET = new Set<string>([...WORKBENCH_BUILTIN_TOOL_IDS, 'subagent-graph'])
 
 export const DEFAULT_AGENT_WORKBENCH_CONFIG: AgentWorkbenchConfig = {
   order: [...WORKBENCH_BUILTIN_TOOL_IDS],

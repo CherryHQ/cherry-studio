@@ -104,6 +104,22 @@ it('shows the project name and worktree environment name on separate rows', () =
   expect(screen.getByText('cherry/worktree-f9a4e4')).toBeVisible()
 })
 
+it('shows the relationship graph button on the subagents section header and invokes onOpenSubagentGraph', () => {
+  const onOpenSubagentGraph = vi.fn()
+  const view = render(
+    <AgentSessionDetailsSections
+      onOpenSubagentGraph={onOpenSubagentGraph}
+      status={status([{ id: 's1', title: 'Worker 1', status: 'in_progress', taskType: 'subagent' }])}
+    />
+  )
+  const graphButton = screen.getByRole('button', { name: 'agent.right_pane.subagent_graph.open_graph' })
+  fireEvent.click(graphButton)
+  expect(onOpenSubagentGraph).toHaveBeenCalledTimes(1)
+
+  view.rerender(<AgentSessionDetailsSections onOpenSubagentGraph={onOpenSubagentGraph} status={status([])} />)
+  expect(screen.queryByRole('button', { name: 'agent.right_pane.subagent_graph.open_graph' })).toBeNull()
+})
+
 it('keeps subagent details off the row and exposes the summary on keyboard focus', async () => {
   render(
     <AgentSessionDetailsSections

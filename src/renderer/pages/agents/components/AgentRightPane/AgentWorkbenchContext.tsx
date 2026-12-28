@@ -1,4 +1,4 @@
-import { FileDiff, FolderOpen, Globe, Puzzle, TerminalSquare, Waypoints } from 'lucide-react'
+import { FileDiff, FolderOpen, Globe, Network, Puzzle, TerminalSquare, Waypoints } from 'lucide-react'
 import {
   type ComponentType,
   createContext,
@@ -183,6 +183,7 @@ export type WorkbenchOpenTab =
       readonly title: string
     }
   | { readonly kind: 'changes'; readonly key: 'changes'; readonly label: string }
+  | { readonly kind: 'subagent-graph'; readonly key: 'subagent-graph'; readonly label: string }
   | { readonly kind: 'trace'; readonly key: 'trace'; readonly label: string }
   | {
       readonly kind: 'flow'
@@ -318,6 +319,7 @@ export function getWorkbenchToolIdForTabKey(tabKey: string | null | undefined): 
   if (tabKey === 'browser' || tabKey.startsWith('browser:')) return 'browser'
   if (tabKey === 'terminal' || tabKey.startsWith('terminal:')) return 'terminal'
   if (tabKey === 'changes') return 'changes'
+  if (tabKey === 'subagent-graph') return 'subagent-graph'
   if (tabKey === 'trace') return 'trace'
   if (tabKey.startsWith('flow:')) return null
   return tabKey
@@ -329,7 +331,8 @@ function getPanelIdForTabKey(tabKey: string | null | undefined, launcherActive: 
   if (tabKey === 'files' || tabKey.startsWith('file:')) return 'files'
   if (tabKey === 'browser' || tabKey.startsWith('browser:')) return 'browser'
   if (tabKey === 'terminal' || tabKey.startsWith('terminal:')) return 'terminal'
-  if (tabKey === 'changes' || tabKey === 'trace' || tabKey.startsWith('flow:')) return tabKey
+  if (tabKey === 'changes' || tabKey === 'subagent-graph' || tabKey === 'trace' || tabKey.startsWith('flow:'))
+    return tabKey
   return tabKey
 }
 
@@ -349,14 +352,20 @@ function extractRestorableToolTabIds(
   saved: PersistedSessionTabGroups | null,
   pluginCapabilities: readonly WorkbenchPluginCapabilityMeta[],
   traceReady: boolean,
-  changesReady = false
+  changesReady = false,
+  subagentGraphReady = false
 ): string[] {
   if (!saved) return []
   const candidates = [...(saved.rightKeys ?? []), ...(saved.bottomKeys ?? [])]
   const pluginIds = new Set(pluginCapabilities.filter((cap) => cap.readiness === 'ready').map((cap) => cap.id))
   const result: string[] = []
   for (const key of candidates) {
-    if ((key === 'changes' && changesReady) || (key === 'trace' && traceReady) || pluginIds.has(key)) {
+    if (
+      (key === 'changes' && changesReady) ||
+      (key === 'subagent-graph' && subagentGraphReady) ||
+      (key === 'trace' && traceReady) ||
+      pluginIds.has(key)
+    ) {
       if (!result.includes(key)) result.push(key)
     }
   }
@@ -541,7 +550,8 @@ export function AgentWorkbenchProvider({
       savedForSession,
       pluginCapabilities,
       panelActions.canOpen('trace'),
-      panelActions.canOpen('changes')
+      panelActions.canOpen('changes'),
+      panelActions.canOpen('subagent-graph')
     )
   )
   const pendingRestorableToolIdsRef = useRef<Set<string> | null>(null)
@@ -594,7 +604,8 @@ export function AgentWorkbenchProvider({
           savedForSession,
           pluginCapabilities,
           panelActions.canOpen('trace'),
-          panelActions.canOpen('changes')
+          panelActions.canOpen('changes'),
+          panelActions.canOpen('subagent-graph')
         )
     setOpenToolTabIds(restoredReady)
     const keptWorkspaceFiles =
@@ -652,7 +663,8 @@ export function AgentWorkbenchProvider({
       savedForSession,
       pluginCapabilities,
       panelActions.canOpen('trace'),
-      panelActions.canOpen('changes')
+      panelActions.canOpen('changes'),
+      panelActions.canOpen('subagent-graph')
     )
     setOpenToolTabIds(restoredReady)
     pendingRestorableToolIdsRef.current = new Set(
@@ -789,6 +801,9 @@ export function AgentWorkbenchProvider({
     }
     if (panelActions.canOpen('terminal')) {
       items.push({ id: 'terminal', kind: 'builtin', defaultOrder: 30, canMaximize: true })
+    }
+    if (panelActions.canOpen('subagent-graph')) {
+      items.push({ id: 'subagent-graph', kind: 'builtin', defaultOrder: 35, canMaximize: true })
     }
     if (panelActions.canOpen('trace')) {
       items.push({ id: 'trace', kind: 'builtin', defaultOrder: 40, canMaximize: false })
@@ -953,6 +968,16 @@ export function AgentWorkbenchProvider({
         }
         continue
       }
+      if (toolId === 'subagent-graph') {
+        if (panelActions.canOpen('subagent-graph')) {
+          result.push({
+            kind: 'subagent-graph',
+            key: 'subagent-graph',
+            label: t('agent.right_pane.tabs.subagent_graph')
+          })
+        }
+        continue
+      }
       if (toolId === 'trace') {
         if (panelActions.canOpen('trace')) {
           result.push({ kind: 'trace', key: 'trace', label: t('trace.label') })
@@ -1061,9 +1086,11 @@ export function AgentWorkbenchProvider({
       const ready =
         id === 'changes'
           ? panelActions.canOpen('changes')
-          : id === 'trace'
-            ? panelActions.canOpen('trace')
-            : pluginCapById.get(id)?.readiness === 'ready'
+          : id === 'subagent-graph'
+            ? panelActions.canOpen('subagent-graph')
+            : id === 'trace'
+              ? panelActions.canOpen('trace')
+              : pluginCapById.get(id)?.readiness === 'ready'
       if (ready) {
         promoted.push(id)
         pending.delete(id)
@@ -1086,15 +1113,21 @@ export function AgentWorkbenchProvider({
     const removed: string[] = []
     const changesIdentity = panelActions.getEntryIdentity?.('changes')
     const changesAlive = changesIdentity ? changesIdentity.readiness !== 'unavailable' : panelActions.canOpen('changes')
+    const subagentGraphIdentity = panelActions.getEntryIdentity?.('subagent-graph')
+    const subagentGraphAlive = subagentGraphIdentity
+      ? subagentGraphIdentity.readiness !== 'unavailable'
+      : panelActions.canOpen('subagent-graph')
     const traceIdentity = panelActions.getEntryIdentity?.('trace')
     const traceAlive = traceIdentity ? traceIdentity.readiness !== 'unavailable' : panelActions.canOpen('trace')
     const filtered = openToolTabIds.filter((id) => {
       const alive =
         id === 'changes'
           ? changesAlive
-          : id === 'trace'
-            ? traceAlive
-            : Boolean(pluginCapById.get(id) && pluginCapById.get(id)?.readiness !== 'unavailable')
+          : id === 'subagent-graph'
+            ? subagentGraphAlive
+            : id === 'trace'
+              ? traceAlive
+              : Boolean(pluginCapById.get(id) && pluginCapById.get(id)?.readiness !== 'unavailable')
       if (!alive) removed.push(id)
       return alive
     })
@@ -1401,11 +1434,17 @@ export function AgentWorkbenchProvider({
         }
       } else if (
         panelId === 'changes' ||
+        panelId === 'subagent-graph' ||
         panelId === 'trace' ||
         panelId.startsWith('flow:') ||
         pluginCapById.has(panelId)
       ) {
-        if (panelId === 'changes' || panelId === 'trace' || pluginCapById.has(panelId)) {
+        if (
+          panelId === 'changes' ||
+          panelId === 'subagent-graph' ||
+          panelId === 'trace' ||
+          pluginCapById.has(panelId)
+        ) {
           setOpenToolTabIds((current) => (current.includes(panelId) ? current : [...current, panelId]))
         }
         targetKey = panelId
@@ -1546,6 +1585,9 @@ export function AgentWorkbenchProvider({
         } else if (entry.id === 'terminal') {
           label = t('terminal.title')
           icon = TerminalSquare
+        } else if (entry.id === 'subagent-graph') {
+          label = t('agent.right_pane.tabs.subagent_graph')
+          icon = Network
         } else {
           label = t('trace.label')
           icon = Waypoints
@@ -1915,7 +1957,12 @@ export function AgentWorkbenchProvider({
         setTerminalPlaceholderActive(false)
       } else if (tab.kind === 'flow') {
         onCloseFlowTab?.(tab.toolCallId)
-      } else if (tab.kind === 'changes' || tab.kind === 'trace' || tab.kind === 'plugin') {
+      } else if (
+        tab.kind === 'changes' ||
+        tab.kind === 'subagent-graph' ||
+        tab.kind === 'trace' ||
+        tab.kind === 'plugin'
+      ) {
         setOpenToolTabIds((current) => current.filter((id) => id !== tabKey))
       }
 

@@ -10,6 +10,7 @@ import {
   ChartPie,
   ListChecks,
   Monitor,
+  Network,
   Package,
   Plug,
   Terminal,
@@ -444,6 +445,7 @@ export function AgentSessionDetailsSections({
   navigation = [],
   subscription,
   onOpenFlow,
+  onOpenSubagentGraph,
   onOpenArtifact,
   contextUsage,
   desktopControls = [],
@@ -489,6 +491,7 @@ export function AgentSessionDetailsSections({
   navigation?: (AgentDetailsSectionConfig & { label: string; icon: ReactNode; content: ReactNode })[]
   subscription?: ReactNode
   onOpenFlow?: (input: AgentToolFlowOpenInput) => void
+  onOpenSubagentGraph?: () => void
   onOpenArtifact?: (path: string) => void
 }) {
   const { t } = useTranslation()
@@ -662,6 +665,21 @@ export function AgentSessionDetailsSections({
         tasks={subagents}
         sessionId={sessionId}
         onOpenFlow={onOpenFlow}
+        action={
+          onOpenSubagentGraph && subagents.length > 0 ? (
+            <Tooltip content={t('agent.right_pane.subagent_graph.open_graph')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label={t('agent.right_pane.subagent_graph.open_graph')}
+                onClick={onOpenSubagentGraph}>
+                <Network className="size-3.5" aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          ) : undefined
+        }
       />
     ),
     workflows: (
@@ -792,7 +810,8 @@ function RunSection({
   tasks,
   sessionId,
   variant = 'default',
-  onOpenFlow
+  onOpenFlow,
+  action
 }: {
   id: string
   icon: ReactNode
@@ -801,6 +820,7 @@ function RunSection({
   sessionId?: string
   variant?: 'default' | 'shell'
   onOpenFlow?: (input: AgentToolFlowOpenInput) => void
+  action?: ReactNode
 }) {
   const { t } = useTranslation()
   const [showFinished, setShowFinished] = useState(false)
@@ -838,6 +858,7 @@ function RunSection({
       warning={current.some((task) => task.status === 'error')}
       icon={icon}
       title={title}
+      action={action}
       badge={
         activeSummary ||
         (finished.every((task) => task.status === 'completed')

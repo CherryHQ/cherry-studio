@@ -83,6 +83,7 @@ export type CompactionAnchorPartData = CompactionAnchorData
 export interface AgentTaskEventPartData {
   event: 'started' | 'progress' | 'updated' | 'notification'
   taskId: string
+  parentTaskId?: string
   toolUseId?: string
   status?: 'pending' | 'in_progress' | 'completed' | 'stopped' | 'error'
   title?: string
@@ -93,6 +94,10 @@ export interface AgentTaskEventPartData {
   taskType?: string
   workflowName?: string
   prompt?: string
+  model?: string
+  cwd?: string
+  groupId?: string
+  groupTitle?: string
   lastToolName?: string
   outputFile?: string
   error?: string

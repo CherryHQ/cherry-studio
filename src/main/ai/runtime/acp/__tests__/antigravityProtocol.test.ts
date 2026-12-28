@@ -1685,4 +1685,170 @@ describe('antigravityProtocol', () => {
       await client.shutdown()
     }
   })
+
+  it('tracks plan.json thread metadata and nested worker->helper swarm spawns', async () => {
+    const brainDir = await mkdtemp(path.join(os.tmpdir(), 'agy-swarm-graph-'))
+    const rootId = '11111111-1111-4111-8111-111111111111'
+    const workerId = '22222222-2222-4222-8222-222222222222'
+    const helperId = '33333333-3333-4333-8333-333333333333'
+    const swarmDir = path.join(brainDir, rootId, '.system_generated', 'swarm')
+    await mkdir(swarmDir, { recursive: true })
+
+    try {
+      const notifications: AcpSessionNotification[] = []
+      const transcriptListeners = new Map<string, (lines: readonly string[]) => void>()
+      const watchTranscriptMock = vi.fn((sessionId: string, onLines: (lines: readonly string[]) => void) => {
+        transcriptListeners.set(sessionId, onLines)
+        return () => {
+          transcriptListeners.delete(sessionId)
+        }
+      })
+      const bridge = new AntigravitySubagentBridge(
+        rootId,
+        (note) => notifications.push(note),
+        watchTranscriptMock,
+        createAntigravitySwarmWatcher(brainDir, 15)
+      )
+
+      try {
+        bridge.observeUpdate({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'tc-worker',
+          title: 'swarm',
+          name: 'swarm',
+          rawInput: { action: 'add', name: 'impl-api', brief: 'Implement API' }
+        })
+
+        await writeFile(
+          path.join(swarmDir, 'plan.json'),
+          JSON.stringify({
+            goal: { title: 'Ship API', line: 'Complete API endpoints' },
+            tasks: { 'impl-api': 'Implement API' },
+            threads: [{ id: 't-api', title: 'API track', tasks: ['impl-api', 'api-helper'] }]
+          })
+        )
+        await writeFile(
+          path.join(swarmDir, 'members.json'),
+          JSON.stringify({
+            title: 'API Swarm',
+            members: {
+              coordinator: {
+                conversation_id: rootId,
+                role: 'coordinator',
+                phase: 'RUNNING',
+                wake_mode: 'mentions',
+                killed: false
+              },
+              'impl-api': {
+                conversation_id: workerId,
+                role: 'worker',
+                model: 'Gemini Neon (High)',
+                phase: 'RUNNING',
+                wake_mode: 'working',
+                killed: false
+              }
+            }
+          })
+        )
+
+        await vi.waitFor(() => {
+          expect(
+            notifications.some(
+              (n) =>
+                n.sessionId === rootId &&
+                n.update.sessionUpdate === 'subagent_update' &&
+                n.update.sessionId === workerId &&
+                (n.update._meta as Record<string, unknown> | undefined)?.['cherry.swarm'] !== undefined
+            )
+          ).toBe(true)
+        })
+
+        const workerMetaUpdate = notifications.find(
+          (n) =>
+            n.sessionId === rootId &&
+            n.update.sessionUpdate === 'subagent_update' &&
+            n.update.sessionId === workerId &&
+            Boolean((n.update._meta as Record<string, Record<string, unknown>> | undefined)?.['cherry.swarm']?.groupId)
+        )
+        expect(workerMetaUpdate?.update._meta).toMatchObject({
+          'cherry.swarm': {
+            model: 'Gemini Neon (High)',
+            groupId: 't-api',
+            groupTitle: 'API track'
+          }
+        })
+
+        // Worker spawns a helper via swarm(action: 'add') in its own transcript.
+        await vi.waitFor(() => expect(transcriptListeners.has(workerId)).toBe(true))
+        transcriptListeners.get(workerId)?.([
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [
+              {
+                name: 'swarm',
+                args: { action: 'add', name: 'api-helper', brief: 'Check edge cases' }
+              }
+            ]
+          }),
+          JSON.stringify({
+            type: 'GENERIC',
+            status: 'DONE',
+            content: JSON.stringify({
+              status: 'added',
+              name: 'api-helper',
+              conversation_id: helperId,
+              model_display_name: 'Gemini Carbon (Medium)'
+            })
+          })
+        ])
+
+        await writeFile(
+          path.join(swarmDir, 'members.json'),
+          JSON.stringify({
+            title: 'API Swarm',
+            members: {
+              coordinator: {
+                conversation_id: rootId,
+                role: 'coordinator',
+                phase: 'RUNNING',
+                wake_mode: 'mentions',
+                killed: false
+              },
+              'impl-api': {
+                conversation_id: workerId,
+                role: 'worker',
+                model: 'Gemini Neon (High)',
+                phase: 'RUNNING',
+                wake_mode: 'working',
+                killed: false
+              },
+              'api-helper': {
+                conversation_id: helperId,
+                role: 'worker',
+                model: 'Gemini Carbon (Medium)',
+                phase: 'RUNNING',
+                wake_mode: 'working',
+                killed: false
+              }
+            }
+          })
+        )
+
+        await vi.waitFor(() => {
+          expect(
+            notifications.some(
+              (n) =>
+                n.sessionId === workerId &&
+                n.update.sessionUpdate === 'subagent_update' &&
+                n.update.sessionId === helperId
+            )
+          ).toBe(true)
+        })
+      } finally {
+        bridge.close()
+      }
+    } finally {
+      await rm(brainDir, { recursive: true, force: true })
+    }
+  })
 })

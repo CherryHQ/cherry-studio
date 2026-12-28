@@ -4,6 +4,7 @@ import {
   Globe,
   LoaderCircle,
   MessageSquare,
+  Network,
   PanelBottom,
   PanelRight,
   Plus,
@@ -137,6 +138,12 @@ function getTabIconAndStatus(
         title: tab.label,
         path: tab.label,
         icon: <FileDiff className="size-3.5 shrink-0" aria-hidden />
+      }
+    case 'subagent-graph':
+      return {
+        title: tab.label,
+        path: tab.label,
+        icon: <Network className="size-3.5 shrink-0" aria-hidden />
       }
     case 'trace':
       return {

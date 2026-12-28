@@ -176,6 +176,7 @@ import {
   AgentSessionDetailsSections
 } from './AgentSessionDetailsSections'
 import { AgentShellFlowView, AgentWorkflowPendingView } from './AgentShellFlowView'
+import { hasSubagentGraphActivity, isSubagentGraphPart } from './agentSubagentGraphProjection'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,
@@ -233,6 +234,7 @@ const TerminalPane = lazy(() =>
 const TracePane = lazy(() =>
   import('@renderer/components/chat/trace/TracePane').then((module) => ({ default: module.TracePane }))
 )
+const LazyAgentSubagentGraphPanel = lazy(() => import('./AgentSubagentGraphPanel'))
 
 /** Any non-ignored entry counts: a directory-only workspace is still browsable by expanding it. */
 function containsEntry(root: TreeDirRoot | null): boolean {
@@ -470,6 +472,7 @@ interface AgentRightPanelScope {
   changesTitle: string
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
+  hasSubagentGraph: boolean
   hasSystemWorkspaceEntries: boolean
   isStreaming: boolean
   filesTitle: string
@@ -481,6 +484,7 @@ interface AgentRightPanelScope {
   goBackFlow: () => void
   meta: AgentRightPaneMeta
   resourcePane: ResourcePaneConfig | null
+  subagentGraphTitle: string
   traceTitle: string
   workbenchTitle: string
 }
@@ -1059,6 +1063,12 @@ function AgentRightPaneStateProvider({
     index.reconcile(messages, diffToolParts, hasOlder)
   }, [index, messages, diffToolParts, hasOlder])
   const previewParts = useAgentToolParts(sessionId, partsByMessageId, isAgentPreviewPart)
+  const subagentGraphParts = useAgentToolParts(sessionId, partsByMessageId, isSubagentGraphPart)
+  const subagentGraphTaskEvents = useAgentSessionTaskEvents(sessionId)
+  const hasSubagentGraph = useMemo(
+    () => hasSubagentGraphActivity(messages, subagentGraphParts, subagentGraphTaskEvents),
+    [messages, subagentGraphParts, subagentGraphTaskEvents]
+  )
   const flowBackgroundTasks = useAgentSessionBackgroundTasks(flowTab ? sessionId : undefined)
   const flowTaskEvents = useAgentSessionTaskEvents(flowTab ? sessionId : undefined)
   const flowStatusParts = useAgentToolParts(flowTab ? sessionId : undefined, partsByMessageId, isAgentStatusPart)
@@ -1628,6 +1638,7 @@ function AgentRightPaneStateProvider({
       terminalTitle: t('terminal.title'),
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
+      hasSubagentGraph,
       hasSystemWorkspaceEntries,
       isStreaming,
       filesTitle: t('agent.right_pane.tabs.files'),
@@ -1639,6 +1650,7 @@ function AgentRightPaneStateProvider({
       meta,
       profileTitle: t('chat.profile_pane.title'),
       resourcePane,
+      subagentGraphTitle: t('agent.right_pane.tabs.subagent_graph'),
       traceTitle: t('trace.label'),
       workbenchTitle: t('agent.workbench.title')
     }),
@@ -1649,6 +1661,7 @@ function AgentRightPaneStateProvider({
       liveFlowBackgroundTask?.id,
       previousFlowTab,
       goBackFlow,
+      hasSubagentGraph,
       hasSystemWorkspaceEntries,
       isStreaming,
       meta,
@@ -1890,6 +1903,15 @@ function AgentWorkbenchRenderBridge({
           ) : null
         case 'changes':
           return <AgentChangesRightPanel active={active} panelId={CHANGES_PANE_ID} scope={scope} group={group} />
+        case 'subagent-graph':
+          return (
+            <AgentSubagentGraphRightPanel
+              active={active}
+              panelId={SUBAGENT_GRAPH_PANE_ID}
+              scope={scope}
+              group={group}
+            />
+          )
         case 'trace':
           return <AgentTraceRightPanel active={active} panelId={TRACE_PANE_ID} scope={scope} />
         case 'flow':
@@ -3027,6 +3049,7 @@ function AgentDetailsContent() {
   const navigation = useOverviewNavigation(meta.browserEnabled ?? true)
   const { sessionId } = meta
   const actions = useAgentRightPaneActions()
+  const workbench = useOptionalAgentWorkbench()
   const details = useAgentSessionDetails()
   const status = useAgentRightPaneStatus()
   const { usage, percentage } = useAgentSessionContextUsage(sessionId, meta.model)
@@ -3107,6 +3130,14 @@ function AgentDetailsContent() {
               }
             : undefined
         }
+        onOpenSubagentGraph={
+          workbench
+            ? () => {
+                workbench.openTool(SUBAGENT_GRAPH_PANE_ID)
+                details.dismissPopup()
+              }
+            : undefined
+        }
         onOpenArtifact={
           actions.canOpenArtifactFile
             ? (path) => {
@@ -3117,6 +3148,33 @@ function AgentDetailsContent() {
         }
       />
     </div>
+  )
+}
+
+function AgentSubagentGraphRightPanel({
+  active,
+  scope
+}: RightPanelComponentProps<AgentRightPanelScope> & { readonly group?: WorkbenchDockGroup }) {
+  const { t } = useTranslation()
+  const runtime = useAgentRightPaneRuntime()
+  const actions = useAgentRightPaneActions()
+  const status = useAgentRightPaneStatus(active)
+  const graphParts = useAgentToolParts(
+    active ? scope.meta.sessionId : undefined,
+    runtime.partsByMessageId,
+    isSubagentGraphPart
+  )
+  if (!active) return null
+  return (
+    <Suspense fallback={null}>
+      <LazyAgentSubagentGraphPanel
+        messages={runtime.messages}
+        partsByMessageId={graphParts}
+        runTasks={status.runTasks}
+        rootLabel={scope.meta.agentName?.trim() || t('agent.right_pane.subagent_graph.coordinator')}
+        onOpenFlow={actions.canOpenAgentToolFlow ? actions.openAgentToolFlow : undefined}
+      />
+    </Suspense>
   )
 }
 
@@ -3147,6 +3205,7 @@ function resolveAgentTraceReadiness(scope: AgentRightPanelScope): RightPanelRead
 
 /** Stable capability registry; runtime messages are intentionally absent. */
 const CHANGES_PANE_ID = 'changes'
+const SUBAGENT_GRAPH_PANE_ID = 'subagent-graph'
 const TRACE_PANE_ID = 'trace'
 const BROWSER_PANE_ID = 'browser'
 const TERMINAL_PANE_ID = 'terminal'
@@ -3197,6 +3256,20 @@ const AGENT_CHANGES_PANE_CAPABILITY = {
     canMaximize: true
   })
 } satisfies RightPanelCapability<AgentRightPanelScope>
+const AGENT_SUBAGENT_GRAPH_PANE_CAPABILITY = {
+  component: AgentSubagentGraphRightPanel,
+  resolve: (scope: AgentRightPanelScope) => ({
+    id: SUBAGENT_GRAPH_PANE_ID,
+    instanceKey: `session:${scope.meta.sessionId ?? ''}:subagent-graph`,
+    title: scope.subagentGraphTitle,
+    readiness:
+      scope.hasSubagentGraph && scope.meta.sessionId && scope.meta.conversationState !== 'unavailable'
+        ? 'ready'
+        : 'unavailable',
+    headerMode: 'content',
+    canMaximize: true
+  })
+} satisfies RightPanelCapability<AgentRightPanelScope>
 const AGENT_RIGHT_PANEL_CAPABILITIES = [
   AGENT_RESOURCE_PANE_CAPABILITY,
   {
@@ -3212,6 +3285,7 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
   },
   AGENT_BROWSER_PANE_CAPABILITY,
   AGENT_CHANGES_PANE_CAPABILITY,
+  AGENT_SUBAGENT_GRAPH_PANE_CAPABILITY,
   {
     component: ({ active, scope }) =>
       scope.meta.sessionId ? (

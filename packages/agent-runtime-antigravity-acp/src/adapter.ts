@@ -17,6 +17,8 @@ import {
   type AntigravitySwarmBoardMessage,
   type AntigravitySwarmEvent,
   type AntigravitySwarmMemberSnapshot,
+  type AntigravitySwarmPlanSnapshot,
+  type AntigravitySwarmPlanThread,
   type AntigravitySwarmWatcher,
   type AntigravityTranscriptWatcher
 } from './subagent'
@@ -28,6 +30,8 @@ export {
   type AntigravitySwarmBoardMessage,
   type AntigravitySwarmEvent,
   type AntigravitySwarmMemberSnapshot,
+  type AntigravitySwarmPlanSnapshot,
+  type AntigravitySwarmPlanThread,
   type AntigravitySwarmWatcher,
   type AntigravityTranscriptWatcher
 }

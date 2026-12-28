@@ -233,6 +233,9 @@ type SubagentEntry = {
   sessionId: string
   parentSessionId: string
   cwd?: string
+  model?: string
+  groupId?: string
+  groupTitle?: string
   capabilities?: AcpSubagentUpdate['capabilities']
   title?: string
   description?: string
@@ -2015,11 +2018,15 @@ export class AcpConnection extends LocalConnection {
       eventKind ?? (!entry.publishedStarted ? 'started' : status === 'in_progress' ? 'updated' : 'notification')
     entry.publishedStarted = true
     const toolUseId = this.subagentToolLinks.get(sessionId)
+    const rootSessionId = this.session?.thread.id
+    const parentTaskId =
+      entry.parentSessionId && entry.parentSessionId !== rootSessionId ? entry.parentSessionId : undefined
     this.events.push({
       type: 'background-task-event',
       data: {
         event,
         taskId: sessionId,
+        ...(parentTaskId && { parentTaskId }),
         taskType: 'subagent',
         ...(toolUseId && { toolUseId }),
         ...(entry.title && { title: entry.title }),
@@ -2027,6 +2034,10 @@ export class AcpConnection extends LocalConnection {
         ...(entry.activeText && { activeText: entry.activeText }),
         ...(entry.summary && { summary: entry.summary }),
         ...(entry.prompt && { prompt: entry.prompt }),
+        ...(entry.model && { model: entry.model }),
+        ...(entry.cwd && { cwd: entry.cwd }),
+        ...(entry.groupId && { groupId: entry.groupId }),
+        ...(entry.groupTitle && { groupTitle: entry.groupTitle }),
         ...(entry.lastToolName && { lastToolName: entry.lastToolName }),
         ...(entry.usage && { usage: entry.usage }),
         status,
@@ -2510,6 +2521,38 @@ export class AcpConnection extends LocalConnection {
       if (update.title !== undefined) entry.title = update.title ?? undefined
       if (update.description !== undefined) entry.description = update.description ?? undefined
       if (update.cwd !== undefined) entry.cwd = update.cwd ?? undefined
+      const swarmMeta =
+        update._meta && typeof update._meta === 'object' && !Array.isArray(update._meta)
+          ? (update._meta as Record<string, unknown>)['cherry.swarm']
+          : undefined
+      let metadataChanged = false
+      if (swarmMeta && typeof swarmMeta === 'object' && !Array.isArray(swarmMeta)) {
+        const metaRecord = swarmMeta as Record<string, unknown>
+        if (
+          typeof metaRecord.model === 'string' &&
+          metaRecord.model.trim() &&
+          entry.model !== metaRecord.model.trim()
+        ) {
+          entry.model = metaRecord.model.trim()
+          metadataChanged = true
+        }
+        if (
+          typeof metaRecord.groupId === 'string' &&
+          metaRecord.groupId.trim() &&
+          entry.groupId !== metaRecord.groupId.trim()
+        ) {
+          entry.groupId = metaRecord.groupId.trim()
+          metadataChanged = true
+        }
+        if (
+          typeof metaRecord.groupTitle === 'string' &&
+          metaRecord.groupTitle.trim() &&
+          entry.groupTitle !== metaRecord.groupTitle.trim()
+        ) {
+          entry.groupTitle = metaRecord.groupTitle.trim()
+          metadataChanged = true
+        }
+      }
       if (update.capabilities !== undefined) entry.capabilities = update.capabilities ?? undefined
       if (update.state !== undefined) entry.state = update.state ?? undefined
       const nextCanStop = entry.capabilities?.cancel != null
@@ -2526,10 +2569,7 @@ export class AcpConnection extends LocalConnection {
           const eventKind = !entry.publishedStarted ? 'started' : status === 'in_progress' ? 'updated' : 'notification'
           this.publishSubagentEvent(update.sessionId, eventKind)
         }
-      } else if (
-        previousCanStop !== nextCanStop &&
-        (entry.state?.state === 'running' || entry.state?.state === 'requires_action')
-      ) {
+      } else if ((previousCanStop !== nextCanStop || metadataChanged) && entry.state !== undefined) {
         this.publishSubagentEvent(update.sessionId, 'updated')
       }
     },
