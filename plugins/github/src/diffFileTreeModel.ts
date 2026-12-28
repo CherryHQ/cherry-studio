@@ -219,22 +219,22 @@ function unescapeGitQuotedPath(quoted: string): string {
 }
 
 function readGitPathToken(raw: string, side: 'a/' | 'b/' | 'either' | 'none'): string {
-  const trimmed = raw.trimEnd()
-  if (trimmed.startsWith('"')) {
+  if (raw.startsWith('"')) {
     let end = 1
-    while (end < trimmed.length) {
-      if (trimmed[end] === '\\') {
+    while (end < raw.length) {
+      if (raw[end] === '\\') {
         end += 2
         continue
       }
-      if (trimmed[end] === '"') break
+      if (raw[end] === '"') break
       end += 1
     }
-    const unquoted = unescapeGitQuotedPath(trimmed.slice(0, end + 1))
+    const unquoted = unescapeGitQuotedPath(raw.slice(0, end + 1))
     return stripDiffSidePrefix(unquoted, side)
   }
-  const tabIdx = trimmed.indexOf('\t')
-  const plain = tabIdx >= 0 ? trimmed.slice(0, tabIdx) : trimmed
+  // Git separates timestamps with a tab. Spaces before the tab belong to the path.
+  const tabIdx = raw.indexOf('\t')
+  const plain = tabIdx >= 0 ? raw.slice(0, tabIdx) : raw
   return stripDiffSidePrefix(plain, side)
 }
 
@@ -422,11 +422,11 @@ function parseSectionFileDiff(sectionLines: readonly string[]): ParsedUnifiedFil
     } else if (line.startsWith('copy to ')) {
       renameTo = readGitPathToken(line.slice('copy to '.length), 'none')
     } else if (line.startsWith('--- ')) {
-      const raw = line.slice(4).trim()
-      minusPath = raw === '/dev/null' ? null : readGitPathToken(raw, 'a/')
+      const from = readGitPathToken(line.slice(4), 'a/')
+      minusPath = from === '/dev/null' ? null : from
     } else if (line.startsWith('+++ ')) {
-      const raw = line.slice(4).trim()
-      plusPath = raw === '/dev/null' ? null : readGitPathToken(raw, 'b/')
+      const to = readGitPathToken(line.slice(4), 'b/')
+      plusPath = to === '/dev/null' ? null : to
     }
   }
   flushChangeBlock()

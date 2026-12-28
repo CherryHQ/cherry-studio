@@ -21,9 +21,7 @@ const key = catalog.publicKey
 const archive = packFixture(
   new Map([
     ['plugin.json', readFileSync('plugins/github/plugin.json')],
-    ...['server', 'ui'].map(
-      (side) => [`com.cherryai.studio/${side}/index.mjs`, Buffer.from('throw new Error("never import")')] as const
-    )
+    ['com.cherryai.studio/server/index.mjs', Buffer.from('throw new Error("never import")')]
   ])
 )
 const { pluginId, version, extension } = archive.manifest

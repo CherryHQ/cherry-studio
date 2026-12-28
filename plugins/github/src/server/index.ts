@@ -1,4 +1,10 @@
-import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
+import {
+  type CallContext,
+  defineServerPlugin,
+  implement,
+  type ServerPluginContext,
+  type ServerPluginModule
+} from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { gitProviderId, vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
 
@@ -6,16 +12,16 @@ import { GITHUB_CLONE_PROGRESS_EVENT, githubEvents } from '../events'
 import { pluginIdentity } from '../identity'
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
-import { createGhCliGitHubAdapter } from './githubAdapter'
+import { createGhCliGitHubAdapter, type GitHubAdapter } from './githubAdapter'
 import { githubRpcContract } from './rpcContract'
 import { readGitHubSettings } from './settings'
 
 export const GITHUB_PLUGIN_ID = pluginIdentity.id
 
-export const githubServerPlugin = defineServerPlugin({
+export const definition = {
   ...pluginIdentity,
   hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
-  setup(ctx) {
+  setup(ctx: ServerPluginContext, publish?: (adapter: GitHubAdapter) => void) {
     const getSettings = () => readGitHubSettings(ctx.storage)
     const cli = createGhCliRunner({
       findExecutable: ctx.system.findExecutable,
@@ -515,9 +521,11 @@ export const githubServerPlugin = defineServerPlugin({
       }
     })
 
+    publish?.(adapter)
     ctx.registerRpcRouter(router)
     ctx.hooks.tap(agentContextProviderHook, createGitHubAgentContextProvider(adapter, { getSettings }))
   }
-})
+} satisfies ServerPluginModule
 
+export const githubServerPlugin = /* @__PURE__ */ defineServerPlugin(definition)
 export default githubServerPlugin

@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "No se pudo mostrar la interfaz. Corrige estos problemas y vuelve a llamar a {{toolName}}:",
   "chat.genUi.error.imageFilePathUnsupported": "El atributo src de la imagen «{{id}}» es una ruta de archivo. Esta conversación no admite imágenes locales. Usa una URL de imagen HTTP o HTTPS o elimina la imagen.",
   "chat.genUi.error.imageInvalidSource": "El atributo src de la imagen «{{id}}» no es válido. Usa una URL de imagen HTTP o HTTPS o, si la conversación admite imágenes locales, la ruta de un archivo de imagen local.",
+  "chat.genUi.error.invalidComposition": "Revisa la estructura de los elementos secundarios y los enlaces de datos de {{id}}.",
   "chat.genUi.error.missingChild": "El elemento «{{id}}» hace referencia al elemento hijo «{{childId}}», que no existe.",
   "chat.genUi.error.pieMultipleSeries": "El gráfico circular «{{id}}» tiene {{count}} series y solo admite una.",
   "chat.genUi.error.pieNegativeValue": "En el gráfico circular «{{id}}», la serie «{{seriesName}}» contiene un valor negativo ({{value}}). Un gráfico circular muestra partes de un total positivo. Usa un gráfico de barras para los valores negativos.",

@@ -5,6 +5,7 @@ import * as server from '@cherrystudio/plugin-sdk/server'
 import { getBuiltinServerPlugins, officialServerBinding } from '@main/services/plugins/registerBuiltinPlugins'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 
+import { namespace } from './contracts'
 import { linkPluginEntry, serverHostModules } from './link'
 import type { PrepareOfficialPlugin } from './OfficialActivation'
 
@@ -22,5 +23,11 @@ export const prepareOfficialServer: PrepareOfficialPlugin = async (pkg, signal, 
   const mod = instantiatePluginModule(entry, modules) as server.ServerPluginModule
   if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
     throw new Error('Unexpected server identity')
-  return application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal)
+  const pages = new Map<string, string>()
+  const prefix = namespace + '/apps/'
+  for (const [name, bytes] of Object.entries(files)) {
+    if (name.startsWith(prefix) && name.endsWith('.html'))
+      pages.set(name.slice(prefix.length, -5), new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  }
+  return application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal, pages)
 }
