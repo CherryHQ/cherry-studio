@@ -410,7 +410,11 @@ describe('redactDiagnosticText', () => {
     ['read C:\\Users\\Jane 123\\prefs.json', 'read ~\\prefs.json'],
     ['read C:/Users/Jane 123/prefs.json', 'read ~/prefs.json'],
     ['read C:\\Users\\Jane 123\\2024\\x.log', 'read ~\\2024\\x.log'],
-    ['{"path":"C:\\\\Users\\\\Jane 123\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}']
+    ['{"path":"C:\\\\Users\\\\Jane 123\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}'],
+    ['open C:/Users/Jane Doe/My Documents/file.txt', 'open ~/My Documents/file.txt'],
+    ['C:/Users/Jane Doe/Documents is missing', '~/Documents is missing'],
+    ['C:/Users/Jane Doe/projects is missing', '~/projects is missing'],
+    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.']
   ])('replaces the home directory in %s', (text, expected) => {
     expect(redactDiagnosticText(text)).toBe(expected)
   })
@@ -427,6 +431,19 @@ describe('redactDiagnosticText', () => {
     expect(redactDiagnosticText('Cannot open C:\\Users\\bob for read/write access')).toBe(
       'Cannot open ~ for read/write access'
     )
+  })
+
+  it.each([
+    ['Cannot open C:/Users/bob for read/write.', 'Cannot open ~ for read/write.'],
+    ['Cannot open C:/Users/bob for read/write, then retry', 'Cannot open ~ for read/write, then retry'],
+    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}']
+  ])('keeps a sentence-ending slash expression after a Windows home directory in %s', (text, expected) => {
+    expect(redactDiagnosticText(text)).toBe(expected)
+  })
+
+  it('masks the whole account name when a forward-slash path could continue into prose', () => {
+    // `bob for read/write access` reads like `Jane Doe/projects is missing`; leaking a surname costs more than prose.
+    expect(redactDiagnosticText('Cannot open C:/Users/bob for read/write access')).toBe('Cannot open ~/write access')
   })
 
   it('still masks a multi-word username when a backslash path follows it in prose', () => {

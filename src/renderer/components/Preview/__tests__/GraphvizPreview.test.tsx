@@ -2,6 +2,9 @@ import { render } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { contextFromUnknown } from '@renderer/services/AppErrorContextService'
+import { projectAppErrorContext } from '@shared/utils/appErrorSnapshot'
+
 import GraphvizPreview from '../GraphvizPreview'
 
 const mocks = vi.hoisted(() => ({
@@ -64,5 +67,22 @@ describe('GraphvizPreview', () => {
 
     expect(svg).toContain('<ellipse fill="none" stroke="#111111"')
     expect(svg).toContain('<path fill="none" stroke="#333333"')
+  })
+
+  it.each([
+    { dot: 'digraph { a -> "PRIVATE_MARKER salary }', uploaded: 'syntax error in line 1 scanning a quoted string' },
+    { dot: 'digraph { a -> PRIVATE_MARKER -> }', uploaded: 'syntax error in line 1' },
+    { dot: 'digraph {\n a -> b\n PRIVATE_MARKER ->\n}', uploaded: 'syntax error in line 4' }
+  ])('keeps the diagram source out of an uploaded render failure: $uploaded', async ({ dot, uploaded }) => {
+    render(<GraphvizPreview>{dot}</GraphvizPreview>)
+    const cause = await mocks.renderFunction?.(dot, document.createElement('div')).catch((error: unknown) => error)
+
+    const upload = projectAppErrorContext(
+      contextFromUnknown(cause, { source: 'preview', operation: 'preview.render' }),
+      'upload'
+    )
+
+    expect(JSON.stringify(upload)).not.toContain('PRIVATE_MARKER')
+    expect(upload.message).toBe(uploaded)
   })
 })
