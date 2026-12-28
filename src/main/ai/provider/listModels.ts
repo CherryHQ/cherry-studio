@@ -39,6 +39,7 @@ import { deriveModelGroupName } from '@shared/utils/model'
 import {
   isAIGatewayProvider,
   isGeminiProvider,
+  isNewApiProvider,
   isOllamaProvider,
   isSupportedOpenRouterChatModel,
   isVertexProvider,
@@ -558,7 +559,7 @@ const codexFetcher: ModelFetcher = {
 }
 
 const ovmsFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.ovms,
+  match: (p) => matchesPreset(p, SystemProviderIds.ovms),
   fetch: async (provider, signal) => {
     // The servable-status document lives at /v1/config; the provider's chat base URL points at
     // the OpenAI-compatible /v3 namespace, which has no GET /config. Strip whatever version the
@@ -616,7 +617,7 @@ const comfyuiFetcher: ModelFetcher = {
 }
 
 const togetherFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.together,
+  match: (p) => matchesPreset(p, SystemProviderIds.together),
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
@@ -686,11 +687,7 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
 }
 
 const newApiFetcher: ModelFetcher = {
-  match: (p) =>
-    p.id === SystemProviderIds['new-api'] ||
-    p.presetProviderId === 'new-api' ||
-    p.id === SystemProviderIds.cherryin ||
-    p.id === SystemProviderIds.aionly,
+  match: isNewApiProvider,
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
@@ -749,7 +746,17 @@ const tokenDanceFetcher: ModelFetcher = {
 }
 
 const openRouterFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.openrouter,
+  match: (p) => {
+    if (p.id === SystemProviderIds.openrouter) return true
+    if (p.presetProviderId !== SystemProviderIds.openrouter) return false
+    // Copies inherit registry URLs even when the user points them at a different relay.
+    const urls = p.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls
+    const base = formatApiHost(getBaseUrl(p))
+    return (
+      urls?.default === `${base}/models` &&
+      [urls.embedding, urls.image, urls.reranker].every((url) => url?.startsWith(`${base}/`))
+    )
+  },
   fetch: async (provider, signal, options) => {
     const headers = defaultHeaders(provider)
     const modelsApiUrls = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls
@@ -839,7 +846,7 @@ const openRouterFetcher: ModelFetcher = {
 }
 
 const ppioFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.ppio,
+  match: (p) => matchesPreset(p, SystemProviderIds.ppio),
   fetch: async (provider, signal, options) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const headers = defaultHeaders(provider)
@@ -899,7 +906,7 @@ const ppioFetcher: ModelFetcher = {
 }
 
 const aiHubMixFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.aihubmix,
+  match: (p) => matchesPreset(p, SystemProviderIds.aihubmix),
   fetch: async (provider, signal) => {
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider)).replace(/\/v1$/, '')}/api/v1/models`,
