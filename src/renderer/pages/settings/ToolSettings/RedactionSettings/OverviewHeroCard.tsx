@@ -1,5 +1,5 @@
 import { Bot, ChevronRight, Globe, MessageSquare } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, SegmentedControl } from '@cherrystudio/ui'
@@ -17,6 +17,7 @@ export interface OverviewHeroCardProps {
   enabled: boolean
   onToggleEnabled: (enabled: boolean) => void
   onOpenConfig: () => void
+  configButtonRef?: Ref<HTMLButtonElement>
   flowSlot?: ReactNode
 }
 
@@ -40,6 +41,7 @@ export function OverviewHeroCard({
   enabled,
   onToggleEnabled,
   onOpenConfig,
+  configButtonRef,
   flowSlot
 }: OverviewHeroCardProps) {
   const { t } = useTranslation()
@@ -67,9 +69,10 @@ export function OverviewHeroCard({
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
+            ref={configButtonRef}
             onClick={onOpenConfig}
             className="inline-flex cursor-pointer items-center gap-0.5 text-xs font-medium text-link transition-opacity hover:opacity-80">
-            <span>{t('settings.redaction.hero.open_config')}</span>
+            <span>{t('settings.redaction.tabs.config')}</span>
             <ChevronRight className="size-3.5" />
           </button>
 

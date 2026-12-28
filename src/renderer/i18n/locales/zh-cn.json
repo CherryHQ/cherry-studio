@@ -7362,7 +7362,6 @@
   "settings.redaction.flow.center_caption": "在本机完成脱敏",
   "settings.redaction.flow.cloud_providers": "云端提供方",
   "settings.redaction.flow.more_items": "另外 {{count}} 项",
-  "settings.redaction.hero.open_config": "规则与配置",
   "settings.redaction.hero.pause_action": "关闭脱敏",
   "settings.redaction.hero.range_label": "统计时间范围",
   "settings.redaction.hero.source_summary_clean": "检查了 {{checked}} 个 · 没有要脱敏的",
