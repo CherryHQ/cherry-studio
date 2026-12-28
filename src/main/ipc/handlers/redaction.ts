@@ -1,3 +1,4 @@
+import { redactionAuditService } from '@data/services/RedactionAuditService'
 import { redactionService } from '@main/ai/redaction/RedactionService'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { redactionRequestSchemas } from '@shared/ipc/schemas/redaction'
@@ -9,6 +10,14 @@ function requireManagedSender({ senderId }: IpcContext) {
 
 /** Only managed windows may inspect audit data or change redaction policy. */
 export const redactionHandlers: IpcHandlersFor<typeof redactionRequestSchemas> = {
+  'redaction.search_requests': async ({ search, ...filter }, context) => {
+    requireManagedSender(context)
+    return redactionAuditService.listRequests(filter, search)
+  },
+  'redaction.search_values': async ({ search, ...filter }, context) => {
+    requireManagedSender(context)
+    return redactionAuditService.listDistinctValues(filter, search)
+  },
   'redaction.update_settings': async (change, context) => {
     requireManagedSender(context)
     await redactionService.updateSettings(change)

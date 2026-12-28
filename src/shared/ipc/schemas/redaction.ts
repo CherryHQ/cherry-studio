@@ -1,7 +1,10 @@
 import * as z from 'zod'
 
+import { RedactionListQuerySchema } from '@shared/data/api/schemas/redaction'
 import {
+  RedactionAuditRecordSchema,
   RedactionCustomRuleSchema,
+  RedactionDistinctValueItemSchema,
   RedactionFailureModeSchema,
   RedactionLayersConfigSchema,
   type RedactionLiveEvent,
@@ -11,7 +14,19 @@ import {
 
 import { defineRoute } from '../define'
 
+const auditSearchInput = RedactionListQuerySchema.extend({
+  search: z.string().trim().min(1).max(120)
+})
+
 export const redactionRequestSchemas = {
+  'redaction.search_requests': defineRoute({
+    input: auditSearchInput,
+    output: z.array(RedactionAuditRecordSchema)
+  }),
+  'redaction.search_values': defineRoute({
+    input: auditSearchInput,
+    output: z.array(RedactionDistinctValueItemSchema)
+  }),
   'redaction.update_settings': defineRoute({
     input: z.discriminatedUnion('action', [
       z.object({ action: z.literal('enabled'), value: z.boolean() }),
