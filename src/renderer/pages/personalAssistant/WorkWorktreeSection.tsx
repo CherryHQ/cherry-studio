@@ -173,6 +173,23 @@ export function WorkWorktreeSection({
         setMergeNotice({ type: 'warning', message: t('personal_assistant.worktree.merge_dirty_worktree') })
       } else if (result.status === 'dirty_target') {
         setMergeNotice({ type: 'warning', message: t('personal_assistant.worktree.merge_dirty_target') })
+      } else if (result.status === 'wrong_target_branch') {
+        setMergeNotice({
+          type: 'warning',
+          message: t('personal_assistant.worktree.merge_wrong_branch', {
+            expected: result.expectedBranch ?? '—',
+            current: result.currentBranch ?? 'HEAD',
+            interpolation: { escapeValue: false }
+          })
+        })
+      } else if (result.status === 'untracked_collision') {
+        setMergeNotice({
+          type: 'warning',
+          message: t('personal_assistant.worktree.merge_untracked_collision', {
+            files: result.collisionFiles.slice(0, 3).join(', '),
+            interpolation: { escapeValue: false }
+          })
+        })
       } else if (result.status === 'conflict') {
         setMergeNotice({
           type: 'error',

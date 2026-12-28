@@ -4,22 +4,32 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTargetModel } from '@test-helpers/db/coordinatorTurn'
+import { publishToUser } from '@test-helpers/db/coordinatorPublication'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
+import { readWorkProcess } from '@data/services/assistantWorkProcess'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { WorkspaceEnvironmentErrorCode, workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
+import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { aiHandlers } from '@main/ipc/handlers/ai'
+import { ErrorCode } from '@shared/data/api/errors'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import {
@@ -180,6 +190,7 @@ describe('PA Worktree Lifecycle', () => {
     if (savedGitConfigNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM
     else process.env.GIT_CONFIG_NOSYSTEM = savedGitConfigNoSystem
 
+    runtimeDriverRegistry.clearForTest()
     MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
     await rm(tmpRoot, { recursive: true, force: true })
@@ -353,6 +364,70 @@ describe('PA Worktree Lifecycle', () => {
         code: WorkspaceEnvironmentErrorCode.IN_USE
       })
     })
+
+    it('returns wrong_target_branch and leaves the checked-out branch untouched', async () => {
+      await writeFile(path.join(worktreePath, 'feat.txt'), 'from worktree\n')
+      runGit(worktreePath, 'add', 'feat.txt')
+      runGit(worktreePath, 'commit', '-m', 'worktree commit')
+
+      runGit(repoRoot, 'checkout', '-b', 'other-branch')
+      const otherHeadBefore = runGit(repoRoot, 'rev-parse', 'HEAD').trim()
+
+      const result = await mergePaWorktree({ workRef: WORK_REF })
+      expect(result).toEqual({
+        status: 'wrong_target_branch',
+        currentBranch: 'other-branch',
+        expectedBranch: 'main'
+      })
+      expect(runGit(repoRoot, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('other-branch')
+      expect(runGit(repoRoot, 'rev-parse', 'HEAD').trim()).toBe(otherHeadBefore)
+      expect(runGit(repoRoot, 'status', '--porcelain')).toBe('')
+    })
+
+    it('succeeds when baseRef uses full refs/heads/main format and repoRoot is on main', async () => {
+      dbh.db
+        .update(agentWorkspaceEnvironmentTable)
+        .set({
+          provisionerStateJson: JSON.stringify({
+            repoRoot,
+            branch: BRANCH_NAME,
+            baseRef: 'refs/heads/main'
+          })
+        })
+        .where(eq(agentWorkspaceEnvironmentTable.id, environmentId))
+        .run()
+
+      await writeFile(path.join(worktreePath, 'full-ref.txt'), 'merged via refs/heads/main\n')
+      runGit(worktreePath, 'add', 'full-ref.txt')
+      runGit(worktreePath, 'commit', '-m', 'full ref commit')
+      const expectedSha = runGit(worktreePath, 'rev-parse', 'HEAD').trim()
+
+      const result = await mergePaWorktree({ workRef: WORK_REF })
+      expect(result).toEqual({ status: 'merged', sha: expectedSha })
+      expect(runGit(repoRoot, 'rev-parse', 'HEAD').trim()).toBe(expectedSha)
+      expect(await readFile(path.join(repoRoot, 'full-ref.txt'), 'utf8')).toBe('merged via refs/heads/main\n')
+    })
+
+    it('returns untracked_collision and preserves ignored local files in repoRoot', async () => {
+      await writeFile(path.join(repoRoot, '.gitignore'), 'local-secret.env\n')
+      runGit(repoRoot, 'add', '.gitignore')
+      runGit(repoRoot, 'commit', '-m', 'ignore local secret')
+      const headBeforeMerge = runGit(repoRoot, 'rev-parse', 'HEAD').trim()
+
+      await writeFile(path.join(repoRoot, 'local-secret.env'), 'LOCAL_API_KEY=keep-me\n')
+
+      await writeFile(path.join(worktreePath, 'local-secret.env'), 'WORKTREE_OVERWRITE=bad\n')
+      runGit(worktreePath, 'add', '-f', 'local-secret.env')
+      runGit(worktreePath, 'commit', '-m', 'force commit ignored file')
+
+      const result = await mergePaWorktree({ workRef: WORK_REF })
+      expect(result).toEqual({
+        status: 'untracked_collision',
+        collisionFiles: ['local-secret.env']
+      })
+      expect(runGit(repoRoot, 'rev-parse', 'HEAD').trim()).toBe(headBeforeMerge)
+      expect(await readFile(path.join(repoRoot, 'local-secret.env'), 'utf8')).toBe('LOCAL_API_KEY=keep-me\n')
+    })
   })
 
   describe('inspectPaWorktreeRelease & releasePaWorktree', () => {
@@ -461,6 +536,108 @@ describe('PA Worktree Lifecycle', () => {
         .where(eq(agentSessionTable.id, workerSessionId))
         .get()
       expect(restoredRow?.environmentId).toBe(environmentId)
+    })
+
+    it('preserves completed work card and readWorkProcess tool history after releasePaWorktree, and blocks in-place revision', async () => {
+      const e2eWorktreePath = path.join(tmpRoot, 'wt-e2e')
+      const e2eBranch = 'cherry/work-wt-e2e'
+      runGit(repoRoot, 'worktree', 'add', '-b', e2eBranch, e2eWorktreePath, 'main')
+
+      const e2eEnv = agentWorkspaceEnvironmentService.createTx(dbh.db, {
+        workspaceId,
+        name: e2eBranch,
+        path: e2eWorktreePath,
+        pluginId: 'builtin.vcs',
+        provisionerId: 'worktree',
+        provisionerStateJson: JSON.stringify({
+          repoRoot,
+          branch: e2eBranch,
+          baseRef: 'main'
+        })
+      })
+
+      const host = seedCoordinatorTurn(dbh.db)
+      const baseRuntime = application.getExisting('AgentSessionRuntimeService') as Record<string, unknown> | undefined
+      MockApplicationUtils.setService('AgentSessionRuntimeService', {
+        ...baseRuntime,
+        isSessionBusy: () => runtimeBusy,
+        closeSession: closeSessionMock
+      })
+
+      const origin = host.next('wt-e2e-src', 'Inspect base.txt in worktree', (sessionId, sourceRef) =>
+        assistantPublicationService.recordInputTx(dbh.db, sessionId, sourceRef)
+      )
+      const dispatched = await dispatchWork(origin, {
+        message: 'Inspect base.txt in worktree',
+        title: 'Worktree E2E task',
+        target_agent_id: 'wt-worker-agent',
+        workspace_id: workspaceId,
+        environment: e2eEnv.id
+      })
+
+      const toolPart: CherryMessagePart = {
+        type: 'dynamic-tool',
+        toolName: 'read_file',
+        toolCallId: 'tc-wt-e2e-read',
+        input: { path: 'base.txt' },
+        state: 'output-available',
+        output: 'line 1\nline 2\nline 3\n'
+      }
+      const reply = agentSessionMessageService.saveMessage({
+        sessionId: dispatched.sessionId,
+        parentId: dispatched.deliveryId,
+        message: {
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Read base.txt successfully.' }, toolPart] }
+        }
+      })
+      agentSessionMessageService.linkReply(dispatched.sessionId, [dispatched.deliveryId], reply.id)
+      personalAssistantService.assertWorkDeliveryTx(dbh.db, dispatched.sessionId, dispatched.deliveryId)
+      agentSessionMessageService.claimSessionDeliveryTx(dbh.db, dispatched.sessionId, dispatched.deliveryId, reply.id)
+      const receipt = agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: dispatched.sessionId,
+        requestMessageId: dispatched.deliveryId,
+        assistantMessageId: reply.id,
+        outcome: 'success'
+      })!
+      await publishToUser(host.receive(receipt.id), { message: 'Finished inspecting base.txt.' })
+
+      vi.spyOn(workspaceEnvironmentService, 'release').mockImplementationOnce(async (envId) => {
+        agentWorkspaceEnvironmentService.markReleasedTx(dbh.db, envId)
+        await rm(e2eWorktreePath, { recursive: true, force: true })
+      })
+
+      await releasePaWorktree({
+        workRef: dispatched.workRef,
+        keepFiles: false,
+        force: false,
+        options: { deleteBranch: true }
+      })
+
+      const card = assistantPublicationService.work(dispatched.workRef)
+      expect(card.status).toBe('completed')
+      expect(card.blocker).toBeUndefined()
+      expect(card.worktree?.releasedAt).toEqual(expect.any(Number))
+
+      const proc = readWorkProcess(dispatched.workRef, { expectedRevision: 1 })
+      expect(proc.delivered).toBe(true)
+      expect(proc.runs).toHaveLength(1)
+      expect(proc.runs[0].messages).toHaveLength(1)
+      expect(proc.runs[0].messages[0].parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'dynamic-tool',
+            toolName: 'read_file',
+            toolCallId: 'tc-wt-e2e-read'
+          })
+        ])
+      )
+
+      const workRow = assistantWorkService.currentTx(dbh.db, dispatched.workRef)!
+      expect(() =>
+        assistantWorkService.resolveTargetTx(dbh.db, globalMainSessionId, dispatched.sessionId, workRow)
+      ).toThrow(expect.objectContaining({ code: ErrorCode.INVALID_OPERATION }))
     })
 
     it('rejects release with IN_USE when worker session is busy', async () => {

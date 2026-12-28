@@ -165,17 +165,23 @@ async function renderPage({
 }
 
 it('renders a 1-line morning brief row, opens brief details in the sidebar, and jumps to Quiet Hours settings', async () => {
+  const briefAttachment = {
+    fileEntryId: 'file-brief-1',
+    name: 'nightly-report.pdf',
+    mediaType: 'application/pdf'
+  }
   const briefEntry: AssistantEntry = {
     id: 'brief-1',
     kind: 'notice',
     text: 'Overnight summary',
     createdAt: Date.parse('2026-12-28T08:30:00Z'),
-    attachments: [],
+    attachments: [briefAttachment],
     briefItems: [
       {
         id: 'item-1',
         title: 'CI monitor',
         text: 'Nightly build passed on main',
+        attachments: [briefAttachment],
         createdAt: Date.parse('2026-12-28T02:15:00Z')
       },
       {
@@ -198,6 +204,7 @@ it('renders a 1-line morning brief row, opens brief details in the sidebar, and 
   await waitFor(() => expect(sidebar).toBeVisible())
   expect(within(sidebar).getByText('CI monitor')).toBeVisible()
   expect(within(sidebar).getByText('Nightly build passed on main')).toBeVisible()
+  expect(within(sidebar).getByText('nightly-report.pdf')).toBeVisible()
   expect(within(sidebar).getByText('PR digest')).toBeVisible()
   expect(within(sidebar).getByText('2 PRs approved overnight')).toBeVisible()
 

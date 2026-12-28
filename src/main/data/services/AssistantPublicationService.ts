@@ -164,7 +164,7 @@ function verifiedReceiptTx(tx: DbOrTx, work: AssistantWorkRow) {
   return { ...receipt, outcome: verified.outcome }
 }
 
-function fileTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
+export function resolveMaterialFileArtifactTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
   const file = readMaterialFileEntryTx(tx, id)
   if (!file) return
   return {
@@ -172,6 +172,10 @@ function fileTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
     name: file.ext ? `${file.name}.${file.ext}` : file.name,
     mediaType: mime.getType(file.ext ?? '') ?? 'application/octet-stream'
   }
+}
+
+function fileTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
+  return resolveMaterialFileArtifactTx(tx, id)
 }
 
 function resultsTx(tx: DbOrTx, work: AssistantWorkRow, receiptId: string, requireCurrent = true): WorkArtifact[] {

@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { ChevronLeft, CornerDownLeft, Loader2, Settings2, X } from 'lucide-react'
+import { ChevronLeft, CornerDownLeft, FileText, Loader2, Settings2, X } from 'lucide-react'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -327,6 +327,18 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
                   <p className="text-xs leading-5 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
                     {item.text}
                   </p>
+                  {item.attachments?.length ? (
+                    <ul className="flex flex-wrap gap-1.5 pt-1" aria-label={t('personal_assistant.attachments')}>
+                      {item.attachments.map((file) => (
+                        <li
+                          key={file.position ?? file.fileEntryId}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-background px-2 py-0.5 text-xs font-medium text-foreground">
+                          <FileText aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{file.name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </li>
               ))}
             </ul>

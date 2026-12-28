@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { open } from 'node:fs/promises'
+import { lstat, open } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -81,6 +81,12 @@ export type PaWorktreeMergeResult =
   | { readonly status: 'up_to_date' }
   | { readonly status: 'dirty_worktree' }
   | { readonly status: 'dirty_target' }
+  | {
+      readonly status: 'wrong_target_branch'
+      readonly currentBranch: string | null
+      readonly expectedBranch: string | null
+    }
+  | { readonly status: 'untracked_collision'; readonly collisionFiles: string[] }
   | { readonly status: 'conflict'; readonly conflictFiles: string[] }
 
 export type PaWorktreeCreatePrResult =
@@ -478,6 +484,101 @@ async function abortMergeIfInProgress(repoRoot: string): Promise<void> {
   }
 }
 
+async function listGitRemotes(dir: string): Promise<string[]> {
+  try {
+    const out = await gitRun(dir, ['remote'])
+    return out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+  } catch {
+    return []
+  }
+}
+
+async function resolveExpectedTargetBranch(repoRoot: string, baseRef: string | null): Promise<string | null> {
+  if (!baseRef || !isSafeGitRef(baseRef) || /^[0-9a-f]{40}$/i.test(baseRef)) {
+    return null
+  }
+  if (baseRef.startsWith('refs/heads/')) {
+    const branch = baseRef.slice('refs/heads/'.length)
+    return branch.length > 0 ? branch : null
+  }
+  if (baseRef.startsWith('refs/remotes/')) {
+    const remotes = (await listGitRemotes(repoRoot)).sort((a, b) => b.length - a.length)
+    for (const remote of remotes) {
+      const prefix = `refs/remotes/${remote}/`
+      if (baseRef.startsWith(prefix)) {
+        const branch = baseRef.slice(prefix.length)
+        return branch.length > 0 ? branch : null
+      }
+    }
+    const rest = baseRef.slice('refs/remotes/'.length)
+    const slash = rest.indexOf('/')
+    return slash > 0 && slash + 1 < rest.length ? rest.slice(slash + 1) : null
+  }
+  if (await gitSucceeds(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${baseRef}`])) {
+    return baseRef
+  }
+  const remotes = (await listGitRemotes(repoRoot)).sort((a, b) => b.length - a.length)
+  for (const remote of remotes) {
+    const prefix = `${remote}/`
+    if (baseRef.startsWith(prefix)) {
+      const branch = baseRef.slice(prefix.length)
+      return branch.length > 0 ? branch : null
+    }
+  }
+  return null
+}
+
+async function findUntrackedCollisionFiles(repoRoot: string, branch: string): Promise<string[]> {
+  const diffOut = await gitRun(repoRoot, ['diff', '--name-only', '-z', `HEAD...${branch}`, '--'])
+  const touchedPaths = diffOut.split('\0').filter((entry) => entry.length > 0)
+  if (touchedPaths.length === 0) return []
+
+  const trackedOut = await gitRun(repoRoot, ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--'])
+  const trackedInHead = new Set(trackedOut.split('\0').filter((entry) => entry.length > 0))
+
+  const isInsideRepo = (candidate: string): boolean => {
+    const rel = path.relative(repoRoot, candidate)
+    return rel.length > 0 && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+  }
+
+  const collisions = new Set<string>()
+  for (const relativePath of touchedPaths) {
+    if (trackedInHead.has(relativePath)) continue
+    const resolvedPath = path.resolve(repoRoot, relativePath)
+    if (!isInsideRepo(resolvedPath)) continue
+
+    const segments = relativePath.split('/')
+    let parentCollided = false
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      const parentFull = path.resolve(repoRoot, segments.slice(0, i + 1).join('/'))
+      if (!isInsideRepo(parentFull)) continue
+      try {
+        const info = await lstat(parentFull)
+        if (!info.isDirectory()) {
+          collisions.add(relativePath)
+          parentCollided = true
+          break
+        }
+      } catch {
+        // Missing parent segment cannot collide.
+      }
+    }
+    if (parentCollided) continue
+
+    try {
+      await lstat(resolvedPath)
+      collisions.add(relativePath)
+    } catch {
+      // Path does not exist on disk in repoRoot.
+    }
+  }
+
+  return [...collisions].sort()
+}
+
 /**
  * Resolves and verifies ownership of an unreleased PA worktree environment
  * against the global or project coordinator scope.
@@ -641,10 +742,25 @@ export async function mergePaWorktree(input: PaWorktreeRequest): Promise<PaWorkt
     throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Worktree branch "${branch}" does not exist in repository`)
   }
 
+  const [currentBranch, expectedBranch] = await Promise.all([
+    gitRun(ctx.repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+      .then((s) => s.trim() || null)
+      .catch(() => null),
+    resolveExpectedTargetBranch(ctx.repoRoot, ctx.baseRef)
+  ])
+  if (!currentBranch || !expectedBranch || currentBranch !== expectedBranch) {
+    return { status: 'wrong_target_branch', currentBranch, expectedBranch }
+  }
+
   const aheadOut = await gitRun(ctx.repoRoot, ['rev-list', '--count', `HEAD..${branch}`, '--'])
   const aheadCount = Math.max(0, Number.parseInt(aheadOut.trim(), 10) || 0)
   if (aheadCount === 0) {
     return { status: 'up_to_date' }
+  }
+
+  const collisionFiles = await findUntrackedCollisionFiles(ctx.repoRoot, branch)
+  if (collisionFiles.length > 0) {
+    return { status: 'untracked_collision', collisionFiles }
   }
 
   try {

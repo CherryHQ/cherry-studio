@@ -116,6 +116,7 @@ export type QuietHoursBriefItem = {
   title?: string
   text: string
   workspaceId?: string
+  attachments?: WorkArtifact[]
   createdAt: number
 }
 

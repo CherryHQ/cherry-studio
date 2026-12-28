@@ -16,6 +16,8 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { appStateTable } from '@data/db/schemas/appState'
+import { fileEntryTable } from '@data/db/schemas/file'
+import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -27,17 +29,24 @@ import {
   deletePaEventSubscriptionState,
   getAllPaEventSubscriptionStates,
   getPaEventSubscriptionState,
+  hasBufferedQuietHoursItemsTx,
+  hasHandledEventWakeDelivery,
   isWithinQuietHours,
   PA_MCP_EVENTS_STATE_KEY,
   recordPaEventSubscriptionReceipt,
   resetQuietHoursOverridesForTest,
+  scheduleQuietHoursFlush,
   setPaEventSubscriptionNotifyDuringQuietHours
 } from '@data/services/paQuietHours'
 import { readPaQuietHoursTx, readPaSettings, updatePaSettings } from '@data/services/paSettings'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { applyPaPlanChange } from '@main/ai/agents/paScheduleManagement'
 import { toPlanCard } from '@main/ai/agents/paSchedulePlans'
-import { flushScheduledPublications, settleRunTx } from '@main/ai/agents/paScheduleSettlement'
+import {
+  flushScheduledPublications,
+  PA_SCHEDULE_DELIVERY_TOOL,
+  settleRunTx
+} from '@main/ai/agents/paScheduleSettlement'
 import { onPaOutput } from '@main/ai/agentSession/coordinatorEvents'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
@@ -165,8 +174,8 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
   describe('scheduled publications and event wakeups during Quiet Hours', () => {
     it('buffers automatic schedule notices, respects notifyDuringQuietHours + anti-spam cap, never buffers manual runs, and drains into one Morning Brief', () => {
       vi.useFakeTimers({ toFake: ['Date'] })
-      const nightMs = Date.parse('2026-12-29T02:00:00Z')
-      const morningMs = Date.parse('2026-12-29T09:00:00Z')
+      const nightMs = new Date(2026, 11, 29, 2, 0, 0).getTime()
+      const morningMs = new Date(2026, 11, 29, 9, 0, 0).getTime()
       vi.setSystemTime(nightMs)
 
       const owner = seedCoordinatorTurn(dbh.db)
@@ -429,6 +438,327 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
         const briefs = publications.conversation().entries.filter((e) => e.briefItems?.length)
         expect(briefs).toHaveLength(1)
         expect(briefs[0].briefItems?.[0].text).toBe('Background deploy completed overnight')
+      } finally {
+        disposeOut.dispose()
+      }
+    })
+
+    it('preserves scheduled run attachments in Quiet Hours Morning Brief entries and briefItems', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const nightMs = new Date(2026, 11, 29, 2, 0, 0).getTime()
+      const morningMs = new Date(2026, 11, 29, 9, 0, 0).getTime()
+      vi.setSystemTime(nightMs)
+
+      const owner = seedCoordinatorTurn(dbh.db)
+      owner.next('origin', 'Generate nightly PDF report')
+      updatePaSettings({ quietHours: { enabled: true, start: '23:00', end: '08:30' } })
+
+      const plan: PaPlan = {
+        revision: 1,
+        operationKey: 'quiet-att-op',
+        intentDigest: 'digest',
+        originSessionId: owner.sessionId,
+        originSourceRef: 'origin',
+        targetAuthoritySessionId: owner.sessionId,
+        owner: 'global',
+        ownerSessionId: owner.sessionId,
+        reportSessionId: owner.sessionId,
+        execution: 'coordinate',
+        targetSessionId: owner.sessionId,
+        targetAgentId: owner.agentId,
+        awareness: 'lookup',
+        delivery: 'conditional',
+        condition: 'Report is generated',
+        instruction: 'Generate nightly summary PDF',
+        sources: [],
+        timezone: 'UTC',
+        observeOnCreate: false
+      }
+      const task = schedules.create({
+        type: 'agent.task',
+        trigger: { kind: 'interval', ms: 60_000 },
+        jobInputTemplate: {},
+        metadata: { paPlan: plan },
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+
+      const runId = 'qh-att-run-1'
+      const userMessageId = `${runId}-in`
+      const assistantMessageId = `${runId}-out`
+      const fileEntryId = uuidv7()
+      const callId = 'call-schedule-att-1'
+
+      dbh.db
+        .insert(fileEntryTable)
+        .values({
+          id: fileEntryId,
+          origin: 'internal',
+          name: 'nightly-report',
+          ext: 'pdf',
+          size: 2048,
+          cleanupPolicy: 'manual'
+        })
+        .run()
+
+      insertAgentSessionMessages(dbh.db, [
+        {
+          id: userMessageId,
+          sessionId: owner.sessionId,
+          parentId: 'origin-reply',
+          role: 'user',
+          status: 'success',
+          data: { parts: [] }
+        },
+        {
+          id: assistantMessageId,
+          sessionId: owner.sessionId,
+          parentId: userMessageId,
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              {
+                type: 'dynamic-tool',
+                toolName: PA_SCHEDULE_DELIVERY_TOOL,
+                toolCallId: callId,
+                state: 'output-available',
+                input: { message: 'Nightly report attached', attachments: [fileEntryId] },
+                output: { queued: true }
+              }
+            ]
+          }
+        }
+      ])
+
+      dbh.db
+        .insert(agentSessionMessageFileRefTable)
+        .values({ sourceId: assistantMessageId, fileEntryId, role: 'attachment' })
+        .run()
+
+      application.get('DbService').withWriteTx((tx) => {
+        runs.recordManagedQueuedTx(
+          tx,
+          {
+            jobId: runId,
+            taskId: task.id,
+            agentId: owner.agentId,
+            trigger: 'schedule',
+            scheduledAt: nightMs,
+            createdAt: nightMs
+          },
+          { revision: plan.revision, targetSessionId: owner.sessionId }
+        )
+        runs.acceptManagedHandoffTx(tx, runId, nightMs)
+        const queued = runs.getManagedRunTx(tx, runId)!
+        runs.claimManagedRunTx(tx, queued, { userMessageId, assistantMessageId }, nightMs)
+        runs.markManagedExecutionStartedTx(tx, runId, userMessageId, nightMs)
+        const claimed = runs.getManagedRunTx(tx, runId)!
+        expect(
+          runs.requestManagedDeliveryTx(tx, claimed, {
+            kind: 'requested',
+            text: 'Nightly report attached',
+            attachments: [fileEntryId],
+            callId
+          })
+        ).toBe(true)
+        const outcome: AgentTaskRunOutcome = {
+          status: 'completed',
+          reason: null,
+          reasonCode: null,
+          summary: null,
+          startedAt: nightMs,
+          finishedAt: nightMs,
+          runSessionId: null,
+          contextSource: null,
+          contextReason: null
+        }
+        expect(settleRunTx(tx, runId, outcome, assistantMessageId)).toBe(true)
+      })
+
+      expect(flushScheduledPublications(owner.sessionId)).toBe(false)
+      expect(runs.getManagedRunTx(dbh.db, runId)?.reasonCode).toBe('quiet-hours-buffered')
+
+      vi.setSystemTime(morningMs)
+      const briefs = publications.conversation().entries.filter((e) => e.briefItems?.length)
+      expect(briefs).toHaveLength(1)
+      const expectedAttachment = {
+        fileEntryId,
+        name: 'nightly-report.pdf',
+        mediaType: 'application/pdf'
+      }
+      expect(briefs[0].attachments).toEqual([expectedAttachment])
+      expect(briefs[0].briefItems?.[0].attachments).toEqual([expectedAttachment])
+    })
+
+    it('uses local timezone consistently for scheduled plans with timezone UTC and opposite-offset timezones so conversation() does not prematurely flush', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const localNightMs = new Date(2026, 11, 29, 2, 0, 0).getTime()
+      vi.setSystemTime(localNightMs)
+
+      const owner = seedCoordinatorTurn(dbh.db)
+      owner.next('origin', 'Timezone consistency check')
+      updatePaSettings({ quietHours: { enabled: true, start: '23:00', end: '08:30' } })
+
+      // Pick both UTC and a timezone guaranteed to be daytime while local clock is 02:00.
+      const altTimeZone = isWithinQuietHours(
+        { enabled: true, start: '23:00', end: '08:30' },
+        localNightMs,
+        'Pacific/Kiritimati'
+      )
+        ? 'Pacific/Honolulu'
+        : 'Pacific/Kiritimati'
+
+      for (const [idx, planTimeZone] of ['UTC', altTimeZone].entries()) {
+        const plan: PaPlan = {
+          revision: 1,
+          operationKey: `tz-op-${idx}`,
+          intentDigest: 'digest',
+          originSessionId: owner.sessionId,
+          originSourceRef: 'origin',
+          targetAuthoritySessionId: owner.sessionId,
+          owner: 'global',
+          ownerSessionId: owner.sessionId,
+          reportSessionId: owner.sessionId,
+          execution: 'remind',
+          targetSessionId: owner.sessionId,
+          targetAgentId: owner.agentId,
+          awareness: 'lookup',
+          delivery: 'always',
+          instruction: `Reminder in ${planTimeZone}`,
+          sources: [],
+          timezone: planTimeZone,
+          observeOnCreate: false
+        }
+        const task = schedules.create({
+          type: 'agent.task',
+          name: `tz-plan-${idx}`,
+          trigger: { kind: 'interval', ms: 60_000 },
+          jobInputTemplate: {},
+          metadata: { paPlan: plan },
+          catchUpPolicy: { kind: 'skip-missed' }
+        })
+        const runId = `tz-run-${idx}`
+        application.get('DbService').withWriteTx((tx) => {
+          runs.recordManagedQueuedTx(
+            tx,
+            {
+              jobId: runId,
+              taskId: task.id,
+              agentId: owner.agentId,
+              trigger: 'schedule',
+              scheduledAt: localNightMs + idx * 1000,
+              createdAt: localNightMs + idx * 1000
+            },
+            { revision: plan.revision, targetSessionId: owner.sessionId }
+          )
+          runs.writeManagedOutcomeTx(tx, runs.getManagedRunTx(tx, runId)!, {
+            status: 'completed',
+            finishedAt: localNightMs + idx * 1000,
+            reasonCode: null,
+            requestedDelivery: { kind: 'reminder', text: plan.instruction, attachments: [] },
+            report: 'pending',
+            reportSessionId: owner.sessionId
+          })
+        })
+        expect(flushScheduledPublications(owner.sessionId)).toBe(false)
+        expect(runs.getManagedRunTx(dbh.db, runId)?.reasonCode).toBe('quiet-hours-buffered')
+      }
+
+      // While local clock is still 02:00 (inside 23:00-08:30), conversation() must NOT flush buffered items.
+      expect(publications.conversation().entries.filter((e) => e.briefItems?.length)).toHaveLength(0)
+      expect(hasBufferedQuietHoursItemsTx(dbh.db, owner.sessionId)).toBe(true)
+    })
+
+    it('auto-flushes buffered quiet-hours items via scheduleQuietHoursFlush when quietHours.end arrives', () => {
+      vi.useFakeTimers()
+      const localNightMs = new Date(2026, 11, 29, 2, 0, 0).getTime()
+      vi.setSystemTime(localNightMs)
+
+      const owner = seedCoordinatorTurn(dbh.db)
+      owner.next('origin', 'Auto-flush reminder')
+      updatePaSettings({ quietHours: { enabled: true, start: '23:00', end: '08:30' } })
+
+      const plan: PaPlan = {
+        revision: 1,
+        operationKey: 'auto-flush-op',
+        intentDigest: 'digest',
+        originSessionId: owner.sessionId,
+        originSourceRef: 'origin',
+        targetAuthoritySessionId: owner.sessionId,
+        owner: 'global',
+        ownerSessionId: owner.sessionId,
+        reportSessionId: owner.sessionId,
+        execution: 'remind',
+        targetSessionId: owner.sessionId,
+        targetAgentId: owner.agentId,
+        awareness: 'lookup',
+        delivery: 'always',
+        instruction: 'Morning standup notes ready',
+        sources: [],
+        timezone: 'UTC',
+        observeOnCreate: false
+      }
+      const task = schedules.create({
+        type: 'agent.task',
+        trigger: { kind: 'interval', ms: 60_000 },
+        jobInputTemplate: {},
+        metadata: { paPlan: plan },
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+      const runId = 'auto-flush-run-1'
+      application.get('DbService').withWriteTx((tx) => {
+        runs.recordManagedQueuedTx(
+          tx,
+          {
+            jobId: runId,
+            taskId: task.id,
+            agentId: owner.agentId,
+            trigger: 'schedule',
+            scheduledAt: localNightMs,
+            createdAt: localNightMs
+          },
+          { revision: plan.revision, targetSessionId: owner.sessionId }
+        )
+        runs.writeManagedOutcomeTx(tx, runs.getManagedRunTx(tx, runId)!, {
+          status: 'completed',
+          finishedAt: localNightMs,
+          reasonCode: null,
+          requestedDelivery: { kind: 'reminder', text: plan.instruction, attachments: [] },
+          report: 'pending',
+          reportSessionId: owner.sessionId
+        })
+      })
+
+      const paOutputs: Array<{ sessionId?: string }> = []
+      const disposeOut = onPaOutput((ev) => paOutputs.push(ev))
+      try {
+        expect(flushScheduledPublications(owner.sessionId)).toBe(false)
+        expect(hasBufferedQuietHoursItemsTx(dbh.db, owner.sessionId)).toBe(true)
+
+        // Advance to 08:00 local (still inside quiet hours)
+        vi.advanceTimersByTime(6 * 60 * 60 * 1000)
+        expect(paOutputs).toHaveLength(0)
+        expect(hasBufferedQuietHoursItemsTx(dbh.db, owner.sessionId)).toBe(true)
+
+        // Advance past 08:30:01 local -> auto-flush timer fires and publishes Morning Brief without UI open
+        vi.advanceTimersByTime(30 * 60 * 1000 + 1_000)
+        expect(paOutputs).toHaveLength(1)
+        expect(paOutputs[0]).toEqual({ sessionId: owner.sessionId })
+        expect(hasBufferedQuietHoursItemsTx(dbh.db, owner.sessionId)).toBe(false)
+
+        const briefs = publications.conversation().entries.filter((e) => e.briefItems?.length)
+        expect(briefs).toHaveLength(1)
+        expect(briefs[0].briefItems?.[0].text).toBe('Morning standup notes ready')
+
+        // Direct scheduleQuietHoursFlush replaces any existing timer for the same session
+        const firstCb = vi.fn()
+        const secondCb = vi.fn()
+        const quietWindow = { enabled: true, start: '23:00', end: '08:30' }
+        scheduleQuietHoursFlush('sess-timer-replace', quietWindow, firstCb, localNightMs)
+        scheduleQuietHoursFlush('sess-timer-replace', quietWindow, secondCb, localNightMs)
+        vi.advanceTimersByTime(6.5 * 60 * 60 * 1000 + 1_000)
+        expect(firstCb).not.toHaveBeenCalled()
+        expect(secondCb).toHaveBeenCalledTimes(1)
       } finally {
         disposeOut.dispose()
       }
@@ -1112,6 +1442,60 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
       expect(deleteMock).toHaveBeenCalledWith('sub-pa-1', { agentId: binding.agentId })
       expect(await listHandler({})).toEqual([])
       expect(getAllPaEventSubscriptionStates(dbService)).toEqual({})
+    })
+
+    it('durably persists handled event-wake deliveries in app_state across restarts to prevent duplicate no_change counting', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const now = new Date(2026, 11, 29, 2, 0, 0).getTime()
+      vi.setSystemTime(now)
+      const { start, end } = buildLocalQuietWindow(now)
+
+      const binding = pa.ensureGlobal()
+      const dbService = application.get('DbService')
+      updatePaSettings({ quietHours: { enabled: true, start, end } })
+
+      const subId = 'sub-durable-handled-1'
+      const sendToUser = createCoordinatorTools().find((t) => t.name === 'send_to_user')!
+      const turn = seedEventWakeTurn({
+        sessionId: binding.mainSessionId,
+        agentId: binding.agentId,
+        eventSubscriptionId: subId,
+        nowMs: now
+      })
+
+      const res = await sendToUser.execute(
+        turn.origin,
+        { message: 'Quiet-hours alert persisted durably', kind: 'notice' },
+        new AbortController().signal
+      )
+      expect(res.isError).toBeFalsy()
+      expect(hasHandledEventWakeDelivery(dbService, turn.deliveryId)).toBe(true)
+
+      // Simulate app restart clearing all in-memory state
+      resetQuietHoursOverridesForTest()
+      expect(hasHandledEventWakeDelivery(dbService, turn.deliveryId)).toBe(true)
+
+      // Simulated terminal receipt check after restart must skip duplicate no_change recording
+      if (!hasHandledEventWakeDelivery(dbService, turn.deliveryId)) {
+        recordPaEventSubscriptionReceipt(dbService, subId, 'no_change', now + 1000, turn.deliveryId)
+      }
+      expect(getPaEventSubscriptionState(dbService, subId).receipt).toMatchObject({
+        lastOutcome: 'quiet_hours',
+        quietHoursCount: 1,
+        suppressedCount: 0
+      })
+
+      // Unhandled delivery ID is recorded once and then marked handled durably
+      const unhandledId = uuidv7()
+      expect(hasHandledEventWakeDelivery(dbService, unhandledId)).toBe(false)
+      recordPaEventSubscriptionReceipt(dbService, subId, 'no_change', now + 2000, unhandledId)
+      resetQuietHoursOverridesForTest()
+      expect(hasHandledEventWakeDelivery(dbService, unhandledId)).toBe(true)
+      expect(getPaEventSubscriptionState(dbService, subId).receipt).toMatchObject({
+        lastOutcome: 'no_change',
+        quietHoursCount: 1,
+        suppressedCount: 1
+      })
     })
   })
 })

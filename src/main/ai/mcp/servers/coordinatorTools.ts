@@ -10,12 +10,14 @@ import { assistantPublicationService } from '@data/services/AssistantPublication
 import {
   allowQuietHoursOverride,
   bufferQuietHoursItemTx,
+  flushQuietHoursBriefsTx,
   getPaEventSubscriptionState,
+  hasBufferedQuietHoursItemsTx,
   isWithinQuietHours,
-  markEventWakeDeliveryHandled,
   notifyPaEventSubscriptionsChanged,
   recordPaEventSubscriptionReceipt,
-  recordPaEventSubscriptionReceiptTx
+  recordPaEventSubscriptionReceiptTx,
+  scheduleQuietHoursFlush
 } from '@data/services/paQuietHours'
 import { readPaQuietHoursTx } from '@data/services/paSettings'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -56,6 +58,7 @@ import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachmen
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { DataApiErrorFactory, isDataApiNotFoundError } from '@shared/data/api/errors'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
+import type { PaQuietHours } from '@shared/data/api/schemas/paSettings'
 
 import { createCoordinatorHistoryTools, HistoryInputCorrection } from './coordinatorHistoryTools'
 import { CRON_ACTIONS } from './schedules'
@@ -566,6 +569,28 @@ function createCoordinatorMcpEvents() {
   )
 }
 
+function scheduleEventWakeQuietHoursFlush(sessionId: string, quietHours: PaQuietHours): void {
+  scheduleQuietHoursFlush(sessionId, quietHours, () => {
+    try {
+      const dbService = application.get('DbService')
+      const result = dbService.withWriteTx((tx) => {
+        const latestQuietHours = readPaQuietHoursTx(tx)
+        const flushed = flushQuietHoursBriefsTx(tx, sessionId, latestQuietHours)
+        const stillBuffered = !flushed && hasBufferedQuietHoursItemsTx(tx, sessionId)
+        return { flushed, stillBuffered, latestQuietHours }
+      })
+      if (result.flushed) {
+        assistantPublicationService.notify()
+        publishPaOutput(sessionId)
+      } else if (result.stillBuffered && result.latestQuietHours.enabled) {
+        scheduleEventWakeQuietHoursFlush(sessionId, result.latestQuietHours)
+      }
+    } catch {
+      // Quiet hours auto-flush must not crash background timers during teardown.
+    }
+  })
+}
+
 export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
   return [
     createCoordinatorCron(projectRoot),
@@ -690,8 +715,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
               const declared = declareUserText(origin, args, {
                 quietHoursOverrideSubscriptionId: eventSubscriptionId
               })
-              recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now)
-              markEventWakeDeliveryHandled(origin.sourceRef)
+              recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now, origin.sourceRef)
               publishPaOutput(origin.sessionId)
               return declared
             }
@@ -707,20 +731,19 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
                 createdAt: now
               })
               if (eventSubscriptionId) {
-                recordPaEventSubscriptionReceiptTx(tx, eventSubscriptionId, 'quiet_hours', now)
+                recordPaEventSubscriptionReceiptTx(tx, eventSubscriptionId, 'quiet_hours', now, origin.sourceRef)
               }
             })
             if (eventSubscriptionId) {
               notifyPaEventSubscriptionsChanged(eventSubscriptionId)
             }
-            markEventWakeDeliveryHandled(origin.sourceRef)
+            scheduleEventWakeQuietHoursFlush(origin.sessionId, quietHours)
             return { bufferedForMorningBrief: true }
           }
           const declared = declareUserText(origin, args)
           if (eventSubscriptionId) {
-            recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now)
+            recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now, origin.sourceRef)
           }
-          markEventWakeDeliveryHandled(origin.sourceRef)
           publishPaOutput(origin.sessionId)
           return declared
         }

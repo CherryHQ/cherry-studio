@@ -644,6 +644,12 @@ export const aiRequestSchemas = {
       z.strictObject({ status: z.literal('up_to_date') }),
       z.strictObject({ status: z.literal('dirty_worktree') }),
       z.strictObject({ status: z.literal('dirty_target') }),
+      z.strictObject({
+        status: z.literal('wrong_target_branch'),
+        currentBranch: z.string().nullable(),
+        expectedBranch: z.string().nullable()
+      }),
+      z.strictObject({ status: z.literal('untracked_collision'), collisionFiles: z.array(z.string()) }),
       z.strictObject({ status: z.literal('conflict'), conflictFiles: z.array(z.string()) })
     ])
   }),

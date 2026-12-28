@@ -7,7 +7,7 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { declarationsTx } from '@data/services/assistantDeclarations'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
-import { consumeHandledEventWakeDelivery, recordPaEventSubscriptionReceipt } from '@data/services/paQuietHours'
+import { hasHandledEventWakeDelivery, recordPaEventSubscriptionReceipt } from '@data/services/paQuietHours'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import {
@@ -721,10 +721,39 @@ export class AgentSessionDeliveryService extends BaseService {
     if (result) publishCoordinatorDelivery('receipt', result)
     if (message.delivery?.wakeupKind === 'mcp-events' && message.delivery.eventSubscriptionId) {
       try {
-        recordPaEventSubscriptionReceipt(application.get('DbService'), message.delivery.eventSubscriptionId, 'failed')
+        const dbService = application.get('DbService')
+        if (!hasHandledEventWakeDelivery(dbService, message.id)) {
+          recordPaEventSubscriptionReceipt(
+            dbService,
+            message.delivery.eventSubscriptionId,
+            'failed',
+            Date.now(),
+            message.id
+          )
+        }
       } catch {
         // Receipt bookkeeping must not affect delivery failure settlement.
       }
+    }
+  }
+
+  private recordTerminalEventWakeReceipt(
+    sessionId: string,
+    request: AgentSessionMessageEntity,
+    status: 'success' | 'paused' | 'error'
+  ): void {
+    if (request.delivery?.wakeupKind !== 'mcp-events' || !request.delivery.eventSubscriptionId) return
+    try {
+      const dbService = application.get('DbService')
+      if (hasHandledEventWakeDelivery(dbService, request.id)) return
+      const subId = request.delivery.eventSubscriptionId
+      if (status === 'error') {
+        recordPaEventSubscriptionReceipt(dbService, subId, 'failed', Date.now(), request.id)
+      } else if (status === 'success' && declarationsTx(dbService.getDb(), sessionId, [request.id]).length === 0) {
+        recordPaEventSubscriptionReceipt(dbService, subId, 'no_change', Date.now(), request.id)
+      }
+    } catch {
+      // Receipt bookkeeping must not affect delivery terminal settlement.
     }
   }
 
@@ -742,23 +771,7 @@ export class AgentSessionDeliveryService extends BaseService {
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
     if (result) publishCoordinatorDelivery('receipt', result)
-    if (request.delivery?.wakeupKind === 'mcp-events' && request.delivery.eventSubscriptionId) {
-      try {
-        const dbService = application.get('DbService')
-        const subId = request.delivery.eventSubscriptionId
-        if (event.status === 'error') {
-          consumeHandledEventWakeDelivery(request.id)
-          recordPaEventSubscriptionReceipt(dbService, subId, 'failed')
-        } else if (event.status === 'success') {
-          const alreadyHandled = consumeHandledEventWakeDelivery(request.id)
-          if (!alreadyHandled && declarationsTx(dbService.getDb(), event.sessionId, [request.id]).length === 0) {
-            recordPaEventSubscriptionReceipt(dbService, subId, 'no_change')
-          }
-        }
-      } catch {
-        // Receipt bookkeeping must not affect delivery terminal settlement.
-      }
-    }
+    this.recordTerminalEventWakeReceipt(event.sessionId, request, event.status)
     if (request.delivery?.coordinated && request.delivery.inReplyTo) {
       this.settleCoveredSiblingReceipts(event.sessionId, request.delivery.inReplyTo, event.assistantMessageId)
     }
@@ -848,6 +861,11 @@ export class AgentSessionDeliveryService extends BaseService {
       outcome: assistant.status === 'success' ? 'success' : assistant.status === 'paused' ? 'interrupted' : 'failed'
     })
     if (result) publishCoordinatorDelivery('receipt', result)
+    this.recordTerminalEventWakeReceipt(
+      sessionId,
+      delivering,
+      assistant.status === 'success' ? 'success' : assistant.status === 'paused' ? 'paused' : 'error'
+    )
     if (delivering.delivery?.coordinated && delivering.delivery.inReplyTo) {
       this.settleCoveredSiblingReceipts(sessionId, delivering.delivery.inReplyTo, assistant.id)
     }

@@ -8,15 +8,26 @@ import type { DbOrTx } from '@data/db/types'
 import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { hasMaterialFileRefTx, readMaterialFileEntryTx, readMaterialPartsTx } from '@data/services/assistantMaterials'
-import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import {
+  assistantPublicationService as publications,
+  resolveMaterialFileArtifactTx
+} from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
-import { allowQuietHoursOverride, bufferQuietHoursItemTx, isWithinQuietHours } from '@data/services/paQuietHours'
+import {
+  allowQuietHoursOverride,
+  bufferQuietHoursItemTx,
+  flushQuietHoursBriefsTx,
+  hasBufferedQuietHoursItemsTx,
+  isWithinQuietHours,
+  scheduleQuietHoursFlush
+} from '@data/services/paQuietHours'
 import { readPaQuietHoursTx } from '@data/services/paSettings'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
+import type { PaQuietHours } from '@shared/data/api/schemas/paSettings'
 
 import { publishPaOutput } from '../agentSession/coordinatorEvents'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
@@ -260,6 +271,28 @@ export function settleReadyPaReminder(reportSessionId: string): boolean {
   return Boolean(result)
 }
 
+function scheduleSessionQuietHoursFlush(sessionId: string, quietHours: PaQuietHours): void {
+  scheduleQuietHoursFlush(sessionId, quietHours, () => {
+    try {
+      const db = application.get('DbService')
+      const result = db.withWriteTx((tx) => {
+        const latestQuietHours = readPaQuietHoursTx(tx)
+        const flushed = flushQuietHoursBriefsTx(tx, sessionId, latestQuietHours)
+        const stillBuffered = !flushed && hasBufferedQuietHoursItemsTx(tx, sessionId)
+        return { flushed, stillBuffered, latestQuietHours }
+      })
+      if (result.flushed) {
+        publications.notify()
+        publishPaOutput(sessionId)
+      } else if (result.stillBuffered && result.latestQuietHours.enabled) {
+        scheduleSessionQuietHoursFlush(sessionId, result.latestQuietHours)
+      }
+    } catch (error) {
+      logger.warn('Quiet hours auto-flush failed', { sessionId, error })
+    }
+  })
+}
+
 /** SQLite commits the local notice and the receipt together. A rolled-back attempt keeps the original bytes. */
 export function flushScheduledPublications(reportSessionId: string): boolean {
   const db = application.get('DbService')
@@ -294,16 +327,24 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
         if (run.operationKind !== 'manual') {
           const now = Date.now()
           const quietHours = readPaQuietHoursTx(tx)
-          if (quietHours.enabled && isWithinQuietHours(quietHours, now, current.plan.timezone)) {
+          if (quietHours.enabled && isWithinQuietHours(quietHours, now)) {
             const allowImmediate =
               Boolean(current.plan.notifyDuringQuietHours) &&
               allowQuietHoursOverride('schedule:' + current.schedule.id, now)
             if (!allowImmediate) {
+              const attachments = decision.attachments.flatMap((fid) => {
+                const file =
+                  run.assistantMessageId && hasMaterialFileRefTx(tx, run.assistantMessageId, fid)
+                    ? resolveMaterialFileArtifactTx(tx, fid)
+                    : undefined
+                return file ? [file] : []
+              })
               bufferQuietHoursItemTx(tx, reportSessionId, {
                 id: run.id,
                 title: current.plan.instruction.slice(0, 80),
                 text: decision.text,
                 ...(current.plan.workspaceId && { workspaceId: current.plan.workspaceId }),
+                ...(attachments.length > 0 && { attachments }),
                 createdAt: now
               })
               const updated = tx
@@ -319,7 +360,7 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
                 )
                 .run().changes
               if (updated !== 1) throw new Error('Schedule publication lost its pending claim')
-              return { kind: 'buffered' as const, taskId: run.taskId }
+              return { kind: 'buffered' as const, taskId: run.taskId, quietHours }
             }
           }
         }
@@ -340,6 +381,7 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
       })
       if (outcome.kind === 'buffered') {
         notifyPaPlanCards(outcome.taskId)
+        scheduleSessionQuietHoursFlush(reportSessionId, outcome.quietHours)
       } else if (outcome.kind === 'published') {
         published = true
       }

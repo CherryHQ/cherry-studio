@@ -30,13 +30,6 @@ const newer = alias(works, 'newer')
 const parentWork = alias(works, 'summary_parent')
 const workSource = alias(messages, 'summary_origin')
 
-function sameTarget(
-  a: Pick<AssistantWorkRow, 'agentId' | 'workspaceId' | 'environmentId'>,
-  b: { agentId: string | null; workspaceId: string; environmentId: string | null }
-) {
-  return a.agentId === b.agentId && a.workspaceId === b.workspaceId && a.environmentId === b.environmentId
-}
-
 function eligibleAgentTx(tx: DbOrTx) {
   return and(
     isNull(agents.deletedAt),
@@ -124,6 +117,39 @@ class AssistantWorkService {
     )
   }
 
+  private hasReleasedEnvironmentTx(tx: DbOrTx, environmentId: string, workspaceId: string): boolean {
+    const environment = tx
+      .select({ workspaceId: environments.workspaceId, releasedAt: environments.releasedAt })
+      .from(environments)
+      .where(eq(environments.id, environmentId))
+      .get()
+    return Boolean(environment && environment.workspaceId === workspaceId && environment.releasedAt !== null)
+  }
+
+  private verifyTargetTx(tx: DbOrTx, coordinatorId: string, sessionId: string, work: AssistantWorkRow) {
+    const target = this.targetTx(tx, sessionId)
+    if (
+      !target ||
+      work.ownerSessionId !== coordinatorId ||
+      work.sessionId !== sessionId ||
+      (work.parentDeliveryId && target.purpose !== 'worker') ||
+      work.agentId !== target.agentId ||
+      work.workspaceId !== target.workspaceId
+    )
+      throw DataApiErrorFactory.notFound('Work target')
+    if (work.environmentId === target.environmentId) {
+      return { target, releasedEnvironment: false }
+    }
+    if (
+      work.environmentId !== null &&
+      target.environmentId === null &&
+      this.hasReleasedEnvironmentTx(tx, work.environmentId, work.workspaceId)
+    ) {
+      return { target, releasedEnvironment: true }
+    }
+    throw DataApiErrorFactory.notFound('Work target')
+  }
+
   resolveTargetTx(tx: DbOrTx, coordinatorId: string, sessionId: string, previous?: AssistantWorkRow) {
     const target = this.targetTx(tx, sessionId)
     if (
@@ -131,10 +157,24 @@ class AssistantWorkService {
       (previous &&
         (previous.ownerSessionId !== coordinatorId ||
           previous.sessionId !== sessionId ||
-          !sameTarget(previous, target))) ||
+          previous.agentId !== target.agentId ||
+          previous.workspaceId !== target.workspaceId)) ||
       (previous?.parentDeliveryId && target.purpose !== 'worker')
     )
       throw DataApiErrorFactory.notFound('Work target')
+    if (previous && previous.environmentId !== target.environmentId) {
+      if (
+        previous.environmentId !== null &&
+        target.environmentId === null &&
+        this.hasReleasedEnvironmentTx(tx, previous.environmentId, previous.workspaceId)
+      ) {
+        throw DataApiErrorFactory.invalidOperation(
+          'dispatch work',
+          'The isolated worktree for this work was already released. Request new_worktree: true or start new work.'
+        )
+      }
+      throw DataApiErrorFactory.notFound('Work target')
+    }
     if (target.environmentId)
       agentWorkspaceEnvironmentService.assertBindableTx(tx, target.environmentId, target.workspaceId, 'dispatch work')
     // A revision follows its persisted delivery even if the user selects a different branch.
@@ -203,7 +243,9 @@ class AssistantWorkService {
       this.verifyTx(tx, parent, parent.ownerSessionId, owner, requireCurrent)
     }
     const assignment = readAssignmentTx(tx, work.deliveryId)
-    const target = assignment ? verifyAssignmentHolderTx(tx, work) : this.resolveTargetTx(tx, owner, sessionId, work)
+    const { target, releasedEnvironment } = assignment
+      ? { target: verifyAssignmentHolderTx(tx, work), releasedEnvironment: false }
+      : this.verifyTargetTx(tx, owner, sessionId, work)
     const request = tx
       .select({
         envelope: messages.delivery,
@@ -245,12 +287,17 @@ class AssistantWorkService {
         .get()
     )
       throw DataApiErrorFactory.notFound('Work request')
-    if (
-      work.environmentId &&
-      agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) !==
+    if (work.environmentId) {
+      const settled = request.status === 'consumed' || request.status === 'failed'
+      if (releasedEnvironment) {
+        if (!settled) throw DataApiErrorFactory.notFound('Selected worktree')
+      } else if (
+        agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) !==
         request.envelope.checkoutIdentity
-    )
-      throw DataApiErrorFactory.notFound('Selected worktree')
+      ) {
+        throw DataApiErrorFactory.notFound('Selected worktree')
+      }
+    }
     return { ...request, envelope: request.envelope }
   }
 
