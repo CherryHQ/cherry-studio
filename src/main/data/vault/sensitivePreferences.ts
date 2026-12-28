@@ -1,4 +1,7 @@
-import { isSensitivePreferenceScalar } from '@shared/data/preference/vaultPreferences'
+import {
+  isSensitivePreferenceScalar,
+  type SensitiveStructuredPreference
+} from '@shared/data/preference/vaultPreferences'
 import { MASKED_VAULT_SECRET, encodeVaultSecretKey, isCredentialPlaceholder } from '@shared/utils/vault'
 
 export { isSensitivePreference } from '@shared/data/preference/vaultPreferences'
@@ -13,19 +16,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+type PreferenceObject = Record<string, unknown>
+type SecretHandler = (value: PreferenceObject, visit: VisitSecret, previous?: PreferenceObject) => unknown
+
+const handlers: Record<SensitiveStructuredPreference, SecretHandler> = {
+  'feature.binary.install_settings': (value, visit, previous) => {
+    const githubToken = value.githubToken === undefined ? previous?.githubToken : value.githubToken
+    return { ...value, githubToken: visit(githubToken, ['githubToken']) ?? '' }
+  },
+  'chat.web_search.provider_overrides': (value, visit, previous) => mapOverrides(value, visit, previous, true),
+  'feature.file_processing.overrides': (value, visit, previous) => mapOverrides(value, visit, previous, false)
+}
+
 export function mapPreferenceSecrets(key: string, value: unknown, visit: VisitSecret, previous?: unknown): unknown {
   if (isSensitivePreferenceScalar(key)) return visit(value, [])
-  if (!isRecord(value)) return value
-  const prior = isRecord(previous) ? previous : {}
-  if (key === 'feature.binary.install_settings') {
-    const githubToken = value.githubToken === undefined ? prior.githubToken : value.githubToken
-    return { ...value, githubToken: visit(githubToken, ['githubToken']) ?? '' }
-  }
-  if (key !== 'chat.web_search.provider_overrides' && key !== 'feature.file_processing.overrides') return value
+  if (!isRecord(value) || !Object.hasOwn(handlers, key)) return value
+  return handlers[key as SensitiveStructuredPreference](value, visit, isRecord(previous) ? previous : undefined)
+}
+
+function mapOverrides(
+  value: PreferenceObject,
+  visit: VisitSecret,
+  previous: PreferenceObject | undefined,
+  webSearch: boolean
+) {
   return Object.fromEntries(
     Object.entries(value).map(([id, entry]) => {
       if (!isRecord(entry)) return [id, entry]
-      const priorEntry = prior[id]
+      const priorEntry = previous?.[id]
       const old = isRecord(priorEntry) ? priorEntry : {}
       const result = { ...entry }
       const apiKeys = entry.apiKeys === undefined ? old.apiKeys : entry.apiKeys
@@ -34,7 +52,7 @@ export function mapPreferenceSecrets(key: string, value: unknown, visit: VisitSe
           const updated = visit(item, [id, 'apiKeys', String(index)])
           return updated === undefined ? [] : [updated]
         })
-      if (key === 'chat.web_search.provider_overrides') {
+      if (webSearch) {
         const password =
           previous && entry.basicAuthUsername !== old.basicAuthUsername && !isNewCredential(entry.basicAuthPassword)
             ? null

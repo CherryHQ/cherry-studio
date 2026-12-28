@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 import { CodeCli } from '@shared/types/codeCli'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 import { extractConnectionFromCliConfigDraft } from '../parser'
 import { cliConfigConnectionMatchesProvider } from '../providerMatching'
@@ -63,16 +64,23 @@ describe('cliConfigConnectionMatchesProvider', () => {
     )
   })
 
-  it.each([undefined, 'ollama'])('matches a local provider without a stored secret (%s)', (apiKey) => {
-    expect(
-      cliConfigConnectionMatchesProvider(
-        CodeCli.CLAUDE_CODE,
-        { baseUrl: 'https://api.anthropic.com', apiKey },
-        anthropicProvider,
-        []
+  it.each([true, false])(
+    'checks local Ollama preview metadata without stored keys (%s)',
+    (credentialMatchesProvider) => {
+      const baseUrl = 'http://localhost:11434'
+      const ollama = {
+        ...anthropicProvider,
+        id: 'ollama',
+        name: 'Ollama',
+        authOptional: true,
+        endpointConfigs: { 'anthropic-messages': { baseUrl } }
+      }
+      const connection = { baseUrl, apiKey: MASKED_VAULT_SECRET, credentialMatchesProvider }
+      expect(cliConfigConnectionMatchesProvider(CodeCli.CLAUDE_CODE, connection, ollama, [])).toBe(
+        credentialMatchesProvider
       )
-    ).toBe(true)
-  })
+    }
+  )
 
   it('matches MiniMax Code against the formatted OpenAI or Anthropic endpoint', () => {
     expect(

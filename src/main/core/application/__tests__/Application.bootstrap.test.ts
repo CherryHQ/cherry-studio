@@ -9,10 +9,10 @@ import Database from 'better-sqlite3'
 import { app, type BrowserWindow } from 'electron'
 import { expect, it, vi } from 'vitest'
 
-import { BaseService, LifecycleManager, ServiceContainer } from '@main/core/lifecycle'
+import { BaseService, LifecycleManager, ServiceContainer, Phase } from '@main/core/lifecycle'
 import { buildPathRegistry } from '@main/core/paths/pathRegistry'
 import * as nativeWindow from '@main/core/window/nativeWindow'
-import { onDatabaseUpgradeStarted } from '@main/data/db/databaseUpgrade'
+import { onDatabaseUpgradeStarted, runDatabaseUpgrade } from '@main/data/db/databaseUpgrade'
 import { DbService } from '@main/data/db/DbService'
 import type { DbType } from '@main/data/db/types'
 import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
@@ -31,7 +31,7 @@ function isPrevented(events: EventEmitter, name: 'before-quit' | 'close'): boole
   return event.defaultPrevented
 }
 
-it.for(['quick', 'loading', 'painted'] as const)(
+it.for(['quick', 'loading', 'painted', 'second'] as const)(
   'protects the real worker and presents only an ongoing upgrade (%s)',
   async (stage, { onTestFinished }) => {
     const folder = mkdtempSync(join(tmpdir(), 'startup-feedback-'))
@@ -86,6 +86,21 @@ it.for(['quick', 'loading', 'painted'] as const)(
     })
 
     application.registerAll([DbService])
+    const second = Promise.withResolvers<void>()
+    if (stage === 'second') {
+      const lifecycle = application.getLifecycleManager()
+      const start = lifecycle.startPhase.bind(lifecycle)
+      vi.spyOn(lifecycle, 'startPhase').mockImplementation(async (phase) => {
+        await start(phase)
+        if (phase === Phase.WhenReady) {
+          const db = application.get('DbService').getDb() as DbType & { $client: Database.Database }
+          writer.exec('BEGIN IMMEDIATE')
+          const cleanup = runDatabaseUpgrade(db.$client, null)
+          second.resolve()
+          await cleanup
+        }
+      })
+    }
     const boot = application.bootstrap(watchDatabaseUpgradeWindow)
     await Promise.race([
       started.promise,
@@ -98,11 +113,17 @@ it.for(['quick', 'loading', 'painted'] as const)(
     await vi.advanceTimersByTimeAsync(999)
     expect(create).not.toHaveBeenCalled()
 
+    if (stage === 'second') {
+      writer.exec('ROLLBACK')
+      await Promise.race([second.promise, boot])
+      await vi.advanceTimersByTimeAsync(999)
+      expect(create).not.toHaveBeenCalled()
+    }
     if (stage !== 'quick') {
       await vi.advanceTimersByTimeAsync(1)
       expect(isPrevented(panel, 'close')).toBe(true)
       expect(application.startupPanel).toBeUndefined()
-      if (stage === 'painted') {
+      if (stage === 'painted' || stage === 'second') {
         panel.emit('ready-to-show')
         await vi.advanceTimersByTimeAsync(0)
         expect(visible).toBe(true)
@@ -117,7 +138,7 @@ it.for(['quick', 'loading', 'painted'] as const)(
       expect(destroyed).toBe(true)
       expect(visible).toBe(false)
     }
-    if (stage === 'painted') {
+    if (stage === 'painted' || stage === 'second') {
       expect(application.startupPanel).toBe(panel)
       expect(panel.webContents.send).toHaveBeenCalledWith(DATABASE_UPGRADE_COMPLETED_CHANNEL)
       expect(isPrevented(panel, 'close')).toBe(false)

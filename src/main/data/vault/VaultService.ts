@@ -5,7 +5,8 @@ import { and, eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 
 import { application } from '@application'
-import { checkpointTruncateAssert } from '@data/db/restore/checkpoint'
+import { runDatabaseUpgrade } from '@data/db/databaseUpgrade'
+import { checkpointTruncateAssert, vacuumDatabase } from '@data/db/restore/checkpoint'
 import { appStateTable } from '@data/db/schemas/appState'
 import { vaultKeySlotTable, vaultSecretTable } from '@data/db/schemas/vault'
 import type { DbOrTx, DbType } from '@data/db/types'
@@ -15,7 +16,7 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 import { vaultErrorCodes } from '@shared/ipc/errors/vault'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
 import { maskMcpUrl, type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
-import { isVaultRef } from '@shared/utils/vault'
+import { isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
 
 import { PreferenceService } from '../PreferenceService'
 import { agentChannelService } from '../services/AgentChannelService'
@@ -30,23 +31,47 @@ import {
   type VaultSecretIdentity
 } from './vaultCrypto'
 import { maskSecret, formatMaskedHint } from './vaultMask'
-import {
-  type TransformVaultCredentials,
-  hasBusinessVaultRefs,
-  readVaultMeta,
-  type VaultMeta,
-  vaultMetaKey
-} from './vaultMigration'
+import { type TransformVaultCredentials, readVaultMeta, type VaultMeta, vaultMetaKey } from './vaultMigration'
 import { assertExpectedVaultRef, isSecretRevealable, makeVaultRef } from './vaultRefs'
+
+const vaultDomains: Record<
+  VaultPartition,
+  {
+    transformTx: (tx: DbOrTx, transform: TransformVaultCredentials) => void
+    hasRefsSql: ReturnType<typeof sql>
+  }
+> = {
+  providers: {
+    transformTx: providerService.transformVaultCredentialsTx,
+    hasRefsSql: sql`EXISTS (SELECT 1 FROM user_provider WHERE instr(api_keys, ${VAULT_REF_PREFIX}) OR instr(auth_config, ${VAULT_REF_PREFIX}) OR instr(provider_settings, ${VAULT_REF_PREFIX}))`
+  },
+  mcp: {
+    transformTx: mcpServerService.transformVaultCredentialsTx,
+    hasRefsSql: sql`EXISTS (SELECT 1 FROM mcp_server WHERE instr(env, ${VAULT_REF_PREFIX}) OR instr(headers, ${VAULT_REF_PREFIX}) OR instr(config_sample, ${VAULT_REF_PREFIX}) OR instr(base_url, ${VAULT_REF_PREFIX}) OR instr(args, ${VAULT_REF_PREFIX}))`
+  },
+  preferences: {
+    transformTx: PreferenceService.transformVaultCredentialsTx,
+    hasRefsSql: sql`EXISTS (SELECT 1 FROM preference WHERE instr(value, ${VAULT_REF_PREFIX}))`
+  },
+  channels: {
+    transformTx: agentChannelService.transformVaultCredentialsTx,
+    hasRefsSql: sql`EXISTS (SELECT 1 FROM agent_channel WHERE instr(config, ${VAULT_REF_PREFIX}))`
+  },
+  plugins: {
+    transformTx: pluginStorageService.transformVaultCredentialsTx,
+    hasRefsSql: sql`EXISTS (SELECT 1 FROM plugin_secret WHERE instr(secret_value, ${VAULT_REF_PREFIX}))`
+  }
+}
+
+function hasBusinessVaultRefs(tx: DbOrTx): boolean {
+  const conditions = Object.values(vaultDomains).map((domain) => domain.hasRefsSql)
+  return tx.all(sql`SELECT 1 WHERE ${sql.join(conditions, sql` OR `)}`).length > 0
+}
 
 function transformBusinessCredentialsTx(tx: DbOrTx, visit: (target: VaultTarget, value: string) => string) {
   const transform: TransformVaultCredentials = (partition, id) => (path, schemaType, value) =>
     visit({ partition, secretKey: encodeVaultSecretKey([...id, ...path]), schemaType }, value)
-  providerService.transformVaultCredentialsTx(tx, transform)
-  mcpServerService.transformVaultCredentialsTx(tx, transform)
-  PreferenceService.transformVaultCredentialsTx(tx, transform)
-  agentChannelService.transformVaultCredentialsTx(tx, transform)
-  pluginStorageService.transformVaultCredentialsTx(tx, transform)
+  for (const domain of Object.values(vaultDomains)) domain.transformTx(tx, transform)
 }
 type Slot = typeof vaultKeySlotTable.$inferInsert
 const logger = loggerService.withContext('VaultService')
@@ -155,7 +180,7 @@ export class VaultService extends BaseService {
       try {
         this.assertRunning()
         if (!this.matchesVmk(key, meta)) return
-        if (meta.migrationV1CompletedAt === null) this.migrateLive(key)
+        if (meta.migrationV1CompletedAt === null) await this.migrateLive(key)
         await this.adoptKey(key)
       } finally {
         if (key !== this.vmk) key.fill(0)
@@ -172,14 +197,14 @@ export class VaultService extends BaseService {
     try {
       const slot = await this.createOsSlot(key)
       this.assertRunning()
-      this.migrateLive(key, slot)
+      await this.migrateLive(key, slot)
       await this.adoptKey(key)
     } finally {
       if (key !== this.vmk) key.fill(0)
     }
   }
 
-  private migrateLive(key: Buffer, slot?: Slot) {
+  private async migrateLive(key: Buffer, slot?: Slot) {
     const db = this.dbService.getDb()
     const sqlite = (db as DbType & { $client: Database.Database }).$client
     const secureDelete = Number(sqlite.pragma('secure_delete', { simple: true }))
@@ -190,17 +215,20 @@ export class VaultService extends BaseService {
         else this.migrateTx(tx, key)
       })
       application.getExisting('PreferenceService')?.loadStorageCache()
-      this.finishMigration(db, sqlite)
     } finally {
       sqlite.pragma(`secure_delete = ${secureDelete}`)
     }
-  }
-
-  private finishMigration(db: DbType, sqlite: Database.Database) {
-    // Leave the marker unset until both the database and WAL are clean.
-    checkpointTruncateAssert(sqlite)
-    sqlite.exec('VACUUM')
-    checkpointTruncateAssert(sqlite)
+    if (sqlite.memory) {
+      vacuumDatabase(sqlite)
+    } else {
+      const hold = application.preventQuit('Database upgrade')
+      try {
+        await runDatabaseUpgrade(sqlite, null)
+      } finally {
+        hold.dispose()
+      }
+    }
+    this.assertRunning()
     this.completeMigration(db)
   }
 
@@ -279,7 +307,8 @@ export class VaultService extends BaseService {
         this.initializeTx(tx, key, slot)
         for (const row of tx.select().from(vaultSecretTable).all()) decryptSecretPayload(key, row, row).fill(0)
       })
-      this.finishMigration(db, sqlite)
+      vacuumDatabase(sqlite)
+      this.completeMigration(db)
     } finally {
       key.fill(0)
     }
@@ -391,10 +420,7 @@ export class VaultService extends BaseService {
         return value
       }
       const db = this.dbService.getDb()
-      if (partition === 'providers') providerService.transformVaultCredentialsTx(db, visit)
-      if (partition === 'preferences') PreferenceService.transformVaultCredentialsTx(db, visit)
-      if (partition === 'mcp') mcpServerService.transformVaultCredentialsTx(db, visit)
-      if (partition === 'channels') agentChannelService.transformVaultCredentialsTx(db, visit)
+      if (partition !== 'plugins') vaultDomains[partition].transformTx(db, visit)
       if (result !== undefined) return result
       throw new IpcError(vaultErrorCodes.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
     }
@@ -450,7 +476,7 @@ export class VaultService extends BaseService {
       .where(
         and(
           eq(vaultSecretTable.partition, partition),
-          sql`(${secretKey} = ${prefix} COLLATE BINARY OR substr(${secretKey}, 1, length(${prefix}) + 1) = ${prefix} || '/' COLLATE BINARY)`
+          sql`(${secretKey} = ${prefix} COLLATE BINARY OR (${secretKey} >= ${prefix} || '/' COLLATE BINARY AND ${secretKey} < ${prefix} || '0' COLLATE BINARY))`
         )
       )
       .run()

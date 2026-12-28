@@ -59,9 +59,17 @@ describe('AgentBackgroundTaskSegment', () => {
     const details = await screen.findByTestId('agent-background-task-details')
     expect(within(details).getByText('Release flow')).toBeVisible()
     fireEvent.click(within(details).getByRole('button', { name: 'pnpm test' }))
-    expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({ toolCallId: 'launch', title: 'pnpm test' })
+    expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({
+      toolCallId: 'launch',
+      title: 'pnpm test',
+      flowKind: 'shell'
+    })
     fireEvent.click(within(details).getByRole('button', { name: 'Review changes' }))
-    expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({ toolCallId: 'spawn', title: 'Review changes' })
+    expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({
+      toolCallId: 'spawn',
+      title: 'Review changes',
+      flowKind: 'subagent'
+    })
   })
 
   it('opens a shell task from its latest task event when the snapshot has no call id', async () => {
@@ -81,7 +89,11 @@ describe('AgentBackgroundTaskSegment', () => {
     await user.hover(screen.getByText('agent.composer.background_running:1'))
     const details = await screen.findByTestId('agent-background-task-details')
     fireEvent.click(within(details).getByRole('button', { name: 'git log -S pending' }))
-    expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({ toolCallId: 'cmd-shell', title: 'git log -S pending' })
+    expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({
+      toolCallId: 'cmd-shell',
+      title: 'git log -S pending',
+      flowKind: 'shell'
+    })
   })
 
   it('stops a running shell task from the capsule', async () => {

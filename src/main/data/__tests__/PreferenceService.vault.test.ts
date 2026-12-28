@@ -192,6 +192,22 @@ describe('Preference vault integration', () => {
     }
   })
 
+  it('keeps renderer notifications masked when runtime reads are unavailable', async () => {
+    const vault = application.get('VaultService')
+    const access = vi.spyOn(vault, 'canAccessSecrets', 'get').mockReturnValue(false)
+    const guard = vi.spyOn(vault, 'assertWritable').mockImplementation(() => {
+      throw new VaultLockedError(true)
+    })
+    try {
+      expect(() => service.get(webdavPassword)).toThrow('System key store unavailable')
+      await service['notifyChange'](webdavPassword, 'fixture-secret')
+      expect(send).toHaveBeenCalledWith(IpcChannel.Preference_Changed, webdavPassword, '••••••••', 'default')
+    } finally {
+      guard.mockRestore()
+      access.mockRestore()
+    }
+  })
+
   it('blocks credential use while locked and keeps the saved value intact', async () => {
     await service.set(webdavPassword, 'portable-webdav-password')
     const original = application.get('VaultService')

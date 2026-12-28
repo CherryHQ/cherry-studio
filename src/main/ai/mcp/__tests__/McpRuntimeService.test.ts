@@ -2618,13 +2618,13 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       name: 'demo-pkg',
       command: 'node',
       args: ['index.js'],
-      env: { USER_ONLY: '1' },
+      env: { USER_ONLY: '1', PLATFORM: 'default' },
       dxtPath: pkgDir
     } as unknown as McpServer)
     const resolveSpy = vi.spyOn(mcpPackageService, 'getResolvedMcpConfig').mockReturnValue({
       command: 'bun',
       args: [path.join(pkgDir, 'win.js')],
-      env: { PLATFORM: 'win' }
+      env: { platform: 'win' }
     })
 
     try {
@@ -2632,7 +2632,10 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
         command: 'bun',
         args: [path.join(pkgDir, 'win.js')],
-        env: { USER_ONLY: '••••••••', PLATFORM: '••••••••' }
+        env:
+          process.platform === 'win32'
+            ? { USER_ONLY: '••••••••', PLATFORM: '••••••••' }
+            : { USER_ONLY: '••••••••', PLATFORM: '••••••••', platform: '••••••••' }
       })
     } finally {
       resolveSpy.mockRestore()

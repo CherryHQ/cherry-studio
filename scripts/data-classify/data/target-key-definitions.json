@@ -209,6 +209,7 @@
       "description": "Window height (from complex mapping) - Example, not active"
     },
     {
+      "sensitive": {"apiKeys": true},
       "targetKey": "feature.file_processing.overrides",
       "type": "PreferenceTypes.FileProcessorOverrides",
       "defaultValue": "VALUE: {}",
@@ -433,6 +434,7 @@
       "description": "Web search max results (from complex migration)"
     },
     {
+      "sensitive": {"apiKeys": true, "basicAuthPassword": true},
       "targetKey": "chat.web_search.provider_overrides",
       "type": "PreferenceTypes.WebSearchProviderOverrides",
       "defaultValue": {},
@@ -727,6 +729,7 @@
       "description": "Translate page target language (from complex migration)"
     },
     {
+      "sensitive": {"githubToken": true},
       "targetKey": "feature.binary.install_settings",
       "type": "PreferenceTypes.BinaryInstallSettings",
       "defaultValue": {
@@ -1589,6 +1592,7 @@
       "description": "Play a sound when a task completes"
     },
     {
+      "sensitive": false,
       "targetKey": "app.notification.daily_budget.tokens",
       "type": "number",
       "defaultValue": 0,

@@ -40,6 +40,7 @@ import { TraceMethod, withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
+import { mergeEnvironment } from '@main/utils/env'
 import { clampImageForModel } from '@main/utils/image'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
@@ -401,7 +402,7 @@ export class McpRuntimeService extends BaseService {
     const resolved = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
     if (!resolved) return null
     const fields = mapMcpCredentials(
-      { args: resolved.args, env: { ...server.env, ...resolved.env } },
+      { args: resolved.args, env: mergeEnvironment(server.env, resolved.env) },
       (_path, _schema, value) => (value ? MASKED_VAULT_SECRET : value)
     )
     return { command: resolved.command, args: fields.args ?? [], env: fields.env ?? {} }

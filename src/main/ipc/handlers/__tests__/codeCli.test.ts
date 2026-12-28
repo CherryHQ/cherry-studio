@@ -1,6 +1,9 @@
+import '@data/services/ProviderRegistryService'
+import { setupTestDatabase } from '@test-helpers/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { VaultLockedError } from '@data/vault/VaultService'
 import { CodeCliService } from '@main/services/cliHost/CodeCliService'
 import { codeCliRequestSchemas } from '@shared/ipc/schemas/codeCli'
@@ -25,6 +28,7 @@ const ctx = { senderId: 'w1' }
 
 describe('codeCliHandlers', () => {
   describe('code_cli.read_config', () => {
+    const database = setupTestDatabase()
     it('keeps the local model name when it equals the credential', async () => {
       codeCliService.readConfigFiles.mockResolvedValueOnce([
         {
@@ -36,11 +40,11 @@ describe('codeCliHandlers', () => {
           })
         }
       ])
-      vi.spyOn(application.get('PreferenceService'), 'get').mockImplementationOnce(() => 'ollama')
+      database.db.insert(userProviderTable).values({ providerId: 'ollama', name: 'Ollama', orderKey: 'a0' }).run()
       const result = await codeCliHandlers['code_cli.read_config'](
         {
           targets: ['claude-settings'],
-          preview: { cliTool: CodeCli.CLAUDE_CODE, providerId: CLI_API_GATEWAY_PROVIDER_ID }
+          preview: { cliTool: CodeCli.CLAUDE_CODE, providerId: 'ollama' }
         },
         ctx
       )

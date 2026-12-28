@@ -25,6 +25,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
           'agent.askUserQuestion.discuss': 'Discuss first',
           'agent.askUserQuestion.next': 'Next',
           'agent.askUserQuestion.previous': 'Previous',
+          'agent.askUserQuestion.recommended': 'Recommended',
           'agent.askUserQuestion.skip': 'Skip',
           'agent.askUserQuestion.skipInterview': 'Skip interview and plan',
           'agent.askUserQuestion.submit': 'Submit'
@@ -897,5 +898,64 @@ describe('AskUserQuestionComposer', () => {
     for (const button of interviewButtons) {
       expect(button).toHaveAttribute('variant', 'outline')
     }
+  })
+
+  it('renders leading, trailing, localized, and explicit recommended options with a trailing icon while preserving raw wire labels', async () => {
+    const onRespond = vi.fn().mockResolvedValue(undefined)
+    const antigravityRaw = '(Recommended) 创建父 Issue + 全部 9 个新建 Sub-issue'
+    const claudeRaw = 'Use PostgreSQL (Recommended)'
+    const chineseRaw = '只创建 P0/P1（推荐）'
+    const request = makeRequest([
+      {
+        question: 'Select scope',
+        header: 'Scope',
+        options: [
+          { label: antigravityRaw },
+          { label: claudeRaw },
+          { label: chineseRaw },
+          { label: 'Structured recommended', recommended: true },
+          { label: 'Plain option' }
+        ],
+        multiSelect: false
+      }
+    ])
+    request.input.responseMode = 'native-request'
+
+    render(<AskUserQuestionComposer request={request} onRespond={onRespond} />)
+
+    const antigravityButton = screen.getByRole('button', { name: /创建父 Issue \+ 全部 9 个新建 Sub-issue/ })
+    expect(within(antigravityButton).queryByText(/\(Recommended\)/)).not.toBeInTheDocument()
+    const antigravityIcon = within(antigravityButton).getByRole('img', { name: 'Recommended' })
+    const antigravityLabelContainer = antigravityIcon.parentElement!
+    expect(antigravityLabelContainer.textContent).toBe('创建父 Issue + 全部 9 个新建 Sub-issue')
+    expect(antigravityLabelContainer.lastElementChild).toBe(antigravityIcon)
+
+    const claudeButton = screen.getByRole('button', { name: /Use PostgreSQL/ })
+    expect(within(claudeButton).queryByText(/\(Recommended\)/)).not.toBeInTheDocument()
+    expect(within(claudeButton).getByRole('img', { name: 'Recommended' })).toBeInTheDocument()
+
+    const chineseButton = screen.getByRole('button', { name: /只创建 P0\/P1/ })
+    expect(within(chineseButton).queryByText(/推荐/)).not.toBeInTheDocument()
+    expect(within(chineseButton).getByRole('img', { name: 'Recommended' })).toBeInTheDocument()
+
+    const structuredButton = screen.getByRole('button', { name: /Structured recommended/ })
+    expect(within(structuredButton).getByRole('img', { name: 'Recommended' })).toBeInTheDocument()
+
+    const plainButton = screen.getByRole('button', { name: /Plain option/ })
+    expect(within(plainButton).queryByRole('img', { name: 'Recommended' })).not.toBeInTheDocument()
+
+    fireEvent.click(antigravityButton)
+
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledWith(
+        expect.objectContaining({
+          approved: true,
+          updatedInput: expect.objectContaining({
+            answers: { 'Select scope': antigravityRaw },
+            selections: [{ selected: [antigravityRaw], notes: undefined }]
+          })
+        })
+      )
+    )
   })
 })

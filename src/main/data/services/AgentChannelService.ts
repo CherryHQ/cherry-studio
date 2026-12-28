@@ -163,7 +163,7 @@ export class AgentChannelService {
 
   getChannelWithSecrets(id: string): AgentChannelEntity | null {
     const vault = application.getExisting('VaultService')
-    if (vault?.isLocked) vault.assertWritable()
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
     const db = application.get('DbService').getDb()
     const row = db.select().from(channelsTable).where(eq(channelsTable.id, id)).get()
     return row ? this.rowToEntity(row, db, true) : null

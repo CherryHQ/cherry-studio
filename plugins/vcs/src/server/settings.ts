@@ -1,4 +1,4 @@
-import os from 'node:os'
+import { homedir } from 'node:os'
 import path from 'node:path'
 
 import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
@@ -41,9 +41,9 @@ export function normalizeBranchPrefix(raw: string): string {
 export function resolveWorktreesRoot(defaultRoot: string, configuredRoot: string): string {
   const trimmed = configuredRoot.trim()
   if (!trimmed) return defaultRoot
-  if (trimmed === '~') return os.homedir()
+  if (trimmed === '~') return homedir()
   if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return path.join(os.homedir(), trimmed.slice(2))
+    return path.join(homedir(), trimmed.slice(2))
   }
   return path.resolve(trimmed)
 }

@@ -69,6 +69,7 @@ const mockWindowManager = {
   focus: vi.fn(() => true),
   onWindowCreated: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyed: vi.fn(() => ({ dispose: vi.fn() })),
+  onWindowRendererReset: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowCreatedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowReleasedToPool: vi.fn(() => ({ dispose: vi.fn() })),

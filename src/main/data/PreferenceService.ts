@@ -269,7 +269,7 @@ export class PreferenceService extends BaseService {
   private readStored(key: string, value: unknown, tx?: DbOrTx): unknown {
     if (!isSensitivePreference(key)) return value
     const vault = application.getExisting('VaultService')
-    if (vault?.isLocked) vault.assertWritable()
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
     return mapPreferenceSecrets(key, value, (leaf, path) => {
       if (typeof leaf !== 'string' || !leaf) return leaf
       return application
@@ -837,7 +837,7 @@ export class PreferenceService extends BaseService {
   private async notifyChange(key: string, value: any, oldValue?: any): Promise<void> {
     // 1. Notify main process listeners
     const vault = application.getExisting('VaultService')
-    if (!isSensitivePreference(key) || !vault?.isLocked) {
+    if (!isSensitivePreference(key) || vault?.canAccessSecrets !== false) {
       this.notifier.notify(key, this.readStored(key, value), oldValue)
     }
 

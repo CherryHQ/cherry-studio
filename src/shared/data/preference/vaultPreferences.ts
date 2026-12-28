@@ -1,26 +1,21 @@
-const sensitivePreferenceScalars = [
-  'data.backup.webdav.pass',
-  'data.backup.s3.access_key_id',
-  'data.backup.s3.secret_access_key',
-  'data.backup.nutstore.token',
-  'data.integration.notion.api_key',
-  'data.integration.yuque.token',
-  'data.integration.joplin.token',
-  'data.integration.siyuan.token',
-  'feature.api_gateway.api_key'
-] as const
-export type SensitivePreferenceScalar = (typeof sensitivePreferenceScalars)[number]
-const scalarKeys = new Set<string>(sensitivePreferenceScalars)
+import { preferenceSensitivity } from './preferenceSchemas'
+
+type KeysMatching<T> = {
+  [K in keyof typeof preferenceSensitivity]: (typeof preferenceSensitivity)[K] extends T ? K : never
+}[keyof typeof preferenceSensitivity]
+
+export type SensitivePreferenceScalar = KeysMatching<true>
+export type SensitiveStructuredPreference = Exclude<KeysMatching<object>, KeysMatching<Record<string, false>>>
+
+function sensitivity(key: string) {
+  return Object.hasOwn(preferenceSensitivity, key) && preferenceSensitivity[key as keyof typeof preferenceSensitivity]
+}
 
 export function isSensitivePreference(key: string): boolean {
-  return (
-    scalarKeys.has(key) ||
-    key === 'chat.web_search.provider_overrides' ||
-    key === 'feature.file_processing.overrides' ||
-    key === 'feature.binary.install_settings'
-  )
+  const entry = sensitivity(key)
+  return entry === true || (typeof entry === 'object' && Object.values(entry).some(Boolean))
 }
 
 export function isSensitivePreferenceScalar(key: string) {
-  return scalarKeys.has(key)
+  return sensitivity(key) === true
 }

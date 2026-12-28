@@ -1,11 +1,11 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 
 import { appStateTable } from '@data/db/schemas/appState'
 import type { mcpServerTable } from '@data/db/schemas/mcpServer'
 import type { DbOrTx } from '@data/db/types'
 import type { AuthConfig } from '@shared/data/types/provider'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-import { containsUrlCredential, MASKED_VAULT_SECRET, isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
+import { containsUrlCredential, MASKED_VAULT_SECRET, isVaultRef } from '@shared/utils/vault'
 
 export const vaultMetaKey = 'vault:meta'
 export interface VaultMeta {
@@ -43,19 +43,6 @@ export function readVaultMeta(tx: DbOrTx): VaultMeta | undefined {
     throw new Error('Invalid vault metadata')
   }
   return meta
-}
-
-export function hasBusinessVaultRefs(tx: DbOrTx): boolean {
-  return (
-    tx.all(sql`
-    SELECT 1 WHERE
-      EXISTS (SELECT 1 FROM user_provider WHERE instr(api_keys, ${VAULT_REF_PREFIX}) OR instr(auth_config, ${VAULT_REF_PREFIX}) OR instr(provider_settings, ${VAULT_REF_PREFIX}))
-      OR EXISTS (SELECT 1 FROM mcp_server WHERE instr(env, ${VAULT_REF_PREFIX}) OR instr(headers, ${VAULT_REF_PREFIX}) OR instr(config_sample, ${VAULT_REF_PREFIX}) OR instr(base_url, ${VAULT_REF_PREFIX}) OR instr(args, ${VAULT_REF_PREFIX}))
-      OR EXISTS (SELECT 1 FROM preference WHERE instr(value, ${VAULT_REF_PREFIX}))
-      OR EXISTS (SELECT 1 FROM agent_channel WHERE instr(config, ${VAULT_REF_PREFIX}))
-      OR EXISTS (SELECT 1 FROM plugin_secret WHERE instr(secret_value, ${VAULT_REF_PREFIX}))
-  `).length > 0
-  )
 }
 
 export function authReference(auth: AuthConfig | null): string | undefined {

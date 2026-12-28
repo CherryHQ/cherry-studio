@@ -989,7 +989,7 @@ export class PluginStorageService {
       .get()
     const vault = application.get('VaultService')
     if (row) return vault.getSecretTx(this.db, pluginSecret(pluginId, key), row.secretValue)
-    if (vault.isLocked) vault.assertWritable()
+    if (!vault.canAccessSecrets) vault.assertWritable()
     return undefined
   }
 

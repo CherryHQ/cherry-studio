@@ -363,7 +363,7 @@ export class McpServerService {
 
   getByIdWithSecretsTx(tx: DbOrTx, id: string): McpServer {
     const vault = application.getExisting('VaultService')
-    if (vault?.isLocked) vault.assertWritable()
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
     return this.readById(tx, id, true)
   }
 

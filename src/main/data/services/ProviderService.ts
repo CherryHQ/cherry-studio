@@ -239,7 +239,7 @@ function normalizeApiKeyEntries(apiKeys: ApiKeyEntry[]): ApiKeyEntry[] {
 
 function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
   const vault = application.getExisting('VaultService')
-  if (vault?.isLocked) vault.assertWritable()
+  if (vault && !vault.canAccessSecrets) vault.assertWritable()
   return readStoredApiKeys(row).map((entry) => ({
     ...entry,
     key: application.get('VaultService').getSecretTx(tx, providerApiKey(row.providerId, entry.id), entry.key)
@@ -721,7 +721,7 @@ class ProviderService {
 
   getByProviderIdForRuntime(providerId: string): Provider {
     const vault = application.getExisting('VaultService')
-    if (vault?.isLocked) vault.assertWritable()
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
     return this.readProvider(providerId, true)
   }
 
@@ -1017,7 +1017,7 @@ class ProviderService {
     assertProviderAvailable(row, providerId)
 
     const vault = application.getExisting('VaultService')
-    if (vault?.isLocked) vault.assertWritable()
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
     return readProviderAuth(db, providerId, row.authConfig)
   }
 

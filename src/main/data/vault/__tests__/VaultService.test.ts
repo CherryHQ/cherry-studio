@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
@@ -19,8 +20,12 @@ import { pluginSecretTable } from '@data/db/schemas/pluginStorage'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { vaultKeySlotTable, vaultSecretTable } from '@data/db/schemas/vault'
+import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import type * as PreferenceModule from '@data/PreferenceService'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
+import { providerService } from '@data/services/ProviderService'
 import { discoverLocalMcpServers, importLocalMcpServer } from '@main/ai/mcp/localMcpDiscovery'
 import { BaseService } from '@main/core/lifecycle'
 import { vaultHandlers } from '@main/ipc/handlers/vault'
@@ -82,16 +87,42 @@ describe('VaultService with the production SQLite schema', () => {
   } as const
   const secret = 'fixture-credential-1234'
 
-  it('drops cached plaintext immediately when VACUUM fails after commit', async () => {
+  it('blocks empty runtime reads when the OS key store is unavailable', async () => {
+    const store = platformStore()
+    store.isAsyncEncryptionAvailable.mockResolvedValue(false)
+    const service = await open(new OsKeyStore('darwin', store))
+    expect(service.canAccessSecrets).toBe(false)
+    database.db.insert(userProviderTable).values({ providerId: 'ollama', name: 'Ollama', orderKey: 'a0' }).run()
+    for (const read of [
+      () => mcpServerService.getByIdWithSecrets('missing'),
+      () => agentChannelService.getChannelWithSecrets('missing'),
+      () => pluginStorageService.getSecret('plugin', 'missing'),
+      () => providerService.getByProviderIdForRuntime('ollama'),
+      () => providerService.getApiKeysForRuntime('ollama'),
+      () => providerService.getAuthConfigForRuntime('ollama')
+    ])
+      expect(read).toThrow('System key store unavailable')
+  })
+
+  it('drops cached plaintext immediately when in-memory VACUUM fails after commit', async ({ onTestFinished }) => {
+    const sqlite = new Database(':memory:')
+    onTestFinished(() => {
+      MockMainDbServiceUtils.setDb(database.db)
+      sqlite.close()
+    })
+    registerSqliteFunctions(sqlite)
+    const memory = drizzle({ client: sqlite, casing: 'snake_case' })
+    applyMigrations(memory, resolve('migrations/sqlite-drizzle'))
+    MockMainDbServiceUtils.setDb(memory)
     const { PreferenceService } = await vi.importActual<typeof PreferenceModule>('@data/PreferenceService')
     const prefs = new PreferenceService()
     const key = 'data.backup.webdav.pass'
-    database.db.insert(preferenceTable).values({ key, value: secret }).run()
+    memory.insert(preferenceTable).values({ key, value: secret }).run()
     prefs.loadStorageCache()
     MockApplicationUtils.setService('PreferenceService', prefs)
     expect(prefs['cache'][key]).toBe(secret)
-    const exec = database.sqlite.exec.bind(database.sqlite)
-    const spy = vi.spyOn(database.sqlite, 'exec').mockImplementation((sql) => {
+    const exec = sqlite.exec.bind(sqlite)
+    const spy = vi.spyOn(sqlite, 'exec').mockImplementation((sql) => {
       if (sql === 'VACUUM') throw new Error('disk full')
       return exec(sql)
     })
@@ -525,7 +556,7 @@ describe('VaultService with the production SQLite schema', () => {
 })
 
 describe('vault schema upgrade on a populated database', () => {
-  const database = setupTestDatabase({ beforeMigration: '0068_graceful_bloodaxe' })
+  const database = setupTestDatabase({ beforeMigration: '0069_careful_chat' })
 
   it('adds vault tables and can migrate a preference stored before the schema upgrade', async () => {
     const key = 'data.backup.webdav.pass'

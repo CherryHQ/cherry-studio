@@ -1293,6 +1293,71 @@ describe('OpenClawService gateway status state machine', () => {
       expect(startAndWaitSpy).toHaveBeenCalledTimes(1)
     })
 
+    it('cancels preflight on stop before a gateway can be spawned', async () => {
+      const binary = Promise.withResolvers<{ source: 'mise'; path: string }>()
+      findBinarySpy.mockReturnValueOnce(binary.promise)
+      checkPortOpenSpy.mockResolvedValue(false)
+      startAndWaitSpy.mockResolvedValue(undefined)
+
+      const starting = service.startGateway()
+      await vi.waitFor(() => expect(findBinarySpy).toHaveBeenCalledOnce())
+      const stopping = service.stopGateway()
+      binary.resolve({ source: 'mise', path: resolvePath('/mock/bin/openclaw') })
+
+      await expect(starting).resolves.toMatchObject({ success: false })
+      await expect(stopping).resolves.toEqual({ success: true })
+      expect(startAndWaitSpy).not.toHaveBeenCalled()
+      expect(service.isRunning()).toBe(false)
+    })
+
+    it('stops a starting gateway once and waits for its delayed exit', async () => {
+      vi.useFakeTimers()
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      startAndWaitSpy.mockRestore()
+      checkPortOpenSpy.mockResolvedValue(false)
+      crossPlatformSpawnMock.mockReturnValue(child)
+      vi.spyOn(service as any, 'checkGatewayHealthWithError').mockResolvedValue({
+        status: 'unhealthy',
+        error: 'refused'
+      })
+      terminateProcessTreeMock.mockImplementation(async () => {
+        setTimeout(() => child.emit('exit', null, 'SIGKILL'), 25)
+      })
+
+      const starting = service.startGateway()
+      await vi.advanceTimersByTimeAsync(1000)
+      const stopping = service.stopGateway()
+      await vi.advanceTimersByTimeAsync(25)
+
+      await expect(starting).resolves.toMatchObject({ success: false })
+      await expect(stopping).resolves.toEqual({ success: true })
+      expect(terminateProcessTreeMock).toHaveBeenCalledOnce()
+      expect(processManager.get('openclaw-gateway')).toBeUndefined()
+      expect(service.isRunning()).toBe(false)
+    })
+
+    it('discards a healthy response that arrives after the gateway closed without an exit event', async () => {
+      vi.useFakeTimers()
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      const health = Promise.withResolvers<{ status: 'healthy' }>()
+      startAndWaitSpy.mockRestore()
+      checkPortOpenSpy.mockResolvedValue(false)
+      crossPlatformSpawnMock.mockReturnValue(child)
+      const probe = vi.spyOn(service as any, 'checkGatewayHealthWithError').mockReturnValue(health.promise)
+
+      const starting = service.startGateway()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(probe).toHaveBeenCalledOnce()
+      child.emit('close', 1, null)
+      health.resolve({ status: 'healthy' })
+
+      await expect(starting).resolves.toMatchObject({ success: false })
+      expect(cacheSetSharedMock).toHaveBeenCalledWith('feature.openclaw.gateway_owned', false)
+      expect(processManager.get('openclaw-gateway')).toBeUndefined()
+      expect(service.isRunning()).toBe(false)
+      expect(terminateProcessTreeMock).not.toHaveBeenCalled()
+    })
+
     it('serializes concurrent acquireGateway calls and stops only after the last lease disposes', async () => {
       let resolveStart!: (value: { success: true }) => void
       const startSpy = vi

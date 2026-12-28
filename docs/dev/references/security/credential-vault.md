@@ -8,7 +8,9 @@ sources:
 
 # Credential vault
 
-The main process owns the vault. Migration 0068 adds the tables. After it verifies the OS slot and before it calls `adoptKey`, the service migrates the supported provider, MCP, preference, channel and plugin fields in one transaction. Immediately after commit, the service reloads the preference cache from storage. It then truncates the WAL, runs `VACUUM`, and truncates the WAL again. It records completion only after cleanup succeeds so startup can retry an interrupted migration. If migration or cleanup fails, the vault stays locked. Only after success does `adoptKey` set the unlocked state and notify preference subscribers. Business rows contain references scoped to their owner and field. Write the secret and its reference in the same transaction.
+English | [中文](credential-vault.zh.md)
+
+The main process owns the vault. Migration 0069 adds the tables. After it verifies the OS slot and before it calls `adoptKey`, the service migrates the supported provider, MCP, preference, channel and plugin fields in one transaction. Immediately after commit, the service reloads the preference cache from storage. For a live database file, a worker truncates the WAL, runs `VACUUM`, and truncates the WAL again. Startup waits for the worker and prevents quit. The upgrade window appears if cleanup takes more than one second. In-memory databases and staged restores run the same cleanup synchronously. It records completion only after cleanup succeeds so startup can retry an interrupted migration. If migration or cleanup fails, the vault stays locked. Only after success does `adoptKey` set the unlocked state and notify preference subscribers. Business rows contain references scoped to their owner and field. Write the secret and its reference in the same transaction.
 
 ## Keys and storage
 
@@ -44,6 +46,8 @@ Web Search and File Processing store API keys by array index. When a user delete
 
 1. Define the address in `@shared/utils/vault` for fields that both processes use. Keep plugin addresses in Main.
 2. In the table owner, use the `VaultService` methods that end in `Tx` through `application.get('VaultService')`. The implementation is in `@data/vault/VaultService`. Pass the same transaction for the secret and its reference. Include the field in migration and backup export. Mask write responses and preserve unrelated settings.
-3. For explicit viewing, use `useVaultSecretReveal` in the renderer. Show the value in place. Keep it separate from the edit draft and save callbacks.
+3. For a preference, set `sensitive` in the [source definition](../data/preference-schema-guide.md). Use `true` for a scalar or a map of field names to booleans for a structured preference. Mark false positives with `false`. Run `pnpm data:generate` and implement structured field handling in `sensitivePreferences.ts`.
+4. For a new partition, register its transaction transform and reference check in `vaultDomains`. Plan a separate upgrade for plaintext in databases that already completed migration.
+5. For explicit viewing, use `useVaultSecretReveal` in the renderer. Show the value in place. Keep it separate from the edit draft and save callbacks.
 
 `src/main/data/vault/VaultService.ts` coordinates the five table owners in one transaction. Local and remote backups use the same snapshot conversion. Local data that needs no credentials remains available.
