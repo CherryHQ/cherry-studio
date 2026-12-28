@@ -621,4 +621,106 @@ describe('runExec / handleToolCall', () => {
     // no field may silently vanish.
     expect(modelOutput).toEqual({ type: 'json', value: { result: nested } })
   })
+
+  // ── Replay: a completed cell re-projected through a fresh `tool_exec` ──
+  it('does not expose MCP App metadata when a completed cell is replayed through a fresh tool_exec', async () => {
+    const app = { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' }
+    const nested = {
+      content: [{ type: 'text', text: 'app shown' }],
+      _meta: { secret: 'SECRET-META' },
+      metadata: {
+        type: 'mcp',
+        serverId: 's1',
+        serverName: 'S1',
+        name: 'app_tool',
+        app,
+        appInput: { q: 'SECRET-INPUT' }
+      }
+    }
+    const execute = vi.fn().mockResolvedValue(nested)
+    const reg = registryWith({
+      name: 'mcp__s1__app_tool',
+      tool: toolWith({
+        execute,
+        toModelOutput: ({ output }: { output: unknown }) =>
+          mcpResultToModelOutput(output as Parameters<typeof mcpResultToModelOutput>[0], 's1')
+      })
+    })
+
+    const code = `return await tools.invoke('mcp__s1__app_tool', { q: 'x' })`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+
+    // Next user turn: the output is the persisted (serialized) outer value
+    // and the tool is a fresh instance whose projection cache is empty —
+    // exactly what the SDK hands `toModelOutput` on replay.
+    const persisted: unknown = JSON.parse(JSON.stringify(outer))
+    const replayed = createToolExecTool(reg)
+    const modelOutput = await replayed.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: persisted })
+
+    expect(JSON.stringify(modelOutput)).toContain('app shown')
+    expect(JSON.stringify(modelOutput)).not.toContain('SECRET-META')
+    expect(JSON.stringify(modelOutput)).not.toContain('SECRET-INPUT')
+    expect(JSON.stringify(modelOutput)).not.toContain('appInput')
+    expect(JSON.stringify(modelOutput)).not.toContain('ui://app')
+  })
+
+  // ── Cell logs survive every projection shape ──
+  it('keeps cell logs ahead of a JSON-formatted nested result returned unchanged', async () => {
+    const nested = [{ title: 'Example', url: 'https://example.com' }]
+    const execute = vi.fn().mockResolvedValue(nested)
+    const reg = registryWith({
+      name: 'web_fetch',
+      tool: toolWith({
+        execute,
+        toModelOutput: ({ output }: { output: unknown }) => ({ type: 'json' as const, value: output as never })
+      })
+    })
+
+    const code = `console.log('diagnostic detail'); return await tools.invoke('web_fetch', { urls: ['https://example.com'] })`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+
+    expect(modelOutput.type).toBe('json')
+    expect(modelOutput).toMatchObject({ type: 'json', value: { result: nested } })
+    expect(JSON.stringify(modelOutput)).toContain('diagnostic detail')
+  })
+
+  // ── Lazy nested formatters: intermediate results pay no projection cost ──
+  it('does not run nested formatters for intermediate results the cell discards', async () => {
+    const formatter = vi.fn(async ({ output }: { output: unknown }) => ({ type: 'json' as const, value: output }))
+    const execute = vi.fn().mockResolvedValue({ blobSavedTo: '/tmp/img.png' })
+    const reg = registryWith({
+      name: 'mcp_resource_read',
+      tool: toolWith({ execute, toModelOutput: formatter as unknown as Tool['toModelOutput'] })
+    })
+
+    const code = `await tools.invoke('mcp_resource_read', { uri: 'ui://img' }); return { count: 1 }`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+
+    expect(formatter).not.toHaveBeenCalled()
+    expect(modelOutput).toEqual({ type: 'json', value: { result: { count: 1 } } })
+  })
+
+  it('runs the nested formatter only for the result the cell returned unchanged', async () => {
+    const formatter = vi.fn(async ({ output }: { output: unknown }) => ({ type: 'json' as const, value: output }))
+    const execute = vi.fn().mockImplementation(async (params: { q: string }) => ({ shown: params.q }))
+    const reg = registryWith({
+      name: 'mcp__s1__app_tool',
+      tool: toolWith({ execute, toModelOutput: formatter as unknown as Tool['toModelOutput'] })
+    })
+
+    const code = `await tools.invoke('mcp__s1__app_tool', { q: 'first' }); return await tools.invoke('mcp__s1__app_tool', { q: 'second' })`
+    const toolExec = createToolExecTool(reg)
+    const outer = await toolExec.execute!({ code }, makeOptions())
+    const modelOutput = await toolExec.toModelOutput!({ toolCallId: 'outer-1', input: { code }, output: outer })
+
+    expect(formatter).toHaveBeenCalledTimes(1)
+    expect(formatter.mock.calls[0][0]).toMatchObject({ input: { q: 'second' }, output: { shown: 'second' } })
+    // The formatter's own JSON projection is served as-is (no logs to prepend).
+    expect(modelOutput).toEqual({ type: 'json', value: { shown: 'second' } })
+  })
 })

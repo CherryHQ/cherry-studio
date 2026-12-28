@@ -27,8 +27,10 @@ import { type Tool, tool } from 'ai'
 import * as z from 'zod'
 
 import { markTrustedLocalToolTerminalFailure, recordTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
+import { hasMcpAppResult } from '@shared/types/mcpApp'
 
 import { getRequestContext } from '../context'
+import { mcpResultToModelOutput } from '../mcp/utils'
 import type { ToolRegistry } from '../registry'
 import { runExec } from './exec/runtime'
 
@@ -36,6 +38,26 @@ export const TOOL_EXEC_TOOL_NAME = 'tool_exec'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Prepend captured cell logs to a model projection, whatever its shape. */
+function withLogs(output: ToolResultOutput, logs: string[]): ToolResultOutput {
+  if (logs.length === 0) return output
+  const prefix = `logs:\n${logs.join('\n')}`
+  if (output.type === 'content') return { type: 'content', value: [{ type: 'text', text: prefix }, ...output.value] }
+  if (output.type === 'text' || output.type === 'error-text') return { ...output, value: `${prefix}\n${output.value}` }
+  if (output.type === 'json' || output.type === 'error-json')
+    // JSON projections have no text channel to prepend to — carry the logs
+    // as a sibling field (the same shape the unmatched fallback below
+    // uses) instead of silently discarding the cell's diagnostics.
+    return { ...output, value: { logs, result: output.value } }
+  return output
+}
+
+/** Copy of an App result envelope without its private `_meta`/`metadata`. */
+function omitAppMetadata(result: Record<string, unknown>): Record<string, unknown> {
+  const { _meta, metadata: _metadata, ...rest } = result
+  return rest
 }
 
 export function createToolExecTool(registry: ToolRegistry): Tool {
@@ -131,15 +153,42 @@ export function createToolExecTool(registry: ToolRegistry): Tool {
       const logs = Array.isArray(record?.logs) ? record.logs.filter((l): l is string => typeof l === 'string') : []
       if (!captured) {
         if (!record) return { type: 'json', value: output }
-        const { content: _content, structuredContent: _structured, _meta, metadata: _metadata, ...rest } = record
-        return { type: 'json', value: rest }
+        // No host capture: this tool-call was already completed in an
+        // earlier step (e.g. replayed on the next user turn through a
+        // freshly constructed `tool_exec`), so the transient cache above
+        // has nothing for it. The retained raw result under `result` may
+        // still be a complete MCP App envelope — its `_meta`/`metadata`
+        // (app invocation identity) must not re-enter context just because
+        // the top-level promoted copies were stripped. Identify that case
+        // by the promoted top-level metadata the host wrote at execute
+        // time, or by the retained result claiming App identity itself,
+        // and re-derive the direct-dispatch projection for its content.
+        const nested = isRecord(record.result) ? record.result : undefined
+        const isAppResult = nested !== undefined && (hasMcpAppResult(record) || hasMcpAppResult(nested))
+        if (isAppResult && Array.isArray(nested.content)) {
+          const metadata = isRecord(record.metadata)
+            ? record.metadata
+            : isRecord(nested.metadata)
+              ? nested.metadata
+              : undefined
+          const serverId = typeof metadata?.serverId === 'string' ? metadata.serverId : undefined
+          return withLogs(
+            mcpResultToModelOutput(nested as unknown as Parameters<typeof mcpResultToModelOutput>[0], serverId),
+            logs
+          )
+        }
+        const {
+          content: _content,
+          structuredContent: _structured,
+          _meta,
+          metadata: _metadata,
+          result,
+          ...rest
+        } = record
+        const safeResult = isAppResult && nested ? omitAppMetadata(nested) : result
+        return { type: 'json', value: 'result' in record ? { ...rest, result: safeResult } : rest }
       }
-      if (logs.length === 0) return captured
-      const prefix = `logs:\n${logs.join('\n')}`
-      if (captured.type === 'content')
-        return { type: 'content', value: [{ type: 'text', text: prefix }, ...captured.value] }
-      if (captured.type === 'text') return { type: 'text', value: `${prefix}\n${captured.value}` }
-      return captured
+      return withLogs(captured, logs)
     }
   })
 }

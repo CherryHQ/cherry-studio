@@ -29,8 +29,20 @@ export interface ExecRuntimeContext {
 interface NestedCapture {
   /** Canonical JSON of the host result; `undefined` when unmatchable (cycle, bigint, …). */
   canonical: string | undefined
-  /** The nested tool's own model projection, computed here with the parsed input. */
-  modelOutput?: ToolResultOutput
+  /**
+   * The host result, retained only so the matched capture can be projected
+   * after the cell finishes. `undefined` when unmatchable (never promoted).
+   * The nested formatter is NOT run at dispatch time: formatters can be
+   * expensive (e.g. re-reading saved image files and base64-encoding them),
+   * and most nested results are intermediate values the cell discards.
+   */
+  output: unknown
+  /** Parsed params the nested formatter must see (defaults/coercions applied). */
+  input: Record<string, unknown>
+  /** Inner tool-call id handed to the nested formatter. */
+  toolCallId: string
+  /** The nested tool's model formatter, invoked only for the matched capture. */
+  toModelOutput?: ToolEntry['tool']['toModelOutput']
   /** Present when the host result is an MCP App result. */
   mcpApp?: NonNullable<ExecResult['mcpApp']>
 }
@@ -104,7 +116,16 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
         })
         const terminalFailure = getTrustedLocalToolTerminalFailure(output)
         if (terminalFailure && !capturedTerminalFailure) capturedTerminalFailure = terminalFailure
-        const capture: NestedCapture = { canonical: canonicalJson(output) }
+        const canonical = canonicalJson(output)
+        const capture: NestedCapture = {
+          canonical,
+          // Only a matchable capture can ever be projected, so only it
+          // retains the host output (see `NestedCapture.output`).
+          output: canonical !== undefined ? output : undefined,
+          input: finalParams,
+          toolCallId: `${ctx.parentOptions.toolCallId}::exec::${requestId}`,
+          toModelOutput: entry.tool.toModelOutput
+        }
         if (hasMcpAppResult(output)) {
           const appResult = output as {
             content?: unknown
@@ -118,22 +139,6 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
             content: appResult.content,
             ...(appResult.structuredContent !== undefined && { structuredContent: appResult.structuredContent }),
             ...(appResult._meta !== undefined && { _meta: appResult._meta })
-          }
-        }
-        // Compute the inner tool's model projection here, on the host with
-        // the parsed input — the same delegation `tool_invoke` performs and
-        // native dispatch applies. A formatter failure just leaves the
-        // capture unmatched for projection; the JSON fallback then applies.
-        const innerToModelOutput = entry.tool.toModelOutput
-        if (typeof innerToModelOutput === 'function') {
-          try {
-            capture.modelOutput = await innerToModelOutput({
-              toolCallId: `${ctx.parentOptions.toolCallId}::exec::${requestId}`,
-              input: finalParams,
-              output
-            })
-          } catch {
-            capture.modelOutput = undefined
           }
         }
         captures.push(capture)
@@ -150,11 +155,30 @@ export async function runExec(code: string, ctx: ExecRuntimeContext): Promise<Ex
   const returnedCanonical = canonicalJson(result.result)
   const matched =
     returnedCanonical !== undefined ? captures.find((capture) => capture.canonical === returnedCanonical) : undefined
+  // Only now — for the one capture the cell returned unchanged — run the
+  // inner tool's model projection, on the host with the parsed input: the
+  // same delegation `tool_invoke` performs and native dispatch applies.
+  // Intermediate results the cell filtered/discarded never pay the
+  // formatter cost (file re-reads, base64 encoding, …). A formatter
+  // failure just leaves the match without a projection; the JSON
+  // fallback in `tool_exec` then applies.
+  let modelOutput: ToolResultOutput | undefined
+  if (matched?.toModelOutput) {
+    try {
+      modelOutput = await matched.toModelOutput({
+        toolCallId: matched.toolCallId,
+        input: matched.input,
+        output: matched.output
+      })
+    } catch {
+      modelOutput = undefined
+    }
+  }
   return {
     ...result,
     ...(capturedTerminalFailure && { terminalFailure: capturedTerminalFailure }),
     ...(matched?.mcpApp && { mcpApp: matched.mcpApp }),
-    ...(matched?.modelOutput && { modelOutput: matched.modelOutput })
+    ...(modelOutput && { modelOutput })
   }
 }
 
