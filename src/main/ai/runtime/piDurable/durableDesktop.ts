@@ -63,6 +63,11 @@ export async function prepareDurableDesktop(
       : configured
   }
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
+  // Bumped when a reconcile starts and when live policy is applied, so a
+  // snapshot that finishes after it was superseded (e.g. abandoned when its
+  // connection began teardown) cannot overwrite newer policy with its
+  // stale agent row.
+  let policyEpoch = 0
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const builtin = snapshot.builtinMcp
   const mountedServers = builtin.mounted
@@ -376,12 +381,19 @@ export async function prepareDurableDesktop(
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
         if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
+        const epoch = ++policyEpoch
         const current = await capturePiConnectionSnapshot(
           next.sessionId,
           next.agentId,
           next.modelId,
           next.knowledgeBaseIds
         )
+        if (epoch !== policyEpoch) {
+          // Superseded while the snapshot was in flight (live policy applied
+          // or a newer reconcile started): discard the stale mutation. The
+          // caller that raced this snapshot away ignores the result.
+          return { signature: current.signature, permissionChanged: false }
+        }
         activeProvider = current.provider
         activeModel = current.model
         mediaPolicy = resolvePiDurableMediaPolicy(activeProvider, activeModel)
@@ -402,6 +414,9 @@ export async function prepareDurableDesktop(
       // applies the same permission-mode/disabled-tool update synchronously.
       async applyLivePolicy(next: AgentRuntimeConnectInput, active: boolean) {
         if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
+        // Invalidate any snapshot still in flight: its agent row predates
+        // this policy and must not overwrite it when discovery finishes.
+        policyEpoch++
         const currentAgent = agentService.getAgent(next.agentId) ?? agent
         const names = resolvePiDisabledTools(disabledNames(currentAgent), mcp.metadata)
         const mode = next.permissionModeOverride ?? currentAgent.configuration?.permission_mode ?? 'default'

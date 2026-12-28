@@ -7108,6 +7108,78 @@ Instructions.
     expect(desktop.approval.getPermissionMode()).toBe('default')
   })
 
+  // A normal reconcile whose workspace snapshot is still in flight when the
+  // observation is lost must not stall teardown: finishClose drains the
+  // reconcile chain inside the store-queue release, so waiting for the
+  // snapshot would block sibling sessions sharing the store. The reconcile
+  // applies live policy and rebuilds promptly, a sibling reconnects and
+  // answers on the next send, and the abandoned snapshot must not
+  // overwrite the policy when discovery finally finishes.
+  it('does not let an in-flight snapshot stall teardown, sibling reconnect, or policy', async () => {
+    snapshot.agent.disabledTools = []
+    const { connection } = await connect()
+    const desktop = (
+      connection as unknown as {
+        desktop?: { approval: { isDisabled(name: string): boolean; getPermissionMode(): string } }
+      }
+    ).desktop
+    if (!desktop) throw new Error('Missing desktop')
+    expect(desktop.approval.isDisabled('write')).toBe(false)
+
+    dbh.db
+      .update(agentTable)
+      .set({ disabledTools: ['write'], configuration: { permission_mode: 'default' } })
+      .where(eq(agentTable.id, input.agentId))
+      .run()
+    const held = gate()
+    let gated = true
+    mocks.capture.mockImplementation(async () => {
+      if (!gated) return snapshot
+      gated = false
+      return held.wait(snapshot)
+    })
+    try {
+      const reconciling = connection.reconcile({ modelId: input.modelId })
+      await held.reached
+      const observing = (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+        aliases: {},
+        live: [],
+        backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+        events: [{ type: 'gap', reason: 'disconnected' }]
+      })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const outcome = await Promise.race([
+        reconciling,
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve('blocked'), 3_000)
+        })
+      ]).finally(() => clearTimeout(timer))
+      expect(outcome).toBe('rebuild')
+      await observing
+      expect(desktop.approval.isDisabled('write')).toBe(true)
+      expect(desktop.approval.getPermissionMode()).toBe('default')
+
+      // The store queue is free while the snapshot is still held: a sibling
+      // reconnect on the same store answers the next send.
+      const reopened = await connect()
+      await reopened.connection.send({ message: message('after reconnect') })
+      await done(reopened.events)
+      expect(reopened.events.some((event) => event.type === 'turn-complete')).toBe(true)
+
+      // The abandoned snapshot finally lands with its pre-edit agent row;
+      // it must not re-enable the write tool on the surviving desktop.
+      snapshot.agent.disabledTools = []
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+      held.open()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(desktop.approval.isDisabled('write')).toBe(true)
+      expect(desktop.approval.getPermissionMode()).toBe('default')
+    } finally {
+      held.open()
+    }
+  }, 20_000)
+
   // Catches a finished child kept loaded because its run end arrives as an activity change, not a snapshot.
   it('releases a background child after its run ends and keeps its final answer', async () => {
     let root = ''

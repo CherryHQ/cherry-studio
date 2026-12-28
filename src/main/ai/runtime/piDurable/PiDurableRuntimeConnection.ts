@@ -169,6 +169,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private providerSessionId?: string
   private readonly turnUsage = new PiTurnUsage()
   private reconcileChain: Promise<unknown> = Promise.resolve()
+  /** Resolvers for reconciles awaiting a full snapshot; fired when teardown begins. */
+  private readonly retiringWaiters = new Set<() => void>()
   private readonly steers = new Set<string>()
   private readonly followupPromotions = new Map<string, { replyId?: string }>()
   /** Inputs submitted while native work ran; their placement is announced even with an outcome. */
@@ -1443,9 +1445,42 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         if (retiring && desktop.applyLivePolicy) {
           permissionChanged = (await desktop.applyLivePolicy(nextInput, this.active)).permissionChanged
         } else {
-          const full = await desktop.reconcile(nextInput, this.active)
-          permissionChanged = full.permissionChanged
-          signature = full.signature
+          const fullReconcile = desktop.reconcile(nextInput, this.active)
+          // A snapshot already in flight cannot be shortened: workspace
+          // skill discovery may wait on a slow mount, and `finishClose`
+          // drains this chain inside the store-queue release, so awaiting
+          // it would stall sibling sessions sharing the store. Racing
+          // retirement lets this reconcile apply live policy (a synchronous
+          // agent-row read) and return `rebuild` promptly; the abandoned
+          // snapshot is discarded by the desktop's policy epoch instead of
+          // overwriting the policy applied here.
+          let notifyRetiring!: () => void
+          const retirement = new Promise<void>((resolve) => {
+            notifyRetiring = resolve
+          })
+          this.retiringWaiters.add(notifyRetiring)
+          try {
+            const raced = await Promise.race([
+              fullReconcile.then((full) => ({ full })),
+              retirement.then(() => ({ full: undefined }))
+            ])
+            if (!raced.full) {
+              // Observe a late rejection of the abandoned snapshot.
+              void fullReconcile.catch(() => undefined)
+              permissionChanged = desktop.applyLivePolicy
+                ? (await desktop.applyLivePolicy(nextInput, this.active)).permissionChanged
+                : false
+              if (permissionChanged) {
+                await handle.durable.permissionModeChanged()
+                await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
+              }
+              return 'rebuild'
+            }
+            permissionChanged = raced.full.permissionChanged
+            signature = raced.full.signature
+          } finally {
+            this.retiringWaiters.delete(notifyRetiring)
+          }
         }
         if (permissionChanged) {
           await handle.durable.permissionModeChanged()
@@ -1526,6 +1561,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   close(): Promise<void> {
     this.closing = true
+    for (const notifyRetiring of this.retiringWaiters) notifyRetiring()
     return (this.closePromise ??= this.finishClose().catch((error) => {
       this.closePromise = undefined
       throw error
