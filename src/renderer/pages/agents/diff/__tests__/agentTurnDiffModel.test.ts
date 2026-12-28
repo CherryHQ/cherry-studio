@@ -1048,4 +1048,76 @@ describe('buildAgentSessionTurnDiffModel', () => {
       { oldString: 'const z = 1', newString: 'const z = 2', oldStartLine: 45, newStartLine: 48 }
     ])
   })
+
+  it('invalidates contentDigest when a second deferred Pi edit lands on the same file', () => {
+    const firstDeferred = makeToolPart({
+      toolCallId: 'tc-pi-1',
+      toolName: 'edit',
+      input: { path: '/ws/src/big.ts' },
+      output: {
+        diff: '@@ -1 +1 @@\n-old1\n+new1'
+      },
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/big.ts',
+        editStats: {
+          additions: 10,
+          deletions: 2,
+          inOutput: true
+        }
+      }
+    })
+    const secondDeferred = makeToolPart({
+      toolCallId: 'tc-pi-2',
+      toolName: 'edit',
+      input: { path: '/ws/src/big.ts' },
+      output: {
+        diff: '@@ -2 +2 @@\n-old2\n+new2'
+      },
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/big.ts',
+        editStats: {
+          additions: 15,
+          deletions: 4,
+          inOutput: true
+        }
+      }
+    })
+
+    const m1 = buildAgentSessionTurnDiffModel([makeMessage('m1', 'assistant', [firstDeferred])], {}, '/ws')
+    const m2 = buildAgentSessionTurnDiffModel(
+      [makeMessage('m1', 'assistant', [firstDeferred]), makeMessage('m2', 'assistant', [secondDeferred])],
+      {},
+      '/ws'
+    )
+
+    const digest1 = m1.sessionFiles.find((f) => f.path === 'src/big.ts')?.contentDigest
+    const digest2 = m2.sessionFiles.find((f) => f.path === 'src/big.ts')?.contentDigest
+    expect(digest1).toBeTruthy()
+    expect(digest2).toBeTruthy()
+    expect(digest2).not.toBe(digest1)
+  })
+
+  it('classifies workspace .gitignore paths in built-in session diff source without VCS plugin', async () => {
+    const model = buildAgentSessionTurnDiffModel([], {}, '/ws')
+    const source = createBuiltInSessionDiffSource(
+      model,
+      {
+        partial: 'partial',
+        sessionAll: 'All session changes',
+        turnLabel: (n, c) => `Turn ${n} (${c})`,
+        emptyMessage: 'Empty'
+      },
+      {
+        readWorkspaceFile: async (p) => (p === '.gitignore' ? '.context/\n*.tmp\n' : null)
+      }
+    )
+
+    const ignored = await source.classifyIgnoredPaths!(
+      { scope: { sessionId: 's1', workspaceId: 'w1', workspacePath: '/ws', isStreaming: false } },
+      ['.context/cherry-electron-dev/inspect.mjs', 'notes.tmp', 'src/app.ts']
+    )
+    expect([...ignored].sort()).toEqual(['.context/cherry-electron-dev/inspect.mjs', 'notes.tmp'])
+  })
 })

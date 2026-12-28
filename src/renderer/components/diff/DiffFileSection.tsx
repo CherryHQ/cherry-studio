@@ -68,12 +68,6 @@ export const DiffFileSection = memo(function DiffFileSection({
   const isPinned = selected || commentDraftOpen
   const isDehydrated = !collapsed && isActivated && !inOverscan && !isPinned && dehydratedHeight !== null
 
-  // Reset stored placeholder heights when diff layout or container width changes.
-  useEffect(() => {
-    lastMeasuredHeightRef.current = null
-    setDehydratedHeight(null)
-  }, [state.layoutVersion])
-
   useEffect(() => {
     if (!state.panelActive || collapsed || isActivated) return
     const element = sectionRef.current
@@ -115,12 +109,12 @@ export const DiffFileSection = memo(function DiffFileSection({
     return () => observer.disconnect()
   }, [state.panelActive, collapsed, isActivated])
 
-  // Record body height while hydrated so dehydration always preserves scroll geometry.
+  // Record body height while hydrated so dehydration preserves scroll geometry across layout changes.
   useLayoutEffect(() => {
     if (collapsed || isDehydrated) return
     const measured = bodyRef.current?.getBoundingClientRect().height
     if (measured && measured > 0) lastMeasuredHeightRef.current = measured
-  })
+  }, [collapsed, isDehydrated, state.layoutVersion])
 
   const [preview, setPreview] = useState<{ key: string; version: string | undefined; content: DiffFileContent } | null>(
     null

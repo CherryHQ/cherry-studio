@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { DiffFileCache } from '@renderer/services/agentDiff/fileCache'
+
 import { DiffFetchScheduler } from '../diffFetchScheduler'
 
 describe('DiffFetchScheduler', () => {
@@ -47,5 +49,90 @@ describe('DiffFetchScheduler', () => {
     resolvers.shift()?.()
     await expect(p2).resolves.toBe(2)
     await expect(p4).resolves.toBe(4)
+  })
+
+  it('propagates caller aborts through DiffFileCache so obsolete queued jobs free scheduler slots', async () => {
+    const scheduler = new DiffFetchScheduler(1)
+    const cache = new DiffFileCache()
+    const started: string[] = []
+    let releaseFirst!: () => void
+
+    const c1 = new AbortController()
+    const c2 = new AbortController()
+    const c3 = new AbortController()
+
+    const p1 = cache.load(
+      'scope:a',
+      'v1',
+      (signal) =>
+        scheduler.schedule(signal, () => {
+          started.push('a')
+          return new Promise((resolve) => {
+            releaseFirst = () =>
+              resolve({
+                format: 'patch',
+                path: 'a.ts',
+                previousPath: null,
+                kind: 'modified',
+                binary: false,
+                patch: 'a',
+                truncated: false
+              })
+          })
+        }),
+      c1.signal
+    )
+
+    // Queue `b` behind `a`, then abort `b` before `a` finishes.
+    const p2 = cache.load(
+      'scope:b',
+      'v1',
+      (signal) =>
+        scheduler.schedule(signal, async () => {
+          started.push('b')
+          return {
+            format: 'patch',
+            path: 'b.ts',
+            previousPath: null,
+            kind: 'modified',
+            binary: false,
+            patch: 'b',
+            truncated: false
+          }
+        }),
+      c2.signal
+    )
+
+    // Let microtasks enqueue both tasks into the scheduler.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(started).toEqual(['a'])
+
+    c2.abort()
+    await expect(p2).rejects.toThrow(/Aborted/)
+
+    const p3 = cache.load(
+      'scope:c',
+      'v1',
+      (signal) =>
+        scheduler.schedule(signal, async () => {
+          started.push('c')
+          return {
+            format: 'patch',
+            path: 'c.ts',
+            previousPath: null,
+            kind: 'modified',
+            binary: false,
+            patch: 'c',
+            truncated: false
+          }
+        }),
+      c3.signal
+    )
+
+    releaseFirst()
+    await expect(p1).resolves.toMatchObject({ path: 'a.ts' })
+    await expect(p3).resolves.toMatchObject({ path: 'c.ts' })
+    expect(started).toEqual(['a', 'c'])
   })
 })

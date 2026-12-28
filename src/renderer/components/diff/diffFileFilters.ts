@@ -15,6 +15,8 @@ export interface DiffFilterOptions {
   readonly reviewedFiles?: Readonly<Record<string, DiffReviewedFileEntry>>
   /** Optional fallback digest lookup when a summary does not carry `contentDigest`. */
   readonly getContentDigest?: (file: DiffFileSummary) => string | undefined
+  /** Paths explicitly targeted by navigation that must stay visible regardless of active filters. */
+  readonly pinnedPaths?: ReadonlySet<string>
 }
 
 export interface DiffFilterHiddenCounts {
@@ -111,6 +113,10 @@ export function applyDiffFileFilters(files: readonly DiffFileSummary[], options:
   let reviewed = 0
 
   for (const file of files) {
+    if (options.pinnedPaths?.has(file.path)) {
+      visibleFiles.push(file)
+      continue
+    }
     if (options.hideIgnored && options.ignoredPaths?.has(file.path)) {
       ignored += 1
       continue

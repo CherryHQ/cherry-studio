@@ -375,7 +375,10 @@ function SessionDiffReviewPanel({
   const hasAnyFiles = files.length > 0
   const [filesLoading, setFilesLoading] = useState(false)
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
+  const [pinnedTarget, setPinnedTarget] = useState<{ scopeKey: string; path: string } | null>(null)
   const [searchQuery, setSearchQuery] = useState(() => sessionRecord?.searchQuery ?? '')
+  const searchQueryRef = useRef(searchQuery)
+  searchQueryRef.current = searchQuery
   const [narrowTreeOpen, setNarrowTreeOpen] = useState(false)
   const [containerWidth, setContainerWidth] = useState(0)
   const [ignoredPaths, setIgnoredPaths] = useState<ReadonlySet<string>>(EMPTY_IGNORED_PATHS)
@@ -439,7 +442,7 @@ function SessionDiffReviewPanel({
   selectedFilePathRef.current = selectedFilePath
   const sectionRefs = useRef(new Map<string, HTMLDivElement>())
   const pendingScrollPathRef = useRef<string | null>(null)
-  const scrollHostRef = useRef<HTMLDivElement | null>(null)
+  const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
   const registerSection = useCallback((path: string, element: HTMLDivElement | null) => {
     if (element) sectionRefs.current.set(path, element)
     else sectionRefs.current.delete(path)
@@ -485,7 +488,7 @@ function SessionDiffReviewPanel({
           })
         )
       const version = !full ? (file.contentDigest ?? contextVersion ?? (owner.pluginId ? undefined : file)) : undefined
-      return version ? previews.load(`${owner.key}\0${file.path}`, version, read) : read(signal)
+      return version ? previews.load(`${owner.key}\0${file.path}`, version, read, signal) : read(signal)
     },
     [createSourceContext, fetchScheduler, previews]
   )
@@ -498,7 +501,7 @@ function SessionDiffReviewPanel({
       const ctx = createSourceContext(owner.pluginId, signal)
       const read = (readSignal: AbortSignal) => load({ ...ctx, signal: readSignal }, owner.descriptor.id, file)
       const version = file.contentDigest ?? contextVersion
-      return version ? contexts.load(`${owner.key}\0${file.path}`, version, read) : read(signal)
+      return version ? contexts.load(`${owner.key}\0${file.path}`, version, read, signal) : read(signal)
     },
     [createSourceContext, contexts]
   )
@@ -517,7 +520,7 @@ function SessionDiffReviewPanel({
     (file, reviewed) => {
       const owner = ownerRef.current
       if (!owner || !sessionStorageKey) return
-      const digest = file.contentDigest ?? file.fingerprint
+      const digest = file.contentDigest
       if (!digest) return
       setSessionReviewMap((prev) =>
         updateSessionReviewRecord(prev, sessionStorageKey, (current) =>
@@ -531,6 +534,7 @@ function SessionDiffReviewPanel({
   const persistSearchQuery = useCallback(
     (nextQuery: string) => {
       setSearchQuery(nextQuery)
+      if (nextQuery.trim()) setPinnedTarget(null)
       if (!sessionStorageKey) return
       setSessionReviewMap((prev) =>
         updateSessionReviewRecord(prev, sessionStorageKey, (current) => ({
@@ -541,6 +545,8 @@ function SessionDiffReviewPanel({
     },
     [sessionStorageKey, setSessionReviewMap]
   )
+  const persistSearchQueryRef = useRef(persistSearchQuery)
+  persistSearchQueryRef.current = persistSearchQuery
 
   const loadDeferredHistoryScopes = useCallback(async (): Promise<LoadedScopeEntry[]> => {
     if (!active) return []
@@ -870,7 +876,18 @@ function SessionDiffReviewPanel({
         pendingFilePathRef.current = null
         const targetCandidate = pendingTargetPath ?? selectedFilePathRef.current ?? undefined
         const resolved = findMatchingFile(nextFiles, targetCandidate)
-        if (pendingTargetPath && resolved) pendingScrollPathRef.current = resolved.path
+        if (pendingTargetPath && resolved) {
+          pendingScrollPathRef.current = resolved.path
+          setPinnedTarget({ scopeKey: selectedScope.key, path: resolved.path })
+          const activeQuery = searchQueryRef.current.trim().toLowerCase()
+          if (
+            activeQuery &&
+            !resolved.path.toLowerCase().includes(activeQuery) &&
+            !(resolved.previousPath?.toLowerCase().includes(activeQuery) ?? false)
+          ) {
+            persistSearchQueryRef.current('')
+          }
+        }
         setSelectedFilePath(resolved?.path ?? null)
       } catch (error) {
         if (controller.signal.aborted || seq !== filesSeqRef.current) return
@@ -890,13 +907,17 @@ function SessionDiffReviewPanel({
 
   // Classify workspace-ignored files for built-in session/turn scopes when `hideIgnored` is enabled.
   const isBuiltInScope = Boolean(selectedScope && !selectedScope.pluginId)
+  const ignoreClassifiers = useMemo<DiffSourceEntry[]>(() => {
+    const pluginClassifiers = pluginSources.filter(
+      (entry) => typeof entry.contribution.classifyIgnoredPaths === 'function'
+    )
+    if (pluginClassifiers.length > 0) return pluginClassifiers
+    return typeof builtInSource.classifyIgnoredPaths === 'function' ? [{ contribution: builtInSource }] : []
+  }, [pluginSources, builtInSource])
+  const canHideIgnored = isBuiltInScope && ignoreClassifiers.length > 0
+
   useEffect(() => {
-    if (!active || !isBuiltInScope || !settings.hideIgnored || files.length === 0) {
-      setIgnoredPaths(EMPTY_IGNORED_PATHS)
-      return
-    }
-    const classifiers = pluginSources.filter((entry) => typeof entry.contribution.classifyIgnoredPaths === 'function')
-    if (classifiers.length === 0) {
+    if (!active || !canHideIgnored || !settings.hideIgnored || files.length === 0) {
       setIgnoredPaths(EMPTY_IGNORED_PATHS)
       return
     }
@@ -905,7 +926,7 @@ function SessionDiffReviewPanel({
     void (async () => {
       const merged = new Set<string>()
       await Promise.all(
-        classifiers.map(async (entry) => {
+        ignoreClassifiers.map(async (entry) => {
           try {
             const ignored = await entry.contribution.classifyIgnoredPaths!(
               createSourceContext(entry.pluginId, controller.signal),
@@ -922,7 +943,7 @@ function SessionDiffReviewPanel({
       }
     })()
     return () => controller.abort()
-  }, [active, isBuiltInScope, settings.hideIgnored, files, pluginSources, createSourceContext])
+  }, [active, canHideIgnored, settings.hideIgnored, files, ignoreClassifiers, createSourceContext])
 
   const reviewedFilesForScope = selectedScope ? sessionRecord?.reviewedByScope?.[selectedScope.key] : undefined
 
@@ -930,24 +951,29 @@ function SessionDiffReviewPanel({
     if (!reviewedFilesForScope || files.length === 0) return new Set<string>()
     const set = new Set<string>()
     for (const file of files) {
-      if (isFileReviewed(reviewedFilesForScope, file.path, file.contentDigest ?? file.fingerprint)) {
+      if (isFileReviewed(reviewedFilesForScope, file.path, file.contentDigest)) {
         set.add(file.path)
       }
     }
     return set
   }, [reviewedFilesForScope, files])
 
+  const pinnedPaths = useMemo(
+    () => (pinnedTarget && pinnedTarget.scopeKey === selectedScope?.key ? new Set([pinnedTarget.path]) : undefined),
+    [pinnedTarget, selectedScope?.key]
+  )
+
   const filterResult = useMemo(
     () =>
       applyDiffFileFilters(files, {
         query: searchQuery,
         hideTests: settings.hideTests,
-        hideIgnored: isBuiltInScope && settings.hideIgnored,
+        hideIgnored: canHideIgnored && settings.hideIgnored,
         hideGenerated: settings.hideGenerated,
         hideReviewed: settings.hideReviewed,
-        ignoredPaths: isBuiltInScope ? ignoredPaths : undefined,
+        ignoredPaths: canHideIgnored ? ignoredPaths : undefined,
         reviewedFiles: reviewedFilesForScope,
-        getContentDigest: (file) => file.contentDigest ?? file.fingerprint
+        pinnedPaths
       }),
     [
       files,
@@ -956,9 +982,10 @@ function SessionDiffReviewPanel({
       settings.hideIgnored,
       settings.hideGenerated,
       settings.hideReviewed,
-      isBuiltInScope,
+      canHideIgnored,
       ignoredPaths,
-      reviewedFilesForScope
+      reviewedFilesForScope,
+      pinnedPaths
     ]
   )
   const visibleFiles = filterResult.visibleFiles
@@ -980,8 +1007,8 @@ function SessionDiffReviewPanel({
   // Keep the tree highlight in sync with the topmost visible section via IntersectionObserver,
   // plus a single O(1) scroll-bottom check for short trailing sections.
   useEffect(() => {
-    if (!hasVisibleFiles || awaitingTarget) return
-    const viewport = scrollHostRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    if (!hasVisibleFiles || awaitingTarget || !scrollHost) return
+    const viewport = scrollHost.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
     if (!viewport) return
 
     let observer: IntersectionObserver | undefined
@@ -1027,7 +1054,7 @@ function SessionDiffReviewPanel({
       viewport.removeEventListener('scroll', onScroll)
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [hasVisibleFiles, visibleFiles, isWide, narrowTreeOpen, awaitingTarget])
+  }, [hasVisibleFiles, visibleFiles, scrollHost, awaitingTarget])
 
   const consumePendingTargetRequest = useCallback(() => {
     if (latestTargetSeqRef.current >= 0) {
@@ -1043,6 +1070,7 @@ function SessionDiffReviewPanel({
       if (!targetScope) return
       userInteractedRef.current = true
       consumePendingTargetRequest()
+      setPinnedTarget(null)
       setSelectedScope(targetScope)
       if (sessionStorageKey) {
         setSessionReviewMap((prev) =>
@@ -1089,6 +1117,7 @@ function SessionDiffReviewPanel({
   )
 
   const handleResetFilters = useCallback(() => {
+    setPinnedTarget(null)
     persistSearchQuery('')
     void setSettings({
       hideTests: false,
@@ -1275,7 +1304,7 @@ function SessionDiffReviewPanel({
           ? 'flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground'
           : 'flex w-full min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground'
       }>
-      <div ref={scrollHostRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div ref={setScrollHost} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1">
           {awaitingTarget || !loadedFiles || (filesLoading && !selectedFilePath) ? (
             <div className="p-2">{loadingState}</div>
@@ -1294,21 +1323,18 @@ function SessionDiffReviewPanel({
             </div>
           ) : (
             <DiffReviewProvider value={reviewContext}>
-              {visibleFiles.map((file) => {
-                const digest = file.contentDigest ?? file.fingerprint
-                return (
-                  <DiffFileSection
-                    key={`${selectedScope?.key ?? ''}\0${file.path}`}
-                    ownerKey={loadedFiles.owner.key}
-                    pluginId={loadedFiles.owner.pluginId}
-                    file={file}
-                    contextVersion={loadedFiles.owner.pluginId ? undefined : builtInSource.contextVersion?.(file.path)}
-                    selected={file.path === selectedFilePath}
-                    reviewed={reviewedPaths.has(file.path)}
-                    canReview={Boolean(sessionStorageKey && digest)}
-                  />
-                )
-              })}
+              {visibleFiles.map((file) => (
+                <DiffFileSection
+                  key={`${selectedScope?.key ?? ''}\0${file.path}`}
+                  ownerKey={loadedFiles.owner.key}
+                  pluginId={loadedFiles.owner.pluginId}
+                  file={file}
+                  contextVersion={loadedFiles.owner.pluginId ? undefined : builtInSource.contextVersion?.(file.path)}
+                  selected={file.path === selectedFilePath}
+                  reviewed={reviewedPaths.has(file.path)}
+                  canReview={Boolean(sessionStorageKey && file.contentDigest)}
+                />
+              ))}
             </DiffReviewProvider>
           )}
         </ScrollArea>
@@ -1338,7 +1364,7 @@ function SessionDiffReviewPanel({
 
   const activeFilterBadgeCount =
     (settings.hideTests ? 1 : 0) +
-    (isBuiltInScope && settings.hideIgnored ? 1 : 0) +
+    (canHideIgnored && settings.hideIgnored ? 1 : 0) +
     (settings.hideGenerated ? 1 : 0) +
     (settings.hideReviewed ? 1 : 0)
 
@@ -1374,7 +1400,7 @@ function SessionDiffReviewPanel({
           onSelect={(event) => event.preventDefault()}>
           {t('agent.diff.filters.hide_tests')}
         </DropdownMenuCheckboxItem>
-        {isBuiltInScope ? (
+        {canHideIgnored ? (
           <DropdownMenuCheckboxItem
             checked={settings.hideIgnored}
             onCheckedChange={(checked) => void setSettings({ hideIgnored: checked === true })}
@@ -1407,6 +1433,7 @@ function SessionDiffReviewPanel({
   )
 
   const reviewedCount = reviewedPaths.size
+  const hasHistorySources = orderedSources.some((entry) => typeof entry.contribution.listHistoryScopes === 'function')
 
   return (
     <div ref={rootRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
@@ -1415,7 +1442,7 @@ function SessionDiffReviewPanel({
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           {treeOnRight ? null : treeToggleButton}
 
-          {selectedScope || loadedScopes.length > 0 ? (
+          {selectedScope || loadedScopes.length > 0 || (scopesLoaded && hasHistorySources) ? (
             <DropdownMenu
               onOpenChange={(open) => {
                 if (open) void loadDeferredHistoryScopes()
@@ -1441,6 +1468,9 @@ function SessionDiffReviewPanel({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-80 w-64 overflow-y-auto">
+                {scopeMenu.sections.length === 0 && !historyLoading ? (
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('agent.diff.empty.title')}</div>
+                ) : null}
                 {scopeMenu.sections.map((section, sectionIndex) => (
                   <Fragment key={section.group}>
                     {sectionIndex > 0 && <DropdownMenuSeparator />}

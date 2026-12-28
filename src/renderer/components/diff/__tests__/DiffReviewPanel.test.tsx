@@ -1698,4 +1698,327 @@ describe('DiffReviewPanel', () => {
       expect(sectionFor('.context/cherry-electron-dev/step2.mjs')).toBeDefined()
     })
   })
+
+  it('keeps deferred commit history reachable when primary scopes are empty', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    const listHistoryScopes = vi.fn(async () => [
+      { id: 'vcs:commit:abc1234', kind: 'snapshot' as const, group: 'history' as const, label: 'Git · abc1234 Init' }
+    ])
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.history-only',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: () => [],
+            listHistoryScopes,
+            listFiles: async () => [
+              {
+                path: 'src/init.ts',
+                previousPath: null,
+                kind: 'added',
+                additions: 1,
+                deletions: 0,
+                binary: false,
+                contentDigest: 'commit-1'
+              }
+            ],
+            loadFileDiff: async (_ctx, _scopeId, file) => ({
+              format: 'patch',
+              path: file.path,
+              previousPath: null,
+              kind: file.kind,
+              binary: false,
+              patch: '@@ -0,0 +1 @@\n+export const ok = true',
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    const emptyBuiltIn: AgentDiffSourceContribution = {
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [],
+      listFiles: async () => [],
+      loadFileDiff: async () => ({
+        format: 'hunks',
+        path: '',
+        previousPath: null,
+        kind: 'modified',
+        binary: false,
+        hunks: [],
+        truncated: false
+      })
+    }
+
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={emptyBuiltIn} registry={registry} />)
+
+    const picker = await screen.findByTestId('diff-scope-picker')
+    await user.click(picker)
+    await waitFor(() => expect(listHistoryScopes).toHaveBeenCalledTimes(1))
+    expect(await screen.findByTestId('diff-scope-commits-trigger')).toBeInTheDocument()
+  })
+
+  it('does not show hideIgnored badge without an ignore classifier and disables review checkboxes without contentDigest', async () => {
+    const builtIn: AgentDiffSourceContribution = {
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [{ id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' }],
+      listFiles: async () => [
+        {
+          path: 'src/capped-untracked.ts',
+          previousPath: null,
+          kind: 'untracked',
+          additions: 0,
+          deletions: 0,
+          binary: false,
+          fingerprint: 'untracked::0:0:0'
+        }
+      ],
+      loadFileDiff: async (_ctx, _scopeId, file) => ({
+        format: 'hunks',
+        path: file.path,
+        previousPath: null,
+        kind: file.kind,
+        binary: false,
+        hunks: [{ oldString: '', newString: 'x' }],
+        truncated: false
+      })
+    }
+
+    render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={new UiPluginRegistry()} />
+    )
+
+    await waitFor(() => expect(sectionFor('src/capped-untracked.ts')).toBeDefined())
+    expect(screen.queryByTestId('diff-filter-active-count')).not.toBeInTheDocument()
+    expect(
+      within(sectionFor('src/capped-untracked.ts')!).queryByTestId('diff-section-reviewed-toggle')
+    ).not.toBeInTheDocument()
+  })
+
+  it('reveals an explicitly targeted file even when a saved search query would exclude it', async () => {
+    const builtIn: AgentDiffSourceContribution = {
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [
+        { id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' },
+        { id: 'turn:t1', kind: 'turn', group: 'session', label: 'Turn 1' }
+      ],
+      listFiles: async () => [
+        {
+          path: 'src/alpha.ts',
+          previousPath: null,
+          kind: 'modified',
+          additions: 1,
+          deletions: 1,
+          binary: false,
+          contentDigest: 'alpha-1'
+        },
+        {
+          path: 'src/beta.ts',
+          previousPath: null,
+          kind: 'modified',
+          additions: 1,
+          deletions: 1,
+          binary: false,
+          contentDigest: 'beta-1'
+        }
+      ],
+      loadFileDiff: async (_ctx, _scopeId, file) => ({
+        format: 'hunks',
+        path: file.path,
+        previousPath: null,
+        kind: file.kind,
+        binary: false,
+        hunks: [{ oldString: 'a', newString: 'b' }],
+        truncated: false
+      })
+    }
+
+    const { rerender } = render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={new UiPluginRegistry()} />
+    )
+    await waitFor(() => expect(sectionFor('src/alpha.ts')).toBeDefined())
+
+    // Narrow view to alpha.ts via saved search.
+    fireEvent.change(screen.getByTestId('file-tree-search-input'), { target: { value: 'alpha' } })
+    expect(sectionFor('src/beta.ts')).toBeUndefined()
+
+    // Explicit targetRequest for beta.ts must clear conflicting search and render beta.ts.
+    rerender(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={new UiPluginRegistry()}
+        targetRequest={{ seq: 1, target: { kind: 'turn', turnId: 't1', filePath: 'src/beta.ts' } }}
+      />
+    )
+    await waitFor(() => {
+      expect(sectionFor('src/beta.ts')).toBeDefined()
+      expect(screen.getByTestId('file-tree-search-input')).toHaveValue('')
+    })
+  })
+
+  it('keeps offscreen dehydrated sections dehydrated across wordWrap layout changes', async () => {
+    const user = userEvent.setup()
+    const observerCallbacks: Array<{ cb: IntersectionObserverCallback; rootMargin?: string; elements: Element[] }> = []
+    class TrackingIO implements IntersectionObserver {
+      readonly root = null
+      readonly rootMargin: string
+      readonly scrollMargin = ''
+      readonly thresholds = [0]
+      private readonly record: { cb: IntersectionObserverCallback; rootMargin?: string; elements: Element[] }
+      constructor(cb: IntersectionObserverCallback, opts?: IntersectionObserverInit) {
+        this.rootMargin = opts?.rootMargin ?? ''
+        this.record = { cb, rootMargin: opts?.rootMargin, elements: [] }
+        observerCallbacks.push(this.record)
+      }
+      observe(el: Element) {
+        this.record.elements.push(el)
+      }
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return []
+      }
+    }
+    const prevIO = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = TrackingIO
+
+    try {
+      const builtIn: AgentDiffSourceContribution = {
+        id: 'host.session-turns',
+        order: 100,
+        listScopes: () => [{ id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' }],
+        listFiles: async () => [
+          {
+            path: 'src/first.ts',
+            previousPath: null,
+            kind: 'modified',
+            additions: 1,
+            deletions: 1,
+            binary: false,
+            contentDigest: 'first-1'
+          },
+          {
+            path: 'src/second.ts',
+            previousPath: null,
+            kind: 'modified',
+            additions: 1,
+            deletions: 1,
+            binary: false,
+            contentDigest: 'second-1'
+          }
+        ],
+        loadFileDiff: async (_ctx, _scopeId, file) => ({
+          format: 'hunks',
+          path: file.path,
+          previousPath: null,
+          kind: file.kind,
+          binary: false,
+          hunks: [{ oldString: 'old', newString: 'new' }],
+          truncated: false
+        })
+      }
+
+      render(
+        <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={new UiPluginRegistry()} />
+      )
+      await waitFor(() => expect(sectionFor('src/second.ts')).toBeDefined())
+
+      // Activate second section via lazy-load observer, then give its body a non-zero height and move it out of overscan.
+      const secondEl = sectionFor('src/second.ts')!
+      const lazyRec = observerCallbacks.find((r) => r.rootMargin === '240px 0px' && r.elements.includes(secondEl))
+      expect(lazyRec).toBeDefined()
+      act(() => {
+        lazyRec!.cb(
+          [{ isIntersecting: true, target: secondEl } as unknown as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        )
+      })
+      await waitFor(() => expect(within(secondEl).getByTestId('styled-diff-view')).toBeInTheDocument())
+
+      const bodyWrapper = within(secondEl).getByTestId('styled-diff-view').parentElement!
+      vi.spyOn(bodyWrapper, 'getBoundingClientRect').mockReturnValue({
+        height: 260,
+        width: 500,
+        top: 0,
+        left: 0,
+        right: 500,
+        bottom: 260,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      })
+
+      const overscanRec = observerCallbacks.find((r) => r.rootMargin === '1200px 0px' && r.elements.includes(secondEl))
+      expect(overscanRec).toBeDefined()
+      act(() => {
+        overscanRec!.cb(
+          [{ isIntersecting: false, target: secondEl } as unknown as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        )
+      })
+      await waitFor(() => expect(within(secondEl).getByTestId('diff-section-dehydrated')).toBeInTheDocument())
+
+      // Toggle wordWrap (increments layoutVersion); offscreen dehydrated section must remain dehydrated.
+      await user.click(screen.getByTestId('diff-settings-menu-trigger'))
+      await user.click(await screen.findByRole('menuitemcheckbox', { name: 'agent.preview_pane.settings.word_wrap' }))
+
+      expect(within(secondEl).getByTestId('diff-section-dehydrated')).toBeInTheDocument()
+      expect(within(secondEl).queryByTestId('styled-diff-view')).not.toBeInTheDocument()
+    } finally {
+      globalThis.IntersectionObserver = prevIO
+    }
+  })
+
+  it('rebinds scroll-spy observer to the new viewport when toggling file tree visibility', async () => {
+    const user = userEvent.setup()
+    const scrollRoots: Array<Element | Document | null | undefined> = []
+    class RootCapturingIO implements IntersectionObserver {
+      readonly root: Element | Document | null
+      readonly rootMargin: string
+      readonly scrollMargin = ''
+      readonly thresholds = [0]
+      constructor(_cb: IntersectionObserverCallback, opts?: IntersectionObserverInit) {
+        this.root = opts?.root ?? null
+        this.rootMargin = opts?.rootMargin ?? ''
+        if (opts?.rootMargin === '-40px 0px -70% 0px') scrollRoots.push(opts.root)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return []
+      }
+    }
+    const prevIO = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = RootCapturingIO
+
+    try {
+      render(
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={makeTurnBuiltInSource()}
+          registry={new UiPluginRegistry()}
+        />
+      )
+      await waitFor(() => expect(scrollRoots.length).toBeGreaterThan(0))
+      const initialCount = scrollRoots.length
+
+      // Hiding the file tree swaps the viewer wrapper and mounts a fresh viewport; scroll-spy must rebind.
+      await user.click(screen.getByTestId('diff-tree-toggle'))
+      await waitFor(() => expect(scrollRoots.length).toBeGreaterThan(initialCount))
+      expect(scrollRoots[scrollRoots.length - 1]).not.toBe(scrollRoots[initialCount - 1])
+    } finally {
+      globalThis.IntersectionObserver = prevIO
+    }
+  })
 })

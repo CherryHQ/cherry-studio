@@ -953,4 +953,62 @@ describe('createGitVcsProvider', () => {
     expect(binaryModeTextDiff.binary).toBe(false)
     expect(binaryModeTextDiff.patch).toContain('+GIT binary patch')
   })
+
+  it('reconciles git rm --cached plus worktree edits as a modification even with a modified hint', async () => {
+    sh(repo, 'rm', '--cached', 'a.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\na2-edited\n')
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'working' })
+    const entry = summary.find((item) => item.path === 'a.txt')
+    expect(entry?.kind).toBe('modified')
+
+    // Production vcsDiffSource passes the reconciled `modified` hint; fast path must not return a deletion patch.
+    const diff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt', {
+      hint: { kind: entry!.kind, previousPath: entry!.previousPath }
+    })
+    expect(diff.kind).toBe('modified')
+    expect(diff.patch).not.toContain('deleted file mode')
+    expect(diff.patch).toContain('+a2-edited')
+  })
+
+  it('evaluates checkIgnored relative to a subdirectory workspace rather than the repo root', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '/ignored.txt\n*.log\n')
+    const subDir = path.join(repo, 'packages', 'app')
+    await mkdir(subDir, { recursive: true })
+    await writeFile(path.join(subDir, 'ignored.txt'), 'not root ignored\n')
+    await writeFile(path.join(subDir, 'debug.log'), 'ignored by glob\n')
+
+    const ignored = await provider.checkIgnored(subDir, ['ignored.txt', 'debug.log'])
+    expect(ignored).toEqual(['debug.log'])
+  })
+
+  it('changes contentDigest when a tracked or untracked symlink is retargeted between equal-content files', async () => {
+    await writeFile(path.join(repo, 'two.txt'), 'same content\n')
+    await writeFile(path.join(repo, 'three.txt'), 'same content\n')
+    await symlink('two.txt', path.join(repo, 'tracked-link'))
+    sh(repo, 'add', 'two.txt', 'three.txt', 'tracked-link')
+    sh(repo, 'commit', '-m', 'add symlink fixture')
+
+    // Retarget tracked symlink to three.txt (same target file contents, different symlink target).
+    await rm(path.join(repo, 'tracked-link'))
+    await symlink('three.txt', path.join(repo, 'tracked-link'))
+    await symlink('two.txt', path.join(repo, 'untracked-link'))
+
+    const summary1 = await provider.getDiffSummary(repo, { kind: 'working' })
+    const trackedDigest1 = summary1.find((f) => f.path === 'tracked-link')?.contentDigest
+    const untrackedDigest1 = summary1.find((f) => f.path === 'untracked-link')?.contentDigest
+    expect(trackedDigest1).toBeTruthy()
+    expect(untrackedDigest1).toBeTruthy()
+
+    // Retarget both symlinks to a third equal-content file.
+    await writeFile(path.join(repo, 'four.txt'), 'same content\n')
+    await rm(path.join(repo, 'tracked-link'))
+    await symlink('four.txt', path.join(repo, 'tracked-link'))
+    await rm(path.join(repo, 'untracked-link'))
+    await symlink('three.txt', path.join(repo, 'untracked-link'))
+
+    const summary2 = await provider.getDiffSummary(repo, { kind: 'working' })
+    expect(summary2.find((f) => f.path === 'tracked-link')?.contentDigest).not.toBe(trackedDigest1)
+    expect(summary2.find((f) => f.path === 'untracked-link')?.contentDigest).not.toBe(untrackedDigest1)
+  })
 })

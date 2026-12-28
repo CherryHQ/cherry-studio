@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -160,8 +160,15 @@ function isZeroOid(oid: string): boolean {
 }
 
 async function computeWorkingFileHash(absolutePath: string): Promise<string> {
-  const info = await stat(absolutePath).catch(() => null)
-  if (!info?.isFile()) return 'missing'
+  const info = await lstat(absolutePath).catch(() => null)
+  if (!info) return 'missing'
+  if (info.isSymbolicLink()) {
+    const target = await readlink(absolutePath).catch(() => null)
+    if (target === null) return `symlink:stat:${Math.trunc(info.mtimeMs)}`
+    const hash = createHash('sha1').update(`symlink:${target}`).digest('hex').slice(0, 16)
+    return `symlink:${hash}`
+  }
+  if (!info.isFile()) return 'missing'
   if (info.size > MAX_UNTRACKED_STAT_BYTES) {
     return `stat:${info.size}:${Math.trunc(info.mtimeMs)}`
   }
@@ -241,8 +248,17 @@ function kindFromStatus(status: string): VcsFileChangeKind {
 async function readUntrackedStat(
   absolutePath: string
 ): Promise<{ readonly additions: number; readonly binary: boolean; readonly digest: string }> {
-  const info = await stat(absolutePath).catch(() => null)
-  if (!info?.isFile()) return { additions: 0, binary: false, digest: 'untracked:missing' }
+  const info = await lstat(absolutePath).catch(() => null)
+  if (!info) return { additions: 0, binary: false, digest: 'untracked:missing' }
+  if (info.isSymbolicLink()) {
+    const target = await readlink(absolutePath).catch(() => null)
+    if (target === null) {
+      return { additions: 1, binary: false, digest: `untracked:symlink:stat:${Math.trunc(info.mtimeMs)}` }
+    }
+    const hash = createHash('sha1').update(`symlink:${target}`).digest('hex').slice(0, 16)
+    return { additions: 1, binary: false, digest: `untracked:symlink:${hash}` }
+  }
+  if (!info.isFile()) return { additions: 0, binary: false, digest: 'untracked:missing' }
   if (info.size > MAX_UNTRACKED_STAT_BYTES) {
     return { additions: 0, binary: true, digest: `untracked:stat:${info.size}:${Math.trunc(info.mtimeMs)}` }
   }
@@ -564,9 +580,9 @@ export async function readFileDiff(
     hint?.kind === 'untracked' &&
     (scope.kind === 'working' || scope.kind === 'unstaged' || scope.kind === 'target')
   ) {
-    const info = await stat(path.join(root, filePath)).catch(() => null)
-    if (info?.isFile()) {
-      if (info.size > maxUntrackedBytes) {
+    const info = await lstat(path.join(root, filePath)).catch(() => null)
+    if (info?.isFile() || info?.isSymbolicLink()) {
+      if (info.isFile() && info.size > maxUntrackedBytes) {
         return {
           path: filePath,
           previousPath: null,
@@ -586,7 +602,14 @@ export async function readFileDiff(
   if (hint?.kind && hint.kind !== 'untracked') {
     const pathArgs = hint.previousPath ? [hint.previousPath, filePath] : filePath
     const directPatch = await git.run(buildArgs(revision, 'patch', pathArgs), { cwd: root, signal }).catch(() => '')
-    if (directPatch) {
+    const headerEnd = directPatch.indexOf('\n@@ ')
+    const patchHeader = headerEnd >= 0 ? directPatch.slice(0, headerEnd) : directPatch
+    // Fall through to temp-index reconciliation when a cached-deleted file still exists on disk.
+    const isStaleIndexDeletion =
+      Boolean(getReconcilableBaseTreeish(revision)) &&
+      hint.kind !== 'deleted' &&
+      /^deleted file mode /m.test(patchHeader)
+    if (directPatch && !isStaleIndexDeletion) {
       return formatPatchDiff(filePath, hint.previousPath ?? null, hint.kind, directPatch, maxPatchBytes)
     }
   }
@@ -602,8 +625,8 @@ export async function readFileDiff(
         outcome: 'response-received'
       })
     }
-    const info = await stat(path.join(root, filePath)).catch(() => null)
-    if (info && info.size > maxUntrackedBytes) {
+    const info = await lstat(path.join(root, filePath)).catch(() => null)
+    if (info?.isFile() && info.size > maxUntrackedBytes) {
       return {
         path: filePath,
         previousPath: null,
@@ -639,8 +662,8 @@ export async function readFileDiff(
             outcome: 'response-received'
           })
         }
-        const info = await stat(path.join(root, filePath)).catch(() => null)
-        if (info && info.size > maxUntrackedBytes) {
+        const info = await lstat(path.join(root, filePath)).catch(() => null)
+        if (info?.isFile() && info.size > maxUntrackedBytes) {
           return {
             path: filePath,
             previousPath: null,

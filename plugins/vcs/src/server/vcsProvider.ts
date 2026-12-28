@@ -525,8 +525,9 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
     },
 
     async checkIgnored(cwd, paths, callOpts) {
-      const root = await requireRoot(cwd, callOpts)
-      return checkIgnoredPaths(git, root, paths, toSignal(callOpts))
+      // Validate Git repository membership while evaluating relative paths from the workspace directory itself.
+      await requireRoot(cwd, callOpts)
+      return checkIgnoredPaths(git, cwd, paths, toSignal(callOpts))
     },
 
     async stage(cwd, paths, callOpts) {
