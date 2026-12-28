@@ -1596,6 +1596,10 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
   // in-progress edit. // ceiling: a cold cache would show defaults until reopen.
   const [draft, setDraft] = useState(settings)
   const [showToken, setShowToken] = useState(false)
+  // The open dialog traps focus, so a failed write is shown inside it; the window toast is unreachable.
+  const [saveError, setSaveError] = useState<unknown>(null)
+  // A fresh token per open session; a write that settles once it is gone reports through the toast.
+  const sessionRef = useRef<object | null>(null)
   const tokenId = useId()
   const tokenDescriptionId = useId()
   const settingsRef = useRef(settings)
@@ -1616,6 +1620,11 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
       draftRef.current = settingsRef.current
       setDraft(settingsRef.current)
       setShowToken(false)
+      setSaveError(null)
+      sessionRef.current = {}
+    }
+    return () => {
+      sessionRef.current = null
     }
   }, [open])
 
@@ -1627,15 +1636,25 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
     const next = { ...draftRef.current, ...updates }
     draftRef.current = next
     setDraft(next)
+    const session = sessionRef.current
     commitQueueRef.current = commitQueueRef.current
       .then(() => setSettings(next))
-      .catch((error) => {
-        toast.error({
-          title: t('common.save_failed'),
-          cause: error,
-          data: { source: 'settings.dependencies', operation: 'binary.save_install_settings' }
-        })
-      })
+      .then(
+        () => {
+          if (session && session === sessionRef.current) setSaveError(null)
+        },
+        (error) => {
+          if (session && session === sessionRef.current) {
+            setSaveError(error)
+            return
+          }
+          toast.error({
+            title: t('common.save_failed'),
+            cause: error,
+            data: { source: 'settings.dependencies', operation: 'binary.save_install_settings' }
+          })
+        }
+      )
   }
   const commitUrl = (key: 'githubMirror' | 'npmRegistry' | 'pipIndexUrl', value: string) => {
     const trimmed = value.trim()
@@ -1728,6 +1747,20 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
             checked={draft.verifySignatures}
             onCheckedChange={(verifySignatures) => commit({ verifySignatures })}
           />
+          {saveError ? (
+            <ErrorNotice
+              variant="inline"
+              title={t('common.save_failed')}
+              detail={
+                <ErrorDetailAction
+                  error={saveError}
+                  message={t('common.save_failed')}
+                  operation="binary.save_install_settings"
+                  source="settings.dependencies"
+                />
+              }
+            />
+          ) : null}
         </div>
       </DialogContent>
     </Dialog>

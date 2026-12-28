@@ -236,7 +236,8 @@ describe('EnvironmentDependencies', () => {
     })
   })
 
-  it('titles a failed field write toast with the translated conclusion without closing the dialog', async () => {
+  // The dialog traps focus, so a Details control in the window toast would be out of keyboard reach.
+  it('reports a failed field write inside the open dialog with Details carrying the raw cause', async () => {
     const writeError = new Error('preference write failed')
     setInstallSettingsMock.mockRejectedValueOnce(writeError)
     render(<EnvironmentDependencies />)
@@ -245,13 +246,45 @@ describe('EnvironmentDependencies', () => {
     fireEvent.change(mirror, { target: { value: 'https://ghfast.top' } })
     fireEvent.blur(mirror)
 
-    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.objectContaining({ cause: writeError })))
+    const dialog = screen.getByRole('dialog')
+    expect(await within(dialog).findByText('common.save_failed')).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent('preference write failed')
+    expect(toastMock.error).not.toHaveBeenCalled()
+    const detail = within(dialog).getByRole('button', { name: /common\.detail/ })
+    detail.focus()
+    expect(detail).toHaveFocus()
+    fireEvent.click(detail)
+    await waitFor(() => expect(openErrorDetail).toHaveBeenCalledTimes(1))
+    expect(openErrorDetail.mock.calls[0][0].context).toMatchObject({
+      message: 'preference write failed',
+      operation: 'binary.save_install_settings',
+      source: 'settings.dependencies'
+    })
+  })
+
+  it('reports a field write that fails after the dialog closed through the toast, not the reopened dialog', async () => {
+    let rejectWrite!: (error: Error) => void
+    setInstallSettingsMock.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectWrite = reject
+        })
+    )
+    render(<EnvironmentDependencies />)
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
+    fireEvent.click(screen.getByText('settings.dependencies.installSettings.verifySignatures.label'))
+    await waitFor(() => expect(setInstallSettingsMock).toHaveBeenCalled())
+    fireEvent.click(screen.getByTestId('dialog-close'))
+    await act(async () => rejectWrite(new Error('preference write failed')))
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1))
+    expect(toastMock.error.mock.calls[0][0]).toMatchObject({ title: 'common.save_failed' })
     expect(reportedFailure('install-settings-save')).toMatchObject({
       message: 'preference write failed',
       operation: 'binary.save_install_settings'
     })
-    expect(toastMock.error.mock.calls[0][0]).toMatchObject({ title: 'common.save_failed' })
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('settings.dependencies.installSettings.title'))
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('common.save_failed')
   })
 
   it.each(['javascript:alert(1)', 'https://user:password@example.com'])(
