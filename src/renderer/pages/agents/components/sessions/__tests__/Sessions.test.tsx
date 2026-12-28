@@ -763,7 +763,9 @@ vi.mock('react-i18next', () => ({
         'common.more': 'More',
         'common.name': 'Name',
         'common.open_in': `Open in ${options?.name ?? ''}`,
+        'common.open_in_menu': 'Open in',
         'common.open_in_new_tab': 'Open in new tab',
+        'common.pin': 'Pin',
         'common.rename': 'Rename',
         'tab.open_in_new_window': 'Open in New Window',
         'common.required_field': 'Required field',
@@ -2440,11 +2442,12 @@ describe('Sessions', () => {
       fireEvent.contextMenu(session)
       const menu = session.closest('[data-testid="context-menu"]')
       const menuContent = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
-      const openInTab = menuContent.getByRole('menuitem', { name: 'Open in new tab' })
-      const openInWindow = menuContent.getByRole('menuitem', { name: 'Open in New Window' })
-      expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      const openInTrigger = menuContent.getByRole('button', { name: 'Open in' })
+      const openInSubmenu = openInTrigger.parentElement!
+      const openInTab = within(openInSubmenu).getByRole('menuitem', { name: 'Open in new tab' })
+      const openInWindow = within(openInSubmenu).getByRole('menuitem', { name: 'Open in New Window' })
+      expect(openInSubmenu.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       expect(openInTab.nextElementSibling).toBe(openInWindow)
-      expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       const animationFrameCallbacks: FrameRequestCallback[] = []
       const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
         animationFrameCallbacks.push(callback)
