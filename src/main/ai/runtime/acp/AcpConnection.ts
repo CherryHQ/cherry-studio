@@ -362,6 +362,9 @@ export async function prewarmAcpConnection(input: {
   ) {
     return
   }
+  // Skip deferred system workspaces that have not been materialized on disk yet.
+  const cwdStat = await fs.stat(cwd).catch(() => null)
+  if (!cwdStat?.isDirectory()) return
   const bypassArgs = launchBypass && getAcpLaunchBypassArgs(config)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 20_000)

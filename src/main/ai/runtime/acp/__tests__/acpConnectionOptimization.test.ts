@@ -32,7 +32,9 @@ describe('ACP connection speed & capability cache optimizations', () => {
     setSpy.mockClear()
     getSpy.mockClear()
     vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
-      name === 'CacheService' ? { get: getSpy, set: setSpy } : undefined) as typeof application.getExisting)
+      name === 'CacheService'
+        ? { getPersist: getSpy, setPersist: setSpy }
+        : undefined) as typeof application.getExisting)
   })
 
   afterEach(() => {
@@ -41,12 +43,17 @@ describe('ACP connection speed & capability cache optimizations', () => {
 
   it('hashes env secrets in cache keys, deduplicates unchanged writes, strips liveOnly options, and restores per-model thoughtLevel', () => {
     const config = {
-      providerId: 'prov-1',
       presetId: 'opencode' as const,
       args: ['acp'],
       env: { API_KEY: 'super-secret-value' }
     }
+    const runtimeConfigWithProvider = {
+      ...config,
+      providerId: 'prov-1',
+      providerCatalogFingerprint: 'fp-1'
+    }
     const key = acpCapabilityCacheKey(config)
+    expect(key).toBe(acpCapabilityCacheKey(runtimeConfigWithProvider))
     expect(key).not.toContain('super-secret-value')
     expect(key).toMatch(/^[a-f0-9]{64}$/)
 

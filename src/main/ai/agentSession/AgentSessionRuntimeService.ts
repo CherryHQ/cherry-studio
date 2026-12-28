@@ -2095,6 +2095,7 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     if (input.interactionWindowId) entry.interactionWindowId = input.interactionWindowId
 
+    let latestRuntimeStatusAdd: AgentPartChange | undefined
     const start = async (controller: NonNullable<AgentSessionRun['controller']>) => {
       try {
         this.clearIdleTimer(entry)
@@ -2120,10 +2121,34 @@ export class AgentSessionRuntimeService extends BaseService {
         // state transition atomically transfers that buffer to this exact turn before admission.
         this.applyRuntimeStateEvent(entry, { type: 'flush-transition', turn })
         if (!this.isTurnLive(entry, turn)) return
-        const onStage = (stage: NonNullable<RuntimeStatusPartData>) => {
-          if (this.isTurnLive(entry, turn)) {
-            controller.enqueue({ type: 'data-runtime-status', id: 'runtime-status', data: stage })
+        const runtimeStatusPartId = `${turn.runId}:runtime-status`
+        let runtimeStatusAdded = false
+        const emitRuntimeStatus = (stage: RuntimeStatusPartData) => {
+          if (!this.isTurnLive(entry, turn)) return
+          const part = { type: 'data-runtime-status' as const, id: 'runtime-status', data: stage }
+          const addPatch: AgentPartChange = {
+            type: 'part-add',
+            partId: runtimeStatusPartId,
+            placement: { messageId: turn.runId, pos: 0 },
+            archiveMessageId: turn.runId,
+            part
           }
+          latestRuntimeStatusAdd = stage ? addPatch : undefined
+          if (!runtimeStatusAdded) {
+            runtimeStatusAdded = true
+            controller.part(addPatch)
+          } else {
+            controller.part({
+              type: 'part-put',
+              partId: runtimeStatusPartId,
+              archiveMessageId: turn.runId,
+              part
+            })
+          }
+          controller.enqueue({ type: 'data-runtime-status', id: 'runtime-status', data: stage })
+        }
+        const onStage = (stage: NonNullable<RuntimeStatusPartData>) => {
+          emitRuntimeStatus(stage)
         }
         let listeners = this.connectionStageListeners.get(entry)
         if (!listeners) {
@@ -2141,7 +2166,7 @@ export class AgentSessionRuntimeService extends BaseService {
           if (listeners.size === 0) this.connectionStageListeners.delete(entry)
         }
         if (!connected || !this.isCurrentEntry(entry) || !this.isTurnLive(entry, turn)) return
-        controller.enqueue({ type: 'data-runtime-status', id: 'runtime-status', data: null })
+        if (runtimeStatusAdded) emitRuntimeStatus(null)
         await this.admitTurn(entry, turn)
       } catch (error) {
         controller.error(error)
@@ -2156,7 +2181,14 @@ export class AgentSessionRuntimeService extends BaseService {
     const reconciled = new Emitter<readonly ExecutionPart[]>()
     return {
       kind: 'messages',
-      onPart: parts.event,
+      onPart: (listener) => {
+        const sub = parts.event(listener)
+        if (latestRuntimeStatusAdd) {
+          const snapshot = latestRuntimeStatusAdd
+          queueMicrotask(() => listener(snapshot))
+        }
+        return sub
+      },
       onMessageReconciled: reconciled.event,
       readParts: () => turn.projection?.replyEntries(turn.runId) ?? [],
       stream: new ReadableStream<MessageStreamEvent>({

@@ -7,7 +7,6 @@ import {
   getLocalPermissionChoice,
   type CachedAcpCapabilities,
   type LocalAgentConfiguration,
-  type LocalAgentRuntime,
   type LocalAgentSessionInfo
 } from '@shared/ai/localAgent'
 
@@ -17,8 +16,7 @@ const logger = loggerService.withContext('AcpCapabilityCache')
 const CACHE_KEY = 'local_agent.acp_capabilities' as const
 const MAX_CACHED_ENTRIES = 64
 
-type CacheIdentity = Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args' | 'env'> &
-  Partial<Pick<LocalAgentRuntime, 'providerId' | 'providerCatalogFingerprint'>>
+type CacheIdentity = Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args' | 'env'>
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')
@@ -33,14 +31,7 @@ export function acpCapabilityCacheKey(config: CacheIdentity): string {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => [key, sha256(value)])
   return sha256(
-    JSON.stringify([
-      config.providerId ?? null,
-      config.providerCatalogFingerprint ?? null,
-      config.presetId ?? null,
-      config.executableOverride ?? null,
-      config.args ?? [],
-      sortedEnv
-    ])
+    JSON.stringify([config.presetId ?? null, config.executableOverride ?? null, config.args ?? [], sortedEnv])
   )
 }
 
@@ -48,7 +39,7 @@ function readStore(): Record<string, CachedAcpCapabilities> | undefined {
   try {
     const cache = application.getExisting('CacheService')
     if (!cache) return undefined
-    const raw = cache.get(CACHE_KEY)
+    const raw = typeof cache.getPersist === 'function' ? cache.getPersist(CACHE_KEY) : cache.get(CACHE_KEY)
     return raw && typeof raw === 'object' ? (raw as Record<string, CachedAcpCapabilities>) : {}
   } catch {
     return undefined
@@ -59,7 +50,8 @@ function writeStore(next: Record<string, CachedAcpCapabilities>): void {
   try {
     const cache = application.getExisting('CacheService')
     if (!cache) return
-    cache.set(CACHE_KEY, next)
+    if (typeof cache.setPersist === 'function') cache.setPersist(CACHE_KEY, next)
+    else cache.set(CACHE_KEY, next)
   } catch (error) {
     logger.debug('Failed to persist ACP capability cache', { error })
   }
