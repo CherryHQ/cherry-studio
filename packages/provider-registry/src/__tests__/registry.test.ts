@@ -25,6 +25,7 @@ describe('portable registry', () => {
   it('ships CLōD as a keyed OpenAI-compatible provider', () => {
     const provider = createRegistry(bundledCatalog).findProvider('clod')
 
+    expect(provider?.authOptional).not.toBe(true)
     expect(provider).toMatchObject({
       name: 'CLōD',
       availableInEditions: ['global'],

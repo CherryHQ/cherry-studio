@@ -1217,6 +1217,7 @@ const clodFetcher: ModelFetcher = {
       responseSchema: ClodModelsResponseSchema,
       abortSignal: signal
     })
+    warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
         .filter((m) => !m.modality || CLOD_CHAT_MODALITIES.has(m.modality) || m.modality === 'embedding')
@@ -1224,7 +1225,6 @@ const clodFetcher: ModelFetcher = {
           const isEmbedding = m.modality === 'embedding'
           return toModel(m.id, provider, {
             ownedBy: m.owned_by,
-            ...(m.context_length ? { contextWindow: m.context_length } : {}),
             ...(isEmbedding
               ? { endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS], capabilities: [MODEL_CAPABILITY.EMBEDDING] }
               : {})

@@ -21,7 +21,7 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
+import { AIHubMixModelsResponseSchema, ClodModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -2629,26 +2629,43 @@ describe('listModels — CLōD modality filter', () => {
     data: [
       { id: 'clod/qwen3p5-9b', owned_by: 'CLōD', context_length: 262144, modality: 'chat' },
       { id: 'clod/bge-m3', owned_by: 'CLōD', context_length: 8192, modality: 'embedding' },
-      { id: 'clod/seedance-2-5', owned_by: 'CLōD', context_length: null, modality: 'video' },
+      { id: 'clod/seedance-2-5', owned_by: 'CLōD', context_length: 'n/a', modality: 'video' },
       { id: 'clod/flux-1-schnell', owned_by: 'CLōD', context_length: null, modality: 'image' },
+      { id: 'clod/whisper-v3', owned_by: 'CLōD', context_length: null, modality: 'stt' },
+      { id: 'clod/kokoro-tts', owned_by: 'CLōD', context_length: null, modality: 'tts' },
+      { id: 12345, owned_by: 'CLōD', modality: 'chat' },
       { id: 'clod/untagged', owned_by: 'CLōD' }
     ]
   }
 
-  it('keeps chat and embedding models and drops image, video and audio models', async () => {
-    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: catalog })
+  it('keeps chat and embedding models, drops image/video/audio models, isolates malformed rows, and leaves contextWindow to the registry', async () => {
+    const parsed = ClodModelsResponseSchema.parse(catalog)
+    expect(parsed.skippedModelCount).toBe(1)
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: parsed })
     const { models } = await listModels(provider, undefined, { throwOnError: true })
     expect(models.map((m) => m.apiModelId)).toEqual(['clod/qwen3p5-9b', 'clod/bge-m3', 'clod/untagged'])
-    expect(models[0]).toMatchObject({ ownedBy: 'CLōD', contextWindow: 262144 })
+    expect(models[0]).toMatchObject({ ownedBy: 'CLōD' })
+    expect(models[0].contextWindow).toBeUndefined()
     expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_EMBEDDINGS])
     expect(models[1].capabilities).toContain(MODEL_CAPABILITY.EMBEDDING)
   })
 
-  it('reads https://api.clod.io/v1/models with the provider key', async () => {
+  it('reads https://api.clod.io/v1/models with the provider key, abort signal, and custom headers', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [] } })
-    await listModels(provider)
+    const signal = new AbortController().signal
+    await listModels(
+      makeProvider({
+        ...provider,
+        id: 'clod-copy',
+        presetProviderId: 'clod',
+        settings: { extraHeaders: { 'X-Custom': 'keep' } }
+      }),
+      signal
+    )
     const request = aiSdkGetFromApiMock.mock.calls[0][0]
     expect(request.url).toBe('https://api.clod.io/v1/models')
+    expect(request.abortSignal).toBe(signal)
     expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
