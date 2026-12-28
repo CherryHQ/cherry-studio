@@ -11,9 +11,9 @@ import {
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskRunSummaryLine } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useTask, useUpdateTask } from '@renderer/hooks/agent/useTasks'
@@ -29,22 +29,6 @@ const SelectableTaskFormDialog = lazy(async () => {
   const module = await import('@renderer/components/ScheduledTask/SelectableTaskFormDialog')
   return { default: module.SelectableTaskFormDialog }
 })
-
-function formatNextRun(value: string) {
-  const date = new Date(value)
-  const time = date.toLocaleString(undefined, {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  })
-  // Some locales place an inline zone name mid-date ("10/16 GMT+8 21:00"); append it instead.
-  const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
-    .formatToParts(date)
-    .find((part) => part.type === 'timeZoneName')?.value
-  return zone ? `${time} (${zone})` : time
-}
 
 export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResult }) {
   const { t } = useTranslation()
@@ -76,7 +60,8 @@ export function ScheduledTaskToolInline({ result }: { result: ScheduledTaskResul
 
 function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const format = useScheduledTaskFormat()
+  const actions = useOptionalMessageListActions('tool')
   const { agent } = useAgent(task.agentId)
   const { channels } = useChannels()
   const { updateTask } = useUpdateTask()
@@ -111,9 +96,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   // A one-time run's date is its schedule, so it is shown once instead of repeating as "next run".
   const schedule =
     trigger.kind === 'once'
-      ? `${t('agent.tasks.schedule.once')} · ${formatNextRun(new Date(trigger.at).toISOString())}`
-      : getTriggerSummary(trigger, t)
-  const nextRun = !isOnce && task.status === 'active' && task.nextRun ? formatNextRun(task.nextRun) : undefined
+      ? `${t('agent.tasks.schedule.once')} · ${format.dateTimeWithZone(new Date(trigger.at).toISOString())}`
+      : format.triggerSummary(trigger)
+  const nextRun =
+    !isOnce && task.status === 'active' && task.nextRun ? format.dateTimeWithZone(task.nextRun) : undefined
 
   const runExclusive = async <T,>(operation: () => Promise<T>): Promise<T> => {
     setBusy(true)

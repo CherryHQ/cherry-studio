@@ -174,8 +174,9 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   }
 
   /**
-   * Both detail objects and their counts are required by the Responses schema, so a
-   * breakdown the projection did not report is emitted as 0 instead of being omitted.
+   * @quirk responses-usage-details-required: Codex rejects missing input/output_tokens_details
+   * @why Responses schema mandates both detail objects so unreported counts must emit 0
+   * @revisit Strict Responses clients treat missing detail sub-objects as optional
    */
   private buildUsage(): StreamingUsage {
     return {

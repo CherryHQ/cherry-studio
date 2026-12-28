@@ -1,5 +1,26 @@
 # @cherrystudio/agent-runtime-muse-code-acp
 
+## 0.1.4
+
+### Patch Changes
+
+- Updated dependencies [[`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35)]:
+  - @cherrystudio/agent-runtime@0.3.0
+
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [[`b991352`](https://github.com/CherryHQ/cherry-studio/commit/b991352064e2ac52193baea914a787cb0d3bb5c4), [`44a1b19`](https://github.com/CherryHQ/cherry-studio/commit/44a1b1907d9d85501851137529092409a923d7ac), [`422c06c`](https://github.com/CherryHQ/cherry-studio/commit/422c06c95c10e49c9b47d0be9706be3946fe1b8a)]:
+  - @cherrystudio/agent-runtime@0.2.0
+
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [[`de09b40`](https://github.com/CherryHQ/cherry-studio/commit/de09b404e086efd2d424535d542098ded85dab75)]:
+  - @cherrystudio/agent-runtime@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes

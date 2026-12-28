@@ -61,6 +61,7 @@ export function AzureApiVersionField({
 interface ApiHostFieldProps {
   providerIdForSettings: string
   apiHost: string
+  hostPreview: string
   isCherryIN: boolean
   isChineseUser: boolean
   isVertexAI: boolean
@@ -74,6 +75,7 @@ interface ApiHostFieldProps {
 export function ApiHostField({
   providerIdForSettings,
   apiHost,
+  hostPreview,
   isCherryIN,
   isChineseUser,
   isVertexAI,
@@ -86,13 +88,22 @@ export function ApiHostField({
   const { t } = useTranslation()
   const [apiHostCopied, copyApiHost] = useCopyToClipboard()
   const trimmedApiHost = apiHost.trim()
+  const showHostPreview = Boolean(hostPreview)
+  const previewHelp = showHostPreview ? (
+    <div className="pt-1 text-[12px] leading-[1.35] break-all text-muted-foreground">
+      {t('settings.provider.api_host_preview', { url: hostPreview })}
+    </div>
+  ) : undefined
   const help = isVertexAI ? (
     <div className="space-y-1 pt-1">
       <div className="text-[12px] leading-[1.35] text-muted-foreground">
         {t('settings.provider.vertex_ai.api_host_help')}
       </div>
+      {previewHelp}
     </div>
-  ) : undefined
+  ) : (
+    previewHelp
+  )
 
   return (
     <ProviderField
@@ -109,7 +120,7 @@ export function ApiHostField({
           <div className="flex min-w-0 flex-1">
             <CherryInSettings providerId={providerIdForSettings} />
           </div>
-          <Tooltip content={t('settings.provider.request_configuration_tooltip')}>
+          <Tooltip asChild content={t('settings.provider.request_configuration_tooltip')}>
             <span className="inline-flex shrink-0">
               <button
                 type="button"
@@ -151,7 +162,7 @@ export function ApiHostField({
             ) : null}
           </InputGroup>
           {isApiHostResettable ? (
-            <Tooltip content={t('settings.provider.api.url.reset')}>
+            <Tooltip asChild content={t('settings.provider.api.url.reset')}>
               <span className="inline-flex shrink-0">
                 <button
                   type="button"
@@ -165,7 +176,7 @@ export function ApiHostField({
               </span>
             </Tooltip>
           ) : null}
-          <Tooltip content={t('settings.provider.request_configuration_tooltip')}>
+          <Tooltip asChild content={t('settings.provider.request_configuration_tooltip')}>
             <span className="inline-flex shrink-0">
               <button
                 type="button"
@@ -242,7 +253,7 @@ export function AnthropicApiHostField({
             </InputGroupAddon>
           ) : null}
         </InputGroup>
-        <Tooltip content={t('settings.provider.request_configuration_tooltip')}>
+        <Tooltip asChild content={t('settings.provider.request_configuration_tooltip')}>
           <span className="inline-flex shrink-0">
             <button
               type="button"

@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   findById: vi.fn(),
   readFile: vi.fn(),
   getDeferredToolOutput: vi.fn(() => ({ found: false as const })),
-  resolveMessageId: vi.fn(() => undefined),
+  resolveMessageId: vi.fn<() => string | undefined>(() => undefined),
   getSessionToolOutput: vi.fn()
 }))
 
@@ -129,5 +129,34 @@ describe('tool result image resource projection', () => {
 
     mocks.getSessionToolOutput.mockReturnValue({ found: true, output })
     await expect(readToolResultImage({ ...ref, topicId: 'agent-session:s1' }, 1)).resolves.toBeUndefined()
+  })
+
+  it('projects and reads Anthropic source.base64 inline images and forwards partId to persisted lookup', async () => {
+    const payload = Buffer.from('jpeg-bytes')
+    const output = [
+      { type: 'text', text: 'caption' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: payload.toString('base64') } }
+    ]
+    expect(projectToolResultImageResources(output, { ...ref, partId: 'part-1' })).toEqual([
+      output[0],
+      {
+        type: 'resource_link',
+        uri: 'cherry-media://tool-result/topic%3A1/message%2F1/call%201/0?part=part-1',
+        name: 'image',
+        mimeType: 'image/jpeg'
+      }
+    ])
+
+    mocks.getSessionToolOutput.mockClear()
+    mocks.resolveMessageId.mockReturnValueOnce('msg-1')
+    mocks.getSessionToolOutput.mockReturnValue({ found: true, output })
+    await expect(
+      readToolResultImage(
+        { topicId: 'agent-session:s1', messageId: 'msg-1', toolCallId: 'call-1', partId: 'part-1' },
+        0
+      )
+    ).resolves.toEqual({ data: payload, mimeType: 'image/jpeg' })
+    expect(mocks.resolveMessageId).toHaveBeenCalledWith('s1', 'part-1', 'call-1')
+    expect(mocks.getSessionToolOutput).toHaveBeenCalledWith('s1', 'msg-1', 'call-1', 'part-1')
   })
 })

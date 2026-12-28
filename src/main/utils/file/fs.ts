@@ -368,6 +368,11 @@ export interface ReadableFileSnapshot {
  * replacement.
  */
 export async function openReadableFileSnapshot(target: AbsoluteFilePath): Promise<ReadableFileSnapshot> {
+  /**
+   * @quirk ntfs-bigint-file-snapshot-identity: Read path/handle dev+ino with { bigint: true } but read mtimeMs from a Number stat and floor it
+   * @why Windows NTFS 64-bit file IDs exceed 2^53 and collide as JS Numbers, while BigInt mtimeMs truncation can disagree with Number rounding at millisecond boundaries
+   * @revisit Remove dual stat only if Node guarantees lossless Number mtimeMs parity with BigInt stat and optimistic-write version checks migrate to BigInt
+   */
   const pathStat = await fsLstat(target, { bigint: true })
   if (!pathStat.isFile()) throw new Error('Snapshot source is not a regular file')
 
@@ -545,6 +550,11 @@ export async function prepareAtomicWrite(
   try {
     try {
       await tmpHandle.writeFile(bytes)
+      /**
+       * @quirk atomic-write-flush-open-handle: Sync the original write fd before closing instead of reopening r+ on commit
+       * @why GVfs/SMB shares reject r+ reopen with ENOTSUP after sequential write, and Node WriteStream autoClose does not guarantee fsync before handoff
+       * @revisit Never remove unless GVfs/SMB supports r+ reopen and Node stream commit guarantees fd fsync
+       */
       await tmpHandle.sync()
     } catch (err) {
       await tmpHandle.close().catch(() => undefined)
@@ -727,8 +737,9 @@ export function createPreparedAtomicWriteStream(
   return new AtomicWriteStreamImpl(target, onPrepared, options)
 }
 
-async function prepareAtomicCopyStream(
-  src: AbsoluteFilePath,
+/** Stream `source` into a prepared tmp file without replacing `dest` yet. */
+export async function prepareAtomicWriteStream(
+  source: Readable,
   dest: AbsoluteFilePath,
   signal?: AbortSignal
 ): Promise<PreparedAtomicWrite> {
@@ -737,12 +748,20 @@ async function prepareAtomicCopyStream(
     result = prepared
   })
   if (signal) {
-    await pipeline(createReadStream(src), writer, { signal })
+    await pipeline(source, writer, { signal })
   } else {
-    await pipeline(createReadStream(src), writer)
+    await pipeline(source, writer)
   }
-  if (!result) throw new Error(`Atomic copy to ${dest} finished without a prepared write`)
+  if (!result) throw new Error(`Atomic stream write to ${dest} finished without a prepared write`)
   return result
+}
+
+async function prepareAtomicCopyStream(
+  src: AbsoluteFilePath,
+  dest: AbsoluteFilePath,
+  signal?: AbortSignal
+): Promise<PreparedAtomicWrite> {
+  return prepareAtomicWriteStream(createReadStream(src), dest, signal)
 }
 
 /** Copy `src` into a prepared tmp file without replacing `dest` yet. */

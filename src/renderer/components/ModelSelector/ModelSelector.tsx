@@ -26,11 +26,21 @@ import {
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
-import { Avatar, AvatarFallback, Button, Checkbox, DragDropRoot, Tooltip } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
+import {
+  Avatar,
+  AvatarFallback,
+  Button,
+  Checkbox,
+  DragDropRoot,
+  Selector,
+  type SelectorLayout,
+  Tooltip,
+  useSelectorLayout
+} from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
@@ -39,14 +49,11 @@ import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { getInsertionSide } from '@renderer/utils/dragDrop'
-import { getModelLogoRef } from '@renderer/utils/model'
 import { isDev } from '@renderer/utils/platform'
 import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
 
-import type { SelectorShellBottomAction, SelectorShellLayout } from '../SelectorShell'
-import { SelectorShell } from '../SelectorShell'
 import type { ModelSelectorTag } from './filters'
 import { ModelSelectorDetailCard, ModelSelectorHoverCard } from './ModelSelectorDetailCard'
 import { ModelSelectorRow, ModelSelectorRowActionButton } from './ModelSelectorRow'
@@ -273,7 +280,7 @@ function SortablePinnedModelRow({
       {children}
       <GripVertical
         aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 left-0 size-3 -translate-y-1/2 text-muted-foreground opacity-0 group-hover/pin:opacity-100 group-focus-within/pin:opacity-100"
+        className="pointer-events-none absolute top-1/2 left-0 size-3 -translate-y-1/2 text-muted-foreground opacity-0 group-focus-within/pin:opacity-100 group-hover/pin:opacity-100"
       />
     </div>
   )
@@ -319,10 +326,10 @@ function ModelRow({
   isPinActionDisabled: boolean
   isSelected: boolean
   ariaSelected?: boolean
-  detailPortalContainer?: SelectorShellLayout['portalContainer']
+  detailPortalContainer?: SelectorLayout['portalContainer']
   t: (key: string) => string
 }) {
-  const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
+  const icon = useModelLogo(item.model, item.provider.id)
   const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>(item.model.name)
   const providerName = getProviderDisplayName(item.provider)
   // Two providers can serve the same model under the same API identifier.
@@ -380,7 +387,7 @@ function ModelRow({
       pinned={item.isPinned}
       selected={isSelected}
       onClick={() => onPin(item.modelId, item.key, item.groupKind)}>
-      <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
+      <Star className={cn('size-3', item.isPinned && 'lucide-custom fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
   const actions =
@@ -426,12 +433,12 @@ function ModelRow({
               : `model-selector-item-${item.modelId}`
         }}>
         <Tooltip content={item.model.name} delay={300} isDisabled={!isNameOverflowing} asChild>
-          <span ref={nameRef} className="min-w-0 max-w-full shrink-0 truncate">
+          <span ref={nameRef} className="max-w-full min-w-0 shrink-0 truncate">
             {item.model.name}
           </span>
         </Tooltip>
         {disambiguationLabel && (
-          <span className="min-w-0 flex-[1_999_0%] truncate text-muted-foreground text-xs" title={disambiguationLabel}>
+          <span className="min-w-0 flex-[1_999_0%] truncate text-xs text-muted-foreground" title={disambiguationLabel}>
             | {disambiguationLabel}
           </span>
         )}
@@ -491,7 +498,7 @@ export function ModelSelectorFilterTags({
       ref={scrollRef}
       onScroll={updateFadeState}
       style={maskImage ? { maskImage } : undefined}
-      className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="flex min-w-0 flex-1 [scrollbar-width:none] flex-nowrap items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden"
       data-testid="model-selector-filter-tags">
       {tags.map((tag) => (
         <ModelTag
@@ -574,6 +581,8 @@ export function ModelSelector(props: ModelSelectorProps) {
   const { t } = useTranslation()
   const [savedPresentation, setPresentation] = usePersistCache('ui.model_selector.presentation')
   const presentation = allowPresentationSwitch ? savedPresentation : 'popover'
+  const presentationRef = useRef(presentation)
+  presentationRef.current = presentation
   const isDialog = presentation === 'dialog'
   const [filterExpandedOverride, setFilterExpandedOverride] = useState<boolean | null>(null)
   const isFilterExpanded = filterExpandedOverride ?? isDialog
@@ -1365,7 +1374,7 @@ export function ModelSelector(props: ModelSelectorProps) {
   }, [listItems, markProgrammaticScroll, open, setFocusedItemKey, virtualList])
 
   const rowRenderer = useCallback(
-    (item: FlatListItem, index: number, detailPortalContainer?: SelectorShellLayout['portalContainer']) => {
+    (item: FlatListItem, index: number, detailPortalContainer?: SelectorLayout['portalContainer']) => {
       if (item.type === 'group') {
         const groupTitle =
           item.groupKind === 'pinned' ? t('models.pinned') : item.provider ? getProviderDisplayName(item.provider) : ''
@@ -1383,7 +1392,7 @@ export function ModelSelector(props: ModelSelectorProps) {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('navigate.provider_settings')}
-                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition hover:opacity-100! group-hover:opacity-60 focus-visible:opacity-100"
+                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition group-hover:opacity-60 hover:opacity-100! focus-visible:opacity-100"
                   onClick={(event) => {
                     event.stopPropagation()
                     handleNavigateToProviderSettings(item.provider!.id)
@@ -1417,7 +1426,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             rootProps={{ className: 'pr-0.5', 'data-model-selector-item-key': item.key }}
             optionProps={{ id: getModelSelectorOptionDomId(listboxId, item.key) }}>
             <OverflowTitle title={item.label}>
-              <span className="min-w-0 max-w-full shrink-0 truncate">{item.label}</span>
+              <span className="max-w-full min-w-0 shrink-0 truncate">{item.label}</span>
             </OverflowTitle>
           </ModelSelectorRow>
         )
@@ -1506,207 +1515,290 @@ export function ModelSelector(props: ModelSelectorProps) {
     }
   }, [])
 
-  const searchConfig = useMemo(
-    () => ({
-      inputRef,
-      value: searchText,
-      onChange: setSearchText,
-      placeholder: t('models.search.placeholder'),
-      ariaControls: navigableItems.length > 0 ? listboxId : undefined,
-      activeDescendant:
-        open && navigableItems.some((item) => item.key === focusedItemKey)
-          ? getModelSelectorOptionDomId(listboxId, focusedItemKey)
-          : undefined,
-      dataTestId: 'model-selector-search',
-      onKeyDown: handleSearchKeyDown
-    }),
-    [focusedItemKey, handleSearchKeyDown, listboxId, navigableItems, open, searchText, t]
-  )
-
   const handleToggleFilterExpanded = useCallback(() => {
     setFilterExpandedOverride(!isFilterExpanded)
   }, [isFilterExpanded])
 
-  const searchEnd = useMemo(() => {
-    if (!showTagFilter || availableTags.length === 0) {
-      return undefined
-    }
-
-    return (
-      <ModelSelectorFilterToggleButton
-        expanded={isFilterExpanded}
-        activeCount={selectedTags.length}
-        onToggle={handleToggleFilterExpanded}
-      />
-    )
-  }, [availableTags.length, handleToggleFilterExpanded, isFilterExpanded, selectedTags.length, showTagFilter])
-
-  const filterContent = useMemo(() => {
-    if (!showTagFilter || availableTags.length === 0 || !isFilterExpanded) {
-      return undefined
-    }
-
-    return <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
-  }, [availableTags, toggleTag, isFilterExpanded, showTagFilter, tagSelection])
-
-  const multiSelectConfig = useMemo(
-    () =>
-      multiple
-        ? {
-            label: t('models.multi_select.label'),
-            ariaLabel: t('models.multi_select.label'),
-            tooltip: t('models.multi_select.tooltip'),
-            checked: multiSelectMode,
-            placement: 'search-badge' as const,
-            onCheckedChange: handleMultiSelectModeChange,
-            dataTestId: 'model-selector-multi-select-switch',
-            rowTestId: 'model-selector-multi-select-row'
-          }
-        : undefined,
-    [handleMultiSelectModeChange, multiSelectMode, multiple, t]
-  )
-
-  const bottomActions = useMemo<SelectorShellBottomAction[]>(() => {
-    const actions: SelectorShellBottomAction[] = [
-      {
-        icon: <Settings2 className="size-3.5" />,
-        label: t('models.action.configure_custom'),
-        onClick: handleNavigateToCustomModelSettings
-      }
-    ]
-
-    if (noneOptionLabel) {
-      actions.push({
-        type: 'selectable',
-        icon: <CircleSlash className="size-3.5" />,
-        label: noneOptionLabel,
-        selected: rawSelectedModelIds.length === 0,
-        onClick: handleSelectNone
-      })
-    }
-
-    return actions
-  }, [handleNavigateToCustomModelSettings, handleSelectNone, noneOptionLabel, rawSelectedModelIds.length, t])
-
   const initialListHeight = Math.min(listHeight, MODEL_SELECTOR_CONTENT_HEIGHT)
+
+  const surfaceBody = (
+    <>
+      <Selector.Search
+        inputRef={inputRef}
+        value={searchText}
+        onChange={setSearchText}
+        placeholder={t('models.search.placeholder')}
+        clearLabel={t('common.clear')}
+        ariaControls={navigableItems.length > 0 ? listboxId : undefined}
+        activeDescendant={
+          open && navigableItems.some((item) => item.key === focusedItemKey)
+            ? getModelSelectorOptionDomId(listboxId, focusedItemKey)
+            : undefined
+        }
+        dataTestId="model-selector-search"
+        onKeyDown={handleSearchKeyDown}>
+        {showTagFilter && availableTags.length > 0 ? (
+          <ModelSelectorFilterToggleButton
+            expanded={isFilterExpanded}
+            activeCount={selectedTags.length}
+            onToggle={handleToggleFilterExpanded}
+          />
+        ) : null}
+        {multiple ? (
+          <Tooltip content={t('models.multi_select.tooltip')} delay={1500}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-pressed={multiSelectMode}
+              aria-label={t('models.multi_select.label')}
+              data-testid="model-selector-multi-select-switch"
+              className={cn(
+                'h-6 min-h-6 shrink-0 rounded-md px-2 text-xs',
+                multiSelectMode
+                  ? 'bg-accent text-accent-foreground hover:bg-accent'
+                  : 'bg-secondary/60 hover:bg-secondary'
+              )}
+              onClick={() => handleMultiSelectModeChange(!multiSelectMode)}>
+              {t('models.multi_select.label')}
+            </Button>
+          </Tooltip>
+        ) : null}
+        {allowPresentationSwitch ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-auto min-h-6 max-w-36 shrink-0 rounded-md px-1.5 py-0.5 text-xs leading-tight whitespace-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+            onClick={() => {
+              setFilterExpandedOverride(null)
+              setPresentation(isDialog ? 'popover' : 'dialog')
+            }}>
+            {t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
+          </Button>
+        ) : null}
+      </Selector.Search>
+
+      {showTagFilter && availableTags.length > 0 && isFilterExpanded ? (
+        <Selector.Filter>
+          <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
+        </Selector.Filter>
+      ) : null}
+
+      <Selector.Body>
+        <ModelSelectorListBody
+          initialListHeight={initialListHeight}
+          listItems={listItems}
+          listboxId={listboxId}
+          open={open}
+          multiple={multiple}
+          multiSelectMode={multiSelectMode}
+          canReorderPinned={canReorderPinned}
+          keyboardTarget={keyboardTarget}
+          draggedItem={draggedItem}
+          searchText={searchText}
+          emptyContent={composition?.emptyContent}
+          noMatchesLabel={t('models.no_matches')}
+          setVirtualList={setVirtualList}
+          getListItemKey={getListItemKey}
+          isStickyListItem={isStickyListItem}
+          keepMountedIndexes={keepMountedIndexes}
+          handleListScroll={handleListScroll}
+          handleDragStart={handleDragStart}
+          handleDragMove={handleDragMove}
+          handleDragEnd={handleDragEnd}
+          clearProgrammaticScroll={clearProgrammaticScroll}
+          lastPointerRef={lastPointerRef}
+          rowRenderer={rowRenderer}
+        />
+      </Selector.Body>
+
+      <Selector.Footer className="p-1">
+        <Selector.Action icon={<Settings2 className="size-3.5" />} onClick={handleNavigateToCustomModelSettings}>
+          {t('models.action.configure_custom')}
+        </Selector.Action>
+        {noneOptionLabel ? (
+          <Selector.SelectableAction
+            icon={<CircleSlash className="size-3.5" />}
+            selected={rawSelectedModelIds.length === 0}
+            onClick={handleSelectNone}>
+            {noneOptionLabel}
+          </Selector.SelectableAction>
+        ) : null}
+      </Selector.Footer>
+    </>
+  )
 
   return (
     <>
       {shortcut ? <ShortcutBinding shortcut={shortcut} onTrigger={handleShortcut} /> : null}
-      <SelectorShell
-        key={shellKey}
-        contentProps={{
-          onEscapeKeyDown: (event) => {
-            if (isDraggingPinned) event.preventDefault()
-          }
-        }}
-        trigger={trigger}
-        open={open}
-        onOpenChange={setOpen}
-        search={searchConfig}
-        filterContent={filterContent}
-        multiSelect={multiSelectConfig}
-        presentation={presentation}
-        dialogLabel={t('button.select_model')}
-        width={isDialog ? MODEL_SELECTOR_DIALOG_WIDTH : MODEL_SELECTOR_WIDTH}
-        searchEnd={searchEnd}
-        headerEnd={
-          allowPresentationSwitch ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-auto min-h-6 max-w-36 shrink-0 rounded-md px-1.5 py-0.5 text-xs leading-tight whitespace-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-              onClick={() => {
-                setFilterExpandedOverride(null)
-                setPresentation(isDialog ? 'popover' : 'dialog')
-              }}>
-              {t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
-            </Button>
-          ) : undefined
-        }
-        side={side}
-        align={align}
-        sideOffset={sideOffset}
-        portalContainer={portalContainer}
-        contentClassName={contentClassName}
-        mountStrategy={mountStrategy}
-        contentHeight={isDialog ? MODEL_SELECTOR_DIALOG_HEIGHT : MODEL_SELECTOR_CONTENT_HEIGHT}
-        bottomAction={bottomActions}
-        data-testid="model-selector-content">
-        {({ availableListHeight, portalContainer: detailPortalContainer }) => {
-          const visibleListHeight = availableListHeight === undefined ? initialListHeight : availableListHeight
-          const virtualListHeight = Math.max(0, visibleListHeight - MODEL_SELECTOR_LIST_VERTICAL_PADDING)
-
-          return listItems.length > 0 ? (
-            <div
-              id={listboxId}
-              className="py-1"
-              role="listbox"
-              onPointerMove={({ clientX, clientY }) => {
-                lastPointerRef.current = { x: clientX, y: clientY }
-              }}
-              onPointerLeave={() => {
-                lastPointerRef.current = null
-              }}
-              onPointerDown={clearProgrammaticScroll}
-              onWheel={({ clientX, clientY }) => {
-                clearProgrammaticScroll()
-                if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
-              }}
-              aria-multiselectable={multiple && multiSelectMode}
-              style={{ height: visibleListHeight }}>
-              <DragDropRoot
-                onCollision={(event, manager) => {
-                  // Scrolling can move another row under the keyboard drag's initial coordinates.
-                  if (manager.dragOperation.activatorEvent instanceof KeyboardEvent) event.preventDefault()
-                }}
-                onDragStart={handleDragStart}
-                onDragMove={handleDragMove}
-                onDragEnd={handleDragEnd}>
-                <DynamicVirtualList
-                  ref={setVirtualList}
-                  enabled={open}
-                  list={listItems}
-                  size={virtualListHeight}
-                  estimateSize={estimateModelSelectorItemSize}
-                  getItemKey={getListItemKey}
-                  isSticky={isStickyListItem}
-                  keepMountedIndexes={keepMountedIndexes}
-                  scrollPaddingStart={GROUP_HEADER_HEIGHT}
-                  onScroll={handleListScroll}
-                  autoHideScrollbar
-                  overscan={6}>
-                  {(item, index) => rowRenderer(item, index, detailPortalContainer)}
-                </DynamicVirtualList>
-                <PinnedDragController active={open && canReorderPinned} target={keyboardTarget} />
-                {createPortal(
-                  <DragOverlay dropAnimation={null}>
-                    {draggedItem?.type === 'model' ? (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none flex h-8 items-center gap-2 rounded-[10px] bg-popover px-2 text-popover-foreground text-xs shadow-md">
-                        <GripVertical className="size-3 shrink-0" />
-                        <span className="truncate">{draggedItem.model.name}</span>
-                      </div>
-                    ) : null}
-                  </DragOverlay>,
-                  detailPortalContainer ?? document.body
-                )}
-              </DragDropRoot>
-            </div>
-          ) : (
-            <div
-              className="flex flex-col items-center justify-center gap-2 px-3 py-4 text-muted-foreground text-xs"
-              style={{ height: visibleListHeight }}
-              data-testid="model-selector-empty">
-              {t('models.no_matches')}
-              {searchText.length === 0 ? composition?.emptyContent : null}
-            </div>
-          )
-        }}
-      </SelectorShell>
+      {isDialog ? (
+        <Selector.DialogRoot key={shellKey} open={open} onOpenChange={setOpen}>
+          <Selector.Trigger>{trigger}</Selector.Trigger>
+          <Selector.DialogContent
+            label={t('button.select_model')}
+            width={MODEL_SELECTOR_DIALOG_WIDTH}
+            contentHeight={MODEL_SELECTOR_DIALOG_HEIGHT}
+            className={contentClassName}
+            onEscapeKeyDown={(event) => {
+              if (isDraggingPinned) event.preventDefault()
+            }}
+            onCloseAutoFocus={(event) => {
+              if (presentationRef.current !== 'dialog') event.preventDefault()
+            }}
+            data-testid="model-selector-content">
+            {surfaceBody}
+          </Selector.DialogContent>
+        </Selector.DialogRoot>
+      ) : (
+        <Selector.Root key={shellKey} open={open} onOpenChange={setOpen}>
+          <Selector.Trigger>{trigger}</Selector.Trigger>
+          <Selector.Content
+            width={MODEL_SELECTOR_WIDTH}
+            side={side}
+            align={align}
+            sideOffset={sideOffset}
+            portalContainer={portalContainer}
+            className={contentClassName}
+            mountStrategy={mountStrategy}
+            contentHeight={MODEL_SELECTOR_CONTENT_HEIGHT}
+            onEscapeKeyDown={(event) => {
+              if (isDraggingPinned) event.preventDefault()
+            }}
+            onCloseAutoFocus={(event) => {
+              if (presentationRef.current !== 'popover') event.preventDefault()
+            }}
+            data-testid="model-selector-content">
+            {surfaceBody}
+          </Selector.Content>
+        </Selector.Root>
+      )}
     </>
+  )
+}
+
+function ModelSelectorListBody({
+  initialListHeight,
+  listItems,
+  listboxId,
+  open,
+  multiple,
+  multiSelectMode,
+  canReorderPinned,
+  keyboardTarget,
+  draggedItem,
+  searchText,
+  emptyContent,
+  noMatchesLabel,
+  setVirtualList,
+  getListItemKey,
+  isStickyListItem,
+  keepMountedIndexes,
+  handleListScroll,
+  handleDragStart,
+  handleDragMove,
+  handleDragEnd,
+  clearProgrammaticScroll,
+  lastPointerRef,
+  rowRenderer
+}: {
+  initialListHeight: number
+  listItems: FlatListItem[]
+  listboxId: string
+  open: boolean
+  multiple: boolean
+  multiSelectMode: boolean
+  canReorderPinned: boolean
+  keyboardTarget: UniqueModelId | null
+  draggedItem: FlatListItem | undefined
+  searchText: string
+  emptyContent?: ReactNode
+  noMatchesLabel: string
+  setVirtualList: (instance: DynamicVirtualListRef | null) => void
+  getListItemKey: (index: number) => string
+  isStickyListItem: (index: number) => boolean
+  keepMountedIndexes: number[]
+  handleListScroll: () => void
+  handleDragStart: (event: DragStartEvent) => void
+  handleDragMove: (event: DragMoveEvent) => void
+  handleDragEnd: (event: DragEndEvent) => void
+  clearProgrammaticScroll: () => void
+  lastPointerRef: React.RefObject<{ x: number; y: number } | null>
+  rowRenderer: (
+    item: FlatListItem,
+    index: number,
+    detailPortalContainer?: SelectorLayout['portalContainer']
+  ) => ReactNode
+}) {
+  const { availableListHeight, portalContainer: detailPortalContainer } = useSelectorLayout()
+  const visibleListHeight = availableListHeight === undefined ? initialListHeight : availableListHeight
+  const virtualListHeight = Math.max(0, visibleListHeight - MODEL_SELECTOR_LIST_VERTICAL_PADDING)
+
+  return listItems.length > 0 ? (
+    <div
+      id={listboxId}
+      className="py-1"
+      role="listbox"
+      onPointerMove={({ clientX, clientY }) => {
+        lastPointerRef.current = { x: clientX, y: clientY }
+      }}
+      onPointerLeave={() => {
+        lastPointerRef.current = null
+      }}
+      onPointerDown={clearProgrammaticScroll}
+      onWheel={({ clientX, clientY }) => {
+        clearProgrammaticScroll()
+        if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
+      }}
+      aria-multiselectable={multiple && multiSelectMode}
+      style={{ height: visibleListHeight }}>
+      <DragDropRoot
+        onCollision={(event, manager) => {
+          // Scrolling can move another row under the keyboard drag's initial coordinates.
+          if (manager.dragOperation.activatorEvent instanceof KeyboardEvent) event.preventDefault()
+        }}
+        onDragStart={handleDragStart}
+        onDragMove={handleDragMove}
+        onDragEnd={handleDragEnd}>
+        <DynamicVirtualList
+          ref={setVirtualList}
+          enabled={open}
+          list={listItems}
+          size={virtualListHeight}
+          estimateSize={estimateModelSelectorItemSize}
+          getItemKey={getListItemKey}
+          isSticky={isStickyListItem}
+          keepMountedIndexes={keepMountedIndexes}
+          scrollPaddingStart={GROUP_HEADER_HEIGHT}
+          onScroll={handleListScroll}
+          autoHideScrollbar
+          overscan={6}>
+          {(item, index) => rowRenderer(item, index, detailPortalContainer)}
+        </DynamicVirtualList>
+        <PinnedDragController active={open && canReorderPinned} target={keyboardTarget} />
+        {createPortal(
+          <DragOverlay dropAnimation={null}>
+            {draggedItem?.type === 'model' ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none flex h-8 items-center gap-2 rounded-[10px] bg-popover px-2 text-xs text-popover-foreground shadow-md">
+                <GripVertical className="size-3 shrink-0" />
+                <span className="truncate">{draggedItem.model.name}</span>
+              </div>
+            ) : null}
+          </DragOverlay>,
+          detailPortalContainer ?? document.body
+        )}
+      </DragDropRoot>
+    </div>
+  ) : (
+    <div
+      className="flex flex-col items-center justify-center gap-2 px-3 py-4 text-xs text-muted-foreground"
+      style={{ height: visibleListHeight }}
+      data-testid="model-selector-empty">
+      {noMatchesLabel}
+      {searchText.length === 0 ? emptyContent : null}
+    </div>
   )
 }
 

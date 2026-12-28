@@ -1,357 +1,306 @@
-import fs from 'node:fs'
+import path from 'node:path'
 
+import type { BundleFile } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
-import type {
-  LocalModelDownloadResult,
-  LocalModelStatus,
-  LocalModelStatusSnapshot
-} from '@shared/data/presets/localModel'
+import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
-import { downloadBundleFiles } from '../acquisition/bundleDownload'
-import { LocalModelDownloadError } from '../acquisition/downloadEngine'
-import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
+import { downloadBundleFiles, type BundleDownloadOptions } from '../acquisition/bundleDownload'
+import { DownloadError, resumablePartialBytesSync } from '../acquisition/downloadEngine'
+import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
+import {
+  type DownloadSourcePreference,
+  type ModelSourceId,
+  modelSourceHost,
+  modelSourceOrder,
+  readLocalModelDownloadSource
+} from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
-import type { ModelBundle } from '../catalog/types'
+import { requiredArtifacts } from '../runtime/modelRuntime'
+import { assertChatDownloadSpace } from './chatDownloadSpace'
 import { localModelStorageService } from './LocalModelStorageService'
+import type { ChatBundle, ModelBundle } from './modelBundles'
+import { chatDownloadSize, isBundleSupported, runtimeReady } from './modelResources'
+import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
+import { sharedFiles, waitFor } from './sharedFiles'
 
 const logger = loggerService.withContext('BundleInstaller')
 
 export type ResolveDownloadSourcePreference = () => Promise<DownloadSourcePreference>
 export type PublishLocalModelStatus = (snapshot: LocalModelStatusSnapshot) => void
 
-interface DownloadAttempt {
-  controller: AbortController
-  phase: 'active' | 'draining'
-  percent: number
-  promise: Promise<LocalModelDownloadResult>
+interface InstallationAttempt {
+  target: ModelBundle
+  signal: AbortSignal
+  resolvePreference: ResolveDownloadSourcePreference
+  onProgress: PublishLocalModelStatus
+  startupSweep?: Promise<void>
+  cpuOnly?: boolean
+  repairAccelerator?: boolean
+  replaceRelease?: (commit: () => Promise<void>) => Promise<void>
 }
 
-type DownloadOutcome =
-  | { kind: 'result'; result: LocalModelDownloadResult; terminal: LocalModelStatusSnapshot }
-  | { kind: 'error'; error: unknown; terminal: LocalModelStatusSnapshot }
-
-/**
- * What a capability contributes to installing and removing its own bundle. Everything
- * here is a question only the capability can answer — the installer owns the rest.
- */
-export interface CapabilityHooks {
-  /**
-   * Refuse removal while the model is still referenced (the embedding model backs
-   * knowledge bases that cannot be re-indexed without it). Returns a release callback,
-   * or undefined to decline.
-   */
-  acquireRemovalGuard?: () => (() => void) | undefined
-  /**
-   * Release the inference worker, run `after`, then allow it to respawn. Deleting weights
-   * while a worker holds them open fails outright on Windows, and a request queued behind
-   * the delete would otherwise respawn a worker onto files that are being removed.
-   */
-  terminateRuntimeThen: <T>(after: () => Promise<T>) => Promise<T>
-  /** Housekeeping once the files are gone — e.g. clearing a preference that points at
-   * the model, which would otherwise strand every consumer on an unavailable engine. */
-  afterRemove?: () => Promise<void>
-}
-
-/**
- * The install lifecycle of one bundle: status, download with progress, cancellation and
- * removal. Generic over the catalog — a new model is a catalog entry plus its hooks, not
- * another copy of this class.
- *
- * Stateless across restarts: only the latest failure is held in memory so the UI can
- * recover during this run. Afterwards the files on disk are the whole truth.
- */
-export class BundleInstaller {
-  private attempt: DownloadAttempt | null = null
-  private removalInFlight: Promise<{ removed: boolean }> | null = null
-  private lastDownloadError: Pick<LocalModelStatusSnapshot, 'errorCode' | 'errorDetail'> | null = null
-  private incompleteLogged = false
-
-  constructor(
-    private readonly bundle: ModelBundle,
-    private readonly hooks: CapabilityHooks,
-    private readonly publishStatus: PublishLocalModelStatus,
-    private readonly finalizeSharedArtifacts: () => Promise<void>,
-    private readonly waitForStartupSweep?: (signal: AbortSignal) => Promise<void>
-  ) {}
-
-  getStatus(): LocalModelStatus {
-    return this.getStatusInfo().status
-  }
-
-  getStatusSnapshot(): LocalModelStatusSnapshot {
-    const info = this.getStatusInfo()
-    const percent = info.status === 'ready' ? 100 : (this.attempt?.percent ?? 0)
-    return { ...info, percent }
-  }
-
-  /** {@link getStatus} plus why an `error` status arose, for the cards' notice text. */
-  getStatusInfo(): Omit<LocalModelStatusSnapshot, 'percent'> {
-    if (!localModelStorageService.isBundleSupported(this.bundle)) return { status: 'unsupported' }
-    if (this.attempt) return { status: 'downloading' }
-    if (this.lastDownloadError) return { status: 'error', ...this.lastDownloadError }
-
-    const state = localModelStorageService.scanBundleFiles(this.bundle)
-    switch (state.status) {
-      case 'installed':
-        // Complete files without the shared runtime read as not-downloaded, not as an
-        // error: Download re-fetches only the missing runtime, so the card must offer it
-        // rather than a failure the user cannot act on.
-        this.incompleteLogged = false
-        return this.artifactsReady()
-          ? { status: 'ready' }
-          : { status: 'not_downloaded', hintCode: 'missing_shared_runtime' }
-      case 'incomplete':
-        if (!this.incompleteLogged) {
-          logger.warn('local model files are incomplete', { bundle: this.bundle.id, missing: state.missingFiles })
-          this.incompleteLogged = true
-        }
-        return { status: 'error', errorCode: 'incomplete_cache' }
-      default:
-        this.incompleteLogged = false
-        return { status: 'not_downloaded' }
-    }
-  }
-
-  private artifactsReady(): boolean {
-    return this.bundle.requires.every((id) => localModelStorageService.isArtifactReady(id))
-  }
-
-  private isDurablyReady(): boolean {
-    return localModelStorageService.scanBundleFiles(this.bundle).status === 'installed' && this.artifactsReady()
-  }
-
-  async download(resolvePreference: ResolveDownloadSourcePreference): Promise<LocalModelDownloadResult> {
-    if (this.removalInFlight) throw new Error(`Local model bundle ${this.bundle.id} is being removed.`)
-    if (!localModelStorageService.isBundleSupported(this.bundle)) {
-      throw new Error(`Local ${this.bundle.capability} model download is not supported on this platform.`)
-    }
-    const active = this.attempt
-    if (active) {
-      if (active.phase === 'active') return active.promise
-      await active.promise.catch(() => {})
-      return this.download(resolvePreference)
+export type InstallationResult =
+  | { kind: 'installed'; target: ModelBundle }
+  | { kind: 'cancelled'; target: ModelBundle }
+  | {
+      kind: 'failed'
+      target: ModelBundle
+      error: unknown
+      detail: Pick<LocalModelStatusSnapshot, 'errorCode' | 'errorDetail'>
     }
 
-    this.lastDownloadError = null
-    const controller = new AbortController()
-    const promise = Promise.resolve().then(() => this.runDownloadAttempt(controller, resolvePreference))
-    this.attempt = { controller, phase: 'active', percent: 0, promise }
-    this.publishStatus({ status: 'downloading', percent: 0 })
-    return promise
-  }
-
-  private async runDownloadAttempt(
-    controller: AbortController,
-    resolvePreference: ResolveDownloadSourcePreference
-  ): Promise<LocalModelDownloadResult> {
-    const { signal } = controller
-    let releaseReservations: (() => void) | undefined
-    let outcome: DownloadOutcome
-    let failure: { error: unknown } | null = null
-
-    try {
-      await this.waitForStartupSweep?.(signal)
-      releaseReservations = await localModelStorageService.reserveArtifacts(this.bundle.requires, signal)
-      const preference = await this.waitForSourcePreference(resolvePreference, signal)
-      signal.throwIfAborted()
-      await this.performDownload(signal, modelSourceOrder(preference), artifactRegistryOrder(preference))
-    } catch (error) {
-      failure = { error }
-    }
-
-    let durableReady = false
-    try {
-      durableReady = this.isDurablyReady()
-    } catch (error) {
-      failure ??= { error }
-    }
-
-    if (durableReady) {
-      outcome = { kind: 'result', result: 'ready', terminal: { status: 'ready', percent: 100 } }
-    } else if (signal.aborted) {
-      outcome = {
-        kind: 'result',
-        result: 'cancelled',
-        terminal: { status: 'not_downloaded', percent: 0 }
-      }
-    } else {
-      const error = failure?.error ?? new Error(`Local model bundle ${this.bundle.id} is incomplete after download.`)
-      logger.error(`local ${this.bundle.capability} model download failed`, error)
-      outcome = {
-        kind: 'error',
-        error,
-        terminal: {
-          status: 'error',
-          percent: 0,
-          errorCode: 'download_failed',
-          ...(error instanceof LocalModelDownloadError && { errorDetail: error.toDetail() })
-        }
-      }
-    }
-
-    if (this.attempt?.controller === controller) this.attempt.phase = 'draining'
-    releaseReservations?.()
-    this.lastDownloadError =
-      outcome.kind === 'error'
-        ? { errorCode: outcome.terminal.errorCode, errorDetail: outcome.terminal.errorDetail }
-        : null
-    if (outcome.kind === 'error' || outcome.result === 'cancelled') {
-      await this.runSharedArtifactFinalizer()
-    }
-
-    if (this.attempt?.controller === controller) this.attempt = null
-    this.publishStatus(outcome.terminal)
-    if (outcome.kind === 'error') throw outcome.error
-    return outcome.result
-  }
-
-  /**
-   * Shared runtimes first, then the bundle's own missing files, on one progress scale.
-   * Both phases map onto that single scale — a phase restarting the bar at 0 is what used
-   * to make it snap backwards at the boundary.
-   *
-   * Nothing is deleted on failure: every write goes through a temp file renamed only on
-   * completion, so a failed attempt leaves no partials — while the files already on disk
-   * may predate this attempt entirely. Wiping them would turn a failed ~40MB runtime fetch
-   * into the loss of a complete ~614MB model.
-   */
-  private async performDownload(
-    signal: AbortSignal,
-    sourceOrder: readonly [ModelSourceId, ...ModelSourceId[]],
-    registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
-  ): Promise<void> {
-    const pending = localModelStorageService.pendingBundleFiles(this.bundle)
-    const artifactWeight = this.bundle.requires.reduce(
-      (sum, id) => sum + (localModelStorageService.isArtifactReady(id) ? 0 : SHARED_ARTIFACT_WEIGHT),
-      0
+export async function installBundle(attempt: InstallationAttempt): Promise<InstallationResult> {
+  const { target, signal, resolvePreference, onProgress } = attempt
+  if (!isBundleSupported(target))
+    throw new Error(`Local ${target.task} model download is not supported on this platform.`)
+  onProgress({ status: 'downloading', percent: 0, stage: 'preparing' })
+  let releaseReservations: (() => void) | undefined
+  let failure: unknown
+  try {
+    signal.throwIfAborted()
+    if (attempt.startupSweep) await waitFor(attempt.startupSweep, signal)
+    signal.throwIfAborted()
+    releaseReservations = await runtimeArtifactManager.reserve(requiredArtifacts(target.runtime), signal)
+    signal.throwIfAborted()
+    const downloadSource = readLocalModelDownloadSource()
+    const preference =
+      downloadSource === 'huggingface'
+        ? 'global-first'
+        : downloadSource === 'hf-mirror' || downloadSource === 'modelscope'
+          ? 'china-first'
+          : await waitFor(Promise.resolve().then(resolvePreference), signal)
+    signal.throwIfAborted()
+    const preferredHost = downloadSource === 'auto' ? undefined : modelSourceHost(downloadSource)
+    await performDownload(
+      attempt,
+      modelSourceOrder(preference, downloadSource),
+      artifactRegistryOrder(preference),
+      preferredHost
     )
-    const filesWeight = pending.reduce((sum, file) => sum + file.weight, 0)
-    const totalWeight = artifactWeight + filesWeight || 1
-    let doneWeight = 0
+  } catch (error) {
+    failure = error
+  }
 
-    const report = (fraction: number) => {
-      const percent = Math.round((100 * fraction) / totalWeight)
-      if (this.attempt?.controller.signal === signal) this.attempt.percent = percent
-      this.publishStatus({ status: 'downloading', percent })
-    }
+  let installed = false
+  try {
+    if (target.task === 'llm' && !attempt.repairAccelerator) localModelStorageService.finishAttempt(target)
+    installed =
+      localModelStorageService.scanBundleFiles(target).status === 'installed' &&
+      localModelStorageService.isCommitted(target) &&
+      runtimeReady(target)
+  } catch (error) {
+    failure ??= error
+  }
+  releaseReservations?.()
 
-    for (const id of this.bundle.requires) {
-      if (localModelStorageService.isArtifactReady(id)) continue
-      signal.throwIfAborted()
-      const base = doneWeight
-      await localModelStorageService.ensureArtifact(
-        id,
-        signal,
-        (fraction) => report(base + SHARED_ARTIFACT_WEIGHT * fraction),
-        registryOrder
-      )
-      doneWeight += SHARED_ARTIFACT_WEIGHT
-      report(doneWeight)
-    }
-
-    if (pending.length > 0) {
-      signal.throwIfAborted()
-      const base = doneWeight
-      await downloadBundleFiles(this.bundle, pending, {
-        signal,
-        installDir: localModelStorageService.bundleInstallDir(this.bundle),
-        sourceOrder,
-        onProgress: (fraction) => report(base + filesWeight * fraction)
+  if (attempt.repairAccelerator && signal.aborted) return { kind: 'cancelled', target }
+  if (installed && (!failure || signal.aborted)) return { kind: 'installed', target }
+  if (signal.aborted) {
+    return { kind: 'cancelled', target }
+  }
+  const error = failure ?? new Error(`Local model bundle ${target.id} is incomplete after download.`)
+  logger.error(`local ${target.task} model download failed`, error)
+  return {
+    kind: 'failed',
+    target,
+    error,
+    detail: {
+      errorCode: (error as NodeJS.ErrnoException)?.code === 'ENOSPC' ? 'insufficient_disk' : 'download_failed',
+      ...(error instanceof DownloadError && {
+        errorDetail: { target: error.target.slice(0, 256), attempts: error.attempts.slice(0, 4) }
       })
     }
   }
+}
 
-  async cancel(): Promise<void> {
-    const attempt = this.attempt
-    if (!attempt) return
-    if (attempt.phase === 'active') {
-      attempt.phase = 'draining'
-      attempt.controller.abort(new Error('download cancelled'))
+async function checkChatDownloadSpace(
+  bundle: ChatBundle,
+  pending: BundleFile[],
+  plans: RuntimeInstallPlan[]
+): Promise<void> {
+  const size = chatDownloadSize(bundle, plans, pending)
+  if (size && (size.weights || size.archives || size.extracted)) {
+    const artifact = requiredArtifacts(bundle.runtime)[0]
+    await assertChatDownloadSpace(
+      size,
+      localModelStorageService.bundleInstallDir(bundle),
+      artifact
+        ? path.dirname(runtimeArtifactManager.entryPath(artifact))
+        : localModelStorageService.bundleInstallDir(bundle)
+    )
+  }
+}
+
+async function performDownload(
+  attempt: InstallationAttempt,
+  sourceOrder: readonly [ModelSourceId, ...ModelSourceId[]],
+  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]],
+  preferredHost?: string
+): Promise<void> {
+  const { target: bundle, signal, onProgress } = attempt
+  let pending = localModelStorageService.pendingBundleFiles(bundle)
+  const backend = bundle.task === 'llm' && !attempt.cpuOnly ? await detectLlamaAcceleration() : undefined
+  signal.throwIfAborted()
+  const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
+  if (attempt.repairAccelerator && (pending.length || !backend || !runtimeReady(bundle))) {
+    throw new Error('Cannot repair acceleration without the installed release')
+  }
+  if (bundle.task === 'llm') {
+    await checkChatDownloadSpace(bundle, pending, plans)
+    signal.throwIfAborted()
+  }
+  const artifactWeight = plans.length * SHARED_ARTIFACT_WEIGHT
+  let filesWeight = pending.reduce((sum, file) => sum + file.weight, 0)
+  const totalWeight = artifactWeight + filesWeight || 1
+  let doneWeight = 0
+
+  let progress: LocalModelStatusSnapshot = { status: 'downloading', percent: 0, stage: 'preparing' }
+  const report = (update: Partial<LocalModelStatusSnapshot>) => {
+    if (signal.aborted) return
+    if (update.stage && update.stage !== progress.stage) {
+      progress = { status: 'downloading', percent: progress.percent }
     }
-    await attempt.promise.catch(() => {})
+    progress = { ...progress, ...update }
+    onProgress(progress)
   }
-
-  /** Wait until nothing is touching the bundle's files: abort a download, let a removal finish. */
-  async settle(): Promise<void> {
-    await this.cancel()
-    await this.removalInFlight?.catch(() => {})
-  }
-
-  private waitForSourcePreference(
-    resolvePreference: ResolveDownloadSourcePreference,
-    signal: AbortSignal
-  ): Promise<DownloadSourcePreference> {
-    if (signal.aborted) return Promise.reject(this.abortError(signal))
-
-    return new Promise<DownloadSourcePreference>((resolve, reject) => {
-      let settled = false
-      const finish = (callback: () => void) => {
-        if (settled) return
-        settled = true
-        signal.removeEventListener('abort', onAbort)
-        callback()
-      }
-      const onAbort = () => finish(() => reject(this.abortError(signal)))
-
-      signal.addEventListener('abort', onAbort, { once: true })
-      Promise.resolve()
-        .then(resolvePreference)
-        .then(
-          (preference) => finish(() => resolve(preference)),
-          (error) => finish(() => reject(error))
-        )
+  const advance = (weight: number, runtimeFraction?: number) =>
+    report({
+      percent: Math.round((100 * weight) / totalWeight),
+      ...(runtimeFraction !== undefined && { runtimePercent: Math.round(100 * runtimeFraction) })
     })
+
+  for (const [index, plan] of plans.entries()) {
+    signal.throwIfAborted()
+    report({ stage: 'runtime', runtimePercent: Math.round((100 * index) / plans.length) })
+    const base = doneWeight
+    await runtimeArtifactManager.ensure(
+      plan,
+      signal,
+      (fraction) => advance(base + SHARED_ARTIFACT_WEIGHT * fraction, (index + fraction) / plans.length),
+      registryOrder
+    )
+    doneWeight += SHARED_ARTIFACT_WEIGHT
+    advance(doneWeight, (index + 1) / plans.length)
   }
 
-  private abortError(signal: AbortSignal): Error {
-    return signal.reason instanceof Error ? signal.reason : new Error('aborted')
+  signal.throwIfAborted()
+  if (bundle.task === 'llm') {
+    if (attempt.repairAccelerator) return
+    await localModelStorageService.beginRelease(bundle)
+    const archive = pending.find((file) => file.key === 'runtime')
+    if (archive) {
+      report({ stage: 'runtime', runtimePercent: 0 })
+      const destination = localModelStorageService.bundleFilePath(bundle, archive)
+      const download = (target: string) =>
+        downloadBundleFiles(bundle, [{ ...archive, relPath: path.basename(target) }], {
+          installDir: path.dirname(target),
+          sourceOrder,
+          signal,
+          onSource: (source) => report({ source }),
+          onProgress: (fraction) => advance(doneWeight + archive.weight * fraction, fraction)
+        })
+      if (destination === runtimeArtifactManager.archivePath(archive.sha256)) {
+        await runtimeArtifactManager.ensureArchive(archive.sha256, signal, download)
+      } else await download(destination)
+      signal.throwIfAborted()
+      await localModelStorageService.recordVerifiedFile(bundle, archive)
+      filesWeight -= archive.weight
+      doneWeight += archive.weight
+      pending = pending.filter((file) => file !== archive)
+      advance(doneWeight, 1)
+    }
   }
-
-  private async runSharedArtifactFinalizer(): Promise<void> {
-    try {
-      await this.finalizeSharedArtifacts()
-    } catch (error) {
-      logger.warn('failed to clean up shared artifacts for a local model bundle', {
-        bundle: this.bundle.id,
-        error: String(error)
+  if (pending.length > 0) {
+    signal.throwIfAborted()
+    const base = doneWeight
+    let resumedWeight = 0
+    const installDir = localModelStorageService.bundleInstallDir(bundle)
+    const totalPendingBytes = pending.every((file) => 'sizeBytes' in file && file.sizeBytes !== undefined)
+      ? pending.reduce((sum, file) => {
+          const size = 'sizeBytes' in file && file.sizeBytes !== undefined ? file.sizeBytes : 0
+          const reusable = file.derivation
+            ? 0
+            : resumablePartialBytesSync(
+                localModelStorageService.bundleFilePath(bundle, file),
+                file.sha256,
+                undefined,
+                size
+              )
+          if (size > 0) resumedWeight += file.weight * (reusable / size)
+          return sum + size - reusable
+        }, 0)
+      : undefined
+    report({ stage: 'weights', percent: Math.round((100 * (base + resumedWeight)) / totalWeight) })
+    const samples: Array<{ at: number; bytes: number }> = []
+    let weightSource: string | undefined
+    let reusableTransferredBytes = 0
+    let lastSpeedPublishAt = 0
+    const SPEED_WINDOW_MS = 2_000
+    const SPEED_PUBLISH_INTERVAL_MS = 500
+    const onBytes = (delta: number, reusableDelta = delta) => {
+      reusableTransferredBytes = Math.max(0, reusableTransferredBytes + reusableDelta)
+      if (delta <= 0) return
+      // A failed checksum can retry the same mirror without another source event.
+      if (progress.stage === 'verifying') report({ stage: 'weights', source: weightSource })
+      const now = Date.now()
+      samples.push({ at: now, bytes: delta })
+      while (samples.length > 0 && now - samples[0].at > SPEED_WINDOW_MS) samples.shift()
+      if (now - lastSpeedPublishAt < SPEED_PUBLISH_INTERVAL_MS) return
+      const windowSpanMs = samples.length > 1 ? now - samples[0].at : 0
+      if (windowSpanMs < 250) return
+      const windowBytes = samples.reduce((sum, sample) => sum + sample.bytes, 0)
+      const bytesPerSecond = Math.round((windowBytes * 1000) / windowSpanMs)
+      const remainingBytes =
+        totalPendingBytes !== undefined ? Math.max(0, totalPendingBytes - reusableTransferredBytes) : 0
+      const etaSeconds =
+        totalPendingBytes !== undefined && bytesPerSecond > 0 && remainingBytes > 0
+          ? Math.ceil(remainingBytes / bytesPerSecond)
+          : undefined
+      lastSpeedPublishAt = now
+      report({ stage: 'weights', bytesPerSecond, etaSeconds })
+    }
+    const options: BundleDownloadOptions = {
+      signal,
+      installDir,
+      sourceOrder,
+      preferredHost,
+      onProgress: (fraction) => advance(base + filesWeight * fraction),
+      onFileVerified:
+        bundle.task === 'llm' ? (file) => localModelStorageService.recordVerifiedFile(bundle, file) : undefined,
+      onSource: (source) => {
+        weightSource = source
+        report({ stage: 'weights', source })
+      },
+      onBytes,
+      onVerifying: () => report({ stage: 'verifying' }),
+      onDiscardPartial:
+        bundle.task === 'llm'
+          ? () => checkChatDownloadSpace(bundle, localModelStorageService.pendingBundleFiles(bundle), [])
+          : undefined
+    }
+    const [weight] = pending
+    if (
+      bundle.task === 'llm' &&
+      pending.length === 1 &&
+      weight.key === 'weights' &&
+      localModelStorageService.bundleFilePath(bundle, weight) === sharedFiles.path('weights', weight.sha256)
+    ) {
+      await sharedFiles.ensure('weights', weight.sha256, signal, async (destination) => {
+        await downloadBundleFiles(bundle, [{ ...weight, relPath: path.basename(destination) }], {
+          ...options,
+          installDir: path.dirname(destination),
+          onFileVerified: undefined
+        })
       })
-    }
+      signal.throwIfAborted()
+      await localModelStorageService.recordVerifiedFile(bundle, weight)
+    } else await downloadBundleFiles(bundle, pending, options)
   }
-
-  /**
-   * Delete the bundle's files. Returns whether they were actually removed — a capability
-   * may refuse while the model is still in use.
-   */
-  async remove(): Promise<{ removed: boolean }> {
-    if (this.removalInFlight) return this.removalInFlight
-    this.removalInFlight = this.performRemove().finally(() => {
-      this.removalInFlight = null
-    })
-    return this.removalInFlight
-  }
-
-  private async performRemove(): Promise<{ removed: boolean }> {
-    const releaseGuard = this.hooks.acquireRemovalGuard?.()
-    if (this.hooks.acquireRemovalGuard && !releaseGuard) {
-      logger.info('skipped local model removal because it is in use or already being removed', {
-        bundle: this.bundle.id
-      })
-      return { removed: false }
-    }
-
-    try {
-      await this.cancel()
-      await this.waitForStartupSweep?.(new AbortController().signal)
-      const root = localModelStorageService.bundleRootDir(this.bundle)
-      await this.hooks.terminateRuntimeThen(() => fs.promises.rm(root, { recursive: true, force: true }))
-      this.lastDownloadError = null
-      await this.hooks.afterRemove?.()
-      await this.runSharedArtifactFinalizer()
-      this.publishStatus({ status: 'not_downloaded', percent: 0 })
-      return { removed: true }
-    } finally {
-      releaseGuard?.()
-    }
+  if (bundle.task === 'llm') {
+    signal.throwIfAborted()
+    const commit = () => localModelStorageService.commitRelease(bundle)
+    if (attempt.replaceRelease) await attempt.replaceRelease(commit)
+    else await commit()
   }
 }
 

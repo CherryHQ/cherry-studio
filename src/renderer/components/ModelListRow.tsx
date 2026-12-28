@@ -1,14 +1,13 @@
 import type { ReactNode, Ref } from 'react'
 
 import { Avatar, AvatarFallback, RowFlex } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
-import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 
 interface ModelListRowProps {
   ref?: Ref<HTMLDivElement>
-  model: NonNullable<Parameters<typeof getModelLogoRef>[0]>
+  model: NonNullable<Parameters<typeof useModelLogo>[0]>
   detail?: string
   identifier?: string
   children: ReactNode
@@ -19,7 +18,7 @@ const avatarClassName =
   'inline-flex size-6.5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border [&_*]:overflow-hidden [&_*]:rounded-[inherit] [&_img]:rounded-[inherit] [&_svg]:rounded-[inherit]'
 
 export default function ModelListRow({ ref, model, detail, identifier, children, className }: ModelListRowProps) {
-  const Icon = useIcon(getModelLogoRef(model))
+  const Icon = useModelLogo(model)
 
   return (
     <div

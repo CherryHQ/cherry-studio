@@ -105,6 +105,7 @@ interface TabRouteSlotProps {
   isActive: boolean
   isSlotSelected: boolean
   startCovered: boolean
+  preload: boolean
   onSlotUrlChange: TabUrlChange
   onCrossSlotNavigate: TabUrlChange
 }
@@ -118,6 +119,7 @@ const TabRouteSlot = ({
   isActive,
   isSlotSelected,
   startCovered,
+  preload,
   onSlotUrlChange,
   onCrossSlotNavigate
 }: TabRouteSlotProps) => {
@@ -156,6 +158,11 @@ const TabRouteSlot = ({
     return router
   })
   const [isResolving, setIsResolving] = useState(startCovered)
+
+  useEffect(() => {
+    // Hidden Activity defers RouterProvider effects, so warm the selected route ahead of time.
+    if (preload) void router.load()
+  }, [preload, router])
 
   useEffect(() => {
     const syncResolvedState = () => {
@@ -253,6 +260,7 @@ interface TabRouterProps {
   isActive: boolean
   onUrlChange: TabUrlChange
   keepAliveRoutes?: readonly TabKeepAliveRoute[]
+  preload?: boolean
 }
 
 /**
@@ -271,6 +279,7 @@ export const TabRouter = ({
   tab,
   isActive,
   onUrlChange,
+  preload = false,
   keepAliveRoutes = DEFAULT_KEEP_ALIVE_ROUTES
 }: TabRouterProps) => {
   const [pendingCrossSlotUrl, setPendingCrossSlotUrl] = useState<{ baseTabUrl: string; nextUrl: string } | null>(null)
@@ -330,6 +339,7 @@ export const TabRouter = ({
             isActive={isActive && isSlotSelected}
             isSlotSelected={isSlotSelected}
             startCovered={entry.startCovered}
+            preload={preload && isSlotSelected}
             onSlotUrlChange={handleSlotUrlChange}
             onCrossSlotNavigate={handleCrossSlotNavigate}
           />
@@ -346,6 +356,7 @@ export const TabRouter = ({
           isActive={isActive}
           isSlotSelected
           startCovered={false}
+          preload={preload}
           onSlotUrlChange={handleSlotUrlChange}
           onCrossSlotNavigate={handleCrossSlotNavigate}
         />

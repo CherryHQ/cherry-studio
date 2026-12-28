@@ -1,4 +1,4 @@
-import { setupTestDatabase } from '@test-helpers/db'
+import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -304,7 +304,11 @@ describe('remote task queries', () => {
     reconcileRuns()
     dbh.db
       .update(agentTaskRunTable)
-      .set({ report: 'relayed', reportSessionId: conversation.id })
+      .set({
+        report: 'relayed',
+        reportSessionId: conversation.id,
+        reportMessageId: seedSessionRoot(dbh.db, conversation.id)
+      })
       .where(eq(agentTaskRunTable.id, 'reported'))
       .run()
 

@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import { createContext, use, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -7,13 +8,16 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { isIdleUserTerminal, type TerminalResourceState, type TerminalResourceView } from '@shared/types/terminal'
-import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 import { useRightPanelActions, useRightPanelState } from '../chat/panes/Shell'
 import { newTerminalPresentation, type TerminalPresentation } from './terminalBlockLayout'
 
 type TerminalRef = Pick<TerminalResourceView, 'id' | 'host'>
 type TerminalCloseResult = 'closed' | 'unconfirmed' | 'rejected' | 'cancelled'
+type TerminalList = { resources: TerminalResourceView[]; truncated: boolean }
+
+const withoutProgress = (list?: TerminalList) =>
+  list && { ...list, resources: list.resources.map((item) => ({ ...item, revision: 0, outputCursor: 0 })) }
 
 async function lookup(sessionId: string, id: string, generation: string) {
   const { resources } = await ipcApi.request('terminal.list', { sessionId, selectedId: id })
@@ -45,8 +49,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
   const visible = (useRightPanelState().presentationOpen || extraVisible) && active
   const [closeError, setCloseError] = useState<{ ref: TerminalRef; message: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [cleanupTabs, setCleanupTabs] = useState<WorkspaceUsageRecord[]>([])
-  const [selectedCleanupId, setSelectedCleanupId] = useState<string | null>(null)
   const [previousSessionId, setPreviousSessionId] = useState(sessionId)
   const currentSession = useRef(sessionId)
   currentSession.current = sessionId
@@ -67,8 +69,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
     setClosingIds([])
     setCloseError(null)
     setError(null)
-    setCleanupTabs([])
-    setSelectedCleanupId(null)
     observed.current = []
   }
   selectedId.current = tabs.selectedTerminalId
@@ -102,13 +102,14 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         })
       }
     },
-    { refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
+    {
+      refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0,
+      dedupingInterval: 200,
+      // Views report every frame; output progress alone changes nothing this list shows.
+      compare: (first, second) => isEqual(withoutProgress(first), withoutProgress(second))
+    }
   )
-  const cleanup = useSWR('terminal-cleanup-status', () => ipcApi.request('terminal.cleanup.status', {}), {
-    refreshInterval: visible ? 2000 : 0
-  })
   useIpcOn('agent.workspace.cleanup_changed', () => {
-    void cleanup.mutate()
     void mutate()
   })
   const completeList = useRef(false)
@@ -225,7 +226,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
               { id, generation, title: `${title ?? t('terminal.title')} ${current.terminals.length + 1}` }
             ]
       }))
-      setSelectedCleanupId(null)
       void mutate()
       if (options?.openPanel !== false) {
         panel.requestOpen('terminal', { userInitiated: true })
@@ -299,7 +299,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
             )
             if (currentSession.current !== sessionId) return 'unconfirmed'
             update(receipt.resource)
-            setCloseError({ ref, message: t('terminal.cleanup.protected') })
             return 'unconfirmed'
           }
         }
@@ -379,17 +378,9 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
       }
     }
   }
-  const openCleanup = (record: WorkspaceUsageRecord, options?: { openPanel?: boolean }) => {
-    setCleanupTabs((current) => (current.some((item) => item.id === record.id) ? current : [...current, record]))
-    setSelectedCleanupId(record.id)
-    if (options?.openPanel !== false) {
-      panel.requestOpen('terminal', { userInitiated: true })
-    }
-  }
   return {
     sessionId,
     observeCall,
-    cleanupWarning: (cleanup.data?.count ?? 0) > 0 || resources.some((item) => item.cleanup === 'unconfirmed'),
     visible,
     presentation,
     resources,
@@ -405,15 +396,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
     claimId,
     clearClaim: () => setClaimId(null),
     error: error ?? closeError?.message ?? (loadError ? String(loadError) : null),
-    truncated: data?.truncated ?? false,
-    cleanup,
-    cleanupTabs,
-    selectedCleanupId,
-    openCleanup,
-    closeCleanup: (id: string) => {
-      setCleanupTabs((current) => current.filter((item) => item.id !== id))
-      setSelectedCleanupId((current) => (current === id ? null : current))
-    }
+    truncated: data?.truncated ?? false
   }
 }
 

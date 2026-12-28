@@ -78,7 +78,7 @@ export function createCustomParamsFetch(
       if (isRecord(body)) {
         let merged = { ...customParamsSnapshot, ...body }
         if (chatCompletions) {
-          if (merged.max_completion_tokens != null || customParamsSnapshot.max_tokens != null) {
+          if (merged.max_tokens != null) {
             merged = applyReasoningModelMaxTokensConversion(merged)
           }
           applyChatBodyRetry(merged)

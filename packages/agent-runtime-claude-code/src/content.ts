@@ -138,8 +138,7 @@ export function projectBlock(block: NativeBlock, partial: boolean): ProjectedBlo
         case 'file':
           return undefined
         default: {
-          const exhaustive: never = source
-          void exhaustive
+          source satisfies never
           return undefined
         }
       }
@@ -152,8 +151,7 @@ export function projectBlock(block: NativeBlock, partial: boolean): ProjectedBlo
     case 'mcp_tool_listing':
       return undefined
     default: {
-      const exhaustive: never = block
-      void exhaustive
+      block satisfies never
       return undefined
     }
   }

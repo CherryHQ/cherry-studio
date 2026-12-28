@@ -363,7 +363,7 @@ export class DurableProjection {
         : this.acceptInputFacts(previousState.inputs, publication?.changes ?? [])
     const live = view.docs['pi.live'] as LiveState | undefined
     const completion = publication && this.advanceRun(live?.run, inputs, publication.type, view.entries.at(-1)?.id)
-    const content = this.committedContent(view.entries)
+    const { content, replaced: contentReplaced } = this.committedContent(view.entries)
     const generation = live?.generation
     const previous = this.preview
     const preview =
@@ -417,9 +417,13 @@ export class DurableProjection {
     }
     // A run start sends a snapshot so observers see its inputs and activity in one frame; so do the first
     // publication and a reset. Other updates carry only changes.
+    // A compaction (or reset) rewrites the view window instead of appending to it: the entries before its
+    // head drop out of `visible`, but they are history, not removed messages. Publish a snapshot so the
+    // feed drops them quietly instead of emitting `message.remove` (which would delete their saved parts).
     const messages =
       publication?.type === 'snapshot' ||
       reset ||
+      contentReplaced ||
       (previousState.activity.state !== 'active' && activity.state === 'active') ||
       previousState.activity.state === 'unknown'
         ? undefined
@@ -440,9 +444,13 @@ export class DurableProjection {
   }
 
   /** Native views append the same entry records; project only appended entries and share the rest. */
-  private committedContent(entries: readonly EntryRecord[]): ContentProjection {
+  private committedContent(entries: readonly EntryRecord[]): {
+    content: ContentProjection
+    /** The view window no longer starts at the same entry (compaction head or reset). */
+    replaced: boolean
+  } {
     const previous = this.committed
-    if (previous?.entries === entries) return previous.content
+    if (previous?.entries === entries) return { content: previous.content, replaced: false }
     const extended =
       previous !== undefined &&
       previous.entries.length <= entries.length &&
@@ -451,7 +459,7 @@ export class DurableProjection {
     for (let index = extended ? previous.entries.length : 0; index < entries.length; index++)
       content.entry(entries[index])
     this.committed = { entries, content }
-    return content
+    return { content, replaced: previous !== undefined && !extended }
   }
 }
 
