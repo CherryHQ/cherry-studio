@@ -6507,6 +6507,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Войдите в международный аккаунт Kling AI, чтобы создавать изображения и видео. На генерацию расходуются кредиты.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Войдите в аккаунт для материкового Китая в сервисе Kling AI, чтобы создавать изображения и видео. На генерацию расходуются кредиты.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Автоматическая установка службы MCP (бета-версия)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "Подключитесь к MCPEmails, чтобы искать, читать, упорядочивать, составлять и отправлять письма из собственных ящиков Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163 и других ящиков IMAP. Требуется авторизация в аккаунте MCPEmails.",
   "settings.mcp.builtinServersDescriptions.memory": "реализация постоянной памяти на основе локального графа знаний. Это позволяет модели запоминать информацию о пользователе между различными диалогами. Требуется настроить переменную среды MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "без описания",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Требуется запущенное локально приложение Nowledge Mem. Хранит чаты ИИ, инструменты, заметки, агентов и файлы в приватной памяти на вашем компьютере. Скачать можно на https://mem.nowledge.co/",

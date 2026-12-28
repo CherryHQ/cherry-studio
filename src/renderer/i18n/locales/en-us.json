@@ -6405,6 +6405,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Sign in with a global Kling AI account to generate images and videos. Generation uses credits.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Sign in with a mainland China Kling AI account to generate images and videos. Generation uses credits.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Automatically install MCP service (beta)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "Connect to MCPEmails to search, read, organize, draft, and send email from your own Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163, and other IMAP mailboxes. Requires MCPEmails account authorization.",
   "settings.mcp.builtinServersDescriptions.memory": "Persistent memory implementation based on a local knowledge graph. This enables the model to remember user-related information across different conversations. Requires configuring the MEMORY_FILE_PATH environment variable.",
   "settings.mcp.builtinServersDescriptions.no": "No description",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Requires Nowledge Mem app running locally. Keeps AI chats, tools, notes, agents, and files in private memory on your computer. Download from https://mem.nowledge.co/",

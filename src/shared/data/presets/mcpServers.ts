@@ -122,6 +122,43 @@ const hypepaperManualApprovalTools = [
   'sota_alarm_ack'
 ] as const
 
+// Require confirmation before sending mail or changing anything in the mailbox, calendar or contacts.
+// Keep the tools MCPEmails marks read-only (such as inbox_list and email_read) auto-approved.
+const mcpemailsManualApprovalTools = [
+  'email_compose',
+  'email_delete',
+  'email_organize',
+  'email_search_and_move',
+  'email_save_to_cloud',
+  'draft',
+  'draft_editor_save',
+  'draft_editor_hide',
+  'schedule',
+  'folder',
+  'signature_set',
+  'automation',
+  'card_automation',
+  'reminder',
+  'subscriptions_cleanup',
+  'inbox_memory_update',
+  'inbox_review_start',
+  'inbox_review_finish',
+  'inbox_review_discard',
+  'inbox_shortcut_save',
+  'inbox_shortcut_remove',
+  'inbox_shortcut_use',
+  'calendar_create',
+  'calendar_update',
+  'calendar_reschedule',
+  'calendar_cancel',
+  'calendar_rsvp',
+  'calendar_confirm',
+  'contact_create',
+  'contact_update',
+  'contact_delete',
+  'contact_confirm'
+] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -158,6 +195,18 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(empiriolabsManualApprovalTools),
     isActive: false,
     provider: 'EmpirioLabs AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.mcpemails,
+    reference: 'https://mcpemails.com/docs',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcpemails.com/api/mcp',
+    headers: { APP: 'Cherry Studio' },
+    toolSettings: requireApproval(mcpemailsManualApprovalTools),
+    isActive: false,
+    provider: 'MCPEmails',
     installSource: 'builtin',
     isTrusted: true
   },

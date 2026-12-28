@@ -6405,6 +6405,7 @@
   "settings.mcp.builtinServersDescriptions.kling": "Görsel ve video oluşturmak için küresel Kling AI hesabınızla oturum açın. Her oluşturma işlemi kredi harcar.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Görsel ve video oluşturmak için Çin ana karasına ait Kling AI hesabınızla oturum açın. Her oluşturma işlemi kredi harcar.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCP hizmetini otomatik olarak yükle (beta)",
+  "settings.mcp.builtinServersDescriptions.mcpemails": "Kendi Outlook, Gmail, iCloud, Yahoo, QQ Mail, 163 ve diğer IMAP posta kutularınızdaki e-postaları aramak, okumak, düzenlemek, taslak hazırlamak ve e-posta göndermek için MCPEmails'e bağlanır. MCPEmails hesabı yetkilendirmesi gerekir.",
   "settings.mcp.builtinServersDescriptions.memory": "Yerel bir bilgi grafiğine dayalı kalıcı bellek uygulaması. Bu, modelin kullanıcıyla ilgili bilgileri farklı konuşmalar arasında hatırlamasını sağlar. MEMORY_FILE_PATH ortam değişkeninin yapılandırılması gerekir.",
   "settings.mcp.builtinServersDescriptions.no": "Açıklama yok",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Nowledge Mem uygulamasının yerel olarak çalışması gerekir. Yapay zekâ sohbetlerini, araçları, notları, ajanları ve dosyaları bilgisayardaki özel bellekte tutar. https://mem.nowledge.co/ adresinden indirin",

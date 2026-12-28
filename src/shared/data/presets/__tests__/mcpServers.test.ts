@@ -180,6 +180,57 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps @cherry/mcpemails opt-in, leaves sign-in to OAuth and prompts for write tools', () => {
+    const server = preset(BuiltinMcpServerNames.mcpemails)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://mcpemails.com/api/mcp',
+      isActive: false
+    })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(Object.keys(server.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('authorization')
+    const installed = { ...server, id: 'mcpemails', isActive: true }
+    for (const tool of [
+      'email_compose',
+      'email_delete',
+      'email_organize',
+      'email_search_and_move',
+      'email_save_to_cloud',
+      'draft',
+      'draft_editor_save',
+      'draft_editor_hide',
+      'schedule',
+      'folder',
+      'signature_set',
+      'automation',
+      'card_automation',
+      'reminder',
+      'subscriptions_cleanup',
+      'inbox_memory_update',
+      'inbox_review_start',
+      'inbox_review_finish',
+      'inbox_review_discard',
+      'inbox_shortcut_save',
+      'inbox_shortcut_remove',
+      'inbox_shortcut_use',
+      'calendar_create',
+      'calendar_update',
+      'calendar_reschedule',
+      'calendar_cancel',
+      'calendar_rsvp',
+      'calendar_confirm',
+      'contact_create',
+      'contact_update',
+      'contact_delete',
+      'contact_confirm'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['inbox_list', 'email_read', 'folder_list', 'draft_list', 'draft_read', 'schedule_list']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.

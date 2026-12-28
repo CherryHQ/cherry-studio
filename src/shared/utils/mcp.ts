@@ -14,6 +14,7 @@ export const BuiltinMcpServerNames = {
   flomo: '@cherry/flomo',
   qveris: '@cherry/qveris',
   empiriolabs: '@cherry/empiriolabs',
+  mcpemails: '@cherry/mcpemails',
   kling: '@cherry/kling',
   klingCn: '@cherry/kling-cn',
   hypepaper: '@cherry/hypepaper',
@@ -44,6 +45,7 @@ export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcp
   return (
     isBuiltinMcpServerName(name) &&
     name !== BuiltinMcpServerNames.empiriolabs &&
+    name !== BuiltinMcpServerNames.mcpemails &&
     name !== BuiltinMcpServerNames.kling &&
     name !== BuiltinMcpServerNames.klingCn &&
     name !== BuiltinMcpServerNames.hypepaper
